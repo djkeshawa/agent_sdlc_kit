@@ -58,11 +58,53 @@ final class Sides implements AutoCloseable {
         return oldTests.containsKey(runner);
     }
 
+    private List<Scratch> made() {
+        List<Scratch> all = new ArrayList<>();
+        for (Scratch s : new Scratch[] {head, base, old}) if (s != null) all.add(s);
+        all.addAll(oldTests.values());
+        return all;
+    }
+
+    // A seam of the self tests: the time each copy is taken to have taken, from the time it took.
+    static java.util.function.LongUnaryOperator took = n -> n;
+
+    // The time the copies made so far took, and the largest of them, in nanoseconds.
+    long madeNanos() {
+        return made().stream().mapToLong(s -> took.applyAsLong(s.made)).sum();
+    }
+
+    long largestNanos() {
+        return made().stream().mapToLong(s -> took.applyAsLong(s.made)).max().orElse(0);
+    }
+
+    private long removeBy = Long.MAX_VALUE;
+    private java.util.function.LongSupplier clock = System::nanoTime;
+
+    // The time by which the removal of the copies stops, on the clock (Long.MAX_VALUE: none); what is left then is left and said.
+    void removeBy(long deadline, java.util.function.LongSupplier on) {
+        removeBy = deadline;
+        clock = on;
+    }
+
+    // The copies are removed at once, each in a thread of its own: on a disk that is not busy that takes about as long as the largest.
     @Override
     public void close() {
-        if (head != null) head.close();
-        if (base != null) base.close();
-        if (old != null) old.close();
-        for (Scratch s : oldTests.values()) s.close();
+        List<Thread> removing = new ArrayList<>();
+        for (Scratch s : made()) {
+            Thread t = new Thread(() -> s.close(removeBy, clock));
+            t.start();
+            removing.add(t);
+        }
+        boolean interrupted = false;
+        for (Thread t : removing) {
+            while (t.isAlive()) {
+                try {
+                    t.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 }

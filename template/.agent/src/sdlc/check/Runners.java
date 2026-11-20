@@ -25,6 +25,60 @@ public final class Runners {
         return said(new Maven().run(checkout, List.of(file), 120).get(file));
     }
 
+    public static String mavenHeirs(Path checkout, String file, Set<String> apart) {
+        return heirs(Maven.heirs(checkout, file, apart));
+    }
+
+    public static String mavenAbstracts(Path checkout, String file) {
+        boolean maybe = new Maven().mayBeAbstract(checkout, file);
+        return (maybe ? "maybe; " : "no; ") + heirs(new Maven().abstracts(checkout, List.of(file), Set.of(), 120).get(file));
+    }
+
+    // The caps of the hashing of compiled tests, lowered by the self tests.
+    public static void hashCaps(int files, long bytes) {
+        Maven.maxFiles = files;
+        Maven.maxBytes = bytes;
+    }
+
+    private static String heirs(Runner.Heirs h) {
+        if (h == null) return "concrete";
+        if (h == Runner.Heirs.CONCRETE) return "concrete";
+        if (h.why() != null) return "why: " + h.why();
+        if (h.files().isEmpty()) return "apart";
+        return (h.notes().isEmpty() ? "" : "notes " + h.notes() + "; ") + (h.unjudged() == null ? "" : "unjudged " + h.unjudged() + "; ") + String.join("; ", h.files().entrySet().stream().map(e -> e.getKey() + " " + e.getValue().suite() + " " + e.getValue().chain()
+                + (e.getValue().methods().values().stream().allMatch(Set::isEmpty) ? "" : " " + new java.util.TreeMap<>(e.getValue().methods()))).toList());
+    }
+
+    // The file a class file's SourceFile attribute names, "none" where it has none, or why it is refused.
+    public static String sourceFile(byte[] bytes) {
+        try {
+            String s = ClassFile.read(bytes).sourceFile();
+            return s == null ? "none" : s;
+        } catch (IOException e) {
+            return "refused: " + e.getMessage();
+        }
+    }
+
+    // The hashing of a folder of compiled tests under a budget: why it stopped, or "hashed N".
+    public static String hashing(Path checkout, Path dir, Proc.Budget budget) {
+        Maven.Hashed h = Proc.within(budget, () -> Maven.hashes(checkout, dir));
+        return h.why() != null ? h.why() : "hashed " + h.hashes().size();
+    }
+
+    // The files that extend an abstract file under a budget (the walk of the sources looks at its clock).
+    public static String mavenHeirs(Path checkout, String file, Proc.Budget budget) {
+        return Proc.within(budget, () -> heirs(Maven.heirs(checkout, file, Set.of())));
+    }
+
+    public static String classFile(byte[] bytes) {
+        try {
+            ClassFile c = ClassFile.read(bytes);
+            return c.name() + " < " + c.superName() + (c.isAbstract() ? " abstract" : "") + (c.isInterface() ? " interface" : "") + (c.methods().isEmpty() ? "" : " " + c.methods());
+        } catch (IOException e) {
+            return "refused: " + e.getMessage();
+        }
+    }
+
     public static String vitestReport(Path report, Path retries, String file) throws IOException {
         return said(Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries)));
     }
@@ -62,11 +116,7 @@ public final class Runners {
     }
 
     static void deleteTree(Path dir) {
-        if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
-        } catch (IOException e) {
-        }
+        sdlc.util.Fs.removeTree(dir);
     }
 
     private static String tail(String text, int lines) {
@@ -149,6 +199,11 @@ public final class Runners {
 
         @Override
         public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
+            return run(checkout, files, List.of(), timeoutSeconds);
+        }
+
+        @Override
+        public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds) {
             Map<String, FileRun> out = new LinkedHashMap<>();
             Map<String, List<String>> byModule = new LinkedHashMap<>();
             for (String f : files) {
@@ -210,8 +265,406 @@ public final class Runners {
                     else if (p.code() == 0) out.put(f, new FileRun(List.of(), null));
                     else out.put(f, FileRun.failed("did not run (Maven exit " + p.code() + ": " + firstError(text) + ")"));
                 }
+                for (String b : beside) {
+                    if (!m.getKey().equals(nearest(checkout, b, d -> Files.isRegularFile(d.resolve("pom.xml")))) || !b.contains(ROOT)) continue;
+                    String nested = className(b) + "$";
+                    List<JUnitXml.Case> theirs = cases.stream().filter(c -> c.suite().startsWith(nested)).map(Runners::assertionOrError).toList();
+                    if (!theirs.isEmpty()) out.put(b, new FileRun(theirs, null));
+                }
             }
             return out;
+        }
+
+        static final int MAX_HEIRS = 20;
+        private static final int MAX_SOURCES = 100_000, MAX_DEPTH = 64;
+        // the longest name of a class the check reads, and the most bytes of class files it hashes in one folder
+        static final int MAX_NAME = 1000;
+        private static final long MAX_HASHED = 512L << 20;
+        private static final java.nio.file.LinkOption NOFOLLOW = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+        @Override
+        public boolean mayBeAbstract(Path checkout, String file) {
+            String module = nearest(checkout, file, d -> Files.isRegularFile(d.resolve("pom.xml")));
+            if (module == null || !file.contains(ROOT)) return false;
+            Path compiled = compiled(checkout, module);
+            if (compiled == null) return true;
+            try {
+                ClassFile c = read(compiled, className(file).replace('.', '/'), new java.util.HashMap<>(), Set.of());
+                return c.isAbstract() && !c.isInterface();
+            } catch (IOException e) {
+                return true;
+            }
+        }
+
+        @Override
+        public boolean knownAbstract(Path checkout, String file) {
+            String module = nearest(checkout, file, d -> Files.isRegularFile(d.resolve("pom.xml")));
+            Path compiled = module == null || !file.contains(ROOT) ? null : compiled(checkout, module);
+            if (compiled == null) return false;
+            try {
+                ClassFile c = read(compiled, className(file).replace('.', '/'), new java.util.HashMap<>(), Set.of());
+                return c.isAbstract() && !c.isInterface();
+            } catch (IOException e) {
+                return false;
+            }
+        }
+
+        // The test classes of each module are removed and built again, so no class file the repository holds there, or an earlier build left, is read.
+        // The build runs in two Maven calls: up to process-test-resources, which copies the test resources and runs every step bound before the tests
+        // are compiled, and then test-compile. Each file under target/test-classes after the first call is kept with the hash of its bytes. After the
+        // second, a class file with the bytes it had then was not written by the compiler (a class file kept among the test resources, say): it is never
+        // read. One whose bytes changed the compiler wrote over it: javac writes every class it compiles, and with the folder and target/maven-status
+        // removed it compiles every test source. A class file kept among the resources with the very bytes javac writes is taken as not written by it:
+        // the check does not read it, which can only keep a file from being judged. Every way this ends for a file without the files that extend it
+        // gives why, but for a class that is not abstract.
+        @Override
+        public Map<String, Heirs> abstracts(Path checkout, List<String> files, Set<String> apart, int timeoutSeconds) {
+            Map<String, Heirs> out = new LinkedHashMap<>();
+            Map<String, List<String>> byModule = new LinkedHashMap<>();
+            for (String f : files) {
+                String module = nearest(checkout, f, d -> Files.isRegularFile(d.resolve("pom.xml")));
+                if (module != null && f.contains(ROOT)) byModule.computeIfAbsent(module, k -> new ArrayList<>()).add(f);
+                else out.put(f, Heirs.unknown(LOOK + "it is not under " + ROOT + " of a module with a pom.xml"));
+            }
+            for (Map.Entry<String, List<String>> m : byModule.entrySet()) {
+                String why = built(checkout, m.getKey(), m.getValue(), timeoutSeconds);
+                Hashed before = null, after = null;
+                Path dir = checkout.resolve(m.getKey()).resolve("target/test-classes");
+                if (why == null) {
+                    before = hashes(checkout, dir);
+                    why = before.why() != null ? before.why() : build(checkout, m.getKey(), "test-compile", timeoutSeconds);
+                }
+                if (why == null) {
+                    after = hashes(checkout, dir);
+                    why = after.why();
+                }
+                if (why != null) {
+                    for (String f : m.getValue()) out.put(f, Heirs.unknown(LOOK + why));
+                    continue;
+                }
+                Set<String> early = new java.util.HashSet<>();
+                for (Map.Entry<String, String> e : before.hashes().entrySet()) if (e.getValue().equals(after.hashes().get(e.getKey()))) early.add(e.getKey());
+                for (String f : m.getValue()) {
+                    Heirs h = heirs(checkout, f, apart, early, after.hashes().keySet());
+                    if (h != Heirs.CONCRETE) out.put(f, h);
+                }
+            }
+            return out;
+        }
+
+        private static final String LOOK = "the test files that extend it, if its class is abstract, were not looked for: ";
+
+        // The first of the two calls, after the compiled tests are removed; why it was not made or failed, or null.
+        private static String built(Path checkout, String module, List<String> files, int timeoutSeconds) {
+            if (!module.isEmpty() && !PLAIN.matcher(module).matches()) return "its module folder has characters that cannot be passed to Maven safely";
+            try {
+                new Maven().forgetBuilt(checkout, files);
+            } catch (java.io.UncheckedIOException e) {
+                return "the compiled tests of its module could not be removed before the check's build";
+            }
+            if (Files.exists(checkout.resolve(module).resolve("target/test-classes"), NOFOLLOW)) return "the compiled tests of its module could not be removed before the check's build";
+            return build(checkout, module, "process-test-resources", timeoutSeconds);
+        }
+
+        // Every regular file under the folder, as a class file is named under it, with the SHA-256 of its bytes (a link, or anything else, with a mark
+        // no hash has); none where the folder is not there; or why it could not be hashed.
+        record Hashed(Map<String, String> hashes, String why) {}
+
+        static int maxFiles = MAX_SOURCES;
+        static long maxBytes = MAX_HASHED;
+
+        static Hashed hashes(Path checkout, Path dir) {
+            if (!Files.exists(dir, NOFOLLOW)) return new Hashed(Map.of(), null);
+            if (!Files.isDirectory(dir, NOFOLLOW) || !inside(checkout, dir)) return new Hashed(null, "its compiled tests are not a folder of the checkout (a link out of it, say)");
+            Map<String, String> out = new java.util.HashMap<>();
+            long bytes = 0;
+            byte[] buf = new byte[1 << 16];
+            Proc.Budget budget = Proc.budget();
+            try (Stream<Path> s = Files.walk(dir)) {
+                for (java.util.Iterator<Path> it = s.iterator(); it.hasNext(); ) {
+                    if (budget != null && budget.spent()) return new Hashed(null, "the time ran out while its compiled tests were read");
+                    Path p = it.next();
+                    if (p.equals(dir) || Files.isDirectory(p, NOFOLLOW)) continue;
+                    if (out.size() >= maxFiles) return new Hashed(null, "its compiled tests are more than " + maxFiles + " files");
+                    String rel = dir.relativize(p).toString().replace('\\', '/');
+                    if (!Files.isRegularFile(p, NOFOLLOW)) {
+                        out.put(rel, "not a plain file");
+                        continue;
+                    }
+                    bytes += Files.size(p);
+                    if (bytes > maxBytes) return new Hashed(null, "its compiled tests are more than " + (maxBytes >= 1 << 20 ? (maxBytes >> 20) + " MB" : maxBytes + " bytes"));
+                    java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+                    try (java.io.InputStream in = Files.newInputStream(p, NOFOLLOW)) {
+                        for (int n; (n = in.read(buf)) > 0; ) {
+                            sha.update(buf, 0, n);
+                            if (budget != null && budget.spent()) return new Hashed(null, "the time ran out while its compiled tests were read");
+                        }
+                    }
+                    out.put(rel, java.util.HexFormat.of().formatHex(sha.digest()));
+                }
+                return new Hashed(out, null);
+            } catch (IOException | java.io.UncheckedIOException | java.security.NoSuchAlgorithmException e) {
+                return new Hashed(null, "its compiled tests cannot be read");
+            }
+        }
+
+        // One Maven call of the check's build that runs no test: why it was not made, or failed, or null.
+        private static String build(Path checkout, String module, String phase, int timeoutSeconds) {
+            String root = reactorRoot(checkout, module);
+            String within = root.isEmpty() ? module : module.equals(root) ? "" : module.substring(root.length() + 1);
+            List<String> launcher = launcher(checkout, root);
+            if (launcher == null) return "Maven is not available (no mvnw in the repository, no mvn on the PATH)";
+            List<String> cmd = new ArrayList<>(launcher);
+            cmd.addAll(List.of("-B", "-q", "-ntp"));
+            if (!within.isEmpty()) cmd.addAll(List.of("-pl", within, "-am"));
+            cmd.add(phase);
+            Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, null, null, cmd.toArray(new String[0]));
+            if (p.code() == 0) return null;
+            return p.code() == 124 ? "the check's build of its module (" + phase + ") was not made in the time it had" : "the check's build of its module (" + phase + ") failed";
+        }
+
+        // Surefire does not run an abstract class: its tests run in the classes that extend it. They are found in what is compiled in the checkout,
+        // never in the sources: every class file under target/test-classes of the module, top-level or nested, in any package folder, whose class is
+        // not abstract and extends the file's class, directly or through other classes there, and whose top-level class Surefire runs by its name.
+        // Each such class is judged under its test file (the file of its name in the folder of its package, which its SourceFile names: the compiler
+        // of the check's build wrote it), or is a file of the change, or is not judged, and Not checked names it with why; unjudged then names them,
+        // so that no test of the file is said not to test the change from the classes that were judged. CONCRETE where the file's class is not abstract
+        // or is an interface; else the files, or why none is run.
+        static Heirs heirs(Path checkout, String file, Set<String> apart) {
+            return heirs(checkout, file, apart, Set.of(), null);
+        }
+
+        // As above, where no class file whose path is in early is read: such a class is not known to extend it or not, and such a class between a
+        // test source's class and the file's makes nothing be said of the file but why. written: the files under target/test-classes, as hashes names
+        // them (null: they are walked here).
+        static Heirs heirs(Path checkout, String file, Set<String> apart, Set<String> early, Set<String> written) {
+            String module = nearest(checkout, file, d -> Files.isRegularFile(d.resolve("pom.xml")));
+            if (module == null || !file.contains(ROOT)) return Heirs.unknown(LOOK + "it is not under " + ROOT + " of a module with a pom.xml");
+            Path compiled = compiled(checkout, module);
+            String own = className(file).replace('.', '/');
+            if (compiled == null) return Heirs.unknown(LOOK + "there are no compiled tests under target/test-classes of its module, or they are behind a link");
+            if (Files.notExists(compiled.resolve(own + ".class"), NOFOLLOW)) return Heirs.unknown(LOOK + "the check's build wrote no class file for it under target/test-classes "
+                    + "(the build may write its classes elsewhere, such as a testOutputDirectory of the pom)");
+            String root = file.substring(0, file.indexOf(ROOT) + ROOT.length());
+            Map<String, ClassFile> read = new java.util.HashMap<>();
+            try {
+                ClassFile base = read(compiled, own, read, early);
+                if (!base.isAbstract() || base.isInterface()) return Heirs.CONCRETE;
+            } catch (IOException e) {
+                return Heirs.unknown(LOOK + "its class file cannot be read (" + oneLine(e.getMessage()) + ")");
+            }
+            try {
+                Map<String, Heir> found = new java.util.TreeMap<>();
+                boolean any = false, unsafe = false;
+                String doubtful = null;
+                List<String> unread = new ArrayList<>(), kept = new ArrayList<>(), elsewhere = new ArrayList<>(), nameless = new ArrayList<>(), nested = new ArrayList<>(),
+                        astray = new ArrayList<>(), linked = new ArrayList<>(), hidden = new ArrayList<>(), closed = new ArrayList<>();
+                Proc.Budget budget = Proc.budget();
+                if (written == null) {
+                    Hashed h = Proc.within(null, () -> hashes(checkout, compiled));
+                    if (h.why() != null) throw new IOException(h.why());
+                    written = h.hashes().keySet();
+                }
+                Map<String, List<String>> named = new java.util.HashMap<>();
+                for (String rel : sources(checkout, root)) named.computeIfAbsent(sdlc.util.Fs.name(Path.of(rel)), k -> new ArrayList<>()).add(root + rel);
+                List<String> classes = written.stream().filter(r -> r.endsWith(".class")).map(r -> r.substring(0, r.length() - ".class".length())).sorted().toList();
+                for (String name : classes) {
+                    if (budget != null && budget.spent()) throw new IOException("the time ran out while they were read");
+                    String top = name.contains("$") ? name.substring(0, name.indexOf('$')) : name, path = root + top + ".java";
+                    if (path.equals(file) || !TEST_CLASS.matcher(sdlc.util.Fs.name(Path.of(path))).matches()) continue;
+                    boolean source = Files.isRegularFile(checkout.resolve(path), NOFOLLOW), strict = source && !name.contains("$");
+                    if (source && !module.equals(nearest(checkout, path, d -> Files.isRegularFile(d.resolve("pom.xml"))))) continue;
+                    if (early.contains(name + ".class")) {
+                        if (name.contains("$")) continue;
+                        if (source && doubtful == null) doubtful = name + ".class";
+                        (source ? unread : kept).add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    ClassFile c;
+                    try {
+                        c = read(compiled, name, read, early);
+                    } catch (IOException e) {
+                        if (strict) throw e;
+                        closed.add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    if (c.isAbstract() || c.isInterface()) continue;
+                    // the classes above it, to the first that is not compiled in the module; the sources of those above it as long as each has one
+                    List<String> passed = new ArrayList<>(), chain = new ArrayList<>();
+                    Map<String, Set<String>> methods = new LinkedHashMap<>(Map.of(path, c.methods()));
+                    boolean heir = false, sourceless = false, broken = false;
+                    for (String up = c.superName(); up != null && passed.size() < MAX_DEPTH && !passed.contains(up) && Files.exists(compiled.resolve(up + ".class"), NOFOLLOW); ) {
+                        passed.add(up);
+                        String above = root + up + ".java";
+                        boolean has = !up.contains("$") && Files.isRegularFile(checkout.resolve(above), NOFOLLOW) && chain.size() == passed.size() - 1;
+                        if (has) chain.add(above);
+                        else if (!heir) sourceless = true;
+                        heir |= up.equals(own);
+                        ClassFile a;
+                        try {
+                            a = read(compiled, up, read, early);
+                        } catch (IOException e) {
+                            if (strict && has) throw e;
+                            broken = !heir;
+                            break;
+                        }
+                        if (has) methods.put(above, a.methods());
+                        up = a.superName();
+                    }
+                    if (!heir) {
+                        if (broken) closed.add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    any = true;
+                    if (apart.contains(path)) continue;
+                    if (name.contains("$")) {
+                        nested.add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    if (!source && Files.isSymbolicLink(checkout.resolve(path))) {
+                        linked.add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    if (!source) {
+                        List<String> there = named.getOrDefault(String.valueOf(c.sourceFile()), List.of());
+                        astray.add(oneLine(name + ".class") + (there.isEmpty() ? "" : " (its SourceFile names " + oneLine(c.sourceFile()) + ", the name of "
+                                + oneLine(String.join(", ", there.subList(0, Math.min(3, there.size())))) + (there.size() > 3 ? " and others" : "") + ")"));
+                        continue;
+                    }
+                    if (sourceless) {
+                        hidden.add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    if (c.sourceFile() == null) {
+                        nameless.add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    if (!sdlc.util.Fs.name(Path.of(path)).equals(c.sourceFile())) {
+                        elsewhere.add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    unsafe |= !PLAIN.matcher(className(path)).matches();
+                    found.put(path, new Heir(name.replace('/', '.'), List.copyOf(chain), Map.copyOf(methods)));
+                }
+                List<String> notes = new ArrayList<>();
+                String of = " of the module of " + oneLine(file) + ": ";
+                if (!unread.isEmpty()) notes.add("the class " + (unread.size() == 1 ? "file " : "files ") + String.join(", ", unread) + " of the module of " + oneLine(file) + ": not read, as "
+                        + (unread.size() == 1 ? "it was" : "they were") + " under target/test-classes before the tests were compiled, and the compiler did not write "
+                        + (unread.size() == 1 ? "it: whether its test file runs" : "them: whether their test files run") + " the tests of that file is not known");
+                if (!kept.isEmpty()) notes.add(classes(kept) + of + "not read, as " + (kept.size() == 1 ? "it was" : "they were") + " under target/test-classes before the tests were "
+                        + "compiled, and the compiler did not write " + (kept.size() == 1 ? "it: whether it extends" : "them: whether they extend") + " the class of that file is not known");
+                if (!elsewhere.isEmpty()) notes.add("the class " + (elsewhere.size() == 1 ? "file " : "files ") + String.join(", ", elsewhere) + " of the module of " + oneLine(file)
+                        + ": not judged, as " + (elsewhere.size() == 1 ? "its SourceFile attribute does not name" : "their SourceFile attributes do not name") + " the test file of "
+                        + (elsewhere.size() == 1 ? "its" : "their") + " name: the class was compiled from another source");
+                if (!nameless.isEmpty()) notes.add("the class " + (nameless.size() == 1 ? "file " : "files ") + String.join(", ", nameless) + " of the module of " + oneLine(file)
+                        + ": not judged, as " + (nameless.size() == 1 ? "it does" : "they do") + " not name " + (nameless.size() == 1 ? "its" : "their") + " source (the tests are "
+                        + "compiled without source names), so the check cannot tell which file " + (nameless.size() == 1 ? "it was" : "they were") + " compiled from");
+                if (!nested.isEmpty()) notes.add(classes(nested) + of + "not judged, as " + (nested.size() == 1 ? "it is a nested class" : "they are nested classes")
+                        + ": the check judges the top-level class of a test file only");
+                if (!astray.isEmpty()) notes.add(classes(astray) + of + "not judged, as no test file of " + (astray.size() == 1 ? "its" : "their") + " name is in the folder of "
+                        + (astray.size() == 1 ? "its" : "their") + " package (a source that declares another package than its folder is compiled there)");
+                if (!linked.isEmpty()) notes.add(classes(linked) + of + "not judged, as " + (linked.size() == 1 ? "its test file is a link" : "their test files are links")
+                        + ", which the check does not read through");
+                if (!hidden.isEmpty()) notes.add(classes(hidden) + of + "not judged, as a class between " + (hidden.size() == 1 ? "it" : "each") + " and the class of that file "
+                        + "has no test file of its name that is not a link");
+                if (!closed.isEmpty()) notes.add(classes(closed) + of + "not judged, as " + (closed.size() == 1 ? "it" : "each") + ", or a class above " + (closed.size() == 1 ? "it" : "each")
+                        + ", cannot be read: whether " + (closed.size() == 1 ? "it extends" : "they extend") + " the class of that file is not known");
+                List<String> unjudged = new ArrayList<>();
+                for (List<String> l : List.of(unread, kept, elsewhere, nameless, nested, astray, linked, hidden, closed)) for (String x : l) unjudged.add(x.contains(" (") ? x.substring(0, x.indexOf(" (")) : x);
+                String which = "it declares an abstract class, whose tests run only in the classes that extend it, and ";
+                if (found.isEmpty() && doubtful != null) return new Heirs(Map.of(), which + "the class file of a test source of its module (" + oneLine(doubtful) + ") was "
+                        + "there before the tests were compiled (a test resource, or a step of the build before the compiler, put it there), so the compiler did not write it, "
+                        + "and it is not read", List.copyOf(notes));
+                if (found.isEmpty() && !elsewhere.isEmpty()) return new Heirs(Map.of(), which + "the class that extends it in a test file of its module was compiled from another "
+                        + "source, so it is not judged under that file", List.copyOf(notes));
+                if (found.isEmpty() && !nameless.isEmpty()) return new Heirs(Map.of(), which + "the class files of the classes that extend it do not name their source (the "
+                        + "tests are compiled without source names), so the check cannot tell which file each was compiled from, and none is judged", List.copyOf(notes));
+                if (found.isEmpty() && !unjudged.isEmpty()) return new Heirs(Map.of(), which + (any ? "no class that extends it is judged (Not checked says why for each)"
+                        : "whether a class of its module extends it is not known for each (Not checked says which)"), List.copyOf(notes));
+                if (!any) return Heirs.none(which + "no test class of its module extends it (a class of another module is not looked for)");
+                if (found.size() > MAX_HEIRS) return Heirs.none(which + found.size() + " test files of its module extend it, more than the " + MAX_HEIRS + " the check runs "
+                        + "for one file");
+                if (unsafe) return Heirs.none(which + "a test file of its module that extends it has a name with characters that cannot be passed to Maven safely, so none "
+                        + "of them is run");
+                return new Heirs(found, null, List.copyOf(notes), true, unjudged.isEmpty() ? null : String.join(", ", unjudged.subList(0, Math.min(3, unjudged.size())))
+                        + (unjudged.size() > 3 ? " and " + (unjudged.size() - 3) + " more" : ""));
+            } catch (IOException e) {
+                return Heirs.none("a compiled class or a test source of its module cannot be read (" + oneLine(e.getMessage()) + "), so whether a class that extends it "
+                        + "runs its tests is not known");
+            }
+        }
+
+        private static String classes(List<String> names) {
+            return "the class " + (names.size() == 1 ? "file " : "files ") + String.join(", ", names);
+        }
+
+        // The compiled test classes of a module, never through a link.
+        private static Path compiled(Path checkout, String module) {
+            Path target = checkout.resolve(module).resolve("target"), dir = target.resolve("test-classes");
+            if (!Files.isDirectory(target, NOFOLLOW) || !Files.isDirectory(dir, NOFOLLOW) || !inside(checkout, dir)) return null;
+            return dir;
+        }
+
+        private static ClassFile read(Path compiled, String name, Map<String, ClassFile> cache, Set<String> early) throws IOException {
+            ClassFile c = cache.get(name);
+            if (c != null) return c;
+            String rel = name + ".class";
+            try {
+                if (early.contains(rel)) throw new IOException("it was there before the tests were compiled (a test resource, or a step of the build before the "
+                        + "compiler, put it there), so the compiler did not write it");
+                Path at = compiled;
+                for (Path part : Path.of(rel)) {
+                    at = at.resolve(part);
+                    if (Files.isSymbolicLink(at)) throw new IOException("it is reached through a link");
+                }
+                c = ClassFile.read(compiled.resolve(rel));
+                if (!c.name().equals(name)) throw new IOException("it names itself as another class");
+                if (c.superName() != null && !internal(c.superName())) throw new IOException("it names its superclass in a way no compiler writes");
+            } catch (IOException e) {
+                throw new IOException(rel + ": " + e.getMessage());
+            }
+            cache.put(name, c);
+            return c;
+        }
+
+        // A class's name as a class file writes it: parts of letters, digits, _ and $, between single slashes, at most MAX_NAME characters. A loop, so
+        // that a name of any length costs no more than its length.
+        static boolean internal(String name) {
+            if (name.isEmpty() || name.length() > MAX_NAME) return false;
+            boolean start = true;
+            for (int i = 0; i < name.length(); i++) {
+                char c = name.charAt(i);
+                if (c == '/') {
+                    if (start) return false;
+                    start = true;
+                } else if (Character.isLetterOrDigit(c) || c == '_' || c == '$') start = false;
+                else return false;
+            }
+            return !start;
+        }
+
+        private static List<String> sources(Path checkout, String root) throws IOException {
+            Path dir = checkout.resolve(root);
+            if (!Files.isDirectory(dir, NOFOLLOW) || !inside(checkout, dir)) return List.of();
+            List<String> out = new ArrayList<>();
+            try (Stream<Path> s = Files.walk(dir)) {
+                for (java.util.Iterator<Path> it = s.iterator(); it.hasNext(); ) {
+                    Path p = it.next();
+                    if (!sdlc.util.Fs.name(p).endsWith(".java") || !Files.isRegularFile(p, NOFOLLOW)) continue;
+                    if (out.size() >= MAX_SOURCES) throw new IOException("there are more than " + MAX_SOURCES + " test sources");
+                    out.add(dir.relativize(p).toString().replace('\\', '/'));
+                }
+            } catch (java.io.UncheckedIOException e) {
+                throw new IOException("a folder of its test sources cannot be opened");
+            }
+            java.util.Collections.sort(out);
+            return out;
+        }
+
+        // A path or a name read from the build is shown on one line, without control or format characters.
+        static String oneLine(String text) {
+            String s = String.valueOf(text).replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "?");
+            return s.length() > 300 ? s.substring(0, 300) + "..." : s;
         }
 
         static String reactorRoot(Path checkout, String module) {

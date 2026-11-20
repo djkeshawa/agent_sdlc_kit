@@ -91,25 +91,31 @@ public final class Change {
     }
 
     private static Path objects;
+    private static Thread removal;
 
     private static synchronized Path objects() throws IOException {
         if (objects == null) {
             Path dir = Files.createTempDirectory("sdlc-objects");
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                try (java.util.stream.Stream<Path> s = Files.walk(dir)) {
-                    for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) {
-                        p.toFile().setWritable(true);
-                        Files.deleteIfExists(p);
-                    }
-                } catch (IOException ignored) {
-                }
-            }));
+            removal = new Thread(() -> sdlc.util.Fs.removeTree(dir));
+            Runtime.getRuntime().addShutdownHook(removal);
             String inherited = System.getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES");
             Proc.ENV.merge("GIT_ALTERNATE_OBJECT_DIRECTORIES", (inherited == null || inherited.isBlank() ? "" : inherited + java.io.File.pathSeparator) + dir,
                     (a, b) -> a + java.io.File.pathSeparator + dir);
             objects = dir;
         }
         return objects;
+    }
+
+    // Whether the folder of the objects is made and is removed when the process ends (its removal is a hook of the process's end).
+    static synchronized boolean objectsRemovedAtExit() {
+        if (objects == null || removal == null) return false;
+        try {
+            if (!Runtime.getRuntime().removeShutdownHook(removal)) return false;
+            Runtime.getRuntime().addShutdownHook(removal);
+            return true;
+        } catch (IllegalStateException e) {
+            return false;
+        }
     }
 
     private static String snapshot() {
