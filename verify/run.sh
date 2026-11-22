@@ -346,9 +346,10 @@ maven_path() {
 # and Maven's repository is the cache folder (named outright: in the image the user of this id has
 # another home). Offline first: Maven asks the network about every plugin on each run, which takes
 # most of a minute through a container. Only when Maven says it lacks something offline is the run
-# made again online.
+# made again online. SDLC_E2E_DOCKER_ENV names variables of a shape for the container (-e MAVEN_ARGS),
+# which a Maven on the PATH would see; it is unset for every other run.
 run() {
-  docker run --rm -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home -v "$cache/m2/repository:/m2" -v "$work/bin/settings.xml:/settings.xml:ro" -v "\$PWD:\$PWD" -w "\$PWD" \\
+  docker run --rm -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home \${SDLC_E2E_DOCKER_ENV:-} -v "$cache/m2/repository:/m2" -v "$work/bin/settings.xml:/settings.xml:ro" -v "\$PWD:\$PWD" -w "\$PWD" \\
     --entrypoint mvn $maven_image -Dmaven.repo.local=/m2 -s /settings.xml "\$@"
 }
 out=\$(mktemp)

@@ -58,11 +58,26 @@ final class Sides implements AutoCloseable {
         return oldTests.containsKey(runner);
     }
 
+    // For the self tests: run before each copy is closed; it may throw.
+    static final java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<java.nio.file.Path>> closing = new java.util.concurrent.atomic.AtomicReference<>(dir -> {});
+
+    // Every copy gets its close, also when the close of another one failed; the first failure is thrown after them all.
     @Override
     public void close() {
-        if (head != null) head.close();
-        if (base != null) base.close();
-        if (old != null) old.close();
-        for (Scratch s : oldTests.values()) s.close();
+        List<Scratch> all = new ArrayList<>();
+        for (Scratch s : new Scratch[] {head, base, old}) if (s != null) all.add(s);
+        all.addAll(oldTests.values());
+        Throwable first = null;
+        for (Scratch s : all) {
+            try {
+                closing.get().accept(s.dir);
+                s.close();
+            } catch (RuntimeException | Error e) {
+                if (first == null) first = e;
+                else first.addSuppressed(e);
+            }
+        }
+        if (first instanceof RuntimeException r) throw r;
+        if (first instanceof Error e) throw e;
     }
 }

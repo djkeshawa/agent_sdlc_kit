@@ -33,6 +33,11 @@ public final class Runners {
         return Vitest.Retries.asReported(name, new JUnitXml.Attributes());
     }
 
+    // For the self tests: the reason the measuring run gives for what Maven said.
+    public static String reasonOf(String text) {
+        return Maven.said(Maven.why(text));
+    }
+
     public static String vitestReporter() {
         return Vitest.REPORTER;
     }
@@ -95,7 +100,7 @@ public final class Runners {
         return new JUnitXml.Case(c.suite(), c.name(), JUnitXml.Status.ERRORED, c.type(), c.message(), c.retried());
     }
 
-    private static boolean inside(Path checkout, Path dir) {
+    static boolean inside(Path checkout, Path dir) {
         try {
             Path real = checkout.toRealPath();
             Path at = dir;
@@ -172,11 +177,7 @@ public final class Runners {
                     for (String f : m.getValue()) out.put(f, FileRun.failed("Maven is not available (no mvnw in the repository, no mvn on the PATH)"));
                     continue;
                 }
-                List<String> cmd = new ArrayList<>(launcher);
-                cmd.addAll(List.of("-B", "-q", "-ntp", "-Dtest=" + String.join(",", m.getValue().stream().map(Maven::className).toList()),
-                        "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"));
-                if (!within.isEmpty()) cmd.addAll(List.of("-pl", within, "-am"));
-                cmd.add("test");
+                List<String> cmd = command(launcher, true, within, m.getValue(), List.of(), List.of());
                 java.util.concurrent.atomic.AtomicBoolean doesNotCompile = new java.util.concurrent.atomic.AtomicBoolean();
                 Proc.Lines seen = (line, endsLine) -> {
                     if (DOES_NOT_COMPILE.matcher(line).find()) doesNotCompile.set(true);
@@ -212,6 +213,154 @@ public final class Runners {
                 }
             }
             return out;
+        }
+
+        private static List<String> command(List<String> launcher, boolean quiet, String within, List<String> files, List<String> before, List<String> after) {
+            List<String> cmd = new ArrayList<>(launcher);
+            cmd.add("-B");
+            if (quiet) cmd.add("-q");
+            cmd.addAll(List.of("-ntp", "-Dtest=" + String.join(",", files.stream().map(Maven::className).toList()),
+                    "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"));
+            if (!within.isEmpty()) cmd.addAll(List.of("-pl", within, "-am"));
+            cmd.addAll(before);
+            cmd.add("test");
+            cmd.addAll(after);
+            return cmd;
+        }
+
+        private static final Pattern TWO_AGENTS = Pattern.compile("duplicate class definition for java\\.lang\\.\\$JaCoCo");
+        private static final Pattern NO_PLUGIN = Pattern.compile("jacoco-maven-plugin.*(could not be resolved|Cannot access|offline mode|Plugin not found|not found in)|"
+                + "(could not be resolved|Cannot access|Plugin not found).*jacoco-maven-plugin");
+        private static final Pattern UNSAFE_PATH = Pattern.compile(".*[\"&|<>^%!,=;'`$\\s].*");
+        private static final Pattern NAMES_JACOCO = Pattern.compile("<artifactId>\\s*jacoco-maven-plugin\\s*</artifactId>");
+        private static final Pattern PLUGIN_NAME = Pattern.compile("org\\.jacoco:jacoco-maven-plugin(:[\\w.-]{1,40}){0,3}");
+        private static final Pattern SKIP_FLAG = Pattern.compile("-D(skipTests|maven\\.test\\.skip)(=true)?(?=\\s|$)");
+        private static final Pattern SKIP_POM = Pattern.compile("<(skipTests|maven\\.test\\.skip)>\\s*true\\s*</");
+        private static final Pattern PROFILES = Pattern.compile("(?s)<profiles>.*?</profiles>");
+
+        @Override
+        public boolean measuresLines() {
+            return true;
+        }
+
+        @Override
+        public String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {
+            if (!module.isEmpty() && !PLAIN.matcher(module).matches() || files.stream().anyMatch(f -> !PLAIN.matcher(className(f)).matches())) {
+                return "the module folder or a test file's name has characters that cannot be passed to Maven safely";
+            }
+            String root = reactorRoot(checkout, module);
+            String within = root.isEmpty() ? module : module.equals(root) ? "" : module.substring(root.length() + 1);
+            List<String> launcher = launcher(checkout, root);
+            if (launcher == null) return "Maven is not available (no mvnw in the repository, no mvn on the PATH)";
+            if (!inside(checkout, checkout.resolve(module))) return "the module folder in the copy is a link out of it";
+            Path data;
+            try {
+                data = Files.createTempDirectory(checkout.resolve(module), "sdlc-lines-");
+            } catch (IOException e) {
+                return "no folder for JaCoCo's data in the copy (" + e.getMessage() + ")";
+            }
+            Path exec = data.resolve("jacoco.exec");
+            if (UNSAFE_PATH.matcher(exec.toString()).matches()) return "the copy's folder has characters that cannot be passed to Maven safely";
+            String goal = jacoco(checkout, module, root);
+            // not quiet: Maven's log says what the agent and the report did, which the check reads in place of the build's settings
+            List<String> cmd = command(launcher, false, within, files, List.of("-Djacoco.destFile=" + exec, "-Djacoco.dataFile=" + exec, "-Djacoco.append=true", "-Djacoco.sessionId=" + session, "-Dmaven.test.failure.ignore=true",
+                    goal + "prepare-agent"), List.of(goal + "report"));
+            java.util.concurrent.atomic.AtomicBoolean doesNotCompile = new java.util.concurrent.atomic.AtomicBoolean(), two = new java.util.concurrent.atomic.AtomicBoolean(),
+                    noPlugin = new java.util.concurrent.atomic.AtomicBoolean();
+            Lines.Log log = new Lines.Log();
+            Proc.Lines seen = (line, endsLine) -> {
+                if (DOES_NOT_COMPILE.matcher(line).find()) doesNotCompile.set(true);
+                if (TWO_AGENTS.matcher(line).find()) two.set(true);
+                if (NO_PLUGIN.matcher(line).find()) noPlugin.set(true);
+                log.accept(line, endsLine);
+            };
+            Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, seen, seen, cmd.toArray(new String[0]));
+            String text = p.out() + "\n" + p.err();
+            if (p.code() == 124) return "the run timed out after " + timeoutSeconds + " s";
+            if (two.get()) return "two JaCoCo agents ran in one test JVM, the check's and one more, and JaCoCo cannot run twice there (the log says: duplicate class definition for java.lang.$JaCoCo)";
+            if (doesNotCompile.get()) return "the code or the tests do not compile";
+            if (p.code() == 127) return "Maven could not be started (" + tail(text, 1) + ")";
+            if (p.code() != 0 && noPlugin.get()) return "Maven could not get the JaCoCo plugin " + pluginNamed(text) + " (" + said(why(text)) + ")";
+            if (p.code() != 0) return "the run failed (Maven exit " + p.code() + ": " + said(firstError(text)) + ")";
+            String skip = skipsTests(checkout, module, root);
+            String noData = skip != null ? "the build skips its tests (" + skip + ")"
+                    : "the tests may run without it (Surefire's argLine set without @{argLine}, or forkCount 0), or the build's own JaCoCo settings skip it or write its data elsewhere, "
+                            + "or the build skips its tests";
+            Path report = checkout.resolve(module).resolve(Lines.REPORT);
+            return Lines.observed(log, exec.toString(), session, Files.isRegularFile(exec, java.nio.file.LinkOption.NOFOLLOW_LINKS),
+                    Files.isRegularFile(report, java.nio.file.LinkOption.NOFOLLOW_LINKS), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, noData);
+        }
+
+        // Maven's first error, and where it ends in a colon, the line after it that says why.
+        private static String why(String text) {
+            String[] lines = text.split("\\R");
+            for (int i = 0; i < lines.length; i++) {
+                String l = lines[i].strip();
+                if (!l.startsWith("[ERROR]") || l.substring(7).isBlank()) continue;
+                l = l.substring(7).strip();
+                if (l.endsWith(":") && i + 1 < lines.length && lines[i + 1].strip().startsWith("[ERROR]")) {
+                    String next = lines[i + 1].strip().substring(7).strip();
+                    if (!next.isEmpty() && !next.startsWith("->")) l = next;
+                }
+                return l.length() > 300 ? l.substring(0, 300) + "..." : l;
+            }
+            return firstError(text);
+        }
+
+        private static String said(String reason) {
+            return reason == null || reason.isBlank() ? "it said nothing" : reason;
+        }
+
+        private static String pluginNamed(String text) {
+            java.util.regex.Matcher m = PLUGIN_NAME.matcher(text);
+            String best = "org.jacoco:jacoco-maven-plugin";
+            for (int n = 0; n < 200 && m.find(); n++) if (m.group().length() > best.length()) best = m.group();
+            return best;
+        }
+
+        // Where the build's settings say its tests are skipped: Maven's own options file, MAVEN_ARGS and MAVEN_OPTS, the poms from the module up to the root.
+        private static String skipsTests(Path checkout, String module, String root) {
+            for (String dir = root; ; dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "") {
+                Path config = checkout.resolve(dir).resolve(".mvn/maven.config");
+                String said = read(config);
+                if (said != null && SKIP_FLAG.matcher(said).find()) return SKIP_FLAG.matcher(said).results().findFirst().map(r -> r.group()).orElse("") + " in "
+                        + (dir.isEmpty() ? "" : dir + "/") + ".mvn/maven.config";
+                if (dir.isEmpty()) break;
+            }
+            for (String name : List.of("MAVEN_ARGS", "MAVEN_OPTS")) {
+                String v = Proc.ENV.containsKey(name) ? Proc.ENV.get(name) : System.getenv(name);
+                if (v != null && SKIP_FLAG.matcher(v).find()) return name + " sets " + SKIP_FLAG.matcher(v).results().findFirst().map(r -> r.group()).orElse("");
+            }
+            String pom = pomSays(checkout, module, root, SKIP_POM);
+            return pom == null ? null : "skipTests or maven.test.skip set in " + pom + ", outside a profile";
+        }
+
+        // The first pom from the module up to the root that has the text outside comments and outside its profiles, which may be off.
+        private static String pomSays(Path checkout, String module, String root, Pattern text) {
+            for (String dir = module; ; dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "") {
+                String pom = read(checkout.resolve(dir).resolve("pom.xml"));
+                if (pom != null && text.matcher(PROFILES.matcher(Integrity.withoutComments(pom)).replaceAll("")).find()) return (dir.isEmpty() ? "" : dir + "/") + "pom.xml";
+                if (dir.equals(root) || dir.isEmpty()) break;
+            }
+            return null;
+        }
+
+        private static String read(Path file) {
+            try {
+                return Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.size(file) <= 4L << 20 ? Files.readString(file) : null;
+            } catch (IOException | RuntimeException e) {
+                return null;
+            }
+        }
+
+        // Where a pom names the plugin, the goals are given without a version, so that Maven takes the build's own.
+        private static String jacoco(Path checkout, String module, String root) {
+            for (String dir = module; ; dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "") {
+                String pom = read(checkout.resolve(dir).resolve("pom.xml"));
+                if (pom != null && NAMES_JACOCO.matcher(Integrity.withoutComments(pom)).find()) return "org.jacoco:jacoco-maven-plugin:";
+                if (dir.equals(root) || dir.isEmpty()) break;
+            }
+            return "org.jacoco:jacoco-maven-plugin:" + Lines.JACOCO + ":";
         }
 
         static String reactorRoot(Path checkout, String module) {
