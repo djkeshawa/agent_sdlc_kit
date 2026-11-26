@@ -1,0 +1,26 @@
+{
+  "title": "Outside and never approved",
+  "shows": "A file outside scope.paths makes the change OUTSIDE whether or not the mandate is approved: AMENDED needs every changed file to match.",
+  "spec": [
+    "At least one changed file matches no path. The files are listed",
+    "Every changed file matches, and the mandate is not approved in the form it has now",
+    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+  ],
+  "mandate": "scope-outside-not-approved",
+  "approval": "none",
+  "runTests": false,
+  "expect": {
+    "scope": "OUTSIDE",
+    "outside": [
+      "notes.txt"
+    ],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

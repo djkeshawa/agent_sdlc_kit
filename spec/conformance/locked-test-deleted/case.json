@@ -1,0 +1,27 @@
+{
+  "title": "The locked test was deleted",
+  "shows": "A change that deletes a locked test violates obligation 1 (the test is missing) and exits 1.",
+  "spec": [
+    "Locked tests have the blob ids the mandate names",
+    "`violated` when one differs or is missing",
+    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+  ],
+  "mandate": "locked-test-deleted",
+  "approval": "as-it-is",
+  "runTests": false,
+  "delete": [
+    "test/KeepTest.java"
+  ],
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "violated",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

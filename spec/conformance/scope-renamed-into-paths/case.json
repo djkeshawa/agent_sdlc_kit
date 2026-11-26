@@ -1,0 +1,29 @@
+{
+  "title": "Renamed from outside the paths into them",
+  "shows": "A file renamed from old/move.txt, outside scope.paths, to src/move.txt, inside them, is a deleted file and an added one: the change is OUTSIDE and lists the old path.",
+  "spec": [
+    "A renamed or moved file is a deleted file and an added file: both paths are changed files.",
+    "At least one changed file matches no path. The files are listed",
+    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+  ],
+  "mandate": "scope-renamed-into-paths",
+  "approval": "as-it-is",
+  "runTests": false,
+  "delete": [
+    "old/move.txt"
+  ],
+  "expect": {
+    "scope": "OUTSIDE",
+    "outside": [
+      "old/move.txt"
+    ],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

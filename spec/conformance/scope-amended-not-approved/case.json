@@ -1,0 +1,23 @@
+{
+  "title": "Never approved",
+  "shows": "A change inside scope.paths whose mandate was never approved is AMENDED, and AMENDED does not fail the command.",
+  "spec": [
+    "Every changed file matches, and the mandate is not approved in the form it has now",
+    "`unknown` and `AMENDED` do not fail the command"
+  ],
+  "mandate": "scope-amended-not-approved",
+  "approval": "none",
+  "runTests": false,
+  "expect": {
+    "scope": "AMENDED",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

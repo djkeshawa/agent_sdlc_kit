@@ -1,0 +1,26 @@
+{
+  "title": "pom.xml edited",
+  "shows": "A change that edits pom.xml, inside scope.paths, violates obligation 2 and exits 1.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Build files and runner configuration, for obligation 2: `pom.xml`",
+    "`violated` when one changed.",
+    "That holds for obligations 3 to 5 also when a build file changed; obligation 2 is then still `violated`.",
+    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+  ],
+  "mandate": "build-file-pom",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

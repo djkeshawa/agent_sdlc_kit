@@ -7,7 +7,8 @@ python3 tests/e2e/run.py
 ```
 
 It needs a JDK 17+, git and Python 3 on Linux or macOS (WSL on Windows). No Maven, no network,
-no accounts. The last line is `N/N checks passed`; the exit code is 0 only when all pass.
+no accounts. The flow ends with `N/N checks passed`, and the conformance cases after it with
+`N/N conformance cases passed`; the exit code is 0 only when all pass.
 `flow.py` takes `GIT_*`, `JIRA_*`, `CONFLUENCE_*`, `JENKINS_*`, `SONAR_*` and `*_proxy` of your
 shell out of its environment, so the run stays in its temporary folder and talks to the mock only.
 `--keep` leaves the test project on disk so you can look at `.sdlc/` and the git history.
@@ -15,7 +16,8 @@ shell out of its environment, so the run stays in its temporary folder and talks
 ## What it does
 
 `run.py` starts `mock.py` on a free local port, runs `flow.py` against `template/` in a
-temporary folder, then stops the mock.
+temporary folder, then stops the mock. Then it runs `conformance.py`, whose last line is
+`N/M conformance cases passed`.
 
 | File | Role |
 | --- | --- |
@@ -26,6 +28,7 @@ temporary folder, then stops the mock.
 | `maven.py` | `sdlc check` against real Maven, Surefire and JUnit 4 and 5: `python3 tests/e2e/maven.py BUILD WORKDIR`. Not part of `run.py`; `sh verify/run.sh real` runs it |
 | `vitest-runtime/` | the pinned Vitest that `vitest.py` runs against (`npm ci` there; `verify/run.sh real` does it) |
 | `multi.py` | the multi-component checks (scoping eval, catalog, solution design, stories, contracts, locks, hold-outs), run by `flow.py` in its namespace |
+| `conformance.py` | replays the conformance cases of [spec/conformance](../../spec/conformance/README.md) against `sdlc check --mandate`; `run.py` runs it after the flow |
 | `run.py` | starts and stops everything |
 | `live.py` | the same tool against a real Jira and Confluence test project. Not part of `run.py`; `sh verify/run.sh live` runs it ([below](#the-live-run)) |
 

@@ -1,0 +1,23 @@
+{
+  "title": "** crosses folders",
+  "shows": "The path src/** matches a file two folders below src, so the change is INSIDE.",
+  "spec": [
+    "`**` crosses folders, `*` stays in one.",
+    "The mandate is approved in the form it has now, and every changed file matches `scope.paths`"
+  ],
+  "mandate": "glob-double-star-crosses",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "title": "A mandate that locks no test",
+  "shows": "A mandate that locks no test, and so has no mustStayTrue either, has obligation 1 satisfied and no obligation 4.",
+  "spec": [
+    "When the mandate locks no test, obligation 1 is `satisfied`.",
+    "Without `mustStayTrue`, obligation 4 does not apply and is not part of the verdict."
+  ],
+  "mandate": "no-locked-test",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "absent",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "title": "package.json one folder down",
+  "shows": "A change that edits web/package.json violates obligation 2: build files count at any depth.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "`tsconfig*.json`, at any depth.",
+    "`violated` when one changed.",
+    "That holds for obligations 3 to 5 also when a build file changed; obligation 2 is then still `violated`.",
+    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+  ],
+  "mandate": "build-file-package-json-deep",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}
