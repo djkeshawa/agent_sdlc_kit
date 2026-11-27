@@ -1,0 +1,25 @@
+{
+  "title": "A test helper locked beside what must stay true",
+  "shows": "The change edits the helper that the mustStayTrue test reads its expected value from, so that the test passes on both sides; the mandate locks the helper too, so obligation 1 is violated, while obligation 4, which takes the helper from the base before the change, is satisfied.",
+  "spec": [
+    "Lock the helper too, by naming it in `oracle.locked`: obligation 1 is then `violated` when the change edits it.",
+    "`violated` when one differs or is missing"
+  ],
+  "mandate": "vitest-truth-helper-locked",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "violated",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "satisfied",
+      "5": "satisfied"
+    },
+    "exit": 1,
+    "sensitive": 1
+  }
+}

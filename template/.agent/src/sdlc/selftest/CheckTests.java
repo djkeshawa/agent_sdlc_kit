@@ -189,6 +189,7 @@ final class CheckTests {
         check("check: where vitest says a failure was thrown is read from the first line of its stack, and kept for an error and for an assertion",
                 sdlc.check.Runners.vitestThrown(xml, none, "src/ns.test.js").equals("twice: TypeError at src/ns.test.js:3:35; deep bug: TypeError at Module.deep src/calc.js:10:14; "
                         + "assert: AssertionError at src/ns.test.js:14:45; later:  at "));
+        vitestUnloaded(repo, xml, none);
         vitestRetries(repo, xml, retries, none);
         vitestNames(xml, retries, none);
         vitestReporterRuns(repo);
@@ -225,6 +226,46 @@ final class CheckTests {
         try (Stream<Path> s = Files.walk(m)) {
             for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
         }
+    }
+
+    // Vitest 3.2 reports a file that does not load as one failed case named after the file, as it would a failed test titled like the file.
+    private static void vitestUnloaded(Path repo, Path xml, Path none) throws IOException {
+        String one = """
+                <?xml version="1.0" encoding="UTF-8" ?>
+                <testsuites name="vitest tests" tests="1" failures="1" errors="0" time="0">
+                    <testsuite name="src/half.test.js" timestamp="2026-11-27T05:26:43.186Z" hostname="h" tests="1" failures="%s" errors="0" skipped="0" time="0">
+                        <testcase classname="src/half.test.js" name="%s" time="0">
+                            %s
+                        </testcase>
+                    </testsuite>
+                </testsuites>
+                """;
+        String failure = "<failure message=\"%s\" type=\"Error\">Error: %s</failure>";
+        String gone = "Cannot find module &apos;./twice.js&apos; imported from &apos;/w/src/half.test.js&apos;";
+        Path account = repo.resolve("account.json");
+        Files.writeString(account, "{\"tests\":[]}");
+        java.util.function.BiFunction<String, Path, String> said = (xmlText, acc) -> {
+            try {
+                Files.writeString(xml, xmlText);
+                return sdlc.check.Runners.vitestUnloaded(xml, acc, "src/half.test.js");
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+        check("vitest load: a file reported as one failed case named after it, that vitest's account of its tests does not list, did not load",
+                said.apply(one.formatted("1", "src/half.test.js", failure.formatted(gone, gone)), account).equals("did not load: Cannot find module './twice.js' imported from "
+                        + "'/w/src/half.test.js'"));
+        Files.writeString(account, "{\"tests\":[{\"file\":\"src/half.test.js\",\"name\":\"src/half.test.js\",\"state\":\"fail\",\"retryCount\":0,\"retry\":0}]}");
+        check("vitest load: a failed test titled like its file, that the account lists, is a test, not a file that did not load",
+                said.apply(one.formatted("1", "src/half.test.js", failure.formatted("expected 4 to be 3", "expected 4 to be 3")), account).equals("loaded"));
+        Files.writeString(account, "{\"tests\":[]}");
+        check("vitest load: a passing case named after its file is not a file that did not load", said.apply(one.formatted("0", "src/half.test.js", ""), account).equals("loaded"));
+        check("vitest load: vitest's words for a file that holds no test are not a file that did not load",
+                said.apply(one.formatted("1", "src/half.test.js", failure.formatted("No test suite found in file /w/src/half.test.js", "No test suite found")), account).equals("loaded"));
+        check("vitest load: without the account, a failed case named after its file is not said to be a file that did not load",
+                said.apply(one.formatted("1", "src/half.test.js", failure.formatted(gone, gone)), none).equals("loaded"));
+        check("vitest load: a failed case named otherwise is a test", said.apply(one.formatted("1", "zero", failure.formatted(gone, gone)), account).equals("loaded"));
+        Files.delete(account);
     }
 
     private static void vitestRetries(Path repo, Path xml, Path retries, Path none) throws IOException {
@@ -836,6 +877,21 @@ final class CheckTests {
             check("thrown: the same, thrown inside the code under test, is a fault of that code: counted as sensitive by an exception (" + said + ")",
                     inCode.contains("  1 fails before the change by an exception, not by a check, and passes after it\n      tests/crash.t  [self test]\n        twice: threw " + type
                             + " before the change\n") && !inCode.contains("could not be judged") && code == 0);
+        }
+        // a frame names the code under test only where that is certain: a path may hold spaces, so each reading of it is looked at
+        for (String frame : new String[] {"call~src/test/my~helper.js:2:12", "src/test/my~helper.js:2:12", "C:\\proj\\src\\test\\helpers.js:3:5", "C:\\proj\\src\\calc.js:3:5",
+                "src/calc.test.js?v=123:1:1", "file:///work/src/calc.js:1:1", "../shared/lib.js:1:1", "/work/src/calc.js:1:1", "<anonymous>", "Module.deep~at~<anonymous>", "<anonymous>:1:1", "node:internal/process/task_queues:95:5"}) {
+            write(repo, "tests/crash.t", "twice: jsthrows-unless fixed TypeError " + frame + " twice is not a function\n");
+            String unsure = report(Map.of("selftest-runner", "true", "runs", "1"));
+            check("thrown: a frame that is not certainly a file of the code under test (" + frame + ") leaves a test that met code that did not exist unknown",
+                    unsure.contains("  1 could not be judged\n      tests/crash.t  [self test]\n        twice: before the change it threw TypeError (\"twice is not a function\") at "
+                            + frame.replace('~', ' ') + ", not inside the code under test") && !unsure.contains("by an exception") && code == 0);
+        }
+        for (String frame : new String[] {"inner~src/lib/a~b.js:4:2", "src\\calc.js:1:1", "calc.js:1:1", "Object.<anonymous>~src/calc.js:9:1"}) {
+            write(repo, "tests/crash.t", "twice: jsthrows-unless fixed TypeError " + frame + " twice is not a function\n");
+            String sure = report(Map.of("selftest-runner", "true", "runs", "1"));
+            check("thrown: a frame that is certainly a file of the code under test (" + frame + ") counts it as sensitive by an exception",
+                    sure.contains("  1 fails before the change by an exception, not by a check, and passes after it\n") && !sure.contains("could not be judged") && code == 0);
         }
         for (String said : new String[] {"TypeError x is not iterable", "TypeError Cannot set properties of undefined (setting 'y')", "RangeError twice is not a function",
                 "Error twice is not defined", "TypeError is not a function"}) {

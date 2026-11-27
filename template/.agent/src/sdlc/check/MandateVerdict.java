@@ -141,9 +141,11 @@ final class MandateVerdict {
                     State b = outcome(then, t.test(), ""), a = outcome(now, t.test(), "");
                     String said = "\"" + t.is() + "\": " + t.test() + " ";
                     if (b == State.SATISFIED && a == State.SATISFIED) held++;
-                    else if (a == State.VIOLATED) bad.add(said + "fails after the change" + inRuns(now, a, t.test(), ""));
+                    else if (a == State.VIOLATED) bad.add(said + (stopped(now, t.test()) != null ? "stopped in its set-up after the change (" + stopped(now, t.test()) + ")"
+                            : "fails after the change") + inRuns(now, a, t.test(), ""));
                     else if (b == State.VIOLATED) bad.add(said + failed(before.get(t.test())) + " " + (same(change, t.test()) ? "before the change" : "on the code before the change, as the change has it")
                             + (alone.contains(t.test()) ? " (run alone, as the tests that must stay true did not compile or load together there)" : "") + ", so it does not describe what was true");
+                    else if (blobAt(change.head, t.test()) == null) unknown.add(said + "was deleted by the change, so it does not run after it");
                     else if (a != State.SATISFIED) unknown.add(said + why(now, a, t.test(), ""));
                     else unknown.add(said + why(then, b, t.test(), "") + " before the change");
                 }
@@ -271,7 +273,8 @@ final class MandateVerdict {
 
     private static String failed(FileRun run) {
         if (run.problem() != null) return run.problem();
-        return unloaded(run) != null ? "did not load (" + brief(unloaded(run)) + ")" : "fails";
+        if (run.unloaded() != null) return "did not load (" + brief(run.unloaded()) + ")";
+        return setUp(run) != null ? "stopped in its set-up (" + setUp(run) + ")" : "fails";
     }
 
     private static boolean same(Change change, String path) {
@@ -279,22 +282,34 @@ final class MandateVerdict {
         return was != null && was.equals(blobAt(change.head, path));
     }
 
-    private static final Pattern NO_TEST = Pattern.compile("No test suite found in file .*|No test found in suite .*");
+    // Surefire reports a JVM test class that stopped in its set-up (JUnit 5's @BeforeAll, JUnit 4's @BeforeClass, an invalid class) as a failed case
+    // of the class with no name, or JUnit 4's "initializationError", in place of its tests; a class skipped whole has its tests skipped instead.
+    private static String setUp(FileRun run) {
+        for (JUnitXml.Case c : run.cases()) {
+            boolean failed = c.status() == Status.FAILED || c.status() == Status.ERRORED;
+            if (failed && (c.name().isEmpty() || c.name().equals("initializationError"))) {
+                String type = c.type().isBlank() ? "an error" : c.type().substring(c.type().lastIndexOf('.') + 1);
+                return type + (c.message().isBlank() ? "" : ": " + brief(c.message()));
+            }
+        }
+        return null;
+    }
 
-    // Vitest reports a file that does not load as one failed case named after the file; and a file without tests the same way, in its own words.
-    private static String unloaded(FileRun run) {
-        if (run.cases().size() != 1) return null;
-        JUnitXml.Case c = run.cases().get(0);
-        boolean failed = c.status() == Status.FAILED || c.status() == Status.ERRORED;
-        return failed && c.name().equals(c.suite()) && !NO_TEST.matcher(c.message().strip()).matches() ? c.message() : null;
+    private static String stopped(List<FileRun> runs, String path) {
+        if (!java(path)) return null;
+        return runs.stream().filter(r -> r != null && r.problem() == null && setUp(r) != null).map(MandateVerdict::setUp).findFirst().orElse(null);
+    }
+
+    private static boolean java(String path) {
+        return path.endsWith(".java");
     }
 
     private static State outcome(FileRun run, String path, String name) {
         if (run == null) return State.UNKNOWN;
         if (run.problem() != null) return run.broken() ? State.VIOLATED : State.UNKNOWN;
-        if (unloaded(run) != null) return State.VIOLATED;
+        if (run.unloaded() != null) return State.VIOLATED;
         List<JUnitXml.Case> cases = cases(run, path, name);
-        if (cases.isEmpty()) return State.UNKNOWN;
+        if (cases.isEmpty()) return java(path) && setUp(run) != null ? State.VIOLATED : State.UNKNOWN;
         if (cases.stream().anyMatch(c -> c.status() == Status.FAILED || c.status() == Status.ERRORED)) return State.VIOLATED;
         if (run.retriesUnknown() != null) return State.UNKNOWN;
         return cases.stream().allMatch(c -> c.status() == Status.PASSED && !c.retried()) ? State.SATISFIED : State.UNKNOWN;
@@ -315,8 +330,10 @@ final class MandateVerdict {
     private static String why(FileRun run, String path, String name) {
         if (run == null) return "has no runner in this version, or does not exist";
         if (run.problem() != null) return run.problem();
-        if (unloaded(run) != null) return (name.isEmpty() ? "did not load" : "is in a file that did not load") + " (" + brief(unloaded(run)) + ")";
+        if (run.unloaded() != null) return (name.isEmpty() ? "did not load" : "is in a file that did not load") + " (" + brief(run.unloaded()) + ")";
         List<JUnitXml.Case> cases = cases(run, path, name);
+        if (java(path) && setUp(run) != null && (name.isEmpty() || cases.isEmpty())) return (name.isEmpty() ? "stopped" : "is in a class that stopped")
+                + " in its set-up (" + setUp(run) + "), so the class ran none of its tests";
         if (cases.isEmpty()) return "was not found among the tests that ran, or more than one test has that name";
         for (JUnitXml.Case c : cases) {
             if (c.status() == Status.FAILED) return "fails" + (c.message().isBlank() ? "" : ": " + brief(c.message()));

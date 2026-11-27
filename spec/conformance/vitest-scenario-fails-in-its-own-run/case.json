@@ -1,0 +1,25 @@
+{
+  "title": "A scenario that fails only in the run of the mandate's tests",
+  "shows": "The scenario is a new test that fails in its first run after the change, the run of the mandate's tests, and passes in every run of obligation 5: obligation 3 is violated, and obligation 5, which reads its own runs only, is satisfied; exit 1.",
+  "spec": [
+    "A scenario or a `mustStayTrue` test that fails in any of them fails after the change, and the line says in how many of the runs; it passes only where it passes in every one of them.",
+    "Obligation 5 reads its own runs only, not the run of the mandate's tests, so a test of the change that fails only in that run makes obligation 3 `violated` while the line of obligation 5 can say that it passes after the change; the command fails all the same."
+  ],
+  "mandate": "vitest-scenario-fails-in-its-own-run",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "violated",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 1,
+    "sensitive": 1
+  }
+}

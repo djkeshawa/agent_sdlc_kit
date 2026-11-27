@@ -269,7 +269,32 @@ final class MandateFlowTests {
         check("mandate: more than eight of them that do not compile together are not run alone, and are unknown with the reason",
                 manyOut.contains("unknown   what must stay true passes before and after: 0 of 9") && manyOut.contains("\"m9 holds\": tests/many9.t does not compile or load beside the "
                         + "other tests that must stay true, and more than 8 did not, so none was run alone before the change"));
-        for (int i = 1; i <= 9; i++) Files.delete(repo.resolve("tests/many" + i + ".t"));
+        Files.delete(repo.resolve("tests/many9.t"));
+        String eight = Files.readString(repo.resolve("docs/mandates/pair.json")).replace(", { \"is\": \"m9 holds\", \"test\": \"tests/many9.t\" }", "")
+                .replaceAll(", \"tests/many9.t\": \"[0-9a-f]+\"", "");
+        write(repo, "docs/mandates/pair.json", eight);
+        String eightOut = verdictOf("pair");
+        check("mandate: eight of them that do not compile together are each run alone",
+                eightOut.contains("violated  what must stay true passes before and after: 0 of 8") && eightOut.contains("\"m8 holds\": tests/many8.t does not compile on the code before "
+                        + "the change, as the change has it (run alone,") && !eightOut.contains("none was run alone"));
+        for (int i = 1; i <= 8; i++) Files.delete(repo.resolve("tests/many" + i + ".t"));
+        write(repo, "tests/keep.t", "stays: folder-needs fixed\n");
+        write(repo, "tests/held.t", "kept: pass\n");
+        write(repo, "docs/mandates/pair.json", """
+                {
+                  "mandate": "v0",
+                  "id": "pair",
+                  "intent": "Two things stay true",
+                  "mustStayTrue": [ { "is": "it stays", "test": "tests/keep.t" }, { "is": "it is held", "test": "tests/held.t" } ],
+                  "scope": { "paths": ["prod.txt", "tests/**", "docs/**"] },
+                  "oracle": { "scenarios": ["tests/fix.t#fixed"], "locked": { "tests/keep.t": "%s", "tests/held.t": "%s" } }
+                }
+                """.formatted(keep, Proc.run(repo, "git", "hash-object", "--", "tests/held.t").out().strip()));
+        String editedPair = verdictOf("pair");
+        check("mandate: a test that must stay true run alone before the change has the others there as the base has them, not as the change edited them",
+                editedPair.contains("violated  what must stay true passes before and after: 1 of 2") && editedPair.contains("\"it stays\": tests/keep.t does not compile on the code before the "
+                        + "change, as the change has it (run alone,") && !editedPair.contains("\"it is held\""));
+        write(repo, "tests/keep.t", "stays: pass\n");
         Files.delete(repo.resolve("docs/mandates/pair.json"));
         Files.delete(repo.resolve("tests/held.t"));
         write(repo, "tests/keep.t", "stays: needs fixed\n");
@@ -303,7 +328,78 @@ final class MandateFlowTests {
         String empty = verdict();
         check("mandate: a scenario named in a file that loads and holds no test is not found, not violated",
                 empty.contains("unknown   scenarios found, ran and passed: 0 of 1") && empty.contains("tests/fix.t#fixed was not found among the tests that ran"));
+        write(repo, "tests/fix.t", "tests/fix.t: fails-with fixed\na test titled like its file\n");
+        String titled = verdict();
+        check("mandate: a failed test titled like its file is not a file that did not load: a scenario that names another test of it is not found",
+                titled.contains("unknown   scenarios found, ran and passed: 0 of 1") && titled.contains("tests/fix.t#fixed was not found among the tests that ran")
+                && !titled.contains("did not load"));
+        write(repo, "tests/fix.t", "tests/fix.t: pass\n");
+        String passing = verdict();
+        check("mandate: nor is a passing case named after its file", passing.contains("unknown   scenarios found, ran and passed: 0 of 1") && !passing.contains("did not load"));
+        write(repo, "tests/fix.t", "fixed: breaks-once fixed\n");
+        String firstRun = verdict();
+        check("mandate: a scenario that fails only in the run of the mandate's tests is violated, said with the runs",
+                firstRun.contains("violated  scenarios found, ran and passed: 0 of 1") && firstRun.contains("tests/fix.t#fixed fails: expected something else (in 1 of 2 runs after the change)"));
+        write(repo, "tests/fix.t", "fixed: fails-call 3 fixed\n");
+        String third = report(Map.of("mandate", "fix", "selftest-runner", "true", "runs", "2"));
+        check("mandate: and so is one that fails only in a repeat run the witness made after the change",
+                third.contains("violated  scenarios found, ran and passed: 0 of 1") && third.contains("tests/fix.t#fixed fails: expected something else (in 1 of 3 runs after the change)"));
         write(repo, "tests/fix.t", "fixed: needs fixed\n");
+        Files.delete(repo.resolve("tests/keep.t"));
+        String keptGone = verdict();
+        check("mandate: a test that must stay true that the change deletes is unknown, and the line says the change deleted it",
+                keptGone.contains("unknown   what must stay true passes before and after: 0 of 1") && keptGone.contains("\"the old behaviour holds\": tests/keep.t was deleted by the change, "
+                        + "so it does not run after it") && keptGone.contains("tests/keep.t is gone"));
+        write(repo, "tests/keep.t", "stays: pass\n");
+
+        String jvm = "tests/jvm/demo/HalfTest.java", jvmKeep = "tests/jvm/demo/KeepTest.java";
+        write(repo, jvm, "package demo;\n\n: fails-with fixed\nzero: pass-without fixed\n");
+        write(repo, jvmKeep, "package demo;\n\n: needs fixed\nkept: pass\n");
+        String jvmLock = Proc.run(repo, "git", "hash-object", "--", jvmKeep).out().strip();
+        write(repo, "docs/mandates/setup.json", """
+                {
+                  "mandate": "v0",
+                  "id": "setup",
+                  "intent": "The set-up holds",
+                  "mustStayTrue": [ { "is": "it is kept", "test": "%s" } ],
+                  "scope": { "paths": ["prod.txt", "tests/**", "docs/**"] },
+                  "oracle": { "scenarios": ["%s#zero", "%s"], "locked": { "%s": "%s" } }
+                }
+                """.formatted(jvmKeep, jvm, jvm, jvmKeep, jvmLock));
+        String setUp = verdictOf("setup");
+        check("mandate: a JVM scenario whose class stops in its set-up after the change is violated, by name and as a whole file, and the line says the class ran none of its tests",
+                setUp.contains("violated  scenarios found, ran and passed: 0 of 2") && setUp.contains(jvm + "#zero is in a class that stopped in its set-up (AssertionError: expected "
+                        + "something else), so the class ran none of its tests") && setUp.contains(jvm + " stopped in its set-up (AssertionError: expected something else), so the "
+                        + "class ran none of its tests"));
+        check("mandate: a test that must stay true whose class stops in its set-up before the change does not describe what was true",
+                setUp.contains("violated  what must stay true passes before and after: 0 of 1") && setUp.contains("\"it is kept\": " + jvmKeep + " stopped in its set-up (AssertionError: "
+                        + "expected something else) on the code before the change, as the change has it, so it does not describe what was true"));
+        write(repo, jvm, "package demo;\n\ninitializationError: fails-with fixed\nzero: pass-without fixed\n");
+        write(repo, jvmKeep, "package demo;\n\n: fails-with fixed\nkept: pass-without fixed\n");
+        write(repo, "docs/mandates/setup.json", Files.readString(repo.resolve("docs/mandates/setup.json")).replace(jvmLock,
+                Proc.run(repo, "git", "hash-object", "--", jvmKeep).out().strip()));
+        String init = verdictOf("setup");
+        check("mandate: so is one that JUnit 4 reports as initializationError", init.contains(jvm + "#zero is in a class that stopped in its set-up"));
+        check("mandate: and a test that must stay true whose class stops in its set-up after the change fails after it, said so",
+                init.contains("\"it is kept\": " + jvmKeep + " stopped in its set-up after the change (AssertionError: expected something else)"));
+        write(repo, jvm, "package demo;\n\n: skip\nzero: skip\n");
+        String skippedClass = verdictOf("setup");
+        check("mandate: a class skipped whole is not a set-up that failed: its scenario stays unknown", skippedClass.contains(jvm + "#zero is skipped")
+                && !skippedClass.contains(jvm + "#zero is in a class that stopped"));
+        write(repo, "docs/mandates/setupone.json", "{\"mandate\":\"v0\",\"id\":\"setupone\",\"intent\":\"The set-up holds\",\"scope\":{\"paths\":[\"tests/**\",\"prod.txt\",\"docs/**\"]},"
+                + "\"oracle\":{\"scenarios\":[\"" + jvm + "#zero\"]}}");
+        write(repo, jvm, "package demo;\n\n: fails-with fixed\nzero: pass-without fixed\n");
+        String byName = verdictOf("setupone");
+        check("mandate: by name alone, a scenario whose class stops in its set-up after the change is violated", byName.contains("violated  scenarios found, ran and passed: 0 of 1")
+                && byName.contains(jvm + "#zero is in a class that stopped in its set-up"));
+        write(repo, jvm, "package demo;\n\n: skip\n");
+        String ignoredClass = verdictOf("setupone");
+        check("mandate: a class skipped whole that reports one skipped case with no name (JUnit 4's @Ignore) stays unknown: its scenario is not found",
+                ignoredClass.contains("unknown   scenarios found, ran and passed: 0 of 1") && ignoredClass.contains(jvm + "#zero was not found among the tests that ran"));
+        Files.delete(repo.resolve("docs/mandates/setupone.json"));
+        Files.delete(repo.resolve(jvm));
+        Files.delete(repo.resolve(jvmKeep));
+        Files.delete(repo.resolve("docs/mandates/setup.json"));
 
         write(repo, "tests/other.t", "on: skip\n");
         String weakened = verdict();

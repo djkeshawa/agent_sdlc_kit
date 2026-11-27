@@ -227,7 +227,7 @@ final class Witness {
         Map<String, FileRun> out = new LinkedHashMap<>();
         for (Map.Entry<String, FileRun> e : runner.run(dir, files, timeout).entrySet()) {
             FileRun r = e.getValue();
-            out.put(e.getKey(), r == null ? null : new FileRun(r.cases().stream().sorted(ORDER).toList(), r.problem(), r.broken(), r.retriesUnknown(), r.timedOut(), r.alone()));
+            out.put(e.getKey(), r == null ? null : new FileRun(r.cases().stream().sorted(ORDER).toList(), r.problem(), r.broken(), r.retriesUnknown(), r.timedOut(), r.alone(), r.unloaded()));
         }
         return out;
     }
@@ -1684,14 +1684,34 @@ final class Witness {
     // returned, so both count as such, unless the first place of the stack that Vitest gives is a file of the code under test.
     private static final java.util.regex.Pattern MISSING = java.util.regex.Pattern.compile("TypeError: (.+ is not a function|.+ is not a constructor"
             + "|Cannot read properties of (undefined|null) \\(reading .+\\))|ReferenceError: .+ is not defined");
-    private static final java.util.regex.Pattern FRAME = java.util.regex.Pattern.compile("(?:.* )?(\\S+?):\\d+:\\d+");
+    private static final java.util.regex.Pattern FRAME = java.util.regex.Pattern.compile("(.+):\\d+:\\d+");
+    private static final java.util.regex.Pattern PATH = java.util.regex.Pattern.compile("[^\\s?#]+\\.[A-Za-z0-9]+");
 
     static boolean missing(JUnitXml.Case p) {
         if (!MISSING.matcher(p.type().strip() + ": " + p.message().strip()).matches()) return false;
-        java.util.regex.Matcher at = FRAME.matcher(p.frame());
-        if (!at.matches()) return true;
-        String path = at.group(1);
-        return Runners.Vitest.testSide(path) || ("/" + path).contains("/node_modules/");
+        return !inCode(p.frame());
+    }
+
+    // Whether a frame certainly names a file of the code under test. Between the sign and ":line:column" Vitest writes a path, or a function's name and
+    // a path, and a path may hold spaces: so the whole text and each part after a space may be the path. It is the code under test only where some part
+    // can be a path of the project, and no part is a test file, a test support file, in node_modules, or outside the project.
+    static boolean inCode(String frame) {
+        java.util.regex.Matcher at = FRAME.matcher(frame.strip());
+        if (!at.matches()) return false;
+        String text = at.group(1);
+        List<String> parts = new ArrayList<>(List.of(text));
+        for (int i = text.indexOf(' '); i >= 0; i = text.indexOf(' ', i + 1)) parts.add(text.substring(i + 1));
+        boolean path = false;
+        for (String part : parts) {
+            String p = part.replace('\\', '/');
+            if (p.matches("[A-Za-z][A-Za-z0-9+.-]+:.*")) return false;
+            int query = p.indexOf('?');
+            if (query >= 0) p = p.substring(0, query);
+            if (p.startsWith("/") || p.matches("[A-Za-z]:/.*") || p.equals("..") || p.startsWith("../") || p.contains("/../")) return false;
+            if (Runners.Vitest.testSide(p) || ("/" + p).contains("/node_modules/")) return false;
+            path |= PATH.matcher(p).matches() || p.contains("/") && !p.isBlank();
+        }
+        return path;
     }
 
     private static Verdict threw(String f, String name, JUnitXml.Case p, String by) {

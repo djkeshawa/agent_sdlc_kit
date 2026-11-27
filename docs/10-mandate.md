@@ -124,12 +124,14 @@ the test's file after the change: their own run, and the runs the last line made
 change adds or edits. A test that fails in any of them fails, and the detail says in how many runs;
 it passes only where it passes in all of them. A scenario in a Vitest file that does not load after
 the change (Vitest reports one failed case named after the file) is `violated`, the whole file or
-`path#name`. What must stay true is run before the change on the commit the branch started from
+`path#name`; so is a scenario whose JVM class stops in its set-up after the change (`@BeforeAll`,
+`@BeforeClass`), as the class then runs none of its tests. What must stay true is run before the change on the commit the branch started from
 with only its own test files put over it, as they are now: the change's other tests are not there,
 so a new test that calls a method the base does not have cannot stop it from compiling. One that
 fails there, or does not compile or load there, does not describe what was true and is `violated`,
 also where the change edited it; the detail then says it ran as the change has it. Where several
-of them do not compile or load together there, each is run alone there.
+of them do not compile or load together there, each is run alone there. One the change deletes is
+`unknown`, and the detail says the change deleted it.
 
 The last line, the change's own tests, is `violated` when a new test passes before and after the
 change, a changed test fails after it or its file does not compile or load (in any run after
@@ -219,3 +221,11 @@ not fail it; they are there for you to read.
   code host, is the next step.
 - Tests can be run for Maven (Surefire) and Vitest only.
 - `scope.apis` is accepted and not checked.
+- A locked test is locked as one file. What it imports (a helper, a fixture, a resource) is not
+  locked, and the run before the change of what must stay true takes those from the base, so a
+  change can weaken a `mustStayTrue` test through its helper while that line stays `satisfied`.
+  If the helper matters, lock it too: name it in `oracle.locked`, and the first line is then
+  `violated` when the change edits it.
+- The line of the change's own tests reads its own runs, not the run of the scenarios: a test
+  that fails only in that run makes the line of the scenarios `violated` while the last line can
+  say it passes after the change. The command fails all the same.

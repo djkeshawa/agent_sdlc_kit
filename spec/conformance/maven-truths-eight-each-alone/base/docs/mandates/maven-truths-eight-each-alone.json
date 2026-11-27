@@ -1,0 +1,61 @@
+{
+  "mandate": "v0",
+  "id": "maven-truths-eight-each-alone",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**",
+      "core/**",
+      "app/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/CalcTest.java#halves"
+    ],
+    "locked": {
+      "src/test/java/demo/Keep1Test.java": "23a8169cd35dacd3d367c1c41af13d5c43cb110e",
+      "src/test/java/demo/Keep2Test.java": "48cbec60af07371f5f4697247735f0a333179511",
+      "src/test/java/demo/Keep3Test.java": "897c08bea441fe34b1354fb465a8e45a11995bbf",
+      "src/test/java/demo/Keep4Test.java": "fd13573329436241dcbf9f7713782e6d5e0b5181",
+      "src/test/java/demo/Keep5Test.java": "c9f48f1541ab79a04f46e75653aedb24f3e177d6",
+      "src/test/java/demo/Keep6Test.java": "0599578df644ae88c615411b88c41ecd6feb2f46",
+      "src/test/java/demo/Keep7Test.java": "4eeb3ff1806a8022bbb655b29fb53e8e83dc57bd",
+      "src/test/java/demo/Keep8Test.java": "7a63a8a70600f6c91f623d2f5fe5ff2d19eb3d21"
+    }
+  },
+  "mustStayTrue": [
+    {
+      "is": "what Keep1Test.java says",
+      "test": "src/test/java/demo/Keep1Test.java"
+    },
+    {
+      "is": "what Keep2Test.java says",
+      "test": "src/test/java/demo/Keep2Test.java"
+    },
+    {
+      "is": "what Keep3Test.java says",
+      "test": "src/test/java/demo/Keep3Test.java"
+    },
+    {
+      "is": "what Keep4Test.java says",
+      "test": "src/test/java/demo/Keep4Test.java"
+    },
+    {
+      "is": "what Keep5Test.java says",
+      "test": "src/test/java/demo/Keep5Test.java"
+    },
+    {
+      "is": "what Keep6Test.java says",
+      "test": "src/test/java/demo/Keep6Test.java"
+    },
+    {
+      "is": "what Keep7Test.java says",
+      "test": "src/test/java/demo/Keep7Test.java"
+    },
+    {
+      "is": "what Keep8Test.java says",
+      "test": "src/test/java/demo/Keep8Test.java"
+    }
+  ]
+}

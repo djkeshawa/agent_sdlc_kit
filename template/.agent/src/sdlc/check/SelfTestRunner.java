@@ -230,6 +230,8 @@ final class SelfTestRunner implements Runner {
                         case "pass-once" -> call == 1 ? Status.PASSED : Status.SKIPPED;
                         case "fails-with" -> has ? Status.FAILED : Status.PASSED;
                         case "breaks-once" -> has && call == 1 ? Status.FAILED : Status.PASSED;
+                        // "fails-call N X": fails without X, and in the N-th run of its checkout
+                        case "fails-call" -> how.length > 2 && sees.contains(how[2]) && call != Integer.parseInt(how[1]) ? Status.PASSED : Status.FAILED;
                         case "flaky" -> has || call > 1 ? Status.PASSED : Status.FAILED;
                         case "needs", "needs-with", "compile-later", "timeout-later" -> has ? Status.PASSED : Status.FAILED;
                         case "error-unless", "throws-unless" -> has ? Status.PASSED : Status.ERRORED;
@@ -270,7 +272,12 @@ final class SelfTestRunner implements Runner {
                 }
                 if (order == 1 && call % 2 == 0 || order == 2 && call % 2 != 0) java.util.Collections.reverse(cases);
                 boolean untold = Files.readAllLines(checkout.resolve(f)).contains("retries not said");
-                out.put(f, new FileRun(cases, null, false, untold ? "the stand-in runner does not say whether a test passed only when it ran it again" : null));
+                FileRun ran = new FileRun(cases, null, false, untold ? "the stand-in runner does not say whether a test passed only when it ran it again" : null);
+                // as Vitest's: one failed case named after its file is a file that did not load, unless the file says it is a test of that title
+                JUnitXml.Case only = cases.size() == 1 ? cases.get(0) : null;
+                boolean entry = only != null && only.name().equals(only.suite()) && (only.status() == Status.FAILED || only.status() == Status.ERRORED)
+                        && !only.message().startsWith("No test suite found") && !Files.readAllLines(checkout.resolve(f)).contains("a test titled like its file");
+                out.put(f, entry && !untold ? ran.unloaded(only.message()) : ran);
             } catch (IOException e) {
                 out.put(f, FileRun.failed("cannot be read"));
             }

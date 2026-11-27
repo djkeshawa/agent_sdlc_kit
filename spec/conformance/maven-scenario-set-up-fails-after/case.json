@@ -1,0 +1,25 @@
+{
+  "title": "A scenario whose class stops in its set-up after the change",
+  "shows": "After the change the scenario's class stops in its `@BeforeAll`, which Surefire reports as a failed case with no name in place of its tests: the scenario (`path#name`) ran none of its tests, and obligation 3 is violated, exit 1.",
+  "spec": [
+    "`violated` when one fails, or does not compile or load after the change; `unknown` when one is not found, when its name fits more than one test, or when it cannot be run for a reason outside the code (no build tool, a timeout)",
+    "A JVM test class that stops in its set-up (JUnit 5's `@BeforeAll`, JUnit 4's `@BeforeClass`, a class JUnit 4 cannot run), which Surefire reports as a failed case of the class with no name, or as `initializationError`, in place of its tests, runs none of its tests: a scenario in it after the change, the whole file or `path#name`, is `violated`, and so is a `mustStayTrue` test on the side where it happens, while a class skipped whole (`@Disabled`, `@Ignore`) is skipped, not stopped; obligation 5 still reads such a class as one whose tests were not found."
+  ],
+  "mandate": "maven-scenario-set-up-fails-after",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "violated",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 1,
+    "sensitive": 1
+  }
+}

@@ -129,6 +129,10 @@ The expected verdicts do not depend on the versions the kit uses, with these exc
   that file.
 - `vitest-scenario-does-not-load` relies on Vitest reporting a file that does not load as one
   failed case named after the file (`Cannot find module`).
+- `maven-scenario-set-up-fails-after` relies on Surefire 3 reporting a class that stops in
+  `@BeforeAll` as a failed case of the class with no name.
+- The two `vitest-scenario-test-titled-like-file-*` cases rely on the verifier knowing which tests
+  Vitest ran, beside its JUnit report (this one has a reporter of its own for it).
 - `vitest-witness-not-a-function-before` relies on Vitest 3 reporting a call of a name that the
   module does not export as `TypeError: (0 , twice) is not a function`, with the test file as the
   first line of its stack.
@@ -137,10 +141,13 @@ The `pom.xml` of each case names its plugins' versions (Surefire 3.5.2), so that
 the Maven you run do not enter. No case configures a rerun of failing tests (Surefire's
 `rerunFailingTestsCount`) or a retry (Vitest's `retry`), and every test gives the same result
 on every run, so the number of times the verifier runs them does not change the verdict, except
-in `vitest-scenario-fails-in-a-later-run`: its test counts its runs in a file of the folder Vitest
-runs in, and fails from its second run after the change on. That case needs a verifier that runs
-the scenario's file at least twice after the change; this one runs it once for the scenarios and
-again for the change's own tests.
+in three cases whose test counts its runs in a file of the folder Vitest runs in.
+`vitest-scenario-fails-in-a-later-run` fails from its second run after the change on, and needs a
+verifier that runs the scenario's file at least twice after the change; this one runs it once for
+the scenarios and again for the change's own tests. `vitest-scenario-fails-in-its-own-run` fails in
+its first run only, and `vitest-scenario-fails-in-a-repeat-run` in its third only: they need that
+order of runs, and the second also a verifier that runs a sensitive test again (`--runs 2` or
+more).
 
 Approving may rewrite the mandate's file. This kit's approval writes the approver's "this fails
 if" sentence into it. That does not change the verdict: the mandate's own file is not counted
@@ -312,6 +319,16 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `vitest-witness-one-sensitive-one-both` | vitest | Two new tests: one sensitive, one that passes on both sides: obligation 5 `violated`, 1 sensitive | "`violated` when a new test passes on both sides, ..." |
 | `maven-scenario-short-two-classes` | maven | The name `zero` is the short form of a parameterized test of the class and of one of a nested class: it fits two tests, obligation 3 `unknown` | "In `path#name`, `name` is ..."; "... when its name fits more than one test, ..." (row 3) |
 | `vitest-scenario-two-groups-deep` | vitest | The scenario names `halves`, in `describe('a')` in `describe('b')`, by the last part of its title: found, `satisfied`, 1 sensitive | "In `path#name`, `name` is ..." |
+| `vitest-witness-missing-in-support-with-space` | vitest | Before the change a helper of the new test, `src/test/my helper.js`, calls a function the code lacks; the first stack line is `call src/test/my helper.js:2:12`, a test support file when read with its space: not sensitive, obligation 5 `unknown` | "The first place is a file of the code under test only where that is certain: ..." |
+| `maven-scenario-set-up-fails-after` | maven | After the change the scenario's class stops in `@BeforeAll` (Surefire: a failed case with no name): the scenario `path#name` ran none of its tests, obligation 3 `violated`, exit 1 | "A JVM test class that stops in its set-up ..." |
+| `vitest-truth-helper-locked` | vitest | The change edits the helper the `mustStayTrue` test takes its expected value from, so that the test passes on both sides; the mandate locks the helper: obligation 1 `violated`, obligation 4 `satisfied` | "Lock the helper too, by naming it in `oracle.locked`: ..." |
+| `maven-truths-eight-each-alone` | maven | Eight new `mustStayTrue` tests in one module, one calling a method the base lacks: eight are not more than eight, each runs alone before the change, 7 of 8 hold, obligation 4 `violated`; the witness's nine files are more than eight, obligation 5 `unknown` | "... where more than eight do not, none is, ..." (obligation 4); "Where more than eight of them do not, none is run alone, ..." (row 5) |
+| `vitest-scenario-fails-in-its-own-run` | vitest | The scenario fails only in the run of the mandate's tests: obligation 3 `violated`; obligation 5, from its own runs, `satisfied`; exit 1 | "Obligation 5 reads its own runs only, ..." |
+| `vitest-scenario-fails-in-a-repeat-run` | vitest | The scenario fails only in the repeat run of obligation 5: obligations 3 and 5 `violated` | "A scenario or a `mustStayTrue` test that fails in any of them fails after the change, ..." |
+| `vitest-scenario-test-titled-like-file-passes` | vitest | A whole-file scenario whose one test is titled like the file's path and passes: `satisfied`, not a file that did not load | "Vitest reports a failed test titled exactly like its file's path in the same way; ..." |
+| `vitest-scenario-test-titled-like-file-fails` | vitest | That test fails after the change and the scenario names another test of the file: the account lists the test, so the file loaded; not found, obligation 3 `unknown`, exit 0 | the same |
+| `vitest-witness-thrown-in-code-deep` | vitest | Before the change the new test's call throws a `TypeError` three calls deep, in a file of the code: sensitive by an exception, obligation 5 `satisfied` | "For a Vitest test it is a `TypeError` that says ..." |
+| `vitest-witness-reads-what-code-returned` | vitest | Before the change the code returns `undefined` and the test reads a property of it: not told from a call of what did not exist, obligation 5 `unknown` | "The report does not tell a test that calls what does not exist from one that reads what the code returned, ..." |
 
 Where a Maven case has a Vitest twin, only the runner differs, so a verifier whose Maven side and
 Vitest side disagree fails one of the pair. Every case whose obligation 5 is `satisfied` rests on
@@ -413,3 +430,24 @@ to 5 say, and these sentences were added with the change. A case pins each, exce
   do not pass on both sides. (No case: a case of a renamed test beside a sensitive one is `unknown`
   for another rule too.)
 - A scenario holds at most one `#`. (No case: a mandate that is not valid gets no verdict.)
+
+After a second test of that change, these were added, where the tester proved the verifier gave
+more credit than the report allows, or the spec did not say what the verifier does:
+
+- The first stack line is a file of the code under test only where that is certain; a path may
+  hold spaces, and a URL, an absolute path or one that leaves the project is not certain.
+  (`vitest-witness-missing-in-support-with-space`; the other forms in the self tests.)
+- Code under test that throws may be meeting a thing the test passed in; it counts. (No case: the
+  report shows nothing to tell it by.)
+- A JVM class that stops in its set-up after the change makes its scenarios and its
+  `mustStayTrue` test `violated`. (`maven-scenario-set-up-fails-after`; JUnit 4's forms, the
+  whole file and the side before the change of obligation 4, in the self tests.)
+- A failed Vitest test titled like its file is told from a file that did not load by the
+  verifier's account of the tests Vitest ran. (`vitest-scenario-test-titled-like-file-fails`)
+- What a test file and a test support file are, for each runner. (No case of its own.)
+- Obligation 5 reads its own runs only. (`vitest-scenario-fails-in-its-own-run`)
+- More than eight changed test files that do not compile together before the change are not run
+  alone. This was so before; the spec did not say it. (`maven-truths-eight-each-alone`)
+- Why Maven makes the cap of eight reach every `mustStayTrue` test of a module; that a deleted
+  `mustStayTrue` test is said to be deleted; that a locked test's helper is not locked unless the
+  mandate names it. (`vitest-truth-helper-locked` for the last.)
