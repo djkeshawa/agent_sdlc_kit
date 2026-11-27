@@ -1,0 +1,24 @@
+{
+  "title": "What must stay true passes before and after",
+  "shows": "The mustStayTrue test, locked and untouched, passes before the change and after it: obligation 4 is satisfied.",
+  "spec": [
+    "Each `mustStayTrue` test passes before the change and after it",
+    "Locked tests have the blob ids the mandate names"
+  ],
+  "mandate": "maven-truth-holds",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "satisfied",
+      "5": "satisfied"
+    },
+    "exit": 0
+  }
+}

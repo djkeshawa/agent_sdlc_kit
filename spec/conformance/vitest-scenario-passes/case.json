@@ -1,0 +1,29 @@
+{
+  "title": "A scenario the change adds passes after it",
+  "shows": "The scenario is a Vitest test the change adds; it is found, runs and passes after the change, and it fails before the change, so it is also the change's sensitive test.",
+  "spec": [
+    "Each scenario was found, ran and passed after the change",
+    "One or more tests that must pass: `path` (every case in the file) or `path#name` (one case)",
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "Reported with its counts.",
+    "Each sensitive test is listed as approved with the mandate (its file is in `oracle.locked`) or written with the change, and one that threw with the exception",
+    "Obligation 5 is `satisfied` when at least one test of the change fails before it and passes after it, and no rule of its row gives `violated` or `unknown`."
+  ],
+  "mandate": "vitest-scenario-passes",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

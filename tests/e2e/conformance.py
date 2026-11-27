@@ -1,18 +1,28 @@
 #!/usr/bin/env python3
 """Replays the conformance cases of spec/conformance/ against the kit's own verifier.
 
-    python3 tests/e2e/conformance.py [--cases DIR] [--template DIR] [--keep]
+    python3 tests/e2e/conformance.py [--cases DIR] [--template DIR] [--work DIR] [--keep]
+    python3 tests/e2e/conformance.py --runs [--node-modules DIR] [...]
 
 Each case is a folder: base/ (the files before the change), change/ (the files after it), and
 case.json (the mandate, the approval, and the verdict a verifier must give). For each case this
 builds a git repository in a scratch folder by the steps of spec/conformance/README.md, approves
 the mandate through `sdlc mandate approve` at a pseudo terminal where the case says so, runs
 `sdlc check --mandate`, and compares the scope, the five obligations and the exit code with
-case.json. It also runs `sdlc mandate check` on each file of spec/examples. One line per case;
-the last lines are `N/M examples pass sdlc mandate check` and `N/M conformance cases passed`.
-Exit code 0 only when every case and every example passed, and spec/conformance holds at least
-as many cases as verify/conformance-count.txt asks for. Needs a JDK 17+, git 2.32+ and Python 3
-on Linux or macOS (a pseudo terminal).
+case.json.
+
+Without --runs it replays the cases that run no test, with `--no-run`, and runs `sdlc mandate
+check` on each file of spec/examples; the last lines are `N/M examples pass sdlc mandate check`
+and `N/M conformance cases passed`. With --runs it replays the cases that run tests, each with
+the runner it names: Maven is `mvn` on the PATH, Vitest is node on the PATH with the
+node_modules folder of --node-modules (it holds vitest). A case whose runner is not there is
+NOT RUN, never passed; the last line is `N/M conformance runs passed`, after
+`K conformance runs not run: ...` when K > 0. A case.json that cannot be read fails both.
+
+Exit code 0 only when every case of the set (and every example) passed, and spec/conformance
+holds at least as many cases of the set as verify/conformance-count.txt (verify/
+conformance-runs-count.txt with --runs) asks for; 2 when none failed but one was not run; 1
+otherwise. Needs a JDK 17+, git 2.32+ and Python 3 on Linux or macOS (a pseudo terminal).
 """
 import argparse
 import json
@@ -32,14 +42,18 @@ SPEC = ROOT / "spec" / "mandate-v0.md"
 CASES = ROOT / "spec" / "conformance"
 EXAMPLES = ROOT / "spec" / "examples"
 COUNT = ROOT / "verify" / "conformance-count.txt"
+RUNS_COUNT = ROOT / "verify" / "conformance-runs-count.txt"
 
 SCOPES = ("INSIDE", "AMENDED", "OUTSIDE")
 RESULTS = ("satisfied", "violated", "unknown", "not run")
 APPROVALS = ("none", "as-it-is", "then-edited")
 PARTS = ("base", "change", "later", "uncommitted", "case.json")
-TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "delete": list, "alsoApproved": list, "expect": dict}
-TOP_OPTIONAL = {"delete", "alsoApproved"}
-EXPECT = {"scope": str, "outside": list, "obligations": dict, "exit": int}
+TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "runner": str, "delete": list, "alsoApproved": list, "expect": dict}
+TOP_OPTIONAL = {"runner", "delete", "alsoApproved"}
+LISTS = ("delete", "alsoApproved")
+# the runners a case with runTests may name, and the file of its project that each needs in base/
+RUNNERS = {"maven": "pom.xml", "vitest": "package.json"}
+EXPECT = {"scope": str, "outside": list, "obligations": dict, "exit": int, "sensitive": int}
 OBLIGATIONS = ("1", "2", "3", "4", "5")
 # the spec lets one obligation be no part of the verdict: 4, when the mandate has no mustStayTrue
 ABSENT = "absent"
@@ -187,9 +201,8 @@ def read_case(folder, units):
         raise Broken("case.json: mandate must be a mandate id")
     if case["approval"] not in APPROVALS:
         raise Broken("case.json: approval must be one of %s, not %r" % (", ".join(APPROVALS), case["approval"]))
-    if case["runTests"] is not False:
-        raise Broken("case.json: runTests must be false: this replay runs no test yet")
-    for key in TOP_OPTIONAL:
+    project(folder, case)
+    for key in LISTS:
         if key in case and (not case[key] or not all(exact(p, str) for p in case[key])):
             raise Broken("case.json: %s must be a list of one or more texts" % key)
     delete = case.get("delete", [])
@@ -215,7 +228,7 @@ def read_case(folder, units):
             raise Broken("case.json: alsoApproved names %r, which is not another mandate of base/" % other)
 
     exp = case["expect"]
-    typed(exp, EXPECT, set(), "expect.")
+    typed(exp, EXPECT, {"sensitive"}, "expect.")
     if exp["scope"] not in SCOPES:
         raise Broken("case.json: expect.scope must be one of %s, not %r" % (", ".join(SCOPES), exp["scope"]))
     if not all(exact(p, str) for p in exp["outside"]):
@@ -228,12 +241,45 @@ def read_case(folder, units):
     for k in OBLIGATIONS:
         if not exact(obl[k], str) or obl[k] not in RESULTS and not (k == "4" and obl[k] == ABSENT):
             raise Broken("case.json: obligation %s must be one of %s%s, not %r" % (k, ", ".join(RESULTS), " or absent" if k == "4" else "", obl[k]))
+    not_run = [k for k in OBLIGATIONS if obl[k] == "not run"]
+    if case["runTests"] and not_run:
+        raise Broken("case.json: runTests is true, so no obligation is not run, but %s %s" % (" and ".join(not_run), "is" if len(not_run) == 1 else "are"))
+    if not case["runTests"] and any(obl[k] not in ("not run", ABSENT) for k in ("3", "4", "5")):
+        raise Broken("case.json: runTests is false, so obligations 3 to 5 are not run (4 may be absent)")
+    if "sensitive" in exp and (exp["sensitive"] < 0 or not case["runTests"] or obl["2"] == "violated"):
+        raise Broken("case.json: expect.sensitive is a number of tests, 0 or more, and only for a case that runs tests with its build unchanged")
     if exp["exit"] not in (0, 1):
         raise Broken("case.json: expect.exit must be 0 or 1")
     forced = exp["scope"] == "OUTSIDE" or "violated" in obl.values()
     if exp["exit"] != (1 if forced else 0):
         raise Broken("case.json: expect.exit %d is not what the spec's rule gives for this verdict (1 for OUTSIDE or a violated obligation, else 0)" % exp["exit"])
     return case
+
+
+def project(folder, case):
+    """A case that runs tests names its runner and holds the project that runner builds; one that runs none names no runner."""
+    if not case["runTests"]:
+        if "runner" in case:
+            raise Broken("case.json: runner is only for a case whose runTests is true")
+        return
+    runner = case.get("runner")
+    if runner not in RUNNERS:
+        raise Broken("case.json: runTests is true, so runner must be one of %s, not %r" % (", ".join(RUNNERS), runner))
+    need = folder / "base" / RUNNERS[runner]
+    if not need.is_file():
+        raise Broken("runner %s needs the project's %s in base/: the case holds no project to run" % (runner, RUNNERS[runner]))
+    if runner == "vitest":
+        try:
+            pkg = json.loads(need.read_text(encoding="utf-8"))
+        except ValueError as e:
+            raise Broken("base/package.json is not JSON: %s" % e) from e
+        if not any(isinstance(pkg.get(k), dict) and "vitest" in pkg[k] for k in ("dependencies", "devDependencies")):
+            raise Broken("runner vitest needs base/package.json to name vitest among its dependencies")
+    if not [rel for rel in files(folder / "base") + files(folder / "change") if TEST_FILE[runner].fullmatch(rel)]:
+        raise Broken("runner %s needs a test file in base/ or change/ (%s)" % (runner, TEST_FILE[runner].pattern))
+
+
+TEST_FILE = {"maven": re.compile(r"(.*/)?src/test/java/.*\.java"), "vitest": re.compile(r".*\.(test|spec)\.[cm]?[jt]sx?")}
 
 
 def typed(obj, shape, optional, where):
@@ -339,14 +385,17 @@ def build_repo(folder, case, repo, tool):
     overlay(folder / "uncommitted", repo)
 
 
-# The one place that reads the tool's wording: each line of the evidence starts with one of these texts, and ends with the
-# source of its fact. The verdict itself (scope, results, exit code) is data in case.json and does not depend on it.
+# The one place that reads the tool's wording: each line of the evidence is one of these texts, whole, and ends with the
+# source of its fact. When tests ran, obligations 3 and 4 say how many held ("N of M") and 5 gives its counts; when none
+# ran, or the build changed, each has its bare text. The verdict itself (scope, results, exit code) is data in case.json and
+# does not depend on it.
 LINE_OF = {
-    "1": ("locked tests are the files the mandate names", "the mandate locks no tests"),
-    "2": ("build files and test configuration are unchanged",),
-    "3": ("scenarios found, ran and passed",),
-    "4": ("what must stay true passes before and after",),
-    "5": ("the change's own tests", "the change adds or edits no test"),
+    "1": (r"locked tests are the files the mandate names \(\d+\)", r"the mandate locks no tests"),
+    "2": (r"build files and test configuration are unchanged",),
+    "3": (r"scenarios found, ran and passed", r"scenarios found, ran and passed: \d+ of \d+"),
+    "4": (r"what must stay true passes before and after", r"what must stay true passes before and after: \d+ of \d+"),
+    "5": (r"the change's own tests fail before it and pass after it", r"the change's own tests: \d+ fails? before it and pass(es)? after it\b.*",
+          r"the change adds or edits no test this version can run"),
 }
 SOURCE_OF = {"read from git": "independent", "from the change's own test run": "candidate-influenced"}
 DETAIL = " " * 14
@@ -367,13 +416,19 @@ def obligations(out):
         m = re.fullmatch(r"  (satisfied|violated|unknown|not run) +(\S.*?)   \[(read from git|from the change's own test run)\]", line)
         if not m:
             raise RuntimeError("a line of the evidence that is no obligation and no detail of one: %r" % line)
-        which = [k for k, starts in LINE_OF.items() if m.group(2).startswith(starts)]
+        which = [k for k, forms in LINE_OF.items() if any(re.fullmatch(f, m.group(2)) for f in forms)]
         if len(which) != 1:
             raise RuntimeError("cannot tell which obligation this line is: %r" % line)
         if which[0] in got:
             raise RuntimeError("two lines for obligation %s" % which[0])
-        got[which[0]] = (m.group(1), SOURCE_OF[m.group(3)])
+        got[which[0]] = (m.group(1), SOURCE_OF[m.group(3)], sensitive(m.group(2)) if which[0] == "5" else None)
     return got
+
+
+def sensitive(text):
+    """The number of sensitive tests that the line of obligation 5 gives; None when the line gives none (no test ran)."""
+    m = re.match(r"the change's own tests: (\d+) fails? before it", text)
+    return int(m.group(1)) if m else 0 if text == "the change adds or edits no test this version can run" else None
 
 
 OUTSIDE_INDENT = " " * 12
@@ -396,13 +451,27 @@ def scope(out):
 
 
 def verdict_text(scope_value, obl, code):
-    return "%s; %s; exit %s" % (scope_value, ", ".join("%s %s" % (k, obl[k][0] if k in obl else ABSENT) for k in OBLIGATIONS), code)
+    count = obl["5"][2] if "5" in obl else None
+    return "%s; %s%s; exit %s" % (scope_value, ", ".join("%s %s" % (k, obl[k][0] if k in obl else ABSENT) for k in OBLIGATIONS),
+                                  "" if count is None else " (%d sensitive)" % count, code)
 
 
-def replay(folder, case, repo, tool):
+def install(case, repo, runners):
+    """What the runner of a case needs in its repository, made after the last step and ignored by git: for Vitest, the
+    packages, as a link to a node_modules folder that holds vitest. Maven needs nothing there."""
+    if case.get("runner") != "vitest":
+        return
+    os.symlink(runners["vitest"], repo / "node_modules")
+    r = subprocess.run(["git", "check-ignore", "-q", "node_modules"], cwd=repo, env=ENV)
+    if r.returncode != 0:
+        raise Broken("the case's .gitignore does not ignore node_modules, so the packages would be part of the change")
+
+
+def replay(folder, case, repo, tool, runners):
     build_repo(folder, case, repo, tool)
-    cmd = tool + ["check", "--mandate", case["mandate"], "--base", "main"] + ([] if case["runTests"] else ["--no-run"])
-    r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=ENV, timeout=600)
+    install(case, repo, runners)
+    cmd = tool + ["check", "--mandate", case["mandate"], "--base", "main"] + (["--runs", str(RUNS)] if case["runTests"] else ["--no-run"])
+    r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=ENV, timeout=1800 if case["runTests"] else 600)
     out = r.stdout + r.stderr
     if r.returncode not in (0, 1):
         raise RuntimeError("the tool judged no mandate: exit %d:\n%s" % (r.returncode, out[-1500:]))
@@ -427,6 +496,8 @@ def replay(folder, case, repo, tool):
             diffs.append("expected obligation %s %s, got %s" % (k, want, got[k][0]))
         if k in got and got[k][1] != SOURCE[k]:
             diffs.append("obligation %s says its fact is %s; the spec says %s" % (k, got[k][1], SOURCE[k]))
+    if "sensitive" in exp and got.get("5", (None, None, None))[2] != exp["sensitive"]:
+        diffs.append("expected %d sensitive tests, got %s" % (exp["sensitive"], got["5"][2] if "5" in got and got["5"][2] is not None else "no number"))
     if r.returncode != exp["exit"]:
         diffs.append("expected exit %d, got %d" % (exp["exit"], r.returncode))
     return diffs, verdict_text(scope_value, got, r.returncode), out
@@ -451,11 +522,47 @@ def check_examples(tool, work):
     return bool(examples) and passed == len(examples)
 
 
-def floor():
-    lines = [ln.strip() for ln in COUNT.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+def floor(count):
+    lines = [ln.strip() for ln in count.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
     if len(lines) != 1 or not lines[0].isdigit():
-        sys.exit("%s must hold one line with digits only" % COUNT)
+        sys.exit("%s must hold one line with digits only" % count)
     return int(lines[0])
+
+
+# how often the check runs the tests of a case: their tests give the same result on every run, so more than one run tests
+# only that the runs are put together right; the tool's own default is 3
+RUNS = 2
+
+
+def available(node_modules, work):
+    """Each runner a case may name: the path it needs, or None and why it is not there. Maven is asked in the work folder, where
+    the cases run: a Maven in a container mounts the folder it is started in."""
+    out = {}
+    try:
+        mvn = shutil.which("mvn") and subprocess.run(["mvn", "-v"], cwd=work, capture_output=True, text=True, env=ENV, timeout=300)
+    except subprocess.TimeoutExpired:
+        mvn = None
+    said = " ".join((mvn.stdout + mvn.stderr).split())[:200] if mvn else "it did not end"
+    out["maven"] = ("mvn", None) if mvn and mvn.returncode == 0 else (None, "mvn is not on the PATH" if not shutil.which("mvn") else "mvn -v failed: " + said)
+    mods = Path(node_modules).resolve() if node_modules else None
+    if not shutil.which("node"):
+        out["vitest"] = (None, "node is not on the PATH")
+    elif not mods:
+        out["vitest"] = (None, "no --node-modules folder with vitest was given")
+    elif not (mods / "vitest" / "vitest.mjs").is_file():
+        out["vitest"] = (None, "%s holds no vitest" % mods)
+    else:
+        out["vitest"] = (mods, None)
+    return out
+
+
+def runs_tests(folder):
+    """Which set a case is in, read before the case is checked; None when case.json says nothing readable about it."""
+    try:
+        value = json.loads((folder / "case.json").read_text(encoding="utf-8")).get("runTests")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if type(value) is bool else None
 
 
 def build_tool(template, work):
@@ -476,6 +583,10 @@ def main():
     ap.add_argument("--cases", default=str(CASES), help="the folder of the cases")
     ap.add_argument("--template", default=str(ROOT / "template"), help="the template whose tool is tested")
     ap.add_argument("--keep", action="store_true", help="keep the repositories of the cases")
+    ap.add_argument("--runs", action="store_true", help="replay the cases that run tests (with Maven or Vitest), not those that run none")
+    ap.add_argument("--node-modules", help="with --runs: a node_modules folder that holds vitest, for the cases whose runner is vitest")
+    ap.add_argument("--show", action="store_true", help="print what the tool printed for each case")
+    ap.add_argument("--work", help="the folder to build the cases in (it must not exist yet); a temporary one by default")
     args = ap.parse_args()
     if sys.platform.startswith("win"):
         sys.exit("the replay approves through a pseudo terminal; run it on Linux, macOS or WSL")
@@ -484,27 +595,47 @@ def main():
     for sentence in EVERY_CASE:
         if words(sentence) not in units:
             sys.exit("spec/mandate-v0.md no longer has the sentence every case relies on: %r" % sentence)
-    entries = sorted(p for p in cases_dir.iterdir() if p.is_dir() or p.is_symlink()) if cases_dir.is_dir() else []
+    every = sorted(p for p in cases_dir.iterdir() if p.is_dir() or p.is_symlink()) if cases_dir.is_dir() else []
+    # a case of the other set is left to its own replay; one whose set cannot be read fails both
+    entries = [p for p in every if p.is_symlink() or runs_tests(p) in (None, args.runs)]
     if not entries:
-        sys.exit("no case in %s" % cases_dir)
-    work = Path(tempfile.mkdtemp(prefix="sdlc-conformance-"))
+        sys.exit("no case in %s%s" % (cases_dir, " that runs tests" if args.runs else " that runs no test"))
+    if args.work:
+        work = Path(args.work).resolve()
+        work.mkdir(parents=True)
+    else:
+        work = Path(tempfile.mkdtemp(prefix="sdlc-conformance-"))
     ENV = git_env(work)
-    passed = 0
+    passed, not_run = 0, []
     try:
         tool = build_tool(template, work)
-        examples_ok = check_examples(tool, work)
+        if args.runs:
+            examples_ok = True
+            runners = available(args.node_modules, work)
+            (work / "tmp").mkdir()
+            # the checkouts the check builds in: inside the work folder, which a Maven container may mount
+            tool = tool[:1] + ["-Djava.io.tmpdir=" + str(work / "tmp")] + tool[1:]
+        else:
+            examples_ok = check_examples(tool, work)
+            runners = {}
         for folder in entries:
             try:
                 if folder.is_symlink():
                     raise Broken("a link, not a folder: a case holds plain files only")
                 case = read_case(folder, units)
-                diffs, said, out = replay(folder, case, work / "cases" / folder.name, tool)
+                if case["runTests"] and not runners[case["runner"]][0]:
+                    not_run.append(case["runner"])
+                    print("NOT RUN %s: its runner %s is not here: %s" % (folder.name, case["runner"], runners[case["runner"]][1]), flush=True)
+                    continue
+                diffs, said, out = replay(folder, case, work / "cases" / folder.name, tool, {k: v[0] for k, v in runners.items()})
             except Broken as e:
                 print("FAIL %s: not a complete case: %s" % (folder.name, e), flush=True)
                 continue
             except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
                 print("FAIL %s: %s" % (folder.name, str(e).replace("\n", "\n      ")), flush=True)
                 continue
+            if args.show:
+                print("    " + out.strip().replace("\n", "\n    "), flush=True)
             if diffs:
                 print("FAIL %s: %s\n      %s" % (folder.name, "; ".join(diffs), out.strip().replace("\n", "\n      ")[:3000]), flush=True)
             else:
@@ -516,11 +647,16 @@ def main():
         else:
             shutil.rmtree(work, ignore_errors=True)
     enough = True
-    if cases_dir == CASES.resolve() and len(entries) < floor():
+    count = RUNS_COUNT if args.runs else COUNT
+    if cases_dir == CASES.resolve() and len(entries) < floor(count):
         enough = False
-        print("FAIL spec/conformance holds %d cases, but %s asks for at least %d: cases were lost" % (len(entries), COUNT.relative_to(ROOT), floor()))
-    print("\n%d/%d conformance cases passed" % (passed, len(entries)))
-    sys.exit(0 if passed == len(entries) and examples_ok and enough else 1)
+        print("FAIL spec/conformance holds %d cases %s, but %s asks for at least %d: cases were lost"
+              % (len(entries), "that run tests" if args.runs else "that run no test", count.relative_to(ROOT), floor(count)))
+    if not_run:
+        print("\n%d conformance runs not run: %s" % (len(not_run), "; ".join("%s (%s)" % (k, runners[k][1]) for k in sorted(set(not_run)))))
+    print("\n%d/%d conformance %s passed" % (passed, len(entries), "runs" if args.runs else "cases"))
+    failed = len(entries) - passed - len(not_run)
+    sys.exit(1 if failed or not examples_ok or not enough else 2 if not_run else 0)
 
 
 if __name__ == "__main__":

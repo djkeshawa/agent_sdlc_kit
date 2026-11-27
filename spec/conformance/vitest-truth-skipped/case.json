@@ -1,0 +1,23 @@
+{
+  "title": "What must stay true has a skipped case",
+  "shows": "The mustStayTrue test, locked and untouched, has a case switched off with test.skip on both sides and none that fails: obligation 4 is unknown, exit 0.",
+  "spec": [
+    "A scenario that has a case that is skipped and none that fails is `unknown`, and so is a `mustStayTrue` test that, on either side, has a case that is skipped and none that fails."
+  ],
+  "mandate": "vitest-truth-skipped",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "unknown",
+      "5": "satisfied"
+    },
+    "exit": 0
+  }
+}

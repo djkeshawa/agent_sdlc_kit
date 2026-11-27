@@ -1,0 +1,16 @@
+{
+  "mandate": "v0",
+  "id": "maven-scenario-rows",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/RowsTest.java#even",
+      "src/test/java/demo/RowsTest.java#even(int)[2]"
+    ]
+  }
+}

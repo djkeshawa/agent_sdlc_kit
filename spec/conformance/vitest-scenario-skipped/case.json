@@ -1,0 +1,23 @@
+{
+  "title": "A scenario that is skipped",
+  "shows": "The scenario names a test switched off with test.skip, in a file the change does not touch: it has a case that is skipped and none that fails, so obligation 3 is unknown, exit 0.",
+  "spec": [
+    "A scenario that has a case that is skipped and none that fails is `unknown`, and so is a `mustStayTrue` test that, on either side, has a case that is skipped and none that fails."
+  ],
+  "mandate": "vitest-scenario-skipped",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "unknown",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0
+  }
+}

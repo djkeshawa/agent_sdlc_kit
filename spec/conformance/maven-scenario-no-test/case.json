@@ -1,0 +1,24 @@
+{
+  "title": "A scenario file that reports no test",
+  "shows": "The scenario is a whole test file that compiles and runs but holds no test: it reports no test, so the scenario is not found and obligation 3 is unknown, exit 0.",
+  "spec": [
+    "A scenario whose file runs and reports no test is not found.",
+    "`violated` when one fails, or does not compile or load after the change; `unknown` when one is not found, when its name fits more than one test, or when it cannot be run for a reason outside the code (no build tool, a timeout)"
+  ],
+  "mandate": "maven-scenario-no-test",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "unknown",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0
+  }
+}

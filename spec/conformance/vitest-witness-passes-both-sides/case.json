@@ -1,0 +1,28 @@
+{
+  "title": "A new test that passes on both sides",
+  "shows": "The change adds one Vitest test, and it passes before the change as well as after it: it does not test the change, so obligation 5 is violated, exit 1.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "`violated` when a new test passes on both sides, a changed test fails after, tests that ran before the change do not run after it, or an old test that passed before the change fails as it was on the code after it, in every run, and was taken out of the way in every run after the change that the check made; the line gives the number of tests behind each, \"at least N\" where a file's counts prove only a least number.",
+    "New tests that pass on both sides need the report as it was to report a test, hold no failure and no case run again, and skip each case as often under its name as the other; old tests taken out of the way need that no report after the change holds a failure.",
+    "Reported with its counts.",
+    "Each sensitive test is listed as approved with the mandate (its file is in `oracle.locked`) or written with the change, and one that threw with the exception"
+  ],
+  "mandate": "vitest-witness-passes-both-sides",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "violated"
+    },
+    "exit": 1,
+    "sensitive": 0
+  }
+}

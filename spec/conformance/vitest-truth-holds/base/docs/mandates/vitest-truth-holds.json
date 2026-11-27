@@ -1,0 +1,24 @@
+{
+  "mandate": "v0",
+  "id": "vitest-truth-holds",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "Half of zero is zero",
+      "test": "src/keep.test.js"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/calc.test.js#halves"
+    ],
+    "locked": {
+      "src/keep.test.js": "706613a47fac4d0be2f13b8cde4fac6286f43bb7"
+    }
+  }
+}

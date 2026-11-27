@@ -11,8 +11,9 @@
 #   bugs      SpotBugs on the compiled tool (verify/spotbugs-exclude.xml lists what it is not asked)
 #   selftest  the tool's self tests: their count against verify/selftest-count.txt, and line
 #             coverage per package against verify/coverage-floors.txt
-#   e2e       the end-to-end flow against mock services, and the conformance cases of spec/conformance (tests/e2e/run.py)
-#   real      sdlc check against real Maven with JUnit 4 and 5, and real Vitest
+#   e2e       the end-to-end flow against mock services, and the conformance cases that run no test (tests/e2e/run.py)
+#   real      sdlc check against real Maven with JUnit 4 and 5, and real Vitest; and the conformance cases
+#             of spec/conformance that run tests (tests/e2e/conformance.py --runs)
 #   package   the bundle and the container image, with their smoke test
 #   live      only when named: the flow against a REAL Jira and Confluence test project (tests/e2e/live.py).
 #             It needs the SDLC_LIVE_* settings of tests/e2e/README.md, and it writes to that project.
@@ -399,7 +400,9 @@ layer_real() {
   case $java in
     */*) PATH=$(cd "$(dirname "$java")" && pwd):$PATH; export PATH ;;
   esac
+  mvnpath=$PATH
   if path=$(maven_path); then
+    mvnpath=$path
     # with Maven in a container, maven.py checks that no container of this run outlives a run that was killed
     if command -v mvn >/dev/null 2>&1; then label=; else label="sdlc-verify=$work"; fi
     PATH=$path SDLC_VERIFY_LABEL=$label python3 "$repo/tests/e2e/maven.py" "$work/build" "$work/maven" >> "$log" 2>&1 || bad="$bad maven"
@@ -416,13 +419,27 @@ layer_real() {
   fi
   if [ -n "$mods" ] && command -v node >/dev/null 2>&1; then
     python3 -I "$repo/tests/e2e/vitest.py" "$work/build" "$mods" "$work/vitest" >> "$log" 2>&1 || bad="$bad vitest"
-    said="$said $(grep 'real-Vitest checks passed' "$log" | tail -1)"
+    said="$said $(grep 'real-Vitest checks passed' "$log" | tail -1);"
   else
     not="$not vitest(node and npm on the PATH)"
   fi
+  # the conformance cases of spec/conformance that run tests, with the same Maven and the same Vitest; a case whose runner
+  # is missing is not run, and says so
+  rm -rf "$work/conformance"
+  set -- --runs --template "$repo/template" --work "$work/conformance"
+  [ -n "$mods" ] && set -- "$@" --node-modules "$mods"
+  PATH=$mvnpath python3 "$repo/tests/e2e/conformance.py" "$@" >> "$log" 2>&1
+  rc=$?
+  runs=$(grep -E '^[0-9]+/[0-9]+ conformance runs passed$' "$log" | tail -1)
+  if [ "$rc" -eq 2 ] && [ -n "$runs" ]; then
+    not="$not conformance-runs($(grep -E '^[0-9]+ conformance runs not run: ' "$log" | tail -1))"
+  elif [ "$rc" -ne 0 ] || [ -z "$runs" ] || [ "${runs%%/*}" != "$(printf '%s' "$runs" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')" ]; then
+    bad="$bad conformance"
+  fi
+  said="$said ${runs:-no result of the conformance runs};"
   if [ -n "$bad" ]; then result real FAIL "failed:$bad;$said see $log"
   elif [ -n "$not" ]; then result real "NOT RUN" "missing:$not;$said"
-  else result real PASS "$(printf '%s' "$said" | tr -s ' ' | sed 's/^ //')"; fi
+  else result real PASS "$(printf '%s' "$said" | tr -s ' ' | sed 's/^ //; s/;$//')"; fi
 }
 
 layer_package() {

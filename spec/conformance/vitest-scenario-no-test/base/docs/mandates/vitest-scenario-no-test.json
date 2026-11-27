@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "vitest-scenario-no-test",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/half.test.js"
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "title": "What must stay true passes before and after",
+  "shows": "The mustStayTrue Vitest test, locked and untouched, passes before the change and after it: obligation 4 is satisfied.",
+  "spec": [
+    "Each `mustStayTrue` test passes before the change and after it"
+  ],
+  "mandate": "vitest-truth-holds",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "satisfied",
+      "5": "satisfied"
+    },
+    "exit": 0
+  }
+}

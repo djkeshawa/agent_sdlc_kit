@@ -127,6 +127,20 @@ when a build file changed; obligation 2 is then still `violated`.
 When the mandate locks no test, obligation 1 is `satisfied`. Without `mustStayTrue`, obligation 4
 does not apply and is not part of the verdict.
 
+Obligation 5 is `satisfied` when at least one test of the change fails before it and passes after
+it, and no rule of its row gives `violated` or `unknown`. When one rule of obligations 3 to 5
+gives `violated` and another gives `unknown`, the obligation is `violated`. A scenario that has a
+case that is skipped and none that fails is `unknown`, and so is a `mustStayTrue` test that, on
+either side, has a case that is skipped and none that fails. A scenario whose file runs and
+reports no test is not found. Vitest reports a file that holds no test as a failure of that file,
+so such a scenario fails there.
+
+In `path#name`, `name` is the exact name that the runner reports for one test, or a short form of
+it: for a Java test, the method's name without the parameter list or the row index that follow
+it, all rows of one parameterized method of one class counting as one test; for a Vitest test,
+the last part of its title after ` > `, which leaves out the titles of the groups it is in. The
+short form is used only when no test reports the exact name.
+
 Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `mvnw`,
 `mvnw.cmd`, `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`,
 `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,

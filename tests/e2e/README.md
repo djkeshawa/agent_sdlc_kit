@@ -29,7 +29,7 @@ temporary folder, then stops the mock. Then it runs `conformance.py`, whose last
 | `maven.py` | `sdlc check` against real Maven, Surefire and JUnit 4 and 5: `python3 tests/e2e/maven.py BUILD WORKDIR`. Not part of `run.py`; `sh verify/run.sh real` runs it |
 | `vitest-runtime/` | the pinned Vitest that `vitest.py` runs against (`npm ci` there; `verify/run.sh real` does it) |
 | `multi.py` | the multi-component checks (scoping eval, catalog, solution design, stories, contracts, locks, hold-outs), run by `flow.py` in its namespace |
-| `conformance.py` | replays the conformance cases of [spec/conformance](../../spec/conformance/README.md) against `sdlc check --mandate`; `run.py` runs it after the flow |
+| `conformance.py` | replays the conformance cases of [spec/conformance](../../spec/conformance/README.md) against `sdlc check --mandate`: `run.py` runs it after the flow for the cases that run no test; `sh verify/run.sh real` runs it with `--runs` for the cases that run tests (below) |
 | `run.py` | starts and stops everything |
 | `live.py` | the same tool against a real Jira and Confluence test project. Not part of `run.py`; `sh verify/run.sh live` runs it ([below](#the-live-run)) |
 
@@ -62,6 +62,22 @@ The folder is linked into each repository, never changed by the test (Vitest wri
 there, under `.vite`). Without the variable the flow prints one `SKIP` line for these checks. By
 hand: `python3 -I tests/e2e/vitest.py BUILD NODE_MODULES WORKDIR`, with BUILD a copy of a self-test
 copy's `.agent/.build` outside any `.agent` folder.
+
+## Conformance cases that run tests
+
+The conformance cases whose `runTests` is `true` hold a small Maven or Vitest project, and are
+not part of `run.py`: `sh verify/run.sh real` replays them after `maven.py` and `vitest.py`,
+with the same Maven (`mvn` on the PATH, or the pinned container with the layer's Maven
+repository) and the same Vitest (`vitest-runtime/`). By hand:
+
+```bash
+python3 tests/e2e/conformance.py --runs --node-modules /path/to/node_modules --work DIR
+```
+
+`mvn` must be on the PATH for the Maven cases. A case whose runner is not there is `NOT RUN`
+(exit code 2), never passed. With Maven in a container, `--work` must be a folder Docker may
+mount: the tool builds the change in it. The last line is `N/M conformance runs passed`, and
+`verify/conformance-runs-count.txt` holds the least number of such cases.
 
 ## The live run
 
