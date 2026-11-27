@@ -1,0 +1,25 @@
+{
+  "title": "A scenario that fails beside one not found",
+  "shows": "Of two scenarios one fails after the change and the other names no test: violated stands over unknown, obligation 3 is violated.",
+  "spec": [
+    "`violated` when one fails, or does not compile or load after the change; `unknown` when one is not found, when its name fits more than one test, or when it cannot be run for a reason outside the code (no build tool, a timeout)",
+    "When one rule of obligations 3 to 5 gives `violated` and another gives `unknown`, the obligation is `violated`."
+  ],
+  "mandate": "vitest-scenario-fails-beside-not-found",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "violated",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 1,
+    "sensitive": 1
+  }
+}

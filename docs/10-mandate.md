@@ -119,6 +119,18 @@ Each line also says where the fact comes from. **Read from git** needs no trust 
 or the test configuration changed, those lines are `unknown`, because a changed build can make
 any test pass.
 
+The line of the scenarios and the line of what must stay true read every run the check made of
+the test's file after the change: their own run, and the runs the last line made of a file the
+change adds or edits. A test that fails in any of them fails, and the detail says in how many runs;
+it passes only where it passes in all of them. A scenario in a Vitest file that does not load after
+the change (Vitest reports one failed case named after the file) is `violated`, the whole file or
+`path#name`. What must stay true is run before the change on the commit the branch started from
+with only its own test files put over it, as they are now: the change's other tests are not there,
+so a new test that calls a method the base does not have cannot stop it from compiling. One that
+fails there, or does not compile or load there, does not describe what was true and is `violated`,
+also where the change edited it; the detail then says it ran as the change has it. Where several
+of them do not compile or load together there, each is run alone there.
+
 The last line, the change's own tests, is `violated` when a new test passes before and after the
 change, a changed test fails after it or its file does not compile or load (in any run after
 it), tests that ran before the change do
@@ -185,7 +197,11 @@ counts as one that fails before and passes after. The line says how many of them
 exception, and each detail line names the exception, as an exception from another cause (a
 broken set-up) counts too. An exception that says the code the test calls did not exist or did
 not link, or one from outside the test, leaves the test `unknown` (see
-[sdlc check](09-check.md#how-to-read-the-test-results)).
+[sdlc check](09-check.md#how-to-read-the-test-results)). For Vitest that is a `TypeError` that
+says a thing is not a function or not a constructor, or cannot read a property of `undefined` or
+`null`, or a `ReferenceError` that says a thing is not defined, unless Vitest says it was thrown in
+a file of the code under test: there it is a fault of that code and counts. Thrown in the test
+itself, it cannot be told from a test that reads what the code returned, so it is `unknown`.
 
 The command fails (exit code 1) for `OUTSIDE` or a `violated` line. `AMENDED` and `unknown` do
 not fail it; they are there for you to read.

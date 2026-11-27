@@ -1,0 +1,26 @@
+{
+  "title": "A new test that called a function the code did not have",
+  "shows": "The change adds `twice` and a test that calls it; before the change Vitest reports a TypeError `(0 , twice) is not a function`, thrown in the test: the test is not counted as sensitive, so obligation 5 is unknown.",
+  "spec": [
+    "For a Vitest test it is a `TypeError` that says a thing `is not a function`, `is not a constructor`, or `Cannot read properties of undefined` or `of null`, or a `ReferenceError` that says a thing `is not defined`, unless the first place of its stack in the report is a file of the code under test (a file that is not a test file, not a test support file and not in `node_modules`): thrown there, it is a fault of that code and counts.",
+    "The report does not tell a test that calls what does not exist from one that reads what the code returned, so both are `unknown`, and so is such an error where the report gives no place.",
+    "`unknown` when any of the change's tests could not be judged, gave different results from run to run, was skipped or has no runner, or when none is sensitive."
+  ],
+  "mandate": "vitest-witness-not-a-function-before",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "unknown"
+    },
+    "exit": 0,
+    "sensitive": 0
+  }
+}

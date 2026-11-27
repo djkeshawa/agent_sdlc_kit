@@ -106,15 +106,26 @@ final class MandateVerdict {
             }
             Map<String, FileRun> after = new LinkedHashMap<>();
             for (Map.Entry<Runner, List<String>> e : owned.entrySet()) after.putAll(e.getKey().run(sides.head().dir, e.getValue(), timeout));
+            Map<String, FileRun> before = new LinkedHashMap<>();
+            Set<String> alone = new LinkedHashSet<>();
+            if (!m.mustStayTrue().isEmpty()) {
+                List<String> all = m.mustStayTrue().stream().map(Mandate.Truth::test).distinct().toList();
+                for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
+                    List<String> truths = e.getValue().stream().filter(all::contains).toList();
+                    if (!truths.isEmpty()) before.putAll(truthsBefore(change, e.getKey(), sides, all, truths, timeout, alone));
+                }
+            }
+
+            Witness.Result w = Witness.run(change, runners, runs, timeout, sides);
 
             List<String> bad = new ArrayList<>(), unknown = new ArrayList<>();
             int passed = 0;
             for (Mandate.Scenario s : m.scenarios()) {
                 String shown = s.path() + (s.wholeFile() ? "" : "#" + s.name());
-                State st = outcome(after.get(s.path()), s.path(), s.name());
+                List<FileRun> ran = runs(after, w, s.path());
+                State st = outcome(ran, s.path(), s.name());
                 if (st == State.SATISFIED) passed++;
-                else if (st == State.VIOLATED) bad.add(shown + " " + why(after.get(s.path()), s.path(), s.name()));
-                else unknown.add(shown + " " + why(after.get(s.path()), s.path(), s.name()));
+                else (st == State.VIOLATED ? bad : unknown).add(shown + " " + why(ran, st, s.path(), s.name()));
             }
             List<String> detail = new ArrayList<>(bad);
             detail.addAll(unknown);
@@ -122,20 +133,19 @@ final class MandateVerdict {
                     "scenarios found, ran and passed: " + passed + " of " + m.scenarios().size(), false, detail));
 
             if (!m.mustStayTrue().isEmpty()) {
-                Map<String, FileRun> before = new LinkedHashMap<>();
-                for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
-                    List<String> truths = e.getValue().stream().filter(p -> m.mustStayTrue().stream().anyMatch(t -> t.test().equals(p))).toList();
-                    if (!truths.isEmpty()) before.putAll(e.getKey().run(sides.base().dir, truths, timeout));
-                }
                 bad = new ArrayList<>();
                 unknown = new ArrayList<>();
                 int held = 0;
                 for (Mandate.Truth t : m.mustStayTrue()) {
-                    State b = outcome(before.get(t.test()), t.test(), ""), a = outcome(after.get(t.test()), t.test(), "");
+                    List<FileRun> now = runs(after, w, t.test()), then = java.util.Collections.singletonList(before.get(t.test()));
+                    State b = outcome(then, t.test(), ""), a = outcome(now, t.test(), "");
+                    String said = "\"" + t.is() + "\": " + t.test() + " ";
                     if (b == State.SATISFIED && a == State.SATISFIED) held++;
-                    else if (a == State.VIOLATED) bad.add("\"" + t.is() + "\": " + t.test() + " fails after the change");
-                    else if (b == State.VIOLATED) bad.add("\"" + t.is() + "\": " + t.test() + " fails before the change, so it does not describe what was true");
-                    else unknown.add("\"" + t.is() + "\": " + t.test() + " " + why(a != State.SATISFIED ? after.get(t.test()) : before.get(t.test()), t.test(), ""));
+                    else if (a == State.VIOLATED) bad.add(said + "fails after the change" + inRuns(now, a, t.test(), ""));
+                    else if (b == State.VIOLATED) bad.add(said + failed(before.get(t.test())) + " " + (same(change, t.test()) ? "before the change" : "on the code before the change, as the change has it")
+                            + (alone.contains(t.test()) ? " (run alone, as the tests that must stay true did not compile or load together there)" : "") + ", so it does not describe what was true");
+                    else if (a != State.SATISFIED) unknown.add(said + why(now, a, t.test(), ""));
+                    else unknown.add(said + why(then, b, t.test(), "") + " before the change");
                 }
                 detail = new ArrayList<>(bad);
                 detail.addAll(unknown);
@@ -143,7 +153,6 @@ final class MandateVerdict {
                         "what must stay true passes before and after: " + held + " of " + m.mustStayTrue().size(), false, detail));
             }
 
-            Witness.Result w = Witness.run(change, runners, runs, timeout, sides);
             long byError = w.count(Kind.SENSITIVE_BY_ERROR), sensitive = w.count(Kind.SENSITIVE) + byError, both = w.count(Kind.PASSES_ON_BOTH), failing = w.count(Kind.FAILS_AFTER);
             long notRun = w.count(Kind.NOT_RUN_NOW), takenAway = w.count(Kind.OLD_FAILS_AFTER);
             long preApproved = w.verdicts().stream().filter(v -> Witness.sensitive(v.kind()) && m.locked().containsKey(v.file())).count();
@@ -197,9 +206,93 @@ final class MandateVerdict {
         return instant.length() >= 10 ? instant.substring(0, 10) : instant;
     }
 
+    private static final int MAX_ALONE = 8;
+
+    // Run on the base with only the tests that must stay true over it; where more than one does not compile or load there, each alone.
+    private static Map<String, FileRun> truthsBefore(Change change, Runner runner, Sides sides, List<String> all, List<String> truths, int timeout, Set<String> alone) {
+        Scratch side = sides.truths(all);
+        Map<String, FileRun> ran = new LinkedHashMap<>(runner.run(side.dir, truths, timeout));
+        List<String> unbuilt = truths.stream().filter(t -> ran.get(t) != null && ran.get(t).broken()).toList();
+        if (unbuilt.size() < 2) return ran;
+        if (unbuilt.size() > MAX_ALONE) {
+            for (String t : unbuilt) ran.put(t, FileRun.failed("does not compile or load beside the other tests that must stay true, and more than " + MAX_ALONE
+                    + " did not, so none was run alone"));
+            return ran;
+        }
+        try {
+            for (String t : unbuilt) {
+                for (String other : truths) {
+                    if (other.equals(t)) continue;
+                    if (change.before(other) == null) java.nio.file.Files.deleteIfExists(side.dir.resolve(other));
+                    else side.write(change.base, List.of(other));
+                }
+                sides.put(side, List.of(t));
+                runner.forgetBuilt(side.dir, truths);
+                FileRun one = runner.run(side.dir, List.of(t), timeout).get(t);
+                ran.put(t, one == null ? FileRun.failed("gave no result when run alone") : one);
+                alone.add(t);
+            }
+            sides.put(side, truths);
+            runner.forgetBuilt(side.dir, truths);
+        } catch (java.io.IOException e) {
+            for (String t : unbuilt) ran.put(t, FileRun.failed("could not be set up alone (" + e.getMessage() + ")"));
+        }
+        return ran;
+    }
+
+    // Every run after the change of a test file: the run of the mandate's tests, then the runs the witness made of it.
+    private static List<FileRun> runs(Map<String, FileRun> after, Witness.Result w, String path) {
+        List<FileRun> out = new ArrayList<>();
+        out.add(after.get(path));
+        out.addAll(w.after().getOrDefault(path, List.of()));
+        return out;
+    }
+
+    // violated where any run is, satisfied where every run is.
+    private static State outcome(List<FileRun> runs, String path, String name) {
+        State st = State.SATISFIED;
+        for (FileRun r : runs) {
+            State s = outcome(r, path, name);
+            if (s == State.VIOLATED) return s;
+            if (s == State.UNKNOWN) st = s;
+        }
+        return st;
+    }
+
+    private static String why(List<FileRun> runs, State st, String path, String name) {
+        FileRun first = runs.stream().filter(r -> outcome(r, path, name) == st).findFirst().orElse(null);
+        return why(first, path, name) + inRuns(runs, st, path, name);
+    }
+
+    private static String inRuns(List<FileRun> runs, State st, String path, String name) {
+        long n = runs.stream().filter(r -> outcome(r, path, name) == st).count();
+        return n < runs.size() ? " (in " + n + " of " + runs.size() + " runs after the change)" : "";
+    }
+
+    private static String failed(FileRun run) {
+        if (run.problem() != null) return run.problem();
+        return unloaded(run) != null ? "did not load (" + brief(unloaded(run)) + ")" : "fails";
+    }
+
+    private static boolean same(Change change, String path) {
+        String was = blobAt(change.base, path);
+        return was != null && was.equals(blobAt(change.head, path));
+    }
+
+    private static final Pattern NO_TEST = Pattern.compile("No test suite found in file .*|No test found in suite .*");
+
+    // Vitest reports a file that does not load as one failed case named after the file; and a file without tests the same way, in its own words.
+    private static String unloaded(FileRun run) {
+        if (run.cases().size() != 1) return null;
+        JUnitXml.Case c = run.cases().get(0);
+        boolean failed = c.status() == Status.FAILED || c.status() == Status.ERRORED;
+        return failed && c.name().equals(c.suite()) && !NO_TEST.matcher(c.message().strip()).matches() ? c.message() : null;
+    }
+
     private static State outcome(FileRun run, String path, String name) {
         if (run == null) return State.UNKNOWN;
         if (run.problem() != null) return run.broken() ? State.VIOLATED : State.UNKNOWN;
+        if (unloaded(run) != null) return State.VIOLATED;
         List<JUnitXml.Case> cases = cases(run, path, name);
         if (cases.isEmpty()) return State.UNKNOWN;
         if (cases.stream().anyMatch(c -> c.status() == Status.FAILED || c.status() == Status.ERRORED)) return State.VIOLATED;
@@ -222,6 +315,7 @@ final class MandateVerdict {
     private static String why(FileRun run, String path, String name) {
         if (run == null) return "has no runner in this version, or does not exist";
         if (run.problem() != null) return run.problem();
+        if (unloaded(run) != null) return (name.isEmpty() ? "did not load" : "is in a file that did not load") + " (" + brief(unloaded(run)) + ")";
         List<JUnitXml.Case> cases = cases(run, path, name);
         if (cases.isEmpty()) return "was not found among the tests that ran, or more than one test has that name";
         for (JUnitXml.Case c : cases) {

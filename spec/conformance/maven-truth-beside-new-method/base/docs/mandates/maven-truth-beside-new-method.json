@@ -1,0 +1,24 @@
+{
+  "mandate": "v0",
+  "id": "maven-truth-beside-new-method",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "What KeepTest.java says holds",
+      "test": "src/test/java/demo/KeepTest.java"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/CalcTest.java#halves"
+    ],
+    "locked": {
+      "src/test/java/demo/KeepTest.java": "28250402a2c4ecb23abfb9aba26456e18cc3d074"
+    }
+  }
+}

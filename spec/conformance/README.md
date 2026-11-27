@@ -127,11 +127,20 @@ The expected verdicts do not depend on the versions the kit uses, with these exc
   whole title, `half > halves`.
 - `vitest-scenario-no-test` relies on Vitest reporting a file that holds no test as a failure of
   that file.
+- `vitest-scenario-does-not-load` relies on Vitest reporting a file that does not load as one
+  failed case named after the file (`Cannot find module`).
+- `vitest-witness-not-a-function-before` relies on Vitest 3 reporting a call of a name that the
+  module does not export as `TypeError: (0 , twice) is not a function`, with the test file as the
+  first line of its stack.
 
 The `pom.xml` of each case names its plugins' versions (Surefire 3.5.2), so that the defaults of
 the Maven you run do not enter. No case configures a rerun of failing tests (Surefire's
 `rerunFailingTestsCount`) or a retry (Vitest's `retry`), and every test gives the same result
-on every run, so the number of times the verifier runs them does not change the verdict.
+on every run, so the number of times the verifier runs them does not change the verdict, except
+in `vitest-scenario-fails-in-a-later-run`: its test counts its runs in a file of the folder Vitest
+runs in, and fails from its second run after the change on. That case needs a verifier that runs
+the scenario's file at least twice after the change; this one runs it once for the scenarios and
+again for the change's own tests.
 
 Approving may rewrite the mandate's file. This kit's approval writes the approver's "this fails
 if" sentence into it. That does not change the verdict: the mandate's own file is not counted
@@ -292,6 +301,17 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `maven-scenario-rows` | maven | The scenario names a parameterized method of two rows by the method's name `even`, and one row by its exact name `even(int)[2]`: both rows pass, `satisfied` | "In `path#name`, `name` is ..." |
 | `maven-scenario-no-test` | maven | The scenario is a whole file that compiles and runs but holds no test: not found, obligation 3 `unknown`, exit 0 | "A scenario whose file runs and reports no test is not found." |
 | `vitest-scenario-no-test` | vitest | The scenario is a whole Vitest file that loads but holds no test: Vitest reports a failure of the file, obligation 3 `violated`, exit 1 | "Vitest reports a file that holds no test as a failure of that file, so such a scenario fails there." |
+| `maven-truth-beside-new-method` | maven | The change adds `Calc.twice` and a test file that calls it, which does not compile on the base; the locked `mustStayTrue` test, untouched, runs before the change on the base with only itself over it and passes on both sides: obligation 4 `satisfied`; the new test could not be judged, obligation 5 `unknown`, exit 0 | the row of obligation 4; "Its side before the change is the base commit with only the `mustStayTrue` test files written over it, ..."; "`unknown` when any of the change's tests could not be judged, ..." |
+| `vitest-witness-not-a-function-before` | vitest | The change adds `twice` and a test that calls it; before the change Vitest reports `TypeError: (0 , twice) is not a function`, thrown in the test: not sensitive, obligation 5 `unknown`, exit 0 | "For a Vitest test it is a `TypeError` that says a thing `is not a function`, ..."; "The report does not tell a test that calls what does not exist from one that reads what the code returned, ..." |
+| `vitest-scenario-does-not-load` | vitest | The change deletes a module the scenario's file imports; Vitest reports one failed case named after the file, and the scenario `path#name` does not load: obligation 3 `violated`, exit 1 | "`violated` when one ... does not compile or load after the change" (row 3); "Vitest reports a file that does not load as one failed case named after the file, ..." |
+| `vitest-scenario-fails-in-a-later-run` | vitest | The scenario is a new test that passes in its first run after the change and fails from its second on: obligation 3 reads every run and is `violated`, and so is obligation 5 (a changed test fails after), exit 1 | "Obligations 3 and 4 read every run the check made of the test's file after the change: ..."; "A scenario or a `mustStayTrue` test that fails in any of them fails after the change, ..." |
+| `vitest-scenario-exact-beats-short` | vitest | The name `halves` is the exact name of a test that fails after the change and the short form of one in a group that passes: the exact name is used, obligation 3 `violated` | "The short form is used only when no test reports the exact name." |
+| `vitest-scenario-fails-beside-not-found` | vitest | Of two scenarios one fails and one names no test: obligation 3 `violated`, not `unknown` | "When one rule of obligations 3 to 5 gives `violated` and another gives `unknown`, the obligation is `violated`." |
+| `vitest-truth-fails-beside-skipped` | vitest | Of two `mustStayTrue` tests one fails after the change and one is skipped on both sides: obligation 4 `violated` | the same; the row of obligation 4 |
+| `vitest-truth-skipped-before` | vitest | The `mustStayTrue` test is skipped before the change and passes after it: obligation 4 `unknown` | "A scenario that has a case that is skipped and none that fails is `unknown`, and so is a `mustStayTrue` test that, on either side, ..." |
+| `vitest-witness-one-sensitive-one-both` | vitest | Two new tests: one sensitive, one that passes on both sides: obligation 5 `violated`, 1 sensitive | "`violated` when a new test passes on both sides, ..." |
+| `maven-scenario-short-two-classes` | maven | The name `zero` is the short form of a parameterized test of the class and of one of a nested class: it fits two tests, obligation 3 `unknown` | "In `path#name`, `name` is ..."; "... when its name fits more than one test, ..." (row 3) |
+| `vitest-scenario-two-groups-deep` | vitest | The scenario names `halves`, in `describe('a')` in `describe('b')`, by the last part of its title: found, `satisfied`, 1 sensitive | "In `path#name`, `name` is ..." |
 
 Where a Maven case has a Vitest twin, only the runner differs, so a verifier whose Maven side and
 Vitest side disagree fails one of the pair. Every case whose obligation 5 is `satisfied` rests on
@@ -302,17 +322,18 @@ it, and no rule of its row gives `violated` or `unknown`."; `maven-scenario-pass
 
 Left silent in the spec, and pinned by no case, as each needs a decision first:
 
-- Which test files the side before the change has for obligation 4, when the change edited the
-  locked test (this verifier runs the base commit with the change's test files written over it).
 - Which files count as a test that "has no runner" (row 5).
 - How many times a verifier runs the tests ("every run the check made" names no number).
 
 Sentences of the rows of obligations 3, 4 and 5 that no case tests yet:
 
 - Row 3: `unknown` "when it cannot be run for a reason outside the code (no build tool, a
-  timeout)"; a scenario that does not load (Vitest).
+  timeout)"; the whole file of a scenario that does not load (Vitest).
 - Row 4: `violated` when the test does not compile or load on either side; `unknown` when it
-  cannot be run for a reason outside the code.
+  cannot be run for a reason outside the code; a `mustStayTrue` test the change edited, run before
+  the change as the change has it; tests that must stay true and do not compile together before
+  the change, each run alone (and more than eight, none); a `mustStayTrue` test that fails in a
+  later run after the change.
 - Row 5: the counts behind each `violated` rule, and "at least N" (only the number of sensitive
   tests is pinned); tests that ran before the change and do not run after it (deleted, switched off,
   hidden), and R0, R1 and R4; an old test taken out of the way; moved test files and their
@@ -320,9 +341,10 @@ Sentences of the rows of obligations 3, 4 and 5 that no case tests yet:
   "Other counts" and the reports they need (a failure, a skipped case, a report with no test, a
   case run again); a case that failed every time, or passed only when run again (unstable);
   tests of edited files that do not compile together, run alone; a Vitest that does not count
-  retries; results that differ from run to run; a test that has no runner; a test that throws
-  before the change and passes after it (sensitive by an exception), and an exception that says
-  the code did not exist; how each sensitive test is listed (approved with the mandate or
+  retries; results that differ from run to run, but for a changed test that fails in a later run
+  after the change; a test that has no runner; a test that throws before the change and passes
+  after it (sensitive by an exception, and for Vitest one thrown in the code under test), and a
+  JVM exception that says the code did not exist; how each sensitive test is listed (approved with the mandate or
   written with the change, and the exception); a test replaced under its own name, which is not
   seen; and the order of a report, which is not read.
 
@@ -368,3 +390,26 @@ verifier did already, and a case pins each:
   follow it, all rows of one parameterized method of one class counting as one test; for a
   Vitest test, the last part of its title after ` > `, which leaves out the titles of the groups
   it is in. The short form is used only when no test reports the exact name.
+
+Later again, the verifier was changed where the conformance work proved it did not do what rows 3
+to 5 say, and these sentences were added with the change. A case pins each, except where said:
+
+- The side before the change of obligation 4 is the base commit with only the `mustStayTrue` test
+  files over it, as they are after the change; one that fails there is `violated`, also where the
+  change edited it. Before, the verifier put every test file of the change over the base, so a new
+  test of a method the base does not have made the test that must stay true fail to compile
+  there. (`maven-truth-beside-new-method`; each run alone where more than one does not compile, and
+  the wording "as the change has it", in the self tests only.)
+- Obligations 3 and 4 read every run the check made of the test's file after the change. Before,
+  they read the run of the mandate's own tests only. (`vitest-scenario-fails-in-a-later-run`)
+- A Vitest scenario in a file that does not load is `violated`; one that names a test of a file
+  that loads and holds no test is not found. (`vitest-scenario-does-not-load`; the second in the
+  self tests only.)
+- Which exceptions say that the code a test calls did not exist, for the JVM and for Vitest; and
+  that the report does not tell a call of what did not exist from a read of what the code returned.
+  (`vitest-witness-not-a-function-before`; the other forms, and one thrown in the code under test,
+  in the self tests.)
+- "Other counts" now says the count the verifier takes: new names, less names gone, less tests that
+  do not pass on both sides. (No case: a case of a renamed test beside a sensitive one is `unknown`
+  for another rule too.)
+- A scenario holds at most one `#`. (No case: a mandate that is not valid gets no verdict.)

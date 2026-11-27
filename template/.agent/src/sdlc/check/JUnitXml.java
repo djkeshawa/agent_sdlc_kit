@@ -22,10 +22,23 @@ public final class JUnitXml {
 
     private static final long MAX_BYTES = 50L * 1024 * 1024;
 
-    public record Case(String suite, String name, Status status, String type, String message, boolean retried) {
+    // frame: where Vitest says the failure was thrown, the first "\u276f" line of its text without the sign; empty for any other report.
+    public record Case(String suite, String name, Status status, String type, String message, boolean retried, String frame) {
         public Case(String suite, String name, Status status, String type, String message) {
             this(suite, name, status, type, message, false);
         }
+
+        public Case(String suite, String name, Status status, String type, String message, boolean retried) {
+            this(suite, name, status, type, message, retried, "");
+        }
+    }
+
+    private static String frame(Element e) {
+        for (String line : e.getTextContent().split("\\R")) {
+            String l = line.strip();
+            if (l.startsWith("\u276f ")) return l.substring(2).strip();
+        }
+        return "";
     }
 
     private static DocumentBuilder builder() throws javax.xml.parsers.ParserConfigurationException {
@@ -72,7 +85,7 @@ public final class JUnitXml {
             for (int i = 0; i < cases.getLength(); i++) {
                 Element c = (Element) cases.item(i);
                 Status status = Status.PASSED;
-                String type = "", message = "";
+                String type = "", message = "", frame = "";
                 boolean retried = false, last = false;
                 for (Node n = c.getFirstChild(); n != null; n = n.getNextSibling()) {
                     if (!(n instanceof Element e)) continue;
@@ -86,6 +99,7 @@ public final class JUnitXml {
                                 status = e.getTagName().equals("rerunFailure") ? Status.FAILED : Status.ERRORED;
                                 type = e.getAttribute("type");
                                 message = e.getAttribute("message");
+                                frame = frame(e);
                             }
                         }
                         case "failure", "error", "skipped" -> {
@@ -96,6 +110,7 @@ public final class JUnitXml {
                             };
                             type = e.getAttribute("type");
                             message = e.getAttribute("message");
+                            frame = status == Status.SKIPPED ? "" : frame(e);
                             last = true;
                         }
                         default -> {
@@ -104,7 +119,7 @@ public final class JUnitXml {
                 }
                 String suite = c.getAttribute("classname");
                 if (suite.isEmpty() && c.getParentNode() instanceof Element p) suite = p.getAttribute("name");
-                out.add(new Case(suite, c.getAttribute("name"), status, type, message, retried));
+                out.add(new Case(suite, c.getAttribute("name"), status, type, message, retried, frame));
             }
             return out;
         } catch (IOException e) {

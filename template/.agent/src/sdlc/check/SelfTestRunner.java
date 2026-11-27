@@ -238,7 +238,8 @@ final class SelfTestRunner implements Runner {
                         case "error-once" -> has ? Status.PASSED : call == 1 ? Status.ERRORED : Status.PASSED;
                         case "error-without" -> Status.ERRORED;
                         case "error-varies", "error-twins" -> has ? Status.PASSED : Status.ERRORED;
-                        case "compile-needs" -> Status.PASSED;
+                        case "compile-needs", "folder-needs" -> Status.PASSED;
+                        case "jsthrows-unless" -> has ? Status.PASSED : Status.ERRORED;
                         case "agrees" -> how.length > 2 && prod.contains(how[2]) == (Files.isRegularFile(checkout.resolve(how[1])) && Files.readString(checkout.resolve(how[1])).contains(how[2]))
                                 ? Status.PASSED : Status.FAILED;
                         case "leans-on" -> how.length > 1 && (Files.isRegularFile(checkout.resolve(how[1])) || Files.isRegularFile(checkout.resolve(".built").resolve(how[1])))
@@ -252,6 +253,12 @@ final class SelfTestRunner implements Runner {
                         shown = shown.substring(shown.indexOf("::") + 2);
                     }
                     boolean retried = how[0].endsWith("-retried") || how[0].equals("retried-with") && has || how[0].equals("retried-without") && !has;
+                    // "jsthrows-unless X TYPE FRAME MESSAGE...": what Vitest reports of a thrown error, its frame "-" for none and "~" for a space
+                    if (how[0].equals("jsthrows-unless") && s == Status.ERRORED && how.length > 3) {
+                        cases.add(new JUnitXml.Case(suite, shown, s, how[2], String.join(" ", List.of(how).subList(4, how.length)), retried,
+                                how[3].equals("-") ? "" : how[3].replace('~', ' ')));
+                        continue;
+                    }
                     for (String one : shown.contains("%i") ? List.of(shown.replace("%i", "1"), shown.replace("%i", "2")) : List.of(shown)) {
                         String thrown = how[0].equals("throws-unless") && how.length > 2 ? how[2]
                                 : how[0].equals("error-twins") ? (call % 2 == 0 ? "a.ValidationException" : "b.ValidationException")
@@ -269,7 +276,8 @@ final class SelfTestRunner implements Runner {
             }
         }
         // A folder stands for a Maven module: when one file of a run reaches the time bound, the run of its folder ends there for all its files;
-        // a file with "module-needs X" and no X in the code makes its folder not compile.
+        // a file with "module-needs X" and no X in the code makes its folder not compile, and so does any file of the folder with "folder-needs X",
+        // run or not, as Maven compiles every test source of a module.
         java.util.Set<String> hung = new java.util.HashSet<>(), broken = new java.util.HashSet<>();
         for (String f : files) {
             if (out.get(f) != null && out.get(f).timedOut() > 0) hung.add(folder(f));
@@ -280,12 +288,26 @@ final class SelfTestRunner implements Runner {
                 }
             } catch (IOException e) {
             }
+            if (needs(checkout.resolve(folder(f)), prod)) broken.add(folder(f));
         }
         for (String f : files) {
             if (broken.contains(folder(f))) out.put(f, FileRun.broken(Witness.DOES_NOT_COMPILE));
             else if (filter == null && hung.contains(folder(f))) out.put(f, FileRun.timedOut(timeoutSeconds));
         }
         return out;
+    }
+
+    private static boolean needs(Path folder, String prod) {
+        try (java.util.stream.Stream<Path> s = Files.list(folder)) {
+            for (Path p : s.filter(x -> x.toString().endsWith(".t") && Files.isRegularFile(x)).toList()) {
+                for (String line : Files.readAllLines(p)) {
+                    String[] how = line.contains(": ") ? line.substring(line.indexOf(": ") + 2).trim().split(" ") : new String[0];
+                    if (how.length > 1 && how[0].equals("folder-needs") && !prod.contains(how[1])) return true;
+                }
+            }
+        } catch (IOException e) {
+        }
+        return false;
     }
 
     private static String folder(String f) {

@@ -1,0 +1,26 @@
+{
+  "title": "A scenario that fails in a later run after the change",
+  "shows": "The scenario is a new test that passes in its first run after the change and fails from its second on: obligation 3 reads every run and is violated, and so is obligation 5, for a changed test that fails after the change.",
+  "spec": [
+    "Obligations 3 and 4 read every run the check made of the test's file after the change: the run of the mandate's own tests, and each run of the file that obligation 5 made, where the change adds or edits it.",
+    "A scenario or a `mustStayTrue` test that fails in any of them fails after the change, and the line says in how many of the runs; it passes only where it passes in every one of them.",
+    "`violated` when a new test passes on both sides, a changed test fails after, tests that ran before the change do not run after it, or an old test that passed before the change fails as it was on the code after it, in every run, and was taken out of the way in every run after the change that the check made; the line gives the number of tests behind each, \"at least N\" where a file's counts prove only a least number."
+  ],
+  "mandate": "vitest-scenario-fails-in-a-later-run",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "violated",
+      "4": "absent",
+      "5": "violated"
+    },
+    "exit": 1,
+    "sensitive": 0
+  }
+}

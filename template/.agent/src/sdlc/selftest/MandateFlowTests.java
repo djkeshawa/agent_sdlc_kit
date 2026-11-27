@@ -215,6 +215,94 @@ final class MandateFlowTests {
         check("mandate: a test that throws before the change because the code it calls did not exist does not satisfy the witness",
                 absent.contains("unknown   the change's own tests: 0 fail before it and pass after it   [") && absent.contains("1 of the change's tests could not be judged")
                 && !absent.contains("by an exception") && code == 0);
+        write(repo, "tests/fix.t", "fixed: jsthrows-unless fixed TypeError tests/fix.t:3:5 (0 , twice) is not a function\n");
+        String notThere = verdict();
+        check("mandate: a test whose call before the change met a TypeError of a thing that is not a function, thrown in the test, does not satisfy the witness",
+                notThere.contains("unknown   the change's own tests: 0 fail before it and pass after it   [") && notThere.contains("1 of the change's tests could not be judged")
+                && !notThere.contains("by an exception") && code == 0);
+        write(repo, "tests/fix.t", "fixed: jsthrows-unless fixed TypeError Module.deep~src/calc.js:10:14 Cannot read properties of null (reading 'y')\n");
+        String inCode = verdict();
+        check("mandate: one thrown inside the code under test counts as sensitive, said with the exception it threw",
+                inCode.contains("satisfied the change's own tests: 1 fails before it and passes after it (0 approved with the mandate, 1 written with the change; 1 of them by an "
+                        + "exception, not by a check)") && inCode.contains("(threw TypeError before the change)") && code == 0);
+        write(repo, "tests/fix.t", "fixed: needs fixed\n");
+
+        write(repo, "tests/newer.t", "twice: folder-needs fixed\n");
+        String beside = verdict();
+        check("mandate: what must stay true is run before the change on the base with only its own file over it: a new test of the change that does not compile there "
+                + "does not make it fail", beside.contains("satisfied what must stay true passes before and after: 1 of 1") && !beside.contains("does not describe what was true"));
+        Files.delete(repo.resolve("tests/newer.t"));
+        write(repo, "tests/held.t", "kept: folder-needs fixed\n");
+        String held = Proc.run(repo, "git", "hash-object", "--", "tests/held.t").out().strip();
+        write(repo, "docs/mandates/pair.json", """
+                {
+                  "mandate": "v0",
+                  "id": "pair",
+                  "intent": "Two things stay true",
+                  "mustStayTrue": [ { "is": "it stays", "test": "tests/keep.t" }, { "is": "it is held", "test": "tests/held.t" } ],
+                  "scope": { "paths": ["prod.txt", "tests/**", "docs/**"] },
+                  "oracle": { "scenarios": ["tests/fix.t#fixed"], "locked": { "tests/keep.t": "%s", "tests/held.t": "%s" } }
+                }
+                """.formatted(keep, held));
+        String pair = verdictOf("pair");
+        check("mandate: tests that must stay true and do not compile together before the change are run each alone there: the one that compiles holds, the other is violated",
+                pair.contains("violated  what must stay true passes before and after: 1 of 2") && pair.contains("\"it is held\": tests/held.t does not compile on the code before the "
+                        + "change, as the change has it (run alone, as the tests that must stay true did not compile or load together there), so it does not describe what was true")
+                && !pair.contains("\"it stays\""));
+        StringBuilder many = new StringBuilder(), lockedMany = new StringBuilder();
+        for (int i = 1; i <= 9; i++) {
+            write(repo, "tests/many" + i + ".t", "m" + i + ": folder-needs fixed\n");
+            many.append(i == 1 ? "" : ", ").append("{ \"is\": \"m").append(i).append(" holds\", \"test\": \"tests/many").append(i).append(".t\" }");
+            lockedMany.append(", \"tests/many").append(i).append(".t\": \"").append(Proc.run(repo, "git", "hash-object", "--", "tests/many" + i + ".t").out().strip()).append('"');
+        }
+        write(repo, "docs/mandates/pair.json", """
+                {
+                  "mandate": "v0",
+                  "id": "pair",
+                  "intent": "Many things stay true",
+                  "mustStayTrue": [ %s ],
+                  "scope": { "paths": ["prod.txt", "tests/**", "docs/**"] },
+                  "oracle": { "scenarios": ["tests/fix.t#fixed"], "locked": { "tests/keep.t": "%s"%s } }
+                }
+                """.formatted(many, keep, lockedMany));
+        String manyOut = verdictOf("pair");
+        check("mandate: more than eight of them that do not compile together are not run alone, and are unknown with the reason",
+                manyOut.contains("unknown   what must stay true passes before and after: 0 of 9") && manyOut.contains("\"m9 holds\": tests/many9.t does not compile or load beside the "
+                        + "other tests that must stay true, and more than 8 did not, so none was run alone before the change"));
+        for (int i = 1; i <= 9; i++) Files.delete(repo.resolve("tests/many" + i + ".t"));
+        Files.delete(repo.resolve("docs/mandates/pair.json"));
+        Files.delete(repo.resolve("tests/held.t"));
+        write(repo, "tests/keep.t", "stays: needs fixed\n");
+        String asChanged = verdict();
+        check("mandate: a test that must stay true, edited so that it fails on the base, is said to fail there as the change has it",
+                asChanged.contains("violated  what must stay true passes before and after: 0 of 1") && asChanged.contains("\"the old behaviour holds\": tests/keep.t fails on the code "
+                        + "before the change, as the change has it, so it does not describe what was true") && code == 1);
+        write(repo, "tests/keep.t", "stays: fails-later fixed\n");
+        String laterKept = verdict();
+        check("mandate: a test that must stay true and fails in any run after the change fails after it, said with the runs",
+                laterKept.contains("violated  what must stay true passes before and after: 0 of 1") && laterKept.contains("tests/keep.t fails after the change (in 1 of 2 runs after "
+                        + "the change)") && code == 1);
+        write(repo, "tests/keep.t", "stays: pass\n");
+        write(repo, "tests/fix.t", "fixed: fails-later fixed\n");
+        String later = verdict();
+        check("mandate: a scenario that passes in the run of the mandate's tests and fails in a later run after the change is violated, said with the runs",
+                later.contains("violated  scenarios found, ran and passed: 0 of 1") && later.contains("tests/fix.t#fixed fails: expected something else (in 1 of 2 runs after the "
+                        + "change)") && code == 1);
+        write(repo, "tests/fix.t", "tests/fix.t: jsthrows-unless never Error - Cannot find module './twice.js' imported from 'tests/fix.t'\n");
+        String unloaded = verdict();
+        check("mandate: a scenario whose file does not load after the change (vitest's one failed case named after the file) is violated, and the line says it did not load",
+                unloaded.contains("violated  scenarios found, ran and passed: 0 of 1") && unloaded.contains("tests/fix.t#fixed is in a file that did not load (Cannot find module "
+                        + "'./twice.js' imported from 'tests/fix.t')") && code == 1);
+        write(repo, "docs/mandates/whole.json", "{\"mandate\":\"v0\",\"id\":\"whole\",\"intent\":\"The file runs\",\"scope\":{\"paths\":[\"tests/**\",\"prod.txt\",\"docs/**\"]},"
+                + "\"oracle\":{\"scenarios\":[\"tests/fix.t\"]}}");
+        String wholeUnloaded = verdictOf("whole");
+        check("mandate: and so is a whole file named as a scenario that does not load", wholeUnloaded.contains("violated  scenarios found, ran and passed: 0 of 1")
+                && wholeUnloaded.contains("tests/fix.t did not load (Cannot find module './twice.js'"));
+        Files.delete(repo.resolve("docs/mandates/whole.json"));
+        write(repo, "tests/fix.t", "tests/fix.t: jsthrows-unless never Error - No test suite found in file /work/tests/fix.t\n");
+        String empty = verdict();
+        check("mandate: a scenario named in a file that loads and holds no test is not found, not violated",
+                empty.contains("unknown   scenarios found, ran and passed: 0 of 1") && empty.contains("tests/fix.t#fixed was not found among the tests that ran"));
         write(repo, "tests/fix.t", "fixed: needs fixed\n");
 
         write(repo, "tests/other.t", "on: skip\n");

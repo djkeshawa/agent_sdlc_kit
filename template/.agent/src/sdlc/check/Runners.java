@@ -29,6 +29,11 @@ public final class Runners {
         return said(Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries)));
     }
 
+    public static String vitestThrown(Path report, Path retries, String file) throws IOException {
+        Runner.FileRun run = Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries));
+        return String.join("; ", run.cases().stream().filter(c -> c.status() != JUnitXml.Status.PASSED).map(c -> c.name() + ": " + c.type() + " at " + c.frame()).toList());
+    }
+
     public static String vitestReportedName(String name) {
         return Vitest.Retries.asReported(name, new JUnitXml.Attributes());
     }
@@ -106,7 +111,7 @@ public final class Runners {
         if (c.status() != JUnitXml.Status.FAILED) return c;
         String type = c.type().toLowerCase(java.util.Locale.ROOT);
         if (type.contains("assert") || type.contains("comparisonfailure") || type.contains("multiplefailures")) return c;
-        return new JUnitXml.Case(c.suite(), c.name(), JUnitXml.Status.ERRORED, c.type(), c.message(), c.retried());
+        return new JUnitXml.Case(c.suite(), c.name(), JUnitXml.Status.ERRORED, c.type(), c.message(), c.retried(), c.frame());
     }
 
     private static boolean inside(Path checkout, Path dir) {
@@ -556,7 +561,8 @@ public final class Runners {
             }
 
             private static JUnitXml.Case with(JUnitXml.Case c, JUnitXml.Status status, boolean retried) {
-                return new JUnitXml.Case(c.suite(), c.name(), status, status == JUnitXml.Status.SKIPPED ? "" : c.type(), status == JUnitXml.Status.SKIPPED ? "" : c.message(), retried);
+                boolean skipped = status == JUnitXml.Status.SKIPPED;
+                return new JUnitXml.Case(c.suite(), c.name(), status, skipped ? "" : c.type(), skipped ? "" : c.message(), retried, skipped ? "" : c.frame());
             }
         }
 
@@ -574,6 +580,10 @@ public final class Runners {
 
         @Override
         public boolean support(String path) {
+            return testSide(path);
+        }
+
+        static boolean testSide(String path) {
             return TEST_FILE.matcher(path).matches() || SUPPORT_DIR.matcher(path).matches();
         }
 

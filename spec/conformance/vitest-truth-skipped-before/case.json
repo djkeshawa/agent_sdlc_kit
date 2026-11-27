@@ -1,0 +1,24 @@
+{
+  "title": "What must stay true is skipped before the change",
+  "shows": "The mustStayTrue test is skipped before the change and passes after it: obligation 4 is unknown.",
+  "spec": [
+    "A scenario that has a case that is skipped and none that fails is `unknown`, and so is a `mustStayTrue` test that, on either side, has a case that is skipped and none that fails."
+  ],
+  "mandate": "vitest-truth-skipped-before",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "unknown",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

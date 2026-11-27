@@ -109,7 +109,12 @@ final class Witness {
         }
     }
 
-    record Result(List<Verdict> verdicts, List<String> unsupported, int runs) {
+    // after: every run after the change of each file the check judged, in the order they were made.
+    record Result(List<Verdict> verdicts, List<String> unsupported, int runs, Map<String, List<FileRun>> after) {
+        Result(List<Verdict> verdicts, List<String> unsupported, int runs) {
+            this(verdicts, unsupported, runs, Map.of());
+        }
+
         long count(Kind k) {
             return verdicts.stream().filter(v -> v.kind() == k).mapToLong(Verdict::tests).sum();
         }
@@ -157,10 +162,11 @@ final class Witness {
         if (owned.isEmpty()) return new Result(verdicts, unsupported, verdicts.isEmpty() ? 0 : 1);
         Set<String> edited = new LinkedHashSet<>(change.paths("M"));
         Map<String, Integrity.Move> moved = moved(change, owned, sides);
+        Map<String, List<FileRun>> after = new LinkedHashMap<>();
         for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
-            verdicts.addAll(judge(change, e.getKey(), e.getValue(), edited, moved, sides, Math.max(1, runs), timeoutSeconds, budget));
+            verdicts.addAll(judge(change, e.getKey(), e.getValue(), edited, moved, sides, Math.max(1, runs), timeoutSeconds, budget, after));
         }
-        return new Result(verdicts, unsupported, Math.max(1, runs));
+        return new Result(verdicts, unsupported, Math.max(1, runs), after);
     }
 
     private static Map<String, Integrity.Move> moved(Change change, Map<Runner, List<String>> owned, Sides sides) {
@@ -287,7 +293,7 @@ final class Witness {
     }
 
     private static List<Verdict> judge(Change change, Runner runner, List<String> files, Set<String> edited, Map<String, Integrity.Move> moved, Sides sides, int runs, int timeout,
-            Budget budget) {
+            Budget budget, Map<String, List<FileRun>> afterRuns) {
         String by = runner.name();
         Scratch head = sides.head(), base = sides.base();
         Map<String, FileRun> after = run(runner, head.dir, files, timeout);
@@ -394,6 +400,7 @@ final class Witness {
             if (!keys.isEmpty()) wanted.put(e.getKey(), keys);
         }
         Fourth fourth = fourth(change, runner, wanted, short1, sides, runs, timeout, seen);
+        for (String f : files) afterRuns.put(f, seen.of(Side.AFTER, f));
         if (!alone.isEmpty() && runs > 1 && !sensitive.isEmpty()) restore(change, runner, base, files);
         Set<String> blinded = new LinkedHashSet<>();
         for (String f : files) if (!ended.containsKey(f) && blind(seen, f) != null) blinded.add(f);
@@ -1673,11 +1680,32 @@ final class Witness {
     private static final Set<String> OUTSIDE = Set.of("java.lang.ExceptionInInitializerError", "java.lang.VirtualMachineError", "java.lang.OutOfMemoryError",
             "java.lang.StackOverflowError", "java.lang.InternalError", "java.lang.UnknownError", "java.util.concurrent.TimeoutException", "org.junit.runners.model.TestTimedOutException");
 
+    // Node's words where a test meets code that does not exist. A report does not tell a call of what did not exist from a read of what the code
+    // returned, so both count as such, unless the first place of the stack that Vitest gives is a file of the code under test.
+    private static final java.util.regex.Pattern MISSING = java.util.regex.Pattern.compile("TypeError: (.+ is not a function|.+ is not a constructor"
+            + "|Cannot read properties of (undefined|null) \\(reading .+\\))|ReferenceError: .+ is not defined");
+    private static final java.util.regex.Pattern FRAME = java.util.regex.Pattern.compile("(?:.* )?(\\S+?):\\d+:\\d+");
+
+    static boolean missing(JUnitXml.Case p) {
+        if (!MISSING.matcher(p.type().strip() + ": " + p.message().strip()).matches()) return false;
+        java.util.regex.Matcher at = FRAME.matcher(p.frame());
+        if (!at.matches()) return true;
+        String path = at.group(1);
+        return Runners.Vitest.testSide(path) || ("/" + path).contains("/node_modules/");
+    }
+
     private static Verdict threw(String f, String name, JUnitXml.Case p, String by) {
         String type = p.type().strip();
         if (ABSENT.contains(type)) return Verdict.beforeFailed(f, name, thrown(p), by);
+        if (missing(p)) return Verdict.beforeFailed(f, name, "before the change it threw " + shortType(p) + " (\"" + brief(p.message()) + "\") "
+                + (p.frame().isEmpty() ? "with no place in the report" : "at " + p.frame()) + ", not inside the code under test, so what the test calls may not have existed", by);
         if (type.isEmpty() || OUTSIDE.contains(type)) return new Verdict(f, name, Kind.UNKNOWN, thrown(p), by, Cover.NONE);
         return new Verdict(f, name, Kind.SENSITIVE_BY_ERROR, "threw " + shortType(p) + " before the change", by, Cover.NONE);
+    }
+
+    private static String brief(String message) {
+        String m = message.replaceAll("\\s+", " ").strip();
+        return m.length() > 140 ? m.substring(0, 140) + "..." : m;
     }
 
     private static String thrown(JUnitXml.Case p) {
