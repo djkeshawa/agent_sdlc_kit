@@ -3,8 +3,7 @@
   "shows": "A mandate approved and then edited by the change is no longer approved in the form it has now, so the change is AMENDED.",
   "spec": [
     "Every changed file matches, and the mandate is not approved in the form it has now",
-    "Editing the mandate afterwards makes it **amended**: the verdict says so, and the edit needs approving again.",
-    "The mandate's own file is not counted as part of the change."
+    "Editing the mandate afterwards makes it **amended**: the verdict says so, and the edit needs approving again."
   ],
   "mandate": "scope-amended-edited",
   "approval": "then-edited",

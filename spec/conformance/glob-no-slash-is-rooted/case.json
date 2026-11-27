@@ -1,0 +1,25 @@
+{
+  "title": "A pattern with no / is at the root",
+  "shows": "The path x.txt matches the file x.txt at the root and not src/x.txt, so the change is OUTSIDE and lists only src/x.txt.",
+  "spec": [
+    "One or more globs, relative to the repository root.",
+    "At least one changed file matches no path. The files are listed"
+  ],
+  "mandate": "glob-no-slash-is-rooted",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "OUTSIDE",
+    "outside": [
+      "src/x.txt"
+    ],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

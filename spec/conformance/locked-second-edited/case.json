@@ -1,0 +1,23 @@
+{
+  "title": "Two locked tests, the second edited",
+  "shows": "Of two locked tests the change edits the second one: obligation 1 is violated.",
+  "spec": [
+    "Locked tests have the blob ids the mandate names",
+    "`violated` when one differs or is missing"
+  ],
+  "mandate": "locked-second-edited",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "violated",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

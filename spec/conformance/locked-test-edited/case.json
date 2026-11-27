@@ -3,8 +3,7 @@
   "shows": "A change that edits a locked test, inside scope.paths, violates obligation 1 and exits 1, though its scope is INSIDE.",
   "spec": [
     "Locked tests have the blob ids the mandate names",
-    "`violated` when one differs or is missing",
-    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+    "`violated` when one differs or is missing"
   ],
   "mandate": "locked-test-edited",
   "approval": "as-it-is",

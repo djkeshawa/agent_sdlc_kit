@@ -317,8 +317,12 @@ layer_e2e() {
   cases=$(grep -E '^[0-9]+/[0-9]+ conformance cases passed$' "$log" | tail -1)
   cgot=${cases%%/*}
   cof=$(printf '%s' "$cases" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')
-  if [ "$rc" -eq 0 ] && [ -n "$line" ] && [ "$got" = "$of" ] && [ -n "$cases" ] && [ "$cgot" = "$cof" ]; then result e2e PASS "$line; $cases"
-  else result e2e FAIL "${line:-no result of the flow}; ${cases:-no result of the conformance cases} (exit $rc); see $log"; fi
+  examples=$(grep -E '^[0-9]+/[0-9]+ examples pass sdlc mandate check$' "$log" | tail -1)
+  egot=${examples%%/*}
+  eof=$(printf '%s' "$examples" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')
+  if [ "$rc" -eq 0 ] && [ -n "$line" ] && [ "$got" = "$of" ] && [ -n "$cases" ] && [ "$cgot" = "$cof" ] && [ -n "$examples" ] && [ "$egot" = "$eof" ] && [ "$egot" -gt 0 ]; then
+    result e2e PASS "$line; $cases; $examples"
+  else result e2e FAIL "${line:-no result of the flow}; ${cases:-no result of the conformance cases}; ${examples:-no result of spec/examples} (exit $rc); see $log"; fi
 }
 
 maven_image=maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320

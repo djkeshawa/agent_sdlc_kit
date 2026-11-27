@@ -1,0 +1,25 @@
+{
+  "title": "A file of the working tree not committed",
+  "shows": "A file outside the paths that is in the working tree but not committed is part of the change: OUTSIDE, and it is listed.",
+  "spec": [
+    "Files of the working tree that are not committed are part of the change; files that git ignores are not.",
+    "At least one changed file matches no path. The files are listed"
+  ],
+  "mandate": "uncommitted-untracked-outside",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "OUTSIDE",
+    "outside": [
+      "scratch.txt"
+    ],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

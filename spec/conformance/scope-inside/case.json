@@ -3,9 +3,7 @@
   "shows": "A change that edits only a file inside scope.paths, with the mandate approved as it is and its locked test untouched, is INSIDE with obligations 1 and 2 satisfied.",
   "spec": [
     "The mandate is approved in the form it has now, and every changed file matches `scope.paths`",
-    "Locked tests have the blob ids the mandate names",
-    "An obligation is `not run` when the verifier was asked to run no test.",
-    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+    "Locked tests have the blob ids the mandate names"
   ],
   "mandate": "scope-inside",
   "approval": "as-it-is",

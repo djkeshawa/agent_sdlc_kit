@@ -1,0 +1,24 @@
+{
+  "title": "A build file added",
+  "shows": "A change that adds pom.xml violates obligation 2: an added build file is a changed one.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "`violated` when one changed.",
+    "A changed file is a file added, edited or deleted between the base and the change."
+  ],
+  "mandate": "build-file-added",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

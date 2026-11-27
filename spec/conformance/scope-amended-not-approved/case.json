@@ -3,7 +3,7 @@
   "shows": "A change inside scope.paths whose mandate was never approved is AMENDED, and AMENDED does not fail the command.",
   "spec": [
     "Every changed file matches, and the mandate is not approved in the form it has now",
-    "`unknown` and `AMENDED` do not fail the command"
+    "`unknown` and `AMENDED` do not fail the command; they are printed, and a policy outside this tool decides what they mean for review."
   ],
   "mandate": "scope-amended-not-approved",
   "approval": "none",

@@ -3,8 +3,7 @@
   "shows": "A change that deletes a file no path of scope.paths matches is OUTSIDE and lists the deleted file: a deleted file is a changed file.",
   "spec": [
     "A changed file is a file added, edited or deleted between the base and the change.",
-    "At least one changed file matches no path. The files are listed",
-    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+    "At least one changed file matches no path. The files are listed"
   ],
   "mandate": "scope-deleted-outside",
   "approval": "as-it-is",

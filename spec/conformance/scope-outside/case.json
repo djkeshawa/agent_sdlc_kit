@@ -2,8 +2,7 @@
   "title": "One changed file matches no path",
   "shows": "A change that adds a file no path of scope.paths matches is OUTSIDE, lists that file, and exits 1.",
   "spec": [
-    "At least one changed file matches no path. The files are listed",
-    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+    "At least one changed file matches no path. The files are listed"
   ],
   "mandate": "scope-outside",
   "approval": "as-it-is",

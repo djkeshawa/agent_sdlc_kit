@@ -34,7 +34,7 @@ One JSON file per change: `docs/mandates/<id>.json`.
 | `mandate` | yes | The string `v0` |
 | `id` | yes | 1 to 64 characters: letters, digits, `.`, `_`, `-`; starts with a letter or digit. Equals the file name without `.json` |
 | `intent` | yes | One sentence, 1 to 300 characters, no line break |
-| `scope.paths` | yes | One or more globs, relative to the repository root. `**` crosses folders, `*` stays in one. `**` matches any number of folders, none included: `src/**/x.txt` matches `src/x.txt`. No leading `/`, no `..`, no backslash |
+| `scope.paths` | yes | One or more globs, relative to the repository root. `**` crosses folders, `*` stays in one. `**` matches any number of folders, none included: `src/**/x.txt` matches `src/x.txt`. Patterns are compared with the case of the letters as written: `SRC/a.txt` is not in `src/**`. Only `*` and `**` are signs in a pattern; a mandate whose pattern holds `?`, `[`, `]`, `{` or `}` is not valid. No leading `/`, no `..`, no backslash |
 | `oracle.scenarios` | yes | One or more tests that must pass: `path` (every case in the file) or `path#name` (one case) |
 | `mustStayTrue` | no | A list of `{ "is": sentence, "test": path }`. Each `test` must be a key of `oracle.locked` |
 | `failsIf` | no | The approver's own sentence, 1 to 300 characters. Written by `sdlc mandate approve` |
@@ -105,7 +105,10 @@ are kept apart.
 
 A changed file is a file added, edited or deleted between the base and the change. The mandate's
 own file is not counted as part of the change. A renamed or moved file is a deleted file and an
-added file: both paths are changed files.
+added file: both paths are changed files. A change of a file's mode only, and a file turned into
+a link, are changed files. The base is the commit where the change left the base branch (their
+merge base): commits that the base branch gets later are not part of the change. Files of the
+working tree that are not committed are part of the change; files that git ignores are not.
 
 **Evidence** (what is known about each obligation?). Each line is `satisfied`, `violated`,
 `unknown` or `not run`, and says where the fact comes from: *independent* (read from git
@@ -131,7 +134,9 @@ Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `m
 `vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`,
 `tsconfig*.json`, at any depth.
 
-Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise. `unknown`
+Exit code, for a mandate that was judged: 1 when scope is `OUTSIDE` or any obligation is
+`violated`; 0 otherwise. A mandate that cannot be read or is not valid is not judged: the
+verifier stops with exit code 3 and no verdict. `unknown`
 and `AMENDED` do not fail the command; they are printed, and a policy outside this tool decides
 what they mean for review.
 

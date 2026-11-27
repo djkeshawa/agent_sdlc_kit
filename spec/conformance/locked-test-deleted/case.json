@@ -3,8 +3,7 @@
   "shows": "A change that deletes a locked test violates obligation 1 (the test is missing) and exits 1.",
   "spec": [
     "Locked tests have the blob ids the mandate names",
-    "`violated` when one differs or is missing",
-    "Exit code: 1 when scope is `OUTSIDE` or any obligation is `violated`; 0 otherwise."
+    "`violated` when one differs or is missing"
   ],
   "mandate": "locked-test-deleted",
   "approval": "as-it-is",
