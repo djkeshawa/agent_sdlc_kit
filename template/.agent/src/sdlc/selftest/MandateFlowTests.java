@@ -198,6 +198,19 @@ final class MandateFlowTests {
         write(repo, "tests/fix.t", "other: pass\n");
         String missing = verdict();
         check("mandate: a scenario that is not found is unknown, not passed", missing.contains("unknown   scenarios found, ran and passed: 0 of 1") && missing.contains("was not found among the tests that ran"));
+        write(repo, "docs/mandates/norunner.json", """
+                {
+                  "mandate": "v0",
+                  "id": "norunner",
+                  "intent": "A scenario this version has no runner for",
+                  "scope": { "paths": ["prod.txt", "tests/**", "docs/mandates/**"] },
+                  "oracle": { "scenarios": ["tests/example.py#works"] }
+                }
+                """);
+        String noRunner = verdictOf("norunner");
+        check("mandate: a scenario in a file no runner owns is unknown and says so, with no run to read",
+                noRunner.contains("unknown   scenarios found, ran and passed: 0 of 1") && noRunner.contains("tests/example.py#works has no runner in this version, or does not exist"));
+        Files.delete(repo.resolve("docs/mandates/norunner.json"));
         write(repo, "tests/fix.t", "fixed: throws-unless fixed java.lang.NullPointerException\n");
         String thrown = verdict();
         check("mandate: a test that throws before the change and passes after it satisfies the witness, said with the exception it threw",

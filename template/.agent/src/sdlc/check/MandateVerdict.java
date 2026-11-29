@@ -262,7 +262,13 @@ final class MandateVerdict {
     }
 
     private static String why(List<FileRun> runs, State st, String path, String name) {
-        FileRun first = runs.stream().filter(r -> outcome(r, path, name) == st).findFirst().orElse(null);
+        FileRun first = null; // a file with no runner has no run: null is that answer, and a stream's findFirst does not carry it
+        for (FileRun r : runs) {
+            if (outcome(r, path, name) == st) {
+                first = r;
+                break;
+            }
+        }
         return why(first, path, name) + inRuns(runs, st, path, name);
     }
 
