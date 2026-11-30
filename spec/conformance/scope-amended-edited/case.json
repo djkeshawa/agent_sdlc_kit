@@ -1,0 +1,23 @@
+{
+  "title": "Approved, then the mandate edited",
+  "shows": "A mandate approved and then edited by the change is no longer approved in the form it has now, so the change is AMENDED.",
+  "spec": [
+    "Every changed file matches, and the mandate is not approved in the form it has now",
+    "Editing the mandate afterwards makes it **amended**: the verdict says so, and the edit needs approving again."
+  ],
+  "mandate": "scope-amended-edited",
+  "approval": "then-edited",
+  "runTests": false,
+  "expect": {
+    "scope": "AMENDED",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

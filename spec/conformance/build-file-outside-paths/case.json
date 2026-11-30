@@ -1,0 +1,26 @@
+{
+  "title": "A build file changed outside the paths",
+  "shows": "A change that edits pom.xml, which no path of scope.paths matches, is OUTSIDE and lists pom.xml, and violates obligation 2 as well.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "`violated` when one changed.",
+    "At least one changed file matches no path. The files are listed"
+  ],
+  "mandate": "build-file-outside-paths",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "OUTSIDE",
+    "outside": [
+      "pom.xml"
+    ],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

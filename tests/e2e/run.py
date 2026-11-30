@@ -4,7 +4,8 @@
     python3 tests/e2e/run.py            (from the kit's root; Linux or macOS)
 
 It starts the mock services (mock.py) on a free local port, runs the whole flow (flow.py)
-against ../../template in a temporary folder, stops the mock and removes the folder.
+against ../../template in a temporary folder, stops the mock and removes the folder. Then it
+replays the conformance cases of spec/conformance (conformance.py) against the same template.
 Options: --keep leaves the test project in place and prints where it is; --template DIR tests
 another copy of the template. Needs a JDK 17+, git and Python 3. Exit code 0 = every check passed."""
 import argparse
@@ -68,7 +69,9 @@ def main():
         print("test project kept at %s" % (work / "run" / "payments"))
     else:
         shutil.rmtree(work, ignore_errors=True)
-    sys.exit(code)
+    print(flush=True)
+    cases = subprocess.run([sys.executable, str(HERE / "conformance.py"), "--template", str(template)] + (["--keep"] if args.keep else [])).returncode
+    sys.exit(code or cases)
 
 
 if __name__ == "__main__":

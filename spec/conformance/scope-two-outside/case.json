@@ -1,0 +1,25 @@
+{
+  "title": "Two files outside",
+  "shows": "A change that adds two files no path matches is OUTSIDE and lists both.",
+  "spec": [
+    "At least one changed file matches no path. The files are listed"
+  ],
+  "mandate": "scope-two-outside",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "OUTSIDE",
+    "outside": [
+      "notes.txt",
+      "other/b.txt"
+    ],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

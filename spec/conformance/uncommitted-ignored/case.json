@@ -1,0 +1,23 @@
+{
+  "title": "A file git ignores",
+  "shows": "A file outside the paths that git ignores, in the working tree, is not part of the change, which stays INSIDE.",
+  "spec": [
+    "Files of the working tree that are not committed are part of the change; files that git ignores are not.",
+    "The mandate is approved in the form it has now, and every changed file matches `scope.paths`"
+  ],
+  "mandate": "uncommitted-ignored",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

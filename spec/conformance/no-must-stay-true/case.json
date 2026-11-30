@@ -1,0 +1,22 @@
+{
+  "title": "A mandate with no mustStayTrue",
+  "shows": "A mandate that locks a test but lists nothing in mustStayTrue has no obligation 4 in its verdict.",
+  "spec": [
+    "Without `mustStayTrue`, obligation 4 does not apply and is not part of the verdict."
+  ],
+  "mandate": "no-must-stay-true",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "absent",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

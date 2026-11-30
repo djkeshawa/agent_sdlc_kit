@@ -1,0 +1,23 @@
+{
+  "title": "A locked test the mandate names with another blob",
+  "shows": "The mandate locks test/KeepTest.java at a blob the file does not have; the change does not touch the test, and obligation 1 is still violated.",
+  "spec": [
+    "Locked tests have the blob ids the mandate names",
+    "`violated` when one differs or is missing"
+  ],
+  "mandate": "locked-blob-wrong",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "violated",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

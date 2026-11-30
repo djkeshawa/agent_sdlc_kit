@@ -5,7 +5,8 @@ without reading the diff. `sdlc check --mandate` then compares the finished chan
 
 This page is the how-to. The format and the rules are in
 [spec/mandate-v0.md](../spec/mandate-v0.md); the reasons are in
-[proposal 02](proposals/02-mandate-direction.md).
+[proposal 02](proposals/02-mandate-direction.md). Small changes with the verdict each must get
+are in [spec/conformance](../spec/conformance/README.md).
 
 Version 0 is for local use: the approval is your own, on your own machine, and every verdict
 says so. Nothing is enforced.

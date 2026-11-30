@@ -1,0 +1,26 @@
+{
+  "title": "Another mandate approved, this one not",
+  "shows": "Two mandates are in the repository and only the other one is approved: this one is not approved in the form it has now, so the change is AMENDED.",
+  "spec": [
+    "Every changed file matches, and the mandate is not approved in the form it has now",
+    "An approval is of one blob."
+  ],
+  "mandate": "other-mandate-approved",
+  "approval": "none",
+  "runTests": false,
+  "alsoApproved": [
+    "other"
+  ],
+  "expect": {
+    "scope": "AMENDED",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

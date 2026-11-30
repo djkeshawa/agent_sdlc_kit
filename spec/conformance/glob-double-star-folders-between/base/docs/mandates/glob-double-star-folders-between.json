@@ -1,0 +1,25 @@
+{
+  "mandate": "v0",
+  "id": "glob-double-star-folders-between",
+  "intent": "Change the one thing this case is about",
+  "mustStayTrue": [
+    {
+      "is": "What the kept test checks stays true",
+      "test": "test/KeepTest.java"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**/x.txt",
+      "test/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "test/KeepTest.java"
+    ],
+    "locked": {
+      "test/KeepTest.java": "a0f5fc77ff988021d18f55388f893d7966e398f8"
+    }
+  }
+}

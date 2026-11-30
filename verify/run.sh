@@ -11,7 +11,7 @@
 #   bugs      SpotBugs on the compiled tool (verify/spotbugs-exclude.xml lists what it is not asked)
 #   selftest  the tool's self tests: their count against verify/selftest-count.txt, and line
 #             coverage per package against verify/coverage-floors.txt
-#   e2e       the end-to-end flow against mock services (tests/e2e/run.py)
+#   e2e       the end-to-end flow against mock services, and the conformance cases of spec/conformance (tests/e2e/run.py)
 #   real      sdlc check against real Maven with JUnit 4 and 5, and real Vitest
 #   package   the bundle and the container image, with their smoke test
 #   live      only when named: the flow against a REAL Jira and Confluence test project (tests/e2e/live.py).
@@ -314,8 +314,15 @@ layer_e2e() {
   line=$(grep -E '^[0-9]+/[0-9]+ checks passed$' "$log" | tail -1)
   got=${line%%/*}
   of=$(printf '%s' "$line" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')
-  if [ "$rc" -eq 0 ] && [ -n "$line" ] && [ "$got" = "$of" ]; then result e2e PASS "$line"
-  else result e2e FAIL "${line:-no result} (exit $rc); see $log"; fi
+  cases=$(grep -E '^[0-9]+/[0-9]+ conformance cases passed$' "$log" | tail -1)
+  cgot=${cases%%/*}
+  cof=$(printf '%s' "$cases" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')
+  examples=$(grep -E '^[0-9]+/[0-9]+ examples pass sdlc mandate check$' "$log" | tail -1)
+  egot=${examples%%/*}
+  eof=$(printf '%s' "$examples" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')
+  if [ "$rc" -eq 0 ] && [ -n "$line" ] && [ "$got" = "$of" ] && [ -n "$cases" ] && [ "$cgot" = "$cof" ] && [ -n "$examples" ] && [ "$egot" = "$eof" ] && [ "$egot" -gt 0 ]; then
+    result e2e PASS "$line; $cases; $examples"
+  else result e2e FAIL "${line:-no result of the flow}; ${cases:-no result of the conformance cases}; ${examples:-no result of spec/examples} (exit $rc); see $log"; fi
 }
 
 maven_image=maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320

@@ -1,0 +1,23 @@
+{
+  "title": "The base branch moves on after the branch point",
+  "shows": "After the change left main, main gets a commit that adds elsewhere.txt, outside the paths; that commit is not part of the change, which stays INSIDE.",
+  "spec": [
+    "The base is the commit where the change left the base branch (their merge base): commits that the base branch gets later are not part of the change.",
+    "The mandate is approved in the form it has now, and every changed file matches `scope.paths`"
+  ],
+  "mandate": "base-later-commits",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

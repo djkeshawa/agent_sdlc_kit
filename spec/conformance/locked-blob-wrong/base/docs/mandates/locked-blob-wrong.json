@@ -1,0 +1,25 @@
+{
+  "mandate": "v0",
+  "id": "locked-blob-wrong",
+  "intent": "Change the one thing this case is about",
+  "mustStayTrue": [
+    {
+      "is": "What the kept test checks stays true",
+      "test": "test/KeepTest.java"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**",
+      "test/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "test/KeepTest.java"
+    ],
+    "locked": {
+      "test/KeepTest.java": "5f51242920d45fb9cb80300b3a30da5a9a42ce4c"
+    }
+  }
+}

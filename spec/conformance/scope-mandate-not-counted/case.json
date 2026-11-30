@@ -1,0 +1,23 @@
+{
+  "title": "The mandate's own file is not part of the change",
+  "shows": "The change adds its own mandate, in a folder no path of scope.paths matches, and is still INSIDE: the mandate's file is not counted.",
+  "spec": [
+    "The mandate's own file is not counted as part of the change.",
+    "The mandate is approved in the form it has now, and every changed file matches `scope.paths`"
+  ],
+  "mandate": "scope-mandate-not-counted",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

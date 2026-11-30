@@ -1,0 +1,19 @@
+{
+  "mandate": "v0",
+  "id": "no-must-stay-true",
+  "intent": "Change the one thing this case is about",
+  "scope": {
+    "paths": [
+      "src/**",
+      "test/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "test/KeepTest.java"
+    ],
+    "locked": {
+      "test/KeepTest.java": "a0f5fc77ff988021d18f55388f893d7966e398f8"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "title": "**/ with folders between",
+  "shows": "The path src/**/x.txt matches src/a/b/x.txt, as ** matches one folder or more too, so the change is INSIDE.",
+  "spec": [
+    "`**` matches any number of folders, none included: `src/**/x.txt` matches `src/x.txt`.",
+    "`**` crosses folders, `*` stays in one.",
+    "The mandate is approved in the form it has now, and every changed file matches `scope.paths`"
+  ],
+  "mandate": "glob-double-star-folders-between",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}
