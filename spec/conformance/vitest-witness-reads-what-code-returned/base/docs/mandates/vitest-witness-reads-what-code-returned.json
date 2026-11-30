@@ -1,0 +1,17 @@
+{
+  "mandate": "v0",
+  "id": "vitest-witness-reads-what-code-returned",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**",
+      "core/**",
+      "app/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/calc.test.js"
+    ]
+  }
+}

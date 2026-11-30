@@ -37,7 +37,16 @@ interface Runner {
 
     // timedOut: the seconds of the bound the run reached, 0 when it ended. alone: in a run before the change made of single runs, the seconds of the
     // bound the run of the file reached; 0 otherwise.
-    record FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone) {
+    // unloaded: where the runner reported the file that did not load as a case of its own, what it said; null otherwise.
+    record FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded) {
+        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone) {
+            this(cases, problem, broken, retriesUnknown, timedOut, alone, null);
+        }
+
+        FileRun unloaded(String said) {
+            return new FileRun(cases, problem, broken, retriesUnknown, timedOut, alone, said);
+        }
+
         FileRun(List<JUnitXml.Case> cases, String problem) {
             this(cases, problem, false, null, 0, 0);
         }

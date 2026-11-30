@@ -1,0 +1,25 @@
+{
+  "title": "A passing test titled like its file",
+  "shows": "The scenario is a whole file whose one test is titled exactly like the file's path and passes: it is a test that passes, not a file that did not load.",
+  "spec": [
+    "Vitest reports a failed test titled exactly like its file's path in the same way; the verifier's own account of the tests Vitest ran tells the two apart, and where a run gives no such account, neither is said, so a `path#name` that names another test of that file is not found.",
+    "`violated` when one fails, or does not compile or load after the change; `unknown` when one is not found, when its name fits more than one test, or when it cannot be run for a reason outside the code (no build tool, a timeout)"
+  ],
+  "mandate": "vitest-scenario-test-titled-like-file-passes",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

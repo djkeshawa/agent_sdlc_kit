@@ -29,6 +29,16 @@ public final class Runners {
         return said(Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries)));
     }
 
+    public static String vitestThrown(Path report, Path retries, String file) throws IOException {
+        Runner.FileRun run = Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries));
+        return String.join("; ", run.cases().stream().filter(c -> c.status() != JUnitXml.Status.PASSED).map(c -> c.name() + ": " + c.type() + " at " + c.frame()).toList());
+    }
+
+    public static String vitestUnloaded(Path report, Path retries, String file) throws IOException {
+        Runner.FileRun run = Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries));
+        return run.unloaded() == null ? "loaded" : "did not load: " + run.unloaded();
+    }
+
     public static String vitestReportedName(String name) {
         return Vitest.Retries.asReported(name, new JUnitXml.Attributes());
     }
@@ -106,7 +116,7 @@ public final class Runners {
         if (c.status() != JUnitXml.Status.FAILED) return c;
         String type = c.type().toLowerCase(java.util.Locale.ROOT);
         if (type.contains("assert") || type.contains("comparisonfailure") || type.contains("multiplefailures")) return c;
-        return new JUnitXml.Case(c.suite(), c.name(), JUnitXml.Status.ERRORED, c.type(), c.message(), c.retried());
+        return new JUnitXml.Case(c.suite(), c.name(), JUnitXml.Status.ERRORED, c.type(), c.message(), c.retried(), c.frame());
     }
 
     private static boolean inside(Path checkout, Path dir) {
@@ -325,7 +335,11 @@ public final class Runners {
         // Vitest writes a file or group without tests as a failed case, exactly as it writes a test's own failure.
         static FileRun result(List<JUnitXml.Case> cases, String name, String unreadable, int exit, boolean didNotLoad, String said, Retries retries) {
             List<JUnitXml.Case> mine = cases.stream().filter(c -> slashes(c.suite()).equals(name)).map(Runners::assertionOrError).toList();
-            if (!mine.isEmpty()) return retries.apply(mine, name);
+            if (!mine.isEmpty()) {
+                FileRun r = retries.apply(mine, name);
+                String unloaded = retries.unloaded(mine, name);
+                return unloaded == null ? r : r.unloaded(unloaded);
+            }
             if (unreadable != null) return FileRun.failed("its report cannot be read (" + unreadable + ")");
             if (exit == 127) return FileRun.failed("node could not be started (is Node.js on the PATH?)");
             if (didNotLoad) return FileRun.broken("did not load (vitest exit " + exit + ": " + said + ")");
@@ -511,6 +525,18 @@ public final class Runners {
                 return d.longValue();
             }
 
+            private static final Pattern NO_TEST = Pattern.compile("No test suite found in file .*|No test found in suite .*");
+
+            // Vitest reports a file that does not load as one failed case named after the file, and so it would a failed test titled like the file:
+            // only the check's account of the tests vitest ran tells them apart (it lists the test, not the file). Without the account, neither is said.
+            String unloaded(List<JUnitXml.Case> mine, String file) {
+                if (why != null || mine.size() != 1) return null;
+                JUnitXml.Case c = mine.get(0);
+                boolean failed = c.status() == JUnitXml.Status.FAILED || c.status() == JUnitXml.Status.ERRORED;
+                if (!failed || !c.name().equals(c.suite()) || NO_TEST.matcher(c.message().strip()).matches()) return null;
+                return files.getOrDefault(file, Map.of()).containsKey(c.name()) ? null : c.message();
+            }
+
             FileRun apply(List<JUnitXml.Case> mine, String file) {
                 String unknown = null;
                 Map<String, List<Ran>> ran = why == null ? files.getOrDefault(file, Map.of()) : null;
@@ -556,7 +582,8 @@ public final class Runners {
             }
 
             private static JUnitXml.Case with(JUnitXml.Case c, JUnitXml.Status status, boolean retried) {
-                return new JUnitXml.Case(c.suite(), c.name(), status, status == JUnitXml.Status.SKIPPED ? "" : c.type(), status == JUnitXml.Status.SKIPPED ? "" : c.message(), retried);
+                boolean skipped = status == JUnitXml.Status.SKIPPED;
+                return new JUnitXml.Case(c.suite(), c.name(), status, skipped ? "" : c.type(), skipped ? "" : c.message(), retried, skipped ? "" : c.frame());
             }
         }
 
@@ -574,6 +601,10 @@ public final class Runners {
 
         @Override
         public boolean support(String path) {
+            return testSide(path);
+        }
+
+        static boolean testSide(String path) {
             return TEST_FILE.matcher(path).matches() || SUPPORT_DIR.matcher(path).matches();
         }
 

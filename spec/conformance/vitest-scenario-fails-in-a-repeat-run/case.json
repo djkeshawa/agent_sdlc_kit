@@ -1,0 +1,25 @@
+{
+  "title": "A scenario that fails only in a repeat run",
+  "shows": "The scenario is a new test that passes in the run of the mandate's tests and in the first run of obligation 5, and fails in its repeat: obligations 3 and 5 read every run and are violated.",
+  "spec": [
+    "A scenario or a `mustStayTrue` test that fails in any of them fails after the change, and the line says in how many of the runs; it passes only where it passes in every one of them.",
+    "Every verdict is made from every run the check made: each run as it was with each run before and after the change; a changed test that fails in any run after the change fails, and so does a changed test file that does not compile or load in any run after the change (a run that gives no result for a reason outside the code is unstable, not a failure); another verdict of a test stands only where every such combination agrees, and new tests are counted again in each."
+  ],
+  "mandate": "vitest-scenario-fails-in-a-repeat-run",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "violated",
+      "4": "absent",
+      "5": "violated"
+    },
+    "exit": 1,
+    "sensitive": 0
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "mandate": "v0",
+  "id": "vitest-scenario-fails-in-a-repeat-run",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**",
+      "core/**",
+      "app/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/calc.test.js#halves"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "title": "A TypeError thrown three calls deep in the code under test",
+  "shows": "Before the change the new test's call reaches, through two files of the code, `cfg.factor` of a `null`: Vitest's first stack line is that file of the code, so the test counts as sensitive by an exception and obligation 5 is satisfied.",
+  "spec": [
+    "For a Vitest test it is a `TypeError` that says a thing `is not a function`, `is not a constructor`, or `Cannot read properties of undefined` or `of null`, or a `ReferenceError` that says a thing `is not defined`, unless the first place of its stack in the report is a file of the code under test (a file that is not a test file, not a test support file and not in `node_modules`): thrown there, it is a fault of that code and counts.",
+    "Obligation 5 is `satisfied` when at least one test of the change fails before it and passes after it, and no rule of its row gives `violated` or `unknown`."
+  ],
+  "mandate": "vitest-witness-thrown-in-code-deep",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}
