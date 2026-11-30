@@ -1,12 +1,15 @@
 # Conformance cases for mandate v0
 
 Each folder here is one change to a small repository, with the verdict that a verifier of
-[mandate-v0.md](../mandate-v0.md) must give for it. A case needs no account and no network:
-git and a verifier are enough. The kit replays every case on each run of its own check, so the
-spec and the tool cannot drift apart. Another verifier can be measured against the same cases.
+[mandate-v0.md](../mandate-v0.md) must give for it. A case needs no account: git and a verifier
+are enough, and for a case that runs tests, the build tool its project names. The kit replays
+every case on each run of its own check, so the spec and the tool cannot drift apart. Another
+verifier can be measured against the same cases.
 
-The cases of this version run no test. They test the scope, obligations 1 and 2, and the exit
-code. Cases that run Maven or Vitest come later.
+There are two sets. The cases that run no test (`runTests` is `false`) test the scope,
+obligations 1 and 2, and the exit code; they need no network. The cases that run tests
+(`runTests` is `true`) each hold a small Maven or Vitest project, and test obligations 3, 4 and
+5, which come from running the change's tests.
 
 ## A case
 
@@ -34,7 +37,8 @@ mandates lock a test by its git blob id, so a changed line ending changes the ve
 | `spec` | yes | The sentences of `mandate-v0.md` that the case tests, each a whole sentence or a whole table cell, copied word for word |
 | `mandate` | yes | The mandate's id. Its file is `docs/mandates/<id>.json`, in `base/`, in `change/`, or in both |
 | `approval` | yes | `none`: the mandate is never approved. `as-it-is`: it is approved after the change is made (step 6 below), so it is approved in the form it has. `then-edited`: it is approved as `base/` has it, before the change (step 4); the change then edits it, so `change/` must hold the mandate too |
-| `runTests` | yes | `false`: the verifier runs no test. Every case of this version |
+| `runTests` | yes | `false`: the verifier runs no test. `true`: it runs the tests, with the build tool `runner` names |
+| `runner` | when `runTests` is `true`, and only then | `maven` or `vitest`: what the case's project is built with. `base/` holds that project, as small as it can be: for `maven` a `pom.xml` at its root, for `vitest` a `package.json` at its root that names `vitest` among its dependencies, and the sources. `base/` or `change/` holds at least one test file (under `src/test/java/` for Maven, named `*.test.js` or the like for Vitest) |
 | `delete` | no | The paths of `base/` that the change deletes |
 | `alsoApproved` | no | The ids of other mandates of `base/` that are approved as `base/` has them, before the base is committed (step 2) |
 | `expect` | yes | The verdict, below |
@@ -45,13 +49,16 @@ mandates lock a test by its git blob id, so a changed line ending changes the ve
 | --- | --- |
 | `scope` | `INSIDE`, `AMENDED` or `OUTSIDE` |
 | `outside` | The files that the verdict lists as outside, exactly as they are named. Empty unless the scope is `OUTSIDE`. The order does not matter |
-| `obligations` | One entry for each of the five obligations, `"1"` to `"5"`: `satisfied`, `violated`, `unknown` or `not run`. Obligation 4 may also be `absent`: the verdict has no line for it, as the mandate has no `mustStayTrue`. A line where the case says `absent` fails the case, and so does no line where it gives a result |
+| `obligations` | One entry for each of the five obligations, `"1"` to `"5"`: `satisfied`, `violated`, `unknown` or `not run`. Obligation 4 may also be `absent`: the verdict has no line for it, as the mandate has no `mustStayTrue`. A line where the case says `absent` fails the case, and so does no line where it gives a result. With `runTests` `false`, obligations 3 to 5 are `not run` (4 may be `absent`); with `true`, none is `not run` |
 | `exit` | The whole number `0` or `1`. It must be what the spec's rule gives: `1` for `OUTSIDE` or a `violated` obligation, else `0` |
+| `sensitive` | Optional, only with `runTests` `true` and the build unchanged: the number of sensitive tests the line of obligation 5 gives, a whole number, `0` or more. A sensitive test is a test the change adds or edits that fails before it and passes after it ("Reported with its counts."). A case gives it only where each test is one plain test, so that what one test is cannot be in doubt |
 
 The format is strict. A key it does not name, a key given twice, a value of another type (`0.0`
 is not `0`, `"0"` is not `0`), a missing part, a file of `change/` that changes nothing, a quote
-that is not a whole sentence or a whole table cell of `mandate-v0.md`, or an exit code that does
-not follow from the verdict makes the replay fail. A typo cannot make a case test nothing.
+that is not a whole sentence or a whole table cell of `mandate-v0.md`, an exit code that does
+not follow from the verdict, a `runner` that is missing, unknown or given to a case that runs no
+test, or a project that `base/` does not hold makes the replay fail. A typo cannot make a case
+test nothing.
 
 A sentence of the spec ends with `.`, `!` or `?` followed by a space, or with its paragraph or
 table cell. A table cell is the text between two `|` of a table row. Whitespace is read as one
@@ -86,10 +93,45 @@ configuration (`GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`), as the kit'
 8. If there is `later/`: `git switch main`, copy `later/` over the files, `git add -A`,
    `git commit -m later`, `git switch change`.
 9. If there is `uncommitted/`: copy it over the files. Do not commit.
-10. Run the verifier in that working tree, on the branch `change` against `main`, and tell it to
-    run no test.
-11. Compare its scope, the files it lists as outside, the result and the source of each
+10. If `runner` is `vitest`: install the packages (below).
+11. Run the verifier in that working tree, on the branch `change` against `main`. If `runTests`
+    is `false`, tell it to run no test; if it is `true`, let it run the tests.
+12. Compare its scope, the files it lists as outside, the result and the source of each
     obligation, and its exit code with `expect`.
+
+A case that runs tests needs its build tool:
+
+- `maven`: a JDK 17 or newer and Maven 3 (`mvn` on the PATH). The first run fetches JUnit 5.11.4
+  and the plugins that `pom.xml` names from Maven Central. Nothing is installed into Maven's
+  repository but what Maven fetches.
+- `vitest`: Node.js, and Vitest 3.2.4 in a `node_modules` folder of the repository. Either run
+  `npm install --no-package-lock` there (a lock file would be a new build file in the working
+  tree, and so part of the change), or make `node_modules` a link to a folder that holds Vitest,
+  as the kit does. The case's `.gitignore` ignores `node_modules`: nothing else may be left in
+  the working tree.
+
+The expected verdicts do not depend on the versions the kit uses, with these exceptions:
+
+- The Vitest cases need a Vitest that says which tests passed only when it ran them again (its
+  results count retries; Vitest 3 does). With one that does not, the spec makes the verdicts of
+  a file `unknown` except its failures: "A run that does not say which tests passed at the first
+  try (a version of Vitest that does not count retries) leaves its file judged by its failures
+  alone, every other verdict of it `unknown`."
+- `maven-scenario-two-fit` relies on JUnit 5 reporting the test of a nested class under the
+  name of its method (`zero`, in the class `demo.HalfTest$Inner`), as Surefire 3 writes it. A
+  runner that reported it as `Inner.zero` would make the scenario's name fit one test only.
+- `maven-witness-skipped` relies on JUnit 5 reporting a test with `@Disabled` as skipped.
+- `maven-scenario-rows` relies on Surefire 3 reporting the rows of a parameterized method as
+  `even(int)[1]` and `even(int)[2]`; one of its scenarios names `even(int)[2]` exactly.
+- `vitest-scenario-in-group` relies on Vitest's JUnit report naming a test in a group by its
+  whole title, `half > halves`.
+- `vitest-scenario-no-test` relies on Vitest reporting a file that holds no test as a failure of
+  that file.
+
+The `pom.xml` of each case names its plugins' versions (Surefire 3.5.2), so that the defaults of
+the Maven you run do not enter. No case configures a rerun of failing tests (Surefire's
+`rerunFailingTestsCount`) or a retry (Vitest's `retry`), and every test gives the same result
+on every run, so the number of times the verifier runs them does not change the verdict.
 
 Approving may rewrite the mandate's file. This kit's approval writes the approver's "this fails
 if" sentence into it. That does not change the verdict: the mandate's own file is not counted
@@ -102,42 +144,65 @@ inside a `.agent` folder; call it `CLASSES`. Then, in the case's repository:
 
 ```bash
 java -cp CLASSES sdlc.Main mandate approve <id>                  # steps 2, 4 and 6, at a terminal
-java -cp CLASSES sdlc.Main check --mandate <id> --base main --no-run   # step 10
+java -cp CLASSES sdlc.Main check --mandate <id> --base main --no-run   # step 11, runTests false
+java -cp CLASSES sdlc.Main check --mandate <id> --base main            # step 11, runTests true
 ```
+
+With test runs, the tool builds the change and its base in temporary folders (Java's
+`java.io.tmpdir`) and runs the change's tests three times (its default, `--runs 3`). With Maven
+in a container (Docker Desktop), those folders must be ones Docker may mount: add
+`-Djava.io.tmpdir=DIR` with a folder under your home directory.
 
 `mandate approve` takes any sentence and any of the numbers it offers.
 
 ## The kit's replay
 
 ```bash
-python3 tests/e2e/conformance.py          # every case; --keep leaves the repositories it built
-python3 tests/e2e/conformance.py --cases DIR --template DIR
+python3 tests/e2e/conformance.py          # the cases that run no test; --keep leaves the repositories it built
+python3 tests/e2e/conformance.py --runs --node-modules DIR   # the cases that run tests
+python3 tests/e2e/conformance.py --cases DIR --template DIR --work DIR --show
 ```
 
-It compiles the tool from `template/`, builds each case by the steps above in a scratch folder,
-approves through `mandate approve` at a pseudo terminal, and runs `check --mandate <id> --base
-main --no-run`. Git and the tool run with no global or system git configuration of yours. It
-prints one line per case, and for a case that fails, each difference ("expected obligation 1
-violated, got satisfied") and what the tool printed. It runs in the `e2e` layer of
-`sh verify/run.sh`, through `tests/e2e/run.py`, and so in CI on Linux and macOS. It needs a
-pseudo terminal, so it does not run on Windows (WSL works), like the rest of `tests/e2e`.
+It compiles the tool from `template/`, builds each case by the steps above in a scratch folder
+(`--work`, or a temporary one), approves through `mandate approve` at a pseudo terminal, and runs
+`check --mandate <id> --base main`, with `--no-run` for a case that runs no test. Git and the
+tool run with no global or system git configuration of yours. It prints one line per case, and
+for a case that fails, each difference ("expected obligation 1 violated, got satisfied") and what
+the tool printed (`--show` prints it for every case). It needs a pseudo terminal, so it does not
+run on Windows (WSL works), like the rest of `tests/e2e`.
 
-It also runs `mandate check` on each file of [../examples](../examples/README.md), put in
-`docs/mandates/` of a repository of its own, as that README says each one passes it.
+Without `--runs` it replays the cases that run no test, and also runs `mandate check` on each file
+of [../examples](../examples/README.md), put in `docs/mandates/` of a repository of its own, as
+that README says each one passes it. Its last lines are `N/M examples pass sdlc mandate check`
+and `N/M conformance cases passed`. It runs in the `e2e` layer of `sh verify/run.sh`, through
+`tests/e2e/run.py`, and so in CI on Linux and macOS. The layer needs both lines, with every
+example and every case passed.
 
-Its last lines are `N/M examples pass sdlc mandate check` and `N/M conformance cases passed`.
-The `e2e` layer needs both, with every example and every case passed. A link or a folder that
-is not a complete case fails the replay. `verify/conformance-count.txt` holds the least number of
-cases in this folder: with fewer, the replay fails, so a case cannot be lost unseen. Raise it
-when you add cases.
+With `--runs` it replays the cases that run tests, and runs the tool's check with `--runs 2`
+(the change's tests twice, to save time; the verdicts are the same with 3). Maven is the `mvn` of
+the PATH; Vitest is `node` of the PATH and the `node_modules` folder of `--node-modules`, linked
+into each case's repository. A case whose runner is not there is `NOT RUN`, never passed. Its
+last line is `N/M conformance runs passed`, after `K conformance runs not run: ...` when some
+were not run (exit code 2). It runs in the `real` layer of `sh verify/run.sh`, with the Maven and
+the Vitest of that layer: Maven in the pinned container when there is no `mvn`, with the layer's
+Maven repository in the cache, and the Vitest of `tests/e2e/vitest-runtime`. The layer fails
+when a case fails, and is `NOT RUN` when a runner is missing. On the machine the cases were made
+on (16 cores, Maven in a container) the set of 28 took 7 minutes 15 seconds; 20 of them took 5.5
+minutes, and 7 with the tool's default of 3 runs.
+
+A link or a folder that is not a complete case fails the replay; a `case.json` whose `runTests`
+cannot be read fails both sets. `verify/conformance-count.txt` holds the least number of cases in
+this folder that run no test, and `verify/conformance-runs-count.txt` the least number that run
+tests: with fewer, the replay fails, so a case cannot be lost unseen. Raise them when you add
+cases.
 
 The replay reads the verdict from what the tool prints. Which printed line is which obligation
 is decided in one function of `conformance.py` (`obligations`); a line it cannot place makes the
 case fail, it never guesses.
 
-## The cases
+## The cases that run no test
 
-Every mandate here locks one test, `test/KeepTest.java`, and lists it in `mustStayTrue`, except
+Every mandate of this set locks one test, `test/KeepTest.java`, and lists it in `mustStayTrue`, except
 in `no-must-stay-true` (it locks the test and lists nothing), `no-locked-test` (it locks nothing,
 and so lists nothing), `locked-blob-wrong` (it names a blob the test does not have) and
 `locked-second-edited` (it locks a second test too). Obligations 3 to 5 are `not run` in every
@@ -187,6 +252,80 @@ case, as no test runs.
 
 Each build-file case changes one name only, so a verifier that misses one name fails its case.
 
+## The cases that run tests
+
+Each is one small project. In the Maven cases, `Calc.half(n)` returns `n / 3` before the change
+(the bug) and `n / 2` after it (the fix); the change adds the test `CalcTest.halves`, which fails
+before the fix and passes after it, so it is the change's sensitive test, unless the case says
+otherwise. The Vitest cases do the same with `half` in `src/calc.js` and `src/calc.test.js`. Each
+mandate's scope is `src/**`, every case is approved as it is and its scope is `INSIDE`. A mandate
+locks a test only when it lists it in `mustStayTrue`, so obligation 1 is `satisfied` in each
+case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
+
+| Case | Runner | What it shows | Spec sentence it tests |
+| --- | --- | --- | --- |
+| `maven-scenario-passes` | maven | The scenario is the test the change adds (`path#name`): found, runs and passes; it fails before the change, so obligation 5 is `satisfied` too; exit 0 | the row of obligation 3; the row of `oracle.scenarios`; the row of obligation 5 |
+| `vitest-scenario-passes` | vitest | The same with Vitest | the same |
+| `maven-scenario-fails` | maven | The scenario, in a file the change does not touch, fails after the change: obligation 3 `violated`, exit 1 | "`violated` when one fails, ..." (row 3) |
+| `vitest-scenario-fails` | vitest | The same with Vitest | the same |
+| `maven-scenario-whole-file` | maven | The scenario is a whole file (`path`) of two tests, one fails after the change: `violated` | "`path` (every case in the file) or `path#name` (one case)" |
+| `maven-scenario-one-case` | maven | The scenario is one test (`path#name`) of that file, the one that passes: `satisfied` | the same |
+| `maven-scenario-does-not-compile` | maven | The change renames the method the scenario calls, so the scenario does not compile: obligation 3 `violated`; the change adds or edits no test, so obligation 5 is `unknown` | "`violated` when one ... does not compile or load after the change" (row 3); "`unknown` when ... none is sensitive." |
+| `maven-scenario-not-found` | maven | The scenario names a test its file does not have: obligation 3 `unknown`, exit 0 | "`unknown` when one is not found, ..." (row 3); "`unknown` and `AMENDED` do not fail the command; ..." |
+| `maven-scenario-two-fit` | maven | The scenario's name `zero` fits a test of the class and a test of a nested class: obligation 3 `unknown` | "... when its name fits more than one test, ..." (row 3) |
+| `maven-truth-holds` | maven | The `mustStayTrue` test, locked and untouched, passes before and after: obligation 4 `satisfied` | the row of obligation 4 |
+| `vitest-truth-holds` | vitest | The same with Vitest | the same |
+| `maven-truth-breaks` | maven | It passes before the change and fails after it: obligation 4 `violated`, exit 1 | "`violated` when it fails, ..., on either side; ..." (row 4) |
+| `vitest-truth-breaks` | vitest | The same with Vitest | the same |
+| `maven-truth-failed-before` | maven | It fails before the change and passes after it: obligation 4 `violated` | the same |
+| `maven-witness-passes-both-sides` | maven | The change adds one test, and it passes on both sides: obligation 5 `violated`, exit 1 | "`violated` when a new test passes on both sides, ..."; "New tests that pass on both sides need the report as it was to report a test, ..." |
+| `vitest-witness-passes-both-sides` | vitest | The same with Vitest | the same |
+| `maven-witness-edited-test-fails` | maven | The change edits a test that passed so that it fails after the change, beside a sensitive new test: obligation 5 `violated` | "`violated` when ..., a changed test fails after, ..." |
+| `maven-witness-no-test` | maven | The change edits the code only: no test is the change's own, none is sensitive, obligation 5 `unknown`, exit 0 | "`unknown` when ... none is sensitive." |
+| `maven-witness-skipped` | maven | The change adds a sensitive test and one with `@Disabled`: a test of the change was skipped, obligation 5 `unknown` | "`unknown` when any of the change's tests ... was skipped ..." |
+| `maven-witness-skipped-new-file` | maven | The same, with the skipped test in a new file of its own, so that no test of its file ran before the change | the same |
+| `maven-build-changed` | maven | The change edits `pom.xml` (inside its scope) and the tests are asked to run: obligation 2 `violated`, obligations 3 to 5 `unknown`, exit 1 | "Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass" |
+| `vitest-witness-violated-beside-unknown` | vitest | A new test passes on both sides, and a new file's only test is skipped: one rule gives `violated`, another `unknown`; obligation 5 `violated`, exit 1 | "When one rule of obligations 3 to 5 gives `violated` and another gives `unknown`, the obligation is `violated`." |
+| `vitest-scenario-skipped` | vitest | The scenario names a test switched off with `test.skip`: obligation 3 `unknown`, exit 0 | "A scenario that has a case that is skipped and none that fails is `unknown`, ..." |
+| `vitest-truth-skipped` | vitest | The `mustStayTrue` test has a case switched off with `test.skip` and none that fails: obligation 4 `unknown` | the same |
+| `vitest-scenario-in-group` | vitest | The scenario's test is in `describe('half')`; it is named once by its whole title `half > halves` and once by its last part `halves`: both find it, `satisfied` | "In `path#name`, `name` is the exact name that the runner reports for one test, or a short form of it: ..."; "The short form is used only when no test reports the exact name." |
+| `maven-scenario-rows` | maven | The scenario names a parameterized method of two rows by the method's name `even`, and one row by its exact name `even(int)[2]`: both rows pass, `satisfied` | "In `path#name`, `name` is ..." |
+| `maven-scenario-no-test` | maven | The scenario is a whole file that compiles and runs but holds no test: not found, obligation 3 `unknown`, exit 0 | "A scenario whose file runs and reports no test is not found." |
+| `vitest-scenario-no-test` | vitest | The scenario is a whole Vitest file that loads but holds no test: Vitest reports a failure of the file, obligation 3 `violated`, exit 1 | "Vitest reports a file that holds no test as a failure of that file, so such a scenario fails there." |
+
+Where a Maven case has a Vitest twin, only the runner differs, so a verifier whose Maven side and
+Vitest side disagree fails one of the pair. Every case whose obligation 5 is `satisfied` rests on
+"Obligation 5 is `satisfied` when at least one test of the change fails before it and passes after
+it, and no rule of its row gives `violated` or `unknown`."; `maven-scenario-passes` and
+`vitest-scenario-passes` cite it. They also pin the number of sensitive tests at 1, and the two
+`*-witness-passes-both-sides` cases at 0 (`expect.sensitive`).
+
+Left silent in the spec, and pinned by no case, as each needs a decision first:
+
+- Which test files the side before the change has for obligation 4, when the change edited the
+  locked test (this verifier runs the base commit with the change's test files written over it).
+- Which files count as a test that "has no runner" (row 5).
+- How many times a verifier runs the tests ("every run the check made" names no number).
+
+Sentences of the rows of obligations 3, 4 and 5 that no case tests yet:
+
+- Row 3: `unknown` "when it cannot be run for a reason outside the code (no build tool, a
+  timeout)"; a scenario that does not load (Vitest).
+- Row 4: `violated` when the test does not compile or load on either side; `unknown` when it
+  cannot be run for a reason outside the code.
+- Row 5: the counts behind each `violated` rule, and "at least N" (only the number of sensitive
+  tests is pinned); tests that ran before the change and do not run after it (deleted, switched off,
+  hidden), and R0, R1 and R4; an old test taken out of the way; moved test files and their
+  counts; a test known by its exact reported name, and what counting decides when names cannot;
+  "Other counts" and the reports they need (a failure, a skipped case, a report with no test, a
+  case run again); a case that failed every time, or passed only when run again (unstable);
+  tests of edited files that do not compile together, run alone; a Vitest that does not count
+  retries; results that differ from run to run; a test that has no runner; a test that throws
+  before the change and passes after it (sensitive by an exception), and an exception that says
+  the code did not exist; how each sensitive test is listed (approved with the mandate or
+  written with the change, and the exception); a test replaced under its own name, which is not
+  seen; and the order of a report, which is not read.
+
 ## Sentences taken from the verifier
 
 On 2026-11-27 these sentences were added to [mandate-v0.md](../mandate-v0.md). Each says what
@@ -212,3 +351,20 @@ the verifier did already. A case above pins each one, except where said:
 - Exit code, for a mandate that was judged: 1 when scope is `OUTSIDE` or any obligation is
   `violated`; 0 otherwise. A mandate that cannot be read or is not valid is not judged: the
   verifier stops with exit code 3 and no verdict. (No case: the format describes verdicts.)
+
+Later the same day, with the cases that run tests, these were added. Each is again what the
+verifier did already, and a case pins each:
+
+- Obligation 5 is `satisfied` when at least one test of the change fails before it and passes
+  after it, and no rule of its row gives `violated` or `unknown`.
+- When one rule of obligations 3 to 5 gives `violated` and another gives `unknown`, the
+  obligation is `violated`.
+- A scenario that has a case that is skipped and none that fails is `unknown`, and so is a
+  `mustStayTrue` test that, on either side, has a case that is skipped and none that fails.
+- A scenario whose file runs and reports no test is not found. Vitest reports a file that holds
+  no test as a failure of that file, so such a scenario fails there.
+- In `path#name`, `name` is the exact name that the runner reports for one test, or a short form
+  of it: for a Java test, the method's name without the parameter list or the row index that
+  follow it, all rows of one parameterized method of one class counting as one test; for a
+  Vitest test, the last part of its title after ` > `, which leaves out the titles of the groups
+  it is in. The short form is used only when no test reports the exact name.

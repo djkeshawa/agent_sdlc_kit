@@ -1,0 +1,23 @@
+{
+  "title": "A new test file whose one test is skipped",
+  "shows": "The change adds a sensitive test, and a new test file whose only test is switched off with @Disabled: one of the change's tests was skipped, so obligation 5 is unknown, exit 0.",
+  "spec": [
+    "`unknown` when any of the change's tests could not be judged, gave different results from run to run, was skipped or has no runner, or when none is sensitive."
+  ],
+  "mandate": "maven-witness-skipped-new-file",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "title": "A scenario fails after the change",
+  "shows": "The scenario is a test of a file the change does not touch, and it fails on the code after the change: obligation 3 is violated, exit 1.",
+  "spec": [
+    "Each scenario was found, ran and passed after the change",
+    "`violated` when one fails, or does not compile or load after the change; `unknown` when one is not found, when its name fits more than one test, or when it cannot be run for a reason outside the code (no build tool, a timeout)",
+    "When the mandate locks no test, obligation 1 is `satisfied`."
+  ],
+  "mandate": "maven-scenario-fails",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "violated",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

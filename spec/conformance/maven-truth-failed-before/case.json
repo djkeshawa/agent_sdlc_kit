@@ -1,0 +1,24 @@
+{
+  "title": "What must stay true fails before the change",
+  "shows": "The mustStayTrue test, locked and untouched, fails before the change and passes after it: it must pass on both sides, so obligation 4 is violated.",
+  "spec": [
+    "Each `mustStayTrue` test passes before the change and after it",
+    "`violated` when it fails, or does not compile or load, on either side; `unknown` when it cannot be run for a reason outside the code"
+  ],
+  "mandate": "maven-truth-failed-before",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

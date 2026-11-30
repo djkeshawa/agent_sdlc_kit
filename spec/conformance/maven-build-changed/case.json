@@ -1,0 +1,23 @@
+{
+  "title": "The build changes, and tests are asked to run",
+  "shows": "The change edits pom.xml beside a fix and its sensitive test, and the verifier is asked to run the tests: obligation 2 is violated and obligations 3 to 5 are unknown.",
+  "spec": [
+    "`violated` when one changed. Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass"
+  ],
+  "mandate": "maven-build-changed",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

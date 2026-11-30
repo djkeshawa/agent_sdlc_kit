@@ -1,0 +1,25 @@
+{
+  "title": "A scenario in a describe group, named in full and in short",
+  "shows": "The change adds the test halves inside describe('half'): the scenario names it once by its full title and once by its last part, both find it, and it passes.",
+  "spec": [
+    "In `path#name`, `name` is the exact name that the runner reports for one test, or a short form of it: for a Java test, the method's name without the parameter list or the row index that follow it, all rows of one parameterized method of one class counting as one test; for a Vitest test, the last part of its title after ` > `, which leaves out the titles of the groups it is in.",
+    "The short form is used only when no test reports the exact name.",
+    "Each scenario was found, ran and passed after the change"
+  ],
+  "mandate": "vitest-scenario-in-group",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0
+  }
+}

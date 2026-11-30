@@ -1,0 +1,24 @@
+{
+  "title": "A scenario given as one test of a file whose other test fails",
+  "shows": "The scenario names one test of a file whose other test fails after the change: only the case named counts, so obligation 3 is satisfied.",
+  "spec": [
+    "One or more tests that must pass: `path` (every case in the file) or `path#name` (one case)",
+    "Each scenario was found, ran and passed after the change"
+  ],
+  "mandate": "maven-scenario-one-case",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0
+  }
+}
