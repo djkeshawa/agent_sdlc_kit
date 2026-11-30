@@ -309,16 +309,16 @@ class is not said to add tests, and a case that failed before and is skipped now
 (a failing set-up turned into an assumption) is not said to be a test lost. A failure after the
 change fails the check as always; where the file also runs fewer tests than passed as it was,
 that is said too, with the remark that a build that stops after a failure skips the tests after
-it (Surefire's `skipAfterFailureCount`). The run before the change (the new file on the old code)
+it (Surefire's `skipAfterFailureCount`, Gradle's `failFast`). The run before the change (the new file on the old code)
 is not counted so: there a failure is what a sensitive test does, a test it does not list could
 not be judged, and no count is taken from it.
 
 ### When the run before the change does not end
 
-When the run before the change of a Maven module stops at the time bound (`--timeout`), the check
+When the run before the change of a Maven module or a Gradle project stops at the time bound (`--timeout`), the check
 does not leave its test files at "timed out". For each of them it takes the tests the file reports
-after the change and runs them again one method at a time (`-Dtest=Class#method`): first after the
-change, then before it. A `@Nested` class is a class of its own. The test files run beside the one
+after the change and runs them again one method at a time (`-Dtest=Class#method`; for Gradle
+`--tests Class.method`): first after the change, then before it. A `@Nested` class is a class of its own. The test files run beside the one
 that hangs are treated the same way, as the run stopped for all of them.
 
 A test is judged only when both single runs of its method ended with a report that names it, and
@@ -334,8 +334,9 @@ after, and the line of each test that passes before and after. Every other test 
 could not be judged, and its line says what was seen: the single run before the change did not end
 within its bound; a single run reported no test, or none of that name, or gave no result (with what
 the build said); alone after the change it gave another result than with its file; its name names
-no method of the file's class, or has characters that cannot be passed to Maven safely; or the time
-for single runs was used up first.
+no method of the file's class (for Gradle also a display name, and a run of a parameterized test),
+or has characters that cannot be passed to Maven or Gradle safely; or the time for single runs was
+used up first.
 
 The bounds. A single run after the change may take `--timeout` seconds. A single run before the
 change may take ten times what the same single run took after it, at least 60 s, and never more
@@ -412,10 +413,45 @@ judged" and notes never fail.
 | Tests | How | What it needs |
 | --- | --- | --- |
 | Java with Maven | Surefire, through `./mvnw` when the repository has it, else `mvn`. In a multi-module build it runs the module of each test with the modules it needs | A JDK and Maven, as for your normal build |
+| Java with Gradle | The task `test` of the test's project, through `./gradlew` when the repository has it, else `gradle` (below) | A JDK and Gradle, as for your normal build |
 | JavaScript and TypeScript with Vitest | `vitest run` with its JUnit reporter, and a reporter of the check's own beside it (below) | Node.js, and `npm install` already done in the repository |
 
 Test files of other kinds are listed under "Not checked". Integration tests run by Maven
-Failsafe are not run.
+Failsafe are not run, and neither are tests of a Gradle test task other than `test`.
+
+A Java test is a file under `src/test/java/` named `Test*.java`, `*Test.java`, `*Tests.java` or
+`*TestCase.java`. The nearest folder above it with a build file decides who runs it: Maven where
+that folder has a `pom.xml` (also beside a Gradle build file), Gradle where it has `build.gradle`
+or `build.gradle.kts`. So a Maven project inside a Gradle build is Maven's, and the other way round.
+
+For Gradle, the test's project is the folder that holds its `src/test/java`. Gradle starts in the
+nearest folder at or above it with `settings.gradle` or `settings.gradle.kts` (with none, in the
+project's folder), finds the wrapper `gradlew` from there up to the top of the repository, and runs
+`--no-daemon --console=plain -q --no-build-cache --init-script <the check's> -p <the project's folder>
+test --tests <class>`, one `--tests` for each test class of that project. The init script is a fixed
+text of the check, written to a temporary folder outside the copies and removed after the run: in
+the build Gradle started (not in `buildSrc` or an included build), it finds the project whose folder
+that is and runs its task `test` alone, by the project's path, as a task name alone would also run
+`test` in every project below it. So a project whose name differs from its folder's, or that has no
+build file of its own, is found; a folder that is no project of the build is a build that did not
+run, with Gradle's words. Before each run the check removes the old reports in
+`build/test-results/test` of the project, and the build cache is not used, so a test task that would
+be up to date or taken from the cache runs again. It reads the JUnit XML files there; a build that
+writes them elsewhere (`reports.junitXml.outputLocation`, another build folder) gives no result, with
+the reason. Gradle ends a run whose `--tests` matched no test with "No tests found for given
+includes"; where that is the build's only failure, the file ran and has no tests. Gradle's
+"Compilation failed" for the main code or the tests is a file that does not compile.
+
+Limits of the Gradle runner: only Java tests under `src/test/java/` are run, so a Kotlin or Groovy
+test, or a test of another source set, has no runner; only the task `test` runs, so a test of a
+custom `Test` task is not run; a folder with both a `pom.xml` and a Gradle build file is Maven's.
+Gradle reports a JUnit 5 test by its display name: `halves()` for a method, the text of a
+`@DisplayName`, and `[1] 4` for a run of a parameterized test (its method is not in the name). Such
+a name is what the check prints, so two parameterized methods of a class with the same arguments
+report the same names and are not told apart, a mandate's scenario that names a test with a
+`@DisplayName` by its method is not found, and a test named so cannot be run alone (below). The compiled tests the check removes between the runs of one side are those in
+`build/classes/java/test`; a build that moved its build folder keeps them, and then relies on
+Gradle's own check of what changed. The check was run with Gradle 9.9.2 and 8.14.8 only.
 
 Both sides run in throw-away copies outside the repository, written by git. For Vitest the
 copies link to the repository's `node_modules` folders. Running a test runs the repository's
@@ -573,7 +609,7 @@ Claude Code, in `.claude/settings.json`:
   with why, and whether the change broke a test it took out or replaced is not known.
 - A file whose tests were all taken out. For Maven the file runs and reports none (a build that
   passes with no report for the class; a build that fails, or no build tool, is not read as "no
-  tests"). A JUnit 5 class that stops in its set-up on an assumption reports none too; either
+  tests"). For Gradle so does a build whose only failure is "No tests found for given includes". A JUnit 5 class that stops in its set-up on an assumption reports none too; either
   way every test that passed in it as it was does not run now, and that is said. Vitest reports
   such a file, and a `describe` block without tests, as a failed case ("No test found in suite
   ..."), which is listed as failing after the change: a report writes it exactly as a test's
@@ -596,15 +632,17 @@ Claude Code, in `.claude/settings.json`:
   sides. A test that passes on its own on both sides is judged as any other, though the other
   changed test files it ran beside before the change were the base's.
   For Maven the compiled tests of the module are removed before each such run, so a test file
-  that was taken away is not still there as a class.
-- For Maven only the class named after the test file is run (`-Dtest=` that class, with its
-  nested classes): tests in another top-level class of the same `.java` file are not run or
-  counted, so a test added there is not seen, and a file whose tests are all in such a class
-  "ran after the change and reports no tests" (could not be judged).
-- A test file that cannot be named safely on a command line is not run. For Maven: a class
-  name or module folder with a character outside letters, digits, `_`, `$`, `.`, `/` and `-`
-  (a comma or a space would be read as a list or an option). For Vitest: a file name that
-  starts with a dash.
+  that was taken away is not still there as a class; for Gradle those of the project
+  (`build/classes/java/test`), as Gradle takes a test file rewritten with the same size and time
+  for the one it compiled before.
+- For Maven and Gradle only the class named after the test file is run (`-Dtest=` or `--tests`
+  that class, with its nested classes): tests in another top-level class of the same `.java`
+  file are not run or counted, so a test added there is not seen, and a file whose tests are all
+  in such a class "ran after the change and reports no tests" (could not be judged).
+- A test file that cannot be named safely on a command line is not run. For Maven and Gradle: a
+  class name or module folder with a character outside letters, digits, `_`, `$`, `.`, `/` and `-`
+  (a comma or a space would be read as a list or an option), and for Gradle a folder whose name
+  starts with a dash. For Vitest: a file name that starts with a dash.
 - For Vitest both sides run with the packages installed now. When the change touches what the
   test's project has installed, a test that passes on both sides is reported as "could not be
   judged", not as a test that proves nothing. That is: a lock file or a package manager's
@@ -805,7 +843,7 @@ Claude Code, in `.claude/settings.json`:
   (`const r = /'/; it /* ' */ .skip(...)`, or `const r = /'\//; it //'` and `.skip(` on the next
   line); a pytest skip mark applied elsewhere through a name (`skip_slow = pytest.mark.skip(...)`
   is a note where it is written; `@skip_slow` is not seen); a test moved into a class or a `describe` block
-  that is already switched off; an empty test. For a file a runner owns (Maven Surefire, Vitest),
+  that is already switched off; an empty test. For a file a runner owns (Maven Surefire, Gradle test, Vitest),
   `sdlc check` reports how many tests that ran before the change do not run now, whatever the
   source says; for a file no runner owns, and in `check-pr`, which runs no test, nothing does.
 - `check-pr` lints the same test files as `sdlc check`: those named or placed like test files

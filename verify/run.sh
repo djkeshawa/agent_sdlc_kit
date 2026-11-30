@@ -12,7 +12,7 @@
 #   selftest  the tool's self tests: their count against verify/selftest-count.txt, and line
 #             coverage per package against verify/coverage-floors.txt
 #   e2e       the end-to-end flow against mock services, and the conformance cases that run no test (tests/e2e/run.py)
-#   real      sdlc check against real Maven with JUnit 4 and 5, and real Vitest; and the conformance cases
+#   real      sdlc check against real Maven and real Gradle with JUnit 4 and 5, and real Vitest; and the conformance cases
 #             of spec/conformance that run tests (tests/e2e/conformance.py --runs)
 #   package   the bundle and the container image, with their smoke test
 #   live      only when named: the flow against a REAL Jira and Confluence test project (tests/e2e/live.py).
@@ -385,6 +385,34 @@ EOF
   printf '%s\n' "$work/bin:$PATH"
 }
 
+gradle_image=gradle:9.9.2-jdk21@sha256:f8c4f7de6ec4f367cbf7fc46db08129ea6a6e9487995bb705c61fbc20f3bc545
+
+# gradle on the PATH, or Gradle in a container when Docker runs. Prints the PATH to use.
+gradle_path() {
+  if command -v gradle >/dev/null 2>&1; then
+    printf '%s\n' "$PATH"
+    return 0
+  fi
+  command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || return 1
+  mkdir -p "$work/gradle-bin" "$cache/gradle"
+  cat > "$work/gradle-bin/gradle" <<EOF
+#!/bin/sh
+# Gradle in a container, for a machine without Gradle. The work folder of this run is mounted at its
+# own path (the repositories, the checkouts of the check and its init script are in it), and the
+# Gradle user home is a cache folder of its own, not Maven's. A kill of this script or of the docker
+# client does not reach the container: a watcher that is not a child of this script ends it once
+# this script is gone, as for Maven. The container carries the label of this checkout's work folder.
+( (
+  while kill -0 \$\$ 2>/dev/null; do sleep 1; done
+  for i in 1 2 3 4 5; do docker kill sdlc-verify-gradle-\$\$ >/dev/null 2>&1; sleep 2; done
+) </dev/null >/dev/null 2>&1 & )
+docker run --rm --name "sdlc-verify-gradle-\$\$" --label "sdlc-verify=$work" -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home -e GRADLE_USER_HOME=/gradle-home \\
+  -v "$cache/gradle:/gradle-home" -v "$work:$work" -w "\$PWD" --entrypoint gradle $gradle_image "\$@"
+EOF
+  chmod +x "$work/gradle-bin/gradle"
+  printf '%s\n' "$work/gradle-bin:$PATH"
+}
+
 layer_real() {
   log=$logs/real.log
   : > "$log"
@@ -409,6 +437,16 @@ layer_real() {
     said="$said $(grep 'real-Maven checks passed' "$log" | tail -1);"
   else
     not="$not maven(mvn on the PATH, or Docker running)"
+  fi
+  if path=$(gradle_path); then
+    # with Gradle in a container, gradle.py checks that no container of this run outlives a run that was killed, and runs the
+    # check itself in one, where it can see every process
+    if command -v gradle >/dev/null 2>&1; then label='' image='' home=''; else label="sdlc-verify=$work" image=$gradle_image home=$cache/gradle; fi
+    PATH=$path SDLC_VERIFY_LABEL=$label SDLC_VERIFY_GRADLE_IMAGE=$image SDLC_VERIFY_GRADLE_HOME=$home SDLC_VERIFY_GRADLE_WRAPPER_HOME=$cache/gradle-wrapper \
+      python3 "$repo/tests/e2e/gradle.py" "$work/build" "$work/gradle" >> "$log" 2>&1 || bad="$bad gradle"
+    said="$said $(grep 'real-Gradle checks passed' "$log" | tail -1);"
+  else
+    not="$not gradle(gradle on the PATH, or Docker running)"
   fi
   mods=${SDLC_E2E_VITEST_NODE_MODULES:-}
   if [ -z "$mods" ] && command -v npm >/dev/null 2>&1; then

@@ -27,6 +27,7 @@ temporary folder, then stops the mock. Then it runs `conformance.py`, whose last
 | `flow.py` | the test itself: installs the template into a scratch repository and walks the flow |
 | `vitest.py` | `sdlc check` against real Vitest, run by `flow.py` in its namespace (below) |
 | `maven.py` | `sdlc check` against real Maven, Surefire and JUnit 4 and 5: `python3 tests/e2e/maven.py BUILD WORKDIR`. Not part of `run.py`; `sh verify/run.sh real` runs it |
+| `gradle.py` | `sdlc check` against real Gradle and JUnit 4 and 5: `python3 tests/e2e/gradle.py BUILD WORKDIR` ([below](#real-gradle)). Not part of `run.py`; `sh verify/run.sh real` runs it |
 | `vitest-runtime/` | the pinned Vitest that `vitest.py` runs against (`npm ci` there; `verify/run.sh real` does it) |
 | `multi.py` | the multi-component checks (scoping eval, catalog, solution design, stories, contracts, locks, hold-outs), run by `flow.py` in its namespace |
 | `conformance.py` | replays the conformance cases of [spec/conformance](../../spec/conformance/README.md) against `sdlc check --mandate`: `run.py` runs it after the flow for the cases that run no test; `sh verify/run.sh real` runs it with `--runs` for the cases that run tests (below) |
@@ -63,10 +64,32 @@ there, under `.vite`). Without the variable the flow prints one `SKIP` line for 
 hand: `python3 -I tests/e2e/vitest.py BUILD NODE_MODULES WORKDIR`, with BUILD a copy of a self-test
 copy's `.agent/.build` outside any `.agent` folder.
 
+## Real Gradle
+
+`gradle.py` checks the Gradle runner of `sdlc check` in two ways. A small Java program, run from
+its source, calls the runner on a project and prints what it gave: a passing, failing and erroring
+test, code and tests that do not compile, a class with no test, a test run alone, a second run with
+nothing changed (build cache and configuration cache on), a build that writes its reports
+elsewhere, a multi-project build (a child project, a project named apart from its folder, one with
+no build file, a `buildSrc`, an included build), a Kotlin DSL build, a test file swapped for one of
+the same size and time, and a run stopped at its bound. Then `sdlc check` and `sdlc check
+--mandate` on git repositories, as `maven.py` does. Its last line is `N/M real-Gradle checks
+passed`.
+
+`gradle` must be on the PATH. `sh verify/run.sh real` puts a stand-in there that runs the image
+pinned in `verify/run.sh` when the machine has no Gradle; then `gradle.py` also runs the check in one
+container and lists every process left there after a run stopped at its bound. The repository's
+Gradle wrapper of one check is made by `gradle wrapper` from a zip of that same Gradle, so nothing
+is downloaded for it. By hand, with BUILD a copy of a self-test copy's `.agent/.build`:
+
+```bash
+python3 tests/e2e/gradle.py BUILD WORKDIR [--show] [--only NAME]
+```
+
 ## Conformance cases that run tests
 
 The conformance cases whose `runTests` is `true` hold a small Maven or Vitest project, and are
-not part of `run.py`: `sh verify/run.sh real` replays them after `maven.py` and `vitest.py`,
+not part of `run.py`: `sh verify/run.sh real` replays them after `maven.py`, `gradle.py` and `vitest.py`,
 with the same Maven (`mvn` on the PATH, or the pinned container with the layer's Maven
 repository) and the same Vitest (`vitest-runtime/`). By hand:
 
@@ -144,6 +167,7 @@ step: `WorkflowTests` runs `Approvals`, `Docs` and `Tasks` against an issue trac
 
 ## What it does not prove
 
-Real Maven or Gradle builds, Windows, a live agent session in an IDE, and the real services
+Real Maven or Gradle builds in the flow (`maven.py` and `gradle.py` run `sdlc check` against
+them), Windows, a live agent session in an IDE, and the real services
 (Jira and Confluence: [the live run](#the-live-run) does; Jenkins, SonarQube and GitHub: nothing here does).
 [docs/02](../../docs/02-setup.md#step-8-the-hook-test) has the hook test to do once per machine.
