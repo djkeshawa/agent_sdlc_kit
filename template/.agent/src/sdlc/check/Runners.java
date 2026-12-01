@@ -400,9 +400,23 @@ public final class Runners {
         private static final int SAID = 260;
 
         // Run with --init-script: in the build Gradle was started for, the task test of the project in the folder named by -p (or the folder it was
-        // started in), and of no other project. A task name alone would also run it in every project below that one.
+        // started in), and of no other project. A task name alone would also run it in every project below that one. Gradle's JUnit XML names a
+        // JUnit 5 test by its display name, which need not hold its method; a listener of that task writes, for each test it ran, its class, its
+        // name (which holds the method: "even(int)[1]", "halves()"), its display name and its result, as a line of JSON, to the file that the
+        // system property sdlc.check.account names. It changes no test, their order or their results.
         static final String INIT = """
-                // sdlc check: the task test of the project in the folder Gradle was started for, and of no other project
+                // sdlc check: the task test of the project in the folder Gradle was started for, and of no other project; and an account of its tests
+                class SdlcCheckAccount implements org.gradle.api.tasks.testing.TestListener {
+                    void beforeSuite(org.gradle.api.tasks.testing.TestDescriptor d) { }
+                    void afterSuite(org.gradle.api.tasks.testing.TestDescriptor d, org.gradle.api.tasks.testing.TestResult r) { }
+                    void beforeTest(org.gradle.api.tasks.testing.TestDescriptor d) { }
+                    synchronized void afterTest(org.gradle.api.tasks.testing.TestDescriptor d, org.gradle.api.tasks.testing.TestResult r) {
+                        def to = System.getProperty('sdlc.check.account')
+                        if (to == null) return
+                        def line = groovy.json.JsonOutput.toJson([className: d.className, name: d.name, displayName: d.displayName, result: r.resultType.name()])
+                        new File(to).append(line + '\\n', 'UTF-8')
+                    }
+                }
                 if (gradle.parent == null) {
                     def asked = gradle.startParameter.currentDir.canonicalFile
                     gradle.projectsLoaded { g ->
@@ -412,6 +426,7 @@ public final class Runners {
                         if (names.isEmpty() || names[0] != 'test') throw new GradleException("sdlc check: the run does not begin with the task test")
                         names[0] = (project.path == ':' ? '' : project.path) + ':test'
                         g.startParameter.taskNames = names
+                        project.tasks.withType(Test).matching { it.name == 'test' }.configureEach { addTestListener(new SdlcCheckAccount()) }
                     }
                 }
                 """;
@@ -460,13 +475,8 @@ public final class Runners {
             return true;
         }
 
-        // Gradle reports a JUnit 5 test by its display name: "method()" unless the test names itself, and a run of a parameterized test as "[1] ...".
         @Override
         public Alone alone(String file, JUnitXml.Case c) {
-            String method = method(c.name());
-            if (!method.isEmpty() && c.name().equals(method) && !JAVA_METHOD.matcher(method).matches()) {
-                return new Alone(null, "it is reported by a display name, which names no method");
-            }
             return javaAlone(jvmClass(file), c, "Gradle", ".");
         }
 
@@ -514,7 +524,8 @@ public final class Runners {
                 }
                 try {
                     List<String> cmd = new ArrayList<>(launcher);
-                    cmd.addAll(List.of("--no-daemon", "--console=plain", "-q", "--no-build-cache", "--init-script", tmp.resolve("sdlc-check.gradle").toString()));
+                    cmd.addAll(List.of("--no-daemon", "--console=plain", "-q", "--no-build-cache", "--init-script", tmp.resolve("sdlc-check.gradle").toString(),
+                            "-Dsdlc.check.account=" + tmp.resolve("account.jsonl")));
                     if (!module.equals(root)) cmd.addAll(List.of("-p", root.isEmpty() ? module : module.substring(root.length() + 1)));
                     cmd.add("test");
                     for (String t : filter != null ? List.of(filter) : m.getValue().stream().map(Runners::jvmClass).toList()) cmd.addAll(List.of("--tests", t));
@@ -538,13 +549,14 @@ public final class Runners {
                             unreadable = e.getMessage();
                         }
                     }
+                    Account account = Account.read(tmp.resolve("account.jsonl"));
                     String text = p.out() + "\n" + p.err();
                     List<String> wrong = wentWrong(text);
                     boolean noTests = wrong.size() == 1 && wrong.get(0).contains("No tests found for given includes");
                     boolean testsRan = p.code() == 0 || noTests || wrong.size() == 1 && wrong.get(0).contains("There were failing tests");
                     for (String f : m.getValue()) {
                         List<JUnitXml.Case> mine = ofClass(cases, jvmClass(f));
-                        if (!mine.isEmpty()) out.put(f, new FileRun(mine, null));
+                        if (!mine.isEmpty()) out.put(f, account.named(jvmClass(f), mine));
                         else if (unreadable != null) out.put(f, FileRun.failed("its report cannot be read (" + unreadable + ")"));
                         else if (doesNotCompile.get()) out.put(f, FileRun.broken(Witness.DOES_NOT_COMPILE));
                         else if (p.code() == 127) out.put(f, FileRun.failed("Gradle could not be started (" + tail(text, 1) + ")"));
@@ -575,6 +587,89 @@ public final class Runners {
 
         private static String bounded(String said) {
             return said.length() > SAID ? said.substring(0, SAID) + "..." : said;
+        }
+
+        // The check's account of the tests Gradle ran (see INIT), by class; why: why it cannot be used, null when it can.
+        record Account(Map<String, List<Ran>> byClass, String why) {
+            record Ran(String suite, String name, String display, String result) {}
+
+            private static final long MAX_BYTES = 50L * 1024 * 1024;
+
+            static Account read(Path file) {
+                try {
+                    if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return new Account(Map.of(), "the check's account of the tests Gradle ran is missing");
+                    if (Files.size(file) > MAX_BYTES) return new Account(Map.of(), "the check's account of the tests Gradle ran is larger than " + (MAX_BYTES >> 20) + " MB");
+                    Map<String, List<Ran>> out = new LinkedHashMap<>();
+                    for (String line : Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8)) {
+                        if (line.isBlank()) continue;
+                        if (!(sdlc.util.Json.parseStrict(line) instanceof Map<?, ?> m) || !(m.get("className") instanceof String cls) || !(m.get("name") instanceof String name)
+                                || !(m.get("displayName") instanceof String display) || !(m.get("result") instanceof String result)) {
+                            throw new IllegalArgumentException("a line without a class, a name, a display name or a result");
+                        }
+                        out.computeIfAbsent(cls, k -> new ArrayList<>()).add(new Ran(cls, name, display, result));
+                    }
+                    return new Account(out, null);
+                } catch (IOException | RuntimeException e) {
+                    return new Account(Map.of(), "the check's account of the tests Gradle ran cannot be read (" + e.getMessage() + ")");
+                }
+            }
+
+            // The cases of a file's class, each named as its test is in the account, by its method, as Surefire names it ("even(int)[1]", "halves").
+            // A case is matched by its class, its reported (display) name and how it ended; where tests of more than one method share all three, their
+            // cases must be alike, so that which is which changes nothing. Where a case cannot be named so for certain, the file has no result.
+            FileRun named(String cls, List<JUnitXml.Case> cases) {
+                String no = why;
+                JUnitXml.Case[] out = new JUnitXml.Case[cases.size()];
+                if (no == null) {
+                    Map<String, List<Ran>> ran = new LinkedHashMap<>();
+                    for (Map.Entry<String, List<Ran>> e : byClass.entrySet()) {
+                        if (!e.getKey().equals(cls) && !e.getKey().startsWith(cls + "$")) continue;
+                        for (Ran r : e.getValue()) ran.computeIfAbsent(r.suite() + "\n" + r.display() + "\n" + r.result(), k -> new ArrayList<>()).add(r);
+                    }
+                    long listed = ran.values().stream().mapToLong(List::size).sum();
+                    Map<String, List<Integer>> reported = new LinkedHashMap<>();
+                    for (int i = 0; i < cases.size(); i++) {
+                        JUnitXml.Case c = cases.get(i);
+                        reported.computeIfAbsent(c.suite() + "\n" + c.name() + "\n" + ended(c), k -> new ArrayList<>()).add(i);
+                    }
+                    if (listed != cases.size()) no = "Gradle's report lists " + cases.size() + " tests of the class and the check's account of the tests it ran " + listed;
+                    for (Map.Entry<String, List<Integer>> g : reported.entrySet()) {
+                        if (no != null) break;
+                        List<Integer> at = g.getValue();
+                        JUnitXml.Case first = cases.get(at.get(0));
+                        List<Ran> rs = ran.getOrDefault(g.getKey(), List.of());
+                        if (rs.size() != at.size()) {
+                            no = "the check's account of the tests Gradle ran does not list as often as its report the test reported as " + first.name();
+                            break;
+                        }
+                        List<String> names = rs.stream().map(Ran::name).sorted().toList();
+                        boolean alike = at.stream().map(cases::get).allMatch(c -> c.type().equals(first.type()) && c.message().equals(first.message()));
+                        if (names.stream().distinct().count() > 1 && !alike) {
+                            no = "tests of more than one method that Gradle reports as " + first.name() + " ended differently, so which is which is not known";
+                            break;
+                        }
+                        for (int i = 0; i < at.size(); i++) {
+                            JUnitXml.Case c = cases.get(at.get(i));
+                            out[at.get(i)] = new JUnitXml.Case(c.suite(), surefire(names.get(i)), c.status(), c.type(), c.message(), c.retried(), c.frame());
+                        }
+                    }
+                }
+                if (no != null) return FileRun.failed("gave no result: the method of each test Gradle reported is not known (" + no + "), and Gradle names a test by its display name");
+                return new FileRun(List.of(out), null);
+            }
+
+            private static String ended(JUnitXml.Case c) {
+                return switch (c.status()) {
+                    case PASSED -> "SUCCESS";
+                    case SKIPPED -> "SKIPPED";
+                    default -> "FAILURE";
+                };
+            }
+
+            // Gradle names a JUnit 5 test method "halves()", Surefire "halves"; a run of one ("even(int)[1]") is named alike by both.
+            private static String surefire(String name) {
+                return name.endsWith("()") && name.indexOf('[') < 0 ? name.substring(0, name.length() - 2) : name;
+            }
         }
     }
 

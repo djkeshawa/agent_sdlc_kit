@@ -68,12 +68,14 @@ copy's `.agent/.build` outside any `.agent` folder.
 
 `gradle.py` checks the Gradle runner of `sdlc check` in two ways. A small Java program, run from
 its source, calls the runner on a project and prints what it gave: a passing, failing and erroring
-test, code and tests that do not compile, a class with no test, a test run alone, a second run with
+test, code and tests that do not compile, a class with no test, tests named by their methods where
+Gradle reports display names, a test run alone, a second run with
 nothing changed (build cache and configuration cache on), a build that writes its reports
 elsewhere, a multi-project build (a child project, a project named apart from its folder, one with
 no build file, a `buildSrc`, an included build), a Kotlin DSL build, a test file swapped for one of
 the same size and time, and a run stopped at its bound. Then `sdlc check` and `sdlc check
---mandate` on git repositories, as `maven.py` does. Its last line is `N/M real-Gradle checks
+--mandate` on git repositories, as `maven.py` does; two of the changes (`collide`, `replace-param`)
+were given to Maven too, and the Gradle runner must say what Maven said. Its last line is `N/M real-Gradle checks
 passed`.
 
 `gradle` must be on the PATH. `sh verify/run.sh real` puts a stand-in there that runs the image

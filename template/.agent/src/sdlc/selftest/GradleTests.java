@@ -24,8 +24,10 @@ final class GradleTests {
             echo BY > "$g/by"
             : > "$g/args"
             prev=
+            acc=
             for a in "$@"; do
               printf '%s\\n' "$a" >> "$g/args"
+              case $a in -Dsdlc.check.account=*) acc=${a#-Dsdlc.check.account=} ;; esac
               if [ "$prev" = --init-script ] && [ -f "$a" ]; then
                 while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done < "$a" > "$g/init-copy"
               fi
@@ -36,6 +38,10 @@ final class GradleTests {
               read -r to < "$g/report-to"
               if [ -f "$g/link" ]; then ln -s "$g/report.xml" "$to"
               else while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done < "$g/report.xml" > "$to"; fi
+            fi
+            if [ -n "$acc" ] && [ -f "$g/account" ]; then
+              while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done < "$g/account" > "$acc"
+              : > "$g/account-written"
             fi
             if [ -f "$g/says" ]; then while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done < "$g/says" >&2; fi
             read -r code < "$g/exit"
@@ -125,10 +131,85 @@ final class GradleTests {
     }
 
     private static void given(Path g, int exit, String says, String report) throws IOException {
-        for (String f : List.of("says", "report.xml", "hang", "link", "args", "by", "init-copy")) Files.deleteIfExists(g.resolve(f));
+        given(g, exit, says, report, CASES.equals(report) ? ACCOUNT : null);
+    }
+
+    // account: the lines the check's listener would write, or null for none
+    private static void given(Path g, int exit, String says, String report, String account) throws IOException {
+        for (String f : List.of("says", "report.xml", "hang", "link", "args", "by", "init-copy", "account", "account-written")) Files.deleteIfExists(g.resolve(f));
         Files.writeString(g.resolve("exit"), exit + "\n");
         if (says != null) Files.writeString(g.resolve("says"), says);
         if (report != null) Files.writeString(g.resolve("report.xml"), report);
+        if (account != null) Files.writeString(g.resolve("account"), account);
+    }
+
+    private static String ran(String cls, String name, String display, String result) {
+        return "{\"className\":\"" + cls + "\",\"name\":\"" + name + "\",\"displayName\":\"" + display + "\",\"result\":\"" + result + "\"}\n";
+    }
+
+    private static final String ACCOUNT = ran("demo.ATest", "works()", "works()", "SUCCESS") + ran("demo.ATest", "fails()", "fails()", "FAILURE")
+            + ran("demo.ATest", "throwsIt()", "throwsIt()", "FAILURE") + ran("demo.ATest$Inner", "four()", "four()", "SUCCESS") + ran("demo.ATestOther", "other()", "other()", "SUCCESS");
+
+    private static List<String> after(List<String> a, int i) {
+        return a.size() >= i ? a.subList(i, a.size()) : List.of();
+    }
+
+    private static String suite(String... cases) {
+        return "<testsuite name=\"demo.ATest\">\n" + String.join("\n", cases) + "\n</testsuite>\n";
+    }
+
+    private static String passed(String name) {
+        return "<testcase name=\"" + name + "\" classname=\"demo.ATest\"/>";
+    }
+
+    private static String failed(String name, String message) {
+        return "<testcase name=\"" + name + "\" classname=\"demo.ATest\"><failure message=\"" + message + "\" type=\"java.lang.AssertionError\">x</failure></testcase>";
+    }
+
+    // Gradle's report names a JUnit 5 test by its display name; the check's account gives the name that holds its method.
+    private static void accounts(Path repo, Path g) throws IOException {
+        given(g, 1, FAILING, suite(passed("[1] 0"), passed("[1] 0"), passed("halves a number"), failed("[1] 2", "no")),
+                ran("demo.ATest", "a(int)[1]", "[1] 0", "SUCCESS") + ran("demo.ATest", "b(int)[1]", "[1] 0", "SUCCESS") + ran("demo.ATest", "named()", "halves a number", "SUCCESS")
+                        + ran("demo.ATest", "c(int)[1]", "[1] 2", "FAILURE"));
+        String got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: each test is named by its method as Surefire names it, from the check's account: a display name, and runs of two parameterized methods with the same rows "
+                + "(" + got + ")", got.equals("PASSED a(int)[1]; PASSED b(int)[1]; PASSED named; FAILED c(int)[1]"));
+
+        given(g, 1, FAILING, suite(passed("[1] 2"), failed("[1] 2", "no")),
+                ran("demo.ATest", "b(int)[1]", "[1] 2", "FAILURE") + ran("demo.ATest", "a(int)[1]", "[1] 2", "SUCCESS"));
+        got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: two tests of different methods reported under one name are told apart by how they ended (" + got + ")", got.equals("PASSED a(int)[1]; FAILED b(int)[1]"));
+
+        given(g, 1, FAILING, suite(failed("[1] 2", "one"), failed("[1] 2", "two")),
+                ran("demo.ATest", "a(int)[1]", "[1] 2", "FAILURE") + ran("demo.ATest", "b(int)[1]", "[1] 2", "FAILURE"));
+        got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: where they ended alike but said different things, which is which is not known: no result, never a guess (" + got + ")",
+                got.equals("no result: gave no result: the method of each test Gradle reported is not known (tests of more than one method that Gradle reports as [1] 2 ended "
+                        + "differently, so which is which is not known), and Gradle names a test by its display name"));
+
+        given(g, 1, FAILING, suite(failed("[1] 2", "same"), failed("[1] 2", "same")),
+                ran("demo.ATest", "a(int)[1]", "[1] 2", "FAILURE") + ran("demo.ATest", "b(int)[1]", "[1] 2", "FAILURE"));
+        check("gradle: where they are alike in all, which is which changes nothing", Runners.gradleRun(repo, FILE, 60).equals("FAILED a(int)[1]; FAILED b(int)[1]"));
+
+        String report = suite(passed("[1] 0"), passed("works()"));
+        given(g, 0, null, report, null);
+        got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: with no account, the file has no result, with the reason (" + got + ")",
+                got.equals("no result: gave no result: the method of each test Gradle reported is not known (the check's account of the tests Gradle ran is missing), "
+                        + "and Gradle names a test by its display name"));
+        given(g, 0, null, report, ran("demo.ATest", "a(int)[1]", "[1] 0", "SUCCESS"));
+        got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: an account with fewer tests than the report: no result", got.contains("Gradle's report lists 2 tests of the class and the check's account of the tests it ran 1"));
+        given(g, 0, null, report, ran("demo.ATest", "a(int)[1]", "[1] 1", "SUCCESS") + ran("demo.ATest", "works()", "works()", "SUCCESS"));
+        got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: an account that does not list a reported name: no result", got.contains("does not list as often as its report the test reported as [1] 0"));
+        given(g, 0, null, report, ran("demo.ATest", "a(int)[1]", "[1] 0", "FAILURE") + ran("demo.ATest", "works()", "works()", "SUCCESS"));
+        check("gradle: nor one that says it ended otherwise", Runners.gradleRun(repo, FILE, 60).contains("does not list as often as its report the test reported as [1] 0"));
+        given(g, 0, null, report, "{\"className\":\"demo.ATest\",\"name\":\"a(int)[1]\"}\n");
+        got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: an account that cannot be read: no result", got.contains("the check's account of the tests Gradle ran cannot be read (a line without a class, a name, a display name or a result)"));
+        given(g, 0, null, report, "not json\n");
+        check("gradle: nor one that is not JSON", Runners.gradleRun(repo, FILE, 60).contains("the check's account of the tests Gradle ran cannot be read ("));
     }
 
     private static List<String> args(Path g) throws IOException {
@@ -153,18 +234,25 @@ final class GradleTests {
         given(g, 0, null, CASES);
         String got = Runners.gradleRun(repo, FILE, 60);
         check("gradle: the cases of the file's class and of a class nested in it are read; a failure that is not an assertion is an error; another class is not read",
-                got.equals("PASSED works(); FAILED fails(); ERRORED throwsIt(); PASSED four()"));
+                got.equals("PASSED works; FAILED fails; ERRORED throwsIt; PASSED four"));
         List<String> a = args(g);
         Path init = a.size() > 5 ? Path.of(a.get(5)) : Path.of("none");
-        check("gradle: the command: no daemon, plain console, quiet, no build cache, the check's init script, the module by -p, the task test, the class by --tests",
-                a.size() == 11 && a.subList(0, 5).equals(List.of("--no-daemon", "--console=plain", "-q", "--no-build-cache", "--init-script"))
-                        && a.subList(6, 11).equals(List.of("-p", "core", "test", "--tests", "demo.ATest")) && "wrapper".equals(by(g)));
-        check("gradle: the init script is there during the run, as the check wrote it, and is gone after it",
-                Files.exists(g.resolve("init-copy")) && Files.readString(g.resolve("init-copy")).strip().equals(Runners.gradleInit().strip()) && !Files.exists(init));
+        Path acc = init.resolveSibling("account.jsonl");
+        check("gradle: the command: no daemon, plain console, quiet, no build cache, the check's init script and where its account goes, the module by -p, the task test, "
+                + "the class by --tests", a.size() == 12 && a.subList(0, 5).equals(List.of("--no-daemon", "--console=plain", "-q", "--no-build-cache", "--init-script"))
+                        && a.get(6).equals("-Dsdlc.check.account=" + acc) && a.subList(7, 12).equals(List.of("-p", "core", "test", "--tests", "demo.ATest")) && "wrapper".equals(by(g)));
+        check("gradle: the init script is there during the run, as the check wrote it, and is gone after it, with the account",
+                Files.exists(g.resolve("init-copy")) && Files.readString(g.resolve("init-copy")).strip().equals(Runners.gradleInit().strip()) && !Files.exists(init)
+                        && Files.exists(g.resolve("account-written")) && !Files.exists(acc));
         String script = Runners.gradleInit();
         check("gradle: the init script runs the task test of the project in the folder asked for, by its path, and acts in the build Gradle was started for only",
                 script.contains("gradle.startParameter.currentDir") && script.contains("(project.path == ':' ? '' : project.path) + ':test'") && script.contains("if (gradle.parent == null)")
                         && script.contains("throw new GradleException(\"sdlc check: no project of this build is in the folder \""));
+        check("gradle: the init script adds a listener to the task test of that project only, which writes each test's class, name, display name and result "
+                + "where the system property says, and changes nothing else", script.contains("project.tasks.withType(Test).matching { it.name == 'test' }.configureEach { "
+                + "addTestListener(new SdlcCheckAccount()) }") && script.contains("System.getProperty('sdlc.check.account')")
+                && script.contains("[className: d.className, name: d.name, displayName: d.displayName, result: r.resultType.name()]"));
+        accounts(repo, g);
         check("gradle: a file under src/test is test support, one under src/main is not",
                 Runners.gradleSupport("core/src/test/resources/a.json") && Runners.gradleSupport(FILE) && !Runners.gradleSupport("core/src/main/java/demo/A.java"));
 
@@ -192,9 +280,15 @@ final class GradleTests {
         given(g, 1, FAILING, "<testsuite name=\"demo.OtherTest\"><testcase name=\"x()\" classname=\"demo.OtherTest\"><failure type=\"java.lang.AssertionError\"/></testcase></testsuite>");
         check("gradle: failing tests of another class only: this one ran and has no tests", Runners.gradleRun(repo, FILE, 60).equals("ran, no tests"));
 
-        for (String where : List.of(":compileJava", ":core:compileTestJava")) {
-            given(g, 1, "x.java:3: error: ';' expected\n\n* What went wrong:\nExecution failed for task '" + where + "'.\n> Compilation failed; see the compiler output below.\n", null);
-            check("gradle: Gradle's words for code that does not compile (" + where + ") make the file not compile", Runners.gradleRun(repo, FILE, 60).equals("broken: does not compile"));
+        // what Gradle 8.14.8 and 9.9.2 print, word for word, for main code and for tests that do not compile
+        String[][] said = {
+                {"8.14.8", "Execution failed for task ':compileJava'."}, {"8.14.8", "Execution failed for task ':compileTestJava'."},
+                {"9.9.2", "Execution failed for task ':compileJava' (registered by plugin class 'org.gradle.api.plugins.JavaBasePlugin')."},
+                {"9.9.2", "Execution failed for task ':compileTestJava' (registered by plugin class 'org.gradle.api.plugins.JavaBasePlugin')."}};
+        for (String[] s : said) {
+            given(g, 1, "x.java:3: error: ';' expected\n1 error\n\nFAILURE: Build failed with an exception.\n\n* What went wrong:\n" + s[1]
+                    + "\n> Compilation failed; see the compiler output below.\n  x.java:3: error: ';' expected\n\n* Try:\n> Check your code and dependencies to fix the compilation error(s)\n", null);
+            check("gradle: Gradle " + s[0] + "'s words for code that does not compile (" + s[1] + ") make the file not compile", Runners.gradleRun(repo, FILE, 60).equals("broken: does not compile"));
         }
 
         given(g, 127, "gradlew: 1: exec: java: not found\n", null);
@@ -228,13 +322,13 @@ final class GradleTests {
 
         given(g, 0, null, CASES);
         Runners.gradleRunAlone(repo, FILE, "demo.ATest$Inner.four", 60);
-        check("gradle: a test run alone is passed by --tests Class.method, alone", args(g).subList(8, args(g).size()).equals(List.of("test", "--tests", "demo.ATest$Inner.four")));
+        check("gradle: a test run alone is passed by --tests Class.method, alone", after(args(g), 9).equals(List.of("test", "--tests", "demo.ATest$Inner.four")));
 
         write(repo.resolve("core/src/test/java/demo/BTest.java"), "package demo;\nclass BTest {}\n");
         given(g, 0, null, CASES);
         List<String> both = Runners.gradleRun(repo, List.of(FILE, "core/src/test/java/demo/BTest.java"), 60);
         check("gradle: two files of one module are one run, each class by its own --tests",
-                args(g).subList(8, args(g).size()).equals(List.of("test", "--tests", "demo.ATest", "--tests", "demo.BTest")) && both.get(1).equals("ran, no tests"));
+                after(args(g), 9).equals(List.of("test", "--tests", "demo.ATest", "--tests", "demo.BTest")) && both.get(1).equals("ran, no tests"));
 
         write(repo.resolve("my core/build.gradle"), "");
         write(repo.resolve("x/-core/build.gradle"), "");
@@ -324,7 +418,7 @@ final class GradleTests {
         String got = Runners.gradleRun(repo, file, 60);
         List<String> a = args(g);
         check("gradle: else gradle on the PATH; a module that is its own root is not named by -p",
-                "path".equals(by(g)) && got.startsWith("PASSED works()") && !a.contains("-p") && a.subList(6, a.size()).equals(List.of("test", "--tests", "demo.ATest")));
+                "path".equals(by(g)) && got.startsWith("PASSED works;") && !a.contains("-p") && after(a, 7).equals(List.of("test", "--tests", "demo.ATest")));
 
         Path deep = t.resolve("deep");
         write(deep.resolve("gradlew"), STAND_IN.replace("GIVEN", g.toString()).replace("BY", "wrapper"));
@@ -337,17 +431,16 @@ final class GradleTests {
         got = Runners.gradleRun(deep, "x/app/src/test/java/demo/ATest.java", 60);
         a = args(g);
         check("gradle: a gradlew above the build's root, inside the checkout, is used, and the module is named from that root",
-                "wrapper".equals(by(g)) && got.startsWith("PASSED works()") && a.subList(6, 8).equals(List.of("-p", "app")));
+                "wrapper".equals(by(g)) && got.startsWith("PASSED works;") && after(a, 7).subList(0, Math.min(2, after(a, 7).size())).equals(List.of("-p", "app")));
     }
 
     private static void alone() {
         String f = "src/test/java/demo/ATest.java";
-        check("gradle: alone, a method is Class.method, in a nested class too, and a JUnit 4 name is the method's",
-                Runners.gradleAlone(f, "demo.ATest", "zero()").equals("demo.ATest.zero") && Runners.gradleAlone(f, "demo.ATest$Inner", "four()").equals("demo.ATest$Inner.four")
-                        && Runners.gradleAlone(f, "demo.ATest", "zero").equals("demo.ATest.zero"));
-        check("gradle: a run of a parameterized test, as Gradle names it, names no method",
+        check("gradle: alone, a method is Class.method, in a nested class too, and so is a run of a parameterized test, by the names the account gives",
+                Runners.gradleAlone(f, "demo.ATest", "zero").equals("demo.ATest.zero") && Runners.gradleAlone(f, "demo.ATest$Inner", "four").equals("demo.ATest$Inner.four")
+                        && Runners.gradleAlone(f, "demo.ATest", "even(int)[1]").equals("demo.ATest.even") && Runners.gradleAlone(f, "demo.ATest", "made()[1]").equals("demo.ATest.made"));
+        check("gradle: a name that names no method is not run alone",
                 Runners.gradleAlone(f, "demo.ATest", "[1] 0").equals("not alone: its reported name does not begin with the name of a method, so it names no method"));
-        check("gradle: nor does a display name", Runners.gradleAlone(f, "demo.ATest", "halves a number").equals("not alone: it is reported by a display name, which names no method"));
         check("gradle: a name that cannot be passed safely, and another class, are refused with the reason",
                 Runners.gradleAlone(f, "demo.ATest", "we-ird()").equals("not alone: its class or method name has characters that cannot be passed to Gradle safely")
                         && Runners.gradleAlone(f, "demo.OtherTest", "x()").startsWith("not alone: it is reported under the class demo.OtherTest"));

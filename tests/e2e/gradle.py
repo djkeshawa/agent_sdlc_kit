@@ -176,13 +176,13 @@ def runner_checks(wanted, probe, project, work, image, home, label, wrapper_home
         d = project("states", {MAIN: FIXED, TEST: calc_test, "src/test/java/demo/EmptyTest.java": "package demo;\nclass EmptyTest {}\n"})
         got = probe("run", str(d), TEST, "300")
         check("real gradle: a passing test, a failing test (an assertion), an erroring test and a nested class's test, each as such",
-              parts(got) == ["ERRORED throwsIt()", "FAILED fails()", "PASSED four()", "PASSED zero()"], got)
+              parts(got) == ["ERRORED throwsIt", "FAILED fails", "PASSED four", "PASSED zero"], got)
         got = probe("run", str(d), "src/test/java/demo/EmptyTest.java", "300")
         check("real gradle: a class with no test: Gradle's 'No tests found for given includes' is 'ran, no tests'", got == "ran, no tests", got)
         got = probe("alone", str(d), TEST, "demo.CalcTest.zero", "300")
-        check("real gradle: one test run alone (--tests Class.method) reports that test only", got == "PASSED zero()", got)
+        check("real gradle: one test run alone (--tests Class.method) reports that test only", got == "PASSED zero", got)
         got = probe("alone", str(d), TEST, "demo.CalcTest$Inner.four", "300")
-        check("real gradle: and one of a nested class", got == "PASSED four()", got)
+        check("real gradle: and one of a nested class", got == "PASSED four", got)
 
         names = j5("    @Test @DisplayName(\"halves a number\") void named() { assertEquals(2, Calc.half(4)); }\n"
                    "    @ParameterizedTest @ValueSource(ints = {0, 4}) void even(int n) { assertEquals(n, Calc.half(n) * 2); }\n"
@@ -190,9 +190,14 @@ def runner_checks(wanted, probe, project, work, image, home, label, wrapper_home
         old = "package demo;\nimport org.junit.Test;\nimport static org.junit.Assert.*;\npublic class OldStyleTest {\n    @Test public void zero() { assertEquals(0, Calc.half(0)); }\n}\n"
         write(d, {"src/test/java/demo/NamesTest.java": names, "src/test/java/demo/OldStyleTest.java": old})
         got = probe("run", str(d), "src/test/java/demo/NamesTest.java,src/test/java/demo/OldStyleTest.java", "300").split("\n")
-        check("real gradle: Gradle reports a JUnit 5 test by its display name, a parameterized one's runs as [n] and their arguments (two methods alike), "
-              "a JUnit 4 test by its method", len(got) == 2 and parts(got[0]) == ["PASSED [1] 0", "PASSED [1] 0", "PASSED [2] 4", "PASSED [2] 4", "PASSED halves a number"]
+        check("real gradle: each test is named by its method, as Surefire names it: one with a display name, the runs of two parameterized methods with the same rows "
+              "(Gradle's report gives their display names only), a JUnit 4 test", len(got) == 2
+              and parts(got[0]) == ["PASSED even(int)[1]", "PASSED even(int)[2]", "PASSED named", "PASSED whole(int)[1]", "PASSED whole(int)[2]"]
               and got[1] == "PASSED zero", got)
+        got = probe("alone", str(d), "src/test/java/demo/NamesTest.java", "demo.NamesTest.named", "300")
+        check("real gradle: a test with a display name is run alone by its method", got == "PASSED named", got)
+        got = probe("alone", str(d), "src/test/java/demo/NamesTest.java", "demo.NamesTest.even", "300")
+        check("real gradle: and the runs of a parameterized test, by theirs", parts(got) == ["PASSED even(int)[1]", "PASSED even(int)[2]"], got)
 
         d = project("test-broken", {MAIN: FIXED, TEST: j5(ZERO), "src/test/java/demo/OtherTest.java": "package demo;\nclass OtherTest { int x = \"s\"; }\n"})
         got = probe("run", str(d), TEST, "300")
@@ -208,7 +213,7 @@ def runner_checks(wanted, probe, project, work, image, home, label, wrapper_home
         first, second = probe("run", str(d), TEST, "300"), probe("run", str(d), TEST, "300")
         ran = (d / "runs.txt").read_text().count("ran") if (d / "runs.txt").exists() else 0
         check("real gradle: a second run with nothing changed runs the test again, with the build cache and the configuration cache on, and gives its own result",
-              first == second == "PASSED counts()" and ran == 2, "%s / %s; the test ran %d times" % (first, second, ran))
+              first == second == "PASSED counts" and ran == 2, "%s / %s; the test ran %d times" % (first, second, ran))
 
     if wanted("moved"):
         elsewhere = "test { reports.junitXml.outputLocation.set(layout.buildDirectory.dir('elsewhere')) }\n"
@@ -236,10 +241,10 @@ def runner_checks(wanted, probe, project, work, image, home, label, wrapper_home
             "lib/settings.gradle": "rootProject.name = 'lib'\n", "lib/build.gradle": BUILD_GRADLE % "", "lib/src/test/java/demo/LibTest.java": lib},
             build_file=MULTI_ROOT, settings=MULTI_SETTINGS)
         for f, said, what in (
-                ("core/src/test/java/demo/CoreTest.java", "PASSED core()", "a module's own tests run, not those of a project below it (a class of the same name there does not run)"),
-                ("modules/svc/src/test/java/demo/SvcTest.java", "PASSED svc()", "a project whose name is not its folder's is found by its folder"),
-                ("plain/src/test/java/demo/PlainTest.java", "PASSED plain()", "a project with no build file of its own is found by the folder of its src/test/java"),
-                ("lib/src/test/java/demo/LibTest.java", "PASSED lib()", "a test in an included build with its own settings runs in that build")):
+                ("core/src/test/java/demo/CoreTest.java", "PASSED core", "a module's own tests run, not those of a project below it (a class of the same name there does not run)"),
+                ("modules/svc/src/test/java/demo/SvcTest.java", "PASSED svc", "a project whose name is not its folder's is found by its folder"),
+                ("plain/src/test/java/demo/PlainTest.java", "PASSED plain", "a project with no build file of its own is found by the folder of its src/test/java"),
+                ("lib/src/test/java/demo/LibTest.java", "PASSED lib", "a test in an included build with its own settings runs in that build")):
             got = probe("run", str(d), f, "600")
             below = (d / "core" / "extra" / "ran-below.txt").exists()
             check("real gradle: multi-project, with a buildSrc and an included build: " + what, got == said and not below, got + ("; the class below core ran" if below else ""))
@@ -248,10 +253,10 @@ def runner_checks(wanted, probe, project, work, image, home, label, wrapper_home
         d = project("kotlin-dsl", {MAIN: FIXED, TEST: j5(ZERO), "settings.gradle.kts": "rootProject.name = \"demo\"\n"}, build_file=None, settings=None)
         write(d, {"build.gradle.kts": BUILD_KTS})
         got = probe("run", str(d), TEST, "600")
-        check("real gradle: a Kotlin DSL build (build.gradle.kts, settings.gradle.kts)", got == "PASSED zero()", got)
+        check("real gradle: a Kotlin DSL build (build.gradle.kts, settings.gradle.kts)", got == "PASSED zero", got)
         d = project("no-settings", {MAIN: FIXED, TEST: j5(ZERO)}, settings=None)
         got = probe("run", str(d), TEST, "600")
-        check("real gradle: a build with no settings file runs in its project's folder", got == "PASSED zero()", got)
+        check("real gradle: a build with no settings file runs in its project's folder", got == "PASSED zero", got)
 
     if wanted("forget"):
         a_text = j5("    @Test void same() { assertEquals(0, Calc.half(0)); }\n")
@@ -268,7 +273,7 @@ def runner_checks(wanted, probe, project, work, image, home, label, wrapper_home
         probe("forget", str(d), TEST)
         third = probe("run", str(d), TEST, "300")
         check("real gradle: a test file swapped for one of the same size and time is compiled again after the check forgets what was built, both ways",
-              first == "PASSED same()" and second.startswith("FAILED same()") and third == "PASSED same()", "%s / %s / %s" % (first, second, third))
+              first == "PASSED same" and second.startswith("FAILED same") and third == "PASSED same", "%s / %s / %s" % (first, second, third))
 
     if wanted("hang"):
         hang = j5("    @Test void hangs() { assertEquals(1, Calc.locked()); }\n", cls="HangTest")
@@ -311,7 +316,7 @@ def wrapper_checks(probe, project, work, image, label, build, wrapper_home, env,
     else:
         got = probe("run", str(d), TEST, "900", env_more={"GRADLE_USER_HOME": str(wrapper_home)})
     unpacked = list((wrapper_home / "wrapper" / "dists").glob("*/*/*.ok"))
-    check("real gradle: a Gradle wrapper of the repository is used, " + where, got == "PASSED zero()" and unpacked, "%s; unpacked: %s" % (got, unpacked))
+    check("real gradle: a Gradle wrapper of the repository is used, " + where, got == "PASSED zero" and unpacked, "%s; unpacked: %s" % (got, unpacked))
     if image:
         got, left = in_container(image, wrapper_home, label, build, work, d, "src/test/java/demo/HangTest.java", bound=30)
     else:
@@ -427,29 +432,59 @@ def witness_checks(wanted, work, build, env, java, show):
 
     said(shape("sensitive", {MAIN: BROKEN, TEST: j5(ZERO)}, {MAIN: FIXED, TEST: j5(ZERO + HALVES)}, runs="2"),
          "the witness: a fix with a test that fails before it and passes after it is sensitive, in 2 of 2 runs", 0,
-         ["  1 fails before the change and passes after it, in 2 of 2 runs\n" + FILE + "        halves()\n",
+         ["  1 fails before the change and passes after it, in 2 of 2 runs\n" + FILE + "        halves\n",
           "  1 test that was already in the edited files passes before and after (not counted)",
           "and tests of Gradle test tasks other than test (such as an integration test task)"], QUIET)
 
     said(shape("trivial", {MAIN: BROKEN, TEST: j5(ZERO)},
                {MAIN: FIXED, TEST: j5(ZERO + "    @Test void idle() { assertTrue(true); }\n"), "src/test/kotlin/demo/CalcKtTest.kt": "package demo\nclass CalcKtTest\n"}),
          "the witness: a new test that passes before and after fails the check; a Kotlin test file has no runner", 1,
-         ["new test passes before and after, so it does not test the change", "idle()",
+         ["new test passes before and after, so it does not test the change", "idle",
           "the test file src/test/kotlin/demo/CalcKtTest.kt: no runner for it in this version (Maven Surefire, Gradle test and Vitest are supported)"],
          ["fails before the change and passes after it", "not run now"])
 
     said(shape("modules", {"core/build.gradle": "", "core/" + MAIN: BROKEN, "core/" + TEST: j5(ZERO)}, {"core/" + MAIN: FIXED, "core/" + TEST: j5(ZERO + HALVES)},
                build_file=MULTI_ROOT, settings="rootProject.name = 'multi'\ninclude 'core'\n"),
          "the witness in a module of a multi-project build", 0,
-         ["  1 fails before the change and passes after it\n      core/src/test/java/demo/CalcTest.java  [Gradle test]\n        halves()\n"], QUIET)
+         ["  1 fails before the change and passes after it\n      core/src/test/java/demo/CalcTest.java  [Gradle test]\n        halves\n"], QUIET)
+
+    # The changes of collide and replace-param were given to Maven too (its answers are the texts below, with [Maven Surefire]): the Gradle runner
+    # must give the same, as both now name a test by its method.
+    ms = J5 + "import org.junit.jupiter.params.provider.MethodSource;\nimport java.util.stream.Stream;\nimport static org.junit.jupiter.api.Assumptions.*;\n"
+    collide = ms + ("class CalcTest {\n" + ZERO + "    static Stream<Integer> srcA() { return Stream.of(Calc.half(4)); }\n"
+                    "    static Stream<Integer> srcB() { return Stream.of(Calc.half(6)); }\n"
+                    "    @ParameterizedTest @MethodSource(\"srcA\") void a(int n) { assertTrue(n >= 0); }\n"
+                    "    @ParameterizedTest @MethodSource(\"srcB\") void b(int n) { assumeTrue(n != 3); fail(\"b fails where it is not skipped\"); }\n}\n")
+    said(shape("collide", {MAIN: BROKEN, TEST: ms + "class CalcTest {\n" + ZERO + "}\n"}, {MAIN: FIXED, TEST: collide}),
+         "the witness: two parameterized methods whose rows come from the code and whose display names meet across the change ([1] 2) are not paired: as Maven says, "
+         "a new test passes before and after, and a skip could not be judged", 1,
+         ["  at least 1 new test passes before and after, so it does not test the change\n" + FILE + "        the file reports 2 tests it did not have, and 1 of its tests "
+          "does not pass on both sides: at least 1 new test passes before and after. Under names the file did not have, 1 passes before and after (a(int)[1]); ",
+          "  1 could not be judged\n" + FILE + "        the file runs 2 of its tests where it ran 1 before the change, and skips 1 where it skipped 0 (skipped under a name "
+          "the file did not report before: b(int)[1])"],
+         ["fails before the change and passes after it"])
+    old = "    @ParameterizedTest @ValueSource(ints = {0}) void a(int n) { assertEquals(0, Calc.half(n)); }\n"
+    new = "    @ParameterizedTest @ValueSource(ints = {0}) void b(int n) { assertTrue(Calc.half(n) >= 0); }\n" + HALVES
+    said(shape("replace-param", {MAIN: BROKEN, TEST: j5(old)}, {MAIN: FIXED, TEST: j5(new)}),
+         "the witness: a parameterized method replaced by another with the same row is not taken for the old one: as Maven says", 0,
+         ["  1 fails before the change and passes after it\n" + FILE + "        halves\n",
+          "        b(int)[1]: passes before and after, but it cannot be told whether it is a new test: the file reports 2 tests it did not have and no longer reports 1 it had",
+          "        the file no longer reports 1 test under the name it had (a(int)[1]), and reports 2 under names it did not have (b(int)[1], halves)."],
+         ["[1] 0"])
+
+    # a file that reports a failure after the change and runs fewer tests than passed as it was: the line names Gradle's way of stopping after a failure
+    said(shape("fewer-failing", {MAIN: FIXED, TEST: j5(ZERO + HALVES)}, {TEST: j5("    @Test void zero() { assertEquals(1, Calc.half(0)); }\n")}),
+         "the witness: tests that ran and do not run now, beside a failure, name Gradle's failFast, not Surefire's skipAfterFailureCount", 1,
+         ["After the change the file reports failures, and a build that stops after a failure (Gradle's failFast) skips the tests after it"],
+         ["skipAfterFailureCount"], ran=False)
 
     hang = "src/test/java/demo/HangTest.java"
     more = ZERO + HALVES + "    @Test void locks() { assertEquals(1, Calc.locked()); }\n"
     said(shape("hang-alone", {MAIN: HANGS, hang: j5(ZERO, cls="HangTest")}, {MAIN: MENDED, hang: j5(more, cls="HangTest")}, timeout=150),
          "the witness: the run before the change does not end, so each test is run alone (--tests Class.method) on both sides: the fix's test is sensitive, "
          "the test that hangs could not be judged", None,
-         ["  1 fails before the change and passes after it\n      %s  [Gradle test]\n        halves(): ran alone on both sides, as before the change its file did not end within 150 s\n" % hang,
-          "        locks(): before the change the file timed out after 150 s; run alone (demo.HangTest.locks), it did not end before the change within "],
+         ["  1 fails before the change and passes after it\n      %s  [Gradle test]\n        halves: ran alone on both sides, as before the change its file did not end within 150 s\n" % hang,
+          "        locks: before the change the file timed out after 150 s; run alone (demo.HangTest.locks), it did not end before the change within "],
          ["fails after", "not run now"], ran=False)
 
     satisfied = {k: "satisfied" for k in conformance.OBLIGATIONS}
@@ -459,8 +494,8 @@ def witness_checks(wanted, work, build, env, java, show):
                 "and the witness (1 sensitive): every obligation satisfied")
     if wanted("mandate-display-name"):
         named = "    @Test @DisplayName(\"halves a number\") void named() { assertEquals(2, Calc.half(4)); }\n"
-        mandate(work, build, env, show, "gradle-display-name", "named", named, dict(satisfied, **{"3": "unknown"}),
-                "sdlc check --mandate: a scenario that names by its method a test Gradle reports by its display name is not found (unknown); the witness still judges it")
+        mandate(work, build, env, show, "gradle-display-name", "named", named, satisfied,
+                "sdlc check --mandate: a scenario that names by its method a test Gradle reports by its display name is found, ran and passed")
 
 
 def mandate(work, build, env, show, name, scenario, added, obligations, what):

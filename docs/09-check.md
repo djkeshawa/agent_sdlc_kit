@@ -334,9 +334,8 @@ after, and the line of each test that passes before and after. Every other test 
 could not be judged, and its line says what was seen: the single run before the change did not end
 within its bound; a single run reported no test, or none of that name, or gave no result (with what
 the build said); alone after the change it gave another result than with its file; its name names
-no method of the file's class (for Gradle also a display name, and a run of a parameterized test),
-or has characters that cannot be passed to Maven or Gradle safely; or the time for single runs was
-used up first.
+no method of the file's class, or has characters that cannot be passed to Maven or Gradle safely;
+or the time for single runs was used up first.
 
 The bounds. A single run after the change may take `--timeout` seconds. A single run before the
 change may take ten times what the same single run took after it, at least 60 s, and never more
@@ -428,13 +427,17 @@ For Gradle, the test's project is the folder that holds its `src/test/java`. Gra
 nearest folder at or above it with `settings.gradle` or `settings.gradle.kts` (with none, in the
 project's folder), finds the wrapper `gradlew` from there up to the top of the repository, and runs
 `--no-daemon --console=plain -q --no-build-cache --init-script <the check's> -p <the project's folder>
-test --tests <class>`, one `--tests` for each test class of that project. The init script is a fixed
-text of the check, written to a temporary folder outside the copies and removed after the run: in
-the build Gradle started (not in `buildSrc` or an included build), it finds the project whose folder
-that is and runs its task `test` alone, by the project's path, as a task name alone would also run
-`test` in every project below it. So a project whose name differs from its folder's, or that has no
-build file of its own, is found; a folder that is no project of the build is a build that did not
-run, with Gradle's words. Before each run the check removes the old reports in
+-Dsdlc.check.account=<a file> test --tests <class>`, one `--tests` for each test class of that
+project. The init script is a fixed text of the check, written to a temporary folder outside the
+copies and removed after the run: in the build Gradle started (not in `buildSrc` or an included
+build), it finds the project whose folder that is and runs its task `test` alone, by the project's
+path, as a task name alone would also run `test` in every project below it. So a project whose name
+differs from its folder's, or that has no build file of its own, is found; a folder that is no
+project of the build is a build that did not run, with Gradle's words. The script also adds a
+listener to that task, which writes, for each test the task ran, its class, its name, its display
+name and how it ended, as one line of JSON, to the file named by `sdlc.check.account`, in the same
+temporary folder; it changes no test, their order or their results, and it works with the
+configuration cache on, also where the cache is reused. Before each run the check removes the old reports in
 `build/test-results/test` of the project, and the build cache is not used, so a test task that would
 be up to date or taken from the cache runs again. It reads the JUnit XML files there; a build that
 writes them elsewhere (`reports.junitXml.outputLocation`, another build folder) gives no result, with
@@ -442,14 +445,25 @@ the reason. Gradle ends a run whose `--tests` matched no test with "No tests fou
 includes"; where that is the build's only failure, the file ran and has no tests. Gradle's
 "Compilation failed" for the main code or the tests is a file that does not compile.
 
+Gradle's JUnit XML names a JUnit 5 test by its display name: `halves()`, the text of a
+`@DisplayName`, `[1] 4` for a run of a parameterized test, `repetition 1 of 2`, the name of a
+dynamic test; none of the last four holds the method. The check's account gives each test's name as
+Gradle knows it, which holds the method (`named()`, `even(int)[1]`, `again()[1]`, `made()[1]`; JUnit
+4 and TestNG: as the report). Each case of the report is matched with the account by its class, its
+display name and how it ended, and is then named as Surefire names it: `halves`, `even(int)[1]`. So
+the check reads a Gradle test as it reads a Maven one: its verdicts, its single runs and a mandate's
+`path#name` use the method. Where tests of more than one method share a display name and ended
+alike, their cases must be alike too (the same message), so that which is which changes nothing.
+Where a case cannot be named so for certain (the account is missing, cannot be read, lists a test
+not as often as the report, or tests of more than one method that share a display name and ended
+alike said different things), the file gives no result, with why: it could not be judged. The check
+never names a case by a guess.
+
 Limits of the Gradle runner: only Java tests under `src/test/java/` are run, so a Kotlin or Groovy
 test, or a test of another source set, has no runner; only the task `test` runs, so a test of a
-custom `Test` task is not run; a folder with both a `pom.xml` and a Gradle build file is Maven's.
-Gradle reports a JUnit 5 test by its display name: `halves()` for a method, the text of a
-`@DisplayName`, and `[1] 4` for a run of a parameterized test (its method is not in the name). Such
-a name is what the check prints, so two parameterized methods of a class with the same arguments
-report the same names and are not told apart, a mandate's scenario that names a test with a
-`@DisplayName` by its method is not found, and a test named so cannot be run alone (below). The compiled tests the check removes between the runs of one side are those in
+custom `Test` task is not run; a folder with both a `pom.xml` and a Gradle build file is Maven's;
+a file of which the account cannot name each case is not judged (above). The compiled tests the
+check removes between the runs of one side are those in
 `build/classes/java/test`; a build that moved its build folder keeps them, and then relies on
 Gradle's own check of what changed. The check was run with Gradle 9.9.2 and 8.14.8 only.
 
