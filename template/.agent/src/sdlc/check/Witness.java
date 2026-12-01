@@ -219,7 +219,7 @@ final class Witness {
         return c.suite() + "#" + c.name();
     }
 
-    // Surefire writes cases in the order they finish, which differs from run to run where tests run concurrently: a report's order is never read.
+    // Surefire and Gradle write cases in the order they finish, which differs from run to run where tests run concurrently: a report's order is never read.
     private static final java.util.Comparator<JUnitXml.Case> ORDER = java.util.Comparator.comparing(JUnitXml.Case::suite).thenComparing(JUnitXml.Case::name)
             .thenComparing(JUnitXml.Case::status).thenComparing(JUnitXml.Case::retried).thenComparing(JUnitXml.Case::type).thenComparing(JUnitXml.Case::message);
 
@@ -1025,8 +1025,8 @@ final class Witness {
         }
     }
 
-    // Surefire names a parameterized test's runs by place, arguments or display name, and JUnit 4 may write a value where the place
-    // would be: a name says only that the report gave it.
+    // Surefire names a parameterized test's runs by place, arguments or display name, Gradle by display name alone, and JUnit 4 may write a value
+    // where the place would be: a name says only that the report gave it.
     private record Names(List<JUnitXml.Case> gone, List<JUnitXml.Case> fresh, List<Flip> off, long on, List<Flip> asBefore, long r0, long s0, long r1, long s1, Map<String, String> shown,
             Listing listing) {
         List<JUnitXml.Case> freshSkipped() {
@@ -1312,7 +1312,7 @@ final class Witness {
                     .append("; the count there is that of the other runs");
             d.append(t4);
             if (okAfter.stream().anyMatch(r -> failing(r.cases()))) d.append(". After the change the file reports failures, and a build that stops after a failure "
-                    + "(Surefire's skipAfterFailureCount) skips the tests after it, so some of them may not run for that");
+                    + "(" + (by.startsWith("Gradle") ? "Gradle's failFast" : "Surefire's skipAfterFailureCount") + ") skips the tests after it, so some of them may not run for that");
             return List.of(new Verdict(f, "", Kind.NOT_RUN_NOW, d.toString(), by, (int) (total - t), Cover.FILE));
         }
         if (whole && withAgain - t > 0) {

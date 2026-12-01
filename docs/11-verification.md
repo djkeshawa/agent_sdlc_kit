@@ -36,7 +36,7 @@ checked archives on every run, so an unpacked copy that was changed is never use
 | 3 | `bugs` | SpotBugs on the compiled tool, and a second pass for public mutable statics | Bug patterns that no test happens to hit: a possible null, a resource left open, a wrong comparison | Bugs that are not a known pattern. On Java 18 or newer it does not report a place that relies on the default text encoding; the Java 17 job in CI does. A mutable static that is not public | 90 s |
 | 4 | `selftest` | The tool's own tests (about 1,400): their result line, their count against `verify/selftest-count.txt`, and line coverage per package against `verify/coverage-floors.txt` | Wrong logic inside the tool; a run that ends early; self tests that are lost; a package whose tests fall behind its code | How real test tools behave: the self tests use a stand-in runner. Untested new code that fits under a floor: the floors are per package and absolute (see below) | 90 s |
 | 5 | `e2e` | The whole flow from ticket to merge, against mock services. Then the conformance cases of [spec/conformance](../spec/conformance/README.md) that run no test (39 cases), against `sdlc check --mandate --no-run`, and `sdlc mandate check` on each file of `spec/examples` | Commands that do not work together; a broken hook or guard; a verdict of `check --mandate` that is not the one the spec gives | Real Jira, Confluence, Jenkins, GitHub. Verdicts that need a test run: layer 6 has them | 3 min |
-| 6 | `real` | `sdlc check` against real Maven with JUnit 4 and 5 (28 checks), and against real Vitest (13 checks). Each case names the lines the check must print, and fails when the test tool did not run. Then the conformance cases of [spec/conformance](../spec/conformance/README.md) that run tests (49 cases: 22 with Maven, 27 with Vitest), against `sdlc check --mandate`, with the same Maven and Vitest; a case whose runner is missing is `NOT RUN` | A report shape of a real test tool that the tool reads wrongly; a verdict of obligations 3 to 5 that is not the one the spec gives | Versions of the test tools other than the pinned ones; a hanging test; a test in an abstract base class (the tool cannot judge it yet, and the case holds it to saying so); a custom report folder; `@RepeatedTest` and `@TestFactory`; the sentences of the rows of obligations 3 to 5 that no conformance case tests (the README of spec/conformance lists them) | 15 to 30 min |
+| 6 | `real` | `sdlc check` against real Maven with JUnit 4 and 5 (28 checks), against real Gradle 9.9.2 with JUnit 4 and 5 (34 checks with Gradle in a container, 32 with `gradle` on the PATH: `tests/e2e/gradle.py`, the runner's states, a multi-project build, a Kotlin DSL build, a Gradle wrapper, a run stopped at its bound with no process left, the witness and `--mandate`), and against real Vitest (13 checks). Each case names the lines the check must print, and fails when the test tool did not run. Then the conformance cases of [spec/conformance](../spec/conformance/README.md) that run tests (49 cases: 22 with Maven, 27 with Vitest), against `sdlc check --mandate`, with the same Maven and Vitest; a case whose runner is missing is `NOT RUN` | A report shape of a real test tool that the tool reads wrongly; a verdict of obligations 3 to 5 that is not the one the spec gives | Versions of the test tools other than the pinned ones; a hanging test; a test in an abstract base class (the tool cannot judge it yet, and the case holds it to saying so); a custom report folder; `@RepeatedTest` and `@TestFactory`; the sentences of the rows of obligations 3 to 5 that no conformance case tests (the README of spec/conformance lists them) | 15 to 30 min |
 | 7 | `package` | The bundle and the container image, with their smoke test | A bundle that does not start; a missing Java module (the bundle runs its own self tests) | Operating systems other than the two that are built. TLS is required only in CI (`SMOKE_REQUIRE_TLS=1`): on a machine without a network that check is skipped. Without a full JDK the bundle is built in a container, which needs a checkout in a folder Docker may mount; else the layer is `NOT RUN` | 5 min |
 
 One more layer runs only when it is named, because it needs accounts and writes to a real site:
@@ -118,6 +118,15 @@ What the layers found in the code when they were first run: one real defect
 of the same kind (a path's parent or name taken without a check), two exceptions caught too
 widely, and 140 lint findings in the Python tests, 136 of them names that one test file gets
 from another. Real Maven and real Vitest confirm the tool's answers in all 41 checks (28 with Maven, 13 with Vitest).
+When the Gradle runner was added (2026-12-01), real Gradle showed what its stand-in could not: a
+test file rewritten with the same size and time is not compiled again by Gradle, which then runs the
+classes of the other side; and a task name alone also runs `test` in every project below the one
+asked for. The runner removes the compiled tests between the runs of a side, and names the task by
+its project's path; `gradle.py` holds both. QE then found that Gradle's report names a JUnit 5 test
+by its display name, so the runs of two parameterized methods were paired across the change and a
+test was said to fail before and pass after where none did; the runner now names each test by its
+method from an account its init script writes, and `gradle.py` gives that change and another to
+both Gradle and Maven, with the same answer.
 
 When the `live` layer was added (2026-11-17), one fault was planted: a page published with a
 wrong field name for its parent page. **It was not noticed at first.** The parent page of the test
@@ -167,6 +176,7 @@ download that does not match. They are kept in a cache folder outside the reposi
 | actionlint | 1.7.12 | Layer 2 |
 | ruff | 0.14.10 | Layer 2. Installed with pip: CI installs exactly this version, on your machine the layer uses the ruff it finds |
 | Maven, Surefire 3.5.2, JUnit 5.11.4 and 4.13.2 | from Maven Central | Layer 6 |
+| Gradle, JUnit 5.11.4 and 4.13.2 | 9.9.2 (the image pinned by digest in `verify/run.sh`, or the `gradle` on the PATH); JUnit from Maven Central | Layer 6 |
 | Vitest | 3.2.4, by `tests/e2e/vitest-runtime/package-lock.json` | Layer 6 |
 
 ShellCheck and actionlint are pinned for Linux x86_64 and macOS arm64. On another platform the
@@ -181,11 +191,18 @@ directory are. When Maven Central refuses the container (HTTP 429, too many requ
 `https://maven-central.storage-download.googleapis.com/maven2/`. The plugins that the test projects of layer 6 use are pinned in
 `tests/e2e/maven.py`.
 
+On a machine without Gradle, layer 6 runs Gradle in a container too, with its user home in the
+cache folder (`gradle`, apart from Maven's repository), and runs the check itself in one container
+where it must show that no process of a stopped run is left. The Gradle wrapper of `gradle.py` is
+made by `gradle wrapper` from a zip of the Gradle at hand, so nothing is downloaded for it; its user
+home is `gradle-wrapper` in the cache folder. With `gradle` on the PATH the wrapper runs on the
+machine, which then needs a JDK with `javac`.
+
 ## Where each layer runs in CI
 
 | Workflow | Layers | On |
 | --- | --- | --- |
-| `verify.yml` | 1, 2, 3 on Java 17 and 21; 4 with the count and coverage floors; 6 | Linux |
+| `verify.yml` | 1, 2, 3 on Java 17 and 21; 4 with the count and coverage floors; 6 (Gradle 9.9.2 set up on the runner, so `gradle.py` runs it there, not in a container) | Linux |
 | `selftest.yml` | 4 without coverage, 5 | Linux, macOS, Windows (the flow: Linux and macOS) |
 | `package.yml` | 7 | Linux and macOS |
 
@@ -193,7 +210,11 @@ directory are. When Maven Central refuses the container (HTTP 429, too many requ
 
 Said plainly, so that nobody takes a green result for more than it is:
 
-- Gradle and other test tools: the tool has no runner for them yet.
+- Test tools other than Maven Surefire, Gradle's task `test` and Vitest: the tool has no runner
+  for them yet. Of Gradle, a Kotlin or Groovy test, a test of another source set or of a custom
+  `Test` task has no runner either ([docs/09](09-check.md#which-tests-it-can-run)).
+- Gradle versions other than 9.9.2 in layer 6 (the runner was also run by hand with 8.14.8), and
+  Gradle on Windows. Gradle's test-retry plugin and `reports.junitXml.mergeReruns`.
 - Windows for layers 5 to 7.
 - Real Jira, Confluence, Jenkins and GitHub: the end-to-end flow uses mock services.
 - Mutation testing by a tool. The self tests are driven by the tool's own small runner, which

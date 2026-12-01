@@ -40,7 +40,7 @@ every setting and its default. The minimum:
 
 | Setting | What to put | Where to find it |
 | --- | --- | --- |
-| `stack` | `java-maven`, `java-gradle` or `node` | your build |
+| `stack` | `java-maven`, `java-gradle` or `node` | your build. `sdlc check` does not read it: it runs each test with the build of the nearest build file above it ([docs/09](09-check.md#which-tests-it-can-run)) |
 | `project.name`, `project.team` | `payments-service`, `payments` | `{team}` goes into your LLD's title |
 | `jira.deployment`, `jira.url` | `cloud` + `https://yourcompany.atlassian.net`, or `datacenter` + your URL | the browser address bar |
 | `jira.projectKeys` | `[PAY]` | the prefix of your issue keys |

@@ -89,6 +89,12 @@ git add mvnw mvnw.cmd .mvn/wrapper/maven-wrapper.properties
 
 If your team cannot use the wrapper, set `build.verify` in `.agent/sdlc.yml` ([docs/03](03-configuration.md)).
 
+`sdlc check` runs the tests a change adds or edits with your build tool: Maven Surefire through
+`mvnw` (else `mvn` on the PATH), Gradle's task `test` through `gradlew` (else `gradle` on the
+PATH), or Vitest ([docs/09](09-check.md#which-tests-it-can-run)). Gradle compiles with the JDK's
+`javac` program: a Java that has the compiler only as a module, as some Linux packages do, is
+enough for the kit itself but not for Gradle.
+
 ## What you need from other people
 
 Ask early; these take time in most companies.

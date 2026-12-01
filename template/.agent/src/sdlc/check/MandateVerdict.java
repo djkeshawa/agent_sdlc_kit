@@ -289,7 +289,8 @@ final class MandateVerdict {
     }
 
     // Surefire reports a JVM test class that stopped in its set-up (JUnit 5's @BeforeAll, JUnit 4's @BeforeClass, an invalid class) as a failed case
-    // of the class with no name, or JUnit 4's "initializationError", in place of its tests; a class skipped whole has its tests skipped instead.
+    // of the class with no name, or JUnit 4's "initializationError", in place of its tests, and Gradle as "initializationError" for JUnit 4 and 5;
+    // a class skipped whole has its tests skipped instead.
     private static String setUp(FileRun run) {
         for (JUnitXml.Case c : run.cases()) {
             boolean failed = c.status() == Status.FAILED || c.status() == Status.ERRORED;

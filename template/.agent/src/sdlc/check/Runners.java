@@ -47,16 +47,62 @@ public final class Runners {
         return Vitest.REPORTER;
     }
 
+    public static String gradleRun(Path checkout, String file, int timeoutSeconds) {
+        return gradleRun(checkout, List.of(file), timeoutSeconds).get(0);
+    }
+
+    public static List<String> gradleRun(Path checkout, List<String> files, int timeoutSeconds) {
+        Map<String, Runner.FileRun> ran = new Gradle().run(checkout, files, timeoutSeconds);
+        return files.stream().map(f -> said(ran.get(f))).toList();
+    }
+
+    public static String gradleRunAlone(Path checkout, String file, String filter, int timeoutSeconds) {
+        return said(new Gradle().runAlone(checkout, file, filter, timeoutSeconds));
+    }
+
+    public static String gradleAlone(String file, String suite, String name) {
+        Runner.Alone a = new Gradle().alone(file, new JUnitXml.Case(suite, name, JUnitXml.Status.PASSED, "", ""));
+        return a.filter() != null ? a.filter() : "not alone: " + a.why();
+    }
+
+    public static void gradleForget(Path checkout, String file) {
+        new Gradle().forgetBuilt(checkout, List.of(file));
+    }
+
+    public static String gradleRootOf(Path checkout, String module) {
+        return Gradle.root(checkout, module);
+    }
+
+    public static String gradleInit() {
+        return Gradle.INIT;
+    }
+
+    public static boolean gradleSupport(String path) {
+        return new Gradle().support(path);
+    }
+
+    private static volatile String gradleCommand = "gradle";
+
+    // The command looked for on the PATH where the repository has no gradlew: gradle, or what a self test stands in with.
+    public static void gradleOnPath(String command) {
+        gradleCommand = command;
+    }
+
+    // The runners that say they run this file, by name: never more than one.
+    public static List<String> owners(Path checkout, String path) {
+        return all().stream().filter(r -> r.runs(checkout, path)).map(Runner::name).toList();
+    }
+
     private static String said(Runner.FileRun run) {
         if (run == null) return "no result";
-        if (run.problem() != null) return "no result: " + run.problem();
+        if (run.problem() != null) return (run.broken() ? "broken: " : "no result: ") + run.problem();
         if (run.cases().isEmpty()) return "ran, no tests";
         return String.join("; ", run.cases().stream().map(c -> c.status() + " " + c.name() + (c.retried() ? " (run again)" : "")).toList())
                 + (run.retriesUnknown() == null ? "" : " [retries not known: " + run.retriesUnknown() + "]");
     }
 
     static List<Runner> all() {
-        return List.of(new Maven(), new Vitest());
+        return List.of(new Maven(), new Gradle(), new Vitest());
     }
 
     static String nearest(Path checkout, String path, java.util.function.Predicate<Path> accepts) {
@@ -97,16 +143,83 @@ public final class Runners {
 
     private static final Pattern JAVA_CLASS = Pattern.compile("[\\p{L}\\p{N}_$]+(\\.[\\p{L}\\p{N}_$]+)*"), JAVA_METHOD = Pattern.compile("[\\p{L}\\p{N}_$]+");
 
-    // Surefire reports a method by its name, then its parameters or its run in brackets; a nested class is a class of its own.
     static Runner.Alone javaAlone(String cls, JUnitXml.Case c) {
+        return javaAlone(cls, c, "Maven", "#");
+    }
+
+    // Surefire and Gradle report a method by its name, then its parameters or its run in brackets; a nested class is a class of its own.
+    static Runner.Alone javaAlone(String cls, JUnitXml.Case c, String tool, String between) {
         String suite = c.suite(), name = c.name();
         if (!suite.equals(cls) && !suite.startsWith(cls + "$")) return new Runner.Alone(null, "it is reported under the class " + suite + ", which is not the file's class or one nested in it");
+        String method = method(name);
+        if (method.isEmpty()) return new Runner.Alone(null, "its reported name " + (name.isEmpty() ? "is empty" : "does not begin with the name of a method") + ", so it names no method");
+        if (!JAVA_CLASS.matcher(suite).matches() || !JAVA_METHOD.matcher(method).matches()) return new Runner.Alone(null, "its class or method name has characters that cannot be passed to " + tool + " safely");
+        return new Runner.Alone(suite + between + method, null);
+    }
+
+    private static String method(String name) {
         int cut = name.length();
         for (char x : new char[] {'(', '['}) if (name.indexOf(x) >= 0) cut = Math.min(cut, name.indexOf(x));
-        String method = name.substring(0, cut);
-        if (method.isEmpty()) return new Runner.Alone(null, "its reported name " + (name.isEmpty() ? "is empty" : "does not begin with the name of a method") + ", so it names no method");
-        if (!JAVA_CLASS.matcher(suite).matches() || !JAVA_METHOD.matcher(method).matches()) return new Runner.Alone(null, "its class or method name has characters that cannot be passed to Maven safely");
-        return new Runner.Alone(suite + "#" + method, null);
+        return name.substring(0, cut);
+    }
+
+    private static final Pattern JVM_TEST_CLASS = Pattern.compile("(Test.*|.*Test|.*Tests|.*TestCase)\\.java");
+    private static final String JVM_ROOT = "src/test/java/";
+
+    private static boolean jvmTest(String path) {
+        return path.contains(JVM_ROOT) && JVM_TEST_CLASS.matcher(path.substring(path.lastIndexOf('/') + 1)).matches();
+    }
+
+    private static String jvmClass(String path) {
+        String rel = path.substring(path.indexOf(JVM_ROOT) + JVM_ROOT.length());
+        return rel.substring(0, rel.length() - ".java".length()).replace('/', '.');
+    }
+
+    private static boolean mavenBuild(Path dir) {
+        return Files.isRegularFile(dir.resolve("pom.xml"));
+    }
+
+    private static boolean gradleBuild(Path dir) {
+        return Files.isRegularFile(dir.resolve("build.gradle")) || Files.isRegularFile(dir.resolve("build.gradle.kts"));
+    }
+
+    // Which build runs a JVM test file: that of the nearest folder above it with a build file, and Maven's where that folder has a pom.xml.
+    private static boolean builtBy(Path checkout, String path, boolean maven) {
+        if (!jvmTest(path)) return false;
+        String dir = nearest(checkout, path, d -> mavenBuild(d) || gradleBuild(d));
+        return dir != null && mavenBuild(checkout.resolve(dir)) == maven;
+    }
+
+    // Removes the files of a report folder, never through a link; false where the folder is not inside the checkout or a file stays.
+    private static boolean clear(Path checkout, Path reports) {
+        if (!inside(checkout, reports)) return false;
+        if (!Files.exists(reports, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true;
+        try (Stream<Path> s = Files.list(reports)) {
+            for (Path r : s.toList()) {
+                if (Files.isDirectory(r, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+                Files.delete(r); // a link is removed, never followed
+            }
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    // The cases of a JUnit report folder: only its regular TEST-*.xml files are read. Adds them to cases and returns how many reports it read.
+    private static int readReports(Path reports, List<JUnitXml.Case> cases) throws IOException {
+        if (!Files.isDirectory(reports)) return 0;
+        int n = 0;
+        try (Stream<Path> s = Files.list(reports)) {
+            for (Path r : s.filter(x -> sdlc.util.Fs.name(x).matches("TEST-.*\\.xml") && Files.isRegularFile(x, java.nio.file.LinkOption.NOFOLLOW_LINKS)).sorted().toList()) {
+                cases.addAll(JUnitXml.read(r));
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static List<JUnitXml.Case> ofClass(List<JUnitXml.Case> cases, String cls) {
+        return cases.stream().filter(c -> c.suite().equals(cls) || c.suite().startsWith(cls + "$")).map(Runners::assertionOrError).toList();
     }
 
     private static final Pattern PLAIN = Pattern.compile("[\\p{L}\\p{N}_$.][\\p{L}\\p{N}_$./-]*");
@@ -132,9 +245,6 @@ public final class Runners {
     }
 
     static final class Maven implements Runner {
-        private static final Pattern TEST_CLASS = Pattern.compile("(Test.*|.*Test|.*Tests|.*TestCase)\\.java");
-        private static final String ROOT = "src/test/java/";
-
         @Override
         public String name() {
             return "Maven Surefire";
@@ -142,9 +252,7 @@ public final class Runners {
 
         @Override
         public boolean runs(Path checkout, String path) {
-            int at = path.indexOf(ROOT);
-            if (at < 0 || !TEST_CLASS.matcher(path.substring(path.lastIndexOf('/') + 1)).matches()) return false;
-            return nearest(checkout, path, d -> Files.isRegularFile(d.resolve("pom.xml"))) != null;
+            return builtBy(checkout, path, true);
         }
 
         @Override
@@ -166,11 +274,6 @@ public final class Runners {
             }
         }
 
-        private static String className(String path) {
-            String rel = path.substring(path.indexOf(ROOT) + ROOT.length());
-            return rel.substring(0, rel.length() - ".java".length()).replace('/', '.');
-        }
-
         @Override
         public boolean runsAlone() {
             return true;
@@ -178,7 +281,7 @@ public final class Runners {
 
         @Override
         public Alone alone(String file, JUnitXml.Case c) {
-            return javaAlone(className(file), c);
+            return javaAlone(jvmClass(file), c);
         }
 
         @Override
@@ -203,7 +306,7 @@ public final class Runners {
             for (Map.Entry<String, List<String>> m : byModule.entrySet()) {
                 Path reports = checkout.resolve(m.getKey()).resolve("target/surefire-reports");
                 String refused = !m.getKey().isEmpty() && !PLAIN.matcher(m.getKey()).matches() ? "its module folder has characters that cannot be passed to Maven safely"
-                        : m.getValue().stream().anyMatch(f -> !PLAIN.matcher(className(f)).matches()) ? "a test file's name has characters that cannot be passed to Maven safely"
+                        : m.getValue().stream().anyMatch(f -> !PLAIN.matcher(jvmClass(f)).matches()) ? "a test file's name has characters that cannot be passed to Maven safely"
                         : !clear(checkout, reports) ? "old test reports could not be removed, so a new result could not be told from an old one" : null;
                 if (refused != null) {
                     for (String f : m.getValue()) out.put(f, FileRun.failed("was not run: " + refused));
@@ -211,13 +314,13 @@ public final class Runners {
                 }
                 String root = reactorRoot(checkout, m.getKey());
                 String within = root.isEmpty() ? m.getKey() : m.getKey().equals(root) ? "" : m.getKey().substring(root.length() + 1);
-                List<String> launcher = launcher(checkout, root);
+                List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v");
                 if (launcher == null) {
                     for (String f : m.getValue()) out.put(f, FileRun.failed("Maven is not available (no mvnw in the repository, no mvn on the PATH)"));
                     continue;
                 }
                 List<String> cmd = new ArrayList<>(launcher);
-                String tests = filter != null ? filter : String.join(",", m.getValue().stream().map(Maven::className).toList());
+                String tests = filter != null ? filter : String.join(",", m.getValue().stream().map(Runners::jvmClass).toList());
                 cmd.addAll(List.of("-B", "-q", "-ntp", "-Dtest=" + tests,
                         "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"));
                 if (!within.isEmpty()) cmd.addAll(List.of("-pl", within, "-am"));
@@ -234,19 +337,16 @@ public final class Runners {
                     continue;
                 }
                 if (Files.exists(reports) && !inside(checkout, reports)) unreadable = "the report folder is a link out of the checkout";
-                else if (Files.isDirectory(reports)) {
-                    try (Stream<Path> s = Files.list(reports)) {
-                        for (Path r : s.filter(x -> sdlc.util.Fs.name(x).matches("TEST-.*\\.xml") && Files.isRegularFile(x, java.nio.file.LinkOption.NOFOLLOW_LINKS)).sorted().toList()) {
-                            cases.addAll(JUnitXml.read(r));
-                        }
+                else {
+                    try {
+                        readReports(reports, cases);
                     } catch (IOException e) {
                         unreadable = e.getMessage();
                     }
                 }
                 String text = p.out() + "\n" + p.err();
                 for (String f : m.getValue()) {
-                    String cls = className(f);
-                    List<JUnitXml.Case> mine = cases.stream().filter(c -> c.suite().equals(cls) || c.suite().startsWith(cls + "$")).map(Runners::assertionOrError).toList();
+                    List<JUnitXml.Case> mine = ofClass(cases, jvmClass(f));
                     if (!mine.isEmpty()) out.put(f, new FileRun(mine, null));
                     else if (unreadable != null) out.put(f, FileRun.failed("its report cannot be read (" + unreadable + ")"));
                     else if (doesNotCompile.get()) out.put(f, FileRun.broken(Witness.DOES_NOT_COMPILE));
@@ -279,30 +379,297 @@ public final class Runners {
             return dir;
         }
 
-        private static boolean clear(Path checkout, Path reports) {
-            if (!inside(checkout, reports)) return false;
-            if (!Files.exists(reports, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true;
-            try (Stream<Path> s = Files.list(reports)) {
-                for (Path r : s.toList()) {
-                    if (Files.isDirectory(r, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
-                    Files.delete(r); // a link is removed, never followed
+    }
+
+    // The build's wrapper, looked for from the build's root up to the top of the checkout; else the command on the PATH, where it answers.
+    private static List<String> launcher(Path checkout, String root, String wrapper, String windowsWrapper, String command, String version) {
+        String name = Proc.WINDOWS ? windowsWrapper : wrapper;
+        for (Path dir = checkout.resolve(root); dir != null && dir.startsWith(checkout); dir = dir.getParent()) {
+            Path found = dir.resolve(name);
+            if (Files.isRegularFile(found)) return Proc.WINDOWS ? List.of("cmd", "/c", found.toString()) : List.of("sh", found.toString());
+        }
+        List<String> onPath = Proc.WINDOWS ? List.of("cmd", "/c", command) : List.of(command);
+        List<String> probe = new ArrayList<>(onPath);
+        probe.add(version);
+        return Proc.runWithEnv(checkout, Map.of(), null, 60, probe.toArray(new String[0])).ok() ? onPath : null;
+    }
+
+    static final class Gradle implements Runner {
+        private static final String RESULTS = "build/test-results/test", BUILT = "build/classes/java/test";
+        private static final Pattern DOES_NOT_COMPILE = Pattern.compile("^> Compilation failed; see the compiler");
+        private static final int SAID = 260;
+
+        // Run with --init-script: in the build Gradle was started for, the task test of the project in the folder named by -p (or the folder it was
+        // started in), and of no other project. A task name alone would also run it in every project below that one. Gradle's JUnit XML names a
+        // JUnit 5 test by its display name, which need not hold its method; a listener of that task writes, for each test it ran, its class, its
+        // name (which holds the method: "even(int)[1]", "halves()"), its display name and its result, as a line of JSON, to the file that the
+        // system property sdlc.check.account names. It changes no test, their order or their results.
+        static final String INIT = """
+                // sdlc check: the task test of the project in the folder Gradle was started for, and of no other project; and an account of its tests
+                class SdlcCheckAccount implements org.gradle.api.tasks.testing.TestListener {
+                    void beforeSuite(org.gradle.api.tasks.testing.TestDescriptor d) { }
+                    void afterSuite(org.gradle.api.tasks.testing.TestDescriptor d, org.gradle.api.tasks.testing.TestResult r) { }
+                    void beforeTest(org.gradle.api.tasks.testing.TestDescriptor d) { }
+                    synchronized void afterTest(org.gradle.api.tasks.testing.TestDescriptor d, org.gradle.api.tasks.testing.TestResult r) {
+                        def to = System.getProperty('sdlc.check.account')
+                        if (to == null) return
+                        def line = groovy.json.JsonOutput.toJson([className: d.className, name: d.name, displayName: d.displayName, result: r.resultType.name()])
+                        new File(to).append(line + '\\n', 'UTF-8')
+                    }
                 }
-                return true;
-            } catch (IOException e) {
-                return false;
+                if (gradle.parent == null) {
+                    def asked = gradle.startParameter.currentDir.canonicalFile
+                    gradle.projectsLoaded { g ->
+                        def project = g.rootProject.allprojects.find { it.projectDir.canonicalFile == asked }
+                        if (project == null) throw new GradleException("sdlc check: no project of this build is in the folder " + asked)
+                        def names = new ArrayList<String>(g.startParameter.taskNames)
+                        if (names.isEmpty() || names[0] != 'test') throw new GradleException("sdlc check: the run does not begin with the task test")
+                        names[0] = (project.path == ':' ? '' : project.path) + ':test'
+                        g.startParameter.taskNames = names
+                        project.tasks.withType(Test).matching { it.name == 'test' }.configureEach { addTestListener(new SdlcCheckAccount()) }
+                    }
+                }
+                """;
+
+        @Override
+        public String name() {
+            return "Gradle test";
+        }
+
+        @Override
+        public boolean runs(Path checkout, String path) {
+            return builtBy(checkout, path, false);
+        }
+
+        @Override
+        public boolean support(String path) {
+            return path.contains("src/test/");
+        }
+
+        // The folder of a test file's project: the one that holds its src/test/java.
+        private static String module(String path) {
+            String dir = path.substring(0, path.indexOf(JVM_ROOT));
+            return dir.endsWith("/") ? dir.substring(0, dir.length() - 1) : dir;
+        }
+
+        // The folder Gradle starts in: the nearest one at or above the module with a settings file; with none, the module itself.
+        static String root(Path checkout, String module) {
+            for (String dir = module; ; dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "") {
+                Path d = checkout.resolve(dir);
+                if (Files.isRegularFile(d.resolve("settings.gradle")) || Files.isRegularFile(d.resolve("settings.gradle.kts"))) return dir;
+                if (dir.isEmpty()) return module;
             }
         }
 
-        private static List<String> launcher(Path checkout, String root) {
-            String name = Proc.WINDOWS ? "mvnw.cmd" : "mvnw";
-            for (Path dir = checkout.resolve(root); dir != null && dir.startsWith(checkout); dir = dir.getParent()) {
-                Path wrapper = dir.resolve(name);
-                if (Files.isRegularFile(wrapper)) return Proc.WINDOWS ? List.of("cmd", "/c", wrapper.toString()) : List.of("sh", wrapper.toString());
+        @Override
+        public void forgetBuilt(Path checkout, List<String> files) {
+            for (String f : files) {
+                if (!f.contains(JVM_ROOT)) continue;
+                Path dir = checkout.resolve(module(f)).resolve(BUILT);
+                if (inside(checkout, dir)) deleteTree(dir);
             }
-            List<String> mvn = Proc.WINDOWS ? List.of("cmd", "/c", "mvn") : List.of("mvn");
-            List<String> probe = new ArrayList<>(mvn);
-            probe.add("-v");
-            return Proc.runWithEnv(checkout, Map.of(), null, 60, probe.toArray(new String[0])).ok() ? mvn : null;
+        }
+
+        @Override
+        public boolean runsAlone() {
+            return true;
+        }
+
+        @Override
+        public Alone alone(String file, JUnitXml.Case c) {
+            return javaAlone(jvmClass(file), c, "Gradle", ".");
+        }
+
+        @Override
+        public FileRun runAlone(Path checkout, String file, String filter, int timeoutSeconds) {
+            FileRun r = run(checkout, List.of(file), timeoutSeconds, filter).get(file);
+            return r == null ? FileRun.failed("gave no result") : r;
+        }
+
+        @Override
+        public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
+            return run(checkout, files, timeoutSeconds, null);
+        }
+
+        private Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds, String filter) {
+            Map<String, FileRun> out = new LinkedHashMap<>();
+            Map<String, List<String>> byModule = new LinkedHashMap<>();
+            for (String f : files) {
+                if (!f.contains(JVM_ROOT)) out.put(f, FileRun.failed("is not under " + JVM_ROOT));
+                else byModule.computeIfAbsent(module(f), k -> new ArrayList<>()).add(f);
+            }
+            for (Map.Entry<String, List<String>> m : byModule.entrySet()) {
+                String module = m.getKey();
+                Path reports = checkout.resolve(module).resolve(RESULTS);
+                String refused = !module.isEmpty() && (!PLAIN.matcher(module).matches() || module.contains("/-")) ? "its module folder has characters that cannot be passed to Gradle safely"
+                        : m.getValue().stream().anyMatch(f -> !PLAIN.matcher(jvmClass(f)).matches()) ? "a test file's name has characters that cannot be passed to Gradle safely"
+                        : !clear(checkout, reports) ? "old test reports could not be removed, so a new result could not be told from an old one" : null;
+                if (refused != null) {
+                    for (String f : m.getValue()) out.put(f, FileRun.failed("was not run: " + refused));
+                    continue;
+                }
+                String root = root(checkout, module);
+                List<String> launcher = launcher(checkout, root, "gradlew", "gradlew.bat", gradleCommand, "--version");
+                if (launcher == null) {
+                    for (String f : m.getValue()) out.put(f, FileRun.failed("Gradle is not available (no gradlew in the repository, no gradle on the PATH)"));
+                    continue;
+                }
+                Path tmp;
+                try {
+                    tmp = Files.createTempDirectory("sdlc-gradle");
+                    Files.writeString(tmp.resolve("sdlc-check.gradle"), INIT);
+                } catch (IOException e) {
+                    for (String f : m.getValue()) out.put(f, FileRun.failed("no temporary file: " + e.getMessage()));
+                    continue;
+                }
+                try {
+                    List<String> cmd = new ArrayList<>(launcher);
+                    cmd.addAll(List.of("--no-daemon", "--console=plain", "-q", "--no-build-cache", "--init-script", tmp.resolve("sdlc-check.gradle").toString(),
+                            "-Dsdlc.check.account=" + tmp.resolve("account.jsonl")));
+                    if (!module.equals(root)) cmd.addAll(List.of("-p", root.isEmpty() ? module : module.substring(root.length() + 1)));
+                    cmd.add("test");
+                    for (String t : filter != null ? List.of(filter) : m.getValue().stream().map(Runners::jvmClass).toList()) cmd.addAll(List.of("--tests", t));
+                    java.util.concurrent.atomic.AtomicBoolean doesNotCompile = new java.util.concurrent.atomic.AtomicBoolean();
+                    Proc.Lines seen = (line, endsLine) -> {
+                        if (DOES_NOT_COMPILE.matcher(line.strip()).find()) doesNotCompile.set(true);
+                    };
+                    Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, seen, seen, cmd.toArray(new String[0]));
+                    if (p.code() == 124) {
+                        for (String f : m.getValue()) out.put(f, FileRun.timedOut(timeoutSeconds));
+                        continue;
+                    }
+                    List<JUnitXml.Case> cases = new ArrayList<>();
+                    String unreadable = null;
+                    int read = 0;
+                    if (Files.exists(reports) && !inside(checkout, reports)) unreadable = "the report folder is a link out of the checkout";
+                    else {
+                        try {
+                            read = readReports(reports, cases);
+                        } catch (IOException e) {
+                            unreadable = e.getMessage();
+                        }
+                    }
+                    Account account = Account.read(tmp.resolve("account.jsonl"));
+                    String text = p.out() + "\n" + p.err();
+                    List<String> wrong = wentWrong(text);
+                    boolean noTests = wrong.size() == 1 && wrong.get(0).contains("No tests found for given includes");
+                    boolean testsRan = p.code() == 0 || noTests || wrong.size() == 1 && wrong.get(0).contains("There were failing tests");
+                    for (String f : m.getValue()) {
+                        List<JUnitXml.Case> mine = ofClass(cases, jvmClass(f));
+                        if (!mine.isEmpty()) out.put(f, account.named(jvmClass(f), mine));
+                        else if (unreadable != null) out.put(f, FileRun.failed("its report cannot be read (" + unreadable + ")"));
+                        else if (doesNotCompile.get()) out.put(f, FileRun.broken(Witness.DOES_NOT_COMPILE));
+                        else if (p.code() == 127) out.put(f, FileRun.failed("Gradle could not be started (" + tail(text, 1) + ")"));
+                        else if (noTests || testsRan && read > 0) out.put(f, new FileRun(List.of(), null));
+                        else if (testsRan) out.put(f, FileRun.failed("gave no result: Gradle " + (p.code() == 0 ? "ended without an error" : "says tests failed") + " but wrote no test report in "
+                                + (module.isEmpty() ? "" : module + "/") + RESULTS + ", where the check reads it (a build that writes its test reports elsewhere, or not as JUnit XML, is not read)"));
+                        else out.put(f, FileRun.failed("did not run (Gradle exit " + p.code() + ": " + bounded(wrong.isEmpty() ? tail(text, 2).replaceAll("\\s+", " ") : wrong.get(0)) + ")"));
+                    }
+                } finally {
+                    deleteTree(tmp);
+                }
+            }
+            return out;
+        }
+
+        // What Gradle says went wrong: each "* What went wrong:" block of its output, its lines joined.
+        private static List<String> wentWrong(String text) {
+            List<String> out = new ArrayList<>();
+            String[] lines = text.split("\\R");
+            for (int i = 0; i < lines.length; i++) {
+                if (!lines[i].strip().equals("* What went wrong:")) continue;
+                StringBuilder said = new StringBuilder();
+                for (int j = i + 1; j < lines.length && !lines[j].isBlank() && !lines[j].startsWith("* "); j++) said.append(said.length() == 0 ? "" : " ").append(lines[j].strip());
+                out.add(said.toString());
+            }
+            return out;
+        }
+
+        private static String bounded(String said) {
+            return said.length() > SAID ? said.substring(0, SAID) + "..." : said;
+        }
+
+        // The check's account of the tests Gradle ran (see INIT), by class; why: why it cannot be used, null when it can.
+        record Account(Map<String, List<Ran>> byClass, String why) {
+            record Ran(String suite, String name, String display, String result) {}
+
+            private static final long MAX_BYTES = 50L * 1024 * 1024;
+
+            static Account read(Path file) {
+                try {
+                    if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return new Account(Map.of(), "the check's account of the tests Gradle ran is missing");
+                    if (Files.size(file) > MAX_BYTES) return new Account(Map.of(), "the check's account of the tests Gradle ran is larger than " + (MAX_BYTES >> 20) + " MB");
+                    Map<String, List<Ran>> out = new LinkedHashMap<>();
+                    for (String line : Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8)) {
+                        if (line.isBlank()) continue;
+                        if (!(sdlc.util.Json.parseStrict(line) instanceof Map<?, ?> m) || !(m.get("className") instanceof String cls) || !(m.get("name") instanceof String name)
+                                || !(m.get("displayName") instanceof String display) || !(m.get("result") instanceof String result)) {
+                            throw new IllegalArgumentException("a line without a class, a name, a display name or a result");
+                        }
+                        out.computeIfAbsent(cls, k -> new ArrayList<>()).add(new Ran(cls, name, display, result));
+                    }
+                    return new Account(out, null);
+                } catch (IOException | RuntimeException e) {
+                    return new Account(Map.of(), "the check's account of the tests Gradle ran cannot be read (" + e.getMessage() + ")");
+                }
+            }
+
+            // The cases of a file's class, each named as its test is in the account, by its method, as Surefire names it ("even(int)[1]", "halves").
+            // A case is matched by its class, its reported (display) name and how it ended; where tests of more than one method share all three, their
+            // cases must be alike, so that which is which changes nothing. Where a case cannot be named so for certain, the file has no result.
+            FileRun named(String cls, List<JUnitXml.Case> cases) {
+                String no = why;
+                JUnitXml.Case[] out = new JUnitXml.Case[cases.size()];
+                if (no == null) {
+                    Map<String, List<Ran>> ran = new LinkedHashMap<>();
+                    for (Map.Entry<String, List<Ran>> e : byClass.entrySet()) {
+                        if (!e.getKey().equals(cls) && !e.getKey().startsWith(cls + "$")) continue;
+                        for (Ran r : e.getValue()) ran.computeIfAbsent(r.suite() + "\n" + r.display() + "\n" + r.result(), k -> new ArrayList<>()).add(r);
+                    }
+                    long listed = ran.values().stream().mapToLong(List::size).sum();
+                    Map<String, List<Integer>> reported = new LinkedHashMap<>();
+                    for (int i = 0; i < cases.size(); i++) {
+                        JUnitXml.Case c = cases.get(i);
+                        reported.computeIfAbsent(c.suite() + "\n" + c.name() + "\n" + ended(c), k -> new ArrayList<>()).add(i);
+                    }
+                    if (listed != cases.size()) no = "Gradle's report lists " + cases.size() + " tests of the class and the check's account of the tests it ran " + listed;
+                    for (Map.Entry<String, List<Integer>> g : reported.entrySet()) {
+                        if (no != null) break;
+                        List<Integer> at = g.getValue();
+                        JUnitXml.Case first = cases.get(at.get(0));
+                        List<Ran> rs = ran.getOrDefault(g.getKey(), List.of());
+                        if (rs.size() != at.size()) {
+                            no = "the check's account of the tests Gradle ran does not list as often as its report the test reported as " + first.name();
+                            break;
+                        }
+                        List<String> names = rs.stream().map(Ran::name).sorted().toList();
+                        boolean alike = at.stream().map(cases::get).allMatch(c -> c.type().equals(first.type()) && c.message().equals(first.message()));
+                        if (names.stream().distinct().count() > 1 && !alike) {
+                            no = "tests of more than one method that Gradle reports as " + first.name() + " ended differently, so which is which is not known";
+                            break;
+                        }
+                        for (int i = 0; i < at.size(); i++) {
+                            JUnitXml.Case c = cases.get(at.get(i));
+                            out[at.get(i)] = new JUnitXml.Case(c.suite(), surefire(names.get(i)), c.status(), c.type(), c.message(), c.retried(), c.frame());
+                        }
+                    }
+                }
+                if (no != null) return FileRun.failed("gave no result: the method of each test Gradle reported is not known (" + no + "), and Gradle names a test by its display name");
+                return new FileRun(List.of(out), null);
+            }
+
+            private static String ended(JUnitXml.Case c) {
+                return switch (c.status()) {
+                    case PASSED -> "SUCCESS";
+                    case SKIPPED -> "SKIPPED";
+                    default -> "FAILURE";
+                };
+            }
+
+            // Gradle names a JUnit 5 test method "halves()", Surefire "halves"; a run of one ("even(int)[1]") is named alike by both.
+            private static String surefire(String name) {
+                return name.endsWith("()") && name.indexOf('[') < 0 ? name.substring(0, name.length() - 2) : name;
+            }
         }
     }
 

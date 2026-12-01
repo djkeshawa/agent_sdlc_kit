@@ -219,7 +219,9 @@ not fail it; they are there for you to read.
 - Approval is yours alone and lives in the repository's git folder on your machine. A clone
   does not carry it, and nobody else can check it. Approval by another person, read from the
   code host, is the next step.
-- Tests can be run for Maven (Surefire) and Vitest only.
+- Tests can be run for Maven (Surefire), Gradle (its task `test`) and Vitest only. A Gradle test
+  is named by its method, as Surefire names it, also where Gradle's report gives only its display
+  name ([docs/09](09-check.md#which-tests-it-can-run)).
 - `scope.apis` is accepted and not checked.
 - A locked test is locked as one file. What it imports (a helper, a fixture, a resource) is not
   locked, and the run before the change of what must stay true takes those from the base, so a

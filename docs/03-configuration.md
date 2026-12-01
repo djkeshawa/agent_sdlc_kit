@@ -169,7 +169,9 @@ The **Node preset** (`stack: node`) replaces the Java values:
 | `tests.codeExtensions` | `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `vue`, `svelte` |
 | `tests.disabledPatterns` | `it/test/describe.skip/.only/.todo`, `xit`, `xdescribe`, `fit`, `fdescribe`, `@ts-nocheck`, file-wide `eslint-disable` (in test files) |
 
-Gradle differs from Maven only in the build keys (`./gradlew build`, `-x` refused). See
+Gradle differs from Maven only in the build keys (`./gradlew build`, `-x` refused). `sdlc check`
+does not use these keys: it runs the task `test` of a test's Gradle project itself, for any
+`stack` ([docs/09](09-check.md#which-tests-it-can-run)). See
 `.agent/src/sdlc/core/Defaults.java` for the exact lists. Test links for JS name the test by its
 string: `| TS-01 | src/refund/policy.test.ts#refuses a refund after day 30 |`.
 
