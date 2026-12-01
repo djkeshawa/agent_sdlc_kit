@@ -1,0 +1,25 @@
+{
+  "title": "A scenario passes in a Kotlin DSL build",
+  "shows": "The project is built by `build.gradle.kts` and `settings.gradle.kts`: its tests are Gradle's, the scenario the change adds is found, runs and passes, and it is sensitive.",
+  "spec": [
+    "The nearest folder above it that holds a `pom.xml`, a `build.gradle` or a `build.gradle.kts` decides which build tool runs it: it is a test file for Maven where that folder holds a `pom.xml`, also beside a Gradle build file, and a test file for Gradle where that folder holds a Gradle build file and no `pom.xml`.",
+    "Each scenario was found, ran and passed after the change"
+  ],
+  "mandate": "gradle-kotlin-dsl",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

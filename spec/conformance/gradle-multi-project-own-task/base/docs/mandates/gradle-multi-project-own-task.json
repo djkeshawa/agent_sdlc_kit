@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "gradle-multi-project-own-task",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "core/src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "core/src/test/java/demo/CalcTest.java#halves"
+    ]
+  }
+}

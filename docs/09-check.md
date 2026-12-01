@@ -285,8 +285,11 @@ said to be taken out of the way only where it fails there too.
 A report that may not list every test. Some counts take a report for the whole list of the
 file's tests, one case for each. A case that passed is one test that ran; the others need not
 be. A case that failed or threw may stand for a fault outside a test's body: JUnit 4 reports a
-class it cannot set up as one case, `initializationError`, in place of its tests, and Vitest
-reports a failed `afterAll` as a case of its own. So may a case the build ran again: one that
+class it cannot set up as one case, `initializationError`, in place of its tests (Gradle's own
+JUnit 4 runner, `useJUnit()`, says `classMethod` for a failed `@BeforeClass`, and the check reads
+it as `initializationError` where every case of the class is a failed `classMethod` and the test
+file declares no method of that name; a failed `@AfterClass` is a `classMethod` beside the tests),
+and Vitest reports a failed `afterAll` as a case of its own. So may a case the build ran again: one that
 failed every time is a failure, and one that passed only when run again may be a set-up that
 failed and was run again (in Vitest only a test is run again; it is read the same way). A skipped case may stand for any number of
 tests: JUnit 4 reports an ignored class as one skipped case, and Surefire a disabled JUnit 5
@@ -460,7 +463,8 @@ alike said different things), the file gives no result, with why: it could not b
 never names a case by a guess.
 
 Limits of the Gradle runner: only Java tests under `src/test/java/` are run, so a Kotlin or Groovy
-test, or a test of another source set, has no runner; only the task `test` runs, so a test of a
+test (a file named `Test*`, `*Test`, `*Tests`, `*TestCase` or `*IT`), or a test of another source
+set, has no runner; only the task `test` runs, so a test of a
 custom `Test` task is not run; a folder with both a `pom.xml` and a Gradle build file is Maven's;
 a file of which the account cannot name each case is not judged (above). The compiled tests the
 check removes between the runs of one side are those in

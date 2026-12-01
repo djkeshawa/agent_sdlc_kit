@@ -1,0 +1,25 @@
+{
+  "title": "A scenario that names a parameterized method, with Gradle",
+  "shows": "Gradle reports the two rows of the parameterized method by their display names, `[1] 0` and `[2] 8`; the verifier names them `even(int)[1]` and `even(int)[2]`. The scenarios name the method by its short form `even` and one row by its exact name `even(int)[2]`: both rows pass, obligation 3 is satisfied.",
+  "spec": [
+    "In `path#name`, `name` is the exact name that the runner reports for one test, or a short form of it: for a Java test, the method's name without the parameter list or the row index that follow it, all rows of one parameterized method of one class counting as one test; for a Vitest test, the last part of its title after ` > `, which leaves out the titles of the groups it is in.",
+    "Gradle's report names a JUnit 5 test by its display name (`halves()`, the text of a `@DisplayName`, `[1] 4` for a row of a parameterized test), which need not hold its method.",
+    "The verifier names each test Gradle ran by its method, as Surefire names it (`halves`, `even(int)[1]`), from its own account of the tests Gradle ran, and that is the name the runner reports, for `path#name` and for obligation 5."
+  ],
+  "mandate": "gradle-scenario-rows",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0
+  }
+}

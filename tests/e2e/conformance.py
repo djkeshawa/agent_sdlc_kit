@@ -14,8 +14,8 @@ case.json.
 Without --runs it replays the cases that run no test, with `--no-run`, and runs `sdlc mandate
 check` on each file of spec/examples; the last lines are `N/M examples pass sdlc mandate check`
 and `N/M conformance cases passed`. With --runs it replays the cases that run tests, each with
-the runner it names: Maven is `mvn` on the PATH, Vitest is node on the PATH with the
-node_modules folder of --node-modules (it holds vitest). A case whose runner is not there is
+the runner it names: Maven is `mvn` on the PATH, Gradle is `gradle` on the PATH, Vitest is node
+on the PATH with the node_modules folder of --node-modules (it holds vitest). A case whose runner is not there is
 NOT RUN, never passed; the last line is `N/M conformance runs passed`, after
 `K conformance runs not run: ...` when K > 0. A case.json that cannot be read fails both.
 
@@ -51,8 +51,11 @@ PARTS = ("base", "change", "later", "uncommitted", "case.json")
 TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "runner": str, "delete": list, "alsoApproved": list, "expect": dict}
 TOP_OPTIONAL = {"runner", "delete", "alsoApproved"}
 LISTS = ("delete", "alsoApproved")
-# the runners a case with runTests may name, and the file of its project that each needs in base/
-RUNNERS = {"maven": "pom.xml", "vitest": "package.json"}
+# the runners a case with runTests may name, and the files of its project that each needs in base/: a file that each pattern matches.
+# Gradle's settings file is at the root, so that Gradle does not look above the repository for one; its build files may be in its projects.
+RUNNERS = {"maven": ((re.compile(r"pom\.xml"), "pom.xml"),), "vitest": ((re.compile(r"package\.json"), "package.json"),),
+           "gradle": ((re.compile(r"settings\.gradle(\.kts)?"), "settings.gradle or settings.gradle.kts at its root"),
+                      (re.compile(r"(.*/)?build\.gradle(\.kts)?"), "build.gradle or build.gradle.kts"))}
 EXPECT = {"scope": str, "outside": list, "obligations": dict, "exit": int, "sensitive": int}
 OBLIGATIONS = ("1", "2", "3", "4", "5")
 # the spec lets one obligation be no part of the verdict: 4, when the mandate has no mustStayTrue
@@ -265,12 +268,13 @@ def project(folder, case):
     runner = case.get("runner")
     if runner not in RUNNERS:
         raise Broken("case.json: runTests is true, so runner must be one of %s, not %r" % (", ".join(RUNNERS), runner))
-    need = folder / "base" / RUNNERS[runner]
-    if not need.is_file():
-        raise Broken("runner %s needs the project's %s in base/: the case holds no project to run" % (runner, RUNNERS[runner]))
+    held = files(folder / "base")
+    for pattern, said in RUNNERS[runner]:
+        if not any(pattern.fullmatch(rel) for rel in held):
+            raise Broken("runner %s needs the project's %s in base/: the case holds no project to run" % (runner, said))
     if runner == "vitest":
         try:
-            pkg = json.loads(need.read_text(encoding="utf-8"))
+            pkg = json.loads((folder / "base" / "package.json").read_text(encoding="utf-8"))
         except ValueError as e:
             raise Broken("base/package.json is not JSON: %s" % e) from e
         if not any(isinstance(pkg.get(k), dict) and "vitest" in pkg[k] for k in ("dependencies", "devDependencies")):
@@ -279,7 +283,7 @@ def project(folder, case):
         raise Broken("runner %s needs a test file in base/ or change/ (%s)" % (runner, TEST_FILE[runner].pattern))
 
 
-TEST_FILE = {"maven": re.compile(r"(.*/)?src/test/java/.*\.java"), "vitest": re.compile(r".*\.(test|spec)\.[cm]?[jt]sx?")}
+TEST_FILE = {"maven": re.compile(r"(.*/)?src/test/java/.*\.java"), "gradle": re.compile(r"(.*/)?src/test/java/.*\.java"), "vitest": re.compile(r".*\.(test|spec)\.[cm]?[jt]sx?")}
 
 
 def typed(obj, shape, optional, where):
@@ -535,15 +539,16 @@ RUNS = 2
 
 
 def available(node_modules, work):
-    """Each runner a case may name: the path it needs, or None and why it is not there. Maven is asked in the work folder, where
-    the cases run: a Maven in a container mounts the folder it is started in."""
+    """Each runner a case may name: the path it needs, or None and why it is not there. Maven and Gradle are asked in the work
+    folder, where the cases run: a Maven or a Gradle in a container mounts the folder it is started in."""
     out = {}
-    try:
-        mvn = shutil.which("mvn") and subprocess.run(["mvn", "-v"], cwd=work, capture_output=True, text=True, env=ENV, timeout=300)
-    except subprocess.TimeoutExpired:
-        mvn = None
-    said = " ".join((mvn.stdout + mvn.stderr).split())[:200] if mvn else "it did not end"
-    out["maven"] = ("mvn", None) if mvn and mvn.returncode == 0 else (None, "mvn is not on the PATH" if not shutil.which("mvn") else "mvn -v failed: " + said)
+    for runner, command, version in (("maven", "mvn", "-v"), ("gradle", "gradle", "--version")):
+        try:
+            r = shutil.which(command) and subprocess.run([command, version], cwd=work, capture_output=True, text=True, env=ENV, timeout=300)
+        except subprocess.TimeoutExpired:
+            r = None
+        said = " ".join((r.stdout + r.stderr).split())[:200] if r else "it did not end"
+        out[runner] = (command, None) if r and r.returncode == 0 else (None, "%s is not on the PATH" % command if not shutil.which(command) else "%s %s failed: %s" % (command, version, said))
     mods = Path(node_modules).resolve() if node_modules else None
     if not shutil.which("node"):
         out["vitest"] = (None, "node is not on the PATH")
@@ -583,7 +588,7 @@ def main():
     ap.add_argument("--cases", default=str(CASES), help="the folder of the cases")
     ap.add_argument("--template", default=str(ROOT / "template"), help="the template whose tool is tested")
     ap.add_argument("--keep", action="store_true", help="keep the repositories of the cases")
-    ap.add_argument("--runs", action="store_true", help="replay the cases that run tests (with Maven or Vitest), not those that run none")
+    ap.add_argument("--runs", action="store_true", help="replay the cases that run tests (with Maven, Gradle or Vitest), not those that run none")
     ap.add_argument("--node-modules", help="with --runs: a node_modules folder that holds vitest, for the cases whose runner is vitest")
     ap.add_argument("--show", action="store_true", help="print what the tool printed for each case")
     ap.add_argument("--work", help="the folder to build the cases in (it must not exist yet); a temporary one by default")

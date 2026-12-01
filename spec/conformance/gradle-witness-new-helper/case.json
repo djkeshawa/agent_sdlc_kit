@@ -1,0 +1,25 @@
+{
+  "title": "A new test and its new helper, with Gradle",
+  "shows": "The change adds a test that takes its expected value from a helper class the change adds too, `src/test/java/demo/Expected.java`, a test support file: before the change the test runs with the helper beside it, fails, and passes after the change, so it is sensitive.",
+  "spec": [
+    "A Maven or Gradle test support file is any file whose path holds `src/test/`.",
+    "Obligation 5 is `satisfied` when at least one test of the change fails before it and passes after it, and no rule of its row gives `violated` or `unknown`."
+  ],
+  "mandate": "gradle-witness-new-helper",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

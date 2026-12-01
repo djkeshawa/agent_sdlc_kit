@@ -1,0 +1,24 @@
+{
+  "title": "Two tests share a display name and fail with different messages, with Gradle",
+  "shows": "The change adds a sensitive test and two tests with the same `@DisplayName` that both fail after it, each with its own message: Gradle's report cannot tell which failure is which method's, so the file gives no result. The scenario, a passing test of that file, is unknown, and so is obligation 5; nothing is violated, exit 0, where Maven names the two tests and fails the check.",
+  "spec": [
+    "Where it cannot name each test of a file so for certain (its account is missing, cannot be read or does not list each test of the report, or tests of more than one method share a display name, ended alike and said different things), the file gives no result: a scenario or a `mustStayTrue` test in it is `unknown`, and its tests could not be judged.",
+    "Gradle's report names a JUnit 5 test by its display name (`halves()`, the text of a `@DisplayName`, `[1] 4` for a row of a parameterized test), which need not hold its method."
+  ],
+  "mandate": "gradle-scenario-method-not-known",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "unknown",
+      "4": "absent",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}

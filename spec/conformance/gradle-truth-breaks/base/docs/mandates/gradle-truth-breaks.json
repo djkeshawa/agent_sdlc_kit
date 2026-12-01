@@ -1,0 +1,24 @@
+{
+  "mandate": "v0",
+  "id": "gradle-truth-breaks",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "Nine halves to three",
+      "test": "src/test/java/demo/KeepTest.java"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/CalcTest.java#halves"
+    ],
+    "locked": {
+      "src/test/java/demo/KeepTest.java": "73741483cbfc9130d936791548381b9a49391c2c"
+    }
+  }
+}

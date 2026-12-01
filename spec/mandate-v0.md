@@ -141,11 +141,17 @@ like its file's path in the same way; the verifier's own account of the tests Vi
 two apart, and where a run gives no such account, neither is said, so a `path#name` that names
 another test of that file is not found. A JVM test class that stops in its set-up (JUnit 5's
 `@BeforeAll`, JUnit 4's `@BeforeClass`, a class JUnit 4 cannot run), which Surefire reports as a
-failed case of the class with no name, or as `initializationError`, in place of its tests, runs
-none of its tests: a scenario in it after the change, the whole file or `path#name`, is
-`violated`, and so is a `mustStayTrue` test on the side where it happens, while a class skipped
-whole (`@Disabled`, `@Ignore`) is skipped, not stopped; obligation 5 still reads such a class as
-one whose tests were not found.
+failed case of the class with no name, or as `initializationError`, and Gradle as
+`initializationError`, or, where Gradle runs JUnit 4 itself (`useJUnit()`), a failed
+`@BeforeClass` as a failed case named `classMethod`, in place of its tests, runs none of its tests:
+a scenario in it after the change, the whole file or `path#name`, is `violated`, and so is a
+`mustStayTrue` test on the side where it happens, while a class skipped whole (`@Disabled`,
+`@Ignore`) is skipped, not stopped; obligation 5 still reads such a class as one whose tests were
+not found. Gradle's own JUnit 4 runner also reports a failed `@AfterClass` as a failed case named
+`classMethod`, beside the tests that ran, and a test method may have that name: a failed
+`classMethod` is read as a class stopped in its set-up only where every case of its class is a
+failed `classMethod` and the test file declares no method of that name, and a test method of that
+name that the class inherits is not told apart.
 
 Obligations 3 and 4 read every run the check made of the test's file after the change: the run of
 the mandate's own tests, and each run of the file that obligation 5 made, where the change adds or
@@ -161,14 +167,17 @@ not there. A `mustStayTrue` test that fails there, or does not compile or load t
 describe what was true and is `violated`, also where the change edited it; the line then says that
 it ran as the change has it. Where more than one of them does not compile or load there, each is
 run alone there, the others as the base has them; where more than eight do not, none is, and they
-are `unknown` (a build tool that compiles all test sources of a module together, as Maven does,
-reports every one of them in that module as not compiling when one does not). A `mustStayTrue`
-test the change deletes is `unknown`, and the line says the change deleted it (obligation 1 is
-`violated`).
+are `unknown` (a build tool that compiles all test sources of a module together, as Maven and
+Gradle do, reports every one of them in that module as not compiling when one does not). A
+`mustStayTrue` test the change deletes is `unknown`, and the line says the change deleted it
+(obligation 1 is `violated`).
 
-A test file, for Maven, is a file under `src/test/java/` whose name is `Test*.java`,
-`*Test.java`, `*Tests.java` or `*TestCase.java`, below a `pom.xml`; a Maven test support file is
-any file whose path holds `src/test/`. For Vitest, a test file is a file whose name ends in
+A JVM test file is a file under `src/test/java/` whose name is `Test*.java`, `*Test.java`,
+`*Tests.java` or `*TestCase.java`. The nearest folder above it that holds a `pom.xml`, a
+`build.gradle` or a `build.gradle.kts` decides which build tool runs it: it is a test file for
+Maven where that folder holds a `pom.xml`, also beside a Gradle build file, and a test file for
+Gradle where that folder holds a Gradle build file and no `pom.xml`. A Maven or Gradle test support
+file is any file whose path holds `src/test/`. For Vitest, a test file is a file whose name ends in
 `.test.` or `.spec.` and then `js`, `ts`, `jsx` or `tsx`, each also with `m` or `c` before it
 (`.mjs`, `.cts`), below a `package.json` that names `vitest`; a Vitest test support file is a test
 file or a file in a folder named `__tests__`, `__mocks__`, `__fixtures__`, `__snapshots__`,
@@ -183,6 +192,22 @@ it, all rows of one parameterized method of one class counting as one test; for 
 the last part of its title after ` > `, which leaves out the titles of the groups it is in. The
 short form is used only when no test reports the exact name. A scenario holds at most one `#`, so
 a test whose name holds `#` cannot be named in it: a mandate that tries is not valid.
+
+For Gradle, the verifier runs the task `test` of the test's project, the project in the folder
+that holds its `src/test/java/`, and of no other project: not the task `test` of a project below
+it, which the task's name alone would also run. In a Gradle project, a Kotlin or Groovy test file
+whose name has a form of a JVM test file (`TestCalc.kt`, `CalcTest.kt`, `CalcTests.groovy`,
+`CalcTestCase.kt`) has no runner in this version. Gradle fails a run whose
+filter matched no test ("No tests found for given includes"); where that is the build's only
+failure, the file ran and reports no test. Gradle's report names a JUnit 5 test by its display
+name (`halves()`, the text of a `@DisplayName`, `[1] 4` for a row of a parameterized test), which
+need not hold its method. The verifier names each test Gradle ran by its method, as Surefire names
+it (`halves`, `even(int)[1]`), from its own account of the tests Gradle ran, and that is the name
+the runner reports, for `path#name` and for obligation 5. Where it cannot name each test of a
+file so for certain (its account is missing, cannot be read or does not list each test of the
+report, or tests of more than one method share a display name, ended alike and said different
+things), the file gives no result: a scenario or a `mustStayTrue` test in it is `unknown`, and its
+tests could not be judged.
 
 Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `mvnw`,
 `mvnw.cmd`, `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`,

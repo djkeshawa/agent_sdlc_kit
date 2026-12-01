@@ -1,0 +1,24 @@
+{
+  "title": "A folder with a pom.xml and a Gradle build file is Maven's",
+  "shows": "The repository's root holds a `pom.xml` and a Gradle build begun beside it, which names no JUnit: the folder of both is Maven's, so Maven runs the tests (Gradle could not compile them); the scenario is found, runs and passes.",
+  "spec": [
+    "The nearest folder above it that holds a `pom.xml`, a `build.gradle` or a `build.gradle.kts` decides which build tool runs it: it is a test file for Maven where that folder holds a `pom.xml`, also beside a Gradle build file, and a test file for Gradle where that folder holds a Gradle build file and no `pom.xml`."
+  ],
+  "mandate": "maven-beside-gradle-build",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

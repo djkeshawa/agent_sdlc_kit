@@ -210,6 +210,48 @@ final class GradleTests {
         check("gradle: an account that cannot be read: no result", got.contains("the check's account of the tests Gradle ran cannot be read (a line without a class, a name, a display name or a result)"));
         given(g, 0, null, report, "not json\n");
         check("gradle: nor one that is not JSON", Runners.gradleRun(repo, FILE, 60).contains("the check's account of the tests Gradle ran cannot be read ("));
+        classMethods(repo, g);
+    }
+
+    // Gradle's own JUnit 4 runner reports a failed @BeforeClass as one failed case "classMethod" in place of the class's tests, a failed @AfterClass as one beside
+    // them; real Gradle 9.9.2 showed both, and two of them where both fail.
+    private static void classMethods(Path repo, Path g) throws IOException {
+        String setUp = failed("classMethod", "expected:&lt;1&gt; but was:&lt;2&gt;");
+        String one = ran("demo.ATest", "classMethod", "classMethod", "FAILURE");
+        given(g, 1, FAILING, suite(setUp), one);
+        String got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: a class whose @BeforeClass failed under Gradle's JUnit 4 runner (only a failed classMethod) is named as JUnit 4 names a class it could not set up ("
+                + got + ")", got.equals("FAILED initializationError"));
+        given(g, 1, FAILING, suite(setUp, setUp), one + one);
+        got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: and so where its @AfterClass failed too (two failed classMethod cases, the first is the set-up) (" + got + ")",
+                got.equals("FAILED initializationError; FAILED classMethod"));
+        given(g, 1, FAILING, suite(passed("zero"), setUp), ran("demo.ATest", "zero", "zero", "SUCCESS") + one);
+        got = Runners.gradleRun(repo, FILE, 60);
+        check("gradle: a classMethod beside tests that ran (a failed @AfterClass) is a failed case of its own, not a set-up (" + got + ")",
+                got.equals("PASSED zero; FAILED classMethod"));
+        given(g, 1, FAILING, suite(passed("classMethod")), ran("demo.ATest", "classMethod", "classMethod", "SUCCESS"));
+        check("gradle: a classMethod that passed is a test", Runners.gradleRun(repo, FILE, 60).equals("PASSED classMethod"));
+        String text = Files.readString(repo.resolve(FILE));
+        try {
+            write(repo.resolve(FILE), "package demo;\npublic class ATest {\n    @org.junit.Test public void classMethod() { }\n}\n");
+            given(g, 1, FAILING, suite(setUp), one);
+            got = Runners.gradleRun(repo, FILE, 60);
+            check("gradle: where the test file declares a method classMethod, its failure is that test's, not a set-up (" + got + ")", got.equals("FAILED classMethod"));
+            write(repo.resolve(FILE), "package demo;\npublic class ATest {\n    // Gradle reports classMethod() when the set-up fails\n"
+                    + "    static final String SAID = \"void classMethod()\";\n    @org.junit.BeforeClass public static void ready() { classMethod(); helper.classMethod (1); }\n"
+                    + "    @org.junit.Test public void zero() { }\n}\n");
+            given(g, 1, FAILING, suite(setUp), one);
+            got = Runners.gradleRun(repo, FILE, 60);
+            check("gradle: a comment, a string or a call that holds classMethod( is not a method of that name: the class stopped in its set-up (" + got + ")",
+                    got.equals("FAILED initializationError"));
+            write(repo.resolve(FILE), "package demo;\npublic class ATest {\n    @org.junit.Test public java.util.List<String>[]\n        classMethod () { return null; }\n}\n");
+            given(g, 1, FAILING, suite(setUp), one);
+            got = Runners.gradleRun(repo, FILE, 60);
+            check("gradle: a method classMethod declared with a generic array type on the line above is that test (" + got + ")", got.equals("FAILED classMethod"));
+        } finally {
+            write(repo.resolve(FILE), text);
+        }
     }
 
     private static List<String> args(Path g) throws IOException {

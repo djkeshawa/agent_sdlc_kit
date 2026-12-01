@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "gradle-scenario-fails",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/HalfTest.java#nine"
+    ]
+  }
+}

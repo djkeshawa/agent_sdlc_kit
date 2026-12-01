@@ -438,10 +438,11 @@ layer_real() {
   else
     not="$not maven(mvn on the PATH, or Docker running)"
   fi
+  gradlebin=
   if path=$(gradle_path); then
     # with Gradle in a container, gradle.py checks that no container of this run outlives a run that was killed, and runs the
     # check itself in one, where it can see every process
-    if command -v gradle >/dev/null 2>&1; then label='' image='' home=''; else label="sdlc-verify=$work" image=$gradle_image home=$cache/gradle; fi
+    if command -v gradle >/dev/null 2>&1; then label='' image='' home=''; else label="sdlc-verify=$work" image=$gradle_image home=$cache/gradle gradlebin=$work/gradle-bin; fi
     PATH=$path SDLC_VERIFY_LABEL=$label SDLC_VERIFY_GRADLE_IMAGE=$image SDLC_VERIFY_GRADLE_HOME=$home SDLC_VERIFY_GRADLE_WRAPPER_HOME=$cache/gradle-wrapper \
       python3 "$repo/tests/e2e/gradle.py" "$work/build" "$work/gradle" >> "$log" 2>&1 || bad="$bad gradle"
     said="$said $(grep 'real-Gradle checks passed' "$log" | tail -1);"
@@ -461,12 +462,12 @@ layer_real() {
   else
     not="$not vitest(node and npm on the PATH)"
   fi
-  # the conformance cases of spec/conformance that run tests, with the same Maven and the same Vitest; a case whose runner
-  # is missing is not run, and says so
+  # the conformance cases of spec/conformance that run tests, with the same Maven, the same Gradle (after gradle.py: two Gradle
+  # runs on one user home at a time can fail) and the same Vitest; a case whose runner is missing is not run, and says so
   rm -rf "$work/conformance"
   set -- --runs --template "$repo/template" --work "$work/conformance"
   [ -n "$mods" ] && set -- "$@" --node-modules "$mods"
-  PATH=$mvnpath python3 "$repo/tests/e2e/conformance.py" "$@" >> "$log" 2>&1
+  PATH=${gradlebin:+$gradlebin:}$mvnpath python3 "$repo/tests/e2e/conformance.py" "$@" >> "$log" 2>&1
   rc=$?
   runs=$(grep -E '^[0-9]+/[0-9]+ conformance runs passed$' "$log" | tail -1)
   if [ "$rc" -eq 2 ] && [ -n "$runs" ]; then

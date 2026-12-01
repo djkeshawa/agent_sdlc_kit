@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -673,6 +674,13 @@ final class CheckTests {
         String py = report(Map.of("selftest-runner", "true", "runs", "1"));
         check("check: a test file with no runner is listed under Not checked", py.contains("the test file src/test/python/test_x.py: no runner for it"));
         Files.delete(repo.resolve("src/test/python/test_x.py"));
+        List<String> jvmForms = List.of("src/test/kotlin/demo/TestCalc.kt", "src/test/kotlin/demo/CalcTest.kt", "src/test/kotlin/demo/CalcTests.kt",
+                "src/test/kotlin/demo/CalcTestCase.kt", "src/test/groovy/demo/TestCalc.groovy", "src/test/groovy/demo/CalcTestCase.groovy");
+        for (String f : jvmForms) write(repo, f, "package demo\nclass X\n");
+        String kt = report(Map.of("selftest-runner", "true", "runs", "1"));
+        check("check: a Kotlin or Groovy test file of each name form of a JVM test file has no runner (" + jvmForms.stream().filter(f -> !kt.contains("the test file " + f
+                + ": no runner for it")).toList() + " not said)", jvmForms.stream().allMatch(f -> kt.contains("the test file " + f + ": no runner for it")));
+        for (String f : jvmForms) Files.delete(repo.resolve(f));
 
         write(repo, "prod.txt", "v1\nfixed\nfeature\n");
         write(repo, "tests/feature.t", "uses the new code: compile-needs feature\n");

@@ -1,0 +1,25 @@
+{
+  "title": "What must stay true passes before and after, with Gradle",
+  "shows": "The mustStayTrue test, locked and untouched, passes in Gradle's run before the change and after it: obligation 4 is satisfied.",
+  "spec": [
+    "Each `mustStayTrue` test passes before the change and after it",
+    "Its side before the change is the base commit with only the `mustStayTrue` test files written over it, each as it is after the change (a locked test may be new, written with the mandate before the work); the other test files of the change are not there."
+  ],
+  "mandate": "gradle-truth-holds",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "satisfied",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}
