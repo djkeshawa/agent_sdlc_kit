@@ -573,7 +573,9 @@ public final class Runners {
         }
 
         static final String CLASS_METHOD = "classMethod", INITIALIZATION_ERROR = "initializationError";
-        private static final Pattern DECLARES_CLASS_METHOD = Pattern.compile("\\bclassMethod\\s*\\(");
+        // a method declared with that name: a type and then the name, in the file's code, so not a call of it and not a comment or a string that holds it
+        private static final Pattern DECLARES_CLASS_METHOD = Pattern.compile(
+                "(?<![\\w.$])(?!(?:return|new|else|throw|assert|yield|case)\\b)[A-Za-z_$][\\w$.]*(?:<[^;{}()]*>)?(?:\\s*\\[\\s*\\])*\\s+classMethod\\s*\\(");
 
         // Gradle's own JUnit 4 runner (useJUnit()) reports a class whose @BeforeClass failed as a failed case named "classMethod" in place of its tests,
         // where JUnit 4 and the vintage engine say "initializationError"; a failed @AfterClass is a failed "classMethod" beside the tests that ran, and a
@@ -601,7 +603,7 @@ public final class Runners {
         // true also where the file cannot be read: then a "classMethod" is not known not to be a test method
         private static boolean declaresClassMethod(Path checkout, String file) {
             try {
-                return DECLARES_CLASS_METHOD.matcher(Files.readString(checkout.resolve(file))).find();
+                return DECLARES_CLASS_METHOD.matcher(Integrity.code(Files.readString(checkout.resolve(file)))).find();
             } catch (IOException | RuntimeException e) {
                 return true;
             }

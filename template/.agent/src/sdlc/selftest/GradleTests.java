@@ -238,6 +238,17 @@ final class GradleTests {
             given(g, 1, FAILING, suite(setUp), one);
             got = Runners.gradleRun(repo, FILE, 60);
             check("gradle: where the test file declares a method classMethod, its failure is that test's, not a set-up (" + got + ")", got.equals("FAILED classMethod"));
+            write(repo.resolve(FILE), "package demo;\npublic class ATest {\n    // Gradle reports classMethod() when the set-up fails\n"
+                    + "    static final String SAID = \"void classMethod()\";\n    @org.junit.BeforeClass public static void ready() { classMethod(); helper.classMethod (1); }\n"
+                    + "    @org.junit.Test public void zero() { }\n}\n");
+            given(g, 1, FAILING, suite(setUp), one);
+            got = Runners.gradleRun(repo, FILE, 60);
+            check("gradle: a comment, a string or a call that holds classMethod( is not a method of that name: the class stopped in its set-up (" + got + ")",
+                    got.equals("FAILED initializationError"));
+            write(repo.resolve(FILE), "package demo;\npublic class ATest {\n    @org.junit.Test public java.util.List<String>[]\n        classMethod () { return null; }\n}\n");
+            given(g, 1, FAILING, suite(setUp), one);
+            got = Runners.gradleRun(repo, FILE, 60);
+            check("gradle: a method classMethod declared with a generic array type on the line above is that test (" + got + ")", got.equals("FAILED classMethod"));
         } finally {
             write(repo.resolve(FILE), text);
         }
