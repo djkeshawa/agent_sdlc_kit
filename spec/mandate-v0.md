@@ -142,10 +142,16 @@ two apart, and where a run gives no such account, neither is said, so a `path#na
 another test of that file is not found. A JVM test class that stops in its set-up (JUnit 5's
 `@BeforeAll`, JUnit 4's `@BeforeClass`, a class JUnit 4 cannot run), which Surefire reports as a
 failed case of the class with no name, or as `initializationError`, and Gradle as
-`initializationError`, in place of its tests, runs none of its tests: a scenario in it after the
-change, the whole file or `path#name`, is `violated`, and so is a `mustStayTrue` test on the side
-where it happens, while a class skipped whole (`@Disabled`, `@Ignore`) is skipped, not stopped;
-obligation 5 still reads such a class as one whose tests were not found.
+`initializationError`, or, where Gradle runs JUnit 4 itself (`useJUnit()`), a failed
+`@BeforeClass` as a failed case named `classMethod`, in place of its tests, runs none of its tests:
+a scenario in it after the change, the whole file or `path#name`, is `violated`, and so is a
+`mustStayTrue` test on the side where it happens, while a class skipped whole (`@Disabled`,
+`@Ignore`) is skipped, not stopped; obligation 5 still reads such a class as one whose tests were
+not found. Gradle's own JUnit 4 runner also reports a failed `@AfterClass` as a failed case named
+`classMethod`, beside the tests that ran, and a test method may have that name: a failed
+`classMethod` is read as a class stopped in its set-up only where every case of its class is a
+failed `classMethod` and the test file declares no method of that name, and a test method of that
+name that the class inherits is not told apart.
 
 Obligations 3 and 4 read every run the check made of the test's file after the change: the run of
 the mandate's own tests, and each run of the file that obligation 5 made, where the change adds or
@@ -190,7 +196,8 @@ a test whose name holds `#` cannot be named in it: a mandate that tries is not v
 For Gradle, the verifier runs the task `test` of the test's project, the project in the folder
 that holds its `src/test/java/`, and of no other project: not the task `test` of a project below
 it, which the task's name alone would also run. In a Gradle project, a Kotlin or Groovy test file
-named like a JVM test (`CalcTest.kt`) has no runner in this version. Gradle fails a run whose
+whose name has a form of a JVM test file (`TestCalc.kt`, `CalcTest.kt`, `CalcTests.groovy`,
+`CalcTestCase.kt`) has no runner in this version. Gradle fails a run whose
 filter matched no test ("No tests found for given includes"); where that is the build's only
 failure, the file ran and reports no test. Gradle's report names a JUnit 5 test by its display
 name (`halves()`, the text of a `@DisplayName`, `[1] 4` for a row of a parameterized test), which

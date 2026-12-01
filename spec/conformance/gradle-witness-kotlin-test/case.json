@@ -2,7 +2,7 @@
   "title": "A Kotlin test file beside a sensitive Java test, with Gradle",
   "shows": "The change adds a sensitive Java test and a Kotlin test file, `src/test/kotlin/demo/CalcKtTest.kt`, which no runner of this version runs: a test of the change has no runner, so obligation 5 is unknown, exit 0.",
   "spec": [
-    "In a Gradle project, a Kotlin or Groovy test file named like a JVM test (`CalcTest.kt`) has no runner in this version.",
+    "In a Gradle project, a Kotlin or Groovy test file whose name has a form of a JVM test file (`TestCalc.kt`, `CalcTest.kt`, `CalcTests.groovy`, `CalcTestCase.kt`) has no runner in this version.",
     "`unknown` when any of the change's tests could not be judged, gave different results from run to run, was skipped or has no runner, or when none is sensitive."
   ],
   "mandate": "gradle-witness-kotlin-test",

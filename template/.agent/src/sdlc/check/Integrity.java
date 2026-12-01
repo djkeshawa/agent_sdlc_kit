@@ -24,7 +24,8 @@ public final class Integrity {
 
     private static final Pattern TEST_FOLDER = Pattern.compile(".*/(?:__tests__|tests?)/.*");
     private static final Pattern TEST_NAME = Pattern.compile(
-            "[^/]*\\.(?:test|spec)\\.[^/]+|[^/]*(?:Test|Tests|IT)\\.(?:java|kt|groovy|scala)|test_[^/]*\\.py|[^/]*_test\\.(?:py|go)");
+            "[^/]*\\.(?:test|spec)\\.[^/]+|[^/]*(?:Test|Tests|IT)\\.(?:java|kt|groovy|scala)|(?:Test[^/]*|[^/]*TestCase)\\.(?:kt|groovy)|test_[^/]*\\.py"
+                    + "|[^/]*_test\\.(?:py|go)");
 
     static boolean isTestFile(String path) {
         return TEST_FOLDER.matcher("/" + path).matches() || testNamed(path);

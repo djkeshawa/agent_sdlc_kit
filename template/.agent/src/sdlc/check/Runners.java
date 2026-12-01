@@ -556,7 +556,7 @@ public final class Runners {
                     boolean testsRan = p.code() == 0 || noTests || wrong.size() == 1 && wrong.get(0).contains("There were failing tests");
                     for (String f : m.getValue()) {
                         List<JUnitXml.Case> mine = ofClass(cases, jvmClass(f));
-                        if (!mine.isEmpty()) out.put(f, account.named(jvmClass(f), mine));
+                        if (!mine.isEmpty()) out.put(f, setUpStopped(checkout, f, account.named(jvmClass(f), mine)));
                         else if (unreadable != null) out.put(f, FileRun.failed("its report cannot be read (" + unreadable + ")"));
                         else if (doesNotCompile.get()) out.put(f, FileRun.broken(Witness.DOES_NOT_COMPILE));
                         else if (p.code() == 127) out.put(f, FileRun.failed("Gradle could not be started (" + tail(text, 1) + ")"));
@@ -570,6 +570,41 @@ public final class Runners {
                 }
             }
             return out;
+        }
+
+        static final String CLASS_METHOD = "classMethod", INITIALIZATION_ERROR = "initializationError";
+        private static final Pattern DECLARES_CLASS_METHOD = Pattern.compile("\\bclassMethod\\s*\\(");
+
+        // Gradle's own JUnit 4 runner (useJUnit()) reports a class whose @BeforeClass failed as a failed case named "classMethod" in place of its tests,
+        // where JUnit 4 and the vintage engine say "initializationError"; a failed @AfterClass is a failed "classMethod" beside the tests that ran, and a
+        // test method may have that name. So a class's first case is named as JUnit 4 names a class it could not set up only where every case of the
+        // class is a failed "classMethod" and the test file declares no method of that name; a test method of that name it inherits is not told apart.
+        static FileRun setUpStopped(Path checkout, String file, FileRun run) {
+            if (run.problem() != null || run.cases().stream().noneMatch(c -> c.name().equals(CLASS_METHOD))) return run;
+            Map<String, List<JUnitXml.Case>> bySuite = new LinkedHashMap<>();
+            for (JUnitXml.Case c : run.cases()) bySuite.computeIfAbsent(c.suite(), k -> new ArrayList<>()).add(c);
+            Set<String> stopped = new java.util.HashSet<>();
+            for (Map.Entry<String, List<JUnitXml.Case>> e : bySuite.entrySet()) {
+                if (e.getValue().stream().allMatch(c -> c.name().equals(CLASS_METHOD) && (c.status() == JUnitXml.Status.FAILED || c.status() == JUnitXml.Status.ERRORED))) {
+                    stopped.add(e.getKey());
+                }
+            }
+            if (stopped.isEmpty() || declaresClassMethod(checkout, file)) return run;
+            List<JUnitXml.Case> cases = new ArrayList<>();
+            for (JUnitXml.Case c : run.cases()) {
+                boolean first = stopped.remove(c.suite());
+                cases.add(first ? new JUnitXml.Case(c.suite(), INITIALIZATION_ERROR, c.status(), c.type(), c.message(), c.retried(), c.frame()) : c);
+            }
+            return new FileRun(cases, run.problem(), run.broken(), run.retriesUnknown(), run.timedOut(), run.alone(), run.unloaded());
+        }
+
+        // true also where the file cannot be read: then a "classMethod" is not known not to be a test method
+        private static boolean declaresClassMethod(Path checkout, String file) {
+            try {
+                return DECLARES_CLASS_METHOD.matcher(Files.readString(checkout.resolve(file))).find();
+            } catch (IOException | RuntimeException e) {
+                return true;
+            }
         }
 
         // What Gradle says went wrong: each "* What went wrong:" block of its output, its lines joined.

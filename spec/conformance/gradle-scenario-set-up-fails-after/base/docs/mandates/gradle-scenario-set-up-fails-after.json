@@ -4,9 +4,7 @@
   "intent": "Halving a number gives its half, rounded down",
   "scope": {
     "paths": [
-      "src/**",
-      "core/**",
-      "app/**"
+      "src/**"
     ]
   },
   "oracle": {

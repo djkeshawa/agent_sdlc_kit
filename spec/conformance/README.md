@@ -142,7 +142,9 @@ The expected verdicts do not depend on the versions the kit uses, with these exc
   verifier's listener each test's name with its method (`even(int)[1]`, `halves()`), as Gradle
   9.9.2 does.
 - `gradle-scenario-set-up-fails-after` relies on Gradle reporting a class that stops in
-  `@BeforeAll` as a failed case named `initializationError`.
+  `@BeforeAll` as a failed case named `initializationError`, and
+  `gradle-scenario-set-up-fails-after-junit4` on Gradle's own JUnit 4 runner reporting a class that
+  stops in `@BeforeClass` as one failed case named `classMethod` and no other case of the class.
 - `gradle-witness-tests-emptied` relies on Gradle failing a run whose `--tests` matched no test
   with "No tests found for given includes".
 - `gradle-multi-project-own-task` relies on Gradle keeping a task's `mustRunAfter` only between
@@ -357,6 +359,7 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `gradle-scenario-display-name` | gradle | The new test has `@DisplayName("halves a number")`, and the scenario names it by its method, `halves`: found, `satisfied`, 1 sensitive | the same two |
 | `gradle-scenario-method-not-known` | gradle | Two new tests share a `@DisplayName` and fail after the change with different messages: the file gives no result, so the scenario (a test of that file that passes) and obligation 5 are `unknown`, exit 0, where Maven would fail the check | "Where it cannot name each test of a file so for certain ..." |
 | `gradle-scenario-set-up-fails-after` | gradle | As `maven-scenario-set-up-fails-after`: Gradle reports the class as `initializationError` | "A JVM test class that stops in its set-up ..." |
+| `gradle-scenario-set-up-fails-after-junit4` | gradle | The same with JUnit 4 run by Gradle's own runner (`useJUnit()`): the class's `@BeforeClass` fails after the change, and Gradle reports one failed case named `classMethod`; the file declares no method of that name, so it is a set-up stop, `violated`, exit 1 | the same; "Gradle's own JUnit 4 runner also reports a failed `@AfterClass` ..." |
 | `gradle-truth-holds` | gradle | As `maven-truth-holds` | the same |
 | `gradle-truth-breaks` | gradle | As `maven-truth-breaks` | the same |
 | `gradle-truth-failed-before` | gradle | As `maven-truth-failed-before` | the same |
@@ -367,6 +370,7 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `gradle-witness-no-test` | gradle | As `maven-witness-no-test` | the same |
 | `gradle-witness-tests-emptied` | gradle | The change leaves a test class with no test: Gradle's run of it alone fails with "No tests found for given includes", its only failure, so the file ran and reports no test; the two tests that ran before do not run now, obligation 5 `violated`, exit 1 | "Gradle fails a run whose filter matched no test ..."; "`violated` when ..., tests that ran before the change do not run after it, ..." |
 | `gradle-witness-kotlin-test` | gradle | The change adds a sensitive Java test and `src/test/kotlin/demo/CalcKtTest.kt`: a test with no runner, obligation 5 `unknown` | "In a Gradle project, a Kotlin or Groovy test file named like a JVM test (`CalcTest.kt`) has no runner in this version." |
+| `gradle-witness-kotlin-test-prefix` | gradle | The same with `src/test/kotlin/demo/TestCalcKt.kt`, a name that begins with `Test` | the same |
 | `gradle-witness-new-helper` | gradle | The new test takes its expected value from a helper the change adds, `src/test/java/demo/Expected.java`; the helper is a test support file, so it is beside the test before the change: sensitive, obligation 5 `satisfied` | "A Maven or Gradle test support file is any file whose path holds `src/test/`." |
 | `gradle-build-changed` | gradle | As `maven-build-changed`, with `build.gradle` edited | the row of obligation 2 |
 | `gradle-kotlin-dsl` | gradle | The project is built by `build.gradle.kts` and `settings.gradle.kts`: the scenario the change adds is found, `satisfied`, 1 sensitive | "The nearest folder above it that holds ..." |
@@ -543,4 +547,14 @@ it Maven's (`gradle-project-below-maven-build`); a folder of both build files ta
 runs of one side. Gradle compiles a test file again unless it has the size and the time it had at
 the last build, and the verifier writes each file it swaps through git, which gives it the time of
 the write, seconds after the run before; a case cannot bring the two times together.
-`tests/e2e/gradle.py` (its check `forget`) gives a file the old time itself, and notices it.
+`tests/e2e/gradle.py` (its check `forget`) gives a file the old time itself, and notices it. Nor
+does a case notice Gradle's `halves()` kept as the name of a test, as the short form of `halves()`
+is `halves`: the self tests notice it.
+
+After a test of those cases, two faults were found in the verifier and fixed, each with a case: a
+JUnit 4 class whose `@BeforeClass` failed under Gradle's own JUnit 4 runner, reported as
+`classMethod`, was not read as stopped in its set-up, so its scenario was `unknown` where the spec
+says `violated` (`gradle-scenario-set-up-fails-after-junit4`; the `@AfterClass` and declared-method
+forms in `gradle.py` and the self tests); and a Kotlin or Groovy test file named `Test*` or
+`*TestCase` was not said to have no runner (`gradle-witness-kotlin-test-prefix`; the other forms in
+the self tests). The sentences on both were made exact, and a case fails with each fix taken out.

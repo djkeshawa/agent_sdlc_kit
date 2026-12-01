@@ -2,7 +2,7 @@
   "title": "A scenario whose class stops in its set-up after the change, with Gradle",
   "shows": "After the change the scenario's class stops in its `@BeforeAll`, which Gradle reports as `initializationError` in place of its tests: the scenario (`path#name`) ran none of its tests, and obligation 3 is violated, exit 1.",
   "spec": [
-    "A JVM test class that stops in its set-up (JUnit 5's `@BeforeAll`, JUnit 4's `@BeforeClass`, a class JUnit 4 cannot run), which Surefire reports as a failed case of the class with no name, or as `initializationError`, and Gradle as `initializationError`, in place of its tests, runs none of its tests: a scenario in it after the change, the whole file or `path#name`, is `violated`, and so is a `mustStayTrue` test on the side where it happens, while a class skipped whole (`@Disabled`, `@Ignore`) is skipped, not stopped; obligation 5 still reads such a class as one whose tests were not found."
+    "A JVM test class that stops in its set-up (JUnit 5's `@BeforeAll`, JUnit 4's `@BeforeClass`, a class JUnit 4 cannot run), which Surefire reports as a failed case of the class with no name, or as `initializationError`, and Gradle as `initializationError`, or, where Gradle runs JUnit 4 itself (`useJUnit()`), a failed `@BeforeClass` as a failed case named `classMethod`, in place of its tests, runs none of its tests: a scenario in it after the change, the whole file or `path#name`, is `violated`, and so is a `mustStayTrue` test on the side where it happens, while a class skipped whole (`@Disabled`, `@Ignore`) is skipped, not stopped; obligation 5 still reads such a class as one whose tests were not found."
   ],
   "mandate": "gradle-scenario-set-up-fails-after",
   "approval": "as-it-is",

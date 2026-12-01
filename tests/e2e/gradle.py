@@ -206,6 +206,24 @@ def runner_checks(wanted, probe, project, work, image, home, label, wrapper_home
         got = probe("run", str(d), TEST, "300")
         check("real gradle: main code that does not compile: the file does not compile", got == "broken: does not compile", got)
 
+    if wanted("junit4"):
+        # JUnit 4 run by Gradle's own runner (useJUnit()), not the vintage engine: a failed @BeforeClass is one failed case "classMethod" in place of the tests,
+        # a failed @AfterClass one beside them, and a test method may be named so
+        j4 = "package demo;\nimport org.junit.*;\nimport static org.junit.Assert.*;\npublic class %s {\n%s}\n"
+        files = {"src/test/java/demo/PlainTest.java": j4 % ("PlainTest", "    @Test public void zero() { assertEquals(0, Calc.half(0)); }\n"),
+                 "src/test/java/demo/SetUpTest.java": j4 % ("SetUpTest", "    @BeforeClass public static void ready() { assertEquals(1, Calc.half(4)); }\n"
+                                                            "    @Test public void zero() { assertEquals(0, Calc.half(0)); }\n"),
+                 "src/test/java/demo/AfterTest.java": j4 % ("AfterTest", "    @AfterClass public static void done() { assertEquals(1, Calc.half(4)); }\n"
+                                                            "    @Test public void zero() { assertEquals(0, Calc.half(0)); }\n"),
+                 "src/test/java/demo/MethodTest.java": j4 % ("MethodTest", "    @Test public void classMethod() { assertEquals(3, Calc.half(4)); }\n")}
+        build_j4 = "plugins { id 'java' }\nrepositories { mavenCentral() }\ndependencies { testImplementation 'junit:junit:4.13.2' }\ntest { useJUnit() }\n"
+        d = project("junit4", dict(files, **{MAIN: FIXED}), build_file=build_j4)
+        got = probe("run", str(d), ",".join(files), "600").split("\n")
+        check("real gradle: JUnit 4 run by Gradle's own runner (useJUnit()): a test by its name; a class whose @BeforeClass failed (Gradle: one failed classMethod) "
+              "as JUnit 4 names a class it could not set up; a failed @AfterClass as a failed case beside the tests; a failing test method named classMethod as itself",
+              len(got) == 4 and got[0] == "PASSED zero" and got[1] == "FAILED initializationError" and parts(got[2]) == ["FAILED classMethod", "PASSED zero"]
+              and got[3] == "FAILED classMethod", got)
+
     if wanted("fresh"):
         counts = j5("    @Test void counts() throws Exception {\n        java.nio.file.Files.writeString(java.nio.file.Path.of(\"runs.txt\"), \"ran\\n\", "
                     "java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);\n    }\n")

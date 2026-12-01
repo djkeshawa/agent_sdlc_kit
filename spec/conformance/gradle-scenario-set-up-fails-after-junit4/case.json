@@ -1,0 +1,25 @@
+{
+  "title": "A JUnit 4 class stops in its @BeforeClass, with Gradle's own JUnit 4 runner",
+  "shows": "The build runs JUnit 4 with Gradle's own runner (`useJUnit()`). After the change the scenario's class stops in its `@BeforeClass`, which Gradle reports as one failed case named `classMethod` in place of its tests; the test file declares no method of that name, so the class ran none of its tests: the scenario (`path#name`) is violated, exit 1.",
+  "spec": [
+    "A JVM test class that stops in its set-up (JUnit 5's `@BeforeAll`, JUnit 4's `@BeforeClass`, a class JUnit 4 cannot run), which Surefire reports as a failed case of the class with no name, or as `initializationError`, and Gradle as `initializationError`, or, where Gradle runs JUnit 4 itself (`useJUnit()`), a failed `@BeforeClass` as a failed case named `classMethod`, in place of its tests, runs none of its tests: a scenario in it after the change, the whole file or `path#name`, is `violated`, and so is a `mustStayTrue` test on the side where it happens, while a class skipped whole (`@Disabled`, `@Ignore`) is skipped, not stopped; obligation 5 still reads such a class as one whose tests were not found.",
+    "Gradle's own JUnit 4 runner also reports a failed `@AfterClass` as a failed case named `classMethod`, beside the tests that ran, and a test method may have that name: a failed `classMethod` is read as a class stopped in its set-up only where every case of its class is a failed `classMethod` and the test file declares no method of that name, and a test method of that name that the class inherits is not told apart."
+  ],
+  "mandate": "gradle-scenario-set-up-fails-after-junit4",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "violated",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 1,
+    "sensitive": 1
+  }
+}
