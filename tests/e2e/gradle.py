@@ -358,10 +358,12 @@ def distribution(work, image, env):
     if not (gradle_home / "lib").is_dir():
         return None
     dist = work / "dist" / ("gradle-%s.zip" % hashlib.sha256(str(gradle_home).encode()).hexdigest()[:12])
+    # with an entry for each folder, before its files: the wrapper makes a folder only from its own entry, and cannot unzip a file below one it has not made
     with zipfile.ZipFile(dist, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(gradle_home, "gradle/")
         for p in sorted(gradle_home.rglob("*")):
-            if p.is_file():
-                z.write(p, "gradle/" + p.relative_to(gradle_home).as_posix())
+            if p.is_file() or p.is_dir():
+                z.write(p, "gradle/" + p.relative_to(gradle_home).as_posix() + ("/" if p.is_dir() else ""))
     return dist
 
 
