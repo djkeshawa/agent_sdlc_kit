@@ -214,7 +214,27 @@ Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `m
 `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,
 `pnpm-workspace.yaml`, `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`,
 `vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`,
-`tsconfig*.json`, at any depth.
+`tsconfig*.json`, at any depth. Gradle build logic counts as build files too, at any depth:
+everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or
+`.gradle.dcl` (a script plugin, a precompiled script plugin, an init script); a file whose name
+ends in `.versions.toml` (a version catalog); and everything in the folder of an included build.
+An included build is a folder that a settings file (`settings.gradle`, `settings.gradle.kts` or
+`settings.gradle.dcl`, at any depth) names with a call of `includeBuild` outside a comment or a
+string, also inside `pluginManagement { }`, as the settings file is before the change and as it is
+after it. Its argument names the folder when it is a relative path in quotes, with no `\` and no
+`$` but, in double quotes, a leading `$rootDir/` or `$settingsDir/` (also written with braces),
+or `file()` of one: the path is taken from the settings file's folder. A folder outside the repository is no included
+build, nor is the folder of the settings file or a folder above it (a sample that includes the
+build it shows): the files there are the code that build runs, and a build file among them counts
+by its name. Any other argument (a variable, another call, an absolute path), and an
+`includeBuild` in a Gradle script that is not a settings file (a script a settings file applies),
+name a folder the verifier cannot read. Gradle includes a folder that holds no settings file, and
+one with neither a `build.gradle*` nor a `settings.gradle*` file adds no plugin and no task to the
+build that includes it. So where no build file changed and a script names a folder the verifier
+cannot read, obligation 2 is `unknown` when a changed file is in a folder that holds a
+`build.gradle*` or `settings.gradle*` file, before the change or after it, other than the
+repository's root and, for a settings file, its own folder and the folders above it; obligations
+3 to 5 are then `unknown` as well (`not run` when no test was asked to run).
 
 Exit code, for a mandate that was judged: 1 when scope is `OUTSIDE` or any obligation is
 `violated`; 0 otherwise. A mandate that cannot be read or is not valid is not judged: the
@@ -238,3 +258,7 @@ give for it. The kit replays them on every run of its own check.
   `violated` when the change edits it.
 - That the tests ran on the bytes that were locked, in a repository whose git filters rewrite
   files on checkout.
+- That no file the build reads changed. Obligation 2 knows build files by their names and
+  included builds by their settings files; a file that a build script reads by its own code (a
+  properties file, a script applied under a name that does not end in `.gradle`, a version
+  catalog under another name) is not a build file to it.

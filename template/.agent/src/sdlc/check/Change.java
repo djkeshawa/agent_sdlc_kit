@@ -14,7 +14,7 @@ import sdlc.core.UsageException;
 import sdlc.util.Proc;
 
 public final class Change {
-    private static String emptyTree() {
+    static String emptyTree() {
         Proc p = Proc.runWithInput(Ctx.root, "", 30, "git", "hash-object", "-t", "tree", "--stdin");
         if (!p.ok() || p.out().isBlank()) throw new UsageException("git hash-object failed: " + p.err().strip());
         return p.out().strip();

@@ -47,6 +47,7 @@ public final class SelfTest {
             IntegrityTests.run();
             MandateTests.run();
             MandateFlowTests.run();
+            BuildLogicTests.run();
             PromptTests.run(savedRoot);
         } finally {
             Ctx.root = savedRoot;

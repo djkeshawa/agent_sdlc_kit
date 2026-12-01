@@ -36,6 +36,7 @@ final class MandateVerdict {
         }
     }
 
+    // And Gradle build logic (GradleBuilds).
     private static final Pattern BUILD = Pattern.compile("(.*/)?(pom\\.xml|mvnw|mvnw\\.cmd|build\\.gradle[^/]*|settings\\.gradle[^/]*|gradle\\.properties|gradlew[^/]*"
             + "|package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc[^/]*"
             + "|vite\\.config\\.[^/]+|vitest\\.config\\.[^/]+|vitest\\.workspace\\.[^/]+|jest\\.config\\.[^/]+|babel\\.config\\.[^/]+|\\.babelrc[^/]*|tsconfig[^/]*\\.json)"
@@ -80,15 +81,27 @@ final class MandateVerdict {
         if (m.locked().isEmpty()) lines.add(new Line(State.SATISFIED, "the mandate locks no tests", true, List.of()));
         else lines.add(new Line(broken.isEmpty() ? State.SATISFIED : State.VIOLATED, "locked tests are the files the mandate names (" + m.locked().size() + ")", true, broken));
 
-        List<String> build = change.files.stream().map(Change.File::path).filter(p -> BUILD.matcher(p).matches()).toList();
-        lines.add(new Line(build.isEmpty() ? State.SATISFIED : State.VIOLATED, "build files and test configuration are unchanged", true, build));
+        GradleBuilds.Logic gradle = GradleBuilds.of(change);
+        List<String> build = new ArrayList<>(), maybe = new ArrayList<>();
+        for (Change.File f : change.files) {
+            String p = f.path();
+            GradleBuilds.Included in = gradle.including(p);
+            GradleBuilds.Unread unread = gradle.mayHold(p);
+            if (BUILD.matcher(p).matches() || GradleBuilds.NAMED.matcher(p).matches()) build.add(p);
+            else if (in != null) build.add(p + " (in " + in.folder() + ", a build that " + in.settings() + " includes)");
+            else if (unread != null) maybe.add(p + " (in a folder with a build of its own, which may be the build that " + unread.settings() + " includes with "
+                    + unread.call() + ": this check cannot read that as a folder)");
+        }
+        State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
+        lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
 
         String unresolved = approved != null && inForce && m.failsIf() != null && approved.covers().isBlank()
                 ? "\"this fails if " + m.failsIf() + "\": the approver named no test that covers it" : null;
 
-        if (noRun || !build.isEmpty()) {
+        if (noRun || buildState != State.SATISFIED) {
             State s = noRun ? State.NOT_RUN : State.UNKNOWN;
-            List<String> why = noRun ? List.of() : List.of("the build changed, so no test result of this run can be relied on");
+            List<String> why = noRun ? List.of() : List.of(build.isEmpty() ? "the build may have changed, so no test result of this run can be relied on"
+                    : "the build changed, so no test result of this run can be relied on");
             lines.add(new Line(s, "scenarios found, ran and passed", false, why));
             if (!m.mustStayTrue().isEmpty()) lines.add(new Line(s, "what must stay true passes before and after", false, why));
             lines.add(new Line(s, "the change's own tests fail before it and pass after it", false, why));

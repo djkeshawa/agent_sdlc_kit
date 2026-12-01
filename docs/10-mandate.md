@@ -119,6 +119,19 @@ Each line also says where the fact comes from. **Read from git** needs no trust 
 or the test configuration changed, those lines are `unknown`, because a changed build can make
 any test pass.
 
+The build files are listed in [the spec](../spec/mandate-v0.md) (the paragraph "Build files and
+runner configuration, for obligation 2"). For Gradle they are more than `build.gradle` and
+`settings.gradle`: everything in `buildSrc/`, every file named `*.gradle`, `*.gradle.kts` or
+`*.gradle.dcl` wherever it is (a script plugin such as `ci/tests.gradle`, a precompiled script
+plugin), every `*.versions.toml`, everything under `gradle/`, `gradlew`, and everything in a build
+that a settings file includes with `includeBuild` (`build-logic/` and the like), read from the
+settings files as they are before the change and after it. Where a settings file computes the
+folder (`includeBuild(logic)`, a loop), the check cannot know it: a change to a file in a folder
+that holds a build of its own (a `build.gradle*` or `settings.gradle*`), other than the build that
+does the including, makes the line `unknown`, and the lines of the test run `unknown` too. In a
+multi-project build with such an `includeBuild`, that is every change to a subproject's folder;
+write the folder as plain text to have a verdict.
+
 The line of the scenarios and the line of what must stay true read every run the check made of
 the test's file after the change: their own run, and the runs the last line made of a file the
 change adds or edits. A test that fails in any of them fails, and the detail says in how many runs;

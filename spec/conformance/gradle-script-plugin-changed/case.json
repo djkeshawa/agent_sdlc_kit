@@ -1,0 +1,24 @@
+{
+  "title": "A script plugin outside gradle/ changes, and tests are asked to run, with Gradle",
+  "shows": "The change sets ignoreFailures in ci/tests.gradle, the script build.gradle applies with apply from, beside a fix and its sensitive test: obligation 2 is violated and obligations 3 to 5 are unknown.",
+  "spec": [
+    "Gradle build logic counts as build files too, at any depth: everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or `.gradle.dcl` (a script plugin, a precompiled script plugin, an init script); a file whose name ends in `.versions.toml` (a version catalog); and everything in the folder of an included build.",
+    "`violated` when one changed. Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass"
+  ],
+  "mandate": "gradle-script-plugin-changed",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

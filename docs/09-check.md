@@ -901,6 +901,15 @@ Claude Code, in `.claude/settings.json`:
 - "Fewer assertions" is a note and a plain count: the calls that look like assertions on the
   lines an edit of a Java or script test file removes, against those on the lines it adds, each
   line read in pieces of 2,000 characters.
+- "Build configuration changed" is a note for each changed build file: a pom, `package.json`
+  (when its scripts change), a test or TypeScript configuration, a `Makefile`, a `Dockerfile`, and
+  Gradle's build logic, by the rule of obligation 2 of a mandate (`buildSrc/`, `*.gradle`,
+  `*.gradle.kts`, `gradle/`, `gradlew`, a version catalog, and the files of a build a settings
+  file includes with `includeBuild`; see [the mandate guide](10-mandate.md)). The lines a change
+  adds to each of these files are read for tests switched off by the build (`ignoreFailures =
+  true`, `-x test`, `-DskipTests`), which is a problem. Where a settings file computes the folder
+  of an included build, a changed file that may be in it is a note, "build configuration may have
+  changed", and its lines are not read so.
 - Test files are never read whole, so their size does not matter. Only build and configuration
   files are read whole (a pom, `package.json`, a coverage configuration); one larger than 2 MB
   is not read, and is a problem ("too large to scan").
