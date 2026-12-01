@@ -1,0 +1,24 @@
+{
+  "title": "A scenario given as a whole file, one of its cases fails, with Gradle",
+  "shows": "The scenario names a file of two tests, one of which fails after the change in Gradle's run: every case of the file must pass, so obligation 3 is violated.",
+  "spec": [
+    "One or more tests that must pass: `path` (every case in the file) or `path#name` (one case)",
+    "`violated` when one fails, or does not compile or load after the change; `unknown` when one is not found, when its name fits more than one test, or when it cannot be run for a reason outside the code (no build tool, a timeout)"
+  ],
+  "mandate": "gradle-scenario-whole-file",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "violated",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

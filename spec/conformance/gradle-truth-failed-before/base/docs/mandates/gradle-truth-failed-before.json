@@ -1,0 +1,24 @@
+{
+  "mandate": "v0",
+  "id": "gradle-truth-failed-before",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "Four halves to two",
+      "test": "src/test/java/demo/KeepTest.java"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/CalcTest.java#halves"
+    ],
+    "locked": {
+      "src/test/java/demo/KeepTest.java": "ca060e91432bc7fe2c43afd404ca8099faced583"
+    }
+  }
+}

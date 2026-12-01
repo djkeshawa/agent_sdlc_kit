@@ -1,0 +1,24 @@
+{
+  "title": "Only the task test of the test's own project runs",
+  "shows": "A multi-project build: the scenario is in the project core, and the project core:extra, in a folder below it, has tests that do not compile. Core's tests run after those of core:extra are compiled, where both are part of the run. The verifier runs the task test of core alone, so the scenario is found, runs and passes, and it is sensitive.",
+  "spec": [
+    "For Gradle, the verifier runs the task `test` of the test's project, the project in the folder that holds its `src/test/java/`, and of no other project: not the task `test` of a project below it, which the task's name alone would also run."
+  ],
+  "mandate": "gradle-multi-project-own-task",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

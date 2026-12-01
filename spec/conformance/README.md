@@ -8,8 +8,8 @@ verifier can be measured against the same cases.
 
 There are two sets. The cases that run no test (`runTests` is `false`) test the scope,
 obligations 1 and 2, and the exit code; they need no network. The cases that run tests
-(`runTests` is `true`) each hold a small Maven or Vitest project, and test obligations 3, 4 and
-5, which come from running the change's tests.
+(`runTests` is `true`) each hold a small Maven, Gradle or Vitest project, and test obligations 3,
+4 and 5, which come from running the change's tests.
 
 ## A case
 
@@ -38,7 +38,7 @@ mandates lock a test by its git blob id, so a changed line ending changes the ve
 | `mandate` | yes | The mandate's id. Its file is `docs/mandates/<id>.json`, in `base/`, in `change/`, or in both |
 | `approval` | yes | `none`: the mandate is never approved. `as-it-is`: it is approved after the change is made (step 6 below), so it is approved in the form it has. `then-edited`: it is approved as `base/` has it, before the change (step 4); the change then edits it, so `change/` must hold the mandate too |
 | `runTests` | yes | `false`: the verifier runs no test. `true`: it runs the tests, with the build tool `runner` names |
-| `runner` | when `runTests` is `true`, and only then | `maven` or `vitest`: what the case's project is built with. `base/` holds that project, as small as it can be: for `maven` a `pom.xml` at its root, for `vitest` a `package.json` at its root that names `vitest` among its dependencies, and the sources. `base/` or `change/` holds at least one test file (under `src/test/java/` for Maven, named `*.test.js` or the like for Vitest) |
+| `runner` | when `runTests` is `true`, and only then | `maven`, `gradle` or `vitest`: what the case's project is built with. `base/` holds that project, as small as it can be: for `maven` a `pom.xml` at its root; for `gradle` a `settings.gradle` or `settings.gradle.kts` at its root (so that Gradle does not look above the repository for one) and a `build.gradle` or `build.gradle.kts`, at its root or in the folder of a project; for `vitest` a `package.json` at its root that names `vitest` among its dependencies; and the sources. `base/` or `change/` holds at least one test file (under `src/test/java/` for Maven and Gradle, named `*.test.js` or the like for Vitest) |
 | `delete` | no | The paths of `base/` that the change deletes |
 | `alsoApproved` | no | The ids of other mandates of `base/` that are approved as `base/` has them, before the base is committed (step 2) |
 | `expect` | yes | The verdict, below |
@@ -104,6 +104,10 @@ A case that runs tests needs its build tool:
 - `maven`: a JDK 17 or newer and Maven 3 (`mvn` on the PATH). The first run fetches JUnit 5.11.4
   and the plugins that `pom.xml` names from Maven Central. Nothing is installed into Maven's
   repository but what Maven fetches.
+- `gradle`: a JDK 17 or newer and Gradle (`gradle` on the PATH); the cases were made and are
+  replayed with Gradle 9.9.2. No case has a Gradle wrapper. The first run fetches JUnit 5.11.4
+  and the JUnit Platform launcher 1.11.4 from Maven Central into Gradle's user home, the same
+  versions `tests/e2e/gradle.py` uses, so the two share the downloads.
 - `vitest`: Node.js, and Vitest 3.2.4 in a `node_modules` folder of the repository. Either run
   `npm install --no-package-lock` there (a lock file would be a new build file in the working
   tree, and so part of the change), or make `node_modules` a link to a folder that holds Vitest,
@@ -133,6 +137,16 @@ The expected verdicts do not depend on the versions the kit uses, with these exc
   `@BeforeAll` as a failed case of the class with no name.
 - The two `vitest-scenario-test-titled-like-file-*` cases rely on the verifier knowing which tests
   Vitest ran, beside its JUnit report (this one has a reporter of its own for it).
+- `gradle-scenario-rows`, `gradle-scenario-display-name` and `gradle-scenario-method-not-known`
+  rely on Gradle's JUnit XML naming a JUnit 5 test by its display name, and on Gradle giving the
+  verifier's listener each test's name with its method (`even(int)[1]`, `halves()`), as Gradle
+  9.9.2 does.
+- `gradle-scenario-set-up-fails-after` relies on Gradle reporting a class that stops in
+  `@BeforeAll` as a failed case named `initializationError`.
+- `gradle-witness-tests-emptied` relies on Gradle failing a run whose `--tests` matched no test
+  with "No tests found for given includes".
+- `gradle-multi-project-own-task` relies on Gradle keeping a task's `mustRunAfter` only between
+  tasks that are both in the run.
 - `vitest-witness-not-a-function-before` relies on Vitest 3 reporting a call of a name that the
   module does not export as `TypeError: (0 , twice) is not a function`, with the test file as the
   first line of its stack.
@@ -166,7 +180,7 @@ java -cp CLASSES sdlc.Main check --mandate <id> --base main            # step 11
 
 With test runs, the tool builds the change and its base in temporary folders (Java's
 `java.io.tmpdir`) and runs the change's tests three times (its default, `--runs 3`). With Maven
-in a container (Docker Desktop), those folders must be ones Docker may mount: add
+or Gradle in a container (Docker Desktop), those folders must be ones Docker may mount: add
 `-Djava.io.tmpdir=DIR` with a folder under your home directory.
 
 `mandate approve` takes any sentence and any of the numbers it offers.
@@ -196,15 +210,18 @@ example and every case passed.
 
 With `--runs` it replays the cases that run tests, and runs the tool's check with `--runs 2`
 (the change's tests twice, to save time; the verdicts are the same with 3). Maven is the `mvn` of
-the PATH; Vitest is `node` of the PATH and the `node_modules` folder of `--node-modules`, linked
-into each case's repository. A case whose runner is not there is `NOT RUN`, never passed. Its
-last line is `N/M conformance runs passed`, after `K conformance runs not run: ...` when some
-were not run (exit code 2). It runs in the `real` layer of `sh verify/run.sh`, with the Maven and
-the Vitest of that layer: Maven in the pinned container when there is no `mvn`, with the layer's
-Maven repository in the cache, and the Vitest of `tests/e2e/vitest-runtime`. The layer fails
-when a case fails, and is `NOT RUN` when a runner is missing. On the machine the cases were made
+the PATH, Gradle the `gradle` of the PATH; Vitest is `node` of the PATH and the `node_modules`
+folder of `--node-modules`, linked into each case's repository. A case whose runner is not there
+is `NOT RUN`, never passed. Its last line is `N/M conformance runs passed`, after `K conformance
+runs not run: ...` when some were not run (exit code 2). It runs in the `real` layer of
+`sh verify/run.sh`, with the Maven, the Gradle and the Vitest of that layer: Maven in the pinned
+container when there is no `mvn`, with the layer's Maven repository in the cache; Gradle 9.9.2 in
+the pinned container when there is no `gradle`, with the Gradle user home that `gradle.py` uses;
+and the Vitest of `tests/e2e/vitest-runtime`. The layer fails when a case fails, and is `NOT RUN`
+when a runner is missing. On the machine the cases were made
 on (16 cores, Maven in a container) the set of 28 took 7 minutes 15 seconds; 20 of them took 5.5
-minutes, and 7 with the tool's default of 3 runs.
+minutes, and 7 with the tool's default of 3 runs. The Gradle cases took about 1.5 minutes each there, with Gradle
+in a container, as Gradle starts anew for each run.
 
 A link or a folder that is not a complete case fails the replay; a `case.json` whose `runTests`
 cannot be read fails both sets. `verify/conformance-count.txt` holds the least number of cases in
@@ -273,8 +290,10 @@ Each build-file case changes one name only, so a verifier that misses one name f
 Each is one small project. In the Maven cases, `Calc.half(n)` returns `n / 3` before the change
 (the bug) and `n / 2` after it (the fix); the change adds the test `CalcTest.halves`, which fails
 before the fix and passes after it, so it is the change's sensitive test, unless the case says
-otherwise. The Vitest cases do the same with `half` in `src/calc.js` and `src/calc.test.js`. Each
-mandate's scope is `src/**`, every case is approved as it is and its scope is `INSIDE`. A mandate
+otherwise. The Gradle cases do the same as the Maven cases, most of them with the same files and
+a `build.gradle` in place of the `pom.xml`. The Vitest cases do the same with `half` in
+`src/calc.js` and `src/calc.test.js`. Each mandate's scope is `src/**` (in a case of more than one
+project, the `src/**` of its projects), every case is approved as it is and its scope is `INSIDE`. A mandate
 locks a test only when it lists it in `mustStayTrue`, so obligation 1 is `satisfied` in each
 case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 
@@ -329,9 +348,42 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `vitest-scenario-test-titled-like-file-fails` | vitest | That test fails after the change and the scenario names another test of the file: the account lists the test, so the file loaded; not found, obligation 3 `unknown`, exit 0 | the same |
 | `vitest-witness-thrown-in-code-deep` | vitest | Before the change the new test's call throws a `TypeError` three calls deep, in a file of the code: sensitive by an exception, obligation 5 `satisfied` | "For a Vitest test it is a `TypeError` that says ..." |
 | `vitest-witness-reads-what-code-returned` | vitest | Before the change the code returns `undefined` and the test reads a property of it: not told from a call of what did not exist, obligation 5 `unknown` | "The report does not tell a test that calls what does not exist from one that reads what the code returned, ..." |
+| `gradle-scenario-passes` | gradle | As `maven-scenario-passes`, with Gradle's task `test` | the same; "A JVM test file is ..."; "The nearest folder above it that holds ..."; "For Gradle, the verifier runs the task `test` of the test's project, ..." |
+| `gradle-scenario-fails` | gradle | As `maven-scenario-fails` | the same |
+| `gradle-scenario-not-found` | gradle | As `maven-scenario-not-found` | the same |
+| `gradle-scenario-does-not-compile` | gradle | As `maven-scenario-does-not-compile`: Gradle says "Compilation failed" | the same |
+| `gradle-scenario-whole-file` | gradle | As `maven-scenario-whole-file` | the same |
+| `gradle-scenario-rows` | gradle | As `maven-scenario-rows`: Gradle's report names the rows `[1] 0` and `[2] 8`, the verifier names them `even(int)[1]` and `even(int)[2]` from its account, and both scenarios are found, `satisfied` | "In `path#name`, `name` is ..."; "Gradle's report names a JUnit 5 test by its display name ..."; "The verifier names each test Gradle ran by its method, ..." |
+| `gradle-scenario-display-name` | gradle | The new test has `@DisplayName("halves a number")`, and the scenario names it by its method, `halves`: found, `satisfied`, 1 sensitive | the same two |
+| `gradle-scenario-method-not-known` | gradle | Two new tests share a `@DisplayName` and fail after the change with different messages: the file gives no result, so the scenario (a test of that file that passes) and obligation 5 are `unknown`, exit 0, where Maven would fail the check | "Where it cannot name each test of a file so for certain ..." |
+| `gradle-scenario-set-up-fails-after` | gradle | As `maven-scenario-set-up-fails-after`: Gradle reports the class as `initializationError` | "A JVM test class that stops in its set-up ..." |
+| `gradle-truth-holds` | gradle | As `maven-truth-holds` | the same |
+| `gradle-truth-breaks` | gradle | As `maven-truth-breaks` | the same |
+| `gradle-truth-failed-before` | gradle | As `maven-truth-failed-before` | the same |
+| `gradle-truth-beside-new-method` | gradle | As `maven-truth-beside-new-method`: Gradle compiles a project's test sources together too | the same |
+| `gradle-truths-each-alone` | gradle | Two new `mustStayTrue` tests, one calling a method the base lacks: neither compiles on the base beside the other, each runs alone, one holds and one does not compile, obligation 4 `violated`; obligation 5 `violated` (one of them passes on both sides) | "... (a build tool that compiles all test sources of a module together, as Maven and Gradle do, ...)" |
+| `gradle-witness-passes-both-sides` | gradle | As `maven-witness-passes-both-sides` | the same |
+| `gradle-witness-skipped` | gradle | As `maven-witness-skipped` | the same |
+| `gradle-witness-no-test` | gradle | As `maven-witness-no-test` | the same |
+| `gradle-witness-tests-emptied` | gradle | The change leaves a test class with no test: Gradle's run of it alone fails with "No tests found for given includes", its only failure, so the file ran and reports no test; the two tests that ran before do not run now, obligation 5 `violated`, exit 1 | "Gradle fails a run whose filter matched no test ..."; "`violated` when ..., tests that ran before the change do not run after it, ..." |
+| `gradle-witness-kotlin-test` | gradle | The change adds a sensitive Java test and `src/test/kotlin/demo/CalcKtTest.kt`: a test with no runner, obligation 5 `unknown` | "In a Gradle project, a Kotlin or Groovy test file named like a JVM test (`CalcTest.kt`) has no runner in this version." |
+| `gradle-witness-new-helper` | gradle | The new test takes its expected value from a helper the change adds, `src/test/java/demo/Expected.java`; the helper is a test support file, so it is beside the test before the change: sensitive, obligation 5 `satisfied` | "A Maven or Gradle test support file is any file whose path holds `src/test/`." |
+| `gradle-build-changed` | gradle | As `maven-build-changed`, with `build.gradle` edited | the row of obligation 2 |
+| `gradle-kotlin-dsl` | gradle | The project is built by `build.gradle.kts` and `settings.gradle.kts`: the scenario the change adds is found, `satisfied`, 1 sensitive | "The nearest folder above it that holds ..." |
+| `gradle-multi-project-own-task` | gradle | The scenario is in the project `core`; the project `core:extra`, in a folder below it, has tests that do not compile, and `core`'s tests run after those are compiled where both are in the run. Only `core`'s task `test` runs: `satisfied` | "For Gradle, the verifier runs the task `test` of the test's project, ..." |
+| `gradle-project-below-maven-build` | gradle | The root holds a `pom.xml` and the settings of a Gradle build whose project `app` has a `build.gradle`: the nearest build file above `app`'s tests is Gradle's, Gradle runs them, `satisfied` | "The nearest folder above it that holds ..." |
+| `maven-beside-gradle-build` | maven | The root holds a `pom.xml` and a Gradle build begun beside it that names no JUnit: the folder of both is Maven's, Maven runs the tests (Gradle could not compile them), `satisfied` | the same |
 
 Where a Maven case has a Vitest twin, only the runner differs, so a verifier whose Maven side and
-Vitest side disagree fails one of the pair. Every case whose obligation 5 is `satisfied` rests on
+Vitest side disagree fails one of the pair. A Gradle case named like a Maven case holds that
+case's sources, with a `build.gradle` and a `settings.gradle` in place of its `pom.xml`, and the
+same verdict. The Maven cases that have no Gradle twin test what both runners share once a run is
+read (`maven-scenario-one-case`, `-two-fit`, `-short-two-classes`, `maven-witness-edited-test-fails`,
+`-skipped-new-file`), or have a Gradle case of another shape: a Gradle twin of
+`maven-scenario-no-test` would be `unknown` whether Gradle's "No tests found" were read as a file
+that ran or as a run that failed, so `gradle-witness-tests-emptied` is the case where the two
+differ; and `maven-truths-eight-each-alone` has `gradle-truths-each-alone`, with two tests in place
+of eight. Every case whose obligation 5 is `satisfied` rests on
 "Obligation 5 is `satisfied` when at least one test of the change fails before it and passes after
 it, and no rule of its row gives `violated` or `unknown`."; `maven-scenario-passes` and
 `vitest-scenario-passes` cite it. They also pin the number of sensitive tests at 1, and the two
@@ -339,7 +391,8 @@ it, and no rule of its row gives `violated` or `unknown`."; `maven-scenario-pass
 
 Left silent in the spec, and pinned by no case, as each needs a decision first:
 
-- Which files count as a test that "has no runner" (row 5).
+- Which files count as a test that "has no runner" (row 5), but for the Kotlin or Groovy test file
+  of a Gradle project.
 - How many times a verifier runs the tests ("every run the check made" names no number).
 
 Sentences of the rows of obligations 3, 4 and 5 that no case tests yet:
@@ -451,3 +504,43 @@ more credit than the report allows, or the spec did not say what the verifier do
 - Why Maven makes the cap of eight reach every `mustStayTrue` test of a module; that a deleted
   `mustStayTrue` test is said to be deleted; that a locked test's helper is not locked unless the
   mandate names it. (`vitest-truth-helper-locked` for the last.)
+
+On 2026-12-01, with the Gradle runner of the verifier, these were added or changed. Each says what
+the verifier did already, seen in runs of Gradle 9.9.2, and a case pins each:
+
+- A JVM test file, and which build tool runs it: the nearest folder above it that holds a
+  `pom.xml`, a `build.gradle` or a `build.gradle.kts`, Maven's where that folder holds a
+  `pom.xml`. Before, the sentence named Maven only, and was false for a test below a `pom.xml`
+  whose nearest build file is Gradle's. (`gradle-scenario-passes`, `gradle-kotlin-dsl`,
+  `gradle-project-below-maven-build`, `maven-beside-gradle-build`)
+- A Maven or Gradle test support file is any file whose path holds `src/test/`.
+  (`gradle-witness-new-helper`)
+- For Gradle, the task `test` of the test's project runs, and of no project below it.
+  (`gradle-multi-project-own-task`)
+- A Kotlin or Groovy test file of a Gradle project has no runner. (`gradle-witness-kotlin-test`)
+- Gradle's "No tests found for given includes", the build's only failure, is a file that ran and
+  reports no test. (`gradle-witness-tests-emptied`)
+- Gradle's report names a JUnit 5 test by its display name; the verifier names each test by its
+  method, from its own account of the tests Gradle ran, and where it cannot do so for certain the
+  file gives no result. (`gradle-scenario-rows`, `gradle-scenario-display-name`,
+  `gradle-scenario-method-not-known`; an account that is missing or cannot be read, in the self
+  tests only.)
+- Gradle reports a class that stops in its set-up as `initializationError`, and Gradle compiles
+  all test sources of a project together, as Maven does a module's: two sentences that named Maven
+  or Surefire alone now name both. (`gradle-scenario-set-up-fails-after`, `gradle-truths-each-alone`)
+
+The faults planted in the verifier when these cases were made, and the case that fails for each:
+Gradle's display names kept as the names of tests (`gradle-scenario-rows`,
+`gradle-scenario-display-name`); the account not read (`gradle-scenario-passes`,
+`gradle-scenario-rows`); the task `test` of the project below also run
+(`gradle-multi-project-own-task`); "No tests found" read as a failure
+(`gradle-witness-tests-emptied`); the side before the change run on the code after it
+(`gradle-scenario-passes`, `gradle-truth-failed-before`); a `pom.xml` anywhere above a test making
+it Maven's (`gradle-project-below-maven-build`); a folder of both build files taken as Gradle's
+(`maven-beside-gradle-build`); `initializationError` not read as a class stopped in its set-up
+(`gradle-scenario-set-up-fails-after`); a new helper not put beside the tests before the change
+(`gradle-witness-new-helper`). One fault no case notices: compiled tests not removed between the
+runs of one side. Gradle compiles a test file again unless it has the size and the time it had at
+the last build, and the verifier writes each file it swaps through git, which gives it the time of
+the write, seconds after the run before; a case cannot bring the two times together.
+`tests/e2e/gradle.py` (its check `forget`) gives a file the old time itself, and notices it.

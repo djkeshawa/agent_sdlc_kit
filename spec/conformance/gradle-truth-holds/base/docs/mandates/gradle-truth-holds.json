@@ -1,0 +1,24 @@
+{
+  "mandate": "v0",
+  "id": "gradle-truth-holds",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "Half of zero is zero",
+      "test": "src/test/java/demo/KeepTest.java"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/CalcTest.java#halves"
+    ],
+    "locked": {
+      "src/test/java/demo/KeepTest.java": "b2d23a208fe377315205d5e17911a074930140cf"
+    }
+  }
+}

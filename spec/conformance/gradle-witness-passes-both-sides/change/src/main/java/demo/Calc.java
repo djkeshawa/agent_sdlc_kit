@@ -1,0 +1,7 @@
+package demo;
+
+public class Calc {
+    public static int half(int n) {
+        return n / 2;
+    }
+}

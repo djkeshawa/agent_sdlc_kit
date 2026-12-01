@@ -1,0 +1,29 @@
+{
+  "mandate": "v0",
+  "id": "gradle-truths-each-alone",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "what Keep1Test.java says",
+      "test": "src/test/java/demo/Keep1Test.java"
+    },
+    {
+      "is": "what Keep2Test.java says",
+      "test": "src/test/java/demo/Keep2Test.java"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/CalcTest.java#halves"
+    ],
+    "locked": {
+      "src/test/java/demo/Keep1Test.java": "86efb13d78b0959a50cee6c4f08b19c16cb4937b",
+      "src/test/java/demo/Keep2Test.java": "b13271fbff627fabffc3d3398ccf6850be62aa3e"
+    }
+  }
+}

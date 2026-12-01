@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "gradle-project-below-maven-build",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "app/src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "app/src/test/java/demo/CalcTest.java#halves"
+    ]
+  }
+}

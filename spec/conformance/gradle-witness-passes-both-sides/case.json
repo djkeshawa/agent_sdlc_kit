@@ -1,0 +1,24 @@
+{
+  "title": "A new test that passes on both sides, with Gradle",
+  "shows": "The change adds one test, and it passes on both sides: obligation 5 is violated, exit 1, with no sensitive test.",
+  "spec": [
+    "New tests that pass on both sides need the report as it was to report a test, hold no failure and no case run again, and skip each case as often under its name as the other; old tests taken out of the way need that no report after the change holds a failure."
+  ],
+  "mandate": "gradle-witness-passes-both-sides",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "violated"
+    },
+    "exit": 1,
+    "sensitive": 0
+  }
+}

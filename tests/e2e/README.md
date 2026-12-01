@@ -90,18 +90,19 @@ python3 tests/e2e/gradle.py BUILD WORKDIR [--show] [--only NAME]
 
 ## Conformance cases that run tests
 
-The conformance cases whose `runTests` is `true` hold a small Maven or Vitest project, and are
-not part of `run.py`: `sh verify/run.sh real` replays them after `maven.py`, `gradle.py` and `vitest.py`,
-with the same Maven (`mvn` on the PATH, or the pinned container with the layer's Maven
-repository) and the same Vitest (`vitest-runtime/`). By hand:
+The conformance cases whose `runTests` is `true` hold a small Maven, Gradle or Vitest project,
+and are not part of `run.py`: `sh verify/run.sh real` replays them after `maven.py`, `gradle.py`
+and `vitest.py`, with the same Maven (`mvn` on the PATH, or the pinned container with the layer's
+Maven repository), the same Gradle (`gradle` on the PATH, or the pinned Gradle 9.9.2 container
+with the Gradle user home of `gradle.py`) and the same Vitest (`vitest-runtime/`). By hand:
 
 ```bash
 python3 tests/e2e/conformance.py --runs --node-modules /path/to/node_modules --work DIR
 ```
 
-`mvn` must be on the PATH for the Maven cases. A case whose runner is not there is `NOT RUN`
-(exit code 2), never passed. With Maven in a container, `--work` must be a folder Docker may
-mount: the tool builds the change in it. The last line is `N/M conformance runs passed`, and
+`mvn` must be on the PATH for the Maven cases, and `gradle` for the Gradle cases. A case whose
+runner is not there is `NOT RUN` (exit code 2), never passed. With Maven or Gradle in a
+container, `--work` must be a folder Docker may mount: the tool builds the change in it. The last line is `N/M conformance runs passed`, and
 `verify/conformance-runs-count.txt` holds the least number of such cases.
 
 ## The live run

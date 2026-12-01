@@ -1,0 +1,25 @@
+{
+  "title": "What must stay true, beside a test of a new method, with Gradle",
+  "shows": "The change adds a method and a test file that calls it, which does not compile on the base, as Gradle compiles the test sources of a project together; the locked mustStayTrue test, untouched, runs before the change on the base with only itself over it and passes on both sides: obligation 4 is satisfied; the new test could not be judged, so obligation 5 is unknown.",
+  "spec": [
+    "Each `mustStayTrue` test passes before the change and after it",
+    "Its side before the change is the base commit with only the `mustStayTrue` test files written over it, each as it is after the change (a locked test may be new, written with the mandate before the work); the other test files of the change are not there.",
+    "`unknown` when any of the change's tests could not be judged, gave different results from run to run, was skipped or has no runner, or when none is sensitive."
+  ],
+  "mandate": "gradle-truth-beside-new-method",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "satisfied",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}
