@@ -72,7 +72,7 @@ final class BuildLogicTests {
     // A settings file of one line over the base, committed, and what obligation 2 says of a change to one file.
     private static String with(Path repo, String settings, String text, String changed) throws IOException {
         write(repo, settings, text);
-        commit(repo, text);
+        commit(repo, "with " + settings); // not the text: quotes in an argument do not reach git whole on Windows
         String said = obligation2(repo, changed);
         Files.delete(repo.resolve(settings));
         commit(repo, "without " + settings);
@@ -275,7 +275,7 @@ final class BuildLogicTests {
         for (String form : List.of("includeBuild('/work/build-logic')", "includeBuild('build-$name')", "includeBuild(\"build-${name}\")", "includeBuild('build' + '-logic')",
                 "includeBuild('''build-logic''')", "includeBuild('..\\\\build-logic')", "includeBuild ''", "includeBuild 'build-logic', 'x'", "includeBuild(file('build-logic').parentFile)")) {
             write(repo, "settings.gradle", "rootProject.name = 'u'\n" + form + "\n");
-            commit(repo, form);
+            commit(repo, "one form of the call");
             check("build logic: " + form + " names a folder the check cannot read", obligation2(repo, "build-logic/src/main/java/P.java").equals("unknown"));
         }
         write(repo, "settings.gradle", "rootProject.name = 'u'\nincludeBuild('build-logic') { name = 'logic' }\n");
