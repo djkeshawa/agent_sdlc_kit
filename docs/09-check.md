@@ -407,7 +407,7 @@ uncommitted changes are checked, and the report says so.
 | `--pr-report` | In CI: an advisory report on a pull request, in Markdown. It runs nothing of the pull request; see [Report on a pull request](#report-on-a-pull-request). It takes only the three options below; any other option is a usage error |
 | `--mandate ID` | With `--pr-report`: the mandate to report on. Without it, the report reads the id from the pull request's text |
 | `--reports DIR` | With `--pr-report`: the folder of JUnit XML reports that the pull request's own build wrote |
-| `--out FILE` | With `--pr-report`: write the report to this file, not to standard output. A link is not written through |
+| `--out FILE` | With `--pr-report`: write the report to this file, not to standard output. A link is not written through, and inside the checkout no folder of the path may be a link |
 
 Exit code: 0 when nothing is wrong, 1 when a changed test fails, a new test passes on both sides,
 tests that ran before the change do not run now, a test the change broke was taken out of the way,
@@ -528,33 +528,41 @@ What it reads, and from where:
 | The base branch | The CI event only: `SDLC_BASE_BRANCH`, `GITHUB_BASE_REF` or `CHANGE_TARGET`. With none set, it stops with a usage error. `--base` is refused |
 | The rules | `.agent/sdlc.yml` and `.agent/org.yml` at the tip of the base branch. The checkout's copies are never read |
 | The change | The committed files, from the merge base with the base branch to `HEAD`. The working tree is not read. Fetch enough history for the merge base |
-| The mandate id | `--mandate`, else the first line of `SDLC_PR_BODY` (the pull request's text) that says `Mandate: <ID>`. Never the branch name. Both given and different is a usage error |
-| The mandate | `docs/mandates/<ID>.json` as the pull request has it, read from git |
-| Test results | The `.xml` files under `--reports`, read as data |
+| The mandate id | `--mandate`, else the first line of `SDLC_PR_BODY` (the pull request's text) that says `Mandate: <ID>`. Never the branch name. Both given and different is a usage error. A bad `--mandate` is a usage error; a bad id in the text is said in the report, which is still written |
+| The mandate | `docs/mandates/<ID>.json` as it is at the tip of the base branch, read from git. Only where the base branch does not have it, the pull request's own copy |
+| Test results | The `.xml` files under `--reports`, read as data. Inside the checkout, no folder of the path may be a link |
 
 The report:
 
 - Its first line says it is ADVISORY: it does not block a merge.
-- A second label, NOT TRUSTWORTHY FOR THIS PULL REQUEST, lists the changed files that decide how
-  the report is made or what it checks against: `.github/workflows/`, a `Jenkinsfile` at any
-  depth, `.agent/sdlc.yml`, `.agent/org.yml`, anything under `docs/mandates/`. A pull request
-  that adds its own mandate gets this label too; it stays so until the approval of a mandate is
-  bound to the pull request.
-- With no mandate declared, it says so and stops there.
+- A second label, NOT TRUSTWORTHY FOR THIS PULL REQUEST, says why. It lists the changed files
+  that decide how the report is made or what it checks against: `.github/workflows/`,
+  `.github/actions/`, a `Jenkinsfile` at any depth, `.agent/sdlc.yml`, `.agent/org.yml`,
+  anything under `docs/mandates/`. It also shows when the pull request's copy of the mandate is
+  not the one at the tip of the base branch, or the base branch does not have the mandate. So a
+  pull request that adds its own mandate gets this label; it stays so until the approval of a
+  mandate is bound to the pull request.
+- With no mandate declared, it says so and stops there. So it does when the declared id is not
+  valid, with the labels all the same.
 - The approval is not checked: an approval recorded on someone's machine means nothing in CI. Files
   outside the mandate are listed as OUTSIDE.
 - Obligations 1 and 2 follow the rules of `--mandate`, read from git.
 - Obligations 3 and 4 come from the reports, the one run after the change that the first job
-  made. A scenario that passed is satisfied; one that failed is violated. A test that must stay
-  true is unknown when it passed, as no run before the change is made; violated when it failed.
-  Each line says the result comes from the candidate's own build and is not protected: that
-  build ran the pull request's code, which can write any result. Without `--reports`, both are
-  not run.
+  made. A scenario that passed is satisfied; one that failed is violated. A Vitest test that
+  passed is unknown: a JUnit report does not say whether it passed only on a retry. A test that
+  must stay true is unknown when it passed, as no run before the change is made; violated when
+  it failed. Each line says the result comes from the candidate's own build and is not
+  protected: that build ran the pull request's code, which can write any result. Without
+  `--reports`, both are not run.
+- A JVM test file's results are those of its class. A Vitest file's are those its project
+  reports under its path. When two files of the pull request end with the name a report gives,
+  as in two packages with `src/index.test.ts`, neither gets the result: it is unknown.
 - Obligation 5, the witness, is not run: it needs runs before and after the change.
 
-The reports are untrusted. No link is followed. At most 10,000 files are read, each at most
-50 MB, and at most 500 MB together; a file past a bound, a file that is not JUnit XML and a
-folder deeper than 16 levels are each one line of the report. Names from the reports and from the
+The reports are untrusted. No link is followed. At most 10,000 report files are opened, read or
+not, each at most 50 MB, and at most 500 MB together; at most 100,000 entries of the folder are
+looked at. A file past a bound, a file that is not JUnit XML and a folder deeper than 16 levels
+are each one line of the report, up to 50 lines, then one line with how many more. Names from the reports and from the
 change are printed in code spans, with line breaks and unprintable characters as `?`, so a name
 cannot make a line or a heading of the report.
 

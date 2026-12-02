@@ -59,6 +59,11 @@ final class PrReportTests {
             labels(repo);
             forged(repo, reports);
             approval(repo);
+            paths(repo, reports, away);
+            stale(repo);
+            vitest(repo, reports);
+            kotlin(repo, reports);
+            brokenRules(repo);
         } finally {
             Trusted.env = System::getenv;
             Proc.watch(null);
@@ -150,7 +155,7 @@ final class PrReportTests {
             check("pr report: the change runs from the merge base to the committed head: later commits of the base and files not committed are not in it",
                     r.contains("- changed: 4 files") && !r.contains("Later.java") && !r.contains("Untracked.java"));
             check("pr report: the branch's change of sdlc.yml is outside the mandate and makes the report not trustworthy", r.contains("**OUTSIDE**: 1 changed file is not covered by the mandate:\n\n- `.agent/sdlc.yml`")
-                    && r.contains(UNTRUSTED) && r.contains("> - `.agent/sdlc.yml`") && r.contains("> - `docs/mandates/fix.json`"));
+                    && r.contains(UNTRUSTED) && r.contains(">   - `.agent/sdlc.yml`") && r.contains(">   - `docs/mandates/fix.json`"));
             String target = report(Map.of("CHANGE_TARGET", "main", "SDLC_PR_BODY", "Mandate: fix"), Map.of());
             check("pr report: a Jenkins pull request's base (CHANGE_TARGET) counts too", code == 0 && target.contains("named by CHANGE_TARGET"));
         } finally {
@@ -170,7 +175,15 @@ final class PrReportTests {
         check("pr report: --mandate and the text may name the same mandate", code == 0 && both.contains("- named with --mandate and in the pull request text"));
         check("pr report: --mandate and the text naming different mandates is a usage error", usage(with(base, "SDLC_PR_BODY", "Mandate: other"), Map.of("mandate", "fix"))
                 && error.contains("name different mandates"));
-        check("pr report: a declared id that is not an id is a usage error", usage(with(base, "SDLC_PR_BODY", "Mandate: ../x"), Map.of()) && error.contains("pull request text"));
+        String invalid;
+        try {
+            invalid = report(with(base, "SDLC_PR_BODY", "Mandate: ../x"), Map.of());
+        } catch (UsageException e) {
+            invalid = "a usage error: " + e.getMessage();
+        }
+        check("pr report: a declared id that is not an id is said in the report, with its labels: the pull request's text never stops the report",
+                code == 0 && invalid.startsWith(ADVISORY + "\n\n" + UNTRUSTED) && invalid.contains("The pull request's text declares the mandate `../x`, which is not a valid id: ")
+                        && !invalid.contains("### "));
         check("pr report: an id given with --mandate is validated", usage(base, Map.of("mandate", "../x")));
         check("pr report: --mandate needs an id", usage(base, Map.of("mandate", "true")));
         String none = report(base, Map.of());
@@ -184,12 +197,12 @@ final class PrReportTests {
         Map<String, String> base = Map.of("GITHUB_BASE_REF", "main");
         String ghost = report(base, Map.of("mandate", "ghost"));
         check("pr report: a mandate the pull request does not hold is one line, not a stack trace",
-                code == 0 && ghost.contains("- `docs/mandates/ghost.json`: `is not in this pull request`") && !ghost.contains("### Evidence"));
+                code == 0 && ghost.contains("- `docs/mandates/ghost.json`: `is not in this pull request, nor on the base branch`") && !ghost.contains("### Evidence"));
         write(repo, "docs/mandates/fresh.json", Files.readString(repo.resolve("docs/mandates/fix.json")).replace("\"fix\"", "\"fresh\""));
         String original = Files.readString(repo.resolve("docs/mandates/fix.json"));
         write(repo, "docs/mandates/fix.json", original.replace("The fix is applied", "EDITED in the working tree").replace("\"src/**\"", "\"**\""));
         try {
-            check("pr report: a mandate only in the working tree is not in the pull request", report(base, Map.of("mandate", "fresh")).contains("`is not in this pull request`"));
+            check("pr report: a mandate only in the working tree is not in the pull request", report(base, Map.of("mandate", "fresh")).contains("`is not in this pull request, nor on the base branch`"));
             String committed = report(base, Map.of("mandate", "fix"));
             check("pr report: the mandate is read as the pull request committed it, not from the working tree",
                     committed.contains("- intent: `The fix is applied`") && !committed.contains("EDITED") && committed.contains("**OUTSIDE**"));
@@ -210,7 +223,7 @@ final class PrReportTests {
         }
         commit(repo, "bad mandates");
         String bad = report(base, Map.of("mandate", "bad"));
-        check("pr report: a mandate that is not valid is said in one line", code == 0 && bad.contains("- `docs/mandates/bad.json`: `is not a valid mandate: the file is not valid JSON")
+        check("pr report: a mandate that is not valid is said in one line", code == 0 && bad.contains("- `docs/mandates/bad.json` as the pull request has it: `is not a valid mandate: the file is not valid JSON")
                 && !bad.contains("### Evidence") && !bad.contains("Exception"));
         check("pr report: a mandate that is not UTF-8 is said in one line", report(base, Map.of("mandate", "latin")).contains("`is not UTF-8 text.`"));
         if (links) check("pr report: a mandate that is a link is said in one line", report(base, Map.of("mandate", "linked")).contains("`is a link. A mandate is a file of its own.`"));
@@ -223,9 +236,11 @@ final class PrReportTests {
         check("pr report: obligations 1 and 2 are read from git, with the rules of sdlc check --mandate",
                 none.contains("- **satisfied** locked tests are the files the mandate names (1). Read from git.")
                         && none.contains("- **satisfied** build files and test configuration are unchanged. Read from git."));
-        check("pr report: without --reports, obligations 3 and 4 are not run", none.contains("- **not run** scenarios found, ran and passed. " + CANDIDATE + "\n  - no test reports were given (--reports)")
-                && none.contains("- **not run** what must stay true passes before and after. " + CANDIDATE));
-        check("pr report: obligation 5 is not run, with the reason", none.contains("- **not run** the change's own tests fail before it and pass after it. " + CANDIDATE
+        check("pr report: without --reports, obligations 3 and 4 are not run", none.contains("- **not run** scenarios found, ran and passed.\n  - no test reports were given (--reports)")
+                && none.contains("- **not run** what must stay true passes before and after.\n"));
+        check("pr report: a line not run says nothing of where a result came from, as none was read", !none.contains("**not run**") || none.lines()
+                .filter(l -> l.startsWith("- **not run**")).noneMatch(l -> l.contains("candidate")));
+        check("pr report: obligation 5 is not run, with the reason", none.contains("- **not run** the change's own tests fail before it and pass after it."
                 + "\n  - it needs runs of the change's own tests before the change and after it, and this report runs nothing"));
         check("pr report: the approval is not checked, and nothing is said to be inside an approved mandate", none.contains("- approval: not checked in this report")
                 && !none.contains("INSIDE") && !none.contains("AMENDED"));
@@ -266,7 +281,7 @@ final class PrReportTests {
         check("pr report: a report file over the bound is not read", large.contains("- `TEST-demo.FixTest.xml`: larger than 100 bytes, not read") && large.contains("is not in the test reports"));
         Check.reportBounds(1, 0, 0);
         String many = withReports(env, reports, Map.of("TEST-a.xml", xml("demo.FixTest", "fixes", ""), "TEST-b.xml", xml("demo.KeepTest", "holds", "")));
-        check("pr report: report files over the bound of their number are not read", many.contains("- more than 1 report files: the rest were not read") && many.contains("1 report file read"));
+        check("pr report: report files over the bound of their number are not read", many.contains("- more than 1 report files: 1 was not opened") && many.contains("1 report file read"));
         Check.reportBounds(0, 0, 250);
         String total = withReports(env, reports, Map.of("TEST-a.xml", xml("demo.FixTest", "fixes", ""), "TEST-b.xml", xml("demo.KeepTest", "holds", "")));
         check("pr report: report files over the bound of their bytes together are not read", total.contains("together: `TEST-b.xml` and the rest were not read"));
@@ -327,13 +342,13 @@ final class PrReportTests {
 
     private static void labels(Path repo) throws IOException {
         Map<String, String> env = Map.of("GITHUB_BASE_REF", "main");
-        for (String path : List.of(".github/workflows/ci.yml", "Jenkinsfile", "ci/release/Jenkinsfile.nightly", ".agent/sdlc.yml", ".agent/org.yml", "docs/mandates/notes.md")) {
+        for (String path : List.of(".github/workflows/ci.yml", ".github/actions/setup/action.yml", "Jenkinsfile", "ci/release/Jenkinsfile.nightly", ".agent/sdlc.yml", ".agent/org.yml", "docs/mandates/notes.md")) {
             git(repo, "switch", "-q", "-c", "touch-" + path.replaceAll("[^A-Za-z0-9]", "-"), "main");
             write(repo, path, "changed: true\n");
             commit(repo, "touch one file");
             String r = report(env, Map.of());
             check("pr report: a change of " + path + " makes the report not trustworthy for the pull request, the label second after the advisory one",
-                    code == 0 && r.startsWith(ADVISORY + "\n\n" + UNTRUSTED) && r.contains("> - `" + path + "`\n") && r.endsWith(NO_MANDATE + "\n"));
+                    code == 0 && r.startsWith(ADVISORY + "\n\n" + UNTRUSTED) && r.contains(">   - `" + path + "`\n") && r.endsWith(NO_MANDATE + "\n"));
         }
         git(repo, "switch", "-q", "-c", "touch-code", "main");
         write(repo, "src/main/java/demo/Other.java", "package demo;\nclass Other {}\n");
@@ -360,7 +375,7 @@ final class PrReportTests {
         String evil = "evil&#10;# Forged heading&#10;- [x] approved ``tick``";
         String r = withReports(Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: md"), reports,
                 Map.of("TEST-demo.FixTest.xml", xml("demo.FixTest", evil, "<failure type=\"java.lang.AssertionError\" message=\"one&#10;## Forged two&#13;### Forged three\"/>")));
-        boolean clean = r.lines().noneMatch(l -> l.contains("Forged") && !l.startsWith("  - ") && !l.startsWith("- ") && !l.startsWith("> - "))
+        boolean clean = r.lines().noneMatch(l -> l.contains("Forged") && !l.startsWith("  - ") && !l.startsWith("- ") && !l.startsWith("> - ") && !l.startsWith(">   - "))
                 && r.lines().noneMatch(l -> l.startsWith("# ") || l.startsWith("- [x]"));
         check("pr report: a test name and a failure message with line breaks and Markdown stay inside one line, in a code span",
                 code == 0 && clean && r.contains("failed (``` evil?# Forged heading?- [x] approved ``tick`` ```): `fails: one ## Forged two ### Forged three`"));
@@ -388,6 +403,150 @@ final class PrReportTests {
                 approved == 0 && local.contains("Scope     INSIDE") && code == 0 && r.contains("Every changed file is inside the mandate's scope.paths")
                         && r.contains("- approval: not checked in this report") && !r.contains("INSIDE") && !r.contains("approved by"));
         git(repo, "switch", "-q", "fix");
+    }
+
+    // A path inside the checkout that passes through a link below its root is refused, for --out and --reports alike; outside it the path is the CI's.
+    private static void paths(Path repo, Path reports, Path away) throws IOException {
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: fix");
+        Path inside = repo.resolve("outlink"), mine = away.resolve("ci-link");
+        try {
+            Files.createSymbolicLink(inside, away);
+            Files.createSymbolicLink(mine, reports);
+        } catch (UnsupportedOperationException | IOException e) {
+            System.out.println("(the self tests of paths through links were not run: this file system makes no link: " + e.getMessage() + ")");
+            return;
+        }
+        try {
+            check("pr report: --out through a folder that is a link inside the checkout is refused, and nothing is written behind it",
+                    usage(env, Map.of("out", inside.resolve("report.md").toString())) && error.contains("`outlink`, a link inside the checkout") && !Files.exists(away.resolve("report.md")));
+            check("pr report: --out may not go up with .. inside the checkout", usage(env, Map.of("out", repo.resolve("src/../../escaped.md").toString()))
+                    && error.contains("goes up with .. inside the checkout"));
+            String ci = report(env, Map.of("out", mine.resolve("report.md").toString()));
+            check("pr report: --out through a link outside the checkout is the CI's own path, and is written", code == 0 && Files.isRegularFile(reports.resolve("report.md"))
+                    && ci.contains("the report is in"));
+            Files.delete(reports.resolve("report.md"));
+            String linked = report(env, Map.of("reports", inside.toString()));
+            check("pr report: --reports through a link inside the checkout is not read", code == 0 && linked.contains("outlink`: the folder is a link, so it was not read")
+                    && linked.contains("0 report files read"));
+            String below = report(env, Map.of("reports", repo.resolve("outlink/sub/..").toString()));
+            check("pr report: nor a folder below such a link", below.contains("a link inside the checkout, so it was not read"));
+            String file = report(env, Map.of("reports", repo.resolve("pom.xml").toString()));
+            check("pr report: --reports that names a file says it is not a folder", code == 0 && file.contains("pom.xml`: a file, not a folder, so it was not read"));
+        } finally {
+            Files.deleteIfExists(inside);
+            Files.deleteIfExists(mine);
+        }
+        Check.reportBounds(3, 0, 0);
+        Map<String, String> many = new LinkedHashMap<>();
+        for (int i = 1; i <= 4; i++) many.put("b" + i + ".xml", "x");
+        many.put("z.xml", xml("demo.FixTest", "fixes", ""));
+        String counted = withReports(env, reports, many);
+        check("pr report: the bound of report files counts every file opened, read or not", counted.contains("- more than 3 report files: 2 were not opened")
+                && counted.contains("0 report files read") && counted.contains("`b3.xml`: could not be read") && !counted.contains("`b4.xml`") && counted.contains("is not in the test reports"));
+        Check.reportBounds(0, 0, 0);
+        Map<String, String> broken = new LinkedHashMap<>();
+        for (int i = 10; i < 70; i++) broken.put("b" + i + ".xml", "x");
+        String shown = withReports(env, reports, broken);
+        check("pr report: at most 50 lines of what could not be read, then how many more", shown.lines().filter(l -> l.contains(": could not be read (")).count() == 50
+                && shown.contains("- and 10 more that could not be read") && shown.contains("60 entries of the reports folder could not be read"));
+    }
+
+    // The mandate is read at the tip of the base branch; the pull request's own copy only where the base branch has none, and then it is labelled.
+    private static void stale(Path repo) throws IOException {
+        String wide = "{\"mandate\":\"v0\",\"id\":\"st\",\"intent\":\"wide\",\"scope\":{\"paths\":[\"**\"]},\"oracle\":{\"scenarios\":[\"" + KEEP + "\"]}}\n";
+        git(repo, "switch", "-q", "-c", "stale-main", "main");
+        write(repo, "docs/mandates/st.json", wide);
+        commit(repo, "a wide mandate");
+        git(repo, "switch", "-q", "-c", "stale-pr");
+        write(repo, "other/x.txt", "x\n");
+        commit(repo, "outside src");
+        git(repo, "switch", "-q", "stale-main");
+        write(repo, "docs/mandates/st.json", wide.replace("wide", "narrowed").replace("[\"**\"]", "[\"src/**\"]"));
+        commit(repo, "the mandate narrowed");
+        git(repo, "update-ref", "refs/remotes/origin/stale", "stale-main");
+        git(repo, "switch", "-q", "stale-pr");
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "stale", "SDLC_PR_BODY", "Mandate: st");
+        String narrowed = report(env, Map.of());
+        check("pr report: a mandate the base branch narrowed since is read at its tip, and the pull request's older copy makes the report not trustworthy",
+                code == 0 && narrowed.contains("- file: `docs/mandates/st.json` as it is at the tip of the base branch") && narrowed.contains("- intent: `narrowed`")
+                        && narrowed.contains("**OUTSIDE**: 1 changed file is") && narrowed.contains("- `other/x.txt`") && narrowed.startsWith(ADVISORY + "\n\n" + UNTRUSTED)
+                        && narrowed.contains("> - the pull request's copy of the mandate `st` is not the one at the tip of the base branch: the report uses the base branch's")
+                        && narrowed.contains("- the pull request has another version of this file"));
+        git(repo, "switch", "-q", "stale-main");
+        git(repo, "rm", "-q", "docs/mandates/st.json");
+        commit(repo, "the mandate removed");
+        git(repo, "update-ref", "refs/remotes/origin/stale", "stale-main");
+        git(repo, "switch", "-q", "stale-pr");
+        String removed = report(env, Map.of());
+        check("pr report: a mandate the base branch removed is the pull request's own, said so, and the report is not trustworthy",
+                code == 0 && removed.contains("- file: `docs/mandates/st.json` as the pull request has it; the base branch does not have it") && removed.contains("- intent: `wide`")
+                        && removed.contains("> - the mandate `st` is not on the base branch: the pull request brings it, or the base branch deleted it"));
+        git(repo, "switch", "-q", "-c", "stale-gone", "stale-main");
+        write(repo, "docs/mandates/st.json", wide.replace("wide", "kept"));
+        commit(repo, "the mandate again");
+        git(repo, "update-ref", "refs/remotes/origin/stale", "stale-gone");
+        git(repo, "switch", "-q", "stale-pr");
+        git(repo, "rm", "-q", "docs/mandates/st.json");
+        commit(repo, "the pull request without the mandate");
+        String gone = report(env, Map.of());
+        check("pr report: a mandate the base branch has and the pull request does not is the base branch's, and the report is not trustworthy",
+                code == 0 && gone.contains("- intent: `kept`") && gone.contains("- the pull request does not have this file; the base branch's is used")
+                        && gone.contains("> - the mandate `st` is not in the pull request, though the base branch has it"));
+        git(repo, "switch", "-q", "fix");
+    }
+
+    // Two Vitest projects each report src/index.test.ts: neither file is credited or blamed with a result that may be the other's.
+    private static void vitest(Path repo, Path reports) throws IOException {
+        git(repo, "switch", "-q", "-c", "vitest", "main");
+        write(repo, "packages/a/src/index.test.ts", "test('a', () => {})\n");
+        write(repo, "packages/b/src/index.test.ts", "test('keeps', () => {})\n");
+        write(repo, "packages/b/src/sum.test.ts", "test('sum', () => {})\n");
+        String lock = Proc.run(repo, "git", "hash-object", "--", "packages/b/src/index.test.ts").out().strip();
+        write(repo, "docs/mandates/vi.json", "{\"mandate\":\"v0\",\"id\":\"vi\",\"intent\":\"sum in b\",\"mustStayTrue\":[{\"is\":\"b keeps working\",\"test\":\"packages/b/src/index.test.ts\"}],"
+                + "\"scope\":{\"paths\":[\"packages/b/**\"]},\"oracle\":{\"scenarios\":[\"packages/b/src/sum.test.ts#sum\"],\"locked\":{\"packages/b/src/index.test.ts\":\"" + lock + "\"}}}\n");
+        commit(repo, "two vitest projects");
+        String a = "<testsuites><testsuite name=\"src/index.test.ts\"><testcase classname=\"src/index.test.ts\" name=\"a\"><failure message=\"expected 1 to be 2\" type=\"AssertionError\"/>"
+                + "</testcase></testsuite></testsuites>";
+        String b = "<testsuites><testsuite name=\"src/index.test.ts\"><testcase classname=\"src/index.test.ts\" name=\"keeps\"/></testsuite>"
+                + "<testsuite name=\"src/sum.test.ts\"><testcase classname=\"src/sum.test.ts\" name=\"sum\"/></testsuite></testsuites>";
+        String r = withReports(Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: vi"), reports, Map.of("a.xml", a, "b.xml", b));
+        check("pr report: a Vitest file whose reported name two files of the pull request end with gets no result, neither of them",
+                code == 0 && r.contains("- **unknown** what must stay true passes before and after: 0 of 1") && r.contains("is reported as `src/index.test.ts` only, a name that 2 files")
+                        && !r.contains("expected 1 to be 2"));
+        check("pr report: a reported name only one file ends with is that file's",
+                r.contains("`packages/b/src/sum.test.ts#sum` passed, but a JUnit report does not say whether a test passed only when it was run again"));
+        git(repo, "switch", "-q", "fix");
+    }
+
+    // Kotlin and Groovy tests are reported as Java ones are: a method by its name, then its parameters or its run in brackets.
+    private static void kotlin(Path repo, Path reports) throws IOException {
+        git(repo, "switch", "-q", "-c", "kotlin", "main");
+        write(repo, "src/test/kotlin/a/KTest.kt", "package a\nclass KTest\n");
+        write(repo, "src/test/groovy/a/GTest.groovy", "package a\nclass GTest {}\n");
+        write(repo, "docs/mandates/kt.json", "{\"mandate\":\"v0\",\"id\":\"kt\",\"intent\":\"x\",\"scope\":{\"paths\":[\"src/**\"]},\"oracle\":{\"scenarios\":["
+                + "\"src/test/kotlin/a/KTest.kt#refunds\",\"src/test/kotlin/a/KTest.kt#plain\",\"src/test/groovy/a/GTest.groovy#refunds\"]}}\n");
+        commit(repo, "kotlin and groovy");
+        Map<String, String> files = new LinkedHashMap<>();
+        for (String c : List.of("KTest", "GTest")) {
+            files.put("TEST-a." + c + ".xml", "<testsuite name=\"a." + c + "\"><testcase name=\"refunds(int)[1]\" classname=\"a." + c + "\"/><testcase name=\"refunds(int)[2]\" classname=\"a."
+                    + c + "\"/><testcase name=\"plain()\" classname=\"a." + c + "\"/></testsuite>");
+        }
+        String r = withReports(Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: kt"), reports, files);
+        check("pr report: a Kotlin or Groovy test named with its parameters or its brackets is found, as a Java one is",
+                code == 0 && r.contains("- **satisfied** scenarios found, ran and passed: 3 of 3") && r.contains("`src/test/kotlin/a/KTest.kt#plain` passed"));
+        git(repo, "switch", "-q", "fix");
+    }
+
+    // Rules at the tip of the base branch that are not valid are one usage line that says where, with no exception's name.
+    private static void brokenRules(Path repo) throws IOException {
+        git(repo, "switch", "-q", "-c", "broken-rules", "main");
+        write(repo, ".agent/sdlc.yml", "delivery: [ : not yaml\n");
+        commit(repo, "broken rules");
+        git(repo, "update-ref", "refs/remotes/origin/broken", "broken-rules");
+        git(repo, "switch", "-q", "fix");
+        check("pr report: a base branch whose sdlc.yml is not valid is a usage error that names the file and the branch",
+                usage(Map.of("GITHUB_BASE_REF", "broken", "SDLC_PR_BODY", "Mandate: fix"), Map.of())
+                        && error.startsWith(".agent/sdlc.yml at the tip of the base branch origin/broken is not valid: YAML line 1") && !error.contains("Exception"));
     }
 
     private static Map<String, String> with(Map<String, String> env, String key, String value) {
@@ -433,6 +592,9 @@ final class PrReportTests {
         } catch (UsageException e) {
             error = e.getMessage();
             return true;
+        } catch (RuntimeException e) {
+            error = e.toString();
+            return false;
         }
     }
 
