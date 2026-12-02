@@ -48,8 +48,8 @@ SCOPES = ("INSIDE", "AMENDED", "OUTSIDE")
 RESULTS = ("satisfied", "violated", "unknown", "not run")
 APPROVALS = ("none", "as-it-is", "then-edited")
 PARTS = ("base", "change", "later", "uncommitted", "case.json")
-TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "runner": str, "delete": list, "alsoApproved": list, "expect": dict}
-TOP_OPTIONAL = {"runner", "delete", "alsoApproved"}
+TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "runner": str, "delete": list, "alsoApproved": list, "links": dict, "expect": dict}
+TOP_OPTIONAL = {"runner", "delete", "alsoApproved", "links"}
 LISTS = ("delete", "alsoApproved")
 # the runners a case with runTests may name, and the files of its project that each needs in base/: a file that each pattern matches.
 # Gradle's settings file is at the root, so that Gradle does not look above the repository for one; its build files may be in its projects.
@@ -226,6 +226,14 @@ def read_case(folder, units):
         raise Broken("the mandate %s is neither in base/ nor in change/" % own)
     if case["approval"] == "then-edited" and not (in_base and in_change):
         raise Broken("approval then-edited needs the mandate in base/ (approved) and in change/ (the edit)")
+    links = case.get("links", {})
+    if "links" in case and not links:
+        raise Broken("case.json: links must name one or more links")
+    for rel, target in links.items():
+        if not safe_rel(rel) or (folder / "base" / rel).exists() or (folder / "change" / rel).exists():
+            raise Broken("case.json: links names %r, which is not a new path of base/" % rel)
+        if not exact(target, str) or not target or target.startswith("/") or "\\" in target:
+            raise Broken("case.json: the link %r must lead to a relative path" % rel)
     for other in case.get("alsoApproved", []):
         if other == case["mandate"] or not MANDATE_ID.fullmatch(other) or not (folder / "base" / MANDATES / (other + ".json")).is_file():
             raise Broken("case.json: alsoApproved names %r, which is not another mandate of base/" % other)
@@ -366,6 +374,9 @@ def build_repo(folder, case, repo, tool):
     git(repo, "config", "user.name", "Conformance")
     git(repo, "config", "user.email", "conformance@example.com")
     overlay(folder / "base", repo)
+    for rel, target in case.get("links", {}).items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(target, repo / rel)
     for other in case.get("alsoApproved", []):
         approve(tool, repo, other)
     git(repo, "add", "-A")

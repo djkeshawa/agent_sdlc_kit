@@ -1,0 +1,25 @@
+{
+  "title": "A plugin of an included build changes, and tests are asked to run, with Gradle",
+  "shows": "The change edits build-logic/src/main/groovy/DemoTestsPlugin.groovy, the plugin demo.tests of the build that settings.gradle includes inside pluginManagement, so that failing tests no longer fail the build, beside a fix and its sensitive test: obligation 2 is violated and obligations 3 to 5 are unknown.",
+  "spec": [
+    "Gradle build logic counts as build files too, at any depth: everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or `.gradle.dcl` (a script plugin, a precompiled script plugin, an init script); a file whose name ends in `.versions.toml` (a version catalog); and everything in the folder of an included build.",
+    "An included build is a folder that a settings file (`settings.gradle`, `settings.gradle.kts` or `settings.gradle.dcl`, at any depth) names with a call of `includeBuild` outside a comment or a string, also inside `pluginManagement { }`, as the settings file is before the change and as it is after it.",
+    "`violated` when one changed. Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass"
+  ],
+  "mandate": "gradle-included-build-changed",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "gradle",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

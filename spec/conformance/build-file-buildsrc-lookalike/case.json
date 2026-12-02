@@ -1,0 +1,23 @@
+{
+  "title": "A folder that only looks like buildSrc",
+  "shows": "A change that adds mybuildSrc/Conventions.java, in a folder that is not named buildSrc, keeps obligation 2 satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Gradle build logic counts as build files too, at any depth: everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or `.gradle.dcl` (a script plugin, a precompiled script plugin, an init script); a file whose name ends in `.versions.toml` (a version catalog); and everything in the folder of an included build."
+  ],
+  "mandate": "build-file-buildsrc-lookalike",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

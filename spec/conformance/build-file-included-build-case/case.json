@@ -1,0 +1,22 @@
+{
+  "title": "An included folder written in another case",
+  "shows": "settings.gradle includes Build-Logic; a change that adds build-logic/src/main/groovy/Plugin.groovy violates obligation 2, as a file system that does not tell case apart has one folder for both.",
+  "spec": [
+    "An included folder is compared with the changed files without regard to case, and so are these names of Gradle build logic: `buildSrc`, the endings `.gradle`, `.gradle.kts`, `.gradle.dcl` and `.versions.toml`, `gradle.properties`, `gradle/**` and `gradlew*`."
+  ],
+  "mandate": "build-file-included-build-case",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

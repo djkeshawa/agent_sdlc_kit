@@ -1,0 +1,24 @@
+{
+  "title": "A file added in buildSrc",
+  "shows": "A change that adds buildSrc/src/main/java/Conventions.java violates obligation 2: everything in buildSrc is Gradle build logic.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Gradle build logic counts as build files too, at any depth: everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or `.gradle.dcl` (a script plugin, a precompiled script plugin, an init script); a file whose name ends in `.versions.toml` (a version catalog); and everything in the folder of an included build.",
+    "`violated` when one changed."
+  ],
+  "mandate": "build-file-buildsrc",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

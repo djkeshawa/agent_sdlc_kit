@@ -1,0 +1,22 @@
+{
+  "title": "An included build after a Groovy dollar-slashy string",
+  "shows": "settings.gradle holds a dollar-slashy string with /* in it, then includeBuild 'logic'; a change that adds logic/src/main/groovy/Plugin.groovy violates obligation 2, as the /* is in a string, not the start of a comment.",
+  "spec": [
+    "A string there is text in quotes or in three quotes, and in Groovy also text between `$/` and `/$`; a comment runs from `//` to the end of its line, or from `/*` to `*/`, and in a Kotlin settings file (`.kts`) such comments nest."
+  ],
+  "mandate": "build-file-included-build-dollar-slashy",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

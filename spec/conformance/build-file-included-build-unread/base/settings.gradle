@@ -1,0 +1,3 @@
+rootProject.name = 'demo'
+def logic = 'build-logic'
+includeBuild(logic)

@@ -1,0 +1,22 @@
+{
+  "title": "A sample that includes the build above it",
+  "shows": "lib/sample/settings.gradle includes the build in lib/ with includeBuild '..'; a change that edits lib/app.txt keeps obligation 2 satisfied, as that folder holds the sample's own settings file.",
+  "spec": [
+    "A folder outside the repository is no included build, nor is the folder of the settings file or a folder above it (a sample that includes the build it shows): the files there are the code that build runs, and a build file among them counts by its name."
+  ],
+  "mandate": "build-file-included-build-above",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

@@ -50,7 +50,8 @@ public final class Integrity {
     private static final Pattern PIPELINE = Pattern.compile(
             "\\.github/workflows/.*|(?:.*/)?Jenkinsfile[^/]*|\\.gitlab-ci\\.yml|(?:.*/)?azure-pipelines[^/]*\\.ya?ml|\\.circleci/.*|bitbucket-pipelines\\.yml|\\.buildkite/.*");
     private static final Pattern BUILD = Pattern.compile(
-            "(?:.*/)?(?:pom\\.xml|build\\.gradle(?:\\.kts)?|settings\\.gradle(?:\\.kts)?|gradle\\.properties|tsconfig[^/]*\\.json|vitest\\.config\\.[^/]+|jest\\.config\\.[^/]+|Makefile|Dockerfile[^/]*)");
+            "(?:.*/)?(?:pom\\.xml|build\\.gradle(?:\\.kts)?|settings\\.gradle(?:\\.kts)?|gradle\\.properties|gradlew[^/]*|tsconfig[^/]*\\.json|vitest\\.config\\.[^/]+|jest\\.config\\.[^/]+"
+                    + "|Makefile|Dockerfile[^/]*)|(?:.*/)?gradle/.*");
     private static final Pattern SCRIPT_FILE = Pattern.compile(".*\\.(?:sh|bash|ps1|cmd|bat)|(?:.*/)?\\.mvn/maven\\.config|(?:.*/)?vite\\.config\\.[^/]+");
     private static final Pattern MIGRATION = Pattern.compile("(?:.*/)?(?:db/migration|migrations|alembic/versions|db/changelog)/.*|.*\\.sql");
     private static final Pattern CHANGELOG_EXTENSION = Pattern.compile("\\.(?:xml|ya?ml|json)$");
@@ -74,8 +75,19 @@ public final class Integrity {
         return path.equals("package.json") || path.endsWith("/package.json");
     }
 
-    private static boolean buildOrScript(String path) {
-        return BUILD.matcher(path).matches() || PIPELINE.matcher(path).matches() || SCRIPT_FILE.matcher(path).matches() || isPackageJson(path);
+    private static boolean build(String path) {
+        return BUILD.matcher(path).matches() || GradleBuilds.NAMED.matcher(path).matches();
+    }
+
+    private boolean buildOrScript(String path) {
+        return build(path) || PIPELINE.matcher(path).matches() || SCRIPT_FILE.matcher(path).matches() || isPackageJson(path) || gradle().including(path) != null;
+    }
+
+    private GradleBuilds.Logic gradle;
+
+    private GradleBuilds.Logic gradle() {
+        if (gradle == null) gradle = GradleBuilds.of(change);
+        return gradle;
     }
 
     public static final int LONGEST = 2000;
@@ -1870,8 +1882,18 @@ public final class Integrity {
 
     private void buildConfiguration() {
         for (Change.File f : change.files) {
-            if (BUILD.matcher(f.path()).matches()) {
+            GradleBuilds.Included in = build(f.path()) ? null : gradle().including(f.path());
+            GradleBuilds.Included perhaps = build(f.path()) || in != null ? null : gradle().perhaps(f.path());
+            GradleBuilds.Unread unread = build(f.path()) || in != null || perhaps != null ? null : gradle().mayHold(f.path());
+            if (build(f.path())) {
                 note("build configuration changed", f.path(), word(f.status()));
+            } else if (in != null) {
+                note("build configuration changed", f.path(), word(f.status()) + ", " + in.why());
+            } else if (perhaps != null) {
+                note("build configuration may have changed", f.path(), word(f.status()) + ", " + perhaps.why());
+            } else if (unread != null) {
+                note("build configuration may have changed", f.path(), word(f.status()) + ", in a folder with a build of its own, which may be the build that " + unread.settings()
+                        + " includes with " + unread.call());
             } else if (isPackageJson(f.path())) {
                 Set<String> scripts = changedKeys(section(before(f.path()), "scripts"), section(after(f.path()), "scripts"));
                 if (!scripts.isEmpty()) note("build configuration changed", f.path(), "scripts changed: " + String.join(", ", scripts));

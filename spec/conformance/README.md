@@ -24,7 +24,7 @@ nothing else:
 | `uncommitted/` | no | Files written into the working tree after the change is committed, and not committed |
 | `case.json` | yes | The mandate's id, the approvals, the files the change deletes, and the verdict |
 
-A case holds plain files only: no link and no `.git`, anywhere. Copy them byte for byte. The
+A case holds plain files only: no link and no `.git`, anywhere (a link the case needs is named in `links`). Copy them byte for byte. The
 mandates lock a test by its git blob id, so a changed line ending changes the verdict.
 (`.gitattributes` here keeps git from changing them on checkout.)
 
@@ -41,6 +41,7 @@ mandates lock a test by its git blob id, so a changed line ending changes the ve
 | `runner` | when `runTests` is `true`, and only then | `maven`, `gradle` or `vitest`: what the case's project is built with. `base/` holds that project, as small as it can be: for `maven` a `pom.xml` at its root; for `gradle` a `settings.gradle` or `settings.gradle.kts` at its root (so that Gradle does not look above the repository for one) and a `build.gradle` or `build.gradle.kts`, at its root or in the folder of a project; for `vitest` a `package.json` at its root that names `vitest` among its dependencies; and the sources. `base/` or `change/` holds at least one test file (under `src/test/java/` for Maven and Gradle, named `*.test.js` or the like for Vitest) |
 | `delete` | no | The paths of `base/` that the change deletes |
 | `alsoApproved` | no | The ids of other mandates of `base/` that are approved as `base/` has them, before the base is committed (step 2) |
+| `links` | no | Links made in the base, before it is committed (step 2): an object whose keys are the links' paths, none of them a path of `base/` or `change/`, and whose values are the relative paths they lead to |
 | `expect` | yes | The verdict, below |
 
 `expect`:
@@ -84,7 +85,7 @@ configuration (`GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`), as the kit'
 
 1. Make an empty folder and `git init -b main` in it. Set `git config core.autocrlf false`, and a
    user name and email.
-2. Copy `base/` into it. Approve each mandate of `alsoApproved`. `git add -A`, `git commit -m base`.
+2. Copy `base/` into it. Make each link of `links` (`ln -s TARGET PATH`). Approve each mandate of `alsoApproved`. `git add -A`, `git commit -m base`.
 3. `git switch -c change`.
 4. If `approval` is `then-edited`: approve the mandate now.
 5. Copy `change/` over the files. Delete each path of `delete`.
@@ -284,8 +285,23 @@ case, as no test runs.
 | `build-file-vitest-config` | as it is | The change adds `vitest.config.ts`: obligation 2 `violated` | the same |
 | `build-file-pnpm-lock` | as it is | The change adds `pnpm-lock.yaml`: obligation 2 `violated` | the same |
 | `build-file-lookalike` | as it is | The change adds `notes/pom.xml.md`: obligation 2 `satisfied` | the same |
+| `build-file-buildsrc` | as it is | The change adds `buildSrc/src/main/java/Conventions.java`: obligation 2 `violated` | "Gradle build logic counts as build files too, ..." |
+| `build-file-kotlin-script` | as it is | The change adds `conventions/java.gradle.kts`, outside `gradle/`: obligation 2 `violated` | the same |
+| `build-file-version-catalog` | as it is | The change adds `catalog/deps.versions.toml`: obligation 2 `violated` | the same |
+| `build-file-buildsrc-lookalike` | as it is | The change adds `mybuildSrc/Conventions.java`: obligation 2 `satisfied` | the same |
+| `build-file-included-build` | as it is | `settings.gradle.kts` holds `includeBuild("plugins")`; the change adds `plugins/src/main/kotlin/Conventions.kt`: obligation 2 `violated` | the same; "An included build is ..."; "Its argument names the folder when ..." |
+| `build-file-included-build-above` | as it is | `lib/sample/settings.gradle` holds `includeBuild '..'`; the change edits `lib/app.txt`: obligation 2 `satisfied` | "A folder outside the repository is no included build, nor is the folder of the settings file or a folder above it ..." |
+| `build-file-included-build-unread` | as it is | `settings.gradle` includes a build named by a variable, and `build-logic/` holds a `build.gradle`; the change adds `build-logic/src/main/java/Conventions.java`: obligation 2 `unknown`, exit 0 | "Any other argument ... name a folder the verifier cannot read."; "So where no build file changed and a script names a folder the verifier cannot read, ..." |
+| `build-file-included-build-unread-elsewhere` | as it is | The same settings; the change edits `src/app.txt`, in no folder with a build of its own: obligation 2 `satisfied` | "So where no build file changed ..." |
+| `build-file-included-build-dollar-slashy` | as it is | `settings.gradle` holds a Groovy `$/ ... /$` string with `/*` in it, then `includeBuild 'logic'`; the change adds `logic/src/main/groovy/Plugin.groovy`: obligation 2 `violated` | "A string there is text in quotes or in three quotes, and in Groovy also text between `$/` and `/$`; ..." |
+| `build-file-included-build-commented` | as it is | `settings.gradle` holds `// includeBuild 'old-logic'`; the change adds `old-logic/src/main/groovy/Plugin.groovy`: obligation 2 `unknown`, exit 0 | "The reading of comments and strings is not Groovy's or Kotlin's own ..." |
+| `build-file-included-build-link` | as it is | `settings.gradle` includes `build-logic`, a link (`links`) to `tools/build-logic`; the change adds `tools/build-logic/src/main/groovy/Plugin.groovy`: obligation 2 `violated` | "Links are followed, ..." |
+| `build-file-included-build-case` | as it is | `settings.gradle` holds `includeBuild 'Build-Logic'`; the change adds `build-logic/src/main/groovy/Plugin.groovy`: obligation 2 `violated` | "An included folder is compared with the changed files without regard to case, ..." |
 
 Each build-file case changes one name only, so a verifier that misses one name fails its case.
+Whether a verifier reads a settings file as it was before the change is pinned by no case: a
+change that edits a settings file has changed a build file, so obligation 2 is `violated` either
+way. The kit's self tests check that the files of a build the change stops including are listed.
 
 ## The cases that run tests
 
@@ -373,10 +389,18 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `gradle-witness-kotlin-test-prefix` | gradle | The same with `src/test/kotlin/demo/TestCalcKt.kt`, a name that begins with `Test` | the same |
 | `gradle-witness-new-helper` | gradle | The new test takes its expected value from a helper the change adds, `src/test/java/demo/Expected.java`; the helper is a test support file, so it is beside the test before the change: sensitive, obligation 5 `satisfied` | "A Maven or Gradle test support file is any file whose path holds `src/test/`." |
 | `gradle-build-changed` | gradle | As `maven-build-changed`, with `build.gradle` edited | the row of obligation 2 |
+| `gradle-buildsrc-changed` | gradle | As `gradle-build-changed`, with `buildSrc/src/main/groovy/TestConventions.groovy` edited (the class the build configures its task `test` with; the change makes a failing test no longer fail the build) | "Gradle build logic counts as build files too, ..."; the row of obligation 2 |
+| `gradle-included-build-changed` | gradle | The same with `build-logic/src/main/groovy/DemoTestsPlugin.groovy` edited, the plugin of the build that `settings.gradle` includes inside `pluginManagement { }` | the same; "An included build is ..." |
+| `gradle-script-plugin-changed` | gradle | The same with `ignoreFailures = true` added to `ci/tests.gradle`, which `build.gradle` applies with `apply from:` | the same |
 | `gradle-kotlin-dsl` | gradle | The project is built by `build.gradle.kts` and `settings.gradle.kts`: the scenario the change adds is found, `satisfied`, 1 sensitive | "The nearest folder above it that holds ..." |
 | `gradle-multi-project-own-task` | gradle | The scenario is in the project `core`; the project `core:extra`, in a folder below it, has tests that do not compile, and `core`'s tests run after those are compiled where both are in the run. Only `core`'s task `test` runs: `satisfied` | "For Gradle, the verifier runs the task `test` of the test's project, ..." |
 | `gradle-project-below-maven-build` | gradle | The root holds a `pom.xml` and the settings of a Gradle build whose project `app` has a `build.gradle`: the nearest build file above `app`'s tests is Gradle's, Gradle runs them, `satisfied` | "The nearest folder above it that holds ..." |
 | `maven-beside-gradle-build` | maven | The root holds a `pom.xml` and a Gradle build begun beside it that names no JUnit: the folder of both is Maven's, Maven runs the tests (Gradle could not compile them), `satisfied` | the same |
+
+In the cases whose build changed (`maven-build-changed`, `gradle-build-changed` and the three
+after it) the verifier runs no test, so Gradle does not run in them. Their projects are real all
+the same: in the three, Gradle 9.9.2 builds the project on both sides, and the edited build logic
+makes a failing test no longer fail the build.
 
 Where a Maven case has a Vitest twin, only the runner differs, so a verifier whose Maven side and
 Vitest side disagree fails one of the pair. A Gradle case named like a Maven case holds that

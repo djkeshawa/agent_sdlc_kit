@@ -1,0 +1,23 @@
+{
+  "title": "An included build at a place the verifier cannot read",
+  "shows": "settings.gradle includes a build with includeBuild(logic), a variable; a change that adds build-logic/src/main/java/Conventions.java, in a folder that holds a build.gradle, makes obligation 2 unknown, and the command does not fail.",
+  "spec": [
+    "Any other argument (a variable, another call, an absolute path), and an `includeBuild` in a Gradle script that is not a settings file (a script a settings file applies), name a folder the verifier cannot read.",
+    "So where no build file changed and a script names a folder the verifier cannot read, obligation 2 is `unknown` when a changed file is in a folder that holds a `build.gradle*` or `settings.gradle*` file, before the change or after it, other than the repository's root and, for a settings file, its own folder and the folders above it; obligations 3 to 5 are then `unknown` as well (`not run` when no test was asked to run)."
+  ],
+  "mandate": "build-file-included-build-unread",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}
