@@ -132,6 +132,15 @@ does the including, makes the line `unknown`, and the lines of the test run `unk
 multi-project build with such an `includeBuild`, that is every change to a subproject's folder;
 write the folder as plain text to have a verdict.
 
+The check reads comments and strings of a settings file well enough for common files (Groovy's
+`$/ ... /$` strings, Kotlin's nested comments), but it is no Groovy parser. So an `includeBuild` it
+takes for part of a comment or a string, and that looks like a call (`// includeBuild 'old'`),
+still counts: a change to a file in the folder it names makes the line `unknown`, not `violated`.
+Delete such a comment, or write it without the quotes, to have a verdict. Links are followed as
+git holds them: an included folder that is a link includes the folder it leads to, and links in
+`buildSrc/` or in an included build, or with a build file's name, count where they lead. Folder
+names and Gradle's file names are compared without regard to case, as macOS and Windows do.
+
 The line of the scenarios and the line of what must stay true read every run the check made of
 the test's file after the change: their own run, and the runs the last line made of a file the
 change adds or edits. A test that fails in any of them fails, and the detail says in how many runs;

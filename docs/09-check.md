@@ -909,7 +909,9 @@ Claude Code, in `.claude/settings.json`:
   adds to each of these files are read for tests switched off by the build (`ignoreFailures =
   true`, `-x test`, `-DskipTests`), which is a problem. Where a settings file computes the folder
   of an included build, a changed file that may be in it is a note, "build configuration may have
-  changed", and its lines are not read so.
+  changed", and its lines are not read so; so is a file in a folder that an `includeBuild` names
+  where the check reads a comment or a string, and a file where a link of such a build leads. The
+  Gradle names and included folders are compared without regard to case.
 - Test files are never read whole, so their size does not matter. Only build and configuration
   files are read whole (a pom, `package.json`, a coverage configuration); one larger than 2 MB
   is not read, and is a problem ("too large to scan").

@@ -1883,11 +1883,14 @@ public final class Integrity {
     private void buildConfiguration() {
         for (Change.File f : change.files) {
             GradleBuilds.Included in = build(f.path()) ? null : gradle().including(f.path());
-            GradleBuilds.Unread unread = build(f.path()) || in != null ? null : gradle().mayHold(f.path());
+            GradleBuilds.Included perhaps = build(f.path()) || in != null ? null : gradle().perhaps(f.path());
+            GradleBuilds.Unread unread = build(f.path()) || in != null || perhaps != null ? null : gradle().mayHold(f.path());
             if (build(f.path())) {
                 note("build configuration changed", f.path(), word(f.status()));
             } else if (in != null) {
-                note("build configuration changed", f.path(), word(f.status()) + ", in " + in.folder() + ", a build that " + in.settings() + " includes");
+                note("build configuration changed", f.path(), word(f.status()) + ", " + in.why());
+            } else if (perhaps != null) {
+                note("build configuration may have changed", f.path(), word(f.status()) + ", " + perhaps.why());
             } else if (unread != null) {
                 note("build configuration may have changed", f.path(), word(f.status()) + ", in a folder with a build of its own, which may be the build that " + unread.settings()
                         + " includes with " + unread.call());

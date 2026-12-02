@@ -38,7 +38,7 @@ final class BuildLogicTests {
             includeBuild('libs/plugins') // plugins of the libraries
             // includeBuild 'commented-out'
             /* includeBuild 'blocked-out' */
-            println "includeBuild 'in-a-string'"
+            // the includeBuild calls name the builds of plugins
             settings.includeBuild(file("tools/conventions"))
             includeBuild "$rootDir/more-logic"
             includeBuild("${settingsDir}/braced/")
@@ -51,17 +51,119 @@ final class BuildLogicTests {
         Config savedCfg = Ctx.cfg;
         Path literal = Files.createTempDirectory("sdlc-buildlogic").toRealPath();
         Path unread = Files.createTempDirectory("sdlc-buildlogic-unread").toRealPath();
+        Path hidden = Files.createTempDirectory("sdlc-buildlogic-hidden").toRealPath();
+        Path links = Files.createTempDirectory("sdlc-buildlogic-links").toRealPath();
+        Path above = Files.createTempDirectory("sdlc-buildlogic-above").toRealPath();
         try {
             Trusted.env = name -> null;
             literal(literal);
             unread(unread);
+            hidden(hidden);
+            links(links);
+            above(above);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
-            delete(literal);
-            delete(unread);
+            for (Path p : List.of(literal, unread, hidden, links, above)) delete(p);
         }
+    }
+
+    // A settings file of one line over the base, committed, and what obligation 2 says of a change to one file.
+    private static String with(Path repo, String settings, String text, String changed) throws IOException {
+        write(repo, settings, text);
+        commit(repo, text);
+        String said = obligation2(repo, changed);
+        Files.delete(repo.resolve(settings));
+        commit(repo, "without " + settings);
+        return said;
+    }
+
+    private static void hidden(Path repo) throws IOException {
+        write(repo, "logic/src/main/groovy/Plugin.groovy", "class Plugin {}\n");
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        base(repo);
+        String logic = "logic/src/main/groovy/Plugin.groovy";
+        check("build logic: a dollar-slashy string that holds /* is a string: the includeBuild after it is read",
+                with(repo, "settings.gradle", "def note = $/\n  the plugins live in logic/* see the docs\n/$\nincludeBuild 'logic'\n", logic).equals("violated"));
+        for (String form : List.of("def r = ~/[^']+/; includeBuild 'logic'\n", "this.\"includeBuild\"('logic')\n", "println \"${includeBuild('logic')}\"\n",
+                "// includeBuild 'logic'\n")) {
+            check("build logic: " + form.strip() + " may include logic", with(repo, "settings.gradle", form, logic).equals("unknown"));
+        }
+        check("build logic: in Kotlin a block comment nests, and an includeBuild in it may include logic",
+                with(repo, "settings.gradle.kts", "/* the logic build /* was */ includeBuild(\"logic\") */\nrootProject.name = \"demo\"\n", logic).equals("unknown"));
+        check("build logic: a word includeBuild in prose is not a call", with(repo, "settings.gradle", "// see includeBuild in the docs\nrootProject.name = 'demo'\n", logic).equals("satisfied"));
+        check("build logic: an includeBuild in a string with an argument that is no plain path is unread",
+                with(repo, "settings.gradle", "println \"includeBuild 'logic' is gone\"\n", logic).equals("satisfied"));
+        write(repo, "logic/build.gradle", "plugins { id 'groovy-gradle-plugin' }\n");
+        commit(repo, "logic is a build");
+        check("build logic: and so a folder with a build of its own may be the build it includes",
+                with(repo, "settings.gradle", "println \"includeBuild 'logic' is gone\"\n", logic).equals("unknown"));
+        check("build logic: a Groovy settings file's block comments do not nest",
+                with(repo, "settings.gradle", "/* a /* b */ includeBuild 'logic'\n", logic).equals("violated"));
+        check("build logic: includeBuild 'Logic' names the folder logic, without regard to case",
+                with(repo, "settings.gradle", "includeBuild 'Logic'\n", logic).equals("violated"));
+    }
+
+    private static void links(Path repo) throws IOException {
+        write(repo, "tools/build-logic/src/Plugin.groovy", "class Plugin {}\n");
+        write(repo, "tools/other/src/Plugin.groovy", "class Plugin {}\n");
+        write(repo, "config/settings.gradle", "includeBuild 'logic'\n");
+        write(repo, "logic/src/A.groovy", "class A {}\n");
+        write(repo, "common/Shared.java", "class Shared {}\n");
+        write(repo, "shared/Shared.groovy", "class Shared {}\n");
+        write(repo, "conf/root.build", "plugins { id 'java' }\n");
+        write(repo, "app/src/App.java", "class App {}\n");
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        try {
+            Files.createSymbolicLink(repo.resolve("build-logic"), Path.of("tools/build-logic"));
+        } catch (UnsupportedOperationException | IOException e) {
+            System.out.println("(the self tests of links were not run: this file system makes no link: " + e.getMessage() + ")");
+            return;
+        }
+        Files.createSymbolicLink(repo.resolve("settings.gradle"), Path.of("config/settings.gradle"));
+        Files.createSymbolicLink(repo.resolve("tools/build-logic/shared"), Path.of("../../common"));
+        Files.createDirectories(repo.resolve("buildSrc/src"));
+        Files.createSymbolicLink(repo.resolve("buildSrc/src/Shared.groovy"), Path.of("../../shared/Shared.groovy"));
+        Files.createDirectories(repo.resolve("app"));
+        Files.createSymbolicLink(repo.resolve("app/build.gradle"), Path.of("../conf/root.build"));
+        Files.createSymbolicLink(repo.resolve("tools/build-logic/away"), Path.of("../../../elsewhere"));
+        write(repo, "settings-more/settings.gradle", "includeBuild '../build-logic'\n");
+        base(repo);
+        check("build logic: a file where an included folder's link leads is in the included build", obligation2(repo, "tools/build-logic/src/Plugin.groovy").equals("violated"));
+        check("build logic: a settings file reached by a link is read from the link's folder", obligation2(repo, "logic/src/A.groovy").equals("violated"));
+        check("build logic: a file where a link inside an included build leads counts", obligation2(repo, "common/Shared.java").equals("violated"));
+        check("build logic: and where a link in buildSrc leads", obligation2(repo, "shared/Shared.groovy").equals("violated"));
+        check("build logic: and where a link with a build file's name leads", obligation2(repo, "conf/root.build").equals("violated"));
+        check("build logic: a folder no link leads to is not build logic", obligation2(repo, "tools/other/src/Plugin.groovy").equals("satisfied")
+                && obligation2(repo, "app/src/App.java").equals("satisfied"));
+        Files.delete(repo.resolve("build-logic"));
+        Files.createSymbolicLink(repo.resolve("build-logic"), Path.of("tools/other"));
+        String retargeted = verdict(repo, true);
+        check("build logic: a change that only points the link of an included folder elsewhere changes build logic",
+                retargeted.contains("violated  build files and test configuration are unchanged") && retargeted.contains("              build-logic ("));
+        reset(repo);
+    }
+
+    // The folder of a settings file, and those above it, are the build that does the including; a path that leaves the repository names no folder of it.
+    private static void above(Path repo) throws IOException {
+        write(repo, "lib/build.gradle", "plugins { id 'java' }\n");
+        write(repo, "lib/sample/build.gradle", "plugins { id 'java' }\n");
+        write(repo, "other/build.gradle", "plugins { id 'java' }\n");
+        write(repo, "logic/src/A.java", "class A {}\n");
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        base(repo);
+        String computed = "def logic = 'build-logic'\nincludeBuild(logic)\n";
+        check("build logic: an unread include of a settings file below the root leaves its own folder out", with(repo, "lib/sample/settings.gradle", computed, "lib/sample/src/A.java").equals("satisfied"));
+        check("build logic: and the folders above it", with(repo, "lib/sample/settings.gradle", computed, "lib/src/A.java").equals("satisfied"));
+        check("build logic: but not another folder with a build of its own", with(repo, "lib/sample/settings.gradle", computed, "other/src/A.java").equals("unknown"));
+        check("build logic: a settings file below the root that includes the folder above it does not make it build logic",
+                with(repo, "lib/sample/settings.gradle", "includeBuild '..'\n", "lib/src/A.java").equals("satisfied"));
+        check("build logic: nor one that includes its own folder", with(repo, "lib/settings.gradle", "includeBuild '.'\n", "lib/src/A.java").equals("satisfied"));
+        check("build logic: a path that leaves the repository names no folder of it", with(repo, "settings.gradle", "includeBuild '../logic'\n", "logic/src/A.java").equals("satisfied"));
     }
 
     private static void literal(Path repo) throws IOException {
@@ -86,9 +188,15 @@ final class BuildLogicTests {
                 "more-logic/src/B.java", "braced/src/B.java", "shared/src/C.java", "kotlin/kbuild/src/main/kotlin/D.kt")) {
             check("build logic: " + inBuild + " is in a build that a settings file includes", obligation2(repo, inBuild).equals("violated"));
         }
-        for (String not : List.of("commented-out/E.java", "blocked-out/E.java", "in-a-string/F.java", "sample/src/H.java", "kotlin/src/main/kotlin/K.kt", "build-logic-old/A.java")) {
+        for (String not : List.of("calls/F.java", "sample/src/H.java", "kotlin/src/main/kotlin/K.kt", "build-logic-old/A.java")) {
             check("build logic: " + not + " is in no included build", obligation2(repo, not).equals("satisfied"));
         }
+        for (String hidden : List.of("commented-out/E.java", "blocked-out/E.java")) {
+            check("build logic: " + hidden + " is in a folder an includeBuild in a comment names, so it may be in an included build", obligation2(repo, hidden).equals("unknown"));
+        }
+        check("build logic: and Build-Logic, BUILDSRC and .GRADLE are Gradle's names without regard to case", obligation2(repo, "Build-Logic/src/A.java").equals("violated")
+                && obligation2(repo, "app/BUILDSRC/A.java").equals("violated") && obligation2(repo, "ci/Tests.GRADLE").equals("violated")
+                && obligation2(repo, "catalog/Deps.Versions.Toml").equals("violated"));
 
         write(repo, "build-logic/src/main/java/Conventions.java", "class Conventions { int skip; }\n");
         String edited = verdict(repo, true);

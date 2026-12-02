@@ -221,7 +221,9 @@ ends in `.versions.toml` (a version catalog); and everything in the folder of an
 An included build is a folder that a settings file (`settings.gradle`, `settings.gradle.kts` or
 `settings.gradle.dcl`, at any depth) names with a call of `includeBuild` outside a comment or a
 string, also inside `pluginManagement { }`, as the settings file is before the change and as it is
-after it. Its argument names the folder when it is a relative path in quotes, with no `\` and no
+after it. A string there is text in quotes or in three quotes, and in Groovy also text between
+`$/` and `/$`; a comment runs from `//` to the end of its line, or from `/*` to `*/`, and in
+a Kotlin settings file (`.kts`) such comments nest. Its argument names the folder when it is a relative path in quotes, with no `\` and no
 `$` but, in double quotes, a leading `$rootDir/` or `$settingsDir/` (also written with braces),
 or `file()` of one: the path is taken from the settings file's folder. A folder outside the repository is no included
 build, nor is the folder of the settings file or a folder above it (a sample that includes the
@@ -234,7 +236,23 @@ build that includes it. So where no build file changed and a script names a fold
 cannot read, obligation 2 is `unknown` when a changed file is in a folder that holds a
 `build.gradle*` or `settings.gradle*` file, before the change or after it, other than the
 repository's root and, for a settings file, its own folder and the folders above it; obligations
-3 to 5 are then `unknown` as well (`not run` when no test was asked to run).
+3 to 5 are then `unknown` as well (`not run` when no test was asked to run). The reading of
+comments and strings is not Groovy's or Kotlin's own (a slashy string such as `/[^']+/` is not
+known as one), so every `includeBuild` that it takes for part of a comment or a string, and that
+is followed by `(`, `'` or `"` as a call is, is read as well: an argument that names a folder by
+the rule above names a folder that may be an included build, and where no build file changed,
+obligation 2 is `unknown` when a changed file is in it, with obligations 3 to 5 as above; any
+other argument names a folder the verifier cannot read. The word `includeBuild` followed by
+anything else (in prose) is not read. Links are followed, as the trees before and after the
+change hold them: where a part of an included folder's path is a link, the folder the link
+leads to is included as well (and so for a folder that may be an included build); a link that is the path of an included folder is in it; where a
+link inside an included build or inside `buildSrc` leads, and where a link that has the name of
+a Gradle build file leads, is build logic too; and a settings file reached by a link named
+`settings.gradle*` is read from the link's folder too. A link that leads out
+of the repository is not followed. An included folder is compared with the changed files without
+regard to case, and so are these names of Gradle build logic: `buildSrc`, the endings `.gradle`,
+`.gradle.kts`, `.gradle.dcl` and `.versions.toml`, `gradle.properties`, `gradle/**` and
+`gradlew*`.
 
 Exit code, for a mandate that was judged: 1 when scope is `OUTSIDE` or any obligation is
 `violated`; 0 otherwise. A mandate that cannot be read or is not valid is not judged: the

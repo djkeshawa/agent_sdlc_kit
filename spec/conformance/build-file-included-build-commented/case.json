@@ -1,0 +1,22 @@
+{
+  "title": "An includeBuild in a comment",
+  "shows": "settings.gradle holds // includeBuild 'old-logic'; a change that adds old-logic/src/main/groovy/Plugin.groovy makes obligation 2 unknown, as the reading of comments may be wrong, and the command does not fail.",
+  "spec": [
+    "The reading of comments and strings is not Groovy's or Kotlin's own (a slashy string such as `/[^']+/` is not known as one), so every `includeBuild` that it takes for part of a comment or a string, and that is followed by `(`, `'` or `\"` as a call is, is read as well: an argument that names a folder by the rule above names a folder that may be an included build, and where no build file changed, obligation 2 is `unknown` when a changed file is in it, with obligations 3 to 5 as above; any other argument names a folder the verifier cannot read."
+  ],
+  "mandate": "build-file-included-build-commented",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

@@ -85,10 +85,11 @@ final class MandateVerdict {
         List<String> build = new ArrayList<>(), maybe = new ArrayList<>();
         for (Change.File f : change.files) {
             String p = f.path();
-            GradleBuilds.Included in = gradle.including(p);
+            GradleBuilds.Included in = gradle.including(p), perhaps = gradle.perhaps(p);
             GradleBuilds.Unread unread = gradle.mayHold(p);
             if (BUILD.matcher(p).matches() || GradleBuilds.NAMED.matcher(p).matches()) build.add(p);
-            else if (in != null) build.add(p + " (in " + in.folder() + ", a build that " + in.settings() + " includes)");
+            else if (in != null) build.add(p + " (" + in.why() + ")");
+            else if (perhaps != null) maybe.add(p + " (" + perhaps.why() + ")");
             else if (unread != null) maybe.add(p + " (in a folder with a build of its own, which may be the build that " + unread.settings() + " includes with "
                     + unread.call() + ": this check cannot read that as a folder)");
         }

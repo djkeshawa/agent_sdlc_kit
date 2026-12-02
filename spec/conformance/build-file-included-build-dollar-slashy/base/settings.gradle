@@ -1,0 +1,5 @@
+def note = $/
+  the plugins live in logic/* see the docs
+/$
+includeBuild 'logic'
+rootProject.name = 'demo'

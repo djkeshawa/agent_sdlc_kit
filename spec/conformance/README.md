@@ -24,7 +24,7 @@ nothing else:
 | `uncommitted/` | no | Files written into the working tree after the change is committed, and not committed |
 | `case.json` | yes | The mandate's id, the approvals, the files the change deletes, and the verdict |
 
-A case holds plain files only: no link and no `.git`, anywhere. Copy them byte for byte. The
+A case holds plain files only: no link and no `.git`, anywhere (a link the case needs is named in `links`). Copy them byte for byte. The
 mandates lock a test by its git blob id, so a changed line ending changes the verdict.
 (`.gitattributes` here keeps git from changing them on checkout.)
 
@@ -41,6 +41,7 @@ mandates lock a test by its git blob id, so a changed line ending changes the ve
 | `runner` | when `runTests` is `true`, and only then | `maven`, `gradle` or `vitest`: what the case's project is built with. `base/` holds that project, as small as it can be: for `maven` a `pom.xml` at its root; for `gradle` a `settings.gradle` or `settings.gradle.kts` at its root (so that Gradle does not look above the repository for one) and a `build.gradle` or `build.gradle.kts`, at its root or in the folder of a project; for `vitest` a `package.json` at its root that names `vitest` among its dependencies; and the sources. `base/` or `change/` holds at least one test file (under `src/test/java/` for Maven and Gradle, named `*.test.js` or the like for Vitest) |
 | `delete` | no | The paths of `base/` that the change deletes |
 | `alsoApproved` | no | The ids of other mandates of `base/` that are approved as `base/` has them, before the base is committed (step 2) |
+| `links` | no | Links made in the base, before it is committed (step 2): an object whose keys are the links' paths, none of them a path of `base/` or `change/`, and whose values are the relative paths they lead to |
 | `expect` | yes | The verdict, below |
 
 `expect`:
@@ -84,7 +85,7 @@ configuration (`GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`), as the kit'
 
 1. Make an empty folder and `git init -b main` in it. Set `git config core.autocrlf false`, and a
    user name and email.
-2. Copy `base/` into it. Approve each mandate of `alsoApproved`. `git add -A`, `git commit -m base`.
+2. Copy `base/` into it. Make each link of `links` (`ln -s TARGET PATH`). Approve each mandate of `alsoApproved`. `git add -A`, `git commit -m base`.
 3. `git switch -c change`.
 4. If `approval` is `then-edited`: approve the mandate now.
 5. Copy `change/` over the files. Delete each path of `delete`.
@@ -289,9 +290,13 @@ case, as no test runs.
 | `build-file-version-catalog` | as it is | The change adds `catalog/deps.versions.toml`: obligation 2 `violated` | the same |
 | `build-file-buildsrc-lookalike` | as it is | The change adds `mybuildSrc/Conventions.java`: obligation 2 `satisfied` | the same |
 | `build-file-included-build` | as it is | `settings.gradle.kts` holds `includeBuild("plugins")`; the change adds `plugins/src/main/kotlin/Conventions.kt`: obligation 2 `violated` | the same; "An included build is ..."; "Its argument names the folder when ..." |
-| `build-file-included-build-above` | as it is | `sample/settings.gradle` holds `includeBuild '..'`; the change edits `src/app.txt`: obligation 2 `satisfied` | "A folder outside the repository is no included build, nor is the folder of the settings file or a folder above it ..." |
+| `build-file-included-build-above` | as it is | `lib/sample/settings.gradle` holds `includeBuild '..'`; the change edits `lib/app.txt`: obligation 2 `satisfied` | "A folder outside the repository is no included build, nor is the folder of the settings file or a folder above it ..." |
 | `build-file-included-build-unread` | as it is | `settings.gradle` includes a build named by a variable, and `build-logic/` holds a `build.gradle`; the change adds `build-logic/src/main/java/Conventions.java`: obligation 2 `unknown`, exit 0 | "Any other argument ... name a folder the verifier cannot read."; "So where no build file changed and a script names a folder the verifier cannot read, ..." |
 | `build-file-included-build-unread-elsewhere` | as it is | The same settings; the change edits `src/app.txt`, in no folder with a build of its own: obligation 2 `satisfied` | "So where no build file changed ..." |
+| `build-file-included-build-dollar-slashy` | as it is | `settings.gradle` holds a Groovy `$/ ... /$` string with `/*` in it, then `includeBuild 'logic'`; the change adds `logic/src/main/groovy/Plugin.groovy`: obligation 2 `violated` | "A string there is text in quotes or in three quotes, and in Groovy also text between `$/` and `/$`; ..." |
+| `build-file-included-build-commented` | as it is | `settings.gradle` holds `// includeBuild 'old-logic'`; the change adds `old-logic/src/main/groovy/Plugin.groovy`: obligation 2 `unknown`, exit 0 | "The reading of comments and strings is not Groovy's or Kotlin's own ..." |
+| `build-file-included-build-link` | as it is | `settings.gradle` includes `build-logic`, a link (`links`) to `tools/build-logic`; the change adds `tools/build-logic/src/main/groovy/Plugin.groovy`: obligation 2 `violated` | "Links are followed, ..." |
+| `build-file-included-build-case` | as it is | `settings.gradle` holds `includeBuild 'Build-Logic'`; the change adds `build-logic/src/main/groovy/Plugin.groovy`: obligation 2 `violated` | "An included folder is compared with the changed files without regard to case, ..." |
 
 Each build-file case changes one name only, so a verifier that misses one name fails its case.
 Whether a verifier reads a settings file as it was before the change is pinned by no case: a
