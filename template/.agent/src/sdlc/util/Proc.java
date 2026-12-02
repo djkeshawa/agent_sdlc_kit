@@ -39,8 +39,16 @@ public record Proc(int code, String out, String err) {
         return exec(dir, env, null, timeoutSeconds, BUILD_OUTPUT_END, BUILD_OUTPUT_END, outLines, errLines, cmd);
     }
 
+    private static volatile java.util.function.Consumer<List<String>> started = cmd -> {};
+
+    // The self tests' view of every program this process starts.
+    public static void watch(java.util.function.Consumer<List<String>> watcher) {
+        started = watcher == null ? cmd -> {} : watcher;
+    }
+
     public static Proc exec(Path dir, java.util.Map<String, String> env, String stdin, int timeoutSeconds, int head, int tail,
             Lines outLines, Lines errLines, String... cmd) {
+        started.accept(java.util.Collections.unmodifiableList(java.util.Arrays.asList(cmd.clone())));
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
             pb.environment().putAll(ENV);
@@ -162,6 +170,7 @@ public record Proc(int code, String out, String err) {
     }
 
     static int inherit(Path dir, List<String> cmd) {
+        started.accept(java.util.Collections.unmodifiableList(new java.util.ArrayList<>(cmd)));
         try {
             return new ProcessBuilder(cmd).directory(dir.toFile()).inheritIO().start().waitFor();
         } catch (IOException e) {

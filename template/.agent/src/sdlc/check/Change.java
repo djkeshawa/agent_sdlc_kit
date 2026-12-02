@@ -50,6 +50,11 @@ public final class Change {
         return new Change(base, "its parent", head, diff(base, head));
     }
 
+    // Committed trees only: nothing of the working tree is read.
+    static Change between(String base, String baseName, String head) {
+        return new Change(base, baseName, head, diff(base, head));
+    }
+
     private static List<File> diff(String base, String head) {
         List<File> files = new ArrayList<>();
         Proc diff = Proc.run(Ctx.root, "git", "diff", "--name-status", "--no-renames", "-z", base, head);

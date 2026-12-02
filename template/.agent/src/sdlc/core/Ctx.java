@@ -19,8 +19,17 @@ public final class Ctx {
     private Ctx() {}
 
     public static void init(Path start) throws IOException {
+        init(start, true);
+    }
+
+    // For a command that must not read the checkout's own settings: the defaults stand until it reads trusted ones.
+    public static void initWithoutSettings(Path start) throws IOException {
+        init(start, false);
+    }
+
+    private static void init(Path start, boolean settings) throws IOException {
         root = gitRoot(start);
-        cfg = Config.load(root.resolve(".agent/sdlc.yml"));
+        cfg = settings ? Config.load(root.resolve(".agent/sdlc.yml")) : Config.parse("stack: java-maven\n");
         secrets = null;
         Http.proxy = () -> secret("HTTPS_PROXY", secret("https_proxy", ""));
         Http.allowPlainHttp = cfg.bool("guard.allowPlainHttp", false);

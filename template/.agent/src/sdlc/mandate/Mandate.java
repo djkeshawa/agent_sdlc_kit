@@ -67,7 +67,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
         if (problem != null) throw new UsageException("the mandate id " + problem);
     }
 
-    static final int MAX_BYTES = 256 * 1024;
+    public static final int MAX_BYTES = 256 * 1024;
 
     // Read once: what is shown, what is approved and what is checked are these same bytes.
     public record Loaded(Mandate mandate, String text, String blob) {}

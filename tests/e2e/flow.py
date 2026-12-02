@@ -22,7 +22,7 @@ PROJ, ORIGIN = WORK / "payments", WORK / "origin.git"
 # CONFLUENCE_*, JENKINS_* and SONAR_* win over .agent/local.env (it would talk to that site, not to the mock),
 # and the tool and urllib send even 127.0.0.1 through a *_proxy. Nor the base branch of a pull request build.
 # Taken out of os.environ itself, so that this process's own requests to the mock and the files it runs in its
-# namespace (vitest.py, multi.py) get the same environment, also when this file is started by hand.
+# namespace (vitest.py, multi.py, prreport.py) get the same environment, also when this file is started by hand.
 for _name in [k for k in os.environ if re.match(r"(?i)(GIT_|JIRA_|CONFLUENCE_|JENKINS_|SONAR_|\w*_PROXY$)", k)
               or k in ("SDLC_BASE_BRANCH", "GITHUB_BASE_REF", "CHANGE_TARGET")]:
     del os.environ[_name]
@@ -538,6 +538,8 @@ SELFTEST_OUT = out
 exec((HERE / "vitest.py").read_text())
 
 exec((HERE / "multi.py").read_text())
+
+exec((HERE / "prreport.py").read_text())
 
 passed = sum(1 for _, ok in RESULTS if ok)
 print("\n%d/%d checks passed" % (passed, len(RESULTS)))

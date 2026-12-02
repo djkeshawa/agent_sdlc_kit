@@ -30,6 +30,7 @@ temporary folder, then stops the mock. Then it runs `conformance.py`, whose last
 | `gradle.py` | `sdlc check` against real Gradle and JUnit 4 and 5: `python3 tests/e2e/gradle.py BUILD WORKDIR` ([below](#real-gradle)). Not part of `run.py`; `sh verify/run.sh real` runs it |
 | `vitest-runtime/` | the pinned Vitest that `vitest.py` runs against (`npm ci` there; `verify/run.sh real` does it) |
 | `multi.py` | the multi-component checks (scoping eval, catalog, solution design, stories, contracts, locks, hold-outs), run by `flow.py` in its namespace |
+| `prreport.py` | `sdlc check --pr-report` as CI runs it: the tool's classes from outside the checkout, the base from the event, a pull request that edits `sdlc.yml` and the tool in the checkout. Run by `flow.py` in its namespace; by hand `python3 -I tests/e2e/prreport.py BUILD WORKDIR` |
 | `conformance.py` | replays the conformance cases of [spec/conformance](../../spec/conformance/README.md) against `sdlc check --mandate`: `run.py` runs it after the flow for the cases that run no test; `sh verify/run.sh real` runs it with `--runs` for the cases that run tests (below) |
 | `run.py` | starts and stops everything |
 | `live.py` | the same tool against a real Jira and Confluence test project. Not part of `run.py`; `sh verify/run.sh live` runs it ([below](#the-live-run)) |
