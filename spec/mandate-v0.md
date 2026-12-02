@@ -247,8 +247,9 @@ anything else (in prose) is not read. Links are followed, as the trees before an
 change hold them: where a part of an included folder's path is a link, the folder the link
 leads to is included as well (and so for a folder that may be an included build); a link that is the path of an included folder is in it; where a
 link inside an included build or inside `buildSrc` leads, and where a link that has the name of
-a Gradle build file leads, is build logic too; and a settings file reached by a link named
-`settings.gradle*` is read from the link's folder too. A link that leads out
+a Gradle build file leads, is build logic too; a link in the place of a folder named `buildSrc`
+or `gradle` is build logic, and so is where it leads; and a settings file reached by a link named
+`settings.gradle*`, also through other links, is read from the link's folder too. A link that leads out
 of the repository is not followed. An included folder is compared with the changed files without
 regard to case, and so are these names of Gradle build logic: `buildSrc`, the endings `.gradle`,
 `.gradle.kts`, `.gradle.dcl` and `.versions.toml`, `gradle.properties`, `gradle/**` and

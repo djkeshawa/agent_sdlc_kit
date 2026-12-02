@@ -131,7 +131,20 @@ final class BuildLogicTests {
         Files.createSymbolicLink(repo.resolve("app/build.gradle"), Path.of("../conf/root.build"));
         Files.createSymbolicLink(repo.resolve("tools/build-logic/away"), Path.of("../../../elsewhere"));
         write(repo, "settings-more/settings.gradle", "includeBuild '../build-logic'\n");
+        write(repo, "tools/src-logic/src/Conventions.java", "class Conventions {}\n");
+        write(repo, "tools/catalogs/libs.txt", "junit\n");
+        write(repo, "real/settings.gradle", "includeBuild 'chained'\n");
+        write(repo, "nested/chained/src/B.groovy", "class B {}\n");
+        Files.createDirectories(repo.resolve("sub"));
+        Files.createSymbolicLink(repo.resolve("sub/buildSrc"), Path.of("../tools/src-logic"));
+        Files.createSymbolicLink(repo.resolve("sub/gradle"), Path.of("../tools/catalogs"));
+        Files.createSymbolicLink(repo.resolve("config/forward"), Path.of("../real/settings.gradle"));
+        Files.createSymbolicLink(repo.resolve("nested/settings.gradle"), Path.of("../config/forward"));
         base(repo);
+        check("build logic: a file where a link in the place of buildSrc leads is build logic", obligation2(repo, "tools/src-logic/src/Conventions.java").equals("violated"));
+        check("build logic: and where a link in the place of gradle/ leads", obligation2(repo, "tools/catalogs/libs.txt").equals("violated"));
+        check("build logic: a settings file reached by a link that leads to a link is read from the first link's folder",
+                obligation2(repo, "nested/chained/src/B.groovy").equals("violated"));
         check("build logic: a file where an included folder's link leads is in the included build", obligation2(repo, "tools/build-logic/src/Plugin.groovy").equals("violated"));
         check("build logic: a settings file reached by a link is read from the link's folder", obligation2(repo, "logic/src/A.groovy").equals("violated"));
         check("build logic: a file where a link inside an included build leads counts", obligation2(repo, "common/Shared.java").equals("violated"));

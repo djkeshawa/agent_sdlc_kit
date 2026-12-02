@@ -100,11 +100,14 @@ final class GradleBuilds {
             }
             for (Link l : here) {
                 if (!settingsFile(l.path()) || l.target() == null) continue;
-                String text = blob(tree, l.target());
+                String to = resolve(l.target(), here);
+                String text = to == null ? null : blob(tree, to);
                 if (text != null && text.contains("includeBuild")) read(l.path(), text, included, maybe, unread);
             }
         }
         for (Link l : links) {
+            String name = lower(l.path().substring(l.path().lastIndexOf('/') + 1));
+            if (name.equals("buildsrc") || name.equals("gradle")) included.add(new Included(l.path(), l.path() + ", a link in the place of the folder " + name.replace("buildsrc", "buildSrc")));
             if (l.target() == null || l.target().isEmpty()) continue;
             if (IN_BUILDSRC.matcher(l.path()).matches()) included.add(new Included(l.target(), "where the link " + l.path() + " in buildSrc leads"));
             else if (NAMED.matcher(l.path()).matches() || SCRIPT.matcher(l.path()).matches()) included.add(new Included(l.target(), "the file the link " + l.path() + " leads to"));
@@ -147,6 +150,19 @@ final class GradleBuilds {
                 }
             }
         }
+    }
+
+    // Where a path leads when the links of its tree are followed, link after link and part by part; null where it leaves the repository or does not end.
+    private static String resolve(String path, List<Link> links) {
+        for (int turn = 0; turn < 40; turn++) {
+            Link at = null;
+            for (Link l : links) if (path.equals(l.path()) || path.startsWith(l.path() + "/")) at = l;
+            if (at == null) return path;
+            if (at.target() == null) return null;
+            String rest = path.substring(at.path().length());
+            path = at.target().isEmpty() ? rest.replaceFirst("^/", "") : at.target() + rest;
+        }
+        return null;
     }
 
     // Every link of a tree (mode 120000), with where it leads; one listing of the tree.
