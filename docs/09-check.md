@@ -554,14 +554,21 @@ The report:
   it failed. Each line says the result comes from the candidate's own build and is not
   protected: that build ran the pull request's code, which can write any result. Without
   `--reports`, both are not run.
-- A JVM test file's results are those of its class. A Vitest file's are those its project
-  reports under its path. When two files of the pull request end with the name a report gives,
-  as in two packages with `src/index.test.ts`, neither gets the result: it is unknown.
+- A JVM test file's results are those of its class. A report names the class, not its module:
+  when two files of the pull request declare the same class, as two modules with
+  `src/test/java/demo/SmokeTest.java`, neither gets the result: it is unknown. So it is when
+  another file of that file name may declare it: the tool cannot read its package line, or the
+  file is a link.
+- A Vitest file's results are those its project reports under its path. When two files of the
+  pull request end with the name a report gives, as in two packages with `src/index.test.ts`,
+  neither gets the result: it is unknown.
 - Obligation 5, the witness, is not run: it needs runs before and after the change.
 
 The reports are untrusted. No link is followed. At most 10,000 report files are opened, read or
 not, each at most 50 MB, and at most 500 MB together; at most 100,000 entries of the folder are
-looked at. A file past a bound, a file that is not JUnit XML and a folder deeper than 16 levels
+looked at. A file whose size is over 50 MB is not opened. Every byte read counts toward the
+500 MB, also of a file that is then refused, and no read goes past what is left of it: when the
+500 MB are reached, the report says so and reads no more files. A file past a bound, a file that is not JUnit XML and a folder deeper than 16 levels
 are each one line of the report, up to 50 lines, then one line with how many more. Names from the reports and from the
 change are printed in code spans, with line breaks and unprintable characters as `?`, so a name
 cannot make a line or a heading of the report.

@@ -13,7 +13,9 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -49,6 +51,7 @@ final class PrReport {
     private static final Set<String> OPTIONS = Set.of("pr-report", "mandate", "reports", "out");
     private static final Pattern DECLARED = Pattern.compile("(?i)\\s*mandate\\s*:\\s*(\\S+)\\s*");
     private static final Pattern PACKAGE = Pattern.compile("\\s*package\\s+([\\p{L}\\p{N}_$.]+)\\s*;?\\s*");
+    private static final Pattern PACKAGE_WORD = Pattern.compile("\\s*package\\b.*");
     private static final Pattern JVM = Pattern.compile(".*\\.(java|kt|groovy|scala)");
 
     // The bounds of a folder of test reports, which the pull request's build wrote: report files opened, bytes of one file, bytes of all,
@@ -57,6 +60,7 @@ final class PrReport {
     static final long MAX_FILE_BYTES = 50L << 20, MAX_TOTAL_BYTES = 500L << 20;
     static int maxFiles = MAX_FILES;
     static long maxFileBytes = MAX_FILE_BYTES, maxTotalBytes = MAX_TOTAL_BYTES;
+    static boolean sizeHints = true;
     private static final int MAX_ENTRIES = 100_000;
     private static final int MAX_DEPTH = 16;
     static final int MAX_SHOWN = 50;
@@ -323,7 +327,8 @@ final class PrReport {
     }
 
     // The reported cases of one test file. A JVM file's are those of its class, named by its package line and its file name, and of the classes nested
-    // in it. Any other file's are those whose suite is its path, or else the end of its path that names it inside its own project, as Vitest reports
+    // in it; they count only where no other file of the pull request may declare that class, as a report does not say which module a class is of.
+    // Any other file's are those whose suite is its path, or else the end of its path that names it inside its own project, as Vitest reports
     // a file from the folder of its project; such an end counts only where no other file of the pull request ends so, as the reports of two projects
     // cannot be told apart.
     static FileRun runOf(Reports r, Change change, String path, Set<String> tree) {
@@ -333,6 +338,8 @@ final class PrReport {
             String cls = jvmClass(change.head, path);
             if (cls == null) return FileRun.failed("is not in the pull request, so no report is its");
             mine = r.cases().stream().filter(c -> c.suite().equals(cls) || c.suite().startsWith(cls + "$")).toList();
+            String shared = mine.isEmpty() ? null : sharedClass(change.head, path, cls, tree);
+            if (shared != null) return FileRun.failed("is reported as " + code(cls) + ", a class name that " + shared + ": whose result it is cannot be told");
         } else {
             retries = "a JUnit report does not say whether a test passed only when it was run again";
             if (!tree.contains(path)) return FileRun.failed("is not in the pull request, so no report is its");
@@ -370,11 +377,47 @@ final class PrReport {
     private static String jvmClass(String head, String path) {
         String text = Trusted.read(head, path);
         if (text == null) return null;
-        String file = path.substring(path.lastIndexOf('/') + 1);
-        String simple = file.substring(0, file.lastIndexOf('.'));
+        String simple = simple(path);
         for (String line : text.split("\\R")) {
             Matcher m = PACKAGE.matcher(line);
             if (m.matches()) return m.group(1) + "." + simple;
+        }
+        return simple;
+    }
+
+    private static String simple(String path) {
+        String file = path.substring(path.lastIndexOf('/') + 1);
+        return file.substring(0, file.lastIndexOf('.'));
+    }
+
+    // How many files of the pull request have the class name of a JVM test file, it among them, said for the report; null where it alone has it.
+    // Only other JVM files of its file name are read. One whose package line cannot be read may have it, and is counted so.
+    private static String sharedClass(String head, String path, String cls, Set<String> tree) {
+        String simple = simple(path);
+        int same = 1, unread = 0;
+        for (String f : tree) {
+            if (f.equals(path) || !f.contains(simple) || !JVM.matcher(f).matches() || !simple(f).equals(simple)) continue;
+            String other = declaredClass(head, f, simple);
+            if (other == null) unread++;
+            else if (other.equals(cls)) same++;
+        }
+        if (same + unread == 1) return null;
+        return (same + unread) + " files of the pull request " + (unread == 0 ? "have" : "may have, as the package line of " + unread + " of them cannot be read");
+    }
+
+    // The class another file declares; null where its package line cannot be read: it is not a plain file (a link builds from another file), or a
+    // line starts with the word package in a form the pattern does not read.
+    private static String declaredClass(String head, String path, String simple) {
+        Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-z", head, "--", path);
+        int tab = ls.ok() ? ls.out().indexOf('\t') : -1;
+        String[] entry = tab < 0 ? new String[0] : ls.out().substring(0, tab).split(" ");
+        if (entry.length != 3 || !entry[1].equals("blob") || !entry[0].equals("100644") && !entry[0].equals("100755")) return null;
+        Proc text = Proc.run(Ctx.root, "git", "cat-file", "blob", entry[2]);
+        if (!text.ok()) return null;
+        for (String line : text.out().split("\\R")) {
+            Matcher m = PACKAGE.matcher(line);
+            if (m.matches()) return m.group(1) + "." + simple;
+            if (PACKAGE_WORD.matcher(line).matches()) return null;
         }
         return simple;
     }
@@ -422,6 +465,7 @@ final class PrReport {
         else if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) problem.accept(code(dir.toString()) + ": there is no such folder");
         if (unread[0] > 0) return new Reports(cases, 0, shown, unread[0]);
         List<Path> found = new ArrayList<>();
+        Map<Path, Long> sizes = new HashMap<>();
         Path root;
         try {
             root = dir.toRealPath();
@@ -435,7 +479,10 @@ final class PrReport {
                     }
                     if (a.isSymbolicLink()) problem.accept(code(rel(root, f)) + ": a link, not followed");
                     else if (a.isDirectory()) problem.accept(code(rel(root, f)) + ": deeper than " + MAX_DEPTH + " folders, not read");
-                    else if (a.isRegularFile() && String.valueOf(f.getFileName()).toLowerCase(Locale.ROOT).endsWith(".xml")) found.add(f);
+                    else if (a.isRegularFile() && String.valueOf(f.getFileName()).toLowerCase(Locale.ROOT).endsWith(".xml")) {
+                        found.add(f);
+                        sizes.put(f, a.size());
+                    }
                     return FileVisitResult.CONTINUE;
                 }
 
@@ -452,20 +499,29 @@ final class PrReport {
         found.sort(null);
         if (found.size() > maxFiles) problem.accept("more than " + maxFiles + " report files: " + (found.size() - maxFiles) + (found.size() - maxFiles == 1 ? " was" : " were") + " not opened");
         int read = 0;
-        long total = 0;
+        // every byte read counts toward the bound of all files together, of a file then refused too; a read stops one byte past what is left of it
+        long[] total = {0};
         for (Path f : found.subList(0, Math.min(found.size(), maxFiles))) {
             String rel = rel(root, f);
+            long left = maxTotalBytes - total[0];
+            if (left < 0) {
+                problem.accept("the report files are larger than " + size(maxTotalBytes) + " together: " + code(rel) + " and the rest were not read");
+                break;
+            }
+            if (sizeHints && sizes.getOrDefault(f, 0L) > maxFileBytes) {
+                problem.accept(code(rel) + ": larger than " + size(maxFileBytes) + ", not read");
+                continue;
+            }
             try (InputStream in = Files.newInputStream(f, LinkOption.NOFOLLOW_LINKS)) {
-                byte[] bytes = in.readNBytes((int) Math.min(maxFileBytes + 1, Integer.MAX_VALUE - 8));
+                byte[] bytes = readAtMost(in, (int) Math.min(Math.min(maxFileBytes, left) + 1, Integer.MAX_VALUE - 8), total);
                 if (bytes.length > maxFileBytes) {
                     problem.accept(code(rel) + ": larger than " + size(maxFileBytes) + ", not read");
                     continue;
                 }
-                if (total + bytes.length > maxTotalBytes) {
+                if (bytes.length > left) {
                     problem.accept("the report files are larger than " + size(maxTotalBytes) + " together: " + code(rel) + " and the rest were not read");
                     break;
                 }
-                total += bytes.length;
                 cases.addAll(JUnitXml.read(bytes, rel));
                 read++;
             } catch (IOException | RuntimeException | StackOverflowError e) {
@@ -473,6 +529,20 @@ final class PrReport {
             }
         }
         return new Reports(cases, read, shown, unread[0]);
+    }
+
+    // At most max bytes of the stream, each counted into total as it is read, so that bytes of a read that then fails count as well.
+    private static byte[] readAtMost(InputStream in, int max, long[] total) throws IOException {
+        byte[] buf = new byte[Math.min(max, 1 << 16)];
+        int n = 0;
+        while (n < max) {
+            if (n == buf.length) buf = Arrays.copyOf(buf, (int) Math.min(max, buf.length * 2L));
+            int got = in.read(buf, n, buf.length - n);
+            if (got < 0) break;
+            n += got;
+            total[0] += got;
+        }
+        return n == buf.length ? buf : Arrays.copyOf(buf, n);
     }
 
     private static String size(long bytes) {

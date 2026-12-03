@@ -111,6 +111,11 @@ public final class Check {
         PrReport.maxTotalBytes = totalBytes > 0 ? totalBytes : PrReport.MAX_TOTAL_BYTES;
     }
 
+    // false: --pr-report reads a report file that its size says is over the bound, as it does a file that grew after the folder was looked at.
+    public static void reportSizeHints(boolean use) {
+        PrReport.sizeHints = use;
+    }
+
     public static void mute(java.util.Set<String> rules) {
         Witness.muted = java.util.Set.copyOf(rules);
     }

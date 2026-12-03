@@ -62,12 +62,14 @@ final class PrReportTests {
             paths(repo, reports, away);
             stale(repo);
             vitest(repo, reports);
+            modules(repo, reports);
             kotlin(repo, reports);
             brokenRules(repo);
         } finally {
             Trusted.env = System::getenv;
             Proc.watch(null);
             Check.reportBounds(0, 0, 0);
+            Check.reportSizeHints(true);
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             for (Path p : List.of(repo, reports, away)) delete(p);
@@ -285,6 +287,25 @@ final class PrReportTests {
         Check.reportBounds(0, 0, 250);
         String total = withReports(env, reports, Map.of("TEST-a.xml", xml("demo.FixTest", "fixes", ""), "TEST-b.xml", xml("demo.KeepTest", "holds", "")));
         check("pr report: report files over the bound of their bytes together are not read", total.contains("together: `TEST-b.xml` and the rest were not read"));
+        Check.reportBounds(0, 100, 250);
+        Check.reportSizeHints(false);
+        String x = "x".repeat(150);
+        String refused = withReports(env, reports, Map.of("a.xml", x, "b.xml", x, "c.xml", x, "d.xml", x));
+        Check.reportSizeHints(true);
+        check("pr report: the bytes read of a file over its own bound count toward the bound of all files together, and each read stops at what is left of it",
+                refused.contains("- `a.xml`: larger than 100 bytes, not read") && refused.contains("- `b.xml`: larger than 100 bytes, not read")
+                        && refused.contains("- the report files are larger than 250 bytes together: `c.xml` and the rest were not read") && !refused.contains("`d.xml`"));
+        Check.reportBounds(0, 100, 0);
+        folder(reports, Map.of("TEST-big.xml", x, "TEST-demo.FixTest.xml", xml("demo.FixTest", "fixes", "")));
+        Path big = reports.resolve("TEST-big.xml");
+        if (big.toFile().setReadable(false, false) && !Files.isReadable(big)) {
+            String unopened = report(env, Map.of("reports", reports.toString()));
+            check("pr report: a report file whose size is over the bound is not opened", unopened.contains("- `TEST-big.xml`: larger than 100 bytes, not read")
+                    && !unopened.contains("`TEST-big.xml`: could not be read"));
+        } else {
+            System.out.println("(the self test of a report file that is not opened was not run: a file without read permission can still be read here)");
+        }
+        big.toFile().setReadable(true, false);
         Check.reportBounds(0, 0, 0);
 
         Path out = away.resolve("TEST-out.xml");
@@ -425,16 +446,21 @@ final class PrReportTests {
             check("pr report: --out through a link outside the checkout is the CI's own path, and is written", code == 0 && Files.isRegularFile(reports.resolve("report.md"))
                     && ci.contains("the report is in"));
             Files.delete(reports.resolve("report.md"));
+            Files.writeString(away.resolve("TEST-behind.xml"), xml("demo.FixTest", "fixes", ""), StandardCharsets.UTF_8);
+            String none = "0 report files read, 0 tests in them";
             String linked = report(env, Map.of("reports", inside.toString()));
             check("pr report: --reports through a link inside the checkout is not read", code == 0 && linked.contains("outlink`: the folder is a link, so it was not read")
-                    && linked.contains("0 report files read"));
+                    && linked.contains(none) && linked.contains("- **unknown** scenarios found"));
+            // Windows reads outlink\sub\.. as outlink, the link itself; elsewhere it is a folder below the link: refused either way, with nothing read
             String below = report(env, Map.of("reports", repo.resolve("outlink/sub/..").toString()));
-            check("pr report: nor a folder below such a link", below.contains("a link inside the checkout, so it was not read"));
+            check("pr report: nor a folder below such a link", code == 0 && (below.contains("a link inside the checkout, so it was not read")
+                    || below.contains(": the folder is a link, so it was not read")) && below.contains(none) && below.contains("- **unknown** scenarios found"));
             String file = report(env, Map.of("reports", repo.resolve("pom.xml").toString()));
             check("pr report: --reports that names a file says it is not a folder", code == 0 && file.contains("pom.xml`: a file, not a folder, so it was not read"));
         } finally {
             Files.deleteIfExists(inside);
             Files.deleteIfExists(mine);
+            Files.deleteIfExists(away.resolve("TEST-behind.xml"));
         }
         Check.reportBounds(3, 0, 0);
         Map<String, String> many = new LinkedHashMap<>();
@@ -515,6 +541,53 @@ final class PrReportTests {
                         && !r.contains("expected 1 to be 2"));
         check("pr report: a reported name only one file ends with is that file's",
                 r.contains("`packages/b/src/sum.test.ts#sum` passed, but a JUnit report does not say whether a test passed only when it was run again"));
+        git(repo, "switch", "-q", "fix");
+    }
+
+    // Two modules each have a test class demo.SmokeTest: a JUnit report names the class, not its module, so neither file gets its result.
+    private static void modules(Path repo, Path reports) throws IOException {
+        git(repo, "switch", "-q", "-c", "modules", "main");
+        write(repo, "a/src/test/java/demo/SmokeTest.java", "package demo;\nclass SmokeTest {}\n");
+        write(repo, "b/src/test/java/demo/SmokeTest.java", "package demo;\nclass SmokeTest {}\n");
+        write(repo, "c/src/test/kotlin/demo/SmokeTest.kt", "package demo\nclass SmokeTest\n");
+        write(repo, "d/src/test/java/other/Widget.java", "package other; // the widget\nclass Widget {}\n");
+        write(repo, "e/src/test/java/other/Widget.java", "package other;\nclass Widget {}\n");
+        write(repo, "f/src/test/java/demo/LoneTest.java", "package demo;\nclass LoneTest {}\n");
+        write(repo, "g/src/test/java/x/LoneTest.java", "package x;\nclass LoneTest {}\n");
+        String lock = Proc.run(repo, "git", "hash-object", "--", "c/src/test/kotlin/demo/SmokeTest.kt").out().strip();
+        write(repo, "docs/mandates/mo.json", "{\"mandate\":\"v0\",\"id\":\"mo\",\"intent\":\"two modules\",\"mustStayTrue\":[{\"is\":\"c keeps working\",\"test\":"
+                + "\"c/src/test/kotlin/demo/SmokeTest.kt\"}],\"scope\":{\"paths\":[\"**\"]},\"oracle\":{\"scenarios\":[\"a/src/test/java/demo/SmokeTest.java#passes\","
+                + "\"b/src/test/java/demo/SmokeTest.java\",\"e/src/test/java/other/Widget.java#works\",\"f/src/test/java/demo/LoneTest.java#runs\"],"
+                + "\"locked\":{\"c/src/test/kotlin/demo/SmokeTest.kt\":\"" + lock + "\"}}}\n");
+        commit(repo, "two modules with the same test class");
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: mo");
+        String told = "a class name that 3 files of the pull request have: whose result it is cannot be told";
+        for (String inner : List.of("", FAIL)) {
+            String r = withReports(env, reports, Map.of("TEST-demo.SmokeTest.xml", xml("demo.SmokeTest", "passes", inner), "TEST-other.Widget.xml", xml("other.Widget", "works", ""),
+                    "TEST-demo.LoneTest.xml", xml("demo.LoneTest", "runs", "")));
+            String as = (inner.isEmpty() ? "passed" : "failed") + " in the reports";            check("pr report: a test class that files of two modules declare, " + as + ", is unknown for both, by name and as a whole file",
+                    code == 0 && r.contains("- **unknown** scenarios found, ran and passed: 1 of 4") && r.contains("`a/src/test/java/demo/SmokeTest.java#passes` is reported as `demo.SmokeTest`, " + told)
+                            && r.contains("`b/src/test/java/demo/SmokeTest.java` is reported as `demo.SmokeTest`, " + told) && !r.contains("expected 2"));
+            check("pr report: so is a test that must stay true, a Kotlin file of that class, " + as,
+                    r.contains("- **unknown** what must stay true passes before and after: 0 of 1") && r.contains("`c/src/test/kotlin/demo/SmokeTest.kt`: is reported as `demo.SmokeTest`, " + told));
+            check("pr report: a file of the same name whose package line cannot be read may declare the class, so the result is unknown, " + as,
+                    r.contains("`e/src/test/java/other/Widget.java#works` is reported as `other.Widget`, a class name that 2 files of the pull request may have, as the package line of 1 of them "
+                            + "cannot be read: whose result it is cannot be told"));
+            check("pr report: a class only one file declares keeps its result, though another file has its file name in another package, " + as,
+                    r.contains("`f/src/test/java/demo/LoneTest.java#runs` passed"));
+        }
+        try {
+            git(repo, "switch", "-q", "-c", "modules-link", "modules");
+            Path link = repo.resolve("h/src/test/java/demo/LoneTest.java");
+            sdlc.util.Fs.makeParent(link);
+            Files.createSymbolicLink(link, Path.of("../../../../../f/src/test/java/demo/LoneTest.java"));
+            commit(repo, "a link to the lone test");
+            String r = withReports(env, reports, Map.of("TEST-demo.LoneTest.xml", xml("demo.LoneTest", "runs", "")));
+            check("pr report: a file of the same name that is a link may declare the class, so the result is unknown",
+                    r.contains("`f/src/test/java/demo/LoneTest.java#runs` is reported as `demo.LoneTest`, a class name that 2 files of the pull request may have"));
+        } catch (UnsupportedOperationException | IOException e) {
+            System.out.println("(the self test of a test file that is a link was not run: this file system makes no link: " + e.getMessage() + ")");
+        }
         git(repo, "switch", "-q", "fix");
     }
 
