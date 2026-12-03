@@ -53,24 +53,21 @@ final class MandateVerdict {
         return r.failed() ? 1 : 0;
     }
 
-    static Result judge(Mandate.Loaded read, Change change, List<Runner> runners, int runs, int timeout, boolean noRun) {
-        Mandate m = read.mandate();
+    static final String SCENARIOS = "scenarios found, ran and passed", TRUTHS = "what must stay true passes before and after",
+            WITNESS = "the change's own tests fail before it and pass after it";
+
+    // The changed files the mandate does not cover; its own file is not counted.
+    static List<String> outside(Mandate m, Change change) {
         String own = Mandate.DIR + "/" + m.id() + ".json";
         List<String> outside = new ArrayList<>();
         for (Change.File f : change.files) if (!f.path().equals(own) && !m.inScope(f.path())) outside.add(f.path());
+        return outside;
+    }
 
-        String blob = read.blob();
-        SelfApproval.Record approved = SelfApproval.of(Ctx.root, m.id());
-        String approval;
-        boolean inForce = false;
-        if (approved == null) approval = "not approved";
-        else if (!approved.blob().equals(blob)) approval = "edited since it was approved by " + approved.by() + " on " + day(approved.at()) + ": approve it again";
-        else {
-            approval = "approved by " + approved.by() + " on " + day(approved.at()) + " (their own approval, recorded on this machine)";
-            inForce = true;
-        }
-        String scope = !outside.isEmpty() ? "OUTSIDE" : inForce ? "INSIDE" : "AMENDED";
+    // Obligations 1 and 2, read from git alone. build: the state of obligation 2; changed: a build file did change, not only may have.
+    record FromGit(List<Line> lines, State build, boolean changed) {}
 
+    static FromGit fromGit(Mandate m, Change change) {
         List<Line> lines = new ArrayList<>();
         List<String> broken = new ArrayList<>();
         for (Map.Entry<String, String> e : m.locked().entrySet()) {
@@ -95,17 +92,42 @@ final class MandateVerdict {
         }
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
         lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
+        return new FromGit(lines, buildState, !build.isEmpty());
+    }
+
+    static String buildWhy(boolean changed) {
+        return changed ? "the build changed, so no test result of this run can be relied on" : "the build may have changed, so no test result of this run can be relied on";
+    }
+
+    static Result judge(Mandate.Loaded read, Change change, List<Runner> runners, int runs, int timeout, boolean noRun) {
+        Mandate m = read.mandate();
+        List<String> outside = outside(m, change);
+
+        String blob = read.blob();
+        SelfApproval.Record approved = SelfApproval.of(Ctx.root, m.id());
+        String approval;
+        boolean inForce = false;
+        if (approved == null) approval = "not approved";
+        else if (!approved.blob().equals(blob)) approval = "edited since it was approved by " + approved.by() + " on " + day(approved.at()) + ": approve it again";
+        else {
+            approval = "approved by " + approved.by() + " on " + day(approved.at()) + " (their own approval, recorded on this machine)";
+            inForce = true;
+        }
+        String scope = !outside.isEmpty() ? "OUTSIDE" : inForce ? "INSIDE" : "AMENDED";
+
+        FromGit git = fromGit(m, change);
+        List<Line> lines = new ArrayList<>(git.lines());
+        State buildState = git.build();
 
         String unresolved = approved != null && inForce && m.failsIf() != null && approved.covers().isBlank()
                 ? "\"this fails if " + m.failsIf() + "\": the approver named no test that covers it" : null;
 
         if (noRun || buildState != State.SATISFIED) {
             State s = noRun ? State.NOT_RUN : State.UNKNOWN;
-            List<String> why = noRun ? List.of() : List.of(build.isEmpty() ? "the build may have changed, so no test result of this run can be relied on"
-                    : "the build changed, so no test result of this run can be relied on");
-            lines.add(new Line(s, "scenarios found, ran and passed", false, why));
-            if (!m.mustStayTrue().isEmpty()) lines.add(new Line(s, "what must stay true passes before and after", false, why));
-            lines.add(new Line(s, "the change's own tests fail before it and pass after it", false, why));
+            List<String> why = noRun ? List.of() : List.of(buildWhy(git.changed()));
+            lines.add(new Line(s, SCENARIOS, false, why));
+            if (!m.mustStayTrue().isEmpty()) lines.add(new Line(s, TRUTHS, false, why));
+            lines.add(new Line(s, WITNESS, false, why));
             return new Result(scope, outside, approval, lines, unresolved);
         }
 
@@ -144,7 +166,7 @@ final class MandateVerdict {
             List<String> detail = new ArrayList<>(bad);
             detail.addAll(unknown);
             lines.add(new Line(!bad.isEmpty() ? State.VIOLATED : !unknown.isEmpty() ? State.UNKNOWN : State.SATISFIED,
-                    "scenarios found, ran and passed: " + passed + " of " + m.scenarios().size(), false, detail));
+                    SCENARIOS + ": " + passed + " of " + m.scenarios().size(), false, detail));
 
             if (!m.mustStayTrue().isEmpty()) {
                 bad = new ArrayList<>();
@@ -166,7 +188,7 @@ final class MandateVerdict {
                 detail = new ArrayList<>(bad);
                 detail.addAll(unknown);
                 lines.add(new Line(!bad.isEmpty() ? State.VIOLATED : !unknown.isEmpty() ? State.UNKNOWN : State.SATISFIED,
-                        "what must stay true passes before and after: " + held + " of " + m.mustStayTrue().size(), false, detail));
+                        TRUTHS + ": " + held + " of " + m.mustStayTrue().size(), false, detail));
             }
 
             long byError = w.count(Kind.SENSITIVE_BY_ERROR), sensitive = w.count(Kind.SENSITIVE) + byError, both = w.count(Kind.PASSES_ON_BOTH), failing = w.count(Kind.FAILS_AFTER);
@@ -213,7 +235,7 @@ final class MandateVerdict {
         if (n > 0) parts.add((w.atLeast(kind) ? "at least " : "") + n + (n == 1 ? one : many));
     }
 
-    private static String blobAt(String tree, String path) {
+    static String blobAt(String tree, String path) {
         Proc p = Proc.run(Ctx.root, "git", "rev-parse", "-q", "--verify", tree + ":" + path);
         return p.ok() && !p.out().isBlank() ? p.out().strip() : null;
     }
@@ -305,7 +327,7 @@ final class MandateVerdict {
     // Surefire reports a JVM test class that stopped in its set-up (JUnit 5's @BeforeAll, JUnit 4's @BeforeClass, an invalid class) as a failed case
     // of the class with no name, or JUnit 4's "initializationError", in place of its tests, and Gradle as "initializationError" for JUnit 4 and 5;
     // a class skipped whole has its tests skipped instead.
-    private static String setUp(FileRun run) {
+    static String setUp(FileRun run) {
         for (JUnitXml.Case c : run.cases()) {
             boolean failed = c.status() == Status.FAILED || c.status() == Status.ERRORED;
             if (failed && (c.name().isEmpty() || c.name().equals("initializationError"))) {
@@ -325,7 +347,7 @@ final class MandateVerdict {
         return path.endsWith(".java");
     }
 
-    private static State outcome(FileRun run, String path, String name) {
+    static State outcome(FileRun run, String path, String name) {
         if (run == null) return State.UNKNOWN;
         if (run.problem() != null) return run.broken() ? State.VIOLATED : State.UNKNOWN;
         if (run.unloaded() != null) return State.VIOLATED;
@@ -336,7 +358,7 @@ final class MandateVerdict {
         return cases.stream().allMatch(c -> c.status() == Status.PASSED && !c.retried()) ? State.SATISFIED : State.UNKNOWN;
     }
 
-    private static List<JUnitXml.Case> cases(FileRun run, String path, String name) {
+    static List<JUnitXml.Case> cases(FileRun run, String path, String name) {
         if (name.isEmpty()) return run.cases();
         List<JUnitXml.Case> exact = run.cases().stream().filter(c -> c.name().equals(name)).toList();
         // Java reports one method once per invocation ("refunds(int)[1]", "[2]"); elsewhere every reported case is a test of its own.
@@ -348,7 +370,7 @@ final class MandateVerdict {
         return homes == 1 ? plain : List.of();
     }
 
-    private static String why(FileRun run, String path, String name) {
+    static String why(FileRun run, String path, String name) {
         if (run == null) return "has no runner in this version, or does not exist";
         if (run.problem() != null) return run.problem();
         if (run.unloaded() != null) return (name.isEmpty() ? "did not load" : "is in a file that did not load") + " (" + brief(run.unloaded()) + ")";
@@ -363,7 +385,7 @@ final class MandateVerdict {
         return cases.stream().anyMatch(c -> c.status() == Status.SKIPPED) ? "is skipped" : "gave different results when the build ran it again";
     }
 
-    private static String brief(String message) {
+    static String brief(String message) {
         String m = message.replaceAll("\\s+", " ").strip();
         return m.length() > 120 ? m.substring(0, 120) + "..." : m;
     }

@@ -67,6 +67,7 @@ public final class Main {
             task start <TASK> | task finish      scope edits to the task, move Jira
             check [--base REF] [--runs N] [--no-run]   the change in front of you, nothing to configure: its tests before and after it
             check --mandate <ID>                 the change against its mandate: inside it or not, and what is known
+            check --pr-report [--mandate <ID>] [--reports DIR] [--out FILE]   in CI: an advisory report on a pull request; runs nothing of it
             check --since 30d [--max N]          the same, replayed over the recent commits of this branch
             check --stop-hook                    for an agent's Stop hook: keeps the agent working while a new test proves nothing
             mandate check|show <ID>              what one change may do (docs/mandates/<ID>.json): is it valid | print it as a card
@@ -112,7 +113,8 @@ public final class Main {
         String stdin = hook && (args[0].equals("hook") || args.length > 1 && args[1].equals("pre-push")) ? readStdin() : "";
         int code;
         try {
-            Ctx.init(home());
+            if (prReport(args)) Ctx.initWithoutSettings(home());
+            else Ctx.init(home());
             code = dispatch(args, stdin);
         } catch (UsageException e) {
             if (guard) {
@@ -136,6 +138,11 @@ public final class Main {
             }
         }
         System.exit(code);
+    }
+
+    // sdlc check --pr-report reads its settings at the tip of the base branch only, never the checkout's.
+    private static boolean prReport(String[] args) {
+        return args[0].equals("check") && Arrays.asList(args).contains("--pr-report");
     }
 
     private static HookFormat hookFormat(String[] args) {

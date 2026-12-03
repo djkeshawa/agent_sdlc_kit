@@ -404,11 +404,16 @@ uncommitted changes are checked, and the report says so.
 | `--no-run` | Read the diff only; run no tests |
 | `--since 30d` | Replay the check over each recent commit of the branch (`12h`, `2w`, `3m` or a date). `--max N` sets how many (default 20). Per commit: the counts, the line of each verdict about a file that fails a change, the line of each test that fails before by an exception (with what it threw), the line of a moved test file, and the text check's problems and notes. A report on the past: it never fails |
 | `--stop-hook` | For an agent's Stop hook; see below |
+| `--pr-report` | In CI: an advisory report on a pull request, in Markdown. It runs nothing of the pull request; see [Report on a pull request](#report-on-a-pull-request). It takes only the three options below; any other option is a usage error |
+| `--mandate ID` | With `--pr-report`: the mandate to report on. Without it, the report reads the id from the pull request's text |
+| `--reports DIR` | With `--pr-report`: the folder of JUnit XML reports that the pull request's own build wrote |
+| `--out FILE` | With `--pr-report`: write the report to this file, not to standard output. A link is not written through, and inside the checkout no folder of the path may be a link |
 
 Exit code: 0 when nothing is wrong, 1 when a changed test fails, a new test passes on both sides,
 tests that ran before the change do not run now, a test the change broke was taken out of the way,
 or the integrity scan finds a problem, 3 on a usage error. "Could not be
-judged" and notes never fail.
+judged" and notes never fail. With `--pr-report`: 0 whenever the report is written, also when an
+obligation is violated, and 3 on a usage error.
 
 ## Which tests it can run
 
@@ -502,6 +507,71 @@ said beside it. Vitest keeps a cache of its own (the results of earlier runs, by
 test files) under `node_modules/.vite` of the folder it runs in, which for the copies is the
 repository's own `node_modules`: the check does not turn it off, so that folder, which git ignores,
 is written to, and the runs of every side share that cache. It decides only the order of the files.
+
+## Report on a pull request
+
+`sdlc check --pr-report` is the second job of a pull request's check. The first job builds the
+pull request and runs its tests, and keeps the test reports. This job reads those reports and git
+objects, and writes a report. It never runs the pull request's code: no build, no test, no script
+of the checkout. Run it from a copy of the tool outside the checkout, so that a pull request
+cannot change the tool.
+
+```bash
+GITHUB_BASE_REF=main SDLC_PR_BODY="$PR_BODY" \
+  java -cp /opt/sdlc sdlc.Main check --pr-report --reports reports/ --out report.md
+```
+
+What it reads, and from where:
+
+| Input | Where it comes from |
+| --- | --- |
+| The base branch | The CI event only: `SDLC_BASE_BRANCH`, `GITHUB_BASE_REF` or `CHANGE_TARGET`. With none set, it stops with a usage error. `--base` is refused |
+| The rules | `.agent/sdlc.yml` and `.agent/org.yml` at the tip of the base branch. The checkout's copies are never read |
+| The change | The committed files, from the merge base with the base branch to `HEAD`. The working tree is not read. Fetch enough history for the merge base |
+| The mandate id | `--mandate`, else the first line of `SDLC_PR_BODY` (the pull request's text) that says `Mandate: <ID>`. Never the branch name. Both given and different is a usage error. A bad `--mandate` is a usage error; a bad id in the text is said in the report, which is still written |
+| The mandate | `docs/mandates/<ID>.json` as it is at the tip of the base branch, read from git. Only where the base branch does not have it, the pull request's own copy |
+| Test results | The `.xml` files under `--reports`, read as data. Inside the checkout, no folder of the path may be a link |
+
+The report:
+
+- Its first line says it is ADVISORY: it does not block a merge.
+- A second label, NOT TRUSTWORTHY FOR THIS PULL REQUEST, says why. It lists the changed files
+  that decide how the report is made or what it checks against: `.github/workflows/`,
+  `.github/actions/`, a `Jenkinsfile` at any depth, `.agent/sdlc.yml`, `.agent/org.yml`,
+  anything under `docs/mandates/`. It also shows when the pull request's copy of the mandate is
+  not the one at the tip of the base branch, or the base branch does not have the mandate. So a
+  pull request that adds its own mandate gets this label; it stays so until the approval of a
+  mandate is bound to the pull request.
+- With no mandate declared, it says so and stops there. So it does when the declared id is not
+  valid, with the labels all the same.
+- The approval is not checked: an approval recorded on someone's machine means nothing in CI. Files
+  outside the mandate are listed as OUTSIDE.
+- Obligations 1 and 2 follow the rules of `--mandate`, read from git.
+- Obligations 3 and 4 come from the reports, the one run after the change that the first job
+  made. A scenario that passed is satisfied; one that failed is violated. A Vitest test that
+  passed is unknown: a JUnit report does not say whether it passed only on a retry. A test that
+  must stay true is unknown when it passed, as no run before the change is made; violated when
+  it failed. Each line says the result comes from the candidate's own build and is not
+  protected: that build ran the pull request's code, which can write any result. Without
+  `--reports`, both are not run.
+- A JVM test file's results are those of its class. A report names the class, not its module:
+  when two files of the pull request declare the same class, as two modules with
+  `src/test/java/demo/SmokeTest.java`, neither gets the result: it is unknown. So it is when
+  another file of that file name may declare it: the tool cannot read its package line, or the
+  file is a link.
+- A Vitest file's results are those its project reports under its path. When two files of the
+  pull request end with the name a report gives, as in two packages with `src/index.test.ts`,
+  neither gets the result: it is unknown.
+- Obligation 5, the witness, is not run: it needs runs before and after the change.
+
+The reports are untrusted. No link is followed. At most 10,000 report files are opened, read or
+not, each at most 50 MB, and at most 500 MB together; at most 100,000 entries of the folder are
+looked at. A file whose size is over 50 MB is not opened. Every byte read counts toward the
+500 MB, also of a file that is then refused, and no read goes past what is left of it: when the
+500 MB are reached, the report says so and reads no more files. A file past a bound, a file that is not JUnit XML and a folder deeper than 16 levels
+are each one line of the report, up to 50 lines, then one line with how many more. Names from the reports and from the
+change are printed in code spans, with line breaks and unprintable characters as `?`, so a name
+cannot make a line or a heading of the report.
 
 ## As a Stop hook for a coding agent
 

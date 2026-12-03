@@ -80,6 +80,16 @@ public final class JUnitXml {
     public static List<Case> read(Path file) throws IOException {
         if (Files.size(file) > MAX_BYTES) throw new IOException("the report " + file.getFileName() + " is larger than " + (MAX_BYTES >> 20) + " MB");
         try (InputStream in = Files.newInputStream(file)) {
+            return read(in, String.valueOf(file.getFileName()));
+        }
+    }
+
+    static List<Case> read(byte[] report, String name) throws IOException {
+        return read(new java.io.ByteArrayInputStream(report), name);
+    }
+
+    private static List<Case> read(InputStream in, String name) throws IOException {
+        try {
             NodeList cases = builder().parse(in).getElementsByTagName("testcase");
             List<Case> out = new ArrayList<>();
             for (int i = 0; i < cases.getLength(); i++) {
@@ -125,7 +135,7 @@ public final class JUnitXml {
         } catch (IOException e) {
             throw e;
         } catch (Exception e) {
-            throw new IOException("not a JUnit XML report: " + file.getFileName() + " (" + e.getMessage() + ")");
+            throw new IOException("not a JUnit XML report: " + name + " (" + e.getMessage() + ")");
         }
     }
 }

@@ -14,6 +14,7 @@ public final class Check {
     private Check() {}
 
     public static int run(Map<String, String> opt) {
+        if (opt.containsKey("pr-report")) return PrReport.run(opt);
         int runs = number(opt, "runs", 3);
         int timeout = number(opt, "timeout", 900);
         if (sdlc.core.Trusted.inCi()) {
@@ -101,6 +102,18 @@ public final class Check {
             }
         }
         return made;
+    }
+
+    // The self tests' bounds of a folder of test reports for --pr-report: files, bytes of one file, bytes of all; 0 for the bound the tool has.
+    public static void reportBounds(int files, long fileBytes, long totalBytes) {
+        PrReport.maxFiles = files > 0 ? files : PrReport.MAX_FILES;
+        PrReport.maxFileBytes = fileBytes > 0 ? fileBytes : PrReport.MAX_FILE_BYTES;
+        PrReport.maxTotalBytes = totalBytes > 0 ? totalBytes : PrReport.MAX_TOTAL_BYTES;
+    }
+
+    // false: --pr-report reads a report file that its size says is over the bound, as it does a file that grew after the folder was looked at.
+    public static void reportSizeHints(boolean use) {
+        PrReport.sizeHints = use;
     }
 
     public static void mute(java.util.Set<String> rules) {
