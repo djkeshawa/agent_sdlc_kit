@@ -238,7 +238,9 @@ When the tool fails (for example the base branch is not in the checkout), the su
    A pull request from a fork gets no secret at all, so a private image needs a registry the
    runners reach without logging in.
 5. Edit the lines marked `EDIT` in the `tests` job: the set-up step, the test command, and where
-   its reports are.
+   its reports are. Every step of `tests` that runs a command, and the upload, keeps the
+   condition that waits for `SDLC_IMAGE` (`!endsWith(env.SDLC_IMAGE, format(...))`); a step you
+   add copies it, and a condition of your own is joined to it with `&&`.
 
    | Build | Test command | Reports |
    | --- | --- | --- |
@@ -247,15 +249,38 @@ When the tool fails (for example the base branch is not in the checkout), the su
    | Vitest | `npx vitest run --reporter=default --reporter=junit --outputFile=reports/junit.xml` | `reports/*.xml` |
 
 6. In the pull request's text, name the mandate on a line of its own: `Mandate: <ID>`. The
-   kit's `.github/pull_request_template.md` has that line. With no such line, the report says
-   that no mandate is declared and stops there. The branch's name is never read for it.
+   kit's `.github/pull_request_template.md` says so in a comment and declares nothing itself.
+   With no such line, the report says that no mandate is declared and stops there. The branch's
+   name is never read for it.
 
-`sdlc selftest` checks the shape of this file where it is installed: the trigger, the read-only
-token, no secret in `tests`, nothing of the repository run in `report`, the image pinned by
-digest, every action pinned by a full commit id with its version in a comment, and the pull
-request's text given to the tool only through `env:`. Change the file and keep to that shape.
-`sdlc upgrade` does not overwrite it, as it holds your edits: take a newer version from the kit by
-hand, and build a new image for a new version of the tool.
+**The `report` job stays as the kit ships it.** Only its `runs-on` may change. `sdlc selftest`
+reads this file where it is installed and fails when any other part of that job differs from
+the kit's (it compares a digest of the job, with line ends made the same, so a Windows checkout
+gives the same result). For the rest of the file it checks:
+
+- it runs on `pull_request` only, never on `pull_request_target`;
+- the token is `contents: read` and nothing more, and no job asks for more than read;
+- the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
+- no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case) or
+  `github.token`, and no job has `secrets: inherit`;
+- the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
+  step of `tests` that runs a command waits for `SDLC_IMAGE`;
+- every action is pinned by a full commit id, with its version in a comment (`# v6`,
+  `# v6.3` or `# v6.3.0`);
+- no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
+  step only through `env:`.
+
+What it cannot check: it reads the file, it does not run GitHub. Whether the pinned commits
+exist, whether the runner and the image are what the file names, what your own test command
+does, and anything set outside the file (repository settings, rulesets) are not seen by it.
+`sdlc upgrade` does not overwrite the file, as it holds your edits: take a newer version from
+the kit by hand, and build a new image for a new version of the tool.
+
+**When a report is made.** On `pull_request` with no `types:`, GitHub runs the workflow when a
+pull request is opened, gets a new push, or is reopened. Editing only the pull request's text,
+for example adding the `Mandate:` line later, gives a new report with the next push. Adding the
+type `edited` would make one on every edit of the text, and would run the tests each time too;
+that is your choice to make.
 
 ### How to read the report
 
@@ -267,9 +292,11 @@ hand, and build a new image for a new version of the tool.
   `.agent/sdlc.yml`, `.agent/org.yml`, or anything under `docs/mandates/`. It also shows when the
   declared mandate is not the one at the tip of the base branch. The reason for the first: on
   `pull_request`, GitHub runs the workflow as the pull request has it. A pull request that edits
-  this file decides what both jobs do, down to which image runs, so the report it gets cannot be
-  trusted, only labelled. Protection against that lives outside the repository: a workflow that
-  an organisation ruleset requires from a central repository. This file is not that.
+  this file decides what both jobs do, down to which image runs and whether the label is written
+  at all, so for such a pull request not even the label is certain. Have the reviewers of
+  `.github/` (CODEOWNERS, 5.6) look at every change of this file. Protection that does not rest
+  on that lives outside the repository: a workflow that an organisation ruleset requires from a
+  central repository. This file is not that.
 
 The rest of the report is described in [docs/09](09-check.md#report-on-a-pull-request).
 

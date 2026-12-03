@@ -153,6 +153,23 @@ def _pr_workflow_checks(workflow, build, work):
         "+%s:refs/remotes/pull/7/merge" % merge, cwd=ws)
     git("checkout", "-q", "--force", "refs/remotes/pull/7/merge", cwd=ws)
 
+    # a second pull request whose report is longer than a step summary holds: many files outside the mandate, named in 3-byte characters
+    git("switch", "-q", "-c", "big", "main", cwd=seed)
+    for i in range(6000):
+        write("out/" + "\u20ac" * 80 + "%05d.txt" % i, "x\n")
+    git("add", "-A", cwd=seed)
+    git("commit", "-qm", "many files", cwd=seed)
+    git("switch", "-q", "--detach", "main", cwd=seed)
+    git("merge", "-q", "--no-ff", "-m", "Merge the second pull request into main", "big", cwd=seed)
+    big = git("rev-parse", "HEAD", cwd=seed).strip()
+    git("push", "-q", "origin", "HEAD:refs/pull/8/merge", cwd=seed)
+    ws8 = work / "workspace-8"
+    ws8.mkdir()
+    git("init", "-q", cwd=ws8)
+    git("remote", "add", "origin", str(origin), cwd=ws8)
+    git("fetch", "-q", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/*:refs/remotes/origin/*", "+%s:refs/remotes/pull/8/merge" % big, cwd=ws8)
+    git("checkout", "-q", "--force", "refs/remotes/pull/8/merge", cwd=ws8)
+
     docker = bin_ / "docker"
     docker.write_text("#!" + sys.executable + "\n" + WF_DOCKER)
     os.chmod(docker, 0o755)
@@ -162,13 +179,13 @@ def _pr_workflow_checks(workflow, build, work):
             % (marks / "dollar", marks / "tick", marks / "quote"))
     image = re.search(r"^\s*SDLC_IMAGE:\s*(\S+)", text, re.M).group(1)
 
-    def job(image, base="main"):
+    def job(image, base="main", workspace=ws):
         for f in (summary, log):
             if f.exists():
                 f.unlink()
         shutil.rmtree(temp)
         temp.mkdir()
-        e = dict(env, PATH=str(bin_) + os.pathsep + env["PATH"], GITHUB_WORKSPACE=str(ws), RUNNER_TEMP=str(temp),
+        e = dict(env, PATH=str(bin_) + os.pathsep + env["PATH"], GITHUB_WORKSPACE=str(workspace), RUNNER_TEMP=str(temp),
                  GITHUB_STEP_SUMMARY=str(summary), GITHUB_BASE_REF=base, SDLC_PR_BODY=body, SDLC_IMAGE=image,
                  FAKE_DOCKER_LOG=str(log), FAKE_DOCKER_IMAGE=image, FAKE_DOCKER_BUILD=str(build), FAKE_DOCKER_HOME=str(work))
         codes = []
@@ -181,10 +198,10 @@ def _pr_workflow_checks(workflow, build, work):
             script = work / "step.sh"
             script.write_text(_wf_step_run(text, step))
             # the runner's default shell for a run step on Linux
-            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=ws, env=e, capture_output=True, text=True, timeout=300)
+            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=workspace, env=e, capture_output=True, text=True, timeout=300)
             codes.append((r.returncode, r.stdout + r.stderr))
         calls = log.read_text().splitlines() if log.exists() else []
-        return codes, summary.read_text() if summary.exists() else "", calls
+        return codes, summary.read_bytes().decode("utf-8", "replace") if summary.exists() else "", calls
 
     check("pr workflow: the kit ships SDLC_IMAGE with the placeholder digest", image.endswith("@sha256:" + "0" * 64), image)
     codes, out, calls = job(image)
@@ -209,6 +226,19 @@ def _pr_workflow_checks(workflow, build, work):
     check("pr workflow: the pull request's text runs nothing in the script", not any((marks / m).exists() for m in ("dollar", "tick", "quote")))
     check("pr workflow: the report job leaves the checkout as it found it",
           git("status", "--porcelain", "--ignored", cwd=ws) + git("rev-parse", "HEAD", cwd=ws) == before)
+
+    codes, out, calls = job(WF_DIGEST, workspace=ws8)
+    raw = summary.read_bytes() if summary.exists() else b""
+    full = (temp / "sdlc-out" / "report.md").stat().st_size if (temp / "sdlc-out" / "report.md").exists() else 0
+    try:
+        raw.decode("utf-8")
+        utf8 = True
+    except UnicodeDecodeError:
+        utf8 = False
+    cut = "\n**The report is cut here: it is longer than a step summary holds.**\n"
+    check("pr workflow: a report longer than a step summary holds is cut at a line end: valid UTF-8, under 1 MiB, advisory first, the notice last",
+          all(c == 0 for c, _ in codes) and full > 1000000 and utf8 and len(raw) < 1 << 20 and out.startswith(WF_ADVISORY) and out.endswith("`\n" + cut),
+          "report %d bytes, summary %d bytes, UTF-8 %s, ends %r" % (full, len(raw), utf8, out[-200:]))
 
     codes, out, calls = job(WF_DIGEST, base="release")
     check("pr workflow: when the tool fails, the summary says so with its exit code, and the job still ends well",

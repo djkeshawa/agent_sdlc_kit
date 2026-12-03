@@ -20,12 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # While SDLC_IMAGE holds the zeros, the steps after the checkout are skipped: no test runs here
-      # before the report can be made.
+      # before the report can be made. Each step that runs a command keeps this condition: join a
+      # condition of yours to it with &&. (The zeros are written as format() here so that filling in
+      # SDLC_IMAGE by find and replace leaves the condition as it is.)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # EDIT for your stack. Node: actions/setup-node pinned by its commit id, in place of this step.
-      - if: ${{ !endsWith(env.SDLC_IMAGE, '@sha256:0000000000000000000000000000000000000000000000000000000000000000') }}
+      - if: ${{ !endsWith(env.SDLC_IMAGE, format('@sha256:{0}{0}{0}{0}', '0000000000000000')) }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -36,10 +38,10 @@ jobs:
       #   Vitest: npx vitest run --reporter=default --reporter=junit --outputFile=reports/junit.xml
       #                                        reports in reports/*.xml
       - name: Run the tests
-        if: ${{ !endsWith(env.SDLC_IMAGE, '@sha256:0000000000000000000000000000000000000000000000000000000000000000') }}
+        if: ${{ !endsWith(env.SDLC_IMAGE, format('@sha256:{0}{0}{0}{0}', '0000000000000000')) }}
         run: ./mvnw -B -ntp verify
       - name: Keep the test reports
-        if: ${{ always() && !endsWith(env.SDLC_IMAGE, '@sha256:0000000000000000000000000000000000000000000000000000000000000000') }}
+        if: ${{ always() && !endsWith(env.SDLC_IMAGE, format('@sha256:{0}{0}{0}{0}', '0000000000000000')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdlc-test-reports
@@ -48,6 +50,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # Keep this job as the kit ships it: only its runs-on may change. sdlc selftest checks that.
   report:
     needs: tests
     if: always()
@@ -88,9 +91,14 @@ jobs:
             "$SDLC_IMAGE" check --pr-report --reports /reports --out /out/report.md || rc=$?
           report=$RUNNER_TEMP/sdlc-out/report.md
           if [ "$rc" -eq 0 ] && [ -s "$report" ]; then
-            # a step summary holds at most 1 MiB
-            head -c 1000000 "$report" >> "$GITHUB_STEP_SUMMARY"
-            [ "$(wc -c < "$report")" -le 1000000 ] || printf '\n\n**The report is cut here: it is longer than a step summary holds.**\n' >> "$GITHUB_STEP_SUMMARY"
+            # a step summary holds at most 1 MiB: a longer report is cut after the last whole line of its first 1,000,000 bytes
+            if [ "$(wc -c < "$report")" -le 1000000 ]; then
+              cat "$report" >> "$GITHUB_STEP_SUMMARY"
+            else
+              lines=$(head -c 1000000 "$report" | wc -l)
+              head -n "$((lines))" "$report" >> "$GITHUB_STEP_SUMMARY"
+              printf '\n**The report is cut here: it is longer than a step summary holds.**\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "**sdlc pr report: no report.** The tool ended with exit code $rc: see the log of the step \"Write the report\"." >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::sdlc pr report: the tool ended with exit code $rc, so no report was made"

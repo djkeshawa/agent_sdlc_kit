@@ -200,6 +200,8 @@ final class PrReportTests {
         String ghost = report(base, Map.of("mandate", "ghost"));
         check("pr report: a mandate the pull request does not hold is one line, not a stack trace",
                 code == 0 && ghost.contains("- `docs/mandates/ghost.json`: `is not in this pull request, nor on the base branch`") && !ghost.contains("### Evidence"));
+        check("pr report: a mandate on neither side is labelled as that, not as one the pull request brings",
+                ghost.contains("> - the mandate `ghost` is not on the base branch and not in the pull request, so nobody approved it\n") && !ghost.contains("brings it"));
         write(repo, "docs/mandates/fresh.json", Files.readString(repo.resolve("docs/mandates/fix.json")).replace("\"fix\"", "\"fresh\""));
         String original = Files.readString(repo.resolve("docs/mandates/fix.json"));
         write(repo, "docs/mandates/fix.json", original.replace("The fix is applied", "EDITED in the working tree").replace("\"src/**\"", "\"**\""));
