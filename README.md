@@ -64,6 +64,7 @@ agent_sdlc_kit/
     │   ├── skills/                <- Java standards, testing, code review, Sonar fixes, Jira/Confluence
     │   ├── hooks/guardrails.json  <- Copilot agent hooks -> the tool
     │   │                             (Claude Code and Codex: `config apply` generates .claude/, .codex/, .agents/)
+    │   ├── workflows/sdlc-pr-report.yml  <- the advisory report on a pull request (off until you set its image)
     │   ├── CODEOWNERS, pull_request_template.md
     └── .vscode/settings.json, extensions.json
 ```

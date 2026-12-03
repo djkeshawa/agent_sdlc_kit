@@ -1,0 +1,97 @@
+# The advisory report of sdlc on a pull request, in two jobs (docs/05-ci-jenkins-sonar.md, 5.7).
+# Job "tests" runs the pull request's tests and keeps their reports. Job "report" runs nothing of
+# the pull request: it reads git objects and those reports as data, with the sdlc tool from an
+# image pinned by digest, and writes the report into the run's summary. It never blocks a merge.
+name: sdlc pr report
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # FILL IN: the sdlc image, pinned by its digest. Build it from the kit's packaging/ and push it
+  # where your runners can pull it. With these zeros left in, the report job says so and stops.
+  SDLC_IMAGE: ghcr.io/your-org/sdlc@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      # While SDLC_IMAGE holds the zeros, the steps after the checkout are skipped: no test runs here
+      # before the report can be made.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # EDIT for your stack. Node: actions/setup-node pinned by its commit id, in place of this step.
+      - if: ${{ !endsWith(env.SDLC_IMAGE, '@sha256:0000000000000000000000000000000000000000000000000000000000000000') }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      # EDIT: your test command. The reports must be JUnit XML.
+      #   Maven:  ./mvnw -B -ntp verify       reports in **/target/surefire-reports/*.xml
+      #   Gradle: ./gradlew test               reports in **/build/test-results/test/*.xml
+      #   Vitest: npx vitest run --reporter=default --reporter=junit --outputFile=reports/junit.xml
+      #                                        reports in reports/*.xml
+      - name: Run the tests
+        if: ${{ !endsWith(env.SDLC_IMAGE, '@sha256:0000000000000000000000000000000000000000000000000000000000000000') }}
+        run: ./mvnw -B -ntp verify
+      - name: Keep the test reports
+        if: ${{ always() && !endsWith(env.SDLC_IMAGE, '@sha256:0000000000000000000000000000000000000000000000000000000000000000') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdlc-test-reports
+          # EDIT with the test command: where its reports are.
+          path: '**/target/surefire-reports/*.xml'
+          if-no-files-found: warn
+          retention-days: 7
+
+  report:
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Make the folders outside the checkout
+        run: mkdir -p "$RUNNER_TEMP/sdlc-reports" "$RUNNER_TEMP/sdlc-out"
+      - name: Fetch the test reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdlc-test-reports
+          path: ${{ runner.temp }}/sdlc-reports
+      - name: Write the report
+        env:
+          SDLC_PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          zeros=0000000000000000000000000000000000000000000000000000000000000000
+          case $SDLC_IMAGE in
+            *@sha256:"$zeros")
+              echo "**sdlc pr report: no report.** The image is not set: put the digest of your sdlc image in SDLC_IMAGE of .github/workflows/sdlc-pr-report.yml (docs/05-ci-jenkins-sonar.md, 5.7)." >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::sdlc pr report: SDLC_IMAGE still holds the placeholder digest, so no report was made"
+              exit 0 ;;
+          esac
+          if ! printf '%s\n' "$SDLC_IMAGE" | grep -Eq '^[^@[:space:]]+@sha256:[0-9a-f]{64}$'; then
+            echo "**sdlc pr report: no report.** SDLC_IMAGE is not pinned by a digest (name@sha256:<64 hex>): $SDLC_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::sdlc pr report: SDLC_IMAGE is not pinned by a digest, so no report was made"
+            exit 0
+          fi
+          rc=0
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/repo:ro" -v "$RUNNER_TEMP/sdlc-reports:/reports:ro" -v "$RUNNER_TEMP/sdlc-out:/out" \
+            -e GITHUB_BASE_REF -e SDLC_PR_BODY \
+            "$SDLC_IMAGE" check --pr-report --reports /reports --out /out/report.md || rc=$?
+          report=$RUNNER_TEMP/sdlc-out/report.md
+          if [ "$rc" -eq 0 ] && [ -s "$report" ]; then
+            # a step summary holds at most 1 MiB
+            head -c 1000000 "$report" >> "$GITHUB_STEP_SUMMARY"
+            [ "$(wc -c < "$report")" -le 1000000 ] || printf '\n\n**The report is cut here: it is longer than a step summary holds.**\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**sdlc pr report: no report.** The tool ended with exit code $rc: see the log of the step \"Write the report\"." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::sdlc pr report: the tool ended with exit code $rc, so no report was made"
+          fi

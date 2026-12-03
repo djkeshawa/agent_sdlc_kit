@@ -541,6 +541,8 @@ exec((HERE / "multi.py").read_text())
 
 exec((HERE / "prreport.py").read_text())
 
+exec((HERE / "prworkflow.py").read_text())
+
 passed = sum(1 for _, ok in RESULTS if ok)
 print("\n%d/%d checks passed" % (passed, len(RESULTS)))
 sys.exit(0 if passed == len(RESULTS) else 1)

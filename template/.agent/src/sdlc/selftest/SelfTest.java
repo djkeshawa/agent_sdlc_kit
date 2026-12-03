@@ -50,6 +50,7 @@ public final class SelfTest {
             BuildLogicTests.run();
             PrReportTests.run();
             PromptTests.run(savedRoot);
+            PrWorkflowTests.run(savedRoot);
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;

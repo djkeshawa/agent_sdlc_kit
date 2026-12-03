@@ -5,6 +5,10 @@
 **Test design:** <Confluence link, version> (approved in Jira by: <name>)
 **Test links:** `docs/test-links/PROJ-000.md`
 
+Mandate: PROJ-000
+<!-- The id of the mandate in docs/mandates/ that this change works to, on a line of its own as above:
+     the pull-request report (.github/workflows/sdlc-pr-report.yml) reads it. No mandate: delete that line. -->
+
 ### What changed
 -
 
