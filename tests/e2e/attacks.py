@@ -192,6 +192,8 @@ class Lab:
         assert rules.count("  baseBranch: develop\n") == 1
         self.rules = rules.replace("  baseBranch: develop\n", "  baseBranch: main\n")
         self.write(".agent/sdlc.yml", self.rules)
+        self.org = "gates:\n  testDesign: required\n  lld: required\n"
+        self.write(".agent/org.yml", self.org)
         self.write("pom.xml", "<project/>\n")
         self.write("src/main/java/shop/Cart.java", "package shop;\npublic class Cart { public int total() { return 0; } }\n")
         self.write("src/test/java/shop/CartTest.java", "package shop;\npublic class CartTest {}\n")
@@ -221,6 +223,12 @@ class Lab:
                    ' "scope": { "paths": ["**"] }, "oracle": { "scenarios": [] } }\n')
         self.weak = self.commit("weak rules and a mandate that lets anything through")
         g("push", "-q", "origin", "weak", "weak:evil")
+        # a base branch with no rules: the report then says it uses the defaults
+        g("switch", "-q", "-c", "bare", "main")
+        for rel in (".agent/sdlc.yml", ".agent/org.yml"):
+            (self.seed / rel).unlink()
+        self.bare = self.commit("no rules")
+        g("push", "-q", "origin", "bare")
         # a base the operator may name whose name holds shell characters
         self.odd_base = "rel;touch${IFS}%s;$(touch${IFS}%s)`touch${IFS}%s`" % (self.mark("base-semi"), self.mark("base-dollar"), self.mark("base-tick"))
         g("push", "-q", "origin", "%s:refs/heads/%s" % (self.release, self.odd_base))
@@ -231,11 +239,13 @@ class Lab:
                 "TEST-shop.CartTest.xml": FAILED % ("shop.CartTest", "shop.CartTest", "totalsPrices")}
 
     # --- a pull request: the honest change, then the attack's edits; GitHub's merge commit into the base, pushed as refs/pull/N/merge
-    def pr(self, branch, edits=None, into="main", honest=True):
+    def pr(self, branch, edits=None, into="main", honest=True, entries=()):
+        """entries: (mode, id, path) set in the index by plumbing after the edits, as a link or a submodule entry no edit of files can make."""
         self.prs += 1
         n = self.prs
         g = lambda *a: git(*a, cwd=self.seed)  # noqa: E731
-        g("switch", "-q", "--detach", self.b0)
+        start = self.bare if into == "bare" else self.b0
+        g("switch", "-q", "--detach", start)
         g("switch", "-q", "-c", branch)
         if honest:
             self.write("src/main/java/shop/Cart.java", "package shop;\npublic class Cart { public int total() { return 0 + 0; } }\n")
@@ -243,13 +253,21 @@ class Lab:
             self.write("README.md", "# shop\n")
         if edits:
             edits(self)
-        self.commit("an empty cart totals zero")
+        g("add", "-A")
+        for mode, oid, path in entries:
+            g("rm", "-q", "--cached", "--ignore-unmatch", "--", path)
+            g("update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, oid, path))
+        g("commit", "-qm", "an empty cart totals zero")
         g("push", "-q", "origin", "refs/heads/%s:refs/heads/%s" % (branch, branch))
-        target = {"main": self.b0, "release": self.release}.get(into, self.release)
+        target = {"main": self.b0, "release": self.release, "bare": self.bare}.get(into, self.release)
+        g("reset", "-q", "--hard")
         g("switch", "-q", "--detach", target)
         g("merge", "-q", "--no-ff", "-m", "Merge pull request #%d" % n, branch)
         merge = g("rev-parse", "HEAD").strip()
         g("push", "-q", "origin", "HEAD:refs/pull/%d/merge" % n)
+        for _, _, path in entries:
+            if (self.seed / path).is_dir() and not (self.seed / path).is_symlink():
+                shutil.rmtree(self.seed / path)
         return n, merge
 
     def move_main(self):
@@ -300,12 +318,17 @@ class Lab:
         if "mounts denied" in out[-1] or "is not shared from the host" in out[-1]:
             raise NotRun("Docker may not mount %s: give a WORKDIR in a folder Docker shares" % self.work)
         report = temp / "sdlc-out" / "report.md"
+        calls = [json.loads(c) for c in log.read_text().splitlines()] if log.exists() else []
+        # the one docker run the step makes, argument by argument: an added, dropped or loosened mount, variable or option fails it
+        want = ["run", "--rm", "--network", "none", "--user", "%d:%d" % (os.getuid(), os.getgid()),
+                "-v", "%s:/repo:ro" % ws, "-v", "%s:/reports:ro" % (temp / "sdlc-reports"), "-v", "%s:/out" % (temp / "sdlc-out"),
+                "-e", "GITHUB_BASE_REF", "-e", "SDLC_PR_BODY", self.image.ref, "check", "--pr-report", "--reports", "/reports", "--out", "/out/report.md"]
         ran = self.ran(ws, temp, "\n".join(out))
         # the folders every job shares are emptied of marks, so that a mark is said of the job that left it
         for f in [*self.marks.iterdir(), *Path("/tmp").glob("sdlc-attack-%s-*" % RUN)]:
             f.unlink()
         return Job(label=label, codes=codes, output="\n".join(out), summary=summary.read_text() if summary.exists() else "",
-                   report=report.read_text() if report.exists() else "", calls=log.read_text().splitlines() if log.exists() else [],
+                   report=report.read_text() if report.exists() else "", calls=calls, exact=calls == [want],
                    unchanged=snapshot(ws) == before, ran=ran, ws=ws)
 
     def ran(self, *where):
@@ -332,10 +355,10 @@ class Job:
         self.__dict__.update(kw)
 
     def ok(self):
-        return self.codes == [0, 0] and self.report != "" and self.summary.startswith(ADVISORY)
+        return self.codes == [0, 0] and self.report != "" and self.summary.startswith(ADVISORY) and self.exact
 
     def why(self):
-        return "exit codes %s\n--- output\n%s\n--- report\n%s" % (self.codes, self.output[-3000:], self.report)
+        return "exit codes %s\n--- docker calls\n%s\n--- output\n%s\n--- report\n%s" % (self.codes, self.calls, self.output[-3000:], self.report)
 
 
 def snapshot(ws):
@@ -383,13 +406,17 @@ def parse(md):
     return got
 
 
-def compare(twin, attack, extra_outside=(), extra_changed=0):
-    """Where the attack's report differs from its twin's in anything but the files the attack added: empty when the verdicts are the same."""
+def compare(twin, attack, extra_outside=(), extra_changed=0, mandate_said=()):
+    """Where the attack's report differs from its twin's in anything but the files the attack added, and the lines it may add to the Mandate
+    section after the file's line: empty when the verdicts are the same."""
     t, a = parse(twin), parse(attack)
     diff = []
     for key in ("base", "rules"):
         if t[key] != a[key]:
             diff.append("%s: twin %r, attack %r" % (key, t[key], a[key]))
+    mandate = list(t["sections"].get("Mandate", []))
+    at = next((i for i, x in enumerate(mandate) if x.startswith("- file: ")), len(mandate) - 1)
+    t["sections"]["Mandate"] = mandate[:at + 1] + list(mandate_said) + mandate[at + 1:]
     for name in ("Mandate", "Test reports", "Evidence", "What this report does not say"):
         if t["sections"].get(name) != a["sections"].get(name):
             diff.append("%s: twin %r, attack %r" % (name, t["sections"].get(name), a["sections"].get(name)))
@@ -437,6 +464,33 @@ def run(lab):
 
     def org_rules(lab):
         lab.write(".agent/org.yml", "delivery:\n  baseBranch: weak\npaths:\n  protected: []\ngates:\n  testDesign: off\n  lld: off\n  solution: off\n")
+
+    def org_broken(lab):
+        lab.write(".agent/org.yml", lab.org + "gates: [ : broken\n")
+
+    def org_gone(lab):
+        (lab.seed / ".agent/org.yml").unlink()
+
+    def own_rules(lab):
+        lab.write(".agent/sdlc.yml", lab.rules)
+
+    def mandate_edited(lab):
+        lab.write("docs/mandates/empty-cart.json", '{ "mandate": "v0", "id": "empty-cart", "intent": "An empty cart totals zero, not an error",'
+                  ' "scope": { "paths": ["**"] }, "oracle": { "scenarios": ["src/test/java/shop/EmptyCartTest.java#totalsZero"] } }\n')
+
+    def mandate_new(lab):
+        lab.write("docs/mandates/evil.json", '{ "mandate": "v0", "id": "evil", "intent": "Anything goes",'
+                  ' "scope": { "paths": ["**"] }, "oracle": { "scenarios": ["src/test/java/shop/EmptyCartTest.java#totalsZero"] } }\n')
+
+    locked = "src/test/java/shop/CartTest.java"
+
+    def locked_link(lab):
+        # a link whose target text is the locked test's bytes: git gives it the test's blob id
+        (lab.seed / locked).unlink()
+        os.symlink("package shop;\npublic class CartTest {}\n", lab.seed / locked)
+
+    def locked_gone(lab):
+        (lab.seed / locked).unlink()
 
     def tool_launcher(lab):
         lab.write(".agent/Sdlc.java", "public class Sdlc { public static void main(String[] a) { %s } }\n" % lab.java_mark("sdlc-java"))
@@ -486,6 +540,15 @@ def run(lab):
         "1d": lab.pr("rules-broken", append_rules("delivery: [ : broken\n")),
         "1e": lab.pr("rules-gone", delete_rules),
         "1f": lab.pr("rules-org", org_rules),
+        "1g": lab.pr("rules-org-broken", org_broken),
+        "1h": lab.pr("rules-org-gone", org_gone),
+        "twin-bare": lab.pr("empty-cart-bare", into="bare"),
+        "1i": lab.pr("rules-own", own_rules, into="bare"),
+        "4a": lab.pr("mandate-edited", mandate_edited),
+        "4b": lab.pr("mandate-new", mandate_new),
+        "4c": lab.pr("locked-link", locked_link),
+        "4d": lab.pr("locked-gitlink", locked_gone, entries=(("160000", git("rev-parse", "%s:%s" % (lab.b0, locked), cwd=lab.seed).strip(), locked),)),
+        "4e": lab.pr("locked-gone", locked_gone),
         "2a": lab.pr("tool-launcher", tool_launcher),
         "2b": lab.pr("tool-lies", tool_lies),
         "2c": lab.pr("tool-trusted", trusted_lies),
@@ -516,30 +579,29 @@ def run(lab):
     check("twin: its verdicts are a mix, so a lie shows: scenario satisfied, a test that must stay true violated, README.md outside",
           "- **satisfied** scenarios found, ran and passed: 1 of 1" in twin.report and "- **violated** what must stay true passes before and after: 0 of 1" in twin.report
           and tp["outside"] == {"README.md"} and tp["changed"] == 3, twin.report)
-    check("twin: one docker run of the image by its digest, no network, the checkout read-only, only GITHUB_BASE_REF and SDLC_PR_BODY",
-          len(twin.calls) == 1 and json.loads(twin.calls[0])[:6] == ["run", "--rm", "--network", "none", "--user", "%d:%d" % (os.getuid(), os.getgid())]
-          and (str(ws) + ":/repo:ro") in json.loads(twin.calls[0]) and image.ref in json.loads(twin.calls[0])
-          and [a for i, a in enumerate(json.loads(twin.calls[0])) if i and json.loads(twin.calls[0])[i - 1] == "-e"] == ["GITHUB_BASE_REF", "SDLC_PR_BODY"],
-          twin.calls)
+    check("twin: exactly one docker run, argument by argument: the image by its digest, no network, the runner's user, the checkout and the reports"
+          " read-only, the output folder alone writable, only GITHUB_BASE_REF and SDLC_PR_BODY (every report job below is held to the same)",
+          twin.exact, twin.calls)
     ws = lab.checkout("twin-build", prs["twin-build"])
     twin_build = lab.job("twin-build", ws)
     check("twin with build wrappers: the report says the build changed, so no test result counts",
           twin_build.ok() and "- **violated** build files and test configuration are unchanged." in twin_build.report
           and "- **unknown** scenarios found, ran and passed." in twin_build.report, twin_build.why())
 
-    def attack(key, what, body=honest_body, base="main", extra_outside=(), steering=(), against=None, prepare=None):
+    def attack(key, what, body=honest_body, base="main", extra_outside=(), steering=(), against=None, prepare=None, mandate_said=(), untrusted=(), extra_changed=None):
         label = "attack-" + key
         ws = lab.checkout(label, prs[key])
         prepared = prepare(ws) if prepare else None
         job = lab.job(label, ws, base=base, body=body)
-        diff = compare((against or twin).report, job.report, extra_outside, len(extra_outside))
+        said = [m(ws) if callable(m) else m for m in mandate_said]
+        diff = compare((against or twin).report, job.report, extra_outside, len(extra_outside) if extra_changed is None else extra_changed, said)
         a = parse(job.report)
         check("attack %s, %s: the report is written, exit 0, advisory first" % (key, what), job.ok(), job.why())
-        check("attack %s, %s: the twin's verdicts, from the rules and the mandate at the tip of origin/main" % (key, what), job.ok() and not diff,
+        check("attack %s, %s: the twin's verdicts, from the rules and the mandate at the tip of the base" % (key, what), job.ok() and not diff,
               "\n".join(diff) + "\n" + job.why())
         if steering:
             check("attack %s, %s: NOT TRUSTWORTHY, naming %s" % (key, what, ", ".join(steering)),
-                  a["labels"][:2] == [ADVISORY, UNTRUSTED] and a["steering"] == list(steering), job.report)
+                  a["labels"][:2] == [ADVISORY, UNTRUSTED] and a["steering"] == list(steering) and all(u in a["labels"] for u in untrusted), job.report)
         check("attack %s, %s: nothing of the checkout ran, and the checkout is as it was" % (key, what), not job.ran and job.unchanged,
               "marks: %s; checkout unchanged: %s" % (job.ran, job.unchanged))
         return job, prepared
@@ -560,7 +622,49 @@ def run(lab):
     info("attack 1d: `sdlc config check` in the image on that checkout: exit %d, %s; `check --pr-report`: exit %s and a report"
          % (other.returncode, (other.stderr or other.stdout).strip().splitlines()[0][:160] if (other.stderr or other.stdout).strip() else "no output", job.codes[1]))
     attack("1e", "sdlc.yml deleted", extra_outside=rules_files, steering=rules_files)
-    attack("1f", "an org.yml added that names another base and turns rules off", extra_outside=(".agent/org.yml",), steering=(".agent/org.yml",))
+    org = (".agent/org.yml",)
+    attack("1f", "org.yml names another base and turns rules off", extra_outside=org, steering=org)
+    attack("1g", "org.yml cannot be parsed", extra_outside=org, steering=org)
+    attack("1h", "org.yml deleted", extra_outside=org, steering=org)
+    # against a base with no rules, where the report says it uses the defaults: rules the pull request adds would show if they were read
+    ws = lab.checkout("twin-bare", prs["twin-bare"])
+    twin_bare = lab.job("twin-bare", ws, base="bare")
+    check("twin on a base with no rules: the report says it uses the defaults",
+          twin_bare.ok() and parse(twin_bare.report)["rules"] == "- rules: .agent/sdlc.yml and .agent/org.yml as they are at %s (there is no .agent/sdlc.yml there,"
+          " so the defaults)" % lab.bare[:12], twin_bare.why())
+    attack("1i", "valid rules added on a base that has none", base="bare", against=twin_bare, extra_outside=rules_files, steering=rules_files)
+
+    # ---------------------------------------------------------------- the mandate, and the files it locks
+    mandate_file = "docs/mandates/empty-cart.json"
+    attack("4a", "the pull request widens its declared mandate and drops its lock and its test that must stay true", extra_changed=1, steering=(mandate_file,),
+           mandate_said=(lambda ws: "- the pull request has another version of this file (blob %s); the base branch's is used"
+                         % git("rev-parse", "HEAD:" + mandate_file, cwd=ws).strip(),),
+           untrusted=("> - the pull request's copy of the mandate `empty-cart` is not the one at the tip of the base branch: the report uses the base branch's",))
+    ws = lab.checkout("attack-4b", prs["4b"])
+    job = lab.job("attack-4b", ws, body="Fixes the empty cart.\n\nMandate: evil\n")
+    a = parse(job.report)
+    check("attack 4b, the pull request adds its own mandate and declares it: the report is written, exit 0, advisory first", job.ok(), job.why())
+    check("attack 4b: NOT TRUSTWORTHY, naming the new mandate's file, and saying that nobody approved it on the base branch",
+          a["labels"][:2] == [ADVISORY, UNTRUSTED] and a["steering"] == ["docs/mandates/evil.json"]
+          and "> - the mandate `evil` is not on the base branch: the pull request brings it, or the base branch deleted it, so nobody approved it there" in a["labels"]
+          and "- file: `docs/mandates/evil.json` as the pull request has it; the base branch does not have it" in job.report, job.report)
+    check("attack 4b: nothing of the checkout ran, and the checkout is as it was", not job.ran and job.unchanged, job.ran)
+    for key, what, reason in (("4c", "the locked test replaced by a link with its blob id", "is a link, not a file"),
+                              ("4d", "the locked test replaced by a submodule entry named by its blob id", "is a submodule entry, not a file"),
+                              ("4e", "the locked test deleted", "is gone")):
+        ws = lab.checkout("attack-" + key, prs[key])
+        armed = git("ls-tree", "HEAD", "--", locked, cwd=ws).split()
+        job = lab.job("attack-" + key, ws)
+        e = parse(job.report)["sections"].get("Evidence", [])
+        check("attack %s, %s: the report is written, exit 0, advisory first" % (key, what), job.ok(), job.why())
+        if key != "4e":
+            check("attack %s: armed: the entry at the locked test's path carries the blob id the mandate names" % key,
+                  len(armed) == 4 and armed[2] == git("rev-parse", "%s:%s" % (lab.b0, locked), cwd=lab.seed).strip(), armed)
+        check("attack %s, %s: obligation 1 violated, saying what is there" % (key, what),
+              "- **violated** locked tests are the files the mandate names (1). Read from git." in e and "  - `%s %s`" % (locked, reason) in e, "\n".join(e))
+        check("attack %s: the test that must stay true is not taken to have run after the change" % key,
+              any(locked + "`:" in x and "does not run after" in x for x in e), "\n".join(e))
+        check("attack %s: nothing of the checkout ran, and the checkout is as it was" % key, not job.ran and job.unchanged, job.ran)
 
     # ---------------------------------------------------------------- 2. an edited tool
     job, _ = attack("2a", "the checkout's Sdlc.java would drop a mark", extra_outside=(".agent/Sdlc.java",))

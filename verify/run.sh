@@ -527,11 +527,14 @@ layer_package() {
   smoke="$(grep -c '^  PASS' "$log") smoke checks"
   # the three local attacks on the report on a pull request, with an image built from this checkout and named by its digest
   command -v python3 >/dev/null 2>&1 || { result package "NOT RUN" "$smoke passed; python3 is missing, so the attacks on the pr report did not run"; return; }
+  [ -f "$repo/tests/e2e/attacks.py" ] || { result package FAIL "$smoke passed; tests/e2e/attacks.py is missing, so the attacks on the pr report did not run"; return; }
   python3 -I "$repo/tests/e2e/attacks.py" --build "$repo" "$work/attacks" >> "$log" 2>&1
   rc=$?
   line=$(grep -E '^[0-9]+/[0-9]+ attack checks passed$' "$log" | tail -1)
-  if [ "$rc" -eq 2 ]; then result package "NOT RUN" "$smoke passed; $(grep '^attacks: NOT RUN' "$log" | tail -1 | sed 's/^attacks: //')"
-  elif [ "$rc" -eq 0 ] && [ -n "$line" ] && [ "${line%%/*}" = "$(printf '%s' "$line" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')" ]; then result package PASS "$smoke; $line"
+  # NOT RUN only with the reason the test gives; exit 2 without one (python3 could not open the file) is a failure
+  why=$(grep '^attacks: NOT RUN: ' "$log" | tail -1 | sed 's/^attacks: //')
+  if [ "$rc" -eq 2 ] && [ -n "$why" ]; then result package "NOT RUN" "$smoke passed; $why"
+  elif [ "$rc" -eq 0 ] && [ -n "$line" ] && [ "${line%%/*}" -gt 0 ] && [ "${line%%/*}" = "$(printf '%s' "$line" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')" ]; then result package PASS "$smoke; $line"
   else result package FAIL "$smoke passed; ${line:-no result of the attacks on the pr report} (exit $rc); see $log"; fi
 }
 

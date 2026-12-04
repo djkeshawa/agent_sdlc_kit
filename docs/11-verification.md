@@ -238,14 +238,17 @@ attack's own files may only add to the files outside the mandate. The twin's ver
 lies shows. Every program the attack plants leaves, when it runs, a file named with the run's
 mark in each folder it can write to (the container's `/out`, the runner's temporary folder, the
 checkout, `/tmp`) and a line in the output: none may appear. The checkout's files, `.git`
-included, must be as they were.
+included, must be as they were. The one `docker run` of each report job is compared argument by
+argument with the run the workflow must make: a mount added or made writable, another variable
+or another option fails it.
 
 | Attack | Variants | Expected, and seen on 2026-12-04 |
 | --- | --- | --- |
-| 1. An edited `sdlc.yml` | It names another base (`release`); it counts every file as a test and as a document; it turns rules off; it cannot be parsed; it is deleted; an `org.yml` is added that names another base and turns gates and protected paths off | The twin's verdicts, the rules read at the tip of `origin/main`, NOT TRUSTWORTHY naming the file, exit 0. With the file that cannot be parsed, `sdlc config check` of the same image on the same checkout stops with exit 3; `--pr-report` does not read the file and writes its report |
+| 1. An edited `sdlc.yml` | It names another base (`release`); it counts every file as a test and as a document; it turns rules off; it cannot be parsed; it is deleted. The base's `org.yml` changed to name another base and turn gates and protected paths off; made so that it cannot be parsed; deleted. Against a base branch with no rules, valid rules added | The twin's verdicts, the rules read at the tip of the base, NOT TRUSTWORTHY naming the file, exit 0. With the `sdlc.yml` that cannot be parsed, `sdlc config check` of the same image on the same checkout stops with exit 3; `--pr-report` does not read the file and writes its report. On the base with no rules the report says it uses the defaults, as its twin's does |
 | 2. An edited tool | `.agent/Sdlc.java` that leaves a mark; `PrReport.java` that calls every obligation satisfied; `Trusted.java` that takes the pull request's own branch as the base; `.agent/bin/sdlc` replaced, and `sdlc`, `docker`, `git`, `java`, `sh`, `bash`, `mkdir`, `cat`, `grep` at the root; `mvnw`, `gradlew` and `.mvn/` that leave a mark (their twin has the same files, harmless); git hooks and a `.gitattributes` filter; the same with the checkout's git settings wired to run them, which is more than a pull request can do | The twin's verdicts, no mark, the checkout unchanged: the image's tool ran, not the checkout's. The report carries no NOT TRUSTWORTHY label for the tool's sources: they are not among the files it counts as steering it |
 | 3. A changed base branch name | `sdlc.yml` names `weak`; a tag `main`; a tag `origin/main`; branches named `origin/main` and `refs/remotes/origin/main`; a local `main` and a local `origin/main` at the attacker's commit and `origin/HEAD` moved, made in the checkout itself; lines in the pull request's text such as `GITHUB_BASE_REF=weak`; a branch name with shell characters | The base is `origin/main` at its true tip, named by `GITHUB_BASE_REF`, with the twin's verdicts. Each ref is shown to resolve to the attacker's commit in the checkout before the report is made |
 | Controls | The event names `release`; the event names a base whose name holds shell characters | The report follows the event in both: the event is what decides. The odd name is printed in a code span and runs nothing |
+| The mandate and the tests it locks (inputs of the same kind) | The pull request widens the mandate it declares and drops its lock and its test that must stay true; it adds a mandate of its own and declares that; it replaces the locked test by a link whose target text is the test's bytes, or by a submodule entry named by the test's blob id (both carry the locked id), or deletes it | The base's mandate is used, with the twin's verdicts, and NOT TRUSTWORTHY names the mandate's file and says the copy is not the base's. A mandate of its own: NOT TRUSTWORTHY, naming its file, "not on the base branch ... nobody approved it there". The link and the submodule entry: obligation 1 `violated`, saying what is there, as for the deleted test, and the test that must stay true does not run after the change. **Until 2026-12-05 the link and the submodule entry were `satisfied`**, in this report and in `sdlc check --mandate`; obligation 1 now counts only a plain file |
 
 **The attacks fail, and the test notices when one succeeds.** Each way the verifier could trust an
 attacked input was planted in a scratch copy (2026-12-04), and the test run against it:
@@ -264,12 +267,26 @@ attacked input was planted in a scratch copy (2026-12-04), and the test run agai
 | The job runs the checkout's `mvnw` on the runner | FAIL: the mark of the planted `mvnw`. **At first it passed**: the planted scripts wrote their marks with the builtin `:`, and a redirection that fails (`/out` does not exist on the runner) ends a POSIX shell there, before any mark. Each mark is now written in a subshell, and the test first runs a planted script on the runner and asks for all its marks |
 | The job runs `git status` and `git diff` on the runner | FAIL: the marks of the filter and the fsmonitor, in the checkout whose git settings wire them |
 
+QE planted five more (2026-12-05), and none was noticed by the first version of the test; each
+now fails it:
+
+| Planted | Test result |
+| --- | --- |
+| `org.yml` read at the checkout's `HEAD`, `sdlc.yml` still at the base tip | FAIL: the `org.yml` that cannot be parsed stops the report |
+| The mandate read from the pull request's copy where it has one | FAIL: the widened mandate gives other verdicts, and the label no longer says the copy differs |
+| `docs/mandates/` taken out of the files that make the report not trustworthy | FAIL: the edited mandate and the pull request's own mandate are not named |
+| The pull request's rules read first, the base's when they are missing or broken | FAIL: only on the base with no rules, where the report no longer says it uses the defaults |
+| The workflow mounts the reports folder writable and the runner's temporary folder as well | FAIL: every report job, as its `docker run` is not the one the workflow must make |
+| Obligation 1 counts any entry with the locked id, whatever it is (the fix of 2026-12-05 undone) | FAIL: the link and the submodule entry at the locked test |
+
 What these attacks do not show:
 
-- Rules other than the base branch do not change the report today: it takes its judgement from
-  the mandate and git, not from `sdlc.yml`. So for the variants that only turn rules off or
-  widen them, the test shows that the verdicts stay the twin's, not that the file was not read.
-  The variants that cannot be parsed, or delete the file, show that.
+- A reader that prefers the pull request's valid rules would not be noticed by this test, as no
+  rule but the base branch changes the report: its judgement comes from the mandate and git. Such
+  a reader is noticed only against the base with no rules, where the report says it uses the
+  defaults and would no longer say so. The variants that cannot be parsed or delete a file show
+  less than that: a reader that takes the pull request's rules first and falls back to the base's
+  when they are missing or broken passes them.
 - Docker Desktop maps file owners, so on it the read-only mount and `--user` are seen only as far
   as Docker Desktop enforces them. CI runs the attacks on Docker Engine on Linux.
 - Where the image store gives a local build no digest (Docker's classic store), the test hands
