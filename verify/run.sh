@@ -205,13 +205,18 @@ layer_lint() {
   if [ "$rc" -eq 0 ]; then
     if [ -n "$sc" ]; then (cd "$repo" && "$al" -shellcheck "$sc") >> "$log" 2>&1 || bad="$bad actionlint"
     else (cd "$repo" && "$al") >> "$log" 2>&1 || bad="$bad actionlint"; fi
+    # and the workflows the kit installs into a repository
+    grep -E '^template/\.github/workflows/[^/]+\.ya?ml$' "$work/files.txt" > "$work/workflows.txt"
+    if [ ! -s "$work/workflows.txt" ]; then :
+    elif [ -n "$sc" ]; then with_paths "$al" -shellcheck "$sc" < "$work/workflows.txt" >> "$log" 2>&1 || bad="$bad actionlint(template)"
+    else with_paths "$al" < "$work/workflows.txt" >> "$log" 2>&1 || bad="$bad actionlint(template)"; fi
   elif [ "$rc" -eq 2 ]; then bad="$bad actionlint(not fetched, or its checksum is wrong)"
   else not="$not actionlint"; fi
   # actionlint knows the inputs of an action only by its tag, so it cannot check one pinned by a
   # commit. What is checked here instead: every action is pinned by a full commit id.
-  # Every YAML file under .github (workflows by either extension, and actions of the repository);
-  # a comment and quotes are taken off first, so an id in a comment does not count.
-  unpinned=$(find "$repo/.github" -type f \( -name '*.yml' -o -name '*.yaml' \) -exec grep -EHn '^[[:space:]]*-?[[:space:]]*uses:' {} + 2>/dev/null \
+  # Every YAML file under .github and template/.github (workflows by either extension, and actions of
+  # the repository); a comment and quotes are taken off first, so an id in a comment does not count.
+  unpinned=$(find "$repo/.github" "$repo/template/.github" -type f \( -name '*.yml' -o -name '*.yaml' \) -exec grep -EHn '^[[:space:]]*-?[[:space:]]*uses:' {} + 2>/dev/null \
     | sed -E "s/[[:space:]]+#.*\$//; s/[\"']//g; s/[[:space:]]+\$//" | grep -Ev 'uses:[[:space:]]*\./|@[0-9a-f]{40}$')
   if [ -n "$unpinned" ]; then
     printf 'actions not pinned by a full commit id:\n%s\n' "$unpinned" >> "$log"
@@ -230,7 +235,7 @@ layer_lint() {
 
   if [ -n "$bad" ]; then result lint FAIL "findings from:$bad; see $log"
   elif [ -n "$not" ]; then result lint "NOT RUN" "missing:$not"
-  else result lint PASS "$(grep -c . "$work/shell.txt") shell scripts, the workflows, $(grep -c . "$work/python.txt") Python files"; fi
+  else result lint PASS "$(grep -c . "$work/shell.txt") shell scripts, the workflows and those of the template, $(grep -c . "$work/python.txt") Python files"; fi
 }
 
 layer_bugs() {

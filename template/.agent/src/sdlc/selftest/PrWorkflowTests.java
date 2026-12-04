@@ -1,0 +1,371 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import sdlc.util.Json;
+import sdlc.util.Yaml;
+
+// The workflow of the advisory report on a pull request (.github/workflows/sdlc-pr-report.yml): the shape its trust boundary rests on, read from
+// the file. The report job is the kit's: it must be as the kit ships it, but for runs-on. The tests job is the team's, within the rules below. Each
+// rule is also shown to catch a fault planted in a copy of the file, and to keep a change the guide allows.
+final class PrWorkflowTests {
+    private PrWorkflowTests() {}
+
+    static final String FILE = ".github/workflows/sdlc-pr-report.yml";
+    static final String TESTS = "tests", REPORT = "report";
+    // The report job as the kit ships it, but for runs-on: the SHA-256 of its canonical form (see canonical). A change of that job in the kit sets it anew.
+    static final String REPORT_DIGEST = "74b8ce428e5a3a81992c4650642adfa41a23b7f0fb99fa09fceb78955487e69b";
+    static final String GATE = "!endsWith(env.SDLC_IMAGE,format('@sha256:{0}{0}{0}{0}','0000000000000000'))";
+    private static final Set<String> READ = Set.of("read", "none");
+    private static final Pattern PINNED = Pattern.compile("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@\\s]+)?@[0-9a-f]{40}");
+    private static final Pattern USES_LINE = Pattern.compile("\\s*(-\\s+)?uses\\s*:.*");
+    private static final Pattern VERSION = Pattern.compile(".*\\s#\\s*v\\d+(\\.\\d+){0,2}\\b.*");
+    private static final Pattern DIGEST = Pattern.compile("[^@\\s]+@sha256:[0-9a-f]{64}");
+    private static final Pattern EXPRESSION = Pattern.compile("\\$\\{\\{(.*?)}}", Pattern.DOTALL);
+    private static final Pattern SECRETS = Pattern.compile("(?i)(?<![\\w.$-])secrets(?![\\w-])");
+    private static final Pattern TOKEN = Pattern.compile("(?i)(?<![\\w.$-])github\\s*(\\.\\s*token(?![\\w-])|\\[\\s*['\"]token['\"]\\s*])");
+
+    record Flow(Map<String, Object> doc, List<String> raw) {}
+
+    record Rule(String name, Predicate<Flow> ok) {}
+
+    static final Rule TRIGGER = new Rule("it runs on pull_request and on nothing else, never on pull_request_target", PrWorkflowTests::onPullRequestOnly);
+    static final Rule PERMISSIONS = new Rule("its token is contents: read and nothing more, and no job asks for more than read", PrWorkflowTests::readOnly);
+    static final Rule IMAGE = new Rule("the workflow's env holds SDLC_IMAGE only, pinned by a sha256 digest", PrWorkflowTests::image);
+    static final Rule DEFAULTS = new Rule("the workflow sets no default shell or folder for its jobs", f -> !f.doc().containsKey("defaults"));
+    static final Rule SECRET = new Rule("no expression names a secret or the token, and no job inherits secrets", PrWorkflowTests::noSecrets);
+    static final Rule CHECKOUT = new Rule("the tests job keeps no credential in its checkout", PrWorkflowTests::testsCheckout);
+    static final Rule UPLOAD = new Rule("the tests job keeps its reports also when the tests fail", PrWorkflowTests::uploadsAlways);
+    static final Rule GATED = new Rule("in the tests job, every step that runs a command, and the upload, waits for SDLC_IMAGE to be set", PrWorkflowTests::gated);
+    static final Rule PINS = new Rule("every action is pinned by a full commit id, with its version in a comment", PrWorkflowTests::pinnedActions);
+    static final Rule BODY = new Rule("no run script holds an expression, and the pull request's text reaches a step only through env", PrWorkflowTests::bodyThroughEnv);
+    static final Rule SHAPE = new Rule("the report job is as the kit ships it, but for runs-on", f -> reportDigest(f).equals(REPORT_DIGEST));
+    static final List<Rule> RULES = List.of(TRIGGER, PERMISSIONS, IMAGE, DEFAULTS, SECRET, CHECKOUT, UPLOAD, GATED, PINS, BODY, SHAPE);
+
+    // The tool on its own (the packaged sdlc) carries no workflow; the kit's run counts these checks (verify/selftest-count.txt).
+    static void run(Path kit) throws IOException {
+        Path file = kit.resolve(FILE);
+        if (!Files.isRegularFile(file)) return;
+        String text = Files.readString(file);
+        Flow flow;
+        try {
+            flow = parse(text);
+        } catch (IllegalArgumentException e) {
+            check("pr workflow: " + FILE + " reads as YAML (" + e.getMessage() + ")", false);
+            return;
+        }
+        check("pr workflow: " + FILE + " reads as YAML", true);
+        for (Rule r : RULES) {
+            if (r == SHAPE && !SHAPE.ok().test(flow)) {
+                check("pr workflow: " + SHAPE.name() + ". It is not: its digest is " + reportDigest(flow) + ", the kit's is " + REPORT_DIGEST
+                        + ". Put the report job back as the kit ships it; only its runs-on may change. (A change of the kit itself sets REPORT_DIGEST in "
+                        + "PrWorkflowTests.java to the new digest.)", false);
+            } else {
+                check("pr workflow: " + r.name(), r.ok().test(flow));
+            }
+        }
+        String lf = text.replace("\r\n", "\n");
+        check("pr workflow: a checkout with CRLF line ends gives the same report job", reportDigest(parse(lf.replace("\n", "\r\n"))).equals(reportDigest(parse(lf))));
+        planted(flow);
+        allowed(flow);
+    }
+
+    static Flow parse(String text) {
+        return new Flow(Json.map(copy(Yaml.parse(text))), List.of(text.split("\\R")));
+    }
+
+    // Each fault, planted in a copy of the file, is caught by its rule.
+    private static void planted(Flow flow) {
+        fault(flow, TRIGGER, "a pull_request_target trigger", f -> Json.map(f.doc().get("on")).put("pull_request_target", null));
+        fault(flow, TRIGGER, "the trigger pull_request_target in place of pull_request", f -> f.doc().put("on", "pull_request_target"));
+        fault(flow, PERMISSIONS, "contents: write", f -> Json.map(f.doc().get("permissions")).put("contents", "write"));
+        fault(flow, PERMISSIONS, "a second permission for the whole workflow", f -> Json.map(f.doc().get("permissions")).put("actions", "read"));
+        fault(flow, PERMISSIONS, "a tests job that may write to pull requests", f -> job(f, TESTS).put("permissions", Map.of("pull-requests", "write")));
+        fault(flow, PERMISSIONS, "a tests job with write-all", f -> job(f, TESTS).put("permissions", "write-all"));
+        fault(flow, IMAGE, "an image named by a tag", f -> Json.map(f.doc().get("env")).put("SDLC_IMAGE", "ghcr.io/your-org/sdlc:latest"));
+        fault(flow, IMAGE, "a second variable in the workflow's env", f -> Json.map(f.doc().get("env")).put("NPM_REGISTRY", "https://npm.example.com"));
+        fault(flow, DEFAULTS, "a default shell that is a file of the checkout", f -> f.doc().put("defaults", Map.of("run", Map.of("shell", "./tools/sh {0}"))));
+        fault(flow, SECRET, "secrets.X in the tests job", f -> job(f, TESTS).put("env", Map.of("T", "${{ secrets.NPM_TOKEN }}")));
+        fault(flow, SECRET, "every secret through toJSON(secrets)", f -> job(f, TESTS).put("env", Map.of("ALL", "${{ toJSON(secrets) }}")));
+        fault(flow, SECRET, "secrets['X']", f -> job(f, TESTS).put("env", Map.of("T", "${{ secrets['NPM_TOKEN'] }}")));
+        fault(flow, SECRET, "SECRETS . X, in other case and with blanks", f -> job(f, TESTS).put("env", Map.of("T", "${{ SECRETS . NPM_TOKEN }}")));
+        fault(flow, SECRET, "a secret in the workflow's env", f -> Json.map(f.doc().get("env")).put("NPM_TOKEN", "${{ secrets.NPM_TOKEN }}"));
+        fault(flow, SECRET, "a secret in an if without braces", f -> step(f, TESTS, "actions/upload-artifact@").put("if", "always() && secrets.KEY != ''"));
+        fault(flow, SECRET, "the token given to a step of the tests job", f -> with(step(f, TESTS, "actions/checkout@")).put("token", "${{ github.token }}"));
+        fault(flow, SECRET, "secrets: inherit on the tests job", f -> job(f, TESTS).put("secrets", "inherit"));
+        fault(flow, CHECKOUT, "a checkout of the tests job that keeps its credential", f -> with(step(f, TESTS, "actions/checkout@")).remove("persist-credentials"));
+        fault(flow, UPLOAD, "an upload of the reports only when the tests pass", f -> step(f, TESTS, "actions/upload-artifact@").put("if", "${{ " + GATE + " }}"));
+        fault(flow, GATED, "tests that run before the image is set", f -> runStep(f).remove("if"));
+        fault(flow, GATED, "a step the team adds that runs before the image is set", f -> Json.list(job(f, TESTS).get("steps")).add(2, Map.of("run", "./gradlew compileJava")));
+        fault(flow, GATED, "the wait joined to another condition with ||", f -> runStep(f).put("if", "${{ github.actor == 'me' || " + GATE + " }}"));
+        fault(flow, GATED, "the wait turned round", f -> runStep(f).put("if", "${{ !(" + GATE + ") }}"));
+        fault(flow, PINS, "an action named by a tag", f -> step(f, TESTS, "actions/checkout@").put("uses", "actions/checkout@v7"));
+        fault(flow, PINS, "a pin with no version in its comment", f -> f.raw().replaceAll(l -> USES_LINE.matcher(l).matches() ? l.replaceAll("\\s#.*", "") : l));
+        fault(flow, BODY, "the pull request's text in a run script of the tests job", f -> runStep(f).put("run", "echo \"${{ github.event.pull_request.body }}\""));
+        fault(flow, BODY, "the pull request's text given to an action", f -> with(step(f, TESTS, "actions/upload-artifact@")).put("name", "${{ github.event.pull_request.title }}"));
+        fault(flow, SHAPE, "a checkout mounted writable", f -> replaceInRun(f, ":/repo:ro", ":/repo"));
+        fault(flow, SHAPE, "a second, writable mount of the checkout", f -> replaceInRun(f, "-v \"$GITHUB_WORKSPACE:/repo:ro\"", "-v \"$GITHUB_WORKSPACE:/repo:ro\" -v \"$GITHUB_WORKSPACE:/w\""));
+        fault(flow, SHAPE, "a container with the network", f -> replaceInRun(f, "--network none ", ""));
+        fault(flow, SHAPE, "a report job that runs a build of the checkout", f -> Json.list(job(f, REPORT).get("steps")).add(1, Map.of("run", "cargo test")));
+        fault(flow, SHAPE, "an image set again by the report job", f -> job(f, REPORT).put("env", Map.of("SDLC_IMAGE", "ghcr.io/your-org/sdlc:latest")));
+        fault(flow, SHAPE, "a shallow checkout in the report job", f -> with(step(f, REPORT, "actions/checkout@")).remove("fetch-depth"));
+        fault(flow, SHAPE, "a report job that fails when there are no reports", f -> step(f, REPORT, "actions/download-artifact@").remove("continue-on-error"));
+        fault(flow, SHAPE, "a report job that is skipped when the tests fail", f -> job(f, REPORT).remove("if"));
+    }
+
+    // Each change the guide allows, made in a copy of the file, keeps its rule.
+    private static void allowed(Flow flow) {
+        keeps(flow, SHAPE, "another runner for the report job", f -> job(f, REPORT).put("runs-on", List.of("self-hosted", "linux")));
+        keeps(flow, IMAGE, "a real digest in SDLC_IMAGE", f -> Json.map(f.doc().get("env")).put("SDLC_IMAGE", "ghcr.io/acme/sdlc@sha256:" + "ab".repeat(32)));
+        keeps(flow, GATED, "a team step with its own condition joined by &&", f -> Json.list(job(f, TESTS).get("steps")).add(2,
+                new LinkedHashMap<>(Map.of("if", "${{ github.event.pull_request.draft == false && " + GATE + " }}", "run", "./gradlew compileJava"))));
+        keeps(flow, GATED, "a team step that sets up a tool with an action", f -> Json.list(job(f, TESTS).get("steps")).add(1,
+                new LinkedHashMap<>(Map.of("uses", "gradle/actions/setup-gradle@" + "a".repeat(40)))));
+        keeps(flow, PINS, "a version comment of the major version only", f -> f.raw().replaceAll(l -> l.replaceAll("# v(\\d+)\\.\\d+\\.\\d+", "# v$1")));
+    }
+
+    private static void fault(Flow flow, Rule rule, String what, Consumer<Flow> plant) {
+        check("pr workflow: " + what + " is caught (" + rule.name() + ")", outcome(flow, plant, rule) == Outcome.BROKEN);
+    }
+
+    private static void keeps(Flow flow, Rule rule, String what, Consumer<Flow> change) {
+        check("pr workflow: " + what + " is allowed (" + rule.name() + ")", outcome(flow, change, rule) == (rule.ok().test(flow) ? Outcome.HOLDS : Outcome.BROKEN));
+    }
+
+    private enum Outcome { HOLDS, BROKEN, NOT_MADE }
+
+    // The rule's result on a changed copy of the file, or NOT_MADE when the change could not be made or changed nothing.
+    private static Outcome outcome(Flow flow, Consumer<Flow> change, Rule rule) {
+        try {
+            Flow copy = new Flow(Json.map(copy(flow.doc())), new ArrayList<>(flow.raw()));
+            change.accept(copy);
+            if (copy.doc().equals(flow.doc()) && copy.raw().equals(flow.raw())) return Outcome.NOT_MADE;
+            return rule.ok().test(copy) ? Outcome.HOLDS : Outcome.BROKEN;
+        } catch (RuntimeException e) {
+            return Outcome.NOT_MADE;
+        }
+    }
+
+    private static Map<String, Object> runStep(Flow f) {
+        for (Map<String, Object> s : steps(f, TESTS)) if (s.containsKey("run")) return s;
+        throw new IllegalStateException("the tests job runs no command");
+    }
+
+    private static void replaceInRun(Flow f, String from, String to) {
+        Map<String, Object> s = step(f, REPORT, null);
+        String run = String.valueOf(s.get("run"));
+        if (!run.contains(from)) throw new IllegalStateException("not in the script: " + from);
+        s.put("run", run.replace(from, to));
+    }
+
+    private static boolean onPullRequestOnly(Flow f) {
+        Object on = f.doc().get("on");
+        if (on instanceof String s) return s.equals("pull_request");
+        if (on instanceof List<?> l) return l.equals(List.of("pull_request"));
+        return on instanceof Map<?, ?> m && m.keySet().equals(Set.of("pull_request"));
+    }
+
+    private static boolean readOnly(Flow f) {
+        if (!Map.of("contents", "read").equals(f.doc().get("permissions"))) return false;
+        for (Object j : jobs(f).values()) {
+            Object p = Json.map(j).get("permissions");
+            if (p != null && !(p instanceof Map<?, ?> m && READ.containsAll(m.values()))) return false;
+        }
+        return true;
+    }
+
+    private static boolean image(Flow f) {
+        Map<String, Object> env = Json.map(f.doc().get("env"));
+        return env.keySet().equals(Set.of("SDLC_IMAGE")) && DIGEST.matcher(String.valueOf(env.get("SDLC_IMAGE"))).matches();
+    }
+
+    private static boolean noSecrets(Flow f) {
+        for (Object j : jobs(f).values()) if (Json.map(j).containsKey("secrets")) return false;
+        List<String[]> strings = new ArrayList<>();
+        strings(f.doc(), "", strings);
+        for (String[] kv : strings) {
+            for (String e : expressions(kv[0], kv[1])) if (SECRETS.matcher(e).find() || TOKEN.matcher(e).find()) return false;
+        }
+        return true;
+    }
+
+    // The expressions of a value: each ${{ }} in it, or the whole of an if written without one.
+    private static List<String> expressions(String key, String value) {
+        List<String> out = new ArrayList<>();
+        Matcher m = EXPRESSION.matcher(value);
+        while (m.find()) out.add(m.group(1));
+        if (out.isEmpty() && key.endsWith("/if")) out.add(value);
+        return out;
+    }
+
+    private static boolean testsCheckout(Flow f) {
+        List<Map<String, Object>> checkouts = uses(f, TESTS, "actions/checkout@");
+        return !checkouts.isEmpty() && checkouts.stream().allMatch(s -> "false".equals(with(s).get("persist-credentials")));
+    }
+
+    private static boolean uploadsAlways(Flow f) {
+        List<Map<String, Object>> uploads = uses(f, TESTS, "actions/upload-artifact@");
+        return !uploads.isEmpty() && uploads.stream().allMatch(s -> String.valueOf(s.get("if")).contains("always()"));
+    }
+
+    private static boolean gated(Flow f) {
+        List<Map<String, Object>> steps = steps(f, TESTS);
+        if (steps.isEmpty()) return false;
+        for (Map<String, Object> s : steps) {
+            boolean must = s.containsKey("run") || String.valueOf(s.getOrDefault("uses", "")).startsWith("actions/upload-artifact@");
+            if (must && !waits(s.get("if"))) return false;
+        }
+        return true;
+    }
+
+    // The condition holds the wait for SDLC_IMAGE as one of the parts it joins with &&, and joins nothing with || at its top.
+    static boolean waits(Object condition) {
+        if (condition == null) return false;
+        String c = String.valueOf(condition).strip();
+        if (c.startsWith("${{") && c.endsWith("}}") && c.indexOf("${{", 3) < 0) c = c.substring(3, c.length() - 2);
+        List<String> parts = new ArrayList<>();
+        int depth = 0, start = 0;
+        char quote = 0;
+        for (int i = 0; i < c.length(); i++) {
+            char ch = c.charAt(i);
+            if (quote != 0) {
+                if (ch == quote) quote = 0;
+            } else if (ch == '\'' || ch == '"') {
+                quote = ch;
+            } else if (ch == '(') {
+                depth++;
+            } else if (ch == ')') {
+                depth--;
+            } else if (depth == 0 && c.startsWith("||", i)) {
+                return false;
+            } else if (depth == 0 && c.startsWith("&&", i)) {
+                parts.add(c.substring(start, i));
+                start = i + 2;
+                i++;
+            }
+        }
+        parts.add(c.substring(start));
+        return parts.stream().anyMatch(p -> p.replaceAll("\\s+", "").equals(GATE));
+    }
+
+    private static boolean pinnedActions(Flow f) {
+        List<String> all = new ArrayList<>();
+        for (Map.Entry<String, Object> j : jobs(f).entrySet()) {
+            Object reusable = Json.map(j.getValue()).get("uses");
+            if (reusable != null) all.add(String.valueOf(reusable));
+            for (Map<String, Object> s : steps(f, j.getKey())) if (s.containsKey("uses")) all.add(String.valueOf(s.get("uses")));
+        }
+        if (all.isEmpty() || !all.stream().allMatch(u -> PINNED.matcher(u).matches())) return false;
+        return f.raw().stream().filter(l -> USES_LINE.matcher(l).matches()).allMatch(l -> VERSION.matcher(l).matches());
+    }
+
+    private static boolean bodyThroughEnv(Flow f) {
+        List<String[]> strings = new ArrayList<>();
+        strings(f.doc(), "", strings);
+        for (String[] kv : strings) {
+            String key = kv[0], value = kv[1];
+            if (key.endsWith("/run") && value.contains("${{")) return false;
+            if ((value.contains("pull_request.body") || value.contains("pull_request.title")) && !key.matches(".*/env/[A-Za-z_][A-Za-z0-9_]*")) return false;
+        }
+        return true;
+    }
+
+    // The SHA-256 of the report job's canonical form: every key but runs-on, keys in order, line ends as \n.
+    static String reportDigest(Flow f) {
+        Map<String, Object> job = Json.map(copy(job(f, REPORT)));
+        job.remove("runs-on");
+        try {
+            byte[] sum = MessageDigest.getInstance("SHA-256").digest(canonical(job).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(sum);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static String canonical(Object o) {
+        if (o instanceof Map<?, ?> m) {
+            Map<String, Object> sorted = new TreeMap<>();
+            m.forEach((k, v) -> sorted.put(String.valueOf(k), v));
+            List<String> parts = new ArrayList<>();
+            sorted.forEach((k, v) -> parts.add(Json.quote(k) + ":" + canonical(v)));
+            return "{" + String.join(",", parts) + "}";
+        }
+        if (o instanceof List<?> l) {
+            List<String> parts = new ArrayList<>();
+            for (Object v : l) parts.add(canonical(v));
+            return "[" + String.join(",", parts) + "]";
+        }
+        return o == null ? "null" : Json.quote(String.valueOf(o).replace("\r\n", "\n").replace('\r', '\n'));
+    }
+
+    // Every string of the document with its path, list items as their index: /jobs/report/steps/3/env/SDLC_PR_BODY.
+    private static void strings(Object node, String path, List<String[]> out) {
+        if (node instanceof Map<?, ?> m) for (Map.Entry<?, ?> e : m.entrySet()) strings(e.getValue(), path + "/" + e.getKey(), out);
+        else if (node instanceof List<?> l) for (int i = 0; i < l.size(); i++) strings(l.get(i), path + "/" + i, out);
+        else if (node != null) out.add(new String[] {path, String.valueOf(node)});
+    }
+
+    private static Map<String, Object> jobs(Flow f) {
+        return Json.map(f.doc().get("jobs"));
+    }
+
+    private static Map<String, Object> job(Flow f, String name) {
+        return Json.map(jobs(f).get(name));
+    }
+
+    private static List<Map<String, Object>> steps(Flow f, String job) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object s : Json.list(job(f, job).get("steps"))) out.add(Json.map(s));
+        return out;
+    }
+
+    private static List<Map<String, Object>> uses(Flow f, String job, String action) {
+        return steps(f, job).stream().filter(s -> String.valueOf(s.getOrDefault("uses", "")).startsWith(action)).toList();
+    }
+
+    // The first step of the job that uses the action; with null, the step that runs the tool.
+    private static Map<String, Object> step(Flow f, String job, String action) {
+        for (Map<String, Object> s : steps(f, job)) {
+            if (action == null ? String.valueOf(s.getOrDefault("run", "")).contains("docker run") : String.valueOf(s.getOrDefault("uses", "")).startsWith(action)) return s;
+        }
+        throw new IllegalStateException("no such step in " + job);
+    }
+
+    private static Map<String, Object> with(Map<String, Object> step) {
+        Object w = step.get("with");
+        if (!(w instanceof Map<?, ?>)) throw new IllegalStateException("the step has no with");
+        return Json.map(w);
+    }
+
+    private static Object copy(Object o) {
+        if (o instanceof Map<?, ?> m) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            m.forEach((k, v) -> c.put(String.valueOf(k), copy(v)));
+            return c;
+        }
+        if (o instanceof List<?> l) {
+            List<Object> c = new ArrayList<>();
+            for (Object v : l) c.add(copy(v));
+            return c;
+        }
+        return o;
+    }
+}

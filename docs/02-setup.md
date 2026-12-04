@@ -17,6 +17,9 @@ Windows (PowerShell): `Copy-Item -Recurse -Force agent_sdlc_kit\template\* C:\pa
 If your repository already has some of these files, merge instead of overwriting:
 `.github/copilot-instructions.md` (append yours below the kit's), `.github/CODEOWNERS` (add the
 kit's lines), `.github/pull_request_template.md`, `.vscode/settings.json` (merge the keys).
+`.github/workflows/sdlc-pr-report.yml` is the advisory report on a pull request: it runs no test
+until you set its image ([docs/05, 5.7](05-ci-jenkins-sonar.md#57-github-actions-the-advisory-report-on-a-pull-request));
+delete it if you do not want it.
 
 ## Step 2. Run setup
 

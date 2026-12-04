@@ -514,7 +514,8 @@ is written to, and the runs of every side share that cache. It decides only the 
 pull request and runs its tests, and keeps the test reports. This job reads those reports and git
 objects, and writes a report. It never runs the pull request's code: no build, no test, no script
 of the checkout. Run it from a copy of the tool outside the checkout, so that a pull request
-cannot change the tool.
+cannot change the tool. On GitHub Actions, the workflow the kit installs runs both jobs, with the
+tool from an image pinned by digest: see [docs/05, 5.7](05-ci-jenkins-sonar.md#57-github-actions-the-advisory-report-on-a-pull-request).
 
 ```bash
 GITHUB_BASE_REF=main SDLC_PR_BODY="$PR_BODY" \

@@ -229,7 +229,8 @@ final class PrReport {
         }
         if (own == null) {
             String none = "is not in this pull request, nor on the base branch";
-            return new Source(null, List.of(file + ": " + code(none)), untrusted, none);
+            return new Source(null, List.of(file + ": " + code(none)), "the mandate " + code(id) + " is not on the base branch and not in the pull request, so nobody approved it",
+                    none);
         }
         return new Source(own, List.of("file: " + file + " as the pull request has it; the base branch does not have it, blob " + own.blob()), untrusted, null);
     }

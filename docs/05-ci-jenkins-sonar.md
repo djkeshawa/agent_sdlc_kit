@@ -3,7 +3,8 @@
 The kit does **not** replace or change your CI. It reads it: the PR's checks from GitHub, the
 failed build from Jenkins, and the quality gate from SonarQube, and turns them into a digest the
 ci-fixer agent works from. This page lists what your CI must provide, then the parts that make
-`./mvnw verify` and the gate strong enough to trust.
+`./mvnw verify` and the gate strong enough to trust. One workflow of GitHub Actions comes with the
+kit, the advisory report on a pull request; it does nothing until you set it up (5.7).
 
 ## 5.1 What the kit reads
 
@@ -183,3 +184,135 @@ disables the merge button.
 
 GitHub Enterprise Server: everything exists on 3.10+ (rulesets) or as classic branch
 protection; `gh auth login --hostname github.yourcompany.com`; set `github.host` in `sdlc.yml`.
+
+## 5.7 GitHub Actions: the advisory report on a pull request
+
+The kit installs one workflow, `.github/workflows/sdlc-pr-report.yml`. On every pull request it
+runs `sdlc check --pr-report` ([docs/09](09-check.md#report-on-a-pull-request)) and puts the
+report in the summary of the workflow run. The report is advisory: its job does not fail when
+the report finds a problem or cannot be made, and it blocks no merge. (The `tests` job fails when your
+tests fail, as any test run does.) Until you set its image (below), the workflow runs nothing of yours:
+the tests are not run, and the summary says that the image is not set. If you do not want the
+report, delete the file.
+
+### The two jobs
+
+| Job | What it does | What it may not do |
+| --- | --- | --- |
+| `tests` | Checks out the pull request, runs your test command, and keeps the JUnit XML reports as an artifact of the run, also when tests fail | It gets no secret, a token that can only read, and no credential is left in the checkout |
+| `report` | Runs after `tests`, also when that failed. Checks out the whole history, fetches the reports into a folder outside the checkout, and runs the tool from the image named in `SDLC_IMAGE`, pinned by digest. The checkout is mounted read-only, the container has no network, and the tool gets only the base branch (`GITHUB_BASE_REF`) and the pull request's text (`SDLC_PR_BODY`). The report goes to a file outside the checkout and then into the summary | It runs nothing of the repository: no build, no test, no script, no action of the checkout, and no image built from it |
+
+Why two jobs: the first job runs the pull request's own code. That code can write any test
+result and read anything the job holds, so the job holds nothing worth taking. The second job
+makes the report only from what the pull request cannot change while it runs: git objects, the
+rules and the mandate as they are at the tip of the base branch, and a tool from an image that
+was built elsewhere. It reads the first job's reports only as data. The test results in the
+report still come from the candidate's own build, and the report says so on each line that uses
+them.
+
+When the tool fails (for example the base branch is not in the checkout), the summary says
+`no report`, with the tool's exit code, and the log of the step "Write the report" says why.
+
+### Set it up
+
+1. Build the image from a checkout of the kit, at the version you use:
+
+   ```bash
+   docker build -f packaging/Dockerfile --build-arg SDLC_VERSION=<version> \
+     -t ghcr.io/your-org/sdlc:<version> .
+   docker push ghcr.io/your-org/sdlc:<version>
+   ```
+
+   The kit publishes no image; where you keep it is your choice. See
+   [packaging/README.md](../packaging/README.md) for what is in it.
+2. Get its name with the digest the registry gave it (`docker push` prints the digest too):
+
+   ```bash
+   docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/your-org/sdlc:<version>
+   ```
+
+3. Put that value in `SDLC_IMAGE` at the top of the workflow:
+   `ghcr.io/your-org/sdlc@sha256:<64 hex>`. A name with a tag only (`:1.4`) is refused: a tag
+   can be moved to another image, a digest cannot. With the zeros left in, nothing runs.
+4. The runners must be able to pull the image without a secret: a public image is the simplest.
+   A pull request from a fork gets no secret at all, so a private image needs a registry the
+   runners reach without logging in.
+5. Edit the lines marked `EDIT` in the `tests` job: the set-up step, the test command, and where
+   its reports are. Every step of `tests` that runs a command, and the upload, keeps the
+   condition that waits for `SDLC_IMAGE` (`!endsWith(env.SDLC_IMAGE, format(...))`); a step you
+   add copies it, and a condition of your own is joined to it with `&&`.
+
+   | Build | Test command | Reports |
+   | --- | --- | --- |
+   | Maven (the default) | `./mvnw -B -ntp verify` | `**/target/surefire-reports/*.xml` |
+   | Gradle | `./gradlew test` | `**/build/test-results/test/*.xml` |
+   | Vitest | `npx vitest run --reporter=default --reporter=junit --outputFile=reports/junit.xml` | `reports/*.xml` |
+
+6. In the pull request's text, name the mandate on a line of its own: `Mandate: <ID>`. The
+   kit's `.github/pull_request_template.md` says so in a comment and declares nothing itself.
+   With no such line, the report says that no mandate is declared and stops there. The branch's
+   name is never read for it.
+
+**The `report` job stays as the kit ships it.** Only its `runs-on` may change. `sdlc selftest`
+reads this file where it is installed and fails when any other part of that job differs from
+the kit's (it compares a digest of the job, with line ends made the same, so a Windows checkout
+gives the same result). For the rest of the file it checks:
+
+- it runs on `pull_request` only, never on `pull_request_target`;
+- the token is `contents: read` and nothing more, and no job asks for more than read;
+- the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
+- no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case) or
+  `github.token`, and no job has `secrets: inherit`;
+- the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
+  step of `tests` that runs a command waits for `SDLC_IMAGE`;
+- every action is pinned by a full commit id, with its version in a comment (`# v6`,
+  `# v6.3` or `# v6.3.0`);
+- no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
+  step only through `env:`.
+
+What it cannot check: it reads the file, it does not run GitHub. Whether the pinned commits
+exist, whether the runner and the image are what the file names, what your own test command
+does, and anything set outside the file (repository settings, rulesets) are not seen by it.
+`sdlc upgrade` does not overwrite the file, as it holds your edits: take a newer version from
+the kit by hand, and build a new image for a new version of the tool.
+
+**When a report is made.** On `pull_request` with no `types:`, GitHub runs the workflow when a
+pull request is opened, gets a new push, or is reopened. Editing only the pull request's text,
+for example adding the `Mandate:` line later, gives a new report with the next push. Adding the
+type `edited` would make one on every edit of the text, and would run the tests each time too;
+that is your choice to make.
+
+### How to read the report
+
+- **ADVISORY** is its first line, always. It does not block a merge, and no saving in review
+  effort is claimed from it.
+- **NOT TRUSTWORTHY FOR THIS PULL REQUEST** follows when the pull request changes a file that
+  decides how the report is made or what it is checked against: anything under
+  `.github/workflows/` (this workflow too) or `.github/actions/`, a `Jenkinsfile`,
+  `.agent/sdlc.yml`, `.agent/org.yml`, or anything under `docs/mandates/`. It also shows when the
+  declared mandate is not the one at the tip of the base branch. The reason for the first: on
+  `pull_request`, GitHub runs the workflow as the pull request has it. A pull request that edits
+  this file decides what both jobs do, down to which image runs and whether the label is written
+  at all, so for such a pull request not even the label is certain. Have the reviewers of
+  `.github/` (CODEOWNERS, 5.6) look at every change of this file. Protection that does not rest
+  on that lives outside the repository: a workflow that an organisation ruleset requires from a
+  central repository. This file is not that.
+
+The rest of the report is described in [docs/09](09-check.md#report-on-a-pull-request).
+
+### What it does not do
+
+- It does not comment on the pull request or set a required status: its token can only read.
+- It does not run on `merge_group`, and it does not check the approval of the mandate.
+- On a shared, long-lived self-hosted runner, the two jobs are not separated: the first job's
+  code can leave something behind for the second. Use runners that start clean for each job.
+- On GitHub Enterprise Server, check that the server has these actions at these versions, and
+  the artifact service they need.
+
+### With Jenkins
+
+The repository's `Jenkinsfile` is the candidate's: a pull request can change it. So the report
+is a separate Jenkins job, defined outside the repository, that takes the JUnit reports the pull
+request's build archived and runs the same image with `CHANGE_TARGET` (the base branch, which
+the multibranch pull request build sets) and the pull request's text in `SDLC_PR_BODY`, on a
+clone fetched with the base branch as `origin/<base>`. The kit ships no such job.
