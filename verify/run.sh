@@ -29,6 +29,9 @@
 #   JAVA           the java to use (default: $JAVA_HOME/bin/java, else java on the PATH). It must be a JDK.
 #   VERIFY_MAVEN_MIRROR  only for Maven in a container (a machine without Maven): the address of a
 #                  mirror of Maven Central to fetch from, when Maven Central itself refuses the machine.
+#   VERIFY_REAL_PARTS   only these parts of the layer real, of: maven gradle vitest conformance.
+#   VERIFY_MAVEN_SHAPES only these shapes of tests/e2e/maven.py, by name, comma-separated (hang4,hang-runs-2).
+#                  With either, the layer real ends NOT RUN at best, as it did not run all of itself.
 set -u
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
@@ -429,6 +432,13 @@ layer_real() {
   bad=
   not=
   said=
+  parts=${VERIFY_REAL_PARTS:-maven gradle vitest conformance}
+  shapes=${VERIFY_MAVEN_SHAPES:-}
+  skipped=
+  for p in maven gradle vitest conformance; do
+    case " $parts " in *" $p "*) ;; *) skipped="$skipped $p" ;; esac
+  done
+  asked() { case " $parts " in *" $1 "*) return 0 ;; esac; return 1; }
   # the test runners start "java" from the PATH: it must be the java this run was told to use
   case $java in
     */*) PATH=$(cd "$(dirname "$java")" && pwd):$PATH; export PATH ;;
@@ -438,9 +448,12 @@ layer_real() {
     mvnpath=$path
     # with Maven in a container, maven.py checks that no container of this run outlives a run that was killed
     if command -v mvn >/dev/null 2>&1; then label=; else label="sdlc-verify=$work"; fi
-    PATH=$path SDLC_VERIFY_LABEL=$label python3 "$repo/tests/e2e/maven.py" "$work/build" "$work/maven" >> "$log" 2>&1 || bad="$bad maven"
-    said="$said $(grep 'real-Maven checks passed' "$log" | tail -1);"
-  else
+    if asked maven; then
+      [ -n "$shapes" ] && skipped="$skipped maven(all shapes but $shapes)"
+      PATH=$path SDLC_VERIFY_LABEL=$label python3 "$repo/tests/e2e/maven.py" "$work/build" "$work/maven" ${shapes:+--only "$shapes"} >> "$log" 2>&1 || bad="$bad maven"
+      said="$said $(grep 'real-Maven checks passed' "$log" | tail -1) ($(grep '^real-Maven shapes made once more' "$log" | tail -1 | sed 's/^real-Maven //'));"
+    fi
+  elif asked maven; then
     not="$not maven(mvn on the PATH, or Docker running)"
   fi
   gradlebin=
@@ -448,20 +461,23 @@ layer_real() {
     # with Gradle in a container, gradle.py checks that no container of this run outlives a run that was killed, and runs the
     # check itself in one, where it can see every process
     if command -v gradle >/dev/null 2>&1; then label='' image='' home=''; else label="sdlc-verify=$work" image=$gradle_image home=$cache/gradle gradlebin=$work/gradle-bin; fi
-    PATH=$path SDLC_VERIFY_LABEL=$label SDLC_VERIFY_GRADLE_IMAGE=$image SDLC_VERIFY_GRADLE_HOME=$home SDLC_VERIFY_GRADLE_WRAPPER_HOME=$cache/gradle-wrapper \
-      python3 "$repo/tests/e2e/gradle.py" "$work/build" "$work/gradle" >> "$log" 2>&1 || bad="$bad gradle"
-    said="$said $(grep 'real-Gradle checks passed' "$log" | tail -1);"
-  else
+    if asked gradle; then
+      PATH=$path SDLC_VERIFY_LABEL=$label SDLC_VERIFY_GRADLE_IMAGE=$image SDLC_VERIFY_GRADLE_HOME=$home SDLC_VERIFY_GRADLE_WRAPPER_HOME=$cache/gradle-wrapper \
+        python3 "$repo/tests/e2e/gradle.py" "$work/build" "$work/gradle" >> "$log" 2>&1 || bad="$bad gradle"
+      said="$said $(grep 'real-Gradle checks passed' "$log" | tail -1);"
+    fi
+  elif asked gradle; then
     not="$not gradle(gradle on the PATH, or Docker running)"
   fi
   mods=${SDLC_E2E_VITEST_NODE_MODULES:-}
-  if [ -z "$mods" ] && command -v npm >/dev/null 2>&1; then
+  if [ -z "$mods" ] && command -v npm >/dev/null 2>&1 && { asked vitest || asked conformance; }; then
     rt=$work/vitest-runtime
     mkdir -p "$rt"
     cp "$repo/tests/e2e/vitest-runtime/package.json" "$repo/tests/e2e/vitest-runtime/package-lock.json" "$rt/"
     if (cd "$rt" && npm ci --ignore-scripts --no-audit --no-fund) >> "$log" 2>&1; then mods=$rt/node_modules; fi
   fi
-  if [ -n "$mods" ] && command -v node >/dev/null 2>&1; then
+  if ! asked vitest; then :
+  elif [ -n "$mods" ] && command -v node >/dev/null 2>&1; then
     python3 -I "$repo/tests/e2e/vitest.py" "$work/build" "$mods" "$work/vitest" >> "$log" 2>&1 || bad="$bad vitest"
     said="$said $(grep 'real-Vitest checks passed' "$log" | tail -1);"
   else
@@ -469,20 +485,22 @@ layer_real() {
   fi
   # the conformance cases of spec/conformance that run tests, with the same Maven, the same Gradle (after gradle.py: two Gradle
   # runs on one user home at a time can fail) and the same Vitest; a case whose runner is missing is not run, and says so
-  rm -rf "$work/conformance"
-  set -- --runs --template "$repo/template" --work "$work/conformance"
-  [ -n "$mods" ] && set -- "$@" --node-modules "$mods"
-  PATH=${gradlebin:+$gradlebin:}$mvnpath python3 "$repo/tests/e2e/conformance.py" "$@" >> "$log" 2>&1
-  rc=$?
-  runs=$(grep -E '^[0-9]+/[0-9]+ conformance runs passed$' "$log" | tail -1)
-  if [ "$rc" -eq 2 ] && [ -n "$runs" ]; then
-    not="$not conformance-runs($(grep -E '^[0-9]+ conformance runs not run: ' "$log" | tail -1))"
-  elif [ "$rc" -ne 0 ] || [ -z "$runs" ] || [ "${runs%%/*}" != "$(printf '%s' "$runs" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')" ]; then
-    bad="$bad conformance"
+  if asked conformance; then
+    rm -rf "$work/conformance"
+    set -- --runs --template "$repo/template" --work "$work/conformance"
+    [ -n "$mods" ] && set -- "$@" --node-modules "$mods"
+    PATH=${gradlebin:+$gradlebin:}$mvnpath python3 "$repo/tests/e2e/conformance.py" "$@" >> "$log" 2>&1
+    rc=$?
+    runs=$(grep -E '^[0-9]+/[0-9]+ conformance runs passed$' "$log" | tail -1)
+    if [ "$rc" -eq 2 ] && [ -n "$runs" ]; then
+      not="$not conformance-runs($(grep -E '^[0-9]+ conformance runs not run: ' "$log" | tail -1))"
+    elif [ "$rc" -ne 0 ] || [ -z "$runs" ] || [ "${runs%%/*}" != "$(printf '%s' "$runs" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')" ]; then
+      bad="$bad conformance"
+    fi
+    said="$said ${runs:-no result of the conformance runs};"
   fi
-  said="$said ${runs:-no result of the conformance runs};"
   if [ -n "$bad" ]; then result real FAIL "failed:$bad;$said see $log"
-  elif [ -n "$not" ]; then result real "NOT RUN" "missing:$not;$said"
+  elif [ -n "$not" ] || [ -n "$skipped" ]; then result real "NOT RUN" "${not:+missing:$not;}${skipped:+ not asked:$skipped;}$said"
   else result real PASS "$(printf '%s' "$said" | tr -s ' ' | sed 's/^ //; s/;$//')"; fi
 }
 
