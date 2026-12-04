@@ -543,8 +543,14 @@ The report:
   not the one at the tip of the base branch, or the base branch does not have the mandate. So a
   pull request that adds its own mandate gets this label; it stays so until the approval of a
   mandate is bound to the pull request.
+- The same label, with a reason of its own, lists the changed files of the tool in the checkout,
+  of its hooks and of the settings of the hooks (the table below). The report ran none of them,
+  so what it says holds as much as without them. The label is there for what comes after a
+  merge: from then on every team member's `sdlc`, git hooks and agent hooks are the changed
+  ones. A reviewer must read such a change.
 - With no mandate declared, it says so and stops there. So it does when the declared id is not
-  valid, with the labels all the same.
+  valid, with the labels all the same. Without a mandate there is no line on the build either:
+  a changed `mvnw` or `pom.xml` is named only where obligation 2 is judged.
 - The approval is not checked: an approval recorded on someone's machine means nothing in CI. Files
   outside the mandate are listed as OUTSIDE.
 - Obligations 1 and 2 follow the rules of `--mandate`, read from git. A locked test counts only as a
@@ -558,6 +564,36 @@ The report:
   it failed. Each line says the result comes from the candidate's own build and is not
   protected: that build ran the pull request's code, which can write any result. Without
   `--reports`, both are not run.
+
+What counts as the tool, its hooks and their settings, for the second reason of the label:
+
+| Changed file | Why it counts |
+| --- | --- |
+| Anything under `.agent/`, but for the four kinds below | `Sdlc.java`, `src/` and `bin/` are the tool and its launchers. `.build/` (the compiled copy) and `local.env` are ignored by git, but a pull request can still commit them, and a pull then puts them in the place of a team member's own. Every other file there counts as well, so that a file the tool gets later is not missed. `sdlc.yml` and `org.yml` are named under the first reason |
+| `.githooks/` | git runs these scripts at each commit and push |
+| `.github/hooks/` | The hooks of Copilot: which command guards each step of an agent |
+| `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json` | The same for Claude Code and Codex, as `sdlc config apply` writes them |
+| `.vscode/settings.json` | It switches the hooks of Copilot on or off, and lists the commands an agent runs without a question |
+
+What does not count, and why:
+
+- `.agent/templates/`, `.agent/README.md`, `.agent/local.env.example` and `.agent/kit.version`:
+  text that a person or an agent reads. Nothing runs it, and no hook reads it.
+- The instructions for agents: `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`,
+  `.github/instructions/`, `.github/agents/`, `.github/prompts/`, `.github/skills/`, and their
+  copies under `.claude/`, `.codex/` and `.agents/`. An agent reads them; they start no program,
+  and the hooks hold whatever they say. `sdlc config apply` keeps a copy of each for every agent
+  product, so one edit would fill the label with lines and bury those that matter. The
+  CODEOWNERS file the kit installs sends them to the tech leads.
+- The build's wrappers (`mvnw`, `gradlew`, `.mvn/`, `gradle/wrapper/`): they are the project's
+  build, which the first job runs. Obligation 2 names them as a changed build.
+- `.gitattributes`, `.gitignore`, `.github/CODEOWNERS`, `.mcp.json`, `.vscode/mcp.json`: they
+  start no hook and switch none off.
+
+A path counts however its letters are cased (`.Agent/Sdlc.java`), as some file systems take such
+a name for the same file. A link or a submodule entry at one of the paths counts, and so does one
+where a folder above it is (`.claude`, `.githooks`). A file that is deleted is named by its path,
+and a file that is moved is named by the path it had there or the path it got there.
 - A JVM test file's results are those of its class. A report names the class, not its module:
   when two files of the pull request declare the same class, as two modules with
   `src/test/java/demo/SmokeTest.java`, neither gets the result: it is unknown. So it is when

@@ -297,6 +297,15 @@ that is your choice to make.
   `.github/` (CODEOWNERS, 5.6) look at every change of this file. Protection that does not rest
   on that lives outside the repository: a workflow that an organisation ruleset requires from a
   central repository. This file is not that.
+- **The same label, with another reason,** follows when the pull request changes the tool in the
+  checkout, its hooks or the settings of the hooks: anything under `.agent/` (but not its
+  templates, its README, `local.env.example` and `kit.version`), `.githooks/`, `.github/hooks/`,
+  `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json` and
+  `.vscode/settings.json`. Here the report itself is not in doubt: the tool in the image made it,
+  and nothing of the checkout ran. The label is there for what comes after the merge. From then
+  on each team member's `sdlc`, git hooks and agent hooks are the changed ones, on their own
+  machines, with their own tokens. Read such a change as closely as a change of this workflow.
+  What counts and what does not is listed in [docs/09](09-check.md#report-on-a-pull-request).
 
 The rest of the report is described in [docs/09](09-check.md#report-on-a-pull-request).
 

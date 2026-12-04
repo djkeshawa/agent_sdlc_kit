@@ -32,6 +32,9 @@ final class PrReportTests {
 
     private static final String ADVISORY = "> **ADVISORY.** This report does not block a merge, and no saving in review effort is claimed from it.";
     private static final String UNTRUSTED = "> **NOT TRUSTWORTHY FOR THIS PULL REQUEST.**";
+    private static final String STEERING = "> - the change touches files that decide how this report is made or what it is checked against:";
+    private static final String TOOL = "> - the change touches the sdlc tool in the checkout, its hooks or the settings of the hooks. This report ran none of them. "
+            + "After a merge the team's machines run them:";
     private static final String NO_MANDATE = "No mandate is declared in this pull request.";
     private static final String CANDIDATE = "From the candidate's own build, which ran the pull request's code; not protected.";
     private static final String FIX = "src/test/java/demo/FixTest.java";
@@ -454,6 +457,82 @@ final class PrReportTests {
         String plain = report(env, Map.of());
         check("pr report: a change of other files has the advisory label alone", code == 0 && plain.equals(ADVISORY + "\n\n" + NO_MANDATE + "\n"));
         git(repo, "switch", "-q", "fix");
+        tool(repo);
+    }
+
+    // The tool in the checkout, its hooks and the files that set the hooks up: the report runs none of them, and says that the change touches them.
+    private static void tool(Path repo) throws IOException {
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "main");
+        for (String path : List.of(".agent/Sdlc.java", ".agent/src/sdlc/Main.java", ".agent/bin/sdlc", ".agent/.build/sdlc/Main.class", ".agent/local.env", ".agent/attack.sh",
+                ".githooks/pre-commit", ".github/hooks/guardrails.json", ".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json", ".vscode/settings.json")) {
+            git(repo, "switch", "-q", "-c", "tool-" + path.replaceAll("[^A-Za-z0-9]", "-"), "main");
+            add(repo, path);
+            commit(repo, "touch one file");
+            String r = report(env, Map.of());
+            check("pr report: a change of " + path + " gets the label, which says that it is the tool or its hooks, not run here and run by the team after a merge",
+                    code == 0 && r.equals(ADVISORY + "\n\n" + UNTRUSTED + "\n" + TOOL + "\n>   - `" + path + "`\n\n" + NO_MANDATE + "\n"));
+        }
+        for (String path : List.of(".agent/templates/lld.md", ".agent/README.md", ".agent/local.env.example", ".agent/kit.version")) {
+            git(repo, "switch", "-q", "-c", "text-" + path.replaceAll("[^A-Za-z0-9]", "-"), "main");
+            add(repo, path);
+            commit(repo, "touch one file");
+            String r = report(env, Map.of());
+            check("pr report: a change of " + path + ", which nothing runs and no hook reads, has the advisory label alone", code == 0 && r.equals(ADVISORY + "\n\n" + NO_MANDATE + "\n"));
+        }
+        git(repo, "switch", "-q", "-c", "text-others", "main");
+        for (String path : List.of("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", ".github/agents/reviewer.agent.md", ".github/prompts/review.prompt.md",
+                ".github/skills/code-review/SKILL.md", ".github/instructions/java.instructions.md", ".github/CODEOWNERS", ".claude/agents/reviewer.md", ".claude/commands/review.md",
+                ".claude/skills/code-review/SKILL.md", ".codex/agents/reviewer.toml", ".agents/skills/code-review/SKILL.md", ".vscode/extensions.json", ".vscode/mcp.json", ".mcp.json",
+                ".gitattributes", ".gitignore", "gradlew", ".mvn/wrapper/maven-wrapper.properties", "agent/Sdlc.java", "services/a/.agent/Sdlc.java", "services/a/.githooks/pre-commit")) {
+            add(repo, path);
+        }
+        commit(repo, "touch what an agent reads, and files that only look like the tool");
+        String others = report(env, Map.of());
+        check("pr report: instructions for agents, the build's wrappers, and a folder named like the tool's below the root have the advisory label alone",
+                code == 0 && others.equals(ADVISORY + "\n\n" + NO_MANDATE + "\n"));
+        git(repo, "switch", "-q", "fix");
+
+        // the pull request of the branch fix, which changes the rules and brings a mandate, and one entry more: written in another case, a link, a
+        // submodule entry, or one of them where a folder of the tool is
+        String blob = Proc.run(repo, "git", "rev-parse", "fix:" + KEEP).out().strip();
+        String rules = STEERING + "\n>   - `.agent/sdlc.yml`\n>   - `docs/mandates/fix.json`\n";
+        try {
+            for (String[] entry : new String[][] {{".Agent/Sdlc.java", "100644", "a file whose name differs in case"}, {".GITHOOKS/pre-push", "100755", "a hook whose folder differs in case"},
+                    {".agent/Sdlc.java", "120000", "a link"}, {".agent/src", "160000", "a submodule entry where the tool's sources are"}, {".githooks", "120000", "a link where the hooks are"},
+                    {".claude", "120000", "a link where the folder of the hooks' settings is"}}) {
+                entryHead(repo, entry[0], entry[1], blob);
+                String r = report(env, Map.of());
+                check("pr report: " + entry[2] + " (" + entry[0] + ") is named as the tool, after the files that steer the report",
+                        code == 0 && r.equals(ADVISORY + "\n\n" + UNTRUSTED + "\n" + rules + TOOL + "\n>   - `" + entry[0] + "`\n\n" + NO_MANDATE + "\n"));
+            }
+        } finally {
+            git(repo, "symbolic-ref", "HEAD", "refs/heads/fix");
+        }
+
+        // a base that has the tool: a pull request that deletes a file of it, or moves one away from it or onto it
+        git(repo, "switch", "-q", "-c", "tooled", "main");
+        for (String path : List.of(".agent/Sdlc.java", ".agent/bin/sdlc", ".githooks/pre-commit", "scripts/run.sh")) add(repo, path);
+        commit(repo, "a base with the tool");
+        git(repo, "update-ref", "refs/remotes/origin/tooled", "tooled");
+        Map<String, String> tooled = Map.of("GITHUB_BASE_REF", "tooled");
+        try {
+            for (String[] move : new String[][] {{".agent/Sdlc.java", null, ".agent/Sdlc.java", "deletes a file of the tool"}, {".agent/bin/sdlc", "tools/sdlc", ".agent/bin/sdlc", "moves the launcher away"},
+                    {"scripts/run.sh", ".githooks/pre-push", ".githooks/pre-push", "moves a script onto a hook"}}) {
+                git(repo, "switch", "-q", "-c", "moved-" + move[0].replaceAll("[^A-Za-z0-9]", "-"), "tooled");
+                if (move[1] == null) git(repo, "rm", "-q", "--", move[0]);
+                else {
+                    sdlc.util.Fs.makeParent(repo.resolve(move[1]));
+                    git(repo, "mv", "--", move[0], move[1]);
+                }
+                commit(repo, "one move");
+                String r = report(tooled, Map.of());
+                check("pr report: a pull request that " + move[3] + " gets the label, which names " + move[2] + " alone",
+                        code == 0 && r.equals(ADVISORY + "\n\n" + UNTRUSTED + "\n" + TOOL + "\n>   - `" + move[2] + "`\n\n" + NO_MANDATE + "\n"));
+            }
+        } finally {
+            git(repo, "update-ref", "-d", "refs/remotes/origin/tooled");
+            git(repo, "switch", "-q", "fix");
+        }
     }
 
     // Names from the change and from the reports cannot make a line, a heading or a list item of the report.
@@ -762,6 +841,12 @@ final class PrReportTests {
     private static void commit(Path repo, String subject) {
         git(repo, "add", "-A");
         git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
+    }
+
+    // A changed file, staged though an ignore file of the machine names it.
+    private static void add(Path repo, String rel) throws IOException {
+        write(repo, rel, "changed: true\n");
+        git(repo, "add", "-f", "--", rel);
     }
 
     private static void write(Path repo, String rel, String text) throws IOException {

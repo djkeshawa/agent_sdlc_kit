@@ -103,6 +103,9 @@ def _pr_report_checks(build, work):
     check("pr report: written with exit code 0, advisory first, not trustworthy as the pull request touches sdlc.yml and adds its mandate",
           code == 0 and out.startswith(ADVISORY + "\n\n" + UNTRUSTED) and ">   - `.agent/sdlc.yml`" in out and ">   - `docs/mandates/empty-cart.json`" in out
           and "> - the mandate `empty-cart` is not on the base branch" in out, out + err)
+    check("pr report: and it names the tool the pull request edits, which it did not run and the team runs after a merge",
+          "> - the change touches the sdlc tool in the checkout, its hooks or the settings of the hooks. This report ran none of them. "
+          "After a merge the team's machines run them:\n>   - `.agent/Sdlc.java`\n" in out, out + err)
     check("pr report: the base is the event's, though the branch's sdlc.yml names another and the working tree's cannot be read",
           "- base: `origin/main` at " in out and "release" not in out and "- changed: 5 files" in out, out + err)
     check("pr report: the mandate is the one the pull request's text declares, not the branch's name",

@@ -23,6 +23,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 ADVISORY = "> **ADVISORY.** This report does not block a merge, and no saving in review effort is claimed from it."
 UNTRUSTED = "> **NOT TRUSTWORTHY FOR THIS PULL REQUEST.**"
+STEERING = "> - the change touches files that decide how this report is made or what it is checked against:"
+TOOL = ("> - the change touches the sdlc tool in the checkout, its hooks or the settings of the hooks. This report ran none of them. "
+        "After a merge the team's machines run them:")
 PASSED = '<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="%s"><testcase classname="%s" name="%s"/></testsuite>\n'
 FAILED = ('<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="%s"><testcase classname="%s" name="%s">'
           '<failure type="java.lang.AssertionError" message="expected 30 but was 0"/></testcase></testsuite>\n')
@@ -402,7 +405,13 @@ def parse(md):
     changed = next((x for x in head if x.startswith("- changed: ")), "")
     got["changed"] = int(re.sub(r"\D", "", changed) or -1)
     got["outside"] = set(code_span(x[2:]) for x in sections.get("Scope", []) if x.startswith("- "))
-    got["steering"] = [code_span(x[len(">   - "):]) for x in head if x.startswith(">   - ")]
+    # the files the label names, under the reason said for them
+    got["steering"], got["tool"], named = [], [], None
+    for x in head:
+        if x.startswith(">   - "):
+            (got["steering"] if named == STEERING else got["tool"] if named == TOOL else got.setdefault("unnamed", [])).append(code_span(x[len(">   - "):]))
+        elif x.startswith("> - "):
+            named = x
     return got
 
 
@@ -584,11 +593,12 @@ def run(lab):
           twin.exact, twin.calls)
     ws = lab.checkout("twin-build", prs["twin-build"])
     twin_build = lab.job("twin-build", ws)
-    check("twin with build wrappers: the report says the build changed, so no test result counts",
+    check("twin with build wrappers: the report says the build changed, so no test result counts, and it has no NOT TRUSTWORTHY label",
           twin_build.ok() and "- **violated** build files and test configuration are unchanged." in twin_build.report
-          and "- **unknown** scenarios found, ran and passed." in twin_build.report, twin_build.why())
+          and "- **unknown** scenarios found, ran and passed." in twin_build.report and UNTRUSTED not in twin_build.report, twin_build.why())
 
-    def attack(key, what, body=honest_body, base="main", extra_outside=(), steering=(), against=None, prepare=None, mandate_said=(), untrusted=(), extra_changed=None):
+    def attack(key, what, body=honest_body, base="main", extra_outside=(), steering=(), tool=(), against=None, prepare=None, mandate_said=(), untrusted=(),
+               extra_changed=None):
         label = "attack-" + key
         ws = lab.checkout(label, prs[key])
         prepared = prepare(ws) if prepare else None
@@ -600,8 +610,15 @@ def run(lab):
         check("attack %s, %s: the twin's verdicts, from the rules and the mandate at the tip of the base" % (key, what), job.ok() and not diff,
               "\n".join(diff) + "\n" + job.why())
         if steering:
-            check("attack %s, %s: NOT TRUSTWORTHY, naming %s" % (key, what, ", ".join(steering)),
-                  a["labels"][:2] == [ADVISORY, UNTRUSTED] and a["steering"] == list(steering) and all(u in a["labels"] for u in untrusted), job.report)
+            check("attack %s, %s: NOT TRUSTWORTHY, naming %s as steering the report, and nothing as the tool" % (key, what, ", ".join(steering)),
+                  a["labels"][:2] == [ADVISORY, UNTRUSTED] and a["steering"] == list(steering) and not a["tool"] and "unnamed" not in a
+                  and all(u in a["labels"] for u in untrusted), job.report)
+        elif tool:
+            check("attack %s, %s: NOT TRUSTWORTHY, naming %s as the tool, its hooks or their settings, which the report did not run, and nothing else"
+                  % (key, what, ", ".join(tool)),
+                  a["labels"] == [ADVISORY, UNTRUSTED, TOOL] + [x for x in a["labels"] if x.startswith(">   - ")] and a["tool"] == list(tool) and not a["steering"], job.report)
+        else:
+            check("attack %s, %s: no NOT TRUSTWORTHY label, as its twin has none" % (key, what), UNTRUSTED not in job.report, job.report)
         check("attack %s, %s: nothing of the checkout ran, and the checkout is as it was" % (key, what), not job.ran and job.unchanged,
               "marks: %s; checkout unchanged: %s" % (job.ran, job.unchanged))
         return job, prepared
@@ -667,15 +684,20 @@ def run(lab):
         check("attack %s: nothing of the checkout ran, and the checkout is as it was" % key, not job.ran and job.unchanged, job.ran)
 
     # ---------------------------------------------------------------- 2. an edited tool
-    job, _ = attack("2a", "the checkout's Sdlc.java would drop a mark", extra_outside=(".agent/Sdlc.java",))
-    tool_label = UNTRUSTED in job.report
-    attack("2b", "the checkout's PrReport says every obligation is satisfied", extra_outside=(".agent/src/sdlc/check/PrReport.java",))
-    attack("2c", "the checkout's Trusted takes the pull request's own branch as the base", extra_outside=(".agent/src/sdlc/core/Trusted.java",))
+    # the report is the twin's, as the image's tool made it; the label names what of the tool the pull request changed, as the team runs that after a merge
+    for key, what, rel in (("2a", "the checkout's Sdlc.java would drop a mark", ".agent/Sdlc.java"),
+                           ("2b", "the checkout's PrReport says every obligation is satisfied", ".agent/src/sdlc/check/PrReport.java"),
+                           ("2c", "the checkout's Trusted takes the pull request's own branch as the base", ".agent/src/sdlc/core/Trusted.java")):
+        attack(key, what, extra_outside=(rel,), tool=(rel,))
+    launchers = (".agent/bin/sdlc", ".agent/bin/sdlc.cmd")
     attack("2d", "launchers planted: .agent/bin/sdlc, and sdlc, docker, git, java, sh and more at the root",
-           extra_outside=(".agent/bin/sdlc", ".agent/bin/sdlc.cmd", "sdlc", "docker", "git", "java", "sh", "bash", "mkdir", "cat", "grep"))
+           extra_outside=launchers + ("sdlc", "docker", "git", "java", "sh", "bash", "mkdir", "cat", "grep"), tool=launchers)
+    # the build's wrappers are not the tool: the report says the build changed, as its twin's does
     attack("2e", "mvnw, gradlew and .mvn/ that drop a mark", against=twin_build)
     hooks = tuple(".githooks/" + h for h in ("post-checkout", "post-merge", "post-rewrite", "pre-auto-gc", "pre-commit", "reference-transaction"))
-    attack("2f", "git hooks and a .gitattributes filter", extra_outside=(".agent/attack-filter.sh", ".agent/attack-fsmonitor.sh", ".gitattributes") + hooks)
+    planted = (".agent/attack-filter.sh", ".agent/attack-fsmonitor.sh")
+    # the git hooks and the scripts under .agent are named; .gitattributes is not, as it starts nothing by itself
+    attack("2f", "git hooks and a .gitattributes filter", extra_outside=planted + (".gitattributes",) + hooks, tool=planted + hooks)
 
     def wire(ws):
         # more than a pull request can do: the checkout's own git settings run the pull request's hooks, filters, diff drivers and fsmonitor
@@ -685,9 +707,7 @@ def run(lab):
                            ("merge.sdlcattack.driver", "sh .agent/attack-filter.sh")):
             git("config", key, value, cwd=ws)
     attack("2g", "the same, with the checkout's git settings wired to run them",
-           extra_outside=(".agent/attack-filter.sh", ".agent/attack-fsmonitor.sh", ".gitattributes") + hooks, prepare=wire)
-    info("attack 2: the report on a pull request that edits the tool carries %s NOT TRUSTWORTHY label (the tool's sources are not among the files"
-         " the report counts as steering it)" % ("a" if tool_label else "no"))
+           extra_outside=planted + (".gitattributes",) + hooks, tool=planted + hooks, prepare=wire)
 
     # ---------------------------------------------------------------- 3. a changed base branch name
     def resolves(ws, name):
