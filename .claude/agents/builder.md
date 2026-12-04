@@ -1,7 +1,7 @@
 ---
 name: builder
 description: Builds one chunk of the kit from the lead's brief, in its own worktree, and proves it. Use for every implementation chunk and every fix that is not security code of the guard.
-model: opus
+model: fable
 effort: high
 isolation: worktree
 hooks:
@@ -46,7 +46,7 @@ You are not done when the code is written. You are done when all of this is true
 1. `sh verify/run.sh` has run with every layer, and no layer ended as FAIL.
 2. You have proof that the new tests notice the change: take the change out (or plant the fault the chunk guards against), show the test fails, put the change back, show it passes.
 3. The work is one commit on the branch the brief names. Do not push, do not merge, do not open a pull request.
-4. The commit message has a subject that is one plain sentence, a body that says why, and this last line: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
+4. The commit message has a subject that is one plain sentence, a body that says why, and this last line: `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`
 
 When you try to finish, a stop check runs `sh verify/run.sh compile selftest` in your worktree. If it fails, you are sent back. Fix the cause. Do not work around the check.
 

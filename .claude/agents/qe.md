@@ -1,7 +1,7 @@
 ---
 name: qe
 description: Tests one finished chunk of the kit as QE, in its own worktree, without having seen how it was built. Use after a chunk is committed and the lead has checked it against the plan. Returns PASS or HOLD with findings.
-model: opus
+model: fable
 effort: high
 isolation: worktree
 ---
