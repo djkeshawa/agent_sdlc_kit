@@ -71,9 +71,10 @@ final class MandateVerdict {
         List<Line> lines = new ArrayList<>();
         List<String> broken = new ArrayList<>();
         for (Map.Entry<String, String> e : m.locked().entrySet()) {
-            String now = blobAt(change.head, e.getKey());
+            Entry now = entryAt(change.head, e.getKey());
             if (now == null) broken.add(e.getKey() + " is gone");
-            else if (!now.equals(e.getValue())) broken.add(e.getKey() + " is not the file the mandate names");
+            else if (!now.file()) broken.add(e.getKey() + " is " + now.kind() + ", not a file");
+            else if (!now.id().equals(e.getValue())) broken.add(e.getKey() + " is not the file the mandate names");
         }
         if (m.locked().isEmpty()) lines.add(new Line(State.SATISFIED, "the mandate locks no tests", true, List.of()));
         else lines.add(new Line(broken.isEmpty() ? State.SATISFIED : State.VIOLATED, "locked tests are the files the mandate names (" + m.locked().size() + ")", true, broken));
@@ -181,7 +182,8 @@ final class MandateVerdict {
                             : "fails after the change") + inRuns(now, a, t.test(), ""));
                     else if (b == State.VIOLATED) bad.add(said + failed(before.get(t.test())) + " " + (same(change, t.test()) ? "before the change" : "on the code before the change, as the change has it")
                             + (alone.contains(t.test()) ? " (run alone, as the tests that must stay true did not compile or load together there)" : "") + ", so it does not describe what was true");
-                    else if (blobAt(change.head, t.test()) == null) unknown.add(said + "was deleted by the change, so it does not run after it");
+                    else if (entryAt(change.head, t.test()) == null) unknown.add(said + "was deleted by the change, so it does not run after it");
+                    else if (!entryAt(change.head, t.test()).file()) unknown.add(said + "is " + entryAt(change.head, t.test()).kind() + " after the change, not a file, so it does not run after it");
                     else if (a != State.SATISFIED) unknown.add(said + why(now, a, t.test(), ""));
                     else unknown.add(said + why(then, b, t.test(), "") + " before the change");
                 }
@@ -233,6 +235,33 @@ final class MandateVerdict {
     private static void count(List<String> parts, Witness.Result w, Kind kind, String one, String many) {
         long n = w.count(kind);
         if (n > 0) parts.add((w.atLeast(kind) ? "at least " : "") + n + (n == 1 ? one : many));
+    }
+
+    // A path's entry in a tree: its mode, its type and its object id. A link, a submodule entry or a folder can carry the id of a file's bytes; only
+    // a regular file (100644, or 100755: the same bytes, run or not) is that file.
+    record Entry(String mode, String type, String id) {
+        boolean file() {
+            return type.equals("blob") && (mode.equals("100644") || mode.equals("100755"));
+        }
+
+        String kind() {
+            if (mode.equals("120000")) return "a link";
+            if (mode.equals("160000")) return "a submodule entry";
+            if (type.equals("tree")) return "a folder";
+            return file() ? "a file" : "an entry of mode " + mode;
+        }
+    }
+
+    static Entry entryAt(String tree, String path) {
+        Proc p = Proc.run(Ctx.root, "git", "ls-tree", "-z", "--full-tree", tree, "--", path);
+        if (!p.ok()) return null;
+        for (String line : p.out().split("\0")) {
+            int tab = line.indexOf('\t');
+            if (tab < 0 || !line.substring(tab + 1).equals(path)) continue;
+            String[] f = line.substring(0, tab).split(" ");
+            if (f.length == 3) return new Entry(f[0], f[1], f[2]);
+        }
+        return null;
     }
 
     static String blobAt(String tree, String path) {
@@ -320,8 +349,8 @@ final class MandateVerdict {
     }
 
     private static boolean same(Change change, String path) {
-        String was = blobAt(change.base, path);
-        return was != null && was.equals(blobAt(change.head, path));
+        Entry was = entryAt(change.base, path);
+        return was != null && was.equals(entryAt(change.head, path));
     }
 
     // Surefire reports a JVM test class that stopped in its set-up (JUnit 5's @BeforeAll, JUnit 4's @BeforeClass, an invalid class) as a failed case

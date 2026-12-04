@@ -109,7 +109,7 @@ Two results, never merged into one.
 
 | Evidence | Meaning |
 | --- | --- |
-| `satisfied` | Checked, and it holds |
+| `satisfied` | Checked, and it holds. For the locked tests: each is a plain file (executable or not) with the blob id the mandate names. A link or a submodule entry at that path does not count, even with the same id: the line says what it found |
 | `violated` | Checked, and it does not hold. The command exits with 1 |
 | `unknown` | Could not be checked: a test that was not found, a build tool that is missing. It is not a pass |
 | `not run` | You asked for `--no-run` |

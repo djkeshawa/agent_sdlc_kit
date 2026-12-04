@@ -1708,6 +1708,11 @@ public final class Integrity {
     }
 
     private void deletedTestFiles() {
+        // a test file turned into a link or a submodule entry (git's type change) can keep its blob id, but it no longer runs
+        for (String path : change.paths("T")) {
+            MandateVerdict.Entry now = MandateVerdict.entryAt(change.head, path);
+            if (now != null && !now.file() && anyTestFile(path)) problem("test file deleted", path, "it is now " + now.kind() + ", not a file, so it does not run");
+        }
         boolean any = false;
         for (String path : change.paths("D")) any |= anyTestFile(path);
         if (!any) return;

@@ -56,6 +56,10 @@ Rules of the format:
   that runs the tool). It is at most 256 KB, is UTF-8, and is a file of its own, not a link.
 - The blob id is of the bytes on disk, with no line-ending or other git filter applied. Locked
   tests are compared as git stores them, which is what `git hash-object <file>` prints.
+- A locked test is a regular file, executable or not (git's modes `100644` and `100755`). A link
+  or a submodule entry at its path is not that file, even when git gives it the same id: a link
+  whose target text is the test's bytes has the test's blob id, and a submodule entry can be
+  named by any id.
 - No YAML, no Markdown front matter, no comments.
 
 ## Drafting
