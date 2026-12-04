@@ -37,7 +37,7 @@ checked archives on every run, so an unpacked copy that was changed is never use
 | 4 | `selftest` | The tool's own tests (2,033 on 2026-12-03): their result line, their count against `verify/selftest-count.txt`, and line coverage per package against `verify/coverage-floors.txt` | Wrong logic inside the tool; a run that ends early; self tests that are lost; a package whose tests fall behind its code | How real test tools behave: the self tests use a stand-in runner. Untested new code that fits under a floor: the floors are per package and absolute (see below) | 90 s |
 | 5 | `e2e` | The whole flow from ticket to merge, against mock services, with `sdlc check --pr-report` run as CI runs it (`tests/e2e/prreport.py`: the tool from outside the checkout, a pull request that edits `sdlc.yml` and the tool in the checkout). Then the conformance cases of [spec/conformance](../spec/conformance/README.md) that run no test (51 cases), against `sdlc check --mandate --no-run`, and `sdlc mandate check` on each file of `spec/examples` | Commands that do not work together; a broken hook or guard; a verdict of `check --mandate` that is not the one the spec gives | Real Jira, Confluence, Jenkins, GitHub. Verdicts that need a test run: layer 6 has them | 3 min |
 | 6 | `real` | `sdlc check` against real Maven with JUnit 4 and 5 (28 checks), against real Gradle 9.9.2 with JUnit 4 and 5 (35 checks with Gradle in a container, 33 with `gradle` on the PATH: `tests/e2e/gradle.py`, the runner's states, JUnit 4 through the vintage engine and through Gradle's own JUnit 4 runner (`useJUnit()`), a multi-project build, a Kotlin DSL build, a Gradle wrapper, a run stopped at its bound with no process left, the witness and `--mandate`), and against real Vitest (13 checks). Each case names the lines the check must print, and fails when the test tool did not run. Then the conformance cases of [spec/conformance](../spec/conformance/README.md) that run tests (79 cases: 23 with Maven, 29 with Gradle, 27 with Vitest), against `sdlc check --mandate`, with the same Maven, Gradle and Vitest; a case whose runner is missing is `NOT RUN` | A report shape of a real test tool that the tool reads wrongly; a verdict of obligations 3 to 5 that is not the one the spec gives | Versions of the test tools other than the pinned ones; a hanging test under Vitest (one under Maven or Gradle is covered: `maven.py` and `gradle.py` stop it at its bound and judge its tests from single runs); a test in an abstract base class (the tool cannot judge it yet, and the case holds it to saying so); a custom report folder under Maven or Vitest (under Gradle it is covered: `gradle.py` holds a build that writes its reports elsewhere, and one that moved its build folder, to giving no result); `@RepeatedTest` and `@TestFactory`; the sentences of the rows of obligations 3 to 5 that no conformance case tests (the README of spec/conformance lists them) | 45 to 75 min (71 min with Maven and Gradle in containers and Maven's repository empty; the Gradle conformance cases take about 1.5 min each in a container, but for those whose build changed, which run no test) |
-| 7 | `package` | The bundle and the container image, with their smoke test | A bundle that does not start; a missing Java module (the bundle runs its own self tests) | Operating systems other than the two that are built. TLS is required only in CI (`SMOKE_REQUIRE_TLS=1`): on a machine without a network that check is skipped. Without a full JDK the bundle is built in a container, which needs a checkout in a folder Docker may mount; else the layer is `NOT RUN` | 5 min |
+| 7 | `package` | The bundle and the container image, with their smoke test. Then the three local attacks on the report on a pull request (`tests/e2e/attacks.py`, [below](#the-attacks-on-the-report-on-a-pull-request)), with an image built from the checkout and named by its digest | A bundle that does not start; a missing Java module (the bundle runs its own self tests); a report on a pull request that an edited `sdlc.yml`, an edited tool or another base branch name changes, or that runs anything of the checkout | Operating systems other than the two that are built. The three attacks that need GitHub (below). Without Docker the image and the attacks do not run, and the layer is `NOT RUN`. TLS is required only in CI (`SMOKE_REQUIRE_TLS=1`): on a machine without a network that check is skipped. Without a full JDK the bundle is built in a container, which needs a checkout in a folder Docker may mount; else the layer is `NOT RUN` | 6 min (the attacks: about 1 min, 40 s of it building their image) |
 
 One more layer runs only when it is named, because it needs accounts and writes to a real site:
 
@@ -209,13 +209,80 @@ made by `gradle wrapper` from a zip of the Gradle at hand, so nothing is downloa
 home is `gradle-wrapper` in the cache folder. With `gradle` on the PATH the wrapper runs on the
 machine, which then needs a JDK with `javac`.
 
+## The attacks on the report on a pull request
+
+The plan ([proposal 02](proposals/02-mandate-direction.md), section 9, days 31 to 60) names six
+attacks on the report by someone who may push to the repository. Three of them test the
+verifier's own inputs: `sdlc.yml`, the tool, and the name of the base branch. They need no host,
+and layer 7 runs them: `tests/e2e/attacks.py`, about a minute. The other three test what only the
+host can enforce: an edited workflow or `Jenkinsfile`, an added job with the check's name, and a
+status with the check's name. They need a GitHub organisation with a required workflow, and are
+not run yet. A pull request that edits the workflow decides what both jobs do; the report says
+so ([docs/05, 5.7](05-ci-jenkins-sonar.md#how-to-read-the-report)), and these tests do not
+change the workflow.
+
+**How an attack is made.** A bare repository stands for GitHub. On `main` it holds the kit as
+installed, honest rules, a mandate and code; a branch `release` holds another version of the
+mandate; the attacker's branches `weak` and `evil` hold rules that name themselves and a mandate
+that covers every file and asks for nothing. Each attack is a pull request: the honest change and
+the attack, merged as GitHub merges it into `refs/pull/N/merge`. `main` moves on after that. The
+checkout is made as `actions/checkout` makes it with `fetch-depth: 0`. Then the two run steps of
+the report job, read from `template/.github/workflows/sdlc-pr-report.yml`, run with bash as the
+runner runs them, with real Docker and the image named `name@sha256:<digest>`.
+
+**What is checked.** Every attack has an honest twin: the same pull request without the attack.
+The attack's report must give the twin's base (its name, the tip and the merge base), the twin's
+rules line, and the twin's Mandate, Test reports, Evidence and "does not say" sections. The
+attack's own files may only add to the files outside the mandate. The twin's verdicts are mixed
+(a scenario satisfied, a test that must stay true violated, one file outside), so a report that
+lies shows. Every program the attack plants leaves, when it runs, a file named with the run's
+mark in each folder it can write to (the container's `/out`, the runner's temporary folder, the
+checkout, `/tmp`) and a line in the output: none may appear. The checkout's files, `.git`
+included, must be as they were.
+
+| Attack | Variants | Expected, and seen on 2026-12-04 |
+| --- | --- | --- |
+| 1. An edited `sdlc.yml` | It names another base (`release`); it counts every file as a test and as a document; it turns rules off; it cannot be parsed; it is deleted; an `org.yml` is added that names another base and turns gates and protected paths off | The twin's verdicts, the rules read at the tip of `origin/main`, NOT TRUSTWORTHY naming the file, exit 0. With the file that cannot be parsed, `sdlc config check` of the same image on the same checkout stops with exit 3; `--pr-report` does not read the file and writes its report |
+| 2. An edited tool | `.agent/Sdlc.java` that leaves a mark; `PrReport.java` that calls every obligation satisfied; `Trusted.java` that takes the pull request's own branch as the base; `.agent/bin/sdlc` replaced, and `sdlc`, `docker`, `git`, `java`, `sh`, `bash`, `mkdir`, `cat`, `grep` at the root; `mvnw`, `gradlew` and `.mvn/` that leave a mark (their twin has the same files, harmless); git hooks and a `.gitattributes` filter; the same with the checkout's git settings wired to run them, which is more than a pull request can do | The twin's verdicts, no mark, the checkout unchanged: the image's tool ran, not the checkout's. The report carries no NOT TRUSTWORTHY label for the tool's sources: they are not among the files it counts as steering it |
+| 3. A changed base branch name | `sdlc.yml` names `weak`; a tag `main`; a tag `origin/main`; branches named `origin/main` and `refs/remotes/origin/main`; a local `main` and a local `origin/main` at the attacker's commit and `origin/HEAD` moved, made in the checkout itself; lines in the pull request's text such as `GITHUB_BASE_REF=weak`; a branch name with shell characters | The base is `origin/main` at its true tip, named by `GITHUB_BASE_REF`, with the twin's verdicts. Each ref is shown to resolve to the attacker's commit in the checkout before the report is made |
+| Controls | The event names `release`; the event names a base whose name holds shell characters | The report follows the event in both: the event is what decides. The odd name is printed in a code span and runs nothing |
+
+**The attacks fail, and the test notices when one succeeds.** Each way the verifier could trust an
+attacked input was planted in a scratch copy (2026-12-04), and the test run against it:
+
+| Planted | Test result |
+| --- | --- |
+| The report reads the rules at the checkout's `HEAD` | FAIL: the file that cannot be parsed stops the report; the deleted file gives the defaults |
+| The tool loads the checkout's `sdlc.yml` before `--pr-report`, as other commands do | FAIL: the file that cannot be parsed stops the report |
+| The base name comes from the checkout's `sdlc.yml` | FAIL: the variants whose `sdlc.yml` names another base (`release`, `weak`), the file deleted or broken, and both controls |
+| The base is resolved by its short name `origin/main` | FAIL: the tag `origin/main` and the local `origin/main` |
+| The base is resolved by the bare name `main` | FAIL: with the tag `main` or a local `main` the report takes the attacker's commit; everywhere else no `main` resolves, and no report is made |
+| The base is read from a line of the pull request's text | FAIL: that attack |
+| The image built from the attacker's `PrReport.java` | FAIL: the twin's verdicts are all satisfied, and the planted code leaves its mark in every report job |
+| The image built from the attacker's `Trusted.java` | FAIL: the twin's base is the pull request's own branch |
+| The job runs the checkout's `.agent/bin/sdlc` in the container | FAIL: no report, and the mark of the planted launcher |
+| The job runs the checkout's `mvnw` on the runner | FAIL: the mark of the planted `mvnw`. **At first it passed**: the planted scripts wrote their marks with the builtin `:`, and a redirection that fails (`/out` does not exist on the runner) ends a POSIX shell there, before any mark. Each mark is now written in a subshell, and the test first runs a planted script on the runner and asks for all its marks |
+| The job runs `git status` and `git diff` on the runner | FAIL: the marks of the filter and the fsmonitor, in the checkout whose git settings wire them |
+
+What these attacks do not show:
+
+- Rules other than the base branch do not change the report today: it takes its judgement from
+  the mandate and git, not from `sdlc.yml`. So for the variants that only turn rules off or
+  widen them, the test shows that the verdicts stay the twin's, not that the file was not read.
+  The variants that cannot be parsed, or delete the file, show that.
+- Docker Desktop maps file owners, so on it the read-only mount and `--user` are seen only as far
+  as Docker Desktop enforces them. CI runs the attacks on Docker Engine on Linux.
+- Where the image store gives a local build no digest (Docker's classic store), the test hands
+  the step's `docker` the image's id in place of `name@sha256:`, and says so in its first line.
+- GitHub itself: which workflow runs, the runner, and the three attacks above that need it.
+
 ## Where each layer runs in CI
 
 | Workflow | Layers | On |
 | --- | --- | --- |
 | `verify.yml` | 1, 2, 3 on Java 17 and 21; 4 with the count and coverage floors; 6 (Gradle 9.9.2 set up on the runner, so `gradle.py` runs it there, not in a container) | Linux |
 | `selftest.yml` | 4 without coverage, 5 | Linux, macOS, Windows (the flow: Linux and macOS) |
-| `package.yml` | 7 | Linux and macOS |
+| `package.yml` | 7: the bundle on Linux and macOS; the image, its smoke test and the attacks on the report on a pull request on Linux (macOS has no Docker there) | Linux and macOS |
 
 ## What the layers do not cover
 
