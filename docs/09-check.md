@@ -334,22 +334,29 @@ does not test the change, and a line of the summary that says how many of the te
 alone; the stop hook's reason for a test that passes with and without the change; and with
 `--mandate`, the line of the change's own tests, the line of each test that fails before and passes
 after, and the line of each test that passes before and after. Every other test of such a file
-could not be judged, and its line says what was seen: the single run before the change did not end
-within its bound; a single run reported no test, or none of that name, or gave no result (with what
-the build said); alone after the change it gave another result than with its file; its name names
-no method of the file's class, or has characters that cannot be passed to Maven or Gradle safely;
-or the time for single runs was used up first.
+could not be judged, and its line says what was seen: a single run did not end within its bound
+("it did not end before the change within 60 s"); a single run was stopped after the few seconds
+that were left, as the time for single runs was used up ("before the change, it was stopped after
+3 s, as the time for single runs was used up"); a single run reported no test, or none of that
+name, or gave no result (with what the build said); alone after the change it gave another result
+than with its file; its name names no method of the file's class, or has characters that cannot be
+passed to Maven or Gradle safely; or the time for single runs was used up first.
 
 The bounds. A single run after the change may take `--timeout` seconds. A single run before the
 change may take ten times what the same single run took after it, at least 60 s, and never more
 than `--timeout`. All single runs of one check together may take `--timeout` seconds, and the bound
 of each run is cut to what is left; the last single run to start can pass that total by the time
-the build tool needs to start and the time it takes to stop the run. The shared time covers every
-repeat of `--runs N`, so a later repeat can find it used up, and its tests then could not be
-judged. With `--since`, each commit has a shared time of its own. The two single runs of a method
-are made one after the other, before the next method starts. With `--runs N`, a file with a test
-that looks sensitive gets its single runs again in each repeat; the run that did not end is not
-repeated. A single run that ends in one repeat and not in another is said so.
+the build tool needs to start and the time it takes to stop the run. A single run that is stopped
+at a bound cut so is said not to end only when it had at least the time the last single run that
+ended took (for a run before the change, that is the same run after the change). With less, its
+line says that it was stopped after that many seconds, as the time for single runs was used up:
+so few seconds do not tell whether it ends, and a longer `--timeout` gives it its bound. The
+shared time covers every repeat of `--runs N`, so a later repeat can find it used up, and its
+tests then could not be judged. With `--since`, each commit has a shared time of its own. The two
+single runs of a method are made one after the other, before the next method starts. With
+`--runs N`, a file with a test that looks sensitive gets its single runs again in each repeat; the
+run that did not end is not repeated. A single run that ends in one repeat and not in another is
+said so.
 
 Never run alone: a time-out of the run after the change, of the file as it was, of the fourth run,
 of the runs `--mandate` makes of its scenarios and of what must stay true, or of a file run alone

@@ -911,7 +911,7 @@ final class Witness {
 
     // The time all single runs of one check may take together: the time bound of one run.
     static final class Budget {
-        private long left;
+        private long left, last;
 
         Budget(int seconds) {
             left = seconds * 1_000_000_000L;
@@ -921,8 +921,14 @@ final class Witness {
             return (int) Math.min(Integer.MAX_VALUE, Math.max(0, left) / 1_000_000_000L);
         }
 
-        void spend(long nanos) {
+        // what a single run took; of one that ended with a result, it is kept as the measure of the single run after it
+        void spend(long nanos, boolean ended) {
             left -= Math.max(0, nanos);
+            if (ended) last = Math.max(0, nanos);
+        }
+
+        long last() {
+            return last;
         }
     }
 
@@ -975,8 +981,8 @@ final class Witness {
         long start = clock.getAsLong();
         FileRun after = runner.runAlone(head.dir, f, filter, bound);
         long took = clock.getAsLong() - start;
-        budget.spend(took);
-        String all = unended(after, filter, "after", bound);
+        String all = unended(after, filter, "after", bound, budget.last());
+        budget.spend(took, gave(after));
         List<JUnitXml.Case> left = new ArrayList<>();
         for (JUnitXml.Case c : group) {
             String k = key(c), no = all != null ? all : reported(after, k, "after");
@@ -993,8 +999,8 @@ final class Witness {
         bound = beforeBound(timeout, took, budget.seconds());
         start = clock.getAsLong();
         FileRun before = runner.runAlone(base.dir, f, filter, bound);
-        budget.spend(clock.getAsLong() - start);
-        all = unended(before, filter, "before", bound);
+        budget.spend(clock.getAsLong() - start, gave(before));
+        all = unended(before, filter, "before", bound, took);
         for (JUnitXml.Case c : left) {
             String k = key(c), no = all != null ? all : reported(before, k, "before");
             if (no != null) why.put(k, no);
@@ -1002,7 +1008,12 @@ final class Witness {
         }
     }
 
-    private static String unended(FileRun run, String filter, String side, int bound) {
+    // A single run stopped at a bound of less time than the last single run that ended took (for a run before the change: the same run after it)
+    // had only what was left of the shared time, too little to tell whether it ends: its time was used up. Stopped at any other bound, it did not end.
+    private static String unended(FileRun run, String filter, String side, int bound, long last) {
+        if (run.timedOut() > 0 && bound * 1_000_000_000L < last) {
+            return "run alone (" + filter + ") " + side + " the change, it was stopped after " + bound + " s, as the time for single runs was used up";
+        }
         if (run.timedOut() > 0) return "run alone (" + filter + "), it did not end " + side + " the change within " + bound + " s";
         if (!gave(run)) return "run alone " + side + " the change, it gave no result: " + run.problem();
         if (run.cases().isEmpty()) return "run alone " + side + " the change, it reported no test";

@@ -2464,6 +2464,8 @@ final class CheckTests {
                             + "pass on both sides or have no result before the change); the tests counted as passing before and after " + ALONE + "\n") && code == 0);
             check("alone: and never more than the time left for single runs, and none is started when nothing is left",
                     slow.contains("before a.HangTest#locks 65") && slow.size() == 6 && slow.stream().noneMatch(x -> x.contains("#zero")));
+            check("alone: a single run that was stopped at the time that was left, 65 s where its bound would have been 70 s, did not end: that is more than the same run took after the change",
+                    counted.contains("        locks: " + WAS + "run alone (a.HangTest#locks), it did not end before the change within 65 s\n") && !counted.contains("it was stopped"));
             write(repo, HANG, HANG1);
 
             String spent = report(Map.of("selftest-runner", "true", "runs", "1", "timeout", "5"));
@@ -2473,6 +2475,49 @@ final class CheckTests {
                     && spent.contains("        idle: before the change the file timed out after 5 s; it was run alone after the change, and not before it, as the time for single runs was used up\n")
                     && few.equals(java.util.List.of("after a.HangTest#halves 5", "before a.HangTest#halves 3", "after a.HangTest#idle 1")));
             check("alone: and a test that was reached in full is still judged", spent.contains("        halves: ran alone on both sides, as before the change its file did not end within 5 s\n"));
+
+            String usedUp = ", as the time for single runs was used up\n";
+            write(repo, HANG, HANG1 + "alone needs 4\n");
+            String shortAfter = report(Map.of("selftest-runner", "true", "runs", "1", "timeout", "19"));
+            java.util.List<String> singles = Check.aloneRuns();
+            check("alone: a single run that was stopped at the time that was left, less than the single run before it took, is not said not to end: its time was used up",
+                    shortAfter.contains("        locks: before the change the file timed out after 19 s; run alone (a.HangTest#locks) after the change, it was stopped after 3 s" + usedUp)
+                    && !shortAfter.contains("it did not end after the change") && singles.equals(java.util.List.of("after a.HangTest#halves 19", "before a.HangTest#halves 15",
+                            "after a.HangTest#idle 11", "before a.HangTest#idle 7", "after a.HangTest#locks 3")));
+            check("alone: and such a test could not be judged, as a test whose single run did not end; the test after it is not run alone, and the check does not fail",
+                    shortAfter.contains("  5 could not be judged\n      tests/jvm/a/HangTest.java  [self test]\n        locks: before the change the file timed out after 19 s; run alone (a.HangTest#locks) after "
+                            + "the change, it was stopped after 3 s" + usedUp + "        zero: before the change the file timed out after 19 s; it was not run alone" + usedUp)
+                    && shortAfter.contains("  1 fails before the change and passes after it\n      tests/jvm/a/HangTest.java  [self test]\n        halves: ran alone on both sides, as before the change "
+                            + "its file did not end within 19 s\n") && code == 0);
+            String shortBefore = report(Map.of("selftest-runner", "true", "runs", "1", "timeout", "21"));
+            singles = Check.aloneRuns();
+            check("alone: a single run before the change that was stopped with less time than the same run took after it says that its time was used up, also where it would not have ended",
+                    shortBefore.contains("        locks: before the change the file timed out after 21 s; run alone (a.HangTest#locks) before the change, it was stopped after 1 s" + usedUp)
+                    && !shortBefore.contains("it did not end before the change") && singles.subList(4, singles.size()).equals(java.util.List.of("after a.HangTest#locks 5", "before a.HangTest#locks 1")));
+            String under = report(Map.of("selftest-runner", "true", "runs", "1", "timeout", "23")), level = report(Map.of("selftest-runner", "true", "runs", "1", "timeout", "24"));
+            singles = Check.aloneRuns();
+            check("alone: with one second less than its run after the change took, a single run before the change was stopped as the time was used up; with as much, it did not end",
+                    under.contains("        locks: before the change the file timed out after 23 s; run alone (a.HangTest#locks) before the change, it was stopped after 3 s" + usedUp)
+                    && level.contains("        locks: before the change the file timed out after 24 s; run alone (a.HangTest#locks), it did not end before the change within 4 s\n")
+                    && singles.contains("before a.HangTest#locks 3") && singles.contains("before a.HangTest#locks 4"));
+            String whole = report(Map.of("selftest-runner", "true", "runs", "1", "timeout", "3"));
+            check("alone: the first single run, stopped at the whole time bound, did not end within it: no single run used up its time",
+                    whole.contains("        halves: before the change the file timed out after 3 s; run alone (a.HangTest#halves), it did not end after the change within 3 s\n")
+                    && Check.aloneRuns().equals(java.util.List.of("after a.HangTest#halves 3")));
+            write(repo, HANG, "package a;\nhalves: needs fixed\nstuck: alone-hangs\nwait: hang-together-unless fixed\nalone needs 4\n");
+            under = report(Map.of("selftest-runner", "true", "runs", "1", "timeout", "11"));
+            level = report(Map.of("selftest-runner", "true", "runs", "1", "timeout", "12"));
+            singles = Check.aloneRuns();
+            check("alone: so with a single run after the change: one second less than the single run before it took, and its time was used up; as much, and it did not end",
+                    under.contains("        stuck: before the change the file timed out after 11 s; run alone (a.HangTest#stuck) after the change, it was stopped after 3 s" + usedUp)
+                    && level.contains("        stuck: before the change the file timed out after 12 s; run alone (a.HangTest#stuck), it did not end after the change within 4 s\n")
+                    && singles.contains("after a.HangTest#stuck 3") && singles.contains("after a.HangTest#stuck 4"));
+            write(repo, HANG, HANG1 + "lost: alone-hangs\n");
+            String lost = report(once);
+            check("alone: what a single run that did not end took is not the measure of the single run after it: stopped at 30 s after one that did not end within 60 s, it did not end",
+                    lost.contains("        lost: " + WAS + "run alone (a.HangTest#lost), it did not end after the change within 30 s\n")
+                    && lost.contains("        locks: " + WAS + "run alone (a.HangTest#locks), it did not end before the change within 60 s\n") && !lost.contains("it was stopped"));
+            write(repo, HANG, HANG1);
 
             Check.aloneRuns();
             write(repo, HANG, HANG1 + "lonely: alone-fails\n");
@@ -2486,6 +2531,8 @@ final class CheckTests {
                     gone.contains("        rows(int)[1]: " + ALONE + "\n") && gone.contains("        rows(int)[2]: " + WAS + "run alone after the change, it reported no test of this name\n"));
             check("alone: a single run after the change that does not end could not be judged, with its bound",
                     gone.contains("        stuck: " + WAS + "run alone (a.HangTest#stuck), it did not end after the change within ") && !gone.contains("        stuck: ran alone"));
+            check("alone: and it did not end where its bound was the time that was left, 20 s, as the single run before it took 2 s",
+                    gone.contains("        stuck: " + WAS + "run alone (a.HangTest#stuck), it did not end after the change within 20 s\n") && !gone.contains("it was stopped"));
             check("alone: a single run that reports no test could not be judged", gone.contains("        quiet: " + WAS + "run alone after the change, it reported no test\n"));
             check("alone: a single run the build did not make could not be judged, with what the build said",
                     gone.contains("        broke: " + WAS + "run alone before the change, it gave no result: did not run (Maven exit 1: a stand-in failure)\n"));

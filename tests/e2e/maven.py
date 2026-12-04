@@ -366,15 +366,16 @@ def hangs(shape, said, pace):
 
     def late(body, hangers):
         """What timed out although it ends: the run of the test files after the change; and, unless hangers is None, the tests whose
-        single run did not end, but those of hangers before the change, or was not made as the time for single runs was used up."""
+        single run did not end, but those of hangers before the change, or was stopped or not made as the time for single runs was
+        used up (a single run stopped with less time than the last one that ended took says that, and not that it did not end)."""
         out = ["the run after the change"] if "could not be run after the change: timed out" in body else []
         found = (re.match(r" +(\S.*?): .*(it did not end (after|before) the change within|the time for single runs was used up)", line) for line in body.splitlines())
         return out + [m.group(1) for m in found if m and hangers is not None and not (m.group(1) in hangers and m.group(3) == "before")]
 
     def timed(name, least, ending, hangers, make, hanging=None):
-        """make(timeout) runs the shape. When a run that should end did not end, or a single run was not made as the time for single
-        runs was used up, the machine was slower than measured while the shape ran: the shape is made once more, with a longer
-        --timeout. Returns the --timeout and the result of the last run."""
+        """make(timeout) runs the shape. When a run that should end did not end, or a single run was stopped or not made as the time
+        for single runs was used up, the machine was slower than measured while the shape ran: the shape is made once more, with a
+        longer --timeout. Returns the --timeout and the result of the last run."""
         hanging = bool(hangers) if hanging is None else hanging
         t = bound(name, least, ending, hanging)
         result = make(t)
@@ -382,7 +383,7 @@ def hangs(shape, said, pace):
         if slow:
             t = max(bound(name, least, ending, hanging), min(max(least, 600), math.ceil(1.5 * t)))
             AGAIN.append(name)
-            print("%s: made once more, with --timeout %d, as runs that should end did not end, or were not made: %s" % (name, t, ", ".join(slow)), flush=True)
+            print("%s: made once more, with --timeout %d, as runs that should end did not end, or were stopped or not made: %s" % (name, t, ", ".join(slow)), flush=True)
             result = make(t)
         return t, result
 
@@ -450,10 +451,12 @@ def hangs(shape, said, pace):
     setup = J5 + "class SetupTest {\n    @BeforeAll static void ready() { Calc.locked(); }\n    @Test void a() { assertEquals(2, Calc.half(4)); }\n    @Test void b() { assertTrue(true); }\n}\n"
     sfile = "      src/test/java/demo/SetupTest.java  [Maven Surefire]\n"
     # all single runs share the 70 s of --timeout: the run of a before the change gets what its run after the change left, under 60 s when that took more than 10 s.
-    # That holds on a slow machine as on a fast one, so the 70 s stay.
-    said(shape("hang-before-all", {MAIN: HUNG}, {MAIN: MENDED, "src/test/java/demo/SetupTest.java": setup}, timeout=70),
+    # That holds on a slow machine as on a fast one, so the 70 s stay while they hold a single run twice: with less time than its run after the change took,
+    # the run of a before the change is not said not to end, as its time was used up. The line of b says the one or the other, or that b was not run alone.
+    t = bound("hang-before-all", 70, 2, False)
+    said(shape("hang-before-all", {MAIN: HUNG}, {MAIN: MENDED, "src/test/java/demo/SetupTest.java": setup}, timeout=t),
          "hang-before-all: a set-up that hangs makes every method of its class hang alone too: none is judged", 0,
-         [unended("  2 could not be judged\n" + sfile + "        a" + was(70) + "run alone (demo.SetupTest#a), ", 70, low=1), "        b" + was(70)],
+         [unended("  2 could not be judged\n" + sfile + "        a" + was(t) + "run alone (demo.SetupTest#a), ", t, low=1), "        b" + was(t)],
          ["fails before", "new test passes", "ran alone on both sides"], ran=False)
 
     # the run of both files after the change must end within the --timeout, and the time it gives the single runs must be used up before

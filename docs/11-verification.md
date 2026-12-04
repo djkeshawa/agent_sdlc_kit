@@ -196,7 +196,7 @@ the single runs of the check. Before each of them `maven.py` times a single run 
 machine as it is then, and gives the shape a longer `--timeout` than the one it names when its
 single runs, each counted at one and a half times that time, would not fit in it; so a loaded
 machine gets longer bounds (up to 600 s), and a quiet one keeps the bounds named. When a run that
-should end still does not end, or a single run is not made because that time was used up, the
+should end still does not end, or a single run is stopped or not made as that time was used up, the
 shape is made once more with a longer `--timeout`, and the line of the layer says how often. To
 run only part of layer 6, set `VERIFY_REAL_PARTS` (some of `maven gradle vitest conformance`) or
 `VERIFY_MAVEN_SHAPES` (shapes of `maven.py`, comma-separated, such as `hang4,hang-runs-2`); the
