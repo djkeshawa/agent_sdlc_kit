@@ -191,6 +191,17 @@ directory are. When Maven Central refuses the container (HTTP 429, too many requ
 `https://maven-central.storage-download.googleapis.com/maven2/`. The plugins that the test projects of layer 6 use are pinned in
 `tests/e2e/maven.py`.
 
+The shapes of `maven.py` whose tests hang before the change share their `--timeout` among all
+the single runs of the check. Before each of them `maven.py` times a single run twice on the
+machine as it is then, and gives the shape a longer `--timeout` than the one it names when its
+single runs, each counted at one and a half times that time, would not fit in it; so a loaded
+machine gets longer bounds (up to 600 s), and a quiet one keeps the bounds named. When a run that
+should end still does not end, or a single run is not made because that time was used up, the
+shape is made once more with a longer `--timeout`, and the line of the layer says how often. To
+run only part of layer 6, set `VERIFY_REAL_PARTS` (some of `maven gradle vitest conformance`) or
+`VERIFY_MAVEN_SHAPES` (shapes of `maven.py`, comma-separated, such as `hang4,hang-runs-2`); the
+layer then ends `NOT RUN` at best.
+
 On a machine without Gradle, layer 6 runs Gradle in a container too, with its user home in the
 cache folder (`gradle`, apart from Maven's repository), and runs the check itself in one container
 where it must show that no process of a stopped run is left. The Gradle wrapper of `gradle.py` is

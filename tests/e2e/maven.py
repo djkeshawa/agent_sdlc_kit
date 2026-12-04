@@ -1,6 +1,6 @@
 """`sdlc check` against real Maven, Surefire and JUnit (4 and 5).
 
-    python3 tests/e2e/maven.py BUILD WORKDIR [--show] [--only NAME]
+    python3 tests/e2e/maven.py BUILD WORKDIR [--show] [--only NAME[,NAME...]]
 
 BUILD is a folder of the tool's compiled classes (a copy of a self-test repository's
 .agent/.build). WORKDIR is emptied and used for the test repositories and for the tool's
@@ -8,8 +8,9 @@ scratch checkouts. `mvn` must be on the PATH and able to fetch from Maven Centra
 
 Each shape is a small Maven project in a git repository: a base commit, a change in the
 working tree, then `sdlc check` in it. What the check prints is compared with what the change
-really is. --show prints the whole output of each shape.
+really is. --show prints the whole output of each shape; --only runs only the shapes named.
 """
+import math
 import os
 import re
 import shutil
@@ -19,6 +20,8 @@ import time
 from pathlib import Path
 
 RESULTS = []
+# the hang shapes made once more, as a run that should end did not end while they ran
+AGAIN = []
 
 
 def check(name, ok, detail=""):
@@ -92,6 +95,7 @@ def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     if only:
         args.remove(only)
+        only = set(only.split(","))
     build, work = Path(args[0]).resolve(), Path(args[1]).resolve()
     if work.exists():
         shutil.rmtree(work)
@@ -106,9 +110,11 @@ def main():
 
     def shape(name, base, change, surefire="", runs="1", pom=None, timeout=None):
         """base and change: per file its text; None in change deletes the file. Returns None when --only names another shape."""
-        if only and only != name:
+        if only and name not in only:
             return None
         d = work / name
+        if d.exists():
+            shutil.rmtree(d)
         d.mkdir(parents=True)
         (d / "pom.xml").write_text(pom or POM % surefire)
         (d / ".gitignore").write_text("target/\n")
@@ -270,15 +276,39 @@ def main():
          "a test in a module of a multi-module build is run through the build's root, and is sensitive", 0,
          ["  1 fails before the change and passes after it\n      core/src/test/java/demo/CalcTest.java  [Maven Surefire]\n        halves\n"], QUIET)
 
-    hangs(shape, said)
+    def pace(name):
+        """The seconds one single run takes on this machine now, made as the check makes one: `mvn -v`, then Maven on one test method of a
+        project that was built before; the longer of two. None when --only names other shapes than this one."""
+        if only and name not in only:
+            return None
+        d = work / "pace"
+        if not d.exists():
+            d.mkdir()
+            (d / "pom.xml").write_text(POM % "")
+            for f, t in {MAIN: FIXED, TEST: j5(ZERO)}.items():
+                (d / f).parent.mkdir(parents=True, exist_ok=True)
+                (d / f).write_text(t)
+            subprocess.run(["mvn", "-B", "-q", "-ntp", "test"], cwd=d, capture_output=True, env=env, timeout=1800)
+        took = 0.0
+        for _ in range(2):
+            start = time.monotonic()
+            subprocess.run(["mvn", "-v"], cwd=d, capture_output=True, env=env, timeout=1800)
+            r = subprocess.run(["mvn", "-B", "-q", "-ntp", "-Dtest=demo.CalcTest#zero", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false", "test"],
+                               cwd=d, capture_output=True, text=True, env=env, timeout=1800)
+            took = max(took, time.monotonic() - start)
+            assert r.returncode == 0, "a single run of a passing test failed: " + r.stdout + r.stderr
+        return took
+
+    hangs(shape, said, pace)
     label = os.environ.get("SDLC_VERIFY_LABEL", "")
-    if label and (not only or only.startswith("hang")):
+    if label and (not only or any(n.startswith("hang") for n in only)):
         alive = containers(label)
         check("real maven: no container of this run is alive after the runs the check stopped at their time bound", label and not alive,
               "no label of this run's containers was given" if not label else "still running: " + " ".join(alive))
 
     passed = sum(1 for _, ok in RESULTS if ok)
-    print("\n%d/%d real-Maven checks passed" % (passed, len(RESULTS)))
+    print("\nreal-Maven shapes made once more after a run that ends timed out: %d%s" % (len(AGAIN), " (%s)" % ", ".join(AGAIN) if AGAIN else ""))
+    print("%d/%d real-Maven checks passed" % (passed, len(RESULTS)))
     sys.exit(0 if passed == len(RESULTS) else 1)
 
 
@@ -316,10 +346,45 @@ MENDED = HANG_MAIN % ("2", "        return 1;\n", "1, 2")
 J4H = "package demo;\nimport org.junit.*;\nimport static org.junit.Assert.*;\n"
 
 
-def hangs(shape, said):
+def hangs(shape, said, pace):
     """A run before the change that does not end: its tests are run alone, one method at a time, on both sides."""
     hang, side = "src/test/java/demo/HangTest.java", "src/test/java/demo/SideTest.java"
     files = "      %s  [Maven Surefire]\n" % hang, "      %s  [Maven Surefire]\n" % side
+
+    def bound(name, least, ending, hanging):
+        """The --timeout of a shape: `least`, or more when single runs are slow on this machine now, up to 600 s. All single
+        runs of a check share the time of its --timeout (Witness.Budget), so it must hold the `ending` single runs of the shape that end
+        and, with hanging, the one that does not end, whose bound is ten times what the same run took after the change, at least 60 s.
+        Each single run is counted at one and a half times what one took just now, as the load of a machine changes while the shape runs."""
+        took = pace(name)
+        if took is None:
+            return least
+        each = 1.5 * took
+        t = min(max(least, 600), max(least, math.ceil(ending * each + (max(60, 10 * each) if hanging else 0))))
+        print("%s: a single run took %.1f s now, so --timeout %d (at least %d)" % (name, took, t, least), flush=True)
+        return t
+
+    def late(body, hangers):
+        """What timed out although it ends: the run of the test files after the change; and, unless hangers is None, the tests whose
+        single run did not end, but those of hangers before the change, or was not made as the time for single runs was used up."""
+        out = ["the run after the change"] if "could not be run after the change: timed out" in body else []
+        found = (re.match(r" +(\S.*?): .*(it did not end (after|before) the change within|the time for single runs was used up)", line) for line in body.splitlines())
+        return out + [m.group(1) for m in found if m and hangers is not None and not (m.group(1) in hangers and m.group(3) == "before")]
+
+    def timed(name, least, ending, hangers, make, hanging=None):
+        """make(timeout) runs the shape. When a run that should end did not end, or a single run was not made as the time for single
+        runs was used up, the machine was slower than measured while the shape ran: the shape is made once more, with a longer
+        --timeout. Returns the --timeout and the result of the last run."""
+        hanging = bool(hangers) if hanging is None else hanging
+        t = bound(name, least, ending, hanging)
+        result = make(t)
+        slow = late(result[1], hangers) if result is not None else []
+        if slow:
+            t = max(bound(name, least, ending, hanging), min(max(least, 600), math.ceil(1.5 * t)))
+            AGAIN.append(name)
+            print("%s: made once more, with --timeout %d, as runs that should end did not end, or were not made: %s" % (name, t, ", ".join(slow)), flush=True)
+            result = make(t)
+        return t, result
 
     def alone(s):
         return ": ran alone on both sides, as before the change its file did not end within %d s\n" % s
@@ -345,15 +410,18 @@ def hangs(shape, said):
     for name, h, s, zero, more, sidez, sideh in (
             ("hang5", j5h, j5s, zero5, more5, side5, "    @Test void sideHalves() { assertEquals(3, Calc.half(6)); }\n"),
             ("hang4", j4h, j4s, zero4, more4, side4, "    @Test public void sideHalves() { assertEquals(3, Calc.half(6)); }\n")):
-        said(shape(name, {MAIN: HUNG, hang: h % zero, side: s % sidez}, {MAIN: MENDED, hang: h % more, side: s % (sidez + sideh)}, timeout=150),
+        # single runs: in HangTest 4 methods after the change and 3 before it (locks hangs there), in SideTest 2 and 2
+        t, result = timed(name, 150, 11, {"locks"}, lambda t, name=name, h=h, s=s, zero=zero, more=more, sidez=sidez, sideh=sideh: shape(
+            name, {MAIN: HUNG, hang: h % zero, side: s % sidez}, {MAIN: MENDED, hang: h % more, side: s % (sidez + sideh)}, timeout=t))
+        said(result,
              name + ": the run before the change does not end; each test of the file, and of the file run beside it, is run alone on both sides: the fix's tests "
              "are sensitive, a new test that passes on both sides fails the check, the test that hangs could not be judged with its bound", 1,
-             ["  2 fail before the change and pass after it\n" + files[0] + "        halves" + alone(150) + files[1] + "        sideHalves" + alone(150),
+             ["  2 fail before the change and pass after it\n" + files[0] + "        halves" + alone(t) + files[1] + "        sideHalves" + alone(t),
               "the file reports 3 tests it did not have, and 1 of its tests does not pass on both sides, and 1 of its tests has no result before the change: at least 1 new test passes before and after. "
               "Under names the file did not have, 1 passes before and after (idle)",
-              unended("  1 could not be judged\n" + files[0] + "        locks" + was(150) + "run alone (demo.HangTest#locks), ", 150),
+              unended("  1 could not be judged\n" + files[0] + "        locks" + was(t) + "run alone (demo.HangTest#locks), ", t),
               "  2 tests that were already in the edited files pass before and after (not counted); of them, 2 ran alone on both sides, as before the change "
-              "their test files did not end within 150 s\n"],
+              "their test files did not end within %d s\n" % t],
              ["fails after", "not run now", "from run to run", "used up"], ran=False)
 
     kinds = J5 + "class KindsTest {\n%s}\n"
@@ -365,38 +433,49 @@ def hangs(shape, said):
              "    @Test @Order(1) void first() { firstRan = true; assertEquals(2, Calc.half(4)); }\n"
              "    @Test @Order(2) void second() { assertTrue(firstRan, \"first must run before\"); }\n}\n")
     kfile, ofile = "      src/test/java/demo/KindsTest.java  [Maven Surefire]\n", "      src/test/java/demo/OrderTest.java  [Maven Surefire]\n"
-    said(shape("hang-kinds", {MAIN: HUNG}, {MAIN: MENDED, "src/test/java/demo/KindsTest.java": kinds % (rows + nested + made), "src/test/java/demo/OrderTest.java": order},
-               timeout=150),
+    # single runs: rows after the change (before it, it hangs), Inner, made and first on both sides, second after the change only
+    t, result = timed("hang-kinds", 150, 8, {"rows(int)[%d]" % i for i in (1, 2, 3)}, lambda t: shape(
+        "hang-kinds", {MAIN: HUNG}, {MAIN: MENDED, "src/test/java/demo/KindsTest.java": kinds % (rows + nested + made), "src/test/java/demo/OrderTest.java": order},
+        timeout=t))
+    said(result,
          "hang-kinds: rows of one method run together, so one row that hangs leaves every row of it unjudged; a nested class is run as a class of its own; "
          "a test that needs another test of its file before it could not be judged, never said to fail before; a single run that reports no test could not be judged", 0,
-         ["  2 fail before the change and pass after it\n" + kfile + "        four" + alone(150) + ofile + "        first" + alone(150),
-          unended("        rows(int)[3]" + was(150) + "run alone (demo.KindsTest#rows), ", 150),
-          unended("        rows(int)[1]" + was(150) + "run alone (demo.KindsTest#rows), ", 150),
-          "        second" + was(150) + "run alone after the change it failed, and with its file it passed\n",
-          "        made()[1]" + was(150) + "run alone before the change, it reported no test"],
+         ["  2 fail before the change and pass after it\n" + kfile + "        four" + alone(t) + ofile + "        first" + alone(t),
+          unended("        rows(int)[3]" + was(t) + "run alone (demo.KindsTest#rows), ", t),
+          unended("        rows(int)[1]" + was(t) + "run alone (demo.KindsTest#rows), ", t),
+          "        second" + was(t) + "run alone after the change it failed, and with its file it passed\n",
+          "        made()[1]" + was(t) + "run alone before the change, it reported no test"],
          ["second: fails", "fails after", "not run now", "used up", "new test passes"], ran=False)
 
     setup = J5 + "class SetupTest {\n    @BeforeAll static void ready() { Calc.locked(); }\n    @Test void a() { assertEquals(2, Calc.half(4)); }\n    @Test void b() { assertTrue(true); }\n}\n"
     sfile = "      src/test/java/demo/SetupTest.java  [Maven Surefire]\n"
-    # all single runs share the 70 s of --timeout: the run of a before the change gets what its run after the change left, under 60 s when that took more than 10 s
+    # all single runs share the 70 s of --timeout: the run of a before the change gets what its run after the change left, under 60 s when that took more than 10 s.
+    # That holds on a slow machine as on a fast one, so the 70 s stay.
     said(shape("hang-before-all", {MAIN: HUNG}, {MAIN: MENDED, "src/test/java/demo/SetupTest.java": setup}, timeout=70),
          "hang-before-all: a set-up that hangs makes every method of its class hang alone too: none is judged", 0,
          [unended("  2 could not be judged\n" + sfile + "        a" + was(70) + "run alone (demo.SetupTest#a), ", 70, low=1), "        b" + was(70)],
          ["fails before", "new test passes", "ran alone on both sides"], ran=False)
 
-    said(shape("hang-used-up", {MAIN: HUNG, hang: j5h % zero5, side: j5s % side5}, {MAIN: MENDED, hang: j5h % more5, side: j5s % (side5 + "    @Test void sideHalves() { assertEquals(3, Calc.half(6)); }\n")},
-               timeout=15),
+    # the run of both files after the change must end within the --timeout, and the time it gives the single runs must be used up before
+    # they reach SideTest: room for 2 single runs, where HangTest alone needs 7 and one that hangs
+    t, result = timed("hang-used-up", 15, 2, None, lambda t: shape(
+        "hang-used-up", {MAIN: HUNG, hang: j5h % zero5, side: j5s % side5}, {MAIN: MENDED, hang: j5h % more5, side: j5s % (side5 + "    @Test void sideHalves() { assertEquals(3, Calc.half(6)); }\n")},
+        timeout=t), hanging=False)
+    said(result,
          "hang-used-up: what the shared time of the single runs does not reach stays as without them, with the reason", None,
-         ["        sideZero" + was(15) + "it was not run alone, as the time for single runs was used up\n",
-          "        sideHalves" + was(15) + "it was not run alone, as the time for single runs was used up\n"],
-         ["sideHalves" + alone(15), "fails after", "not run now"], ran=False)
+         ["        sideZero" + was(t) + "it was not run alone, as the time for single runs was used up\n",
+          "        sideHalves" + was(t) + "it was not run alone, as the time for single runs was used up\n"],
+         ["sideHalves" + alone(t), "fails after", "not run now"], ran=False)
 
     once = J5 + "class OnceTest {\n%s}\n"
     twice = ("    @Test void halves() { Calc.once(); assertEquals(2, Calc.half(4)); }\n"
              "    @Test void sixes() { Calc.once(); assertEquals(3, Calc.half(6)); }\n")
-    said(shape("hang-runs-2", {MAIN: HUNG}, {MAIN: MENDED, "src/test/java/demo/OnceTest.java": once % twice}, runs="2", timeout=40),
+    # single runs: each of the two tests on both sides, in each of the 2 runs
+    t, result = timed("hang-runs-2", 40, 8, set(), lambda t: shape("hang-runs-2", {MAIN: HUNG}, {MAIN: MENDED, "src/test/java/demo/OnceTest.java": once % twice},
+                                                                  runs="2", timeout=t))
+    said(result,
          "hang-runs-2: with --runs 2, the single runs are made again, not the run that did not end, and the tests are sensitive in 2 of 2 runs", 0,
-         ["  2 fail before the change and pass after it, in 2 of 2 runs\n      src/test/java/demo/OnceTest.java  [Maven Surefire]\n        halves" + alone(40) + "        sixes" + alone(40)],
+         ["  2 fail before the change and pass after it, in 2 of 2 runs\n      src/test/java/demo/OnceTest.java  [Maven Surefire]\n        halves" + alone(t) + "        sixes" + alone(t)],
          ["could not be judged", "from run to run"], ran=False)
 
 
