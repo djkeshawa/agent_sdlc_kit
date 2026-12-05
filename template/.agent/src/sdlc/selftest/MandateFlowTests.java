@@ -715,10 +715,11 @@ final class MandateFlowTests {
                     changed.contains("violated  build files and test configuration are unchanged") && changed.contains("\n              " + f + "\n") && code == 1);
         }
         check("mandate: the files beside them that only look like them are not named", alike.stream().noneMatch(f -> changed.contains("\n              " + f + "\n")));
-        for (String f : Stream.concat(config.stream(), alike.stream()).toList()) {
-            Path p = repo.resolve(f);
-            Files.delete(p);
-            for (Path dir = p.getParent(); !dir.equals(repo) && Files.exists(dir) && dir.toFile().list().length == 0; dir = dir.getParent()) Files.delete(dir);
+        for (String f : Stream.concat(config.stream(), alike.stream()).toList()) Files.delete(repo.resolve(f));
+        for (String folder : List.of("tests/src", "src", "META-INF", "web", "notes")) {
+            try (Stream<Path> s = Files.walk(repo.resolve(folder))) {
+                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
+            }
         }
     }
 
