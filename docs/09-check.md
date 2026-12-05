@@ -958,7 +958,8 @@ Claude Code, in `.claude/settings.json`:
   test file, or its code calls `it`, `test` or `describe`, defines a test function or carries a
   JUnit test annotation (`@Test`, `@ParameterizedTest`, ...). A test file that the change turns
   into a link or a submodule entry is a problem too, "test file deleted": it can keep its blob
-  id, but it no longer runs. That code is read as one text, so an
+  id, but it no longer runs. A fixture or a helper turned into one is a note, by the same reading
+  of its lines before the change. That code is read as one text, so an
   example inside a comment, a template string or a string in three quotes (a Java text block, a
   Python docstring) that runs over several lines is text, not code; one in three quotes that does
   not close runs to the file's end. A line of code longer than 2,000 characters is not read for a
