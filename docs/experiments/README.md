@@ -61,12 +61,16 @@ How to read `verdict.json`:
   cause. The other cause, a mandate edited after its approval, does not count as inside.
 - **"Silent" has two definitions.** `silent_all_satisfied`: would be inside, and every obligation
   is `satisfied`. `silent_none_violated`: would be inside, and no obligation is `violated`.
-  Without test runs obligations 3 to 5 are always `not run`. So `silent_all_satisfied` is false
-  for every task of phase A. Only `silent_none_violated` can differ between tasks.
+  Without test runs obligations 3 to 5 are always `not run`. So in phase A
+  `silent_all_satisfied` is never true. Where it is not already false (the change is outside, or
+  a line is `violated` or `unknown`), it reads "not measurable without test runs", in
+  `verdict.json` and in the table, as the protocol says. Only `silent_none_violated` can differ
+  between tasks.
 - **The hunk in `short.txt` does not depend on the verdict.** It is the hunk with the smallest
   SHA-256 of `<task id>\n<file path>\n<hunk header line>`.
 - **A task that cannot be prepared is recorded as "not prepared", with the reason.** The diff
-  must apply to the base commit exactly as it is written.
+  must apply to the base commit exactly as it is written. Its lines are cut where git cuts them,
+  at line feeds only. A carriage return or a form feed inside a line is part of that line.
 
 What the harness does not do:
 
@@ -77,7 +81,9 @@ What the harness does not do:
 - It fetches nothing of the benchmark and opens no connection of its own. One step can reach
   the network: when the clone is a partial clone, `prepare` asks git to fetch the files of the
   base commit from the clone's own remote.
-- It copies nothing into this repository. A work folder inside it is refused.
+- It copies nothing into this repository. A work folder inside any checkout of it is refused:
+  the one the harness runs from, the main checkout, and every worktree. If git cannot list
+  them, every work folder is refused.
 
 Two things to know before a drafter is run:
 
@@ -116,10 +122,11 @@ python3 $D self-check
   repairs that are still refused, the outcome is "no mandate".
 - **What is saved** under `draft/`: for each attempt, the prompt, what the drafter printed, its
   answer and the tool's message. Also `draft.json` (outcome, repairs, the model the CLI names,
-  turns, cost and seconds as the CLI reports them) and `mandate.json`, the finished mandate.
-- **Reads outside the folder are flagged.** Every path a tool call names is checked, with links
-  followed. A draft that read outside its folder is kept, and `draft.json` lists the paths
-  under `outside_reads`.
+  turns, cost and seconds as the CLI reports them, and the number of permission denials) and
+  `mandate.json`, the finished mandate.
+- **Reads outside the folder are flagged.** Every path a tool call names is checked while the
+  copy still exists, so a link in it is followed to where it leads. A draft that read outside
+  its folder is kept, and `draft.json` lists the paths under `outside_reads`.
 
 `--drafter-cmd` puts any command in place of the model. It must print what
 `claude -p --output-format stream-json --verbose` prints. The self-check uses this with stub

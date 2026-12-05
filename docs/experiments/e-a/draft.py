@@ -83,7 +83,8 @@ def prompts(request):
 def read_stream(raw):
     """The init event, the result event and every tool call of a stream-json output."""
     init, result, calls = None, None, []
-    for line in h.text(raw).splitlines():
+    # cut at "\n" only: a line separator of Unicode may stand unescaped inside a JSON text
+    for line in h.text(raw).split("\n"):
         try:
             event = json.loads(line)
         except ValueError:
@@ -135,46 +136,54 @@ def outside(run, named):
 # ---- one call of the drafter ----
 
 def run_folder(checkout, work):
-    """A copy of the checkout as project/ in a new temporary folder that holds nothing else."""
+    """A copy of the checkout as project/ in a new temporary folder that holds nothing else, outside the work folder and
+    outside every checkout of the kit."""
     top = Path(tempfile.mkdtemp(prefix="e-a-draft-")).resolve()
-    for where, what in ((h.ROOT, "the kit's repository"), (work, "the work folder")):
-        if top == where or where in top.parents:
-            shutil.rmtree(top)
-            raise h.Refused("the temporary folder %s is inside %s: set TMPDIR to a folder outside it" % (top, what))
-    run = top / "project"
-    shutil.copytree(checkout, run, symlinks=True)
+    try:
+        h.outside_the_kit(top, "the temporary folder")
+        if top == work or work in top.parents:
+            raise h.Refused("the temporary folder %s is inside the work folder: set TMPDIR to a folder outside it" % top)
+        run = top / "project"
+        shutil.copytree(checkout, run, symlinks=True)
+    except BaseException:
+        shutil.rmtree(top, ignore_errors=True)
+        raise
     return top, run
 
 
 def call_drafter(command, prompt, checkout, work, out):
-    top, run = run_folder(checkout, work)
+    """One call of the drafter in a fresh copy. The paths its tool calls named are judged while the copy is there, so that
+    a link in it is followed to where it leads; the copy is removed on every way out."""
     out.mkdir(parents=True)
     (out / "prompt.md").write_text(prompt, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    top, run = run_folder(checkout, work)
     started = time.monotonic()
     try:
-        r = h.run(command, cwd=run, env=env, data=prompt.encode("utf-8"), timeout=1800)
-    except subprocess.TimeoutExpired as e:
-        raise DrafterFailed("the drafter did not end within %d seconds" % e.timeout) from e
-    finally:
+        try:
+            r = h.run(command, cwd=run, env=env, data=prompt.encode("utf-8"), timeout=1800)
+        except subprocess.TimeoutExpired as e:
+            raise DrafterFailed("the drafter did not end within %d seconds" % e.timeout) from e
         wall = round(time.monotonic() - started, 1)
+        (out / "stream.jsonl").write_bytes(r.stdout)
+        (out / "stderr.txt").write_bytes(r.stderr)
+        init, result, calls = read_stream(r.stdout)
+        reads = [{"tool": c["tool"], "path": p, "outside": outside(run, p)} for c in calls for p in named_paths(c)]
+    finally:
         shutil.rmtree(top, ignore_errors=True)
-    (out / "stream.jsonl").write_bytes(r.stdout)
-    (out / "stderr.txt").write_bytes(r.stderr)
-    init, result, calls = read_stream(r.stdout)
     if r.returncode != 0 or result is None or result.get("is_error") or not isinstance(result.get("result"), str):
         raise DrafterFailed("the drafter gave no answer: exit code %d, %s" % (
             r.returncode, "no result event" if result is None else "result %s" % (result.get("subtype") or "with an error")))
     answer = result["result"]
     (out / "answer.txt").write_text(answer, encoding="utf-8")
-    reads = [{"tool": c["tool"], "path": p, "outside": outside(run, p)} for c in calls for p in named_paths(c)]
     usage = result.get("modelUsage")
+    denials = result.get("permission_denials")
     return answer, {
         "model": (init or {}).get("model"), "models_used": sorted(usage) if isinstance(usage, dict) else [],
         "turns": result.get("num_turns"), "cost_usd": result.get("total_cost_usd"),
         "seconds": result["duration_ms"] / 1000 if isinstance(result.get("duration_ms"), (int, float)) else None, "wall_seconds": wall,
         "tool_calls": [{"tool": c["tool"], "input": c["input"]} for c in calls], "named_paths": reads,
-        "permission_denials": result.get("permission_denials", []),
+        "permission_denials": denials if isinstance(denials, list) else [], "permission_denials_count": len(denials) if isinstance(denials, list) else None,
         "drafter_had": {k: (init or {}).get(k) for k in ("tools", "mcp_servers", "skills", "slash_commands", "permissionMode")} | {
             "plugins": [p.get("name") for p in (init or {}).get("plugins") or [] if isinstance(p, dict)],
             "cwd_was_the_run_folder": (init or {}).get("cwd") == str(run)}}
@@ -192,9 +201,9 @@ def one_object(answer):
 def finish(repo, env, command, answer):
     """The answer as docs/mandates/change.json at the base commit, and `sdlc mandate draft change` on it. Returns the
     tool's exit code, its message and the finished file (None when it refused)."""
-    h.git(repo, "checkout", "-q", "-f", "main", env=env)
+    h.git(repo, "checkout", "-q", "-f", "main", "--", env=env)
     try:
-        h.git(repo, "reset", "-q", "--hard", "main", env=env)
+        h.git(repo, "reset", "-q", "--hard", "main", "--", env=env)
         h.git(repo, "clean", "-q", "-f", "-d", "-x", env=env)
         (repo / h.MANDATES).mkdir(parents=True, exist_ok=True)
         target = repo / h.MANDATES / (MANDATE_ID + ".json")
@@ -203,7 +212,7 @@ def finish(repo, env, command, answer):
         finished = target.read_bytes() if r.returncode == 0 else None
     finally:
         h.reset(repo, env)
-    said = h.text(r.stdout) + "".join(line + "\n" for line in h.text(r.stderr).splitlines() if line.strip() and not line.startswith("Picked up "))
+    said = h.text(r.stdout) + "".join(line + "\n" for line in h.text(r.stderr).split("\n") if line.strip() and not line.startswith("Picked up "))
     if r.returncode not in (0, 1):
         raise RuntimeError("sdlc mandate draft ended with exit code %d: %s" % (r.returncode, said.strip()[-600:]))
     return r.returncode, said.rstrip("\n"), finished
@@ -265,6 +274,7 @@ def tally(result):
 
     result.update(model=sorted({a["model"] for a in attempts if a.get("model")}), models_used=sorted({m for a in attempts for m in a["models_used"]}),
                   turns=total("turns"), cost_usd=total("cost_usd"), seconds=total("seconds"), wall_seconds=total("wall_seconds"),
+                  permission_denials=total("permission_denials_count"),
                   outside_reads=[{"attempt": a["attempt"], "tool": r["tool"], "path": r["path"]} for a in attempts for r in a["named_paths"] if r["outside"]],
                   tools_called=sorted({c["tool"] for a in attempts for c in a["tool_calls"] if isinstance(c["tool"], str)}))
     result["flagged"] = bool(result["outside_reads"]) or any(t not in READ_TOOLS for t in result["tools_called"])
@@ -280,6 +290,7 @@ repairing = "<<<ANSWER" in prompt
 here = os.getcwd()
 with open(notes, "a") as f:
     f.write(json.dumps({"cwd": here, "beside": sorted(os.listdir(os.path.dirname(here))), "prompt": prompt, "repairing": repairing,
+                        "links": sorted(n for n in os.listdir(here) if os.path.islink(n)),
                         "files": sorted(os.path.relpath(os.path.join(d, n), here) for d, _, ns in os.walk(here) if ".git" not in os.path.relpath(d, here).split(os.sep) for n in ns)}) + "\n")
 if mode == "fail":
     print(json.dumps({"type": "system", "subtype": "init", "model": "stub"}))
@@ -290,19 +301,23 @@ good = json.dumps({"intent": "A tally reports the mean of its numbers, and the r
                    "mustStayTrue": [{"is": "The sum of a tally is what it was", "test": "src/test/java/com/example/tally/TallyTest.java"}]}, indent=1)
 holds_fails_if = json.dumps({"intent": "A tally reports its mean", "failsIf": "the mean is wrong",
                              "scope": {"paths": ["src/**"]}, "oracle": {"scenarios": ["src/test/java/com/example/tally/TallyTest.java"]}})
-answer = {"accept": good, "outside": good, "refuse-once": good if repairing else holds_fails_if, "refuse-always": holds_fails_if,
+linked = json.dumps({"intent": "A holds a number", "scope": {"paths": ["main/**"]}, "oracle": {"scenarios": ["main/ATest.java"]}})
+answer = {"accept": good, "outside": good, "links": linked, "refuse-once": good if repairing else holds_fails_if, "refuse-always": holds_fails_if,
           "fence": good if repairing else "```json\n" + good + "\n```", "prose": "Here is the mandate:\n" + good}[mode]
 calls = [{"name": "Read", "input": {"file_path": "pom.xml"}}, {"name": "Read", "input": {"file_path": os.path.join(here, "README.md")}},
          {"name": "Glob", "input": {"pattern": "src/**/*.java"}}, {"name": "Grep", "input": {"pattern": "mean", "path": "src", "glob": "**/*.java"}}]
 if mode == "outside":
     calls += [{"name": "Read", "input": {"file_path": "../../x/task.toml"}}, {"name": "Glob", "input": {"pattern": "/etc/*"}},
               {"name": "Grep", "input": {"pattern": "x", "path": "~"}}, {"name": "Grep", "input": {"pattern": "x", "glob": "../*"}}]
+if mode == "links":
+    calls = [{"name": "Read", "input": {"file_path": "abs/hostname"}}, {"name": "Read", "input": {"file_path": os.path.join(here, "up", "x")}},
+             {"name": "Read", "input": {"file_path": "here/A.java"}}, {"name": "Glob", "input": {"pattern": "**/*.java", "path": "abs"}}]
 print(json.dumps({"type": "system", "subtype": "init", "cwd": here, "model": "stub-model", "tools": ["Glob", "Grep", "Read"], "mcp_servers": []}))
 print("a line that is not JSON")
 print(json.dumps({"type": "assistant", "message": {"content": [dict(c, type="tool_use") for c in calls]}}))
 print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}}))
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": answer, "num_turns": 3, "total_cost_usd": 0.25,
-                  "duration_ms": 1500, "modelUsage": {"stub-model": {}}, "permission_denials": []}))
+                  "duration_ms": 1500, "modelUsage": {"stub-model": {}}, "permission_denials": [{"tool_name": "Read"}] if mode == "links" else []}))
 '''
 
 
@@ -326,17 +341,17 @@ def self_check(classes=None, keep=False):
         stub.write_text(STUB, encoding="utf-8")
         request = (p / "drafter" / "instruction.md").read_text(encoding="utf-8")
         first = fill(PROMPT.read_text(encoding="utf-8"), {"request": request.rstrip("\n")})
-        base_blob = h.git(repo, "rev-parse", "main:" + h.TEST, env=own)
+        base_blob = h.git(repo, "rev-parse", "--verify", "main:" + h.TEST, env=own)
 
         ran = []
 
-        def run(mode, *more):
+        def run(mode, *more, p=p):
             """draft with a stub drafter; ran is then the tool's calls of this run"""
             before = len(h.TOOL_CALLS)
             notes = work / "stub" / (mode + ".jsonl")
             command = shlex.join([sys.executable, str(stub), mode, str(notes)])
             code, said = cli(["draft", "--prepared", str(p), "--classes", str(classes), "--drafter-cmd", command, "--replace", *more])
-            seen = [json.loads(line) for line in notes.read_text().splitlines()] if notes.is_file() else []
+            seen = [json.loads(line) for line in notes.read_text().split("\n") if line] if notes.is_file() else []
             got = h.read_json(p / "draft" / "draft.json") if (p / "draft" / "draft.json").is_file() else None
             ran[:] = h.TOOL_CALLS[before:]
             return code, said, got, seen
@@ -362,7 +377,7 @@ def self_check(classes=None, keep=False):
                ("Report the mean of a tally" in first, "- One new test.\nREQUEST" in first,
                 [m for m in (h.SAMPLE_ID, "fix4", "induce", "SAMPLE-GROUND-TRUTH", "SAMPLE-LINES", "@@ -", "tally.mean()") if m in first]), (True, True, []))
         expect("the finished mandate: the version and the id added, and the test that must stay true locked at its blob of the base, not of the change",
-               (finished.get("mandate"), finished.get("id"), finished.get("oracle", {}).get("locked"), base_blob != h.git(repo, "rev-parse", "change:" + h.TEST, env=own)),
+               (finished.get("mandate"), finished.get("id"), finished.get("oracle", {}).get("locked"), base_blob != h.git(repo, "rev-parse", "--verify", "change:" + h.TEST, env=own)),
                ("v0", MANDATE_ID, {h.TEST: base_blob}, True))
         expect("draft.json names the finished mandate by its blob, and draft/ holds what the brief asks",
                (d["mandate_blob"], sorted(x.name for x in (p / "draft").iterdir()), sorted(x.name for x in (p / "draft" / "attempt-1").iterdir())),
@@ -419,6 +434,19 @@ def self_check(classes=None, keep=False):
         (linked / "here").symlink_to(linked, target_is_directory=True)
         expect("a path through a link is judged by where the link leads", (outside(linked, "away/drafter.py"), outside(linked, "here/x"), outside(linked, "a/../b")),
                (True, False, False))
+        task_l, clone_l, _ = h.made_up_task(work, "linked", {"main/A.java": b"class A {}\n", "change/B.java": b"class B {}\n"}, {"main/A.java": b"class A { int x; }\n"},
+                                            links=[("abs", "/etc"), ("up", "../.."), ("here", "main")])
+        code, _ = h.cli(["prepare", "--task", str(task_l), "--clone", str(clone_l), "--work", str(work / "w")])
+        q = work / "w" / "linked"
+        code, said, d, seen = run("links", p=q)
+        d, up = d or {}, os.path.join(seen[0]["cwd"], "up", "x") if seen else None
+        expect("a base commit with links, and folders named main and change: the drafter's copy keeps the links, and each path through one that leads out is flagged",
+               (code, d.get("outcome"), seen[0]["links"] if seen else None, [(r["tool"], r["path"]) for r in d.get("outside_reads", [])], d.get("flagged")),
+               (0, "mandate", ["abs", "here", "up"], [("Read", "abs/hostname"), ("Read", up), ("Glob", "abs"), ("Glob", "abs/.")], True))
+        expect("the drafter's permission denials are counted, per attempt and in all",
+               ([a["permission_denials_count"] for a in d.get("attempts", [])], d.get("permission_denials")), ([1], 1))
+        expect("its repository is the change again after the draft",
+               (h.git(q / "repo", "rev-parse", "--abbrev-ref", "HEAD", env=own), h.git(q / "repo", "status", "--porcelain", "--ignored", env=own)), ("change", ""))
 
         # a drafter that fails
         code, said, d, seen = run("fail")

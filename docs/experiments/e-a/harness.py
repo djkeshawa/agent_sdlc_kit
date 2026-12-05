@@ -81,6 +81,8 @@ OBLIGATIONS = (("the mandate locks no tests", 1), ("locked tests are the files t
                ("scenarios found, ran and passed", 3), ("what must stay true passes before and after", 4), ("the change's own tests", 5),
                ("the change adds or edits no test", 5))
 NOT_APPROVED, EDITED = "not approved", "edited after approval"
+# count (b) of the protocol, where obligations are not run (phase A runs every check with --no-run)
+NOT_MEASURABLE = "not measurable without test runs"
 
 # every command line of the tool this process ran, for the self-check
 TOOL_CALLS = []
@@ -139,10 +141,32 @@ def blob_id(data):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def outside_the_kit(path, what):
+def lines_of(content):
+    """The lines of a text as git cuts them: at "\\n" only, each with its "\\n". A carriage return, a form feed or a line
+    separator of Unicode inside a line is part of it."""
+    parts = content.split("\n")
+    return [p + "\n" for p in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+
+
+def checkouts(root=ROOT):
+    """Every checkout of the repository `root` is in: the main one and each worktree, links resolved. None when git cannot say."""
+    r = run(["git", "-C", root, "worktree", "list", "--porcelain"], env=clone_env())
+    if r.returncode != 0:
+        return None
+    found = [Path(line[len("worktree "):]).resolve() for line in text(r.stdout).split("\n") if line.startswith("worktree ")]
+    return found or None
+
+
+def outside_the_kit(path, what, root=ROOT):
+    """The path, refused when it is inside any checkout of the kit's repository: the one this runs from, the main one, or
+    another worktree of it. Refused too when git cannot list them."""
     path = Path(path).resolve()
-    if path == ROOT or ROOT in path.parents:
-        raise Refused("%s %s is inside the kit's repository: nothing of the benchmark may land there" % (what, path))
+    kits = checkouts(root)
+    if kits is None:
+        raise Refused("git cannot list the checkouts of the kit's repository at %s, so it cannot be told that %s %s is outside them" % (root, what, path))
+    for kit in [Path(root).resolve()] + kits:
+        if path == kit or kit in path.parents:
+            raise Refused("%s %s is inside the kit's repository (the checkout %s): nothing of the benchmark may land there" % (what, path, kit))
     return path
 
 
@@ -179,7 +203,7 @@ def hunks(diff):
     """Every hunk of a unified diff, in its order: the path of its file (after the change; before it for a deleted file),
     its header line, the lines of its file's header and its own lines. Lines are counted as the header says, so a
     removed line that starts with '-- ' is not taken for a file header."""
-    lines = diff.splitlines(keepends=True)
+    lines = lines_of(diff)
     out, head, old, new, seen, i = [], [], None, None, False, 0
     while i < len(lines):
         line = lines[i]
@@ -238,7 +262,7 @@ def chosen_hunk(task_id, diff):
 def pr_text(instruction):
     """The title and the description: from the line of the title to the last heading after which a task speaks to its own
     review agent. None when the file has not that shape."""
-    lines = instruction.splitlines(keepends=True)
+    lines = lines_of(instruction)
     start = next((n for n, line in enumerate(lines) if line.startswith(TITLE)), None)
     end = next((n for n in range(len(lines) - 1, -1, -1) if lines[n].strip() == AFTER), None)
     if start is None or end is None or end <= start:
@@ -269,10 +293,10 @@ def base_objects(clone, base, record):
     """The ids of the base commit's tree and of everything in it. A partial clone lacks files: git is asked to fetch them,
     by their ids and in one go, from the remote the clone names as their source."""
     env = clone_env()
-    tree = git(clone, "rev-parse", base + "^{tree}", env=env)
+    tree = git(clone, "rev-parse", "--verify", base + "^{tree}", env=env)
     fetched, before = 0, None
     for _ in range(20):
-        listed = git(clone, "rev-list", "--objects", "--no-object-names", "--missing=print", tree, env=env).split()
+        listed = git(clone, "rev-list", "--objects", "--no-object-names", "--missing=print", tree, "--", env=env).split()
         missing = [x[1:] for x in listed if x.startswith("?")]
         if not missing or missing == before:
             break
@@ -290,7 +314,7 @@ def base_objects(clone, base, record):
 
 
 def clean_or_not_prepared(repo, env, what):
-    dirty = [line for line in git(repo, "status", "--porcelain", "--untracked-files=all", env=env).splitlines() if line.strip()]
+    dirty = [line for line in git(repo, "status", "--porcelain", "--untracked-files=all", env=env).split("\n") if line.strip()]
     if dirty:
         raise NotPrepared("a fresh checkout of %s differs from it in %d paths (line endings or a filter of the project): the check reads the working tree, "
                           "and would count them as part of the change" % (what, len(dirty)))
@@ -329,7 +353,7 @@ def build(out, task_id, task, clone, record):
     # the base commit as it is, and nothing before it: the repository is cut off there, as a clone of depth 1 is
     (repo / ".git" / "shallow").write_text(base + "\n")
     git(repo, "update-ref", "refs/heads/main", base, env=env)
-    git(repo, "reset", "-q", "--hard", "main", env=env)
+    git(repo, "reset", "-q", "--hard", "main", "--", env=env)
     clean_or_not_prepared(repo, env, "the base commit")
 
     (out / "task").mkdir()
@@ -347,16 +371,16 @@ def build(out, task_id, task, clone, record):
         raise NotPrepared("%d hunks of the diff fit only at other lines than they name: the diff was not made from this base commit" % moved)
     git(repo, "commit", "-q", "--no-verify", "-m", "The change under review", env=env)
     clean_or_not_prepared(repo, env, "the change")
-    record.update(main=git(repo, "rev-parse", "main", env=env), change=git(repo, "rev-parse", "change", env=env), hunks=len(found),
-                  changed_files=len(git(repo, "diff", "--name-only", "--no-renames", "main", "change", env=env).splitlines()))
+    record.update(main=git(repo, "rev-parse", "--verify", "main", env=env), change=git(repo, "rev-parse", "--verify", "change", env=env), hunks=len(found),
+                  changed_files=len([p for p in git(repo, "diff", "--name-only", "--no-renames", "main", "change", "--", env=env).split("\n") if p]))
 
     drafter = out / "drafter"
     checkout = drafter / "checkout"
     new_repository(checkout, env)
-    copy_objects(repo, env, git(repo, "rev-list", "--objects", "--no-object-names", tree, env=env).split(), checkout, env)
+    copy_objects(repo, env, git(repo, "rev-list", "--objects", "--no-object-names", tree, "--", env=env).split(), checkout, env)
     commit = git(checkout, "commit-tree", tree, "-m", "The project before the change", env=env)
     git(checkout, "update-ref", "refs/heads/main", commit, env=env)
-    git(checkout, "reset", "-q", "--hard", "main", env=env)
+    git(checkout, "reset", "-q", "--hard", "main", "--", env=env)
     (drafter / "instruction.md").write_text(pr, encoding="utf-8")
 
 
@@ -432,6 +456,16 @@ def parse_verdict(output):
             "approval": lines[3][10:], "scope": scope.group(1), "scope_text": scope.group(2), "outside": outside, "obligations": obligations, "unresolved": unresolved}
 
 
+def all_satisfied(inside, states):
+    """Count (b) of the protocol: inside, and every obligation satisfied. A line that is not run leaves it open: unless the
+    answer is no already (not inside, or a line violated or unknown), it is not measurable without test runs."""
+    if inside is None:
+        return None
+    if not inside or any(s in ("violated", "unknown") for s in states):
+        return False
+    return NOT_MEASURABLE if "not run" in states else True
+
+
 def derive(v):
     """The fields the experiment counts. AMENDED has two causes, and the tool says which, twice: in the line under the
     intent and at the end of the Scope line. A run without people has no approval, so only "not approved" can come up
@@ -445,7 +479,7 @@ def derive(v):
     states = [o["state"] for o in v["obligations"]]
     violated = "violated" in states
     return {"amended_cause": cause, "would_be_inside": inside,
-            "silent_all_satisfied": None if inside is None else inside and all(s == "satisfied" for s in states),
+            "silent_all_satisfied": all_satisfied(inside, states),
             "silent_none_violated": None if inside is None else inside and not violated,
             "states": {s: states.count(s) for s in STATES},
             "exit_code_as_the_verdict_says": None}
@@ -468,8 +502,8 @@ def scratch(prepared):
 
 
 def reset(repo, env):
-    git(repo, "checkout", "-q", "-f", "change", env=env)
-    git(repo, "reset", "-q", "--hard", "change", env=env)
+    git(repo, "checkout", "-q", "-f", "change", "--", env=env)
+    git(repo, "reset", "-q", "--hard", "change", "--", env=env)
     git(repo, "clean", "-q", "-f", "-d", "-x", env=env)
 
 
@@ -539,7 +573,7 @@ def check(prepared, mandate_file, classes):
             verdict["not_parsed"] = str(e)
     else:
         # exit code 3: the mandate could not be read or is not valid, and the tool gave no verdict
-        verdict["tool_said"] = [line for line in text(ran.stderr).splitlines() if line.strip() and not line.startswith("Picked up ")][:20]
+        verdict["tool_said"] = [line for line in text(ran.stderr).split("\n") if line.strip() and not line.startswith("Picked up ")][:20]
     write_json(out / "verdict.json", verdict)
     return verdict, out
 
@@ -572,9 +606,9 @@ def views(prepared, mandate_file):
     (out / "short.txt").write_text(short, encoding="utf-8", errors="surrogateescape")
 
     def size(shown):
-        return {"bytes": len(shown.encode("utf-8", "surrogateescape")), "lines": len(shown.splitlines())}
+        return {"bytes": len(shown.encode("utf-8", "surrogateescape")), "lines": len(lines_of(shown))}
 
-    card_lines = sum(1 for line in card.splitlines() if line.strip())
+    card_lines = sum(1 for line in lines_of(card) if line.strip())
     exception_lines = len(exceptions) + (1 if verdict["unresolved"] else 0)
     counts = {"task": verdict["task"], "mandate_blob": verdict["mandate_blob"],
               "items": {"card_lines": card_lines, "exception_lines": exception_lines, "hunk": 1 if hunk else 0, "total": card_lines + exception_lines + (1 if hunk else 0)},
@@ -590,7 +624,7 @@ def views(prepared, mandate_file):
 # ---- summarise ----
 
 def word(value):
-    return "-" if value is None else "yes" if value else "no"
+    return "-" if value is None else value if isinstance(value, str) else "yes" if value else "no"
 
 
 def summarise(work, tasks_file=TASKS):
@@ -617,7 +651,9 @@ def summarise(work, tasks_file=TASKS):
             if not v["judged"]:
                 row += ["no verdict"] + ["-"] * 7
             else:
-                row += [v["scope"], word(v["would_be_inside"]), word(v["silent_all_satisfied"]), word(v["silent_none_violated"])] + [str(v["states"][s]) for s in STATES]
+                # derived again from the verdict as the tool printed it, so a verdict.json of an earlier harness reads the same
+                d = derive(v)
+                row += [v["scope"], word(d["would_be_inside"]), word(d["silent_all_satisfied"]), word(d["silent_none_violated"])] + [str(d["states"][s]) for s in STATES]
             if (result / "views.json").is_file():
                 c = read_json(result / "views.json")
                 row += [str(c["items"]["total"]), str(c["items"]["card_lines"]), str(c["items"]["exception_lines"]), str(c["items"]["hunk"]), str(c["full"]["bytes"]), str(c["short"]["bytes"])]
@@ -629,8 +665,11 @@ def summarise(work, tasks_file=TASKS):
     for track in sorted({r[1] for r in rows}):
         mine = [r for r in rows if r[1] == track]
         judged = [r for r in mine if r[3] in ("INSIDE", "AMENDED", "OUTSIDE")]
-        table.append("track %s: %d rows, %d with a verdict, %d would be inside, %d silent (all satisfied), %d silent (none violated)" % (
-            track, len(mine), len(judged), sum(r[4] == "yes" for r in judged), sum(r[5] == "yes" for r in judged), sum(r[6] == "yes" for r in judged)))
+        open_, measured = sum(r[5] == NOT_MEASURABLE for r in judged), sum(r[5] == "yes" for r in judged)
+        all_satisfied_count = "%d silent (all satisfied)" % measured if not open_ else \
+            "silent (all satisfied): %s in %d rows, %d among the others" % (NOT_MEASURABLE, open_, measured)
+        table.append("track %s: %d rows, %d with a verdict, %d would be inside, %s, %d silent (none violated)" % (
+            track, len(mine), len(judged), sum(r[4] == "yes" for r in judged), all_satisfied_count, sum(r[6] == "yes" for r in judged)))
     return "\n".join(table) + "\n"
 
 
@@ -721,6 +760,33 @@ def sample_clone(folder):
     return base, full, partial
 
 
+def made_up_task(folder, name, before, after, links=()):
+    """A made-up task for a self-check: a project whose base commit holds the files `before` (path: bytes) and the links
+    `links` (path, target), and whose next commit changes them to `after`; and a task folder whose diff is git's own.
+    Returns the task folder, the project's repository and the diff's bytes."""
+    env = own_env(folder)
+    repo = folder / "clones" / name
+    new_repository(repo, env)
+    for path, content in before.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_bytes(content)
+    for path, target in links:
+        (repo / path).symlink_to(target)
+    git(repo, "add", "-A", env=env)
+    git(repo, "commit", "-q", "-m", "A made-up project", env=env)
+    base = git(repo, "rev-parse", "--verify", "HEAD", env=env)
+    for path, content in after.items():
+        (repo / path).write_bytes(content)
+    diff = run(["git", "-C", repo, "diff", "--no-color", "--no-ext-diff"], env=env).stdout
+    git(repo, "commit", "-q", "-a", "-m", "The change", env=env)
+    task = folder / "tasks" / name
+    (task / "environment").mkdir(parents=True)
+    (task / "instruction.md").write_text("%s A made-up change\n\nIt changes one file.\n\n%s\n" % (TITLE, AFTER), encoding="utf-8")
+    (task / "task.toml").write_text('[metadata]\nbase_commit = "%s"\n' % base, encoding="utf-8")
+    (task / "environment" / "pr_to_review.diff").write_bytes(diff)
+    return task, repo, diff
+
+
 def cli(argv):
     """A command as the command line runs it: its exit code and what it printed."""
     out = io.StringIO()
@@ -746,7 +812,7 @@ def self_check(classes=None, keep=False):
         own = own_env(work)
         expect("the sample's files give the base commit its task.toml names", base, SAMPLE_BASE)
         expect("the partial clone of the sample lacks files of the base commit before it is used",
-               any(x.startswith("?") for x in git(partial, "rev-list", "--objects", "--missing=print", SAMPLE_BASE + "^{tree}", env=clone_env()).split()))
+               any(x.startswith("?") for x in git(partial, "rev-list", "--objects", "--missing=print", SAMPLE_BASE + "^{tree}", "--", env=clone_env()).split()))
 
         # prepare
         code, said = cli(["prepare", "--task", str(task), "--clone", str(full), "--work", str(work / "w")])
@@ -754,10 +820,10 @@ def self_check(classes=None, keep=False):
         p = work / "w" / SAMPLE_ID
         repo, record = p / "repo", read_json(p / "prepare.json")
         expect("prepare.json: prepared, 3 files, 4 hunks", (record["status"], record["changed_files"], record["hunks"]), ("prepared", 3, 4))
-        expect("the branch main is the base commit", git(repo, "rev-parse", "main", env=own), SAMPLE_BASE)
-        expect("the branch change is one commit on main", git(repo, "rev-list", "--parents", "main..change", env=own).split()[1:], [SAMPLE_BASE])
-        expect("the repository holds nothing before the base commit", git(repo, "rev-list", "--count", "change", env=own), "2")
-        expect("the change is the diff: the three files it names, and its new method", (git(repo, "diff", "--name-only", "main", "change", env=own).splitlines(),
+        expect("the branch main is the base commit", git(repo, "rev-parse", "--verify", "main", env=own), SAMPLE_BASE)
+        expect("the branch change is one commit on main", git(repo, "rev-list", "--parents", "main..change", "--", env=own).split()[1:], [SAMPLE_BASE])
+        expect("the repository holds nothing before the base commit", git(repo, "rev-list", "--count", "change", "--", env=own), "2")
+        expect("the change is the diff: the three files it names, and its new method", (git(repo, "diff", "--name-only", "main", "change", "--", env=own).split("\n"),
                "return sum() / count();" in git(repo, "show", "change:src/main/java/com/example/tally/Tally.java", env=own)), (SAMPLE_FILES[2:], True))
         expect("the repository is on the branch change, and clean", (git(repo, "rev-parse", "--abbrev-ref", "HEAD", env=own), git(repo, "status", "--porcelain", env=own)), ("change", ""))
         expect("the repository has no .agent folder", (repo / ".agent").exists(), False)
@@ -771,14 +837,14 @@ def self_check(classes=None, keep=False):
                (told.startswith("**PR title:** Report the mean of a tally\n"), told.rstrip().endswith("- One new test."), "SAMPLE-LINES" in told, AFTER in told), (True, True, False, False))
         expect("drafter/checkout holds the files of the base commit, and no other",
                sorted(str(x.relative_to(checkout)) for x in checkout.rglob("*") if x.is_file() and ".git" not in x.relative_to(checkout).parts), SAMPLE_FILES)
-        expect("drafter/checkout is the project before the change", git(checkout, "rev-parse", "HEAD^{tree}", env=own), git(repo, "rev-parse", "main^{tree}", env=own))
+        expect("drafter/checkout is the project before the change", git(checkout, "rev-parse", "HEAD^{tree}", env=own), git(repo, "rev-parse", "--verify", "main^{tree}", env=own))
         expect("drafter/checkout is one commit made here, with no branch but main and no remote",
                (git(checkout, "rev-list", "--count", "--all", env=own), git(checkout, "for-each-ref", "--format=%(refname)", env=own), git(checkout, "remote", env=own),
                 git(checkout, "rev-parse", "HEAD", env=own) != SAMPLE_BASE, (checkout / ".git" / "objects" / "info" / "alternates").exists()), ("1", "refs/heads/main", "", True, False))
         every = git(checkout, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)", env=own).split()
-        base_tree = git(repo, "rev-list", "--objects", "--no-object-names", "main^{tree}", env=own).split()
+        base_tree = git(repo, "rev-list", "--objects", "--no-object-names", "main^{tree}", "--", env=own).split()
         expect("drafter/checkout holds the objects of the base commit's tree and its one commit, and no object of the change",
-               (sorted(every), any(x in every for x in git(repo, "rev-list", "--objects", "--no-object-names", "main..change", env=own).split())),
+               (sorted(every), any(x in every for x in git(repo, "rev-list", "--objects", "--no-object-names", "main..change", "--", env=own).split())),
                (sorted(base_tree + [git(checkout, "rev-parse", "HEAD", env=own)]), False))
         secret = [str(x.relative_to(drafter)) for x in drafter.rglob("*") if x.is_file() and "objects" not in x.relative_to(drafter).parts
                   and any(mark in x.read_bytes() for mark in (b"SAMPLE-GROUND-TRUTH", b"tally.mean()", b"@@ -", SAMPLE_ID.encode()))]
@@ -796,8 +862,8 @@ def self_check(classes=None, keep=False):
                (inside["judged"], inside["scope"], inside["amended_cause"], inside["approval"], inside["exit_code"], inside["outside"]), (True, "AMENDED", NOT_APPROVED, "not approved", 0, []))
         expect("its obligations: 1 and 2 satisfied, 3 and 5 not run", [(o["number"], o["state"], o["source"]) for o in inside["obligations"]],
                [(1, "satisfied", "independent"), (2, "satisfied", "independent"), (3, "not run", "candidate-influenced"), (5, "not run", "candidate-influenced")])
-        expect("its derived fields: would be inside; not silent while a line is not run; silent where only a violated line counts",
-               (inside["would_be_inside"], inside["silent_all_satisfied"], inside["silent_none_violated"], inside["states"]), (True, False, True, {"satisfied": 2, "violated": 0, "unknown": 0, "not run": 2}))
+        expect("its derived fields: would be inside; all satisfied is not measurable while a line is not run; silent where only a violated line counts",
+               (inside["would_be_inside"], inside["silent_all_satisfied"], inside["silent_none_violated"], inside["states"]), (True, NOT_MEASURABLE, True, {"satisfied": 2, "violated": 0, "unknown": 0, "not run": 2}))
         expect("the verdict is of this change against this base: the tool counts the three files and the mandate's own",
                (inside["files_the_tool_counted"], inside["base"], SAMPLE_BASE.startswith(inside["base_commit_short"]), inside["exit_code_as_the_verdict_says"]), (4, "--base main", True, True))
         expect("the raw output, the card and the mandate are saved as they were",
@@ -875,8 +941,8 @@ def self_check(classes=None, keep=False):
                    (TEST, "@@ -30,4 +30,14 @@ class TallyTest {"))), 2, 4) + SAMPLE_HUNK)
         expect("views.json: 14 lines of the card, 2 lines of the verdict and 1 hunk are 17 items; the sizes are those of the files",
                (counts["items"], counts["exception_detail_lines"], counts["full"], counts["short"], counts["exception_review_applies"]),
-               ({"card_lines": 14, "exception_lines": 2, "hunk": 1, "total": 17}, 0, {"bytes": len(full_text.encode()), "lines": len(full_text.splitlines())},
-                {"bytes": len(short_text.encode()), "lines": len(short_text.splitlines())}, True))
+               ({"card_lines": 14, "exception_lines": 2, "hunk": 1, "total": 17}, 0, {"bytes": len(full_text.encode()), "lines": len(lines_of(full_text))},
+                {"bytes": len(short_text.encode()), "lines": len(lines_of(short_text))}, True))
         cli(["views", "--prepared", str(p), "--mandate", str(mandates["locks-a-test"])])
         locks_counts, locks_short = read_json(locks_dir / "views.json"), (locks_dir / "short.txt").read_text()
         expect("the short view of the mandate with a locked test: the violated line with its detail, three lines not run, the same hunk",
@@ -915,18 +981,74 @@ def self_check(classes=None, keep=False):
         code, said = cli(["prepare", "--task", str(task), "--clone", str(full), "--work", str(HERE / "work")])
         expect("a work folder inside the kit's repository is refused", (code, (HERE / "work").exists()), (3, False))
 
+        # any checkout of the kit: the one this runs from, the main one and each worktree
+        kit = work / "kit" / "main-checkout"
+        new_repository(kit, own)
+        git(kit, "commit", "-q", "--allow-empty", "-m", "A made-up kit", env=own)
+        tree = work / "kit" / "a-worktree"
+        git(kit, "worktree", "add", "-q", "--detach", tree, env=own)
+        (work / "kit" / "link-into-main").symlink_to(kit)
+
+        def refused(path, root):
+            try:
+                outside_the_kit(path, "the work folder", root)
+                return False
+            except Refused:
+                return True
+
+        expect("from a worktree, a folder in the main checkout is refused, and from the main checkout one in the worktree; a link into it too",
+               (refused(kit / "e-a-work", tree), refused(tree / "e-a-work", kit), refused(work / "kit" / "link-into-main" / "e-a-work", tree), refused(work / "elsewhere", tree)),
+               (True, True, True, False))
+        expect("where git cannot list the checkouts, every folder is refused", refused(work / "elsewhere", work / "kit"), True)
+
+        # projects that git handles and str.splitlines would not: folders named after the branches, lines with other line breaks
+        odd = work / "odd"
+        task_f, clone_f, _ = made_up_task(odd, "folders", {"main/A.java": b"class A {}\n", "change/B.java": b"class B {}\n"}, {"main/A.java": b"class A { int x; }\n"})
+        code, said = cli(["prepare", "--task", str(task_f), "--clone", str(clone_f), "--work", str(odd / "w")])
+        expect("a project with folders named main and change at its root is prepared", (code, read_json(odd / "w" / "folders" / "prepare.json").get("changed_files")), (0, 1))
+        scoped = odd / "scoped.json"
+        scoped.write_text('{"mandate": "v0", "id": "scoped", "intent": "A holds a number", "scope": {"paths": ["main/**"]}, "oracle": {"scenarios": ["main/ATest.java"]}}\n')
+        code, said = cli(["check", "--prepared", str(odd / "w" / "folders"), "--mandate", str(scoped), "--classes", str(classes)])
+        checked = result_dir(odd / "w" / "folders", scoped.read_bytes()) / "verdict.json"
+        folders_verdict = read_json(checked) if checked.is_file() else {}
+        expect("and checked: a verdict, and the repository is the change again", (code, folders_verdict.get("judged"), folders_verdict.get("scope"),
+               git(odd / "w" / "folders" / "repo", "rev-parse", "--abbrev-ref", "HEAD", env=own) if code == 0 else None), (0, True, "AMENDED", "change"))
+        numbered = [b"line %d\n" % n for n in range(1, 21)]
+        cases = {"a carriage return inside a line of a file with CRLF ends": ([b"a\r\n", b"b\r\n", b"c\r\n"], {1: b"b\rmore\r\n"}, 1),
+                 "a form feed inside a line": (numbered, {2: b"x\fy\n"}, 1),
+                 "a form feed alone on a line of context": (numbered[:5] + [b"\f\n"] + numbered[5:], {3: b"three\n", 17: b"seventeen\n"}, 2),
+                 "a line separator of Unicode inside a line": (numbered, {2: "x\u2028y\n".encode()}, 1)}
+        for n, (what, (before, edits, count)) in enumerate(cases.items()):
+            after = [edits.get(i, line) for i, line in enumerate(before)]
+            task_o, clone_o, raw = made_up_task(odd, "lines%d" % n, {"F.txt": b"".join(before)}, {"F.txt": b"".join(after)})
+            code, _ = cli(["prepare", "--task", str(task_o), "--clone", str(clone_o), "--work", str(odd / "w")])
+            text_of = raw.decode("utf-8", "surrogateescape")
+            try:
+                found = hunks(text_of)
+                _, chosen, _, of = chosen_hunk("lines%d" % n, text_of)
+                # the chosen hunk as the diff has it: from its header line to the next header, cut out of the text, not out of lines
+                rest = text_of[text_of.index(chosen["header"] + "\n"):]
+                ends = [i + 1 for i in (rest.find("\n@@ "), rest.find("\ndiff --git ")) if i >= 0]
+                got = (code, of, "".join("".join((x["head"] if i == 0 else []) + x["lines"]) for i, x in enumerate(found)).encode("utf-8", "surrogateescape"),
+                       "".join(chosen["lines"]) == (rest[:min(ends)] if ends else rest))
+            except ValueError as e:
+                got = (code, str(e))
+            expect("%s: prepared; the hunks are the diff byte for byte, and the chosen one is whole" % what, got, (0, count, raw, True))
+
         # summarise
         code, table = cli(["summarise", "--work", str(work / "w"), "--tasks", str(SAMPLE / "tasks.json")])
         rows = [[c.strip() for c in line.strip("|").split("|")] for line in table.splitlines() if line.startswith("| sample")]
         # the rows of one task are in the order of their mandates' blob ids
         mine = sorted([[none["mandate_blob"][:12], "no verdict"] + ["-"] * 13,
                        [locks["mandate_blob"][:12], "AMENDED", "yes", "no", "no", "1", "1", "0", "3", "22", "17", "4", "1", str(locks_counts["full"]["bytes"]), str(locks_counts["short"]["bytes"])],
-                       [inside["mandate_blob"][:12], "AMENDED", "yes", "no", "yes", "2", "0", "0", "2", "17", "14", "2", "1", str(counts["full"]["bytes"]), str(counts["short"]["bytes"])],
+                       [inside["mandate_blob"][:12], "AMENDED", "yes", NOT_MEASURABLE, "yes", "2", "0", "0", "2", "17", "14", "2", "1", str(counts["full"]["bytes"]), str(counts["short"]["bytes"])],
                        [leaves["mandate_blob"][:12], "OUTSIDE", "no", "no", "no", "2", "0", "0", "2"] + ["-"] * 6])
         expect("the table: one row for each verdict with its counts, and one for each task that is not prepared", (code, rows),
                (0, [["sample_bad", "?", "-", "not prepared"] + ["-"] * 13] + [[SAMPLE_ID, "fix"] + r for r in mine]
                 + [["sample_moved", "?", "-", "not prepared"] + ["-"] * 13, ["sample_plain", "?", "-", "not prepared"] + ["-"] * 13]))
-        expect("the table: the sums of the track", "track fix: 4 rows, 3 with a verdict, 2 would be inside, 0 silent (all satisfied), 1 silent (none violated)" in table)
+        expect("the table: the sums of the track, and count (b) as the protocol words it, not as a 0",
+               ("track fix: 4 rows, 3 with a verdict, 2 would be inside, silent (all satisfied): not measurable without test runs in 1 rows, 0 among the others, 1 silent (none violated)" in table,
+                [line for line in table.split("\n") if line.startswith("track fix:") and "0 silent (all satisfied)" in line]), (True, []))
         expect("the table holds nothing of the task's text, of the diff, of a mandate or of a path",
                [mark for mark in ("mean", "Tally", "tally", "stays-inside", "locks-a-test", "leaves", "src/", "@@", "Report") if mark in table], [])
     finally:
