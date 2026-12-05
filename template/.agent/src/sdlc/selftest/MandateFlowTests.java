@@ -164,6 +164,27 @@ final class MandateFlowTests {
         check("mandate: a changed locked test violates the first obligation", locked.contains("violated  locked tests are the files the mandate names") && locked.contains("tests/keep.t is not the file the mandate names") && code == 1);
         write(repo, "tests/keep.t", "stays: pass\n");
 
+        // a link whose target text is the locked test's bytes has the same blob id, but it is not that file
+        Path lockedFile = repo.resolve("tests/keep.t");
+        try {
+            Files.delete(lockedFile);
+            Files.createSymbolicLink(lockedFile, Path.of("stays: pass\n"));
+            String linked = verdict();
+            check("mandate: a locked test replaced by a link with the same blob id violates the first obligation, which says it is a link",
+                    linked.contains("violated  locked tests are the files the mandate names") && linked.contains("tests/keep.t is a link, not a file") && code == 1);
+        } catch (UnsupportedOperationException | IOException | java.nio.file.InvalidPathException e) {
+            System.out.println("(the self test of a locked test replaced by a link was not run: this file system makes no such link: " + e.getMessage() + ")");
+        } finally {
+            Files.deleteIfExists(lockedFile);
+            write(repo, "tests/keep.t", "stays: pass\n");
+        }
+        if (lockedFile.toFile().setExecutable(true) && Files.isExecutable(lockedFile)) {
+            String executable = verdict();
+            check("mandate: a locked test made executable is still the file the mandate names: its bytes are the same",
+                    executable.contains("satisfied locked tests are the files the mandate names"));
+        }
+        lockedFile.toFile().setExecutable(false);
+
         write(repo, "tests/package.json", "{}\n");
         String build = verdict();
         check("mandate: a changed build file violates the second obligation and makes the test results unknown",

@@ -1708,6 +1708,15 @@ public final class Integrity {
     }
 
     private void deletedTestFiles() {
+        // a test file turned into a link or a submodule entry (git's type change) can keep its blob id, but it no longer runs; a fixture or a
+        // helper that declared no test is a note, as when it is deleted
+        for (String path : change.paths("T")) {
+            MandateVerdict.Entry now = MandateVerdict.entryAt(change.head, path);
+            if (now == null || now.file() || !anyTestFile(path)) continue;
+            String was = before(path), declared = was == null ? "code" : declaresTests(path, List.of(was.split("\n", -1)));
+            if (testNamed(path) || "code".equals(declared)) problem("test file deleted", path, "it is now " + now.kind() + ", not a file, so it does not run");
+            else note("test support file deleted", path, "it is now " + now.kind() + ", not a file; " + support(declared));
+        }
         boolean any = false;
         for (String path : change.paths("D")) any |= anyTestFile(path);
         if (!any) return;
@@ -1721,10 +1730,15 @@ public final class Integrity {
             else if (m != null && m.how() == How.PACKAGE) note("test file moved", path, "the same file is now at " + m.to() + ", in another package");
             else if (m != null) note("test file moved and its imports changed", path, "the same tests are now at " + m.to() + ", with other imports: its run judges it");
             else if (testNamed(path) || "code".equals(declared)) problem("test file deleted", path, "the file is gone");
-            else if ("unread".equals(declared)) note("test support file deleted", path, "a line of it is longer than " + LONGEST + " characters and was not read; no line that was read declares a test");
-            else if ("text".equals(declared)) note("test support file deleted", path, "only a comment or a string in it mentions a test; no line of its code declares one");
-            else note("test support file deleted", path, "it declares no test cases that a simple reading can find");
+            else note("test support file deleted", path, support(declared));
         }
+    }
+
+    // why a file beside the tests that is gone, or is no longer a file, is not a test file
+    private static String support(String declared) {
+        if ("unread".equals(declared)) return "a line of it is longer than " + LONGEST + " characters and was not read; no line that was read declares a test";
+        if ("text".equals(declared)) return "only a comment or a string in it mentions a test; no line of its code declares one";
+        return "it declares no test cases that a simple reading can find";
     }
 
     private void skipFlags() {

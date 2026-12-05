@@ -167,6 +167,10 @@ public final class MandateCli {
         }
         for (Map.Entry<String, String> e : m.locked().entrySet()) {
             Path f = root.resolve(e.getKey());
+            if (Files.isSymbolicLink(f) || Files.isDirectory(f, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                out.add("oracle.locked names " + e.getKey() + ", which is " + (Files.isSymbolicLink(f) ? "a link" : "a folder") + " in the working tree, not a file");
+                continue;
+            }
             if (!Files.isRegularFile(f)) {
                 out.add("oracle.locked names " + e.getKey() + ", which does not exist in the working tree");
                 continue;

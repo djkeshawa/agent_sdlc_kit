@@ -554,7 +554,10 @@ The report:
   valid, with the labels all the same.
 - The approval is not checked: an approval recorded on someone's machine means nothing in CI. Files
   outside the mandate are listed as OUTSIDE.
-- Obligations 1 and 2 follow the rules of `--mandate`, read from git.
+- Obligations 1 and 2 follow the rules of `--mandate`, read from git. A locked test counts only as a
+  plain file: a link or a submodule entry at its path with the same blob id is `violated`, and
+  the line says which. A test that must stay true, or a scenario's file, that the pull request
+  turned into a link or a submodule entry gets no result from the reports: it cannot run.
 - Obligations 3 and 4 come from the reports, the one run after the change that the first job
   made. A scenario that passed is satisfied; one that failed is violated. A Vitest test that
   passed is unknown: a JUnit report does not say whether it passed only on a retry. A test that
@@ -960,7 +963,10 @@ Claude Code, in `.claude/settings.json`:
   deleted test file (named or placed like one, or under `paths.test`) is read by the lines the
   change removes, which are all of its lines in order: it is a problem when it is named like a
   test file, or its code calls `it`, `test` or `describe`, defines a test function or carries a
-  JUnit test annotation (`@Test`, `@ParameterizedTest`, ...). That code is read as one text, so an
+  JUnit test annotation (`@Test`, `@ParameterizedTest`, ...). A test file that the change turns
+  into a link or a submodule entry is a problem too, "test file deleted": it can keep its blob
+  id, but it no longer runs. A fixture or a helper turned into one is a note, by the same reading
+  of its lines before the change. That code is read as one text, so an
   example inside a comment, a template string or a string in three quotes (a Java text block, a
   Python docstring) that runs over several lines is text, not code; one in three quotes that does
   not close runs to the file's end. A line of code longer than 2,000 characters is not read for a
