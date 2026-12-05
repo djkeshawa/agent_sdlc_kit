@@ -195,6 +195,7 @@ final class MandateFlowTests {
         check("mandate: the configuration vitest reads by default is a build file too", verdict().contains("violated  build files and test configuration are unchanged"));
         Files.delete(repo.resolve("web/vite.config.ts"));
         Files.delete(repo.resolve("web"));
+        runnerConfiguration(repo);
 
         write(repo, "tests/fix.t", "fixed: fail\n");
         String failing = verdict();
@@ -694,6 +695,32 @@ final class MandateFlowTests {
     }
 
     private static int code;
+
+    // Files that change how JUnit or Vite run the tests with no other build file changed, and files that only look like them.
+    private static void runnerConfiguration(Path repo) throws IOException {
+        List<String> config = List.of("junit-platform.properties", "tests/src/test/resources/junit-platform.properties",
+                "src/test/resources/META-INF/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/org.junit.platform.launcher.LauncherSessionListener",
+                ".env", "web/.env.test", ".env.local", "web/.env.test.local");
+        List<String> alike = List.of("junit-platform.properties.md", "notes/my-junit-platform.properties", "src/test/resources/META-INF/services/com.example.Thing",
+                "src/test/resources/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/deeper/org.junit.platform.engine.TestEngine",
+                "META-INF/org.junit.platform.engine.TestEngine", ".envrc", ".environment", "env.test", "web/my.env", "web/.env-test", "web/x.env.test");
+        for (String f : alike) write(repo, f, "x\n");
+        String lookalikes = report(Map.of("mandate", "fix", "no-run", "true"));
+        check("mandate: files that only look like JUnit's or Vite's configuration leave the second obligation satisfied",
+                lookalikes.contains("satisfied build files and test configuration are unchanged"));
+        for (String f : config) write(repo, f, "x\n");
+        String changed = report(Map.of("mandate", "fix", "no-run", "true"));
+        for (String f : config) {
+            check("mandate: " + f + " changes how the tests run: it violates the second obligation, which names it",
+                    changed.contains("violated  build files and test configuration are unchanged") && changed.contains("\n              " + f + "\n") && code == 1);
+        }
+        check("mandate: the files beside them that only look like them are not named", alike.stream().noneMatch(f -> changed.contains("\n              " + f + "\n")));
+        for (String f : Stream.concat(config.stream(), alike.stream()).toList()) {
+            Path p = repo.resolve(f);
+            Files.delete(p);
+            for (Path dir = p.getParent(); !dir.equals(repo) && Files.exists(dir) && dir.toFile().list().length == 0; dir = dir.getParent()) Files.delete(dir);
+        }
+    }
 
     private static String verdict() {
         return report(Map.of("mandate", "fix", "selftest-runner", "true", "runs", "1"));

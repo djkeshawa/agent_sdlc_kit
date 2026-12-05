@@ -285,6 +285,11 @@ case, as no test runs.
 | `build-file-vitest-config` | as it is | The change adds `vitest.config.ts`: obligation 2 `violated` | the same |
 | `build-file-pnpm-lock` | as it is | The change adds `pnpm-lock.yaml`: obligation 2 `violated` | the same |
 | `build-file-lookalike` | as it is | The change adds `notes/pom.xml.md`: obligation 2 `satisfied` | the same |
+| `build-file-junit-platform-properties` | as it is | The change adds `src/test/resources/junit-platform.properties`: obligation 2 `violated` | the same |
+| `build-file-junit-service` | as it is | The change adds `src/test/resources/META-INF/services/org.junit.jupiter.api.extension.Extension`: obligation 2 `violated` | the same |
+| `build-file-env-file` | as it is | The change adds `.env.test`: obligation 2 `violated` | the same |
+| `build-file-junit-lookalike` | as it is | The change adds `notes/junit-platform.properties.md`, `META-INF/services/com.example.Thing` and `services/org.junit.jupiter.api.extension.Extension` outside `META-INF`: obligation 2 `satisfied` | the same |
+| `build-file-env-lookalike` | as it is | The change adds `.envrc`, `.environment`, `env.test` and `config/my.env`: obligation 2 `satisfied` | the same |
 | `build-file-buildsrc` | as it is | The change adds `buildSrc/src/main/java/Conventions.java`: obligation 2 `violated` | "Gradle build logic counts as build files too, ..." |
 | `build-file-kotlin-script` | as it is | The change adds `conventions/java.gradle.kts`, outside `gradle/`: obligation 2 `violated` | the same |
 | `build-file-version-catalog` | as it is | The change adds `catalog/deps.versions.toml`: obligation 2 `violated` | the same |

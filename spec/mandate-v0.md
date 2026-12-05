@@ -218,7 +218,12 @@ Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `m
 `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,
 `pnpm-workspace.yaml`, `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`,
 `vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`,
-`tsconfig*.json`, at any depth. Gradle build logic counts as build files too, at any depth:
+`tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`, `.env`, `.env.*`,
+at any depth. The last four change how the tests run with no other build file changed: JUnit reads
+`junit-platform.properties` and the services named in a `META-INF/services` folder from the test
+classpath (an extension it detects, a listener of its launcher, an engine), and Vite, and so
+Vitest, reads the `.env` files into the code under test. They are matched by their names alone,
+so a `.env` file that no tool of the test run reads counts too. Gradle build logic counts as build files too, at any depth:
 everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or
 `.gradle.dcl` (a script plugin, a precompiled script plugin, an init script); a file whose name
 ends in `.versions.toml` (a version catalog); and everything in the folder of an included build.
