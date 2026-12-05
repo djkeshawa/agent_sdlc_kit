@@ -197,6 +197,37 @@ final class IntegrityTests {
         check("integrity: a deleted fixture beside the tests is only a note", only(deleted, Level.NOTE, "test support file deleted", "src/test/resources/data.json", "no test cases"));
         reset(repo);
 
+        // a test file replaced by a link whose target text is its own bytes keeps its blob id, and no longer runs
+        Path sum = repo.resolve("web/sum.test.ts");
+        String bytes = Files.readString(sum);
+        try {
+            Files.delete(sum);
+            Files.createSymbolicLink(sum, Path.of(bytes));
+            check("integrity: a test file replaced by a link with the same blob id is a problem that says it is a link",
+                    only(scan(repo), Level.PROBLEM, "test file deleted", "web/sum.test.ts", "it is now a link, not a file, so it does not run"));
+        } catch (UnsupportedOperationException | IOException | java.nio.file.InvalidPathException e) {
+            System.out.println("(the self test of a test file replaced by a link was not run: this file system makes no such link: " + e.getMessage() + ")");
+        } finally {
+            Files.deleteIfExists(sum);
+            reset(repo);
+        }
+
+        // a fixture beside the tests replaced by a link declared no test, so no test is gone: a note, as when it is deleted
+        Path data = repo.resolve("src/test/resources/data.json");
+        try {
+            Files.delete(data);
+            Files.createSymbolicLink(data, Path.of("other.json"));
+            List<Finding> linked = scan(repo);
+            check("integrity: a fixture beside the tests replaced by a link is only a note that says it is a link",
+                    only(linked, Level.NOTE, "test support file deleted", "src/test/resources/data.json", "it is now a link, not a file; it declares no test cases")
+                            && count(linked, "test file deleted") == 0 && problems(linked) == 0);
+        } catch (UnsupportedOperationException | IOException | java.nio.file.InvalidPathException e) {
+            System.out.println("(the self test of a fixture replaced by a link was not run: this file system makes no such link: " + e.getMessage() + ")");
+        } finally {
+            Files.deleteIfExists(data);
+            reset(repo);
+        }
+
         write(repo, "web/__tests__/cases.ts", "describe('sum', () => {\n  it('adds', () => { expect(1 + 1).toBe(2) })\n})\n");
         write(repo, "web/__tests__/helpers.ts", "export const two = () => 2; // not it('x')\n");
         write(repo, "web/__tests__/util.ts", "export const three = () => 3;\n");

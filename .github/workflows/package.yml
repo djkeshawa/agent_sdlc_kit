@@ -39,6 +39,9 @@ jobs:
           SMOKE_BUILD: '0'
           IMAGE: sdlc:smoke
         run: sh packaging/smoke.sh dist/${{ matrix.bundle }}
+      - name: The local attacks on the report on a pull request
+        if: matrix.image
+        run: python3 -I tests/e2e/attacks.py --image sdlc:smoke "$RUNNER_TEMP/attacks"
       - name: Image size
         if: matrix.image
         run: docker image ls sdlc:smoke
