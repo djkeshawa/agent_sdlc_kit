@@ -14,7 +14,8 @@
 #   e2e       the end-to-end flow against mock services, and the conformance cases that run no test (tests/e2e/run.py)
 #   real      sdlc check against real Maven and real Gradle with JUnit 4 and 5, and real Vitest; and the conformance cases
 #             of spec/conformance that run tests (tests/e2e/conformance.py --runs)
-#   package   the bundle and the container image, with their smoke test
+#   package   the bundle and the container image, with their smoke test; and the three local attacks on the report on a pull
+#             request with that image (tests/e2e/attacks.py), which need Docker
 #   live      only when named: the flow against a REAL Jira and Confluence test project (tests/e2e/live.py).
 #             It needs the SDLC_LIVE_* settings of tests/e2e/README.md, and it writes to that project.
 #
@@ -522,8 +523,19 @@ layer_package() {
     result package "NOT RUN" "no javac on the PATH, no JAVA_HOME and no Docker: use a full JDK"
     return
   fi
-  if [ "$rc" -eq 0 ] && grep -q '^SMOKE PASSED' "$log"; then result package PASS "$(grep -c '^  PASS' "$log") smoke checks"
-  else result package FAIL "see $log"; fi
+  if [ "$rc" -ne 0 ] || ! grep -q '^SMOKE PASSED' "$log"; then result package FAIL "see $log"; return; fi
+  smoke="$(grep -c '^  PASS' "$log") smoke checks"
+  # the three local attacks on the report on a pull request, with an image built from this checkout and named by its digest
+  command -v python3 >/dev/null 2>&1 || { result package "NOT RUN" "$smoke passed; python3 is missing, so the attacks on the pr report did not run"; return; }
+  [ -f "$repo/tests/e2e/attacks.py" ] || { result package FAIL "$smoke passed; tests/e2e/attacks.py is missing, so the attacks on the pr report did not run"; return; }
+  python3 -I "$repo/tests/e2e/attacks.py" --build "$repo" "$work/attacks" >> "$log" 2>&1
+  rc=$?
+  line=$(grep -E '^[0-9]+/[0-9]+ attack checks passed$' "$log" | tail -1)
+  # NOT RUN only with the reason the test gives; exit 2 without one (python3 could not open the file) is a failure
+  why=$(grep '^attacks: NOT RUN: ' "$log" | tail -1 | sed 's/^attacks: //')
+  if [ "$rc" -eq 2 ] && [ -n "$why" ]; then result package "NOT RUN" "$smoke passed; $why"
+  elif [ "$rc" -eq 0 ] && [ -n "$line" ] && [ "${line%%/*}" -gt 0 ] && [ "${line%%/*}" = "$(printf '%s' "$line" | sed 's/^[0-9]*\/\([0-9]*\) .*/\1/')" ]; then result package PASS "$smoke; $line"
+  else result package FAIL "$smoke passed; ${line:-no result of the attacks on the pr report} (exit $rc); see $log"; fi
 }
 
 layer_live() {

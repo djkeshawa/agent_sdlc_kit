@@ -201,7 +201,8 @@ final class PrReport {
     // The mandate at the tip of the base branch, where the plan reads it; the pull request's own copy only where the base branch has none.
     static Source source(String ref, String head, String id) {
         String rel = Mandate.DIR + "/" + id + ".json", file = code(rel);
-        String headBlob = MandateVerdict.blobAt(head, rel);
+        MandateVerdict.Entry headEntry = MandateVerdict.entryAt(head, rel);
+        String headBlob = headEntry == null ? null : headEntry.id();
         Mandate.Loaded base;
         try {
             base = atTree(ref, id, rel);
@@ -214,6 +215,9 @@ final class PrReport {
             if (headBlob == null) {
                 said.add("the pull request does not have this file; the base branch's is used");
                 untrusted = "the mandate " + code(id) + " is not in the pull request, though the base branch has it: the report uses the base branch's";
+            } else if (!headEntry.file()) {
+                said.add("the pull request has " + headEntry.kind() + " here, not a file; the base branch's is used");
+                untrusted = "the pull request's copy of the mandate " + code(id) + " is " + headEntry.kind() + ", not a file: the report uses the base branch's";
             } else if (!headBlob.equals(base.blob())) {
                 said.add("the pull request has another version of this file (blob " + headBlob + "); the base branch's is used");
                 untrusted = "the pull request's copy of the mandate " + code(id) + " is not the one at the tip of the base branch: the report uses the base branch's";
@@ -278,8 +282,13 @@ final class PrReport {
         int after = 0;
         for (Mandate.Truth t : m.mustStayTrue()) {
             String said = code(t.is()) + ", " + code(t.test()) + ": ";
-            if (MandateVerdict.blobAt(change.head, t.test()) == null) {
+            MandateVerdict.Entry at = MandateVerdict.entryAt(change.head, t.test());
+            if (at == null) {
                 detail.add(said + "was deleted by the change, so it does not run after it");
+                continue;
+            }
+            if (!at.file()) {
+                detail.add(said + "is " + at.kind() + " in the pull request, not a file, so it does not run after the change");
                 continue;
             }
             FileRun run = runOf(r, change, t.test(), tree);
@@ -335,6 +344,8 @@ final class PrReport {
     static FileRun runOf(Reports r, Change change, String path, Set<String> tree) {
         List<JUnitXml.Case> mine;
         String retries = null;
+        MandateVerdict.Entry at = MandateVerdict.entryAt(change.head, path);
+        if (at != null && !at.file()) return FileRun.failed("is " + at.kind() + " in the pull request, not a file, so no report is its");
         if (JVM.matcher(path).matches()) {
             String cls = jvmClass(change.head, path);
             if (cls == null) return FileRun.failed("is not in the pull request, so no report is its");

@@ -234,6 +234,7 @@ final class MandateTests {
         check("mandate check: a valid mandate says so with its blob, and exits 0",
                 code == 0 && ok.startsWith("docs/mandates/fix-search.json is a valid mandate (blob " + blob.substring(0, 12) + ")") && !ok.contains("warning"));
 
+        String original = Files.readString(repo.resolve(REGRESSION));
         write(repo, REGRESSION, "class SearchRegressionTest { /* edited */ }\n");
         String now = Proc.run(repo, "git", "hash-object", "--", REGRESSION).out().strip();
         String drift = cli("mandate", "check", "fix-search");
@@ -243,6 +244,19 @@ final class MandateTests {
         String gone = cli("mandate", "check", "fix-search");
         check("mandate check: a missing test is a warning", code == 0 && gone.contains("mustStayTrue[0] names the test " + REGRESSION + ", which does not exist")
                 && gone.contains("oracle.locked names " + REGRESSION + ", which does not exist"));
+        write(repo, "elsewhere/SearchRegressionTest.java", original);
+        try {
+            Files.createSymbolicLink(repo.resolve(REGRESSION), repo.resolve("elsewhere/SearchRegressionTest.java"));
+            String linked = cli("mandate", "check", "fix-search");
+            check("mandate check: a locked test that is a link to a file with its bytes is a warning that says it is a link", code == 0
+                    && linked.contains("oracle.locked names " + REGRESSION + ", which is a link in the working tree, not a file"));
+        } catch (UnsupportedOperationException | IOException e) {
+            System.out.println("(the self test of mandate check on a locked test that is a link was not run: this file system makes no link: " + e.getMessage() + ")");
+        } finally {
+            Files.deleteIfExists(repo.resolve(REGRESSION));
+            Files.deleteIfExists(repo.resolve("elsewhere/SearchRegressionTest.java"));
+            Files.deleteIfExists(repo.resolve("elsewhere"));
+        }
 
         String show = cli("mandate", "show", "fix-search");
         check("mandate show: the card has every part, in plain words", code == 0 && show.startsWith("Mandate fix-search\n  Searching with an empty query")

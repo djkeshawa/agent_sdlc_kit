@@ -55,6 +55,7 @@ final class PrReportTests {
             declared(repo);
             mandates(repo);
             evidence(repo, reports, away);
+            entries(repo, reports);
             runsNothing(repo, reports, away);
             labels(repo);
             forged(repo, reports);
@@ -339,6 +340,79 @@ final class PrReportTests {
                 built.contains("- **violated** build files and test configuration are unchanged") && built.contains("- **unknown** scenarios found, ran and passed. " + CANDIDATE
                         + "\n  - the build changed, so no test result of this run can be relied on") && built.contains("- **unknown** what must stay true passes before and after."));
         git(repo, "switch", "-q", "fix");
+    }
+
+    // A locked test, a test that must stay true or a scenario's file replaced by an entry that is not a file but carries the file's blob id: a link
+    // whose target text is the test's bytes, or a submodule entry named by that id. Neither is the file, and neither can run.
+    private static void entries(Path repo, Path reports) throws IOException {
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: fix");
+        String keep = Proc.run(repo, "git", "rev-parse", "fix:" + KEEP).out().strip();
+        String fix = Proc.run(repo, "git", "rev-parse", "fix:" + FIX).out().strip();
+        Map<String, String> passed = Map.of("TEST-demo.FixTest.xml", xml("demo.FixTest", "fixes", ""), "TEST-demo.KeepTest.xml", xml("demo.KeepTest", "holds", ""));
+        try {
+            String honest = withReports(env, reports, passed);
+            check("pr report: the honest pull request's locked test is the file the mandate names",
+                    honest.contains("- **satisfied** locked tests are the files the mandate names (1). Read from git."));
+
+            entryHead(repo, KEEP, "120000", keep);
+            String link = withReports(env, reports, passed);
+            check("pr report: a locked test replaced by a link with its blob id violates obligation 1, which says it is a link",
+                    code == 0 && link.contains("- **violated** locked tests are the files the mandate names (1). Read from git.\n  - `" + KEEP + " is a link, not a file`"));
+            check("pr report: a test that must stay true replaced by a link does not run after the change, whatever the reports say",
+                    link.contains("`" + KEEP + "`: is a link in the pull request, not a file, so it does not run after the change") && !link.contains("passed after the change;"));
+
+            entryHead(repo, KEEP, "160000", keep);
+            String gitlink = withReports(env, reports, passed);
+            check("pr report: a locked test replaced by a submodule entry named by its blob id violates obligation 1, which says what it is",
+                    code == 0 && gitlink.contains("- **violated** locked tests are the files the mandate names (1). Read from git.\n  - `" + KEEP + " is a submodule entry, not a file`"));
+
+            entryHead(repo, KEEP, "100755", keep);
+            String executable = withReports(env, reports, passed);
+            check("pr report: a locked test made executable is still the file the mandate names: its bytes are the same",
+                    executable.contains("- **satisfied** locked tests are the files the mandate names (1). Read from git."));
+
+            entryHead(repo, KEEP, null, null);
+            String gone = withReports(env, reports, passed);
+            check("pr report: a locked test deleted violates obligation 1", gone.contains("  - `" + KEEP + " is gone`"));
+
+            entryHead(repo, FIX, "120000", fix);
+            String scenario = withReports(env, reports, passed);
+            check("pr report: a scenario's file replaced by a link gets no result from the reports",
+                    scenario.contains("- **unknown** scenarios found, ran and passed: 0 of 1") && scenario.contains("`" + FIX + "#fixes` is a link in the pull request, not a file, so no report is its"));
+
+            // a base that has the mandate, and a pull request whose copy of it is a link with the same blob id
+            git(repo, "update-ref", "refs/remotes/origin/with-mandate", "fix");
+            entryHead(repo, "docs/mandates/fix.json", "120000", Proc.run(repo, "git", "rev-parse", "fix:docs/mandates/fix.json").out().strip());
+            String copy = report(Map.of("GITHUB_BASE_REF", "with-mandate", "SDLC_PR_BODY", "Mandate: fix"), Map.of());
+            check("pr report: a pull request whose copy of the mandate is a link with the base's blob id has the base's mandate, and the label says it is a link",
+                    copy.contains("- the pull request has a link here, not a file; the base branch's is used")
+                            && copy.contains("> - the pull request's copy of the mandate `fix` is a link, not a file: the report uses the base branch's"));
+        } finally {
+            git(repo, "symbolic-ref", "HEAD", "refs/heads/fix");
+            git(repo, "update-ref", "-d", "refs/remotes/origin/with-mandate");
+        }
+    }
+
+    // HEAD detached at a commit on fix whose tree has one entry set by mode and id, or taken out where mode is null; the working tree and the index
+    // are not touched, as the report reads git objects only.
+    private static void entryHead(Path repo, String path, String mode, String id) throws IOException {
+        Path index = Files.createTempFile("sdlc-prreport-index", "");
+        Files.delete(index);
+        try {
+            Map<String, String> env = Map.of("GIT_INDEX_FILE", index.toString());
+            List<List<String>> steps = new ArrayList<>(List.of(List.of("git", "read-tree", "fix"), mode == null ? List.of("git", "update-index", "--force-remove", "--", path)
+                    : List.of("git", "update-index", "--add", "--cacheinfo", mode + "," + id + "," + path)));
+            for (List<String> step : steps) {
+                Proc p = Proc.runWithEnv(repo, env, null, 60, step.toArray(new String[0]));
+                if (!p.ok()) throw new IllegalStateException(String.join(" ", step) + ": " + p.err());
+            }
+            Proc tree = Proc.runWithEnv(repo, env, null, 60, "git", "write-tree");
+            Proc made = Proc.run(repo, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "commit-tree", tree.out().strip(), "-p", "fix", "-m", "one entry");
+            if (!tree.ok() || !made.ok()) throw new IllegalStateException("git write-tree or commit-tree: " + tree.err() + made.err());
+            git(repo, "update-ref", "--no-deref", "HEAD", made.out().strip());
+        } finally {
+            Files.deleteIfExists(index);
+        }
     }
 
     // Only git runs, and only commands that read: no runner, no build, no script of the checkout (mvnw would leave a file behind).
