@@ -106,3 +106,26 @@ reported against this rule, and the rule is decided on the 60.
 Task ids, repository names, base commits, verdicts and counts. The benchmark states no licence:
 none of its text, diffs or comments is committed, and none of the models' output that quotes
 them.
+
+## 2026-12-06: changes made before any task was run
+
+No task of the benchmark had been drafted, checked or reviewed when these were made. The trials
+behind them ran on the made-up task in `sample/`.
+
+- **One sentence added to the drafter's prompt.** In the trial the drafter named the same test
+  file as a scenario and under `mustStayTrue`. The tool locks a `mustStayTrue` file, so a change
+  that adds a test to it breaks obligation 1, and the task would count as not silent for that
+  alone. The prompt did not say that such a file is locked; the format does
+  (`spec/mandate-v0.md`). The prompt now says it, in the `mustStayTrue` item.
+- **One more count.** Beside count 1, the number of tasks whose obligation 1 is `violated` is
+  given on its own, so that a reader sees how much of "not silent" comes from a locked test the
+  change edited.
+- **The repair text.** `prompts/drafter-repair.md` is what goes around a refused answer and the
+  tool's message. It adds no hint of its own.
+- **The drafter's command.** It is `DRAFTER` in `draft.py`: the settings of the table above,
+  and flags that keep out what belongs to the person running it (their settings, hooks, memory
+  files, skills, plugins and MCP servers). The model works in a fresh copy of the base files
+  with nothing of the task beside it; every path its tools name is recorded, and a draft with a
+  path outside that copy is kept and marked.
+- **A third end of the drafting step.** "Not drafted": the model's command itself failed. Such a
+  task is run again; it is not "no mandate".
