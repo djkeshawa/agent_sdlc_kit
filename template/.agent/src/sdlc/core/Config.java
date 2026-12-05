@@ -19,11 +19,35 @@ public final class Config {
         this.root = root;
     }
 
+    // The checkout's own rules are not valid: its message is the whole line for a person, with the file and what is wrong in it.
+    public static final class Invalid extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        Invalid(String message) {
+            super(message);
+        }
+    }
+
     static Config load(Path file) throws IOException {
-        Map<String, Object> user = Files.exists(file) ? asMap(Yaml.parse(Files.readString(file)), "sdlc.yml") : new LinkedHashMap<>();
-        Path orgFile = file.resolveSibling("org.yml");
-        Map<String, Object> org = Files.exists(orgFile) ? asMap(Yaml.parse(Files.readString(orgFile)), "org.yml") : new LinkedHashMap<>();
-        return fromLayers(org, user);
+        Map<String, Object> user = layer(file);
+        Map<String, Object> org = layer(file.resolveSibling("org.yml"));
+        try {
+            return fromLayers(org, user);
+        } catch (IllegalArgumentException e) {
+            throw new Invalid(e.getMessage());
+        }
+    }
+
+    private static Map<String, Object> layer(Path file) throws IOException {
+        if (!Files.exists(file)) return new LinkedHashMap<>();
+        String name = String.valueOf(file.getFileName());
+        try {
+            return asMap(Yaml.parse(Files.readString(file)), name);
+        } catch (IllegalArgumentException e) {
+            throw new Invalid(".agent/" + name + " is not valid: " + e.getMessage());
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new Invalid(".agent/" + name + " is not valid: it is not UTF-8 text");
+        }
     }
 
     static Config fromUser(Map<String, Object> user) {

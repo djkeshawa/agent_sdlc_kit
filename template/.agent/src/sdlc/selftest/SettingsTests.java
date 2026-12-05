@@ -1,0 +1,169 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.function.Function;
+import java.util.stream.Stream;
+
+import sdlc.Main;
+import sdlc.core.Config;
+import sdlc.core.Ctx;
+import sdlc.core.Trusted;
+import sdlc.util.Proc;
+
+final class SettingsTests {
+    private SettingsTests() {}
+
+    private static final String BROKEN = "this: [is\n  not: valid\n:::\n";
+    private static final String SAID = ".agent/sdlc.yml is not valid: YAML line 1: expected , or ] in a list: this: [is";
+    private static final String TOOL_CALL = "{\"toolName\":\"run_in_terminal\",\"toolArgs\":\"{\\\"command\\\":\\\"ls\\\"}\"}";
+
+    private static int code;
+    private static String out = "";
+    private static String err = "";
+
+    static void run() throws IOException {
+        Path savedRoot = Ctx.root;
+        Config savedCfg = Ctx.cfg;
+        Function<String, String> savedEnv = Trusted.env;
+        Path repo = Files.createTempDirectory("sdlc-settingstest").toRealPath();
+        try {
+            Files.createDirectories(repo.resolve(".agent"));
+            Proc.run(repo, "git", "init", "-q", "-b", "develop");
+            Trusted.env = name -> null;
+            exitCodes(repo);
+            commands(repo);
+            hooks(repo);
+            otherFaults(repo);
+        } finally {
+            Trusted.env = savedEnv;
+            Ctx.root = savedRoot;
+            Ctx.cfg = savedCfg;
+            try (Stream<Path> s = Files.walk(repo)) {
+                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                    p.toFile().setWritable(true);
+                    Files.deleteIfExists(p);
+                }
+            }
+        }
+    }
+
+    // What a rules file that is not valid does to each kind of command, apart from the words: nothing runs, and the guard refuses.
+    private static void exitCodes(Path repo) throws IOException {
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), BROKEN);
+        boolean refused = true;
+        for (String format : List.of("copilot", "claude", "codex")) {
+            main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", format);
+            refused &= code == 2 && out.contains("\"permissionDecision\":\"deny\"") && out.contains("Refused by project guardrail: the guard failed (")
+                    && out.contains("Ask a human to run: java .agent/Sdlc.java selftest") && err.startsWith("Refused by project guardrail: the guard failed (");
+        }
+        check("settings: with an sdlc.yml that is not valid the guard refuses every tool call, with exit 2, in each agent's format", refused);
+        boolean ignored = true;
+        for (String event : List.of("post-tool-use", "session-start", "stop")) {
+            main(repo, TOOL_CALL, "hook", event);
+            ignored &= code == 0 && out.isEmpty() && err.startsWith("[sdlc] hook error (ignored): ");
+        }
+        check("settings: with an sdlc.yml that is not valid a hook that is not the guard says so and exits 0", ignored);
+        boolean stopped = true;
+        for (String hook : List.of("pre-commit", "commit-msg", "pre-push")) {
+            main(repo, "", "git-hook", hook);
+            stopped &= code == 1 && out.isEmpty() && err.startsWith("[sdlc] hook error (ignored): ");
+        }
+        check("settings: with an sdlc.yml that is not valid a git hook exits 1", stopped);
+        boolean three = true;
+        for (String[] command : COMMANDS) {
+            main(repo, "", command);
+            three &= code == 3 && out.isEmpty() && err.startsWith("error: ") && err.lines().count() == 1;
+        }
+        check("settings: with an sdlc.yml that is not valid every other command prints one line and exits 3", three);
+    }
+
+    private static final List<String[]> COMMANDS = List.of(new String[] {"check"}, new String[] {"status"}, new String[] {"doctor"}, new String[] {"mandate", "draft", "X-1"},
+            new String[] {"check", "--mandate", "X-1"}, new String[] {"config", "check"}, new String[] {"verify"}, new String[] {"check-pr"}, new String[] {"guard"},
+            new String[] {"version"});
+
+    private static void commands(Path repo) throws IOException {
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), BROKEN);
+        for (String[] command : COMMANDS) {
+            main(repo, "", command);
+            check("settings: " + String.join(" ", command) + " names an sdlc.yml that is not valid and its line, with no exception's name, and exits 3",
+                    code == 3 && err.equals("error: " + SAID + "\n") && out.isEmpty());
+        }
+    }
+
+    private static void hooks(Path repo) throws IOException {
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), BROKEN);
+        String reason = "Refused by project guardrail: the guard failed (" + SAID + "). Ask a human to run: java .agent/Sdlc.java selftest";
+        for (String format : List.of("copilot", "claude")) {
+            main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", format);
+            check("settings: the guard's refusal for " + format + " names an sdlc.yml that is not valid and its line, with no exception's name",
+                    code == 2 && out.contains("\"permissionDecisionReason\":\"" + reason + "\"") && err.equals(reason + "\n") && !out.contains("java.lang"));
+        }
+        main(repo, TOOL_CALL, "hook", "stop");
+        check("settings: a hook that is not the guard names the file and the line too, and still exits 0", code == 0 && err.equals("[sdlc] hook error (ignored): " + SAID + "\n"));
+        main(repo, "", "git-hook", "pre-commit");
+        check("settings: a git hook names the file and the line too, and still exits 1", code == 1 && err.equals("[sdlc] hook error (ignored): " + SAID + "\n"));
+    }
+
+    private static void otherFaults(Path repo) throws IOException {
+        Path rules = repo.resolve(".agent/sdlc.yml"), org = repo.resolve(".agent/org.yml");
+        Files.writeString(rules, "stack: java-maven\n");
+        Files.writeString(org, "gates:\n  lld: [required\n");
+        main(repo, "", "status");
+        check("settings: an org.yml that is not valid is named by its own path, with its own line",
+                code == 3 && err.equals("error: .agent/org.yml is not valid: YAML line 2: expected , or ] in a list: lld: [required\n") && out.isEmpty());
+        Files.writeString(rules, BROKEN);
+        main(repo, "", "status");
+        check("settings: where both files are not valid, sdlc.yml is the one named", code == 3 && err.equals("error: " + SAID + "\n"));
+        Files.delete(org);
+
+        Files.writeString(rules, "- a\n- b\n");
+        main(repo, "", "status");
+        check("settings: an sdlc.yml that is a list says so", code == 3 && err.equals("error: .agent/sdlc.yml is not valid: sdlc.yml must be a mapping (key: value) at the top level\n"));
+        for (String open : List.of("projectKeys: [", "projectKeys: [PAY,", "projectKeys: {a:")) {
+            Files.writeString(rules, "stack: java-maven\njira:\n  " + open + "\n");
+            main(repo, "", "status");
+            check("settings: a list or map that is not closed (" + open + ") is named with its line, not as an index out of bounds",
+                    code == 3 && err.equals("error: .agent/sdlc.yml is not valid: YAML line 3: a [list] or {map} is not closed: " + open + "\n"));
+        }
+        Files.writeString(rules, "stack: cobol\n");
+        main(repo, "", "status");
+        check("settings: an unknown stack is one plain line", code == 3 && err.equals("error: unknown stack 'cobol' in .agent/sdlc.yml (use java-maven, java-gradle or node)\n"));
+        Files.write(rules, new byte[] {'a', ':', ' ', (byte) 0xff, (byte) 0xfe, '\n'});
+        main(repo, "", "status");
+        check("settings: an sdlc.yml that is not text says so", code == 3 && err.equals("error: .agent/sdlc.yml is not valid: it is not UTF-8 text\n"));
+
+        Files.writeString(rules, BROKEN);
+        main(repo, "", "check", "--pr-report");
+        check("settings: check --pr-report does not read the checkout's sdlc.yml, so it does not stop on it", code == 3 && err.startsWith("--pr-report takes the base branch"));
+        for (String valid : List.of("", "stack: node\n")) {
+            Files.writeString(rules, valid);
+            main(repo, "", "no-such-command");
+            check("settings: a valid sdlc.yml (" + (valid.isEmpty() ? "empty" : valid.strip()) + ") is read without a word, and the command is looked at",
+                    code == 3 && err.startsWith("usage: java .agent/Sdlc.java <command>") && Ctx.cfg.stack().equals(valid.isEmpty() ? "java-maven" : "node"));
+        }
+    }
+
+    private static void main(Path repo, String stdin, String... args) {
+        PrintStream so = System.out, se = System.err;
+        ByteArrayOutputStream o = new ByteArrayOutputStream(), e = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(o, true, StandardCharsets.UTF_8));
+        System.setErr(new PrintStream(e, true, StandardCharsets.UTF_8));
+        try {
+            code = Main.run(args, stdin, repo);
+        } finally {
+            System.setOut(so);
+            System.setErr(se);
+        }
+        out = o.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        err = e.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
+}

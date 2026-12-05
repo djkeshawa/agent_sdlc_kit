@@ -18,6 +18,7 @@ import sdlc.cli.Repos;
 import sdlc.cli.Setup;
 import sdlc.cli.Status;
 import sdlc.cli.Upgrade;
+import sdlc.core.Config;
 import sdlc.core.Console;
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
@@ -107,14 +108,26 @@ public final class Main {
         }
         Integer fresh = rerunIfStale(args);
         if (fresh != null) System.exit(fresh);
-        boolean hook = args[0].equals("hook") || args[0].equals("git-hook");
-        boolean guard = args[0].equals("hook") && args.length > 1 && args[1].equals("pre-tool-use");
-        if (guard) refuseWhenSlow(args);
-        String stdin = hook && (args[0].equals("hook") || args.length > 1 && args[1].equals("pre-push")) ? readStdin() : "";
+        if (guard(args)) refuseWhenSlow(args);
+        String stdin = hook(args) && (args[0].equals("hook") || args.length > 1 && args[1].equals("pre-push")) ? readStdin() : "";
+        System.exit(run(args, stdin, home()));
+    }
+
+    private static boolean hook(String[] args) {
+        return args[0].equals("hook") || args[0].equals("git-hook");
+    }
+
+    private static boolean guard(String[] args) {
+        return args[0].equals("hook") && args.length > 1 && args[1].equals("pre-tool-use");
+    }
+
+    // What main does before it exits: the settings of the repository at home, the command, and one line for what went wrong.
+    public static int run(String[] args, String stdin, Path home) {
+        boolean hook = hook(args), guard = guard(args);
         int code;
         try {
-            if (prReport(args)) Ctx.initWithoutSettings(home());
-            else Ctx.init(home());
+            if (prReport(args)) Ctx.initWithoutSettings(home);
+            else Ctx.init(home);
             code = dispatch(args, stdin);
         } catch (UsageException e) {
             if (guard) {
@@ -127,17 +140,18 @@ public final class Main {
             System.err.println(sdlc.util.SafeOut.clean("Remote call failed: " + e.getMessage()));
             code = 4;
         } catch (Throwable e) { // also StackOverflowError and OutOfMemoryError: the guard fails closed
+            String what = e instanceof Config.Invalid ? e.getMessage() : e.toString();
             if (guard) {
-                code = Hooks.emit(Decision.deny(sdlc.util.SafeOut.clean("the guard failed (" + e + "). Ask a human to run: java .agent/Sdlc.java selftest")), hookFormat(args));
+                code = Hooks.emit(Decision.deny(sdlc.util.SafeOut.clean("the guard failed (" + what + "). Ask a human to run: java .agent/Sdlc.java selftest")), hookFormat(args));
             } else if (hook) {
-                System.err.println(sdlc.util.SafeOut.clean("[sdlc] hook error (ignored): " + e));
+                System.err.println(sdlc.util.SafeOut.clean("[sdlc] hook error (ignored): " + what));
                 code = args[0].equals("git-hook") ? 1 : 0;
             } else {
-                System.err.println(sdlc.util.SafeOut.clean("error: " + e));
+                System.err.println(sdlc.util.SafeOut.clean("error: " + what));
                 code = 3;
             }
         }
-        System.exit(code);
+        return code;
     }
 
     // sdlc check --pr-report reads its settings at the tip of the base branch only, never the checkout's.
