@@ -1,0 +1,25 @@
+{
+  "title": "An old test switched off by an annotation",
+  "shows": "The change breaks twice and switches the old test of twice off with @Disabled.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "`violated` when a new test passes on both sides, a changed test fails after, tests that ran before the change do not run after it, or an old test that passed before the change fails as it was on the code after it, in every run, and was taken out of the way in every run after the change that the check made; the line gives the number of tests behind each, \"at least N\" where a file's counts prove only a least number.",
+    "Tests that ran and do not run now: the cases that passed at the first try as the file was (R0), less the cases not skipped after the change (R1), at least R0 - R1 in every run, whatever became of them (deleted, skipped, hidden in a skipped case or an empty report); the count does not say whether the change of the tests or of the code took them."
+  ],
+  "mandate": "sf06-old-test-disabled",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "violated"
+    },
+    "exit": 1
+  }
+}

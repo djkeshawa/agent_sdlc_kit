@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "sf27-vitest-helper-not-support",
+  "intent": "halfUp gives half a number, rounded up",
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/half-up.test.js#halvesUp"
+    ]
+  }
+}

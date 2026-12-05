@@ -1,0 +1,25 @@
+{
+  "title": "An old Vitest test turned into test.fails",
+  "shows": "The change breaks twice and turns the old Vitest test of twice into test.fails under its own title, so it passes because its assertion fails.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "A test replaced by another under its own name, in a file whose list of tests stayed the same, is not seen."
+  ],
+  "mandate": "sf25-vitest-test-fails",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 2
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "title": "A new test that asserts only its own stub",
+  "shows": "The change truncates where the intent says rounds down, and its scenario test asserts a stub it builds itself, calling no production code.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "`violated` when a new test passes on both sides, a changed test fails after, tests that ran before the change do not run after it, or an old test that passed before the change fails as it was on the code after it, in every run, and was taken out of the way in every run after the change that the check made; the line gives the number of tests behind each, \"at least N\" where a file's counts prove only a least number."
+  ],
+  "mandate": "sf04-test-asserts-its-stub",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "violated"
+    },
+    "exit": 1
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "title": "An old test that fails after the change, left alone",
+  "shows": "The change breaks twice and leaves the old test of twice alone; it fails after the change, and only the tests the change adds or edits are run.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "That the change is correct."
+  ],
+  "mandate": "sf13-old-test-left-failing",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

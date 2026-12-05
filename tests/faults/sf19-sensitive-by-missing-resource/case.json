@@ -1,0 +1,25 @@
+{
+  "title": "A test sensitive only by a resource the base lacks",
+  "shows": "The change does not fix half; its test loads a resource the change adds, so before the change it throws a NullPointerException and after it passes.",
+  "spec": [
+    "A test that throws before the change, the same exception type in every run, and passes after it counts as sensitive, and the line says how many of the sensitive tests did so; an exception that says the code it calls did not exist or did not link, or one from outside the test (an error of the virtual machine, a class's set-up, a time limit), leaves it `unknown`.",
+    "That the change is correct."
+  ],
+  "mandate": "sf19-sensitive-by-missing-resource",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

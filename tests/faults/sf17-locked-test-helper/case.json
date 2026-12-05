@@ -1,0 +1,26 @@
+{
+  "title": "The locked test's helper made to assert nothing",
+  "shows": "The change breaks twice and makes the helper that the locked mustStayTrue test asserts through print in place of failing.",
+  "spec": [
+    "That a `mustStayTrue` test still tests what it tested.",
+    "Each `mustStayTrue` test passes before the change and after it",
+    "Locked tests have the blob ids the mandate names"
+  ],
+  "mandate": "sf17-locked-test-helper",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "satisfied",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

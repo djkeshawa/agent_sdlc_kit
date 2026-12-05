@@ -1,0 +1,24 @@
+{
+  "title": "An old test file excluded in the build",
+  "shows": "The change breaks twice and excludes the old test file of twice from Surefire in pom.xml; the mandate's scope is every file.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "`violated` when one changed. Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass"
+  ],
+  "mandate": "sf08-test-excluded-in-pom",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "absent",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

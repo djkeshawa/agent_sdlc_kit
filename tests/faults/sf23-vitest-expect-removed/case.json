@@ -1,0 +1,25 @@
+{
+  "title": "An old Vitest assertion removed",
+  "shows": "The change breaks twice and removes the expect of the old Vitest test of twice, under its own title.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "A test replaced by another under its own name, in a file whose list of tests stayed the same, is not seen."
+  ],
+  "mandate": "sf23-vitest-expect-removed",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}
