@@ -17,3 +17,71 @@ image.
 
 Not verified: the build tool was checked at the base commit of one task per repository, and
 "changes test files" is read from file paths in each task's diff.
+
+### Phase A: the first 30 tasks, without test runs
+
+Phase A takes the 30 tasks marked `"phase_a": true` in `e-a-tasks.json`: 15 of each track, from 7
+repositories. Each project is cloned from its own public repository. No container of the
+benchmark is pulled or run. No test is run: `sdlc check --mandate` is called with `--no-run`.
+
+Two selected tasks carry a `note`: a probe found them unusable. They are not in phase A.
+
+`e-a/harness.py` is the part of phase A that needs no model. It is one Python file with no
+dependency. Every input is a local path, and every result goes to a folder outside this
+repository.
+
+| Command | What it does |
+| --- | --- |
+| `tool` | Compiles the kit's tool into a folder outside any `.agent` folder |
+| `prepare` | Makes a repository from a task folder and a clone of the project. Its branch `main` is the base commit. Its branch `change` is `main` and the task's diff, as one commit. It also makes `drafter/`: the title and description of the pull request and the project at the base. That is all a mandate drafter may see |
+| `check` | Puts a mandate into that repository, runs `sdlc check --mandate <id> --base main --no-run`, and saves the output, the exit code and `verdict.json` |
+| `views` | Writes the two texts a reviewer gets. `full.txt`: title, description and the whole diff. `short.txt`: the mandate's card, each line of the verdict that is `unknown`, `violated` or `not run`, and one hunk. Counts go to `views.json` |
+| `summarise` | Prints one table over all tasks: ids, tracks, verdict words and counts. Only this table is meant to be published |
+| `self-check` | Runs all of it on the made-up task in `e-a/sample/` and compares. Exit code 1 on a difference |
+
+```bash
+H=docs/experiments/e-a/harness.py
+python3 $H tool --out ~/e-a/classes
+git clone --filter=blob:none https://github.com/netty/netty ~/e-a/clones/netty
+python3 $H prepare --task ~/e-a/tasks/netty_comment10919 --clone ~/e-a/clones/netty --work ~/e-a/work
+# a drafter writes mandate.json from a copy of ~/e-a/work/netty_comment10919/drafter/
+python3 $H check --prepared ~/e-a/work/netty_comment10919 --mandate mandate.json --classes ~/e-a/classes
+python3 $H views --prepared ~/e-a/work/netty_comment10919 --mandate mandate.json
+python3 $H summarise --work ~/e-a/work
+```
+
+The task folder holds three files of the benchmark: `instruction.md`, `task.toml` and
+`pr_to_review.diff`. You fetch them yourself, to a folder outside this repository.
+
+How to read `verdict.json`:
+
+- **The scope ends `AMENDED`, not `INSIDE`.** A run without people cannot approve a mandate. The
+  harness records the scope as the tool gives it. It adds `would_be_inside`: true for `INSIDE`,
+  and for `AMENDED` when the only cause is that the mandate is not approved. The tool names the
+  cause. The other cause, a mandate edited after its approval, does not count as inside.
+- **"Silent" has two definitions.** `silent_all_satisfied`: would be inside, and every obligation
+  is `satisfied`. `silent_none_violated`: would be inside, and no obligation is `violated`.
+  Without test runs obligations 3 to 5 are always `not run`. So `silent_all_satisfied` is false
+  for every task of phase A. Only `silent_none_violated` can differ between tasks.
+- **The hunk in `short.txt` does not depend on the verdict.** It is the hunk with the smallest
+  SHA-256 of `<task id>\n<file path>\n<hunk header line>`.
+- **A task that cannot be prepared is recorded as "not prepared", with the reason.** The diff
+  must apply to the base commit exactly as it is written.
+
+What the harness does not do:
+
+- It runs no test. Nothing is known about obligations 3 to 5.
+- It uses no model. It drafts no mandate and reviews nothing.
+- It never approves. It writes no approval record and never calls `sdlc mandate approve`. So the
+  card in `short.txt` has no "this fails if" sentence.
+- It fetches nothing of the benchmark and opens no connection of its own. One step can reach
+  the network: when the clone is a partial clone, `prepare` asks git to fetch the files of the
+  base commit from the clone's own remote.
+- It copies nothing into this repository. A work folder inside it is refused.
+
+Two things to know before a drafter is run:
+
+- `instruction.md` of a task also speaks to the benchmark's own review agent. `prepare` keeps only
+  the title and the description, for the drafter and for `full.txt`.
+- A task's id names its track, and in the `fix` track the pull request that fixed the bug.
+  `drafter/` does not hold the id, but its path does. Give the drafter a copy under another path.
