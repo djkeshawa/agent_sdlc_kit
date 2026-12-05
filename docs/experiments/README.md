@@ -85,3 +85,42 @@ Two things to know before a drafter is run:
   the title and the description, for the drafter and for `full.txt`.
 - A task's id names its track, and in the `fix` track the pull request that fixed the bug.
   `drafter/` does not hold the id, but its path does. Give the drafter a copy under another path.
+
+#### The drafter: `e-a/draft.py`
+
+`e-a/draft.py` is step 2 of [the protocol](e-a/protocol.md): a model writes the mandate, and the
+tool finishes it. It runs between `prepare` and `check`.
+
+```bash
+D=docs/experiments/e-a/draft.py
+python3 $D draft --prepared ~/e-a/work/netty_comment10919 --classes ~/e-a/classes
+python3 $H check --prepared ~/e-a/work/netty_comment10919 --mandate ~/e-a/work/netty_comment10919/draft/mandate.json --classes ~/e-a/classes
+python3 $D self-check
+```
+
+- **Where the drafter works.** A copy of `drafter/checkout` as `project/`, in a new temporary
+  folder that holds nothing else. No relative path from there reaches the diff, `task.toml` or
+  any other task. The copy is removed after the call.
+- **What it gets.** `prompts/drafter.md` with the request filled in, on stdin. The command is
+  `claude -p --model opus --effort high --tools "Read,Grep,Glob"`, with flags that keep the
+  user's own settings, hooks, `CLAUDE.md`, skills, plugins and MCP servers out. `draft.json`
+  records the exact command.
+- **The answer must be one JSON object and nothing else.** Text or a code fence around it is
+  refused with a fixed message. It is never mended.
+- **The tool finishes the draft at the base.** The answer becomes `docs/mandates/change.json` on
+  the branch `main` of `repo/`, and `sdlc mandate draft change` runs there. A test that must
+  stay true is locked at its blob of the base commit. The id is always `change`, so nothing of
+  the task's id reaches the drafter.
+- **Repairs.** When the tool refuses, the drafter is called again with the same prompt, then
+  `prompts/drafter-repair.md`: its last answer and the tool's message, word for word. After two
+  repairs that are still refused, the outcome is "no mandate".
+- **What is saved** under `draft/`: for each attempt, the prompt, what the drafter printed, its
+  answer and the tool's message. Also `draft.json` (outcome, repairs, the model the CLI names,
+  turns, cost and seconds as the CLI reports them) and `mandate.json`, the finished mandate.
+- **Reads outside the folder are flagged.** Every path a tool call names is checked, with links
+  followed. A draft that read outside its folder is kept, and `draft.json` lists the paths
+  under `outside_reads`.
+
+`--drafter-cmd` puts any command in place of the model. It must print what
+`claude -p --output-format stream-json --verbose` prints. The self-check uses this with stub
+drafters on the made-up task. It never approves, and it writes no approval record.
