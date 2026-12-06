@@ -126,7 +126,13 @@ no other build file changed: `junit-platform.properties`, a JUnit service file i
 JUnit detects by itself), and the `.env` files Vite reads into the code under test (`.env`,
 `.env.local`, `.env.test`, `.env.test.local`, any name that starts with `.env.`). The match is by
 name, so a `.env` file that Vite never reads (say, one for Docker Compose in a Java project) is
-reported too. For Gradle they are more than `build.gradle` and
+reported too. Builds follow links, and so does the check: when `src/test/resources/META-INF` is a
+link to `src/test/fixtures`, a change that adds `src/test/fixtures/services/org.junit...` is
+reported under the name the build reads, `META-INF/services/org.junit...`, with the link. A
+link that the change adds, edits or deletes counts for the files it puts at a name of the list,
+and a changed link in the place of `.mvn`, `META-INF` or `META-INF/services` counts wherever it
+leads. Where links give a file more names than the check follows (a link to a folder above
+itself), the line is `unknown`. For Gradle they are more than `build.gradle` and
 `settings.gradle`: everything in `buildSrc/`, every file named `*.gradle`, `*.gradle.kts` or
 `*.gradle.dcl` wherever it is (a script plugin such as `ci/tests.gradle`, a precompiled script
 plugin), every `*.versions.toml`, everything under `gradle/`, `gradlew`, and everything in a build

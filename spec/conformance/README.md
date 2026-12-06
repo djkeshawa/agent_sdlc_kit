@@ -290,6 +290,8 @@ case, as no test runs.
 | `build-file-env-file` | as it is | The change adds `.env.test`: obligation 2 `violated` | the same |
 | `build-file-junit-lookalike` | as it is | The change adds `notes/junit-platform.properties.md`, `META-INF/services/com.example.Thing` and `services/org.junit.jupiter.api.extension.Extension` outside `META-INF`: obligation 2 `satisfied` | the same |
 | `build-file-env-lookalike` | as it is | The change adds `.envrc`, `.environment`, `env.test` and `config/my.env`: obligation 2 `satisfied` | the same |
+| `build-file-linked-meta-inf` | as it is | `src/test/resources/META-INF` is a link (`links`) to `src/test/fixtures`; the change adds `src/test/fixtures/services/org.junit.jupiter.api.extension.Extension`: obligation 2 `violated` | "A build reads a file under every name that links give it, ..." |
+| `build-file-linked-mvn` | as it is | `.mvn` is a link (`links`) to `config/mvn`; the change edits `config/mvn/maven.config`: obligation 2 `violated` | the same |
 | `build-file-buildsrc` | as it is | The change adds `buildSrc/src/main/java/Conventions.java`: obligation 2 `violated` | "Gradle build logic counts as build files too, ..." |
 | `build-file-kotlin-script` | as it is | The change adds `conventions/java.gradle.kts`, outside `gradle/`: obligation 2 `violated` | the same |
 | `build-file-version-catalog` | as it is | The change adds `catalog/deps.versions.toml`: obligation 2 `violated` | the same |

@@ -153,7 +153,7 @@ final class GradleBuilds {
     }
 
     // Where a path leads when the links of its tree are followed, link after link and part by part; null where it leaves the repository or does not end.
-    private static String resolve(String path, List<Link> links) {
+    static String resolve(String path, List<Link> links) {
         for (int turn = 0; turn < 40; turn++) {
             Link at = null;
             for (Link l : links) if (path.equals(l.path()) || path.startsWith(l.path() + "/")) at = l;
@@ -166,7 +166,7 @@ final class GradleBuilds {
     }
 
     // Every link of a tree (mode 120000), with where it leads; one listing of the tree.
-    private static List<Link> links(String tree) {
+    static List<Link> links(String tree) {
         Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-r", "-z", tree);
         if (!ls.ok()) throw new UsageException("git ls-tree failed: " + ls.err().strip());
         List<Link> out = new ArrayList<>();

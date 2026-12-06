@@ -702,7 +702,7 @@ final class MandateFlowTests {
                 "src/test/resources/META-INF/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/org.junit.platform.launcher.LauncherSessionListener",
                 ".env", "web/.env.test", ".env.local", "web/.env.test.local");
         List<String> alike = List.of("junit-platform.properties.md", "notes/my-junit-platform.properties", "src/test/resources/META-INF/services/com.example.Thing",
-                "src/test/resources/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/deeper/org.junit.platform.engine.TestEngine",
+                "src/test/resources/META-INF/services/org.slf4j.spi.SLF4JServiceProvider", "src/test/resources/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/deeper/org.junit.platform.engine.TestEngine",
                 "META-INF/org.junit.platform.engine.TestEngine", ".envrc", ".environment", "env.test", "web/my.env", "web/.env-test", "web/x.env.test");
         for (String f : alike) write(repo, f, "x\n");
         String lookalikes = report(Map.of("mandate", "fix", "no-run", "true"));

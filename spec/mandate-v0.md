@@ -223,7 +223,15 @@ at any depth. The last four change how the tests run with no other build file ch
 `junit-platform.properties` and the services named in a `META-INF/services` folder from the test
 classpath (an extension it detects, a listener of its launcher, an engine), and Vite, and so
 Vitest, reads the `.env` files into the code under test. They are matched by their names alone,
-so a `.env` file that no tool of the test run reads counts too. Gradle build logic counts as build files too, at any depth:
+so a `.env` file that no tool of the test run reads counts too. A build reads a file under every
+name that links give it, so, as the trees before and after the change hold them, a changed file
+counts under every name a link gives it (a link `L` that leads to `D` gives `D/x` the name `L/x`),
+also through links that lead to links and links inside linked folders; a link that the change
+adds, edits or deletes, or turns into or out of a file, counts for every file it puts at a name of
+the list, changed or not, and, in the place of the folder `.mvn`, `META-INF` or
+`META-INF/services`, wherever it leads, also out of the repository or to nothing. Where links give
+a changed file more names than the verifier follows (8 links deep, 256 names, or 10,000 entries
+below a changed link), obligation 2 is `unknown` for that file, not `satisfied`. Gradle build logic counts as build files too, at any depth:
 everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or
 `.gradle.dcl` (a script plugin, a precompiled script plugin, an init script); a file whose name
 ends in `.versions.toml` (a version catalog); and everything in the folder of an included build.

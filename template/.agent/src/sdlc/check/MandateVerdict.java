@@ -43,6 +43,9 @@ final class MandateVerdict {
             + "|junit-platform\\.properties|\\.env|\\.env\\.[^/]*)"
             + "|(.*/)?(\\.mvn|gradle)/.*|(.*/)?META-INF/services/org\\.junit\\.[^/]*");
 
+    // A folder of the list (Gradle's are GradleBuilds'): a changed link in its place counts wherever it leads.
+    private static final Pattern FOLDER = Pattern.compile("(?:.*/)?(\\.mvn|META-INF(?:/services)?)");
+
     static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout) {
         String id = opt.get("mandate");
         Mandate.requireId(id);
@@ -81,6 +84,10 @@ final class MandateVerdict {
         else lines.add(new Line(broken.isEmpty() ? State.SATISFIED : State.VIOLATED, "locked tests are the files the mandate names (" + m.locked().size() + ")", true, broken));
 
         GradleBuilds.Logic gradle = GradleBuilds.of(change);
+        LinkedNames.Found linked = LinkedNames.of(change, n -> BUILD.matcher(n).matches(), n -> {
+            java.util.regex.Matcher at = FOLDER.matcher(n);
+            return at.matches() ? at.group(1) : null;
+        });
         List<String> build = new ArrayList<>(), maybe = new ArrayList<>();
         for (Change.File f : change.files) {
             String p = f.path();
@@ -88,9 +95,11 @@ final class MandateVerdict {
             GradleBuilds.Unread unread = gradle.mayHold(p);
             if (BUILD.matcher(p).matches() || GradleBuilds.NAMED.matcher(p).matches()) build.add(p);
             else if (in != null) build.add(p + " (" + in.why() + ")");
+            else if (linked.listed().containsKey(p)) build.add(linked.listed().get(p));
             else if (perhaps != null) maybe.add(p + " (" + perhaps.why() + ")");
             else if (unread != null) maybe.add(p + " (in a folder with a build of its own, which may be the build that " + unread.settings() + " includes with "
                     + unread.call() + ": this check cannot read that as a folder)");
+            else if (linked.maybe().containsKey(p)) maybe.add(linked.maybe().get(p));
         }
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
         lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
