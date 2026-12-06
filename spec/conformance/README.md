@@ -42,6 +42,7 @@ mandates lock a test by its git blob id, so a changed line ending changes the ve
 | `delete` | no | The paths of `base/` that the change deletes |
 | `alsoApproved` | no | The ids of other mandates of `base/` that are approved as `base/` has them, before the base is committed (step 2) |
 | `links` | no | Links made in the base, before it is committed (step 2): an object whose keys are the links' paths, none of them a path of `base/` or `change/`, and whose values are the relative paths they lead to |
+| `packages` | no, and only when `runner` is `vitest` | Packages of the repository that the install links into `node_modules`, as npm does for workspaces (step 10): an object whose keys are package names (`@repo/test-config`) and whose values are folders of `base/` that hold a `package.json` |
 | `expect` | yes | The verdict, below |
 
 `expect`:
@@ -113,7 +114,9 @@ A case that runs tests needs its build tool:
   `npm install --no-package-lock` there (a lock file would be a new build file in the working
   tree, and so part of the change), or make `node_modules` a link to a folder that holds Vitest,
   as the kit does. The case's `.gitignore` ignores `node_modules`: nothing else may be left in
-  the working tree.
+  the working tree. A case with `packages` needs a `node_modules` folder of its own: a link to
+  each entry of a folder that holds Vitest, and for each package of `packages` a relative link to
+  its folder (`node_modules/@repo/test-config` to `../../packages/test-config`).
 
 The expected verdicts do not depend on the versions the kit uses, with these exceptions:
 
@@ -215,7 +218,12 @@ With `--runs` it replays the cases that run tests, and runs the tool's check wit
 (the change's tests twice, to save time; the verdicts are the same with 3). Maven is the `mvn` of
 the PATH, Gradle the `gradle` of the PATH; Vitest is `node` of the PATH and the `node_modules`
 folder of `--node-modules`, linked into each case's repository. A case whose runner is not there
-is `NOT RUN`, never passed. Its last line is `N/M conformance runs passed`, after `K conformance
+is `NOT RUN`, never passed. In each Vitest case it also holds the verifier to what it says of its
+start (obligation 2): before the change is committed, each file of code that the change writes (not
+a test file, not a file the mandate locks) gets a first statement that writes the file's path to a
+mark when `SDLC_VITEST_START` is set, which it is only while the verifier starts Vitest on the code
+before the change; a mark fails the case, whatever its verdict. The statement needs Node 22.3 or
+newer (`process.getBuiltinModule`). Its last line is `N/M conformance runs passed`, after `K conformance
 runs not run: ...` when some were not run (exit code 2). It runs in the `real` layer of
 `sh verify/run.sh`, with the Maven, the Gradle and the Vitest of that layer: Maven in the pinned
 container when there is no `mvn`, with the layer's Maven repository in the cache; Gradle 9.9.2 in
@@ -385,6 +393,10 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `vitest-scenario-test-titled-like-file-fails` | vitest | That test fails after the change and the scenario names another test of the file: the account lists the test, so the file loaded; not found, obligation 3 `unknown`, exit 0 | the same |
 | `vitest-witness-thrown-in-code-deep` | vitest | Before the change the new test's call throws a `TypeError` three calls deep, in a file of the code: sensitive by an exception, obligation 5 `satisfied` | "For a Vitest test it is a `TypeError` that says ..." |
 | `vitest-witness-reads-what-code-returned` | vitest | Before the change the code returns `undefined` and the test reads a property of it: not told from a call of what did not exist, obligation 5 `unknown` | "The report does not tell a test that calls what does not exist from one that reads what the code returned, ..." |
+| `vitest-start-config-imports-package` | vitest | `vitest.config.js` imports `@repo/test-config` by name, which `node_modules` links to `packages/test-config` (`packages`); the change gives it an alias that swaps the module the locked test checks. Vitest, started on the code before the change, loads `packages/test-config/index.js` of the copy: obligation 2 `violated`, and no file of the change runs in the start | the row of obligation 2 |
+| `vitest-start-config-imports-package-kept` | vitest | The same, with `packages/test-config` left alone and the price broken: obligation 2 `satisfied`, obligation 4 `violated` | the same |
+| `vitest-start-two-projects` | vitest | `api` and `web` are projects of their own under one `vitest.config.js` (`setupFiles: ['./src/setup.js']`); the change edits `web/src/setup.js`, which only Vitest started in `web` loads: obligation 2 `violated` | the same |
+| `vitest-start-two-projects-kept` | vitest | The same, with both setup files left alone and the price of `web` broken: obligation 2 `satisfied`, obligation 4 `violated` | the same |
 | `gradle-scenario-passes` | gradle | As `maven-scenario-passes`, with Gradle's task `test` | the same; "A JVM test file is ..."; "The nearest folder above it that holds ..."; "For Gradle, the verifier runs the task `test` of the test's project, ..." |
 | `gradle-scenario-fails` | gradle | As `maven-scenario-fails` | the same |
 | `gradle-scenario-not-found` | gradle | As `maven-scenario-not-found` | the same |

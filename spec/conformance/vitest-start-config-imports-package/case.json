@@ -1,0 +1,27 @@
+{
+  "title": "A package of the repository that the configuration imports by name, edited",
+  "shows": "vitest.config.js imports @repo/test-config, which node_modules links to packages/test-config; the change gives it an alias that swaps the module the locked test checks: Vitest, started on the code before the change, loads packages/test-config/index.js, so obligation 2 is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-config-imports-package",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/test-config": "packages/test-config"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

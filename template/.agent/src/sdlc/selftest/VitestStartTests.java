@@ -52,6 +52,7 @@ final class VitestStartTests {
             doubts(repo);
             hook(repo);
             view(repo);
+            wholeAccount(repo);
             onlyRaises(repo);
             notStarted(repo);
             noProcess(repo);
@@ -319,6 +320,49 @@ final class VitestStartTests {
         String linked = line(ran(repo, r -> Files.createSymbolicLink(r.resolve("src/link.js"), Path.of("calc.js"))));
         check("vitest start: where git already doubts obligation 2 for another reason than a Vitest value it cannot read, the tests do not run and Vitest is not started",
                 linked.startsWith("unknown   " + LINE + "read from git]") && starts.isEmpty());
+    }
+
+    // Every part of the account is read: each project's start, the workspace file, the configuration file, the projects of the account, a path
+    // through a link, and its size.
+    private static void wholeAccount(Path repo) throws IOException {
+        Files.createDirectories(repo.resolve("node_modules"));
+        Files.createSymbolicLink(repo.resolve("node_modules/s"), repo.resolve("packages/s"));
+        try {
+            vitestSays(c -> setup(c, repo.resolve("node_modules/s/index.js").toString()));
+            check("vitest start: a path through a link of node_modules is read at its real path, a changed file of the repository",
+                    line(ran(repo, r -> write(r, "packages/s/index.js", "x\n"))).contains("packages/s/index.js (Vitest loads it with setupFiles, " + BY + ")"));
+        } finally {
+            delete(repo.resolve("node_modules"));
+        }
+        vitestSays(c -> setup(c).replace("\"workspaceFile\":null", "\"workspaceFile\":" + Json.quote(c.resolve("src/env.js").toString())));
+        check("vitest start: a changed workspace file is violated", line(ran(repo, r -> write(r, "src/env.js", "x\n"))).contains("src/env.js (Vitest takes it as its workspace file"));
+        vitestSays(c -> account(c, c.resolve("src/env.js").toString(), List.of(), List.of(), List.of(), ""));
+        check("vitest start: a changed file that Vitest took as its configuration file is violated",
+                line(ran(repo, r -> write(r, "src/env.js", "x\n"))).contains("src/env.js (Vitest takes it as its configuration file"));
+        vitestSays(c -> {
+            String top = account(c, null, List.of(), List.of(), List.of(), ""), project = setup(c, "src/setup.js");
+            return top.substring(0, top.indexOf(",\"projects\":")) + project.substring(project.indexOf(",\"projects\":"));
+        });
+        check("vitest start: a changed setup file that only a project of the account names is violated",
+                line(ran(repo, r -> write(r, "src/setup.js", "x\n"))).contains("src/setup.js (Vitest loads it with setupFiles"));
+        vitestSays(c -> setup(c).replace("{\"version\":\"3.2.4\"", "{\"pad\":\"" + "x".repeat(11 << 20) + "\",\"version\":\"3.2.4\""));
+        check("vitest start: an account larger than 10 MB is not read: unknown", line(ran(repo, r -> {})).contains("its account is larger than 10 MB"));
+
+        write(repo, "web/package.json", "{\"type\":\"module\",\"devDependencies\":{\"vitest\":\"3.2.4\"}}\n");
+        write(repo, "web/src/setup.js", "// set up\n");
+        commit(repo, "a second project");
+        try {
+            vitestSays(c -> setup(c, starts.get(starts.size() - 1).project().equals("web") ? "web/src/setup.js" : "src/setup.js"));
+            String two = line(ran(repo, r -> {
+                write(r, "web/src/a.test.js", "import { test } from 'vitest';\ntest('a', () => {});\n");
+                write(r, "web/src/setup.js", "x\n");
+            }));
+            check("vitest start: Vitest is started in each project the check runs tests in, and what the second names counts",
+                    starts.size() == 2 && starts.get(0).project().isEmpty() && starts.get(1).project().equals("web") && two.contains("web/src/setup.js (Vitest loads it with setupFiles"));
+        } finally {
+            git(repo, "rm", "-rq", "web");
+            commit(repo, "one project again");
+        }
     }
 
     // The start's own node_modules: a package of the repository is taken from the copy, an installed one from the working folder, and the folders

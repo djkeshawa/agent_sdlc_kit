@@ -1,0 +1,24 @@
+{
+  "title": "Two Vitest projects, a setup file of the second edited",
+  "shows": "api and web are projects of their own under one vitest.config.js whose setupFiles is ./src/setup.js; the change edits web/src/setup.js, which only Vitest started in web loads: obligation 2 is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-two-projects",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}
