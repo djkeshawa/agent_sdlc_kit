@@ -69,7 +69,10 @@ final class MandateVerdict {
     }
 
     // Obligations 1 and 2, read from git alone. build: the state of obligation 2; changed: a build file did change, not only may have.
-    record FromGit(List<Line> lines, State build, boolean changed) {}
+    // unreadOnly: obligation 2 is unknown only for values of a Vitest configuration that this check cannot read, so the tests still run.
+    record FromGit(List<Line> lines, State build, boolean changed, boolean unreadOnly) {}
+
+    static final String RESTS = "this result rests on a Vitest configuration that this check cannot read (see the line of build files and test configuration)";
 
     static FromGit fromGit(Mandate m, Change change) {
         List<Line> lines = new ArrayList<>();
@@ -110,7 +113,7 @@ final class MandateVerdict {
         maybe.addAll(named.others(false));
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
         lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
-        return new FromGit(lines, buildState, !build.isEmpty());
+        return new FromGit(lines, buildState, !build.isEmpty(), build.isEmpty() && !maybe.isEmpty() && named.unread().containsAll(maybe));
     }
 
     static String buildWhy(boolean changed) {
@@ -140,7 +143,7 @@ final class MandateVerdict {
         String unresolved = approved != null && inForce && m.failsIf() != null && approved.covers().isBlank()
                 ? "\"this fails if " + m.failsIf() + "\": the approver named no test that covers it" : null;
 
-        if (noRun || buildState != State.SATISFIED) {
+        if (noRun || buildState != State.SATISFIED && !git.unreadOnly()) {
             State s = noRun ? State.NOT_RUN : State.UNKNOWN;
             List<String> why = noRun ? List.of() : List.of(buildWhy(git.changed()));
             lines.add(new Line(s, SCENARIOS, false, why));
@@ -149,6 +152,7 @@ final class MandateVerdict {
             return new Result(scope, outside, approval, lines, unresolved);
         }
 
+        int own = lines.size();
         try (Sides sides = new Sides(change, runners)) {
             Set<String> wanted = new LinkedHashSet<>();
             for (Mandate.Scenario s : m.scenarios()) wanted.add(s.path());
@@ -245,6 +249,14 @@ final class MandateVerdict {
                             + (wrong.isEmpty() ? "" : "; " + String.join("; ", wrong));
             State st = both + failing + notRun + takenAway > 0 ? State.VIOLATED : undecided > 0 || !w.unsupported().isEmpty() || sensitive == 0 ? State.UNKNOWN : State.SATISFIED;
             lines.add(new Line(st, what, false, detail));
+        }
+        if (git.unreadOnly()) {
+            for (int i = own; i < lines.size(); i++) {
+                Line l = lines.get(i);
+                List<String> details = new ArrayList<>(l.details());
+                details.add(RESTS);
+                lines.set(i, new Line(l.state(), l.what(), l.independent(), details));
+            }
         }
         return new Result(scope, outside, approval, lines, unresolved);
     }

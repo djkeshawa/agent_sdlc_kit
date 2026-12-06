@@ -37,12 +37,14 @@ final class NamedFilesTests {
         Path maven = Files.createTempDirectory("sdlc-parentpoms").toRealPath();
         Path deep = Files.createTempDirectory("sdlc-deeppoms").toRealPath();
         Path reach = Files.createTempDirectory("sdlc-vitestreach").toRealPath();
+        Path gate = Files.createTempDirectory("sdlc-vitestgate").toRealPath();
         try {
             Trusted.env = name -> null;
             vitest(vitest);
             maven(maven);
             deep(deep);
             reach(reach);
+            gate(gate);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
@@ -51,6 +53,7 @@ final class NamedFilesTests {
             delete(maven);
             delete(deep);
             delete(reach);
+            delete(gate);
         }
     }
 
@@ -477,6 +480,52 @@ final class NamedFilesTests {
     private static final int REACH_DEEP = 16;
 
     // The line of obligation 2 for a change over the base with one more file of the list, which then goes again.
+    // Where the only doubt of obligation 2 is a value of a Vitest configuration that this check cannot read, the tests still run and each of their
+    // lines says what it rests on; any other doubt, and a changed build file, stop them.
+    private static void gate(Path repo) throws IOException {
+        write(repo, "docs/mandates/g.json", "{\"mandate\":\"v0\",\"id\":\"g\",\"intent\":\"Change one thing\",\"scope\":{\"paths\":[\"**\"]},"
+                + "\"oracle\":{\"scenarios\":[\"tests/g.t\"]}}\n");
+        write(repo, "vitest.config.js", "const setups = ['./a.js'];\nexport default { test: { setupFiles: setups } };\n");
+        write(repo, "r/vitest.config.js", "export default { root: './x', test: { setupFiles: ['./s.js'] } };\n");
+        write(repo, "r/s.js", "export {};\n");
+        write(repo, "prod.txt", "old\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+        Map<String, String> run = Map.of("mandate", "g", "selftest-runner", "true", "runs", "1");
+        String rests = "              this result rests on a Vitest configuration that this check cannot read (see the line of build files and test configuration)\n";
+
+        write(repo, "tests/g.t", "g: needs fixed\n");
+        write(repo, "prod.txt", "fixed\n");
+        String ran = verdict(run);
+        check("vitest gate: where obligation 2 is unknown only for a value this check cannot read, the tests run and each line of the run says what it rests on",
+                ran.contains("unknown   build files and test configuration are unchanged") && ran.contains("vitest.config.js (this check cannot read its setupFiles")
+                && ran.contains("satisfied scenarios found, ran and passed: 1 of 1   [from the change's own test run]\n" + rests)
+                && ran.contains("satisfied the change's own tests: 1 fails before it and passes after it") && ran.split(java.util.regex.Pattern.quote(rests), -1).length == 3
+                && !ran.contains("no test result of this run") && code == 0);
+        reset(repo);
+
+        write(repo, "tests/g.t", "g: needs fixed\n");
+        String broken = verdict(run);
+        check("vitest gate: a scenario that fails there is violated, and the command fails",
+                broken.contains("violated  scenarios found, ran and passed: 0 of 1") && broken.contains(rests) && code == 1);
+        String quiet = verdict(Map.of("mandate", "g", "no-run", "true"));
+        check("vitest gate: asked to run no test, the lines of the run are not run, with no note",
+                quiet.contains("not run   scenarios found, ran and passed") && !quiet.contains("this result rests on") && code == 0);
+        reset(repo);
+
+        for (String[] stop : new String[][] {{"r/s.js", "a setup file whose folder is not certain"}, {"package.json", "a changed build file"}}) {
+            write(repo, stop[0], "{}\n");
+            write(repo, "tests/g.t", "g: needs fixed\n");
+            write(repo, "prod.txt", "fixed\n");
+            String stopped = verdict(run);
+            check("vitest gate: " + stop[1] + " beside the value this check cannot read stops the tests",
+                    stopped.contains("unknown   scenarios found, ran and passed   [") && stopped.contains("no test result of this run can be relied on")
+                    && !stopped.contains("this result rests on"));
+            reset(repo);
+        }
+    }
+
     private static String alone(Path repo, String config, String text, Step step) throws IOException {
         write(repo, config, text);
         commit(repo, "one more configuration");
@@ -518,11 +567,15 @@ final class NamedFilesTests {
     }
 
     private static String verdict() {
+        return verdict(Map.of("mandate", "m", "no-run", "true"));
+    }
+
+    private static String verdict(Map<String, String> opt) {
         PrintStream out = System.out;
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
         System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
         try {
-            code = Check.run(Map.of("mandate", "m", "no-run", "true"));
+            code = Check.run(opt);
         } finally {
             System.setOut(out);
         }

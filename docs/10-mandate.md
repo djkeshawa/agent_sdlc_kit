@@ -117,7 +117,9 @@ Two results, never merged into one.
 Each line also says where the fact comes from. **Read from git** needs no trust in the change.
 **From the change's own test run** is only as good as the change's own build: when a build file
 or the test configuration changed, those lines are `unknown`, because a changed build can make
-any test pass.
+any test pass. One case is softer: where the only doubt is a value of a Vitest configuration the
+check cannot read (below), the tests still run, and each of those lines gives its result with the
+note that it rests on that configuration.
 
 The build files are listed in [the spec](../spec/mandate-v0.md) (the paragraph "Build files and
 runner configuration, for obligation 2"). They include files that change how the tests run with
@@ -192,7 +194,9 @@ names them. The check reads two kinds, in the files as they are before the chang
   of them stands and the check does not read it as a key with a value it can read (in a comment,
   in a string, as a computed key `['setupFiles']`), the line is `unknown` too. So a key left in a
   comment, such as `// setupFiles: ['./old.js']`, makes every change `unknown`: delete it to get a
-  verdict. Other strings of the configuration (`include`,
+  verdict. Where this is the only doubt, the tests still run: the lines of the test run give their
+  results, each with the note `this result rests on a Vitest configuration that this check cannot
+  read`, and a failing scenario still fails the command. Other strings of the configuration (`include`,
   `alias`, `coverage`) name no setup file, and a project with `setupFiles` stays `satisfied` for a
   change that leaves its setup files alone. What a setup file imports is not followed, as what a
   locked test imports is not locked with it.

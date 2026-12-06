@@ -350,8 +350,11 @@ A value the verifier cannot read so (a name, a spread, a call with no string in 
 with `${`, an expression with an operator, an array or a string that goes on past its end, as
 `['./a.js'].concat(more)` or `as const` do), a key used in code with no value given, and a `root`
 it cannot read make obligation 2 `unknown` for every changed file, wherever it is, as such a value
-may name a file anywhere in the repository, and obligations 3 to 5 `unknown` as well (`not run`
-when no test was asked to run). The line names the configuration and what it cannot
+may name a file anywhere in the repository. Where every reason that obligation 2 is `unknown` is
+such a value, the tests run as they would otherwise: obligations 3 to 5 give their own results, and
+each of them says that it rests on a Vitest configuration the verifier cannot read; any other
+reason (a link, a Gradle build, a path whose folder is not certain, a bound) and a `violated`
+obligation 2 leave obligations 3 to 5 `unknown`, as above. The line names the configuration and what it cannot
 read, once: `vitest.config.js (this check cannot read its setupFiles, which may name any file of
 the change)`. The words `setupFiles` and `globalSetup` are a net: each place in a file Vitest reads
 as configuration where one of them stands, and that the verifier does not read as a key given a
