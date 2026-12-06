@@ -211,6 +211,7 @@ public final class Yaml {
 
         Object value() {
             ws();
+            if (i >= s.length()) throw error(line, "a [list] or {map} must close on the line it opens on");
             char c = s.charAt(i);
             if (c == '[') {
                 List<Object> out = new ArrayList<>();
