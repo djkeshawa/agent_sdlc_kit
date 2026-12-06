@@ -38,17 +38,199 @@ final class LinkedNamesTests {
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-linkednames").toRealPath();
         Path mocks = Files.createTempDirectory("sdlc-mocks").toRealPath();
+        List<Path> more = List.of(Files.createTempDirectory("sdlc-targets").toRealPath(), Files.createTempDirectory("sdlc-rootlink").toRealPath(),
+                Files.createTempDirectory("sdlc-rounds").toRealPath(), Files.createTempDirectory("sdlc-fan").toRealPath(), Files.createTempDirectory("sdlc-entries").toRealPath());
         try {
             Trusted.env = name -> null;
             links(repo);
             mocks(mocks);
+            if (linksMade(more.get(0))) {
+                targets(more.get(0));
+                rootLink(more.get(1));
+                rounds(more.get(2));
+                fan(more.get(3));
+                entries(more.get(4));
+            }
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             delete(repo);
             delete(mocks);
+            for (Path p : more) delete(p);
         }
+    }
+
+    private static boolean linksMade(Path repo) {
+        try {
+            link(repo, "probe", "x");
+            Files.delete(repo.resolve("probe"));
+            return true;
+        } catch (UnsupportedOperationException | IOException e) {
+            System.out.println("(the self tests of link targets were not run: this file system makes no link: " + e.getMessage() + ")");
+            return false;
+        }
+    }
+
+    // Where a link leads, read as the system reads it: .. after a part that is a link (A), an absolute path into the checkout (B), a changed link
+    // whose target this check cannot read (C), and unchanged links of that kind, which are not followed (D); each beside a relative link and no link.
+    private static void targets(Path repo) throws IOException {
+        String outside = String.valueOf(repo.getParent()), service = "services/" + EXTENSION;
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        write(repo, "src/app.txt", "app\n");
+        for (String f : List.of("fixtures/deep/README.txt", "fixtures/fx/README.txt", "fixtures/fx2/README.txt", "fx/README.txt", "fixtures/ab/README.txt",
+                "fixtures/pr/README.txt", "kit/README.txt", "plain/README.txt")) write(repo, f, "fixtures\n");
+        write(repo, "shared/junit-platform.properties", "junit.jupiter.extensions.autodetection.enabled=true\n");
+        link(repo, "hop", "fixtures/deep");
+        link(repo, "res/META-INF", "../hop/../fx");
+        link(repo, "res2/META-INF", "../fixtures/fx2");
+        link(repo, "abs/META-INF", repo + "/fixtures/ab");
+        link(repo, "pr/META-INF", "/proc/self/root" + repo + "/fixtures/pr");
+        link(repo, "ext/res", outside);
+        link(repo, "cw/META-INF", "/proc/self/cwd/kit");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+
+        check("link targets: A. .. after a part that is a link goes up from where that link leads: the file there is read under the link's name",
+                said(repo, r -> write(r, "fixtures/fx/" + service, "demo.Quiet\n")).contains("fixtures/fx/" + service + " (read as res/META-INF/" + service
+                        + " through the link res/META-INF)"));
+        check("link targets: A, beside a relative link without .., which is read as before",
+                said(repo, r -> write(r, "fixtures/fx2/" + service, "demo.Quiet\n")).contains("(read as res2/META-INF/" + service + " through the link res2/META-INF)"));
+        check("link targets: A, and the folder the .. would name if it were read as text is no place of the link",
+                said(repo, r -> write(r, "fx/" + service, "demo.Quiet\n")).startsWith("satisfied"));
+        check("link targets: B. a link to an absolute path into the checkout leads to that path of the repository",
+                said(repo, r -> write(r, "fixtures/ab/" + service, "demo.Quiet\n")).contains("fixtures/ab/" + service + " (read as abs/META-INF/" + service
+                        + " through the link abs/META-INF)"));
+        check("link targets: B, also behind /proc/self/root",
+                said(repo, r -> write(r, "fixtures/pr/" + service, "demo.Quiet\n")).contains("(read as pr/META-INF/" + service + " through the link pr/META-INF)"));
+        check("link targets: B, and a link the change adds to an absolute path into the checkout counts for the file it puts at a name of the list",
+                said(repo, r -> link(r, "it/resources", repo + "/shared")).contains("it/resources (a link: it puts shared/junit-platform.properties at "
+                        + "it/resources/junit-platform.properties)"));
+        check("link targets: B, as the same link written relative does",
+                said(repo, r -> link(r, "it/resources", "../shared")).contains("it/resources (a link: it puts shared/junit-platform.properties at "
+                        + "it/resources/junit-platform.properties)"));
+        check("link targets: B, and with no link the same file is no name of the list",
+                said(repo, r -> write(r, "plain/" + service, "demo.Quiet\n")).startsWith("satisfied"));
+
+        String elsewhere = said(repo, r -> link(r, "c1/res", outside + "/elsewhere"));
+        check("link targets: C. a link the change adds to an absolute path outside the checkout makes obligation 2 unknown, with the link, and fails nothing",
+                elsewhere.startsWith("unknown") && elsewhere.contains("c1/res (a link to " + outside + "/elsewhere: this check cannot read where it leads on the machine "
+                        + "that runs the tests)") && code == 0);
+        check("link targets: C, also one to /proc/self/cwd, whose folder this check cannot tell",
+                said(repo, r -> link(r, "c2/res", "/proc/self/cwd/kit")).contains("c2/res (a link to /proc/self/cwd/kit: this check cannot read where it leads"));
+        check("link targets: C, and one that leaves the repository by ..", said(repo, r -> link(r, "c3/res", "../../..")).contains("c3/res (a link to ../../..: this check "));
+        check("link targets: C, and a link to an absolute path that the change points elsewhere", said(repo, r -> {
+            Files.delete(r.resolve("ext/res"));
+            link(r, "ext/res", outside + "/other");
+        }).startsWith("unknown"));
+        check("link targets: C, beside a link the change adds to a folder of the repository that holds no name of the list",
+                said(repo, r -> link(r, "c5/res", "../kit")).startsWith("satisfied"));
+        check("link targets: C, and a link the change adds to a folder that holds a file below a link this check cannot read",
+                said(repo, r -> link(r, "c6/all", "../ext")).contains("c6/all (a link that puts files at names below it through the link ext/res, which leads to "));
+
+        check("link targets: D. unchanged links whose targets this check cannot read leave a change elsewhere satisfied",
+                said(repo, r -> write(r, "src/app.txt", "app 2\n")).startsWith("satisfied"));
+        check("link targets: D, and a change below the folder a link to /proc/self/cwd names, at no name of the list",
+                said(repo, r -> write(r, "kit/README.txt", "more\n")).startsWith("satisfied"));
+        String may = said(repo, r -> write(r, "kit/" + service, "demo.Quiet\n"));
+        check("link targets: D, but a file that such a link may put at a name of the list makes obligation 2 unknown, with the link",
+                may.startsWith("unknown") && may.contains("kit/" + service + " (may be read as cw/META-INF/" + service + " through the link cw/META-INF: cw/META-INF "
+                        + "leads to /proc/self/cwd/kit, below the folder a test run starts in, which this check cannot tell)") && code == 0);
+        check("link targets: D, from any folder a run may start in",
+                said(repo, r -> write(r, "src/kit/" + service, "demo.Quiet\n")).contains("src/kit/" + service + " (may be read as cw/META-INF/" + service));
+    }
+
+    // A link to the repository's root gives every file a name below the link.
+    private static void rootLink(Path repo) throws IOException {
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        write(repo, "src/app.txt", "app\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+        String service = "services/org.junit.platform.engine.TestEngine";
+        check("linked names: with no link, a service file outside META-INF is no name of the list", said(repo, r -> write(r, service, "x\n")).startsWith("satisfied"));
+        link(repo, "x/META-INF", "..");
+        commit(repo, "a link to the root");
+        check("linked names: a link to the root of the repository gives a file a name below the link",
+                said(repo, r -> write(r, service, "x\n")).contains(service + " (read as x/META-INF/" + service + " through the link x/META-INF)"));
+    }
+
+    // Names are followed 8 links deep: a name 8 links deep is read, and one 9 deep makes the answer unknown.
+    private static void rounds(Path repo) throws IOException {
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        write(repo, "d/README.txt", "d\n");
+        link(repo, "l1", "d");
+        for (int i = 2; i <= 6; i++) link(repo, "l" + i, "l" + (i - 1));
+        link(repo, "m7/META-INF", "../l6");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+        String service = "services/org.junit.platform.engine.TestEngine";
+        check("linked names: a name 7 links deep is read", said(repo, r -> write(r, "d/" + service, "x\n")).contains("(read as m7/META-INF/" + service
+                + " through the links l1, l2, l3, l4, l5, l6, m7/META-INF)"));
+        Files.delete(repo.resolve("m7/META-INF"));
+        link(repo, "l7", "l6");
+        link(repo, "m8/META-INF", "../l7");
+        commit(repo, "8 deep");
+        check("linked names: and one 8 links deep", said(repo, r -> write(r, "d/" + service, "x\n")).contains("(read as m8/META-INF/" + service));
+        Files.delete(repo.resolve("m8/META-INF"));
+        link(repo, "l8", "l7");
+        link(repo, "m9/META-INF", "../l8");
+        commit(repo, "9 deep");
+        String deep = said(repo, r -> write(r, "d/" + service, "x\n"));
+        check("linked names: one 9 links deep is past the bound: unknown", deep.startsWith("unknown") && deep.contains("d/" + service + " (read under more names"));
+    }
+
+    // A path has at most 256 names with its own: the 256th is read, and a 257th makes the answer unknown.
+    private static void fan(Path repo) throws IOException {
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        write(repo, "e/README.txt", "e\n");
+        for (int i = 1; i <= 254; i++) link(repo, String.format("f%03d", i), "e");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+        check("linked names: a file with 255 names is not past the bound", said(repo, r -> write(r, "e/README.txt", "more\n")).startsWith("satisfied"));
+        String at = said(repo, r -> {
+            link(r, "z/META-INF", "../e");
+            write(r, "e/services/org.junit.platform.engine.TestEngine", "x\n");
+        });
+        check("linked names: its 256th name is read", at.contains("e/services/org.junit.platform.engine.TestEngine (read as z/META-INF/services/"));
+        String past = said(repo, r -> {
+            link(r, "f255", "e");
+            link(r, "f256", "e");
+            write(r, "e/README.txt", "more\n");
+        });
+        check("linked names: a 257th is past the bound: unknown", past.startsWith("unknown") && past.contains("e/README.txt (read under more names"));
+    }
+
+    // A changed link is followed for 10,000 entries below it: the 10,000th is read, and a 10,001st makes the answer unknown.
+    private static void entries(Path repo) throws IOException {
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        for (int i = 1; i <= 9_997; i++) write(repo, String.format("big/n%05d.txt", i), "n\n");
+        write(repo, "big/yarn.lock", "# a lock file\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+        String lock = "w (a link: it puts big/yarn.lock at w/yarn.lock)";
+        check("linked names: below a changed link, the 9,999th entry is read", said(repo, r -> {
+            link(r, "w", "big");
+            write(r, "big/n09998.txt", "n\n");
+        }).contains(lock));
+        check("linked names: and the 10,000th", said(repo, r -> {
+            link(r, "w", "big");
+            for (int i = 9_998; i <= 9_999; i++) write(r, String.format("big/n%05d.txt", i), "n\n");
+        }).contains(lock));
+        String past = said(repo, r -> {
+            link(r, "w", "big");
+            for (int i = 9_998; i <= 10_000; i++) write(r, String.format("big/n%05d.txt", i), "n\n");
+        });
+        check("linked names: a 10,001st is past the bound: unknown", past.startsWith("unknown") && past.contains("w (a link that puts more files at names below it"));
     }
 
     private static void mocks(Path repo) throws IOException {

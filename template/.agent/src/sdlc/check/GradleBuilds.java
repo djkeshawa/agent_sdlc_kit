@@ -1,11 +1,18 @@
 package sdlc.check;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -35,8 +42,14 @@ final class GradleBuilds {
     // A script that includes a build at a place the check cannot read as a folder, with the call as written.
     record Unread(String settings, String call) {}
 
-    // A link of the repository, and the path it leads to in the repository (null where it leaves it).
-    record Link(String path, String target) {}
+    // A link of the repository: the path it leads to in the repository, read as the system reads it (null where this check cannot place it: out of
+    // the repository, an absolute path outside the checkout, links that do not end); for a link to /proc/self/cwd/..., the path below the folder
+    // a test run starts in, which this check cannot tell; and its target as written.
+    record Link(String path, String target, String below, String written) {}
+
+    private static final Pattern PROC_ROOT = Pattern.compile("^/proc/(?:self|thread-self|[0-9]+)/root(?=/)");
+    private static final Pattern RUN_FOLDER = Pattern.compile("/proc/(?:self|thread-self|[0-9]+)/cwd(?:/(.*))?");
+    private static final Map<String, List<Link>> LINKS = new ConcurrentHashMap<>();
 
     // included: build logic; maybe: folders a settings file names with includeBuild where the check took the call for a comment or a string.
     record Logic(List<Included> included, List<Included> maybe, List<Unread> unread, Set<String> builds) {
@@ -165,22 +178,121 @@ final class GradleBuilds {
         return null;
     }
 
-    // Every link of a tree (mode 120000), with where it leads; one listing of the tree.
+    // Every link of a tree (mode 120000), with where it leads; one listing of the tree and one reading of its links, kept for the tree.
     static List<Link> links(String tree) {
+        String key = Ctx.root + "\n" + tree;
+        List<Link> known = LINKS.get(key);
+        if (known != null) return known;
         Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-r", "-z", tree);
         if (!ls.ok()) throw new UsageException("git ls-tree failed: " + ls.err().strip());
-        List<Link> out = new ArrayList<>();
+        Map<String, String> ids = new LinkedHashMap<>();
         for (String entry : ls.out().split("\0")) {
             if (!entry.startsWith("120000 ")) continue;
             int tab = entry.indexOf('\t');
-            String path = entry.substring(tab + 1), sha = entry.substring(entry.lastIndexOf(' ', tab) + 1, tab);
-            Proc t = Proc.run(Ctx.root, "git", "cat-file", "blob", sha);
-            String target = t.ok() ? t.out().strip() : "";
-            String home = folder(path);
-            boolean absolute = target.startsWith("/") || target.matches("[A-Za-z]:.*") || target.isEmpty();
-            out.add(new Link(path, absolute ? null : normal(home.isEmpty() ? target : home + "/" + target)));
+            ids.put(entry.substring(tab + 1), entry.substring(entry.lastIndexOf(' ', tab) + 1, tab));
+        }
+        Map<String, String> written = texts(ids);
+        List<String> roots = roots();
+        List<Link> out = new ArrayList<>();
+        for (Map.Entry<String, String> e : written.entrySet()) out.add(new Link(e.getKey(), leads(e.getKey(), written, roots), below(e.getValue()), e.getValue()));
+        LINKS.put(key, List.copyOf(out));
+        return LINKS.get(key);
+    }
+
+    // The targets of links as written, by their blob ids: one git cat-file --batch, read by its byte counts, and one git cat-file for each link
+    // past a place where that reading does not hold.
+    private static Map<String, String> texts(Map<String, String> ids) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (ids.isEmpty()) return out;
+        Proc batch = Proc.runWithInput(Ctx.root, String.join("\n", ids.values()) + "\n", 120, "git", "cat-file", "--batch");
+        byte[] all = batch.ok() && batch.out().indexOf('�') < 0 ? batch.out().getBytes(StandardCharsets.UTF_8) : new byte[0];
+        int at = 0;
+        for (Map.Entry<String, String> e : ids.entrySet()) {
+            int end = at;
+            while (end < all.length && all[end] != '\n') end++;
+            String[] head = end < all.length ? new String(all, at, end - at, StandardCharsets.UTF_8).split(" ") : new String[0];
+            int size = head.length == 3 && head[0].equals(e.getValue()) && head[1].equals("blob") && head[2].matches("[0-9]{1,9}") ? Integer.parseInt(head[2]) : -1;
+            if (size >= 0 && end + 1 + size < all.length) {
+                out.put(e.getKey(), new String(all, end + 1, size, StandardCharsets.UTF_8));
+                at = end + 2 + size;
+            } else {
+                at = all.length;
+                Proc one = Proc.run(Ctx.root, "git", "cat-file", "blob", e.getValue());
+                out.put(e.getKey(), one.ok() ? one.out() : "");
+            }
         }
         return out;
+    }
+
+    // Where a link leads in the repository, read as the system reads it: part by part from the link's folder, a part that is a link replaced by
+    // where that link leads before the next part is read (so a .. after it goes up from there), an absolute path into the checkout read from its
+    // root. Null where it leaves the repository, is another absolute path or empty, or does not end within 40 links; its last part may be a link.
+    static String leads(String link, Map<String, String> written, List<String> roots) {
+        List<String> at = new ArrayList<>();
+        Deque<String> parts = new ArrayDeque<>();
+        if (!enter(written.get(link), folder(link), at, parts, roots)) return null;
+        int turns = 0;
+        while (!parts.isEmpty()) {
+            String part = parts.pop();
+            if (part.isEmpty() || part.equals(".")) continue;
+            String here = String.join("/", at);
+            if (!at.isEmpty() && written.containsKey(here)) {
+                if (++turns > 40) return null;
+                parts.push(part);
+                at.remove(at.size() - 1);
+                if (!enter(written.get(here), String.join("/", at), at, parts, roots)) return null;
+            } else if (part.equals("..")) {
+                if (at.isEmpty()) return null;
+                at.remove(at.size() - 1);
+            } else at.add(part);
+        }
+        return String.join("/", at);
+    }
+
+    // Where a target is read from, and its parts put before those still to be read: from the folder, or from the root for an absolute path into the
+    // checkout. False where it cannot be placed.
+    private static boolean enter(String text, String from, List<String> at, Deque<String> parts, List<String> roots) {
+        if (text.isEmpty() || text.startsWith("\\") || text.matches("[A-Za-z]:.*")) return false;
+        String path = text.startsWith("/") ? inCheckout(text, roots) : text;
+        if (path == null) return false;
+        at.clear();
+        String home = text.startsWith("/") ? "" : from;
+        if (!home.isEmpty()) at.addAll(List.of(home.split("/")));
+        String[] mine = path.split("/", -1);
+        for (int i = mine.length - 1; i >= 0; i--) parts.push(mine[i]);
+        return true;
+    }
+
+    // An absolute path into the checkout (its path as given or its real path, also behind /proc/self/root), as a path of the repository; else null.
+    private static String inCheckout(String text, List<String> roots) {
+        String t = PROC_ROOT.matcher(text).replaceFirst("");
+        for (String r : roots) {
+            if (t.equals(r)) return "";
+            if (t.startsWith(r + "/")) return t.substring(r.length() + 1);
+        }
+        return null;
+    }
+
+    // The path below the folder a test run starts in that a target /proc/self/cwd/... names, with no . or .. in it; else null.
+    private static String below(String text) {
+        Matcher m = RUN_FOLDER.matcher(PROC_ROOT.matcher(text).replaceFirst(""));
+        if (!m.matches()) return null;
+        String rest = m.group(1) == null ? "" : m.group(1);
+        for (String part : rest.split("/")) if (part.equals("..") || part.equals(".")) return null;
+        return normal(rest);
+    }
+
+    // The checkout's path as given and its real path, as the system writes them.
+    private static List<String> roots() {
+        Set<String> out = new LinkedHashSet<>();
+        out.add(Ctx.root.toAbsolutePath().normalize().toString().replace('\\', '/'));
+        try {
+            out.add(Ctx.root.toRealPath().toString().replace('\\', '/'));
+        } catch (IOException e) {
+            // the path as given is enough
+        }
+        out.removeIf(r -> !r.startsWith("/") || r.equals("/"));
+        return List.copyOf(out);
     }
 
     private static String blob(String tree, String path) {

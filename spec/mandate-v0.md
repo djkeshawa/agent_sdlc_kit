@@ -233,7 +233,19 @@ counts under every name a link gives it (a link `L` that leads to `D` gives `D/x
 also through links that lead to links and links inside linked folders; a link that the change
 adds, edits or deletes, or turns into or out of a file, counts for every file it puts at a name of
 the list, changed or not, and, in the place of the folder `.mvn`, `META-INF`, `META-INF/services`
-or `__mocks__`, wherever it leads, also out of the repository or to nothing. Where links give
+or `__mocks__`, wherever it leads, also out of the repository or to nothing. A link is read as the
+system reads it, part by part: a `..` after a part that is a link goes up from where that link
+leads, and an absolute target into the checkout (its path as given or its real path, also behind
+`/proc/self/root`) leads to that path of the repository. A link that the change adds, edits or
+deletes, or turns into or out of a file, and whose target the verifier cannot read on the machine
+that runs the tests (an absolute path out of the checkout, a path that leaves the repository, a
+path below `/proc/self/cwd`, the folder a test run starts in), makes obligation 2 `unknown`, with
+the link, not `satisfied`. A link the change leaves as it was and whose target the verifier cannot
+read is not followed, but for a link `L` to `/proc/self/cwd/D`: a test run may start in more than
+one folder (Maven in the folder of the build and in a module's folder, Gradle in the build's
+folder, Vitest in the project's folder, each in a copy of the repository), so `L/x` may be the name
+of `F/D/x` for any folder `F`, and where such a name is one of the list, obligation 2 is `unknown`
+for that file. Where links give
 a changed file more names than the verifier follows (8 links deep, 256 names, or 10,000 entries
 below a changed link), obligation 2 is `unknown` for that file, not `satisfied`. Gradle build logic counts as build files too, at any depth:
 everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or
@@ -271,7 +283,10 @@ link inside an included build or inside `buildSrc` leads, and where a link that 
 a Gradle build file leads, is build logic too; a link in the place of a folder named `buildSrc`
 or `gradle` is build logic, and so is where it leads; and a settings file reached by a link named
 `settings.gradle*`, also through other links, is read from the link's folder too. A link that leads out
-of the repository is not followed. An included folder is compared with the changed files without
+of the repository is not followed. A link is read part by part, as the system reads it: a `..`
+after a part that is a link goes up from where that link leads, and an absolute target into the
+checkout (its path as given or its real path, also behind `/proc/self/root`) leads to that path of
+the repository. An included folder is compared with the changed files without
 regard to case, and so are these names of Gradle build logic: `buildSrc`, the endings `.gradle`,
 `.gradle.kts`, `.gradle.dcl` and `.versions.toml`, `gradle.properties`, `gradle/**` and
 `gradlew*`.

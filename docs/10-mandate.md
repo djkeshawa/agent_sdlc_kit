@@ -135,7 +135,14 @@ link to `src/test/fixtures`, a change that adds `src/test/fixtures/services/org.
 reported under the name the build reads, `META-INF/services/org.junit...`, with the link. A
 link that the change adds, edits or deletes counts for the files it puts at a name of the list,
 and a changed link in the place of `.mvn`, `META-INF`, `META-INF/services` or `__mocks__` counts
-wherever it leads. Where links give a file more names than the check follows (a link to a folder above
+wherever it leads. Links are read the way the system reads them: in `a/b/../c`, where `a/b` is a
+link, the `..` goes up from where `a/b` leads, and a link to an absolute path inside the checkout
+leads to that path of the repository. A link that the change adds or edits to a place the check
+cannot read on the machine that runs the tests (a path outside the repository, or one below
+`/proc/self/cwd`, the folder a test run starts in) makes the line `unknown`, with the link. Such a
+link that the change leaves alone is not followed, with one exception: a test run may start in more
+than one folder, so a link to `/proc/self/cwd/kit` may put `kit/x`, or `any/folder/kit/x`, at its
+name, and a changed file it may put at a name of the list makes the line `unknown`. Where links give a file more names than the check follows (a link to a folder above
 itself), the line is `unknown`. For Gradle they are more than `build.gradle` and
 `settings.gradle`: everything in `buildSrc/`, every file named `*.gradle`, `*.gradle.kts` or
 `*.gradle.dcl` wherever it is (a script plugin such as `ci/tests.gradle`, a precompiled script
