@@ -624,6 +624,8 @@ final class VitestStartTests {
             Files.createDirectories(copy.resolve("node_modules/dep"));
             Files.writeString(copy.resolve("data.json"), "data");
             Files.writeString(copy.resolve("node_modules/dep/y.txt"), "dep2");
+            // Links in node_modules that lead into the working folder: the gate must read a path at its real path.
+            if (!Proc.WINDOWS) for (String f : List.of("same.txt", "added.txt")) Files.createSymbolicLink(work.resolve("node_modules/link-" + f), Path.of("..", f));
             Files.writeString(own.resolve("hooks.mjs"), VitestStart.hooks(list, work, copy));
             Files.writeString(own.resolve("main.mjs"), """
                     import fs, { readFileSync } from 'node:fs';
@@ -652,6 +654,8 @@ final class VitestStartTests {
                       await tryIt('cpSync', () => { fs.cpSync(at(f), join(work, '..', 'own', 'c3')); return readFileSync(join(work, '..', 'own', 'c3'), 'utf8'); });
                       await tryIt('linkSync', () => { fs.rmSync(join(work, '..', 'own', 'l1'), { force: true }); fs.linkSync(at(f), join(work, '..', 'own', 'l1')); return readFileSync(join(work, '..', 'own', 'l1'), 'utf8'); });
                       await tryIt('blob', () => (fs.openAsBlob ? fs.openAsBlob(at(f)).then((b) => b.text()) : 'none'));
+                      await tryIt('aplus', () => { const fd = fs.openSync(at(f), 'a+'); const b = Buffer.alloc(8); const n = fs.readSync(fd, b, 0, 8, 0); fs.closeSync(fd); return b.toString('utf8', 0, n); });
+                      if (process.platform !== 'win32') await tryIt('nmLink', () => readFileSync(at('node_modules/link-' + f), 'utf8'));
                     }
                     await tryIt('installed', () => readFileSync(at('node_modules/dep/x.txt'), 'utf8'));
                     await tryIt('write', () => { fs.writeFileSync(at('written.txt'), 'w'); const fd = fs.openSync(at('written.txt'), 'a'); fs.closeSync(fd); return 'ok'; });
@@ -666,7 +670,7 @@ final class VitestStartTests {
             Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString(), work.toString(),
                     copy.toString());
             String lines = Files.isRegularFile(list) ? Files.readString(list) : "";
-            String forms = "readFileSync buffer url readFile promises openSync open handle stream copyFileSync copyFile cpSync linkSync blob";
+            String forms = "readFileSync buffer url readFile promises openSync open handle stream copyFileSync copyFile cpSync linkSync blob aplus" + (Proc.WINDOWS ? "" : " nmLink");
             StringBuilder want = new StringBuilder();
             for (String f : forms.split(" ")) want.append(f).append("=copy ");
             for (String f : forms.split(" ")) want.append(f).append("=refused ");
@@ -674,6 +678,9 @@ final class VitestStartTests {
             check("vitest start: Node's hook answers a read through fs of a file of the working folder with the copy's file in every form, and refuses one the copy lacks",
                     p.out().strip().equals(want.toString()) && lines.contains("D " + Json.quote(copy.resolve("same.txt").toString()) + "\n")
                     && lines.contains("X " + Json.quote(work.resolve("added.txt").toString()) + "\n") && Files.readString(work.resolve("same.txt")).equals("work") && Files.isRegularFile(work.resolve("added.txt")));
+            check("vitest start: Node's hook takes an open with a+ as a read: the copy's file, or refused", p.out().contains(" aplus=copy ") && p.out().contains(" aplus=refused "));
+            if (!Proc.WINDOWS) check("vitest start: Node's hook reads a path at its real path: one through node_modules that leads into the working folder is the copy's "
+                    + "file, or refused", p.out().contains(" nmLink=copy ") && p.out().contains(" nmLink=refused "));
             check("vitest start: Node's hook writes down each file of the copy that is read through fs, and none of node_modules",
                     lines.contains("F " + Json.quote(copy.resolve("data.json").toString()) + "\n") && !lines.contains("y.txt"));
         } finally {
