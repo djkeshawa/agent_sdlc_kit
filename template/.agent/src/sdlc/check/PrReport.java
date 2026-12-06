@@ -601,14 +601,15 @@ final class PrReport {
     private static final Set<String> TOOL_TEXT = Set.of(".agent/readme.md", ".agent/kit.version");
 
     // An entry at one of the paths, below it, or where a folder above it is: there it is a link or a submodule entry that stands for the folder.
-    // The paths of the agent products count below any folder too.
+    // The paths of the agent products count below any folder too, the templates of .agent included, where an agent at work finds them as well.
     private static boolean tool(String p) {
-        if (p.startsWith(".agent/templates/") || TOOL_TEXT.contains(p)) return false;
-        for (String t : TOOL_PATHS) if (at(p, t)) return true;
         for (int i = 0; ; i = p.indexOf('/', i) + 1) {
             for (String t : AGENT_PATHS) if (at(p.substring(i), t)) return true;
-            if (p.indexOf('/', i) < 0) return false;
+            if (p.indexOf('/', i) < 0) break;
         }
+        if (p.startsWith(".agent/templates/") || TOOL_TEXT.contains(p)) return false;
+        for (String t : TOOL_PATHS) if (at(p, t)) return true;
+        return false;
     }
 
     private static boolean at(String p, String t) {

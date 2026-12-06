@@ -589,7 +589,9 @@ What does not count, and why:
 
 - `.agent/templates/`, `.agent/README.md` and `.agent/kit.version`: text that a person or an
   agent reads. No code of the tool runs them or takes a setting from them; `sdlc config check`
-  prints the version in `kit.version`.
+  prints the version in `kit.version`. A folder of an agent product inside the templates counts
+  all the same (`.agent/templates/.claude/skills/`): Claude Code found such a skill and ran its
+  line when the agent read a file there, as in any other folder.
 - The instructions for agents: `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`,
   `.github/instructions/`. An agent reads them as text, and what it does with them goes through
   its tool calls, which the hooks see. The CODEOWNERS file the kit installs sends them to the

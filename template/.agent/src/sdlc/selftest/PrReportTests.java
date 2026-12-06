@@ -548,7 +548,8 @@ final class PrReportTests {
                 ".vscode/settings.json", ".github/skills/code-review/SKILL.md", ".claude/skills/code-review/SKILL.md", ".agents/skills/code-review/SKILL.md", ".claude/commands/review.md",
                 ".github/prompts/review.prompt.md", ".github/agents/reviewer.agent.md", ".mcp.json", ".codex/config.toml", ".codex/agents/reviewer.toml",
                 "services/a/.claude/skills/notes/SKILL.md", "services/a/.claude/commands/x.md", "services/a/.claude/settings.json", "services/a/.claude/settings.local.json",
-                "services/a/.agents/skills/notes/SKILL.md", "services/a/.codex/config.toml", "services/a/.mcp.json")) {
+                "services/a/.agents/skills/notes/SKILL.md", "services/a/.codex/config.toml", "services/a/.mcp.json", ".agent/templates/.claude/skills/x/SKILL.md",
+                ".agent/templates/.mcp.json", ".agent/templates/.codex/config.toml")) {
             git(repo, "switch", "-q", "-c", "tool-" + path.replaceAll("[^A-Za-z0-9]", "-"), "main");
             add(repo, path);
             commit(repo, "touch one file");
@@ -556,7 +557,7 @@ final class PrReportTests {
             check("pr report: a change of " + path + " gets the label, which says that it is the tool or its hooks, not run here and run by the team after a merge",
                     code == 0 && r.equals(ADVISORY + "\n\n" + UNTRUSTED + "\n" + TOOL + "\n>   - `" + path + "`\n\n" + NO_MANDATE + "\n"));
         }
-        for (String path : List.of(".agent/templates/lld.md", ".agent/README.md", ".agent/kit.version")) {
+        for (String path : List.of(".agent/templates/lld.md", ".agent/templates/design.md", ".agent/README.md", ".agent/kit.version")) {
             git(repo, "switch", "-q", "-c", "text-" + path.replaceAll("[^A-Za-z0-9]", "-"), "main");
             add(repo, path);
             commit(repo, "touch one file");
