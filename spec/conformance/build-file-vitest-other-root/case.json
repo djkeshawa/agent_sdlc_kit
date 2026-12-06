@@ -1,0 +1,26 @@
+{
+  "title": "A setup file beside a configuration with a root key of another object",
+  "shows": "vitest.config.js holds const paths = { root: './dist' } and names ./src/setup.js with setupFiles; a change that edits src/setup.js makes obligation 2 unknown, as the root key may not be Vitest's.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Files that a build file names count as build files too, as the trees before and after the change hold them: a file named on either side counts.",
+    "A Vitest setup file is a build file too: a file that such a configuration names with the key `setupFiles` or `globalSetup`.",
+    "For a file of the list, and for a configuration that a project names, that folder is its own, or, where it gives `root`, the folder that `root` names; as the verifier is not certain that a key named `root` is Vitest's (`const paths = { root: './dist' }`), a path from the file's own folder then may name a setup file too.",
+    "A path that the verifier is not certain of makes obligation 2 `unknown` for a change to a file it may name, with the folder: `src/setup.js (a setup file that vitest.config.js names with setupFiles if it reads it from the repository's top folder, one of the folders it may read it from)`."
+  ],
+  "mandate": "build-file-vitest-other-root",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

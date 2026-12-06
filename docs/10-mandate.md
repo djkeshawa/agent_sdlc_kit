@@ -188,7 +188,20 @@ names them. The check reads two kinds, in the files as they are before the chang
   cannot know which file is a setup file: a change to any file in the configuration's folder makes
   the line `unknown`, with the key and the file. Other strings of the configuration (`include`,
   `alias`, `coverage`) name no setup file, and a project with `setupFiles` stays `satisfied` for a
-  change that leaves its setup files alone. What a setup file imports is not followed.
+  change that leaves its setup files alone. What a setup file imports is not followed, as what a
+  locked test imports is not locked with it.
+- **The files a Vitest configuration reads.** A configuration is more than its file of the list.
+  Say `vitest.config.js` holds `import shared from './vitest.shared.js'`, or
+  `test: { projects: ['./vitest.unit.config.js'] }`, or a project `{ extends: './shared.js' }`.
+  Vitest reads that file too, and the setup files it names. So a change to `vitest.unit.config.js`
+  makes the line `violated` (`vitest.unit.config.js (a configuration that vitest.config.js names
+  with projects)`), and so does a change to a setup file it names. The check follows relative
+  imports (not packages), `extends`, and the entries of `projects` and `workspace` (a file of any
+  name, or a glob with `*`, `**` and `{a,b}`), in turn, up to 16 files deep. Where it is not
+  certain which folder a path is read from, the line is `unknown`, with the folder it may be read
+  from. Two examples: a configuration with a key `root`, which may not be Vitest's
+  (`const paths = { root: './dist' }`), and a `vitest.shared.js` at the top that the
+  configurations of two packages import, whose `./setup.js` may mean the file of either package.
 - **Parent and module POMs under another name.** Maven builds a project with its parent. Say
   `pom.xml` holds `<parent>...<relativePath>build/parent.xml</relativePath></parent>`. A change to
   `build/parent.xml` (one that adds a `testResource` that maps a folder of fixtures into

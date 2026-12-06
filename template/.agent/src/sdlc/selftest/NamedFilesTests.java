@@ -36,11 +36,13 @@ final class NamedFilesTests {
         Path vitest = Files.createTempDirectory("sdlc-setupfiles").toRealPath();
         Path maven = Files.createTempDirectory("sdlc-parentpoms").toRealPath();
         Path deep = Files.createTempDirectory("sdlc-deeppoms").toRealPath();
+        Path reach = Files.createTempDirectory("sdlc-vitestreach").toRealPath();
         try {
             Trusted.env = name -> null;
             vitest(vitest);
             maven(maven);
             deep(deep);
+            reach(reach);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
@@ -48,6 +50,7 @@ final class NamedFilesTests {
             delete(vitest);
             delete(maven);
             delete(deep);
+            delete(reach);
         }
     }
 
@@ -157,8 +160,10 @@ final class NamedFilesTests {
             write(r, "src/other.js", "x\n");
             write(r, "src/app.test.js", "x\n");
         }).startsWith("satisfied"));
-        check("setup files: the file a root key names is not a setup file, nor one beside the configuration that the root moves away from",
-                said(repo, r -> write(r, "rooted/setup.js", "x\n")).startsWith("satisfied"));
+        String beside = said(repo, r -> write(r, "rooted/setup.js", "x\n"));
+        check("setup files: one beside a configuration with a root may be a setup file, as the root key may not be Vitest's: unknown, not violated",
+                beside.startsWith("unknown") && beside.contains("rooted/setup.js (a setup file that rooted/vitest.config.mjs names with setupFiles if it reads it from rooted, "
+                        + "one of the folders it may read it from)"));
         check("setup files: strings of include, root, alias and coverage make no file runner configuration", said(repo, r -> {
             for (String f : new String[] {"cfa/src/fake-db.js", "cfa/src/cov.js", "cfa/app/main.js", "cfa/src/a.test.js"}) write(r, f, "x\n");
         }).startsWith("satisfied"));
@@ -297,6 +302,138 @@ final class NamedFilesTests {
                 && past.contains("c17.xml (pom.xml names parent or module POMs more than 16 deep: this check does not read past that, and one it does not read may name this file)"));
         check("parent poms: and so for every other change there", said(repo, r -> write(r, "src/app.txt", "x\n")).startsWith("unknown"));
     }
+
+    // A Vitest configuration is the file of the list and what it reaches: its imports, what it extends, the configurations its projects name.
+    private static void reach(Path repo) throws IOException {
+        base(repo);
+        write(repo, "package.json", "{\"type\":\"module\",\"devDependencies\":{\"vitest\":\"3.2.4\"}}\n");
+        write(repo, "stray/vitest.config.js", """
+                import { defineConfig } from 'vitest/config';
+                const paths = { root: './dist' };
+                export default defineConfig({ build: { outDir: paths.root }, test: { setupFiles: ['./src/setup.js'] } });
+                """);
+        write(repo, "proj/vitest.config.js", """
+                import { defineConfig, defineProject } from 'vitest/config';
+                export default defineConfig({
+                  test: {
+                    projects: ['./vitest.unit.config.js', 'pkgs/*/unit.config.{js,ts}', '<rootDir>/other', '!pkgs/skip/**',
+                      { test: { name: 'inline' } }, defineProject({ test: { name: 'called' } })],
+                  },
+                });
+                """);
+        write(repo, "proj/vitest.unit.config.js", "export default { test: { name: 'unit', setupFiles: ['./setup/unit.js'] } };\n");
+        write(repo, "ws/vitest.workspace.ts", "import { defineWorkspace } from 'vitest/config';\nexport default defineWorkspace(['./e2e.config.mjs', { test: { name: 'x' } }]);\n");
+        write(repo, "ws/e2e.config.mjs", "export default { test: { globalSetup: './global.mjs' } };\n");
+        write(repo, "dynp/vitest.config.js", "const list = ['./a.config.js'];\nexport default { test: { projects: list } };\n");
+        write(repo, "globq/vitest.config.js", "export default { test: { projects: ['pkgs/?/c.js'] } };\n");
+        write(repo, "ext/vitest.config.js", "export default { test: { projects: [{ extends: './shared.js', test: { name: 'u' } }, { extends: true, test: { name: 'v' } }] } };\n");
+        write(repo, "ext/shared.js", "export default { test: { setupFiles: ['./s.js'] } };\n");
+        write(repo, "imp/vitest.config.ts", """
+                import { mergeConfig } from 'vitest/config';
+                import { join } from 'node:path';
+                import shared from './shared';
+                import './side.js';
+                import data from './data.json';
+                const cjs = require('./cjs.cjs');
+                const later = await import('./later.js');
+                export { x } from './re.js';
+                // import old from './old.js';
+                export default mergeConfig(shared, { test: { name: 'imp' } });
+                """);
+        write(repo, "imp/shared.ts", "import { more } from './more.js';\nexport default { test: { setupFiles: ['./s.ts'] } };\n");
+        write(repo, "imp2/vitest.config.js", "const m = await import(name);\nexport default {};\n");
+        write(repo, "mono/vitest.config.js", "import './mid.js';\nexport default {};\n");
+        write(repo, "mono/mid.js", "import base from './vitest.shared.js';\nexport default base;\n");
+        write(repo, "mono/lib/inner.js", "export const inner = { test: { globalSetup: './in-setup.js' } };\n");
+        write(repo, "mono/packages/a/vitest.config.js", "import base from '../../vitest.shared.js';\nexport default base;\n");
+        write(repo, "mono/vitest.shared.js", "import './lib/inner.js';\nexport default { test: { setupFiles: ['./setup.js'], projects: ['./p.config.js'] } };\n");
+        write(repo, "plain/vitest.config.js", "import { defineConfig } from 'vitest/config';\nexport default defineConfig({ test: { setupFiles: ['./setup.js'] } });\n");
+        write(repo, "plain/setup.js", "import './helper.js';\n");
+        for (String f : new String[] {"stray/src/setup.js", "stray/dist/src/setup.js", "proj/setup/unit.js", "proj/pkgs/a/unit.config.ts", "proj/pkgs/a/a-setup.ts",
+                "proj/pkgs/a/src.ts", "proj/pkgs/skip/unit.config.js", "proj/other/x.js", "ws/global.mjs", "dynp/x.js", "globq/y.js", "ext/s.js", "imp/more.ts", "imp/s.ts",
+                "imp/side.js", "imp/data.json", "imp/cjs.cjs", "imp/later.js", "imp/re.js", "imp/old.js", "imp2/z.js", "mono/setup.js", "mono/packages/a/setup.js", "mono/in-setup.js", "mono/p.config.js",
+                "plain/helper.js", "plain/src/a.js"})
+            write(repo, f, "export {};\n");
+        write(repo, "proj/pkgs/a/unit.config.ts", "export default { test: { setupFiles: 'a-setup.ts' } };\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+
+        String stray = said(repo, r -> write(r, "stray/src/setup.js", "x\n"));
+        check("vitest reach: a root key that may not be Vitest's makes the setup file beside the configuration unknown, not satisfied", stray.startsWith("unknown")
+                && stray.contains("stray/src/setup.js (a setup file that stray/vitest.config.js names with setupFiles if it reads it from stray, one of the folders it may read it from)"));
+        check("vitest reach: and the one the root names stays certain", said(repo, r -> write(r, "stray/dist/src/setup.js", "x\n"))
+                .contains("stray/dist/src/setup.js (a setup file that stray/vitest.config.js names with setupFiles)"));
+
+        String project = said(repo, r -> write(r, "proj/setup/unit.js", "x\n"));
+        check("vitest reach: a setup file that a configuration of any name names, which a configuration names with projects, violates obligation 2",
+                project.startsWith("violated") && project.contains("proj/setup/unit.js (a setup file that proj/vitest.unit.config.js names with setupFiles)"));
+        check("vitest reach: and a change to that configuration itself", said(repo, r -> write(r, "proj/vitest.unit.config.js", "export default {};\n"))
+                .contains("proj/vitest.unit.config.js (a configuration that proj/vitest.config.js names with projects)"));
+        check("vitest reach: a configuration a glob of projects names, with * and {a,b}", said(repo, r -> write(r, "proj/pkgs/a/unit.config.ts", "export default {};\n"))
+                .contains("proj/pkgs/a/unit.config.ts (a configuration that proj/vitest.config.js names with projects)"));
+        check("vitest reach: and its setup file, from its own folder", said(repo, r -> write(r, "proj/pkgs/a/a-setup.ts", "x\n"))
+                .contains("proj/pkgs/a/a-setup.ts (a setup file that proj/pkgs/a/unit.config.ts names with setupFiles)"));
+        check("vitest reach: a negated glob, a folder with no configuration and projects written in place name no file", said(repo, r -> {
+            write(r, "proj/pkgs/a/src.ts", "x\n");
+            write(r, "proj/other/x.js", "x\n");
+        }).startsWith("satisfied"));
+        check("vitest reach: a configuration that a vitest.workspace file lists, and its globalSetup", said(repo, r -> write(r, "ws/global.mjs", "x\n"))
+                .contains("ws/global.mjs (a setup file that ws/e2e.config.mjs names with globalSetup)")
+                && said(repo, r -> write(r, "ws/e2e.config.mjs", "x\n")).contains("ws/e2e.config.mjs (a configuration that ws/vitest.workspace.ts names as a project)"));
+        String dynp = said(repo, r -> write(r, "dynp/x.js", "x\n"));
+        check("vitest reach: projects this check cannot read make the configuration's folder unknown",
+                dynp.startsWith("unknown") && dynp.contains("dynp/x.js (in the folder of dynp/vitest.config.js, whose projects this check cannot read: it may name this file)"));
+        check("vitest reach: and a glob with a sign this check does not read", said(repo, r -> write(r, "globq/y.js", "x\n")).startsWith("unknown"));
+
+        check("vitest reach: a setup file that a file a project extends names", said(repo, r -> write(r, "ext/s.js", "x\n"))
+                .contains("ext/s.js (a setup file that ext/shared.js names with setupFiles)"));
+        check("vitest reach: and the file it extends", said(repo, r -> write(r, "ext/shared.js", "export default {};\n"))
+                .contains("ext/shared.js (a configuration that ext/vitest.config.js names with extends)"));
+
+        check("vitest reach: a setup file that a file the configuration imports names, with Vite's endings and a .ts file for a .js path",
+                said(repo, r -> write(r, "imp/s.ts", "x\n")).contains("imp/s.ts (a setup file that imp/shared.ts names with setupFiles)"));
+        check("vitest reach: the file it imports", said(repo, r -> write(r, "imp/shared.ts", "export default {};\n")).contains("imp/shared.ts (a file that imp/vitest.config.ts imports)"));
+        check("vitest reach: and what that file imports in turn", said(repo, r -> write(r, "imp/more.ts", "x\n")).contains("imp/more.ts (a file that imp/shared.ts imports)"));
+        String forms = said(repo, r -> {
+            for (String f : new String[] {"imp/side.js", "imp/data.json", "imp/cjs.cjs", "imp/later.js", "imp/re.js"}) write(r, f, "x\n");
+        });
+        check("vitest reach: an import with no name, a JSON file, require( ), import( ) and export from", forms.contains("imp/side.js (a file that imp/vitest.config.ts imports)")
+                && forms.contains("imp/data.json (a file") && forms.contains("imp/cjs.cjs (a file") && forms.contains("imp/later.js (a file") && forms.contains("imp/re.js (a file"));
+        check("vitest reach: an import in a comment is not read", said(repo, r -> write(r, "imp/old.js", "x\n")).startsWith("satisfied"));
+        String dyn = said(repo, r -> write(r, "imp2/z.js", "x\n"));
+        check("vitest reach: an import( ) of a name makes the configuration's folder unknown",
+                dyn.startsWith("unknown") && dyn.contains("imp2/z.js (in the folder of imp2/vitest.config.js, whose import this check cannot read: it may name this file)"));
+
+        String mono = said(repo, r -> write(r, "mono/setup.js", "x\n"));
+        check("vitest reach: a setup path in a file two configurations of different folders import may be read from either: unknown, not violated", mono.startsWith("unknown")
+                && mono.contains("mono/setup.js (a setup file that mono/vitest.shared.js names with setupFiles if it reads it from mono, one of the folders it may read it from)"));
+        check("vitest reach: and so for the other folder", said(repo, r -> write(r, "mono/packages/a/setup.js", "x\n"))
+                .contains("mono/packages/a/setup.js (a setup file that mono/vitest.shared.js names with setupFiles if it reads it from mono/packages/a"));
+        check("vitest reach: the file they import is certain", said(repo, r -> write(r, "mono/vitest.shared.js", "export default {};\n")).startsWith("violated"));
+        String inner = said(repo, r -> write(r, "mono/in-setup.js", "x\n"));
+        check("vitest reach: a file it imports in turn may read its paths from the folders of every configuration that reaches it, also one read after it",
+                inner.startsWith("unknown") && inner.contains("mono/in-setup.js (a setup file that mono/lib/inner.js names with globalSetup if it reads it from mono, one of"));
+        String may = said(repo, r -> write(r, "mono/p.config.js", "x\n"));
+        check("vitest reach: a configuration that such a file names with projects from one of its folders is unknown, not violated", may.startsWith("unknown")
+                && may.contains("mono/p.config.js (a configuration that mono/vitest.shared.js names with projects if it reads it from mono, one of the folders it may read it from)"));
+
+        check("vitest reach: what a setup file imports is not followed, nor a package a configuration imports", said(repo, r -> {
+            write(r, "plain/helper.js", "x\n");
+            write(r, "plain/src/a.js", "x\n");
+        }).startsWith("satisfied"));
+
+        write(repo, "chain/vitest.config.js", "import './m1.js';\nexport default {};\n");
+        for (int i = 1; i <= REACH_DEEP; i++) write(repo, "chain/m" + i + ".js", "import './m" + (i + 1) + ".js';\n");
+        write(repo, "chain/m" + (REACH_DEEP + 1) + ".js", "export {};\n");
+        commit(repo, "a chain of imports");
+        check("vitest reach: the 16th file of a chain of imports is read", said(repo, r -> write(r, "chain/m16.js", "x\n")).contains("chain/m16.js (a file that chain/m15.js imports)"));
+        String past = said(repo, r -> write(r, "chain/m17.js", "x\n"));
+        check("vitest reach: one past it makes obligation 2 unknown", past.startsWith("unknown") && past.contains("chain/m17.js (chain/vitest.config.js reaches files by imports, "
+                + "extends and projects more than 16 deep: this check does not read past that, and one it does not read may name this file)"));
+    }
+
+    private static final int REACH_DEEP = 16;
 
     private static boolean linksMade(Path repo) {
         try {

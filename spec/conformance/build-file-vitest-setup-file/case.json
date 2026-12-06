@@ -4,8 +4,8 @@
   "spec": [
     "Build files and test-runner configuration are unchanged from the base",
     "Files that a build file names count as build files too, as the trees before and after the change hold them: a file named on either side counts.",
-    "A Vitest setup file is one: a file that a Vitest or Vite configuration (`vitest.config.*`, `vite.config.*` or `vitest.workspace.*`) names with the key `setupFiles` or `globalSetup`.",
-    "Each is a path from the configuration's folder, or, where the configuration gives `root`, from the folder that `root` names; a leading `/` is read from that same folder, as Vite reads it.",
+    "A Vitest setup file is a build file too: a file that such a configuration names with the key `setupFiles` or `globalSetup`.",
+    "Each is a path from the folder of its project, and a leading `/` is read from that same folder, as Vite reads it.",
     "`violated` when one changed."
   ],
   "mandate": "build-file-vitest-setup-file",

@@ -1,0 +1,23 @@
+{
+  "title": "A setup file that a configuration named by projects names, left alone",
+  "shows": "The same configurations; a change that leaves src/setup.js alone keeps obligation 2 satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A configuration with no such key names no setup file: its other strings (`include`, `root`, `alias`, `coverage`) make no file runner configuration, nor does the `main` of a `package.json`."
+  ],
+  "mandate": "build-file-vitest-project-setup-kept",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}
