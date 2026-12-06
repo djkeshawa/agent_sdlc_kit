@@ -613,9 +613,11 @@ final class VitestStartTests {
                     await tryIt('kept', () => [execSync.name, spawnSync.name, execFileSync.name, typeof exec[promisify.custom], typeof execFile[promisify.custom]].join(','));
                     console.log(out.join(' '));
                     """);
+            // node:inspector/promises keeps its own open, taken when it loads: loaded before the hook, it must still be refused.
+            Files.writeString(own.resolve("early.cjs"), "require('node:inspector/promises');\n");
             Map<String, String> env = Map.of("NODE_OPTIONS", "");
-            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString(), service.toString(),
-                    loose.toString(), older.toString());
+            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--require", own.resolve("early.cjs").toString(), "--import", own.resolve("hooks.mjs").toUri().toString(),
+                    own.resolve("main.mjs").toString(), service.toString(), loose.toString(), older.toString());
             String lines = Files.isRegularFile(list) ? Files.readString(list) : "";
             String said = p.out().strip();
             check("vitest start: Node's hook refuses every way to start a process, a thread or a loader of its own, and writes each down first",
@@ -627,7 +629,7 @@ final class VitestStartTests {
             check("vitest start: Node's hook refuses process.binding for every name, so no binding of fs reads round its gate, and writes it down first",
                     said.contains(" bindingFs=refused ") && lines.contains("B \"fs\"\n"));
             check("vitest start: Node's hook refuses an inspector session and the inspector, which reach Node's internals round its gates, also by "
-                    + "node:inspector/promises and a named import, and writes each down first", said.contains(" inspectorOpen=refused namedOpen=refused session=refused "
+                    + "node:inspector/promises (loaded before the hook) and a named import, and writes each down first", said.contains(" inspectorOpen=refused namedOpen=refused session=refused "
                     + "mainThread=refused promisesOpen=refused promisesSession=refused ") && lines.contains("P \"an inspector session (Session.connect)\"\n")
                     && lines.contains("P \"an inspector session (Session.connectToMainThread)\"\n") && lines.contains("P \"the inspector (inspector.open)\"\n"));
             check("vitest start: it lets through tinypool's count of the CPUs and esbuild's service, installed and asked as a service, and nothing else of esbuild",
