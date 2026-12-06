@@ -241,14 +241,15 @@ public final class VitestStart {
     // root server, whose loader reads the configuration's imports: resolveId, load and transform each refuse a file of the working folder (transform
     // runs for every plugin, where resolveId and load end at the first that answers). Vitest 3.2.4 resolves each of KEYS to a path from the
     // project's root; pool and the coverage provider only where they are not built in. What Vitest resolves only when it runs a test (the
-    // environments, the pools of poolMatchGlobs, what its workers preload) the script resolves as Vitest's worker does, and reports as late.
+    // environments, the pools of poolMatchGlobs, what its workers preload) the script resolves, and reports as late: an environment through the
+    // project's resolveId, a preload by its path, or by a package's name as the package's whole folder.
     static final String START = """
             // sdlc check: Vitest, started on the code before the change without running anything: the files it read as its configuration, the
             // files its resolved configuration names and the modules its own loader holds, as Vitest has them; a file of the working folder outside
             // node_modules is refused, so it never runs
-            import { appendFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+            import { appendFileSync, existsSync as exists, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
             import { createRequire } from 'node:module';
-            import { isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
+            import { dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
             import { fileURLToPath, pathToFileURL } from 'node:url';
             const append = appendFileSync, real = realpathSync, write = writeFileSync, quote = JSON.stringify, exit = process.exit.bind(process);
             const env = process.env, to = @LOADED@, work = @WORK@, copy = @COPY@, failTo = @FAILED@, reportTo = @REPORT@;
@@ -331,16 +332,41 @@ public final class VitestStart {
               const id = (await p.vitenode.resolveId('vitest-environment-' + name, undefined, 'ssr'))?.id ?? resolvePath(root, name);
               return resolved(p, id);
             };
-            // What a worker's --import or --require names, from the folder the workers start in; null where it is no file this can find.
-            const preload = (spec) => {
-              if (typeof spec !== 'string' || spec === '') return null;
-              try {
-                if (spec.startsWith('file:')) return real(fileURLToPath(spec));
-                if (spec[0] === '.' || isAbsolute(spec)) return real(resolvePath(process.cwd(), spec));
-                return real(createRequire(join(process.cwd(), 'sdlc-start.js')).resolve(spec));
-              } catch {
-                return null;
+            // What a worker's --import or --require names, from the folder the workers start in: a path is a file; a package's name (or an entry of
+            // the imports of the package that folder lies in) is the package's whole folder, as Node's lookup finds it, since which of its files Node
+            // takes depends on the conditions it resolves with (Vitest adds its own). A file of null where it is neither.
+            const scope = (from) => {
+              for (let at = from; ; at = dirname(at)) {
+                if (exists(join(at, 'package.json'))) return at;
+                if (dirname(at) === at) return null;
               }
+            };
+            const packageFolder = (spec) => {
+              const here = process.cwd(), own = scope(here);
+              if (spec[0] === '#') return own === null ? null : real(own);
+              const parts = spec.split('/'), name = spec[0] === '@' ? parts.slice(0, 2).join('/') : parts[0];
+              if (own !== null) {
+                try {
+                  const pkg = JSON.parse(readFileSync(join(own, 'package.json'), 'utf8'));
+                  if (pkg && pkg.name === name && pkg.exports !== undefined) return real(own);
+                } catch {}
+              }
+              for (let at = here; ; at = dirname(at)) {
+                const there = join(at, 'node_modules', name);
+                try { if (statSync(there).isDirectory()) return real(there); } catch {}
+                if (dirname(at) === at) return null;
+              }
+            };
+            const preload = (spec) => {
+              if (typeof spec !== 'string' || spec === '') return { file: null };
+              try {
+                if (spec.startsWith('file:')) return { file: real(fileURLToPath(spec)) };
+                if (spec[0] === '.' || isAbsolute(spec)) return { file: real(resolvePath(process.cwd(), spec)) };
+              } catch {
+                return { file: null };
+              }
+              const folder = packageFolder(spec);
+              return folder === null ? { file: null } : { folder };
             };
             const late = async (p) => {
               const c = p.config, out = [];
@@ -358,7 +384,7 @@ public final class VitestStart {
                     continue;
                   }
                   const spec = eq < 0 ? list[++i] : a.slice(eq + 1);
-                  out.push({ key, name: String(spec), file: preload(spec) });
+                  out.push({ key, name: String(spec), ...preload(spec) });
                 }
               };
               await env('environment', c.environment);
@@ -794,11 +820,14 @@ public final class VitestStart {
             return null;
         }
 
-        // An entry of what Vitest resolves only when it runs a test: a key with an option of Node, or a key with a name and the file it resolved to (or null).
+        // An entry of what Vitest resolves only when it runs a test: a key with an option of Node, or a key with a name and the file it resolved to (or
+        // null), or the folder of the package it names.
         private static boolean wellFormed(Object o) {
             if (!(o instanceof Map<?, ?> m) || !(m.get("key") instanceof String)) return false;
             if (m.containsKey("option")) return m.get("option") instanceof String && !m.containsKey("name");
-            return m.get("name") instanceof String && m.containsKey("file") && (m.get("file") == null || m.get("file") instanceof String f && Path.of(f).isAbsolute());
+            if (!(m.get("name") instanceof String)) return false;
+            if (m.containsKey("folder")) return !m.containsKey("file") && m.get("folder") instanceof String f && Path.of(f).isAbsolute();
+            return m.containsKey("file") && (m.get("file") == null || m.get("file") instanceof String f && Path.of(f).isAbsolute());
         }
 
         // The names Vitest resolves only when it runs a test, the check resolved them as Vitest does: each file is placed; a name that resolved to none, or an
@@ -812,9 +841,38 @@ public final class VitestStart {
             }
             boolean preload = key.endsWith("execArgv") || key.equals("env.NODE_OPTIONS");
             String what = preload ? "Vitest's workers load it first, by " + key : "Vitest loads it with " + key;
-            if (e.get("file") instanceof String file) place(file, what);
+            if (e.get("folder") instanceof String folder) whole(folder, sdlc.util.SafeOut.clean((String) e.get("name")), key);
+            else if (e.get("file") instanceof String file) place(file, what);
             else unknown.add(shown((String) e.get("name")) + " (" + what + (preload ? "" : " when it runs a test") + ", and the check could not resolve it to a path: "
                     + "this check cannot place it)");
+        }
+
+        // The folder of a package that Vitest's workers load first by its name, as the start found it: Node takes the file that the package's exports
+        // give for the conditions it resolves with, so each changed file in the folder counts. The folder of an installed package is not counted.
+        private void whole(String reported, String name, String key) {
+            String what = "in the folder of the package " + name + ", which Vitest's workers load first, by " + key + ": which of its files Node takes depends on "
+                    + "the conditions it resolves with, so each counts, " + BY;
+            Path root = real(Ctx.root.toString());
+            for (Path p : new LinkedHashSet<>(List.of(Path.of(reported).normalize(), real(reported)))) {
+                boolean copy = p.startsWith(pure);
+                if (!copy && !p.startsWith(root)) {
+                    if (!installed(p)) unknown.add(name + " (Vitest's workers load it first, by " + key + ", from " + reported + ", which is outside the repository and "
+                            + "outside any node_modules folder: this check cannot place it)");
+                    continue;
+                }
+                Path relative = (copy ? pure : root).relativize(p);
+                if (installed(relative)) continue;
+                String rel = relative.toString().replace('\\', '/');
+                boolean touched = false;
+                for (String c : changed) {
+                    if (rel.isEmpty() || c.startsWith(rel + "/")) {
+                        violated.add(c + " (" + what + ")");
+                        touched = true;
+                    }
+                }
+                if (!copy && !touched) unknown.add(rel + " (the folder of the package " + name + ", which Vitest's workers load first, by " + key + ", " + BY
+                        + ", is a folder of the working folder, outside the copy of the code before the change)");
+            }
         }
 
         // The first line of the error that ended Vitest, as the start wrote it, with the copy's paths as the repository's; null where it wrote none.

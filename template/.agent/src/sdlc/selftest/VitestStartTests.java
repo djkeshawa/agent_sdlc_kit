@@ -171,6 +171,12 @@ final class VitestStartTests {
         check("vitest start: so are a file that NODE_OPTIONS of the configuration preloads, a pool of poolMatchGlobs and the environment a test file names",
                 got.contains("src/setup.js (Vitest's workers load it first, by env.NODE_OPTIONS, " + BY + ")") && got.contains("src/env.js (Vitest loads it with poolMatchGlobs, ")
                 && got.contains("src/env.js (Vitest loads it with @vitest-environment in src/half.test.js, "));
+        vitestSays(c -> late.apply(c, "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@repo/s\",\"folder\":" + Json.quote(c.resolve("packages/s").toString()) + "}"));
+        got = line(ran(repo, r -> write(r, "packages/s/index.js", "// changed\n")));
+        check("vitest start: a package that Vitest's workers load first by its name counts whole: a changed file in its folder is violated",
+                got.startsWith("violated") && got.contains("packages/s/index.js (in the folder of the package @repo/s, which Vitest's workers load first, by "
+                        + "poolOptions.forks.execArgv: which of its files Node takes depends on the conditions it resolves with, so each counts, " + BY + ")"));
+        check("vitest start: and one with no changed file in its folder leaves obligation 2 as it was", line(ran(repo, r -> {})).startsWith("satisfied"));
         vitestSays(c -> late.apply(c, "{\"key\":\"environment\",\"name\":\"./src/env.js\",\"file\":" + env.apply(c) + "}"));
         check("vitest start: and one the change leaves alone keeps obligation 2 satisfied", line(ran(repo, r -> {})).startsWith("satisfied"));
         vitestSays(c -> late.apply(c, "{\"key\":\"environment\",\"name\":\"repo\",\"file\":null}"));
@@ -182,7 +188,8 @@ final class VitestStartTests {
                 line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\nthe top folder (Vitest starts its workers with --inspect, from poolOptions.threads.execArgv, "
                         + "and this check lets through only options that cannot name code: it cannot place what they load)\n"));
         for (String bad : List.of("", "{\"key\":\"environment\",\"name\":\"repo\"}", "{\"key\":\"environment\",\"name\":\"repo\",\"file\":\"src/env.js\"}",
-                "{\"key\":\"environment\",\"option\":\"--inspect\",\"name\":\"x\"}", "{\"name\":\"repo\",\"file\":null}", "\"x\"")) {
+                "{\"key\":\"environment\",\"option\":\"--inspect\",\"name\":\"x\"}", "{\"name\":\"repo\",\"file\":null}", "\"x\"",
+                "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@repo/s\",\"folder\":\"packages/s\"}", "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@repo/s\",\"folder\":null}")) {
             vitestSays(c -> bad.isEmpty() ? setup(c).replace(",\"late\":[]", "") : late.apply(c, bad));
             String no = line(ran(repo, r -> {}));
             check("vitest start: an account whose list of late names is missing or malformed is no account (" + bad + ")", no.startsWith("unknown")
@@ -264,6 +271,12 @@ final class VitestStartTests {
             for (Path p : List.of(own, copy.resolve("two"), copy.resolve("node_modules/pre-pkg"))) Files.createDirectories(p);
             for (String f : List.of("sub/env.js", "sub/env2.js", "sub/pool.js", "sub/pre.mjs", "sub/pre.cjs", "node_modules/pre-pkg/index.js")) write(copy, f, "// " + f + "\n");
             write(copy, "node_modules/pre-pkg/package.json", "{\"main\":\"index.js\"}\n");
+            // A package of the repository whose exports differ by condition, linked from node_modules; the project's own package, named and by #.
+            write(copy, "pkgs/dual/package.json", "{\"name\":\"@scope/dual\",\"exports\":{\"./sub\":{\"import\":\"./a.mjs\",\"require\":\"./a.cjs\",\"development\":\"./d.mjs\"}}}\n");
+            for (String f : List.of("a.mjs", "a.cjs", "d.mjs")) write(copy, "pkgs/dual/" + f, "// " + f + "\n");
+            Files.createDirectories(copy.resolve("node_modules/@scope"));
+            Files.createSymbolicLink(copy.resolve("node_modules/@scope/dual"), Path.of("../../pkgs/dual"));
+            write(copy, "sub/package.json", "{\"name\":\"self-pkg\",\"exports\":\"./pre.mjs\",\"imports\":{\"#pre\":\"./pre.mjs\"}}\n");
             String script = VitestStart.script(own.resolve("loaded.txt"), dir.resolve("work"), copy, own.resolve("failed.txt"), own.resolve("start.json"),
                     Map.of("src/a.test.js", List.of("far"), "sub/c.test.js", List.of("repo", "node")));
             Files.writeString(own.resolve("late.mjs"), script.substring(0, script.indexOf("let ctx, report;")) + """
@@ -272,7 +285,8 @@ final class VitestStartTests {
                     const project = (root, config) => ({ config: { root, ...config }, vitenode: { resolveId } });
                     const one = project(join(copy, 'sub'), { environment: 'repo', environmentMatchGlobs: [['x', './env2.js'], ['y', 'jsdom']],
                       poolMatchGlobs: [['**', join(copy, 'sub/pool.js')], ['**', 'forks'], ['**', 'rel.js']],
-                      poolOptions: { forks: { execArgv: ['--import', './pre.mjs', '--require=pre-pkg', '--max-old-space-size=100', '--inspect', '-r'] } },
+                      poolOptions: { forks: { execArgv: ['--import', './pre.mjs', '--require=pre-pkg', '--import', '@scope/dual/sub', '--import=self-pkg', '-r', '#pre',
+                        '--require', 'missing-pkg', '--max-old-space-size=100', '--inspect', '-r'] } },
                       env: { NODE_OPTIONS: ' -r ./pre.cjs  --no-warnings' } });
                     const two = project(join(copy, 'two'), { env: { NODE_OPTIONS: '--no-warnings\t-r ./x.cjs' },
                       poolOptions: { threads: { execArgv: ['--experimental-loader=./pre.mjs'] }, vmForks: { execArgv: ['--require', './pre.cjs'] } } });
@@ -284,7 +298,9 @@ final class VitestStartTests {
                     + "{\"key\":\"@vitest-environment in src/a.test.js\",\"name\":\"far\",\"file\":null},{\"key\":\"@vitest-environment in sub/c.test.js\",\"name\":\"repo\",\"file\":"
                     + "\"sub/env.js\"},{\"key\":\"poolMatchGlobs\",\"name\":\"sub/pool.js\",\"file\":\"sub/pool.js\"},{\"key\":\"poolMatchGlobs\",\"name\":\"rel.js\",\"file\":null},"
                     + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"pre-pkg\","
-                    + "\"file\":\"node_modules/pre-pkg/index.js\"},{\"key\":\"poolOptions.forks.execArgv\",\"option\":\"--max-old-space-size=100\"},{\"key\":"
+                    + "\"folder\":\"node_modules/pre-pkg\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@scope/dual/sub\",\"folder\":\"pkgs/dual\"},"
+                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"self-pkg\",\"folder\":\"sub\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#pre\",\"folder\":\"sub\"},"
+                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"missing-pkg\",\"file\":null},{\"key\":\"poolOptions.forks.execArgv\",\"option\":\"--max-old-space-size=100\"},{\"key\":"
                     + "\"poolOptions.forks.execArgv\",\"option\":\"--inspect\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"undefined\",\"file\":null},"
                     + "{\"key\":\"env.NODE_OPTIONS\",\"name\":\"./pre.cjs\",\"file\":\"sub/pre.cjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\"},"
                     + "{\"key\":\"poolOptions.vmThreads.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings \\\"-r ./pre.cjs\\\"\"}]";
@@ -300,6 +316,11 @@ final class VitestStartTests {
                     "poolOptions.forks.execArgv", "poolOptions.vmThreads.execArgv", "poolOptions.vmForks.execArgv", "env.NODE_OPTIONS")) {
                 check("vitest start: the start reports what Vitest resolves late by " + key, p.out().contains("{\"key\":" + Json.quote(key) + ",\"name\":"));
             }
+            check("vitest start: a worker's preload named by a package of the repository counts its whole folder, whatever conditions Node resolves it with",
+                    p.out().contains("{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@scope/dual/sub\",\"folder\":\"pkgs/dual\"}"));
+            check("vitest start: so does one the project's own package names, by its name or by an entry of its imports",
+                    p.out().contains("\"name\":\"self-pkg\",\"folder\":\"sub\"}") && p.out().contains("\"name\":\"#pre\",\"folder\":\"sub\"}"));
+            check("vitest start: a package name that no folder of node_modules holds is unknown", p.out().contains("\"name\":\"missing-pkg\",\"file\":null}"));
             for (String flag : List.of("--import", "--require", "-r", "--loader", "--experimental-loader")) {
                 check("vitest start: the start reads " + flag + " in a worker's options as a file it loads first", script.contains("'" + flag + "'")
                         && !p.out().contains("\"option\":\"" + flag));
