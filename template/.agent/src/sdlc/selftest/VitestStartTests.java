@@ -225,7 +225,7 @@ final class VitestStartTests {
             for (String f : List.of("same.js", "added.js", "lib/my_node_modules/x.js", "node_modules/dep/x.js", "was-folder.js")) write(work, f, "// " + f + "\n");
             write(copy, "same.js", "// same.js\n");
             Files.createDirectories(copy.resolve("was-folder.js"));
-            String script = VitestStart.script(list, work, copy, own.resolve("failed.txt"), own.resolve("start.json"), Map.of());
+            String script = VitestStart.script(list, work, copy, own.resolve("failed.txt"), own.resolve("start.json"), Map.of(), List.of());
             Files.writeString(own.resolve("plugin.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
                     const out = [];
                     const vite = { resolve: async (source) => ({ id: source }) };
@@ -283,7 +283,7 @@ final class VitestStartTests {
             Files.createSymbolicLink(copy.resolve("node_modules/@scope/dual"), Path.of("../../pkgs/dual"));
             write(copy, "sub/package.json", "{\"name\":\"self-pkg\",\"exports\":\"./pre.mjs\",\"imports\":{\"#pre\":\"./pre.mjs\"}}\n");
             String script = VitestStart.script(own.resolve("loaded.txt"), dir.resolve("work"), copy, own.resolve("failed.txt"), own.resolve("start.json"),
-                    Map.of("src/a.test.js", List.of("far"), "sub/c.test.js", List.of("repo", "node")));
+                    Map.of("src/a.test.js", List.of("far"), "sub/c.test.js", List.of("repo", "node")), List.of());
             Files.writeString(own.resolve("late.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
                     const { existsSync } = await import('node:fs');
                     const resolveId = async (id) => id === 'vitest-environment-repo' ? { id: join(copy, 'sub/env.js') } : isAbsolute(id) && existsSync(id) ? { id } : null;
@@ -356,7 +356,7 @@ final class VitestStartTests {
     private static String account(Path checkout, String configFile, List<String> setupFiles, List<String> deps, List<String> required, String more) {
         String config = "{\"configFile\":" + (configFile == null ? "null" : Json.quote(configFile)) + ",\"dependencies\":" + list(deps) + ",\"root\":" + Json.quote(checkout.toString())
                 + ",\"named\":{\"setupFiles\":" + list(setupFiles) + ",\"globalSetup\":[]" + more + "},\"css\":null,\"late\":[],\"graph\":[],\"cache\":[],\"own\":false}";
-        return "{\"version\":\"3.2.4\",\"top\":" + config + ",\"workspaceFile\":null,\"projects\":[" + config + "],\"required\":" + list(required) + "}";
+        return "{\"version\":\"3.2.4\",\"top\":" + config + ",\"workspaceFile\":null,\"projects\":[" + config + "],\"required\":" + list(required) + ",\"tsconfig\":{}}";
     }
 
     private static String setup(Path checkout, String... files) {
@@ -875,6 +875,97 @@ final class VitestStartTests {
                 s != null && s.script().contains("vite = await import(pathToFileURL(createRequire(vitestNode).resolve('vite')).href);")
                 && s.script().contains("out.css = await cssOf(vite, p);"));
         cssRuns();
+        tsconfig(repo);
+    }
+
+    // What Vite reads only when it transforms TypeScript: the start has Vite read the tsconfig.json of each folder that holds one, and what it extends.
+    private static void tsconfig(Path repo) throws IOException {
+        Step touch = r -> write(r, "src/env.js", "x\n");
+        Function<Path, String> env = c -> Json.quote(c.resolve("src/env.js").toString());
+        String late = "Vite reads it as the tsconfig.json of a folder or what that extends, when it transforms TypeScript in the test runs, " + BY;
+        vitestSays(c -> setup(c), c -> HEADER + "S \"ts\"\nF " + env.apply(c) + "\nE \"ts\"\n");
+        check("vitest start: a changed file that Vite read through fs for the stand-in TypeScript file (a tsconfig.json it extends) is violated",
+                line(ran(repo, touch)).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (" + late + ")\n"));
+        vitestSays(c -> setup(c), c -> HEADER + "S \"ts\"\nR " + env.apply(c) + "\nE \"ts\"\n");
+        check("vitest start: and so is one that Node resolved for it (a package a tsconfig.json extends)", line(ran(repo, touch)).equals("violated  " + LINE + FROM_BOTH
+                + "\nsrc/env.js (" + late + ")\n"));
+        vitestSays(c -> setup(c), c -> HEADER + "S \"other\"\nE \"other\"\n");
+        check("vitest start: a stand-in of a kind the check does not know makes the list no list",
+                line(ran(repo, r -> {})).contains("gave no account of the files it reads: a line of its list of the files Node loaded cannot be read)"));
+        vitestSays(c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{" + Json.quote(c.toString()) + ":" + Json.quote("Vite 4.5.0 has no transformWithEsbuild") + ","
+                + Json.quote(c.resolve("web").toString()) + ":" + Json.quote("Vite failed on a stand-in TypeScript file: failed to resolve \"extends\":\"@repo/ts\" in "
+                + c.resolve("web/tsconfig.json")) + "," + Json.quote(c.resolve("src").toString()) + ":null}"));
+        check("vitest start: where Vite could not read the tsconfig.json of a folder for the stand-in, obligation 2 is unknown, with the folder and why",
+                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\nthe top folder (Vite reads the tsconfig.json of this folder, and what it extends, only "
+                        + "when it transforms TypeScript in the test runs, and the check could not have it read them while Vitest started: Vite 4.5.0 has no "
+                        + "transformWithEsbuild)\nweb (Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs, "
+                        + "and the check could not have it read them while Vitest started: Vite failed on a stand-in TypeScript file: failed to resolve \"extends\":"
+                        + "\"@repo/ts\" in web/tsconfig.json)\n"));
+        for (String bad : List.of("", "[]", "{\"x\":1}")) {
+            vitestSays(c -> setup(c).replace(",\"tsconfig\":{}", bad.isEmpty() ? "" : ",\"tsconfig\":" + bad));
+            check("vitest start: an account that does not say whether Vite read the tsconfig.json of each folder is no account (" + bad + ")",
+                    line(ran(repo, r -> {})).contains("gave no account of the files it reads: its account does not say whether Vite read the tsconfig.json of each folder)"));
+        }
+        write(repo, "tsconfig.json", "{}\n");
+        write(repo, "packages/s/tsconfig.json", "{}\n");
+        write(repo, "packages/s/tsconfig.app.json", "{}\n");
+        write(repo, "packages/t/node_modules/x/tsconfig.json", "{}\n");
+        git(repo, "add", "-f", "packages/t/node_modules/x/tsconfig.json");
+        commit(repo, "tsconfig files");
+        try {
+            vitestSays(c -> setup(c));
+            ran(repo, r -> {});
+            Start s = starts.isEmpty() ? null : starts.get(0);
+            check("vitest start: the script gets each folder of the code before the change that holds a tsconfig.json that git tracks, outside node_modules",
+                    s != null && s.script().contains("const TSCONFIGS = [\"\",\"packages/s\"];") && s.script().contains("report.tsconfig = await tsconfigOf(vite, ")
+                    && s.script().contains("vite.transformWithEsbuild('', join(folder, 'sdlc-check-stand-in.ts'))"));
+        } finally {
+            git(repo, "rm", "-rqf", "tsconfig.json", "packages/s/tsconfig.json", "packages/s/tsconfig.app.json", "packages/t/node_modules");
+            commit(repo, "no tsconfig files");
+        }
+        tsRuns();
+    }
+
+    // The start's stand-in TypeScript files, run in Node on stand-ins in place of Vite's: the script up to where it starts Vitest.
+    private static void tsRuns() throws IOException {
+        Path dir = Files.createTempDirectory("sdlc-ts").toRealPath();
+        try {
+            if (Proc.WINDOWS || Proc.run(dir, "node", "--version").code() == 127) {
+                System.out.println("(the start's stand-in TypeScript files were not run in Node: node is not on the PATH, or this is Windows)");
+                return;
+            }
+            Path own = dir.resolve("own"), list = own.resolve("loaded.txt");
+            Files.createDirectories(own);
+            Files.writeString(list, "");
+            String script = VitestStart.script(list, dir.resolve("work"), Path.of("/c"), own.resolve("failed.txt"), own.resolve("start.json"), Map.of(),
+                    List.of("", "web", "bad"));
+            Files.writeString(own.resolve("ts.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
+                    const calls = [];
+                    const vite = { version: '7.3.8', transformWithEsbuild: async (code, file, ...rest) => {
+                      append(to, 'F "' + file + '"\\n');
+                      calls.push(JSON.stringify([code, file, rest.length]));
+                      if (file.startsWith('/c/bad/')) throw new Error('failed to resolve "extends"\\n  at x');
+                      return { code: '' };
+                    } };
+                    const configs = [{ configFile: '/c/tools/vitest.config.ts' }, { configFile: '/c/web/vite.config.ts' }, { configFile: undefined }, undefined];
+                    console.log(calls.join('|') + ' ' + JSON.stringify(await tsconfigOf(vite, configs)) + ' ' + calls.join('|'));
+                    console.log(JSON.stringify(await tsconfigOf({ version: '4.5.0' }, [])) + ' ' + JSON.stringify(await tsconfigOf('Vite cannot be loaded', [])));
+                    """);
+            Proc p = Proc.runWithEnv(own, Map.of("NODE_OPTIONS", ""), null, 60, "node", own.resolve("ts.mjs").toString());
+            String lines = Files.readString(list), said = p.out().strip();
+            check("vitest start: in Node the start calls Vite's transformWithEsbuild with nothing, on a stand-in in each folder that holds a tsconfig.json and in "
+                    + "the folder of each configuration file, each folder once, between S and E in the list",
+                    said.startsWith("{\"/c\":null,\"/c/web\":null,\"/c/bad\":\"Vite failed on a stand-in TypeScript file: failed to resolve \\\"extends\\\"\",\"/c/tools\":null} "
+                            + "[\"\",\"/c/sdlc-check-stand-in.ts\",0]|[\"\",\"/c/web/sdlc-check-stand-in.ts\",0]|[\"\",\"/c/bad/sdlc-check-stand-in.ts\",0]|"
+                            + "[\"\",\"/c/tools/sdlc-check-stand-in.ts\",0]\n")
+                    && lines.equals("S \"ts\"\nF \"/c/sdlc-check-stand-in.ts\"\nF \"/c/web/sdlc-check-stand-in.ts\"\nF \"/c/bad/sdlc-check-stand-in.ts\"\n"
+                            + "F \"/c/tools/sdlc-check-stand-in.ts\"\nE \"ts\"\n"));
+            check("vitest start: a Vite without transformWithEsbuild is named by its version for each folder, and one that could not be loaded says so",
+                    said.endsWith("\n{\"/c\":\"Vite 4.5.0 has no transformWithEsbuild\",\"/c/web\":\"Vite 4.5.0 has no transformWithEsbuild\",\"/c/bad\":\"Vite 4.5.0 has no "
+                            + "transformWithEsbuild\"} {\"/c\":\"Vite cannot be loaded\",\"/c/web\":\"Vite cannot be loaded\",\"/c/bad\":\"Vite cannot be loaded\"}"));
+        } finally {
+            delete(dir);
+        }
     }
 
     // The start's stand-in CSS file, run in Node on stand-ins in place of Vite's: the script up to where it starts Vitest.
@@ -888,7 +979,7 @@ final class VitestStartTests {
             Path own = dir.resolve("own"), list = own.resolve("loaded.txt");
             Files.createDirectories(own);
             Files.writeString(list, "");
-            String script = VitestStart.script(list, dir.resolve("work"), dir.resolve("copy"), own.resolve("failed.txt"), own.resolve("start.json"), Map.of());
+            String script = VitestStart.script(list, dir.resolve("work"), dir.resolve("copy"), own.resolve("failed.txt"), own.resolve("start.json"), Map.of(), List.of());
             Files.writeString(own.resolve("css.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
                     const out = [], one = { root: '/r1' }, two = { root: '/r2' };
                     const vite = { version: '7.3.8', preprocessCSS: async (code, file, config) => {

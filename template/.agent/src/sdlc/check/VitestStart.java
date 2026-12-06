@@ -460,6 +460,30 @@ public final class VitestStart {
               }
               return css.get(config);
             };
+            // What Vite reads only when it transforms a TypeScript file, in the test runs: the tsconfig.json nearest to the file and each file that it
+            // extends. Vite's own transformWithEsbuild, on an empty stand-in in each folder of the code before the change that holds a tsconfig.json
+            // (TSCONFIGS, as the check read them from git) and in the folder of each configuration file (whose chain esbuild reads by itself when it
+            // bundles the configuration), reads each chain now, under the gates, all at once between S and E in the list. Each folder, with why not
+            // where it could not.
+            const TSCONFIGS = @TSCONFIGS@;
+            const tsconfigOf = async (vite, configs) => {
+              const folders = new Set(TSCONFIGS.map((f) => join(copy, f)));
+              for (const c of configs) if (c && typeof c.configFile === 'string') folders.add(dirname(c.configFile));
+              const out = {};
+              for (const folder of folders) {
+                out[folder] = typeof vite === 'string' ? vite : typeof vite.transformWithEsbuild !== 'function' ? 'Vite ' + vite.version + ' has no transformWithEsbuild' : null;
+              }
+              if (typeof vite === 'string' || typeof vite.transformWithEsbuild !== 'function' || folders.size === 0) return out;
+              append(to, 'S "ts"\\n');
+              try {
+                await Promise.all([...folders].map((folder) => vite.transformWithEsbuild('', join(folder, 'sdlc-check-stand-in.ts')).catch((e) => {
+                  out[folder] = 'Vite failed on a stand-in TypeScript file: ' + String(firstLine(e)).split('\\n')[0];
+                })));
+              } finally {
+                append(to, 'E "ts"\\n');
+              }
+              return out;
+            };
             let ctx, report, vite, vitestNode;
             try {
               env.TEST = 'true';
@@ -495,6 +519,7 @@ public final class VitestStart {
                 out.css = await cssOf(vite, p);
                 report.projects.push(out);
               }
+              report.tsconfig = await tsconfigOf(vite, [root, ...ctx.projects.map(server)].map((s) => s && s.config));
               report.required = Object.keys(createRequire(import.meta.url).cache);
             } catch (e) {
               failed(firstLine(e));
@@ -511,9 +536,21 @@ public final class VitestStart {
     }
 
     // The start script, the same way.
-    public static String script(Path loaded, Path work, Path copy, Path failed, Path report, Map<String, List<String>> docblocks) {
+    public static String script(Path loaded, Path work, Path copy, Path failed, Path report, Map<String, List<String>> docblocks, List<String> tsconfigs) {
         return filled(START, Map.of("LOADED", js(loaded), "WORK", js(work), "COPY", js(copy), "FAILED", js(failed), "REPORT", js(report), "DOCBLOCKS",
-                sdlc.util.Json.write(new java.util.TreeMap<String, Object>(docblocks))));
+                sdlc.util.Json.write(new java.util.TreeMap<String, Object>(docblocks)), "TSCONFIGS", sdlc.util.Json.write(new ArrayList<Object>(tsconfigs))));
+    }
+
+    // The folders of a tree outside node_modules that hold a tsconfig.json, from the top ("" for the top folder itself).
+    static List<String> tsconfigFolders(String tree) {
+        Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-r", "-z", "--name-only", "--full-tree", tree);
+        if (!ls.ok()) throw new sdlc.core.UsageException("cannot list the files of the code before the change (git ls-tree: " + ls.err().strip() + ")");
+        Set<String> folders = new TreeSet<>();
+        for (String path : ls.out().split("\0")) {
+            if (!(path.equals("tsconfig.json") || path.endsWith("/tsconfig.json")) || List.of(path.split("/")).contains("node_modules")) continue;
+            folders.add(path.substring(0, path.length() - "tsconfig.json".length()).replaceAll("/$", ""));
+        }
+        return new ArrayList<>(folders);
     }
 
     // The environments a test file names in a comment, as Vitest reads them when it runs it (groupFilesByEnv); Vitest takes the first, the check takes each.
@@ -573,7 +610,10 @@ public final class VitestStart {
         Reading r = new Reading(pure.dir, changed);
         String unsafe = unsafe(pure.dir);
         if (unsafe != null) r.unknown.add(unsafe);
-        else for (Map.Entry<String, Map<String, List<String>>> e : projects.entrySet()) start(pure.dir, e.getKey(), e.getValue(), timeout, r);
+        else {
+            List<String> tsconfigs = tsconfigFolders(change.base);
+            for (Map.Entry<String, Map<String, List<String>>> e : projects.entrySet()) start(pure.dir, e.getKey(), e.getValue(), tsconfigs, timeout, r);
+        }
         return new Found(new ArrayList<>(r.violated), new ArrayList<>(r.unknown));
     }
 
@@ -617,7 +657,7 @@ public final class VitestStart {
         return sdlc.util.SafeOut.clean(o.codePointCount(0, o.length()) > most ? o.substring(0, o.offsetByCodePoints(0, most)) + "..." : o);
     }
 
-    private static void start(Path pure, String project, Map<String, List<String>> docblocks, int timeout, Reading r) {
+    private static void start(Path pure, String project, Map<String, List<String>> docblocks, List<String> tsconfigs, int timeout, Reading r) {
         String where = project.isEmpty() ? "the top folder" : project;
         Path tmp = null, temp = null;
         try (View view = new View(pure)) {
@@ -630,7 +670,7 @@ public final class VitestStart {
             Path script = tmp.resolve("start.mjs"), report = tmp.resolve("start.json"), hooks = tmp.resolve("hooks.mjs"), loaded = tmp.resolve("loaded.txt");
             Path failure = tmp.resolve("failed.txt");
             Path work = Reading.real(Ctx.root.toString()), copy = Reading.real(pure.toString());
-            Files.writeString(script, script(loaded, work, copy, failure, report, docblocks));
+            Files.writeString(script, script(loaded, work, copy, failure, report, docblocks, tsconfigs));
             Files.writeString(hooks, hooks(loaded, work, copy));
             r.own = tmp;
             // A temporary folder of Node's own, empty, apart from the start's files: a cache that an earlier run left in the temporary folder (jiti's
@@ -780,23 +820,29 @@ public final class VitestStart {
                             + "which goes round the check's gates: the check refused it)");
                 }
             }
-            // Between S and E, Vite loaded its PostCSS configuration for a stand-in: what Node loads there counts, what a plugin reads through fs
-            // there (a scan of the sources) does not.
-            boolean standIn = false;
+            // Between S and E, Vite read what it reads only in the test runs, for a stand-in. For CSS (its PostCSS configuration) what Node loads
+            // there counts, what a plugin reads through fs there (a scan of the sources) does not; for TypeScript (a tsconfig.json and what it
+            // extends) both count.
+            String standIn = null;
             for (String line : lines.subList(1, lines.size())) {
                 if (!(json(line) instanceof String p)) return "a line of its list of the files Node loaded cannot be read";
+                String late = "css".equals(standIn) ? "Vite loads it with the PostCSS configuration, when it transforms CSS in the test runs"
+                        : "ts".equals(standIn) ? "Vite reads it as the tsconfig.json of a folder or what that extends, when it transforms TypeScript in the test runs" : null;
                 switch (line.charAt(0)) {
                     case 'R', 'L' -> {
-                        if (!mine(p)) place(p, standIn ? "Vite loads it with the PostCSS configuration, when it transforms CSS in the test runs"
-                                : "Node loaded it while Vitest started");
+                        if (!mine(p)) place(p, late != null ? late : "Node loaded it while Vitest started");
                     }
                     case 'V' -> place(p, "Vitest's own loader read it while Vitest started");
                     case 'D' -> place(p, "Vitest asked for it in the working folder while it started, and the check gave it the copy's file");
                     case 'F' -> {
-                        if (!standIn) place(p, "the configuration read it while Vitest started");
+                        if (standIn == null) place(p, "the configuration read it while Vitest started");
+                        else if (standIn.equals("ts")) place(p, late);
                     }
-                    case 'S' -> standIn = true;
-                    case 'E' -> standIn = false;
+                    case 'S' -> {
+                        if (!p.equals("css") && !p.equals("ts")) return "a line of its list of the files Node loaded cannot be read";
+                        standIn = p;
+                    }
+                    case 'E' -> standIn = null;
                     case 'X' -> refused(p);
                     case 'M' -> missing.add(p);
                     case 'P', 'B' -> {
@@ -833,6 +879,7 @@ public final class VitestStart {
             Map<String, Object> top;
             List<Map<String, Object>> configs = new ArrayList<>();
             List<String> required;
+            Map<String, Object> tsconfigs;
             try {
                 if (!Files.isRegularFile(json, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                     String why = failed(failure);
@@ -860,6 +907,10 @@ public final class VitestStart {
                     configs.add(c);
                 }
                 required = strings(top.get("required"));
+                if (!(top.get("tsconfig") instanceof Map<?, ?> folders) || !folders.values().stream().allMatch(v -> v == null || v instanceof String)) {
+                    return "its account does not say whether Vite read the tsconfig.json of each folder";
+                }
+                tsconfigs = sdlc.util.Json.map(folders);
             } catch (IOException | RuntimeException e) {
                 return "its account cannot be read (" + e.getMessage() + ")";
             }
@@ -891,6 +942,12 @@ public final class VitestStart {
                 }
             }
             for (String file : required) place(file, "Vitest's configuration loads it with require");
+            for (Map.Entry<String, Object> e : tsconfigs.entrySet()) {
+                if (!(e.getValue() instanceof String why)) continue;
+                String folder = real(e.getKey()).equals(pure) ? "the top folder" : ours(e.getKey());
+                unknown.add(sdlc.util.SafeOut.clean(folder) + " (Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test "
+                        + "runs, and the check could not have it read them while Vitest started: " + shown(ours(why), 300) + ")");
+            }
             return null;
         }
 
