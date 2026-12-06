@@ -571,6 +571,7 @@ final class VitestStartTests {
                     await tryIt('execSync', () => execSync('true'));
                     await tryIt('cpEcho', () => cp.execSync('echo x'));
                     await tryIt('binding', () => process.binding('spawn_sync'));
+                    await tryIt('bindingFs', () => process.binding('fs').readFileUtf8);
                     await tryIt('execve', () => typeof process.execve === 'function' ? process.execve(process.execPath, [process.execPath, '-e', 'console.log("execve ran")']) : (() => { throw new Error('sdlc check: none'); })());
                     await tryIt('worker', () => ended(new Worker('0', { eval: true })));
                     await tryIt('register', () => register('data:text/javascript,export{}'));
@@ -590,10 +591,12 @@ final class VitestStartTests {
             String said = p.out().strip();
             check("vitest start: Node's hook refuses every way to start a process, a thread or a loader of its own, and writes each down first",
                     said.startsWith("spawn=refused exec=refused execFile=refused fork=refused spawnSync=refused execFileSync=refused execSync=refused cpEcho=refused "
-                            + "binding=refused execve=refused worker=refused register=refused ")
+                            + "binding=refused bindingFs=refused execve=refused worker=refused register=refused ")
                     && !said.contains("execve ran") && lines.contains("P " + Json.quote("a process (true)")) && lines.contains("P " + Json.quote("a process (echo x)"))
                     && lines.contains("P \"a thread (0)\"") && lines.contains("P \"a module loader of its own (data:text/javascript,export{})\"")
-                    && lines.contains("P \"a process (process.binding spawn_sync)\""));
+                    && lines.contains("B \"spawn_sync\"\n"));
+            check("vitest start: Node's hook refuses process.binding for every name, so no binding of fs reads round its gate, and writes it down first",
+                    said.contains(" bindingFs=refused ") && lines.contains("B \"fs\"\n"));
             check("vitest start: it lets through tinypool's count of the CPUs and esbuild's service, installed and asked as a service, and nothing else of esbuild",
                     said.endsWith(" cpus=true service=ran serviceSpawn=ran older=ran noService=refused loose=refused kept=execSync,spawnSync,execFileSync,function,function"));
         } finally {
@@ -766,6 +769,10 @@ final class VitestStartTests {
                 line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\nthe top folder (its configuration starts a thread (file:///w/gen.mjs) while Vitest starts, "
                         + "where the check cannot keep the change's files out: the check refused it)\nthe top folder (its configuration starts a module loader of its own "
                         + "(?[1mloader) while Vitest starts, where the check cannot keep the change's files out: the check refused it)\n"));
+        vitestSays(c -> setup(c), c -> HEADER + "B " + Json.quote("fs") + "\n");
+        check("vitest start: a binding of Node's own that the configuration asks for, refused by the hook, makes obligation 2 unknown",
+                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\nthe top folder (its configuration asks for Node's internal binding fs (process.binding) "
+                        + "while Vitest starts, which goes round the check's gates: the check refused it)\n"));
         vitestSays(c -> setup(c, "src/setup.js"), c -> HEADER + "P " + Json.quote("a process (node tools/gen.mjs)") + "\n");
         check("vitest start: a changed file that Vitest names stays violated beside a refused process", line(ran(repo, r -> write(r, "src/setup.js", "x\n")))
                 .equals("violated  " + LINE + FROM_BOTH + "\nsrc/setup.js (Vitest loads it with setupFiles, " + BY + ")\n"));

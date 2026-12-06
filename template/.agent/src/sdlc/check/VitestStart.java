@@ -100,11 +100,11 @@ public final class VitestStart {
               if (!OWN.includes(command)) refuse('a process (' + String(command) + ')');
               return execSync.call(this, command, ...rest);
             }, execSync);
-            const binding = process.binding;
+            // Node's internal bindings go round each gate (fs, spawn_sync, process_wrap), and Vitest's own start asks for none.
             process.binding = keep(function (name) {
-              if (name === 'spawn_sync' || name === 'process_wrap') refuse('a process (process.binding ' + String(name) + ')');
-              return binding.call(this, name);
-            }, binding);
+              append(to, 'B ' + quote(String(name).slice(0, 300)) + '\\n');
+              throw new Error('sdlc check: the start may not ask for the binding ' + name);
+            }, process.binding);
             if (typeof process.execve === 'function') process.execve = keep(function (file) { refuse('a process (process.execve ' + String(file) + ')'); }, process.execve);
             const Worker = workerThreads.Worker;
             workerThreads.Worker = class extends Worker {
@@ -733,6 +733,10 @@ public final class VitestStart {
                     unknown.add(where + " (its configuration starts " + sdlc.util.SafeOut.clean(what) + " while Vitest starts, where the check cannot keep the change's "
                             + "files out: the check refused it)");
                 }
+                if (line.startsWith("B ") && json(line) instanceof String name) {
+                    unknown.add(where + " (its configuration asks for Node's internal binding " + sdlc.util.SafeOut.clean(name) + " (process.binding) while Vitest starts, "
+                            + "which goes round the check's gates: the check refused it)");
+                }
             }
             for (String line : lines.subList(1, lines.size())) {
                 if (!(json(line) instanceof String p)) return "a line of its list of the files Node loaded cannot be read";
@@ -745,7 +749,7 @@ public final class VitestStart {
                     case 'F' -> place(p, "the configuration read it while Vitest started");
                     case 'X' -> refused(p);
                     case 'M' -> missing.add(p);
-                    case 'P' -> {
+                    case 'P', 'B' -> {
                     }
                     default -> {
                         return "a line of its list of the files Node loaded cannot be read";
