@@ -583,7 +583,7 @@ public final class VitestStart {
 
     private static void start(Path pure, String project, Map<String, List<String>> docblocks, int timeout, Reading r) {
         String where = project.isEmpty() ? "the top folder" : project;
-        Path tmp = null;
+        Path tmp = null, temp = null;
         try (View view = new View(pure)) {
             String cannot = view.build(project);
             if (cannot != null) {
@@ -597,8 +597,12 @@ public final class VitestStart {
             Files.writeString(script, script(loaded, work, copy, failure, report, docblocks));
             Files.writeString(hooks, hooks(loaded, work, copy));
             r.own = tmp;
+            // A temporary folder of Node's own, empty, apart from the start's files: a cache that an earlier run left in the temporary folder (jiti's
+            // node-jiti, which it runs on a hit) is not there.
+            temp = Files.createTempDirectory("sdlc-vitest-tmp").toRealPath();
             // esbuild's sync API then runs its service with execFileSync, which the hook lets through by the binary's real path, not on a thread of its own.
-            Map<String, String> env = Map.of("CI", "1", STARTING, "1", "ESBUILD_WORKER_THREADS", "0");
+            Map<String, String> env = Map.of("CI", "1", STARTING, "1", "ESBUILD_WORKER_THREADS", "0", "TMPDIR", temp.toString(), "TMP", temp.toString(), "TEMP",
+                    temp.toString());
             Proc p = starter.start(pure, project, hooks, List.of(script.toString()), env, timeout);
             String no = p == null ? "vitest is not installed in the repository" : r.loaded(loaded, where);
             if (no == null) no = p.code() == 124 ? "it did not end within " + timeout + " seconds" : r.read(report, failure, where);
@@ -607,6 +611,7 @@ public final class VitestStart {
             r.unknown.add(where + " (Vitest could not be started there on the code before the change: " + e.getMessage() + ")");
         } finally {
             if (tmp != null) Runners.deleteTree(tmp);
+            if (temp != null) Runners.deleteTree(temp);
         }
     }
 

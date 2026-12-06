@@ -496,11 +496,17 @@ process (node tools/gen.mjs) while Vitest starts, where the check cannot keep th
 check refused it)`, or `violated` where Vitest's account names a changed file. Another version of
 tinypool or esbuild, one that starts other commands or keeps esbuild elsewhere (on Windows,
 `@esbuild/win32-x64/esbuild.exe` has no `bin` folder), can make obligation 2 `unknown`. The start
-passes Node no path in its environment: the hook and the script hold their paths in their own text,
-and the environment holds only `CI=1`, the flag `SDLC_VITEST_START=1` and `ESBUILD_WORKER_THREADS=0`.
-With the last, esbuild's sync API (`transformSync`, `buildSync`) runs its service with
-`execFileSync`, which the hook lets through as above, and not on a thread of its own, which the
-hook would refuse.
+passes Node one path in its environment, a temporary folder of its own: the hook and the script
+hold their paths in their own text, and the environment holds `CI=1`, the flag
+`SDLC_VITEST_START=1`, `ESBUILD_WORKER_THREADS=0`, and `TMPDIR`, `TMP` and `TEMP`, each the same
+new, empty folder apart from the start's own files, which the start removes when Vitest ends, also
+when it fails. With `ESBUILD_WORKER_THREADS=0`, esbuild's sync API (`transformSync`, `buildSync`)
+runs its service with `execFileSync`, which the hook lets through as above, and not on a thread of
+its own, which the hook would refuse. The temporary folder keeps out what an earlier run left in
+the machine's: jiti (with which Tailwind 3 loads a configuration written in TypeScript or as an ES
+module) keeps the code it compiled in `node-jiti` in the temporary folder, and runs a file there
+again where its name and the hash of the source it ends with match, read through `fs` from outside
+the copy, so no gate would see code planted there.
 
 The `node_modules` of the start. In the copy, the start makes `node_modules` folders of its own, in
 the project's folder and in each folder above it up to the copy's top where the working folder has

@@ -33,7 +33,7 @@ final class VitestStartTests {
     private static final String BY = "by Vitest's own account of the code before the change";
 
     // What the stand-in was given each time it took Vitest's place.
-    private record Start(Path checkout, String project, List<String> args, Map<String, String> env, boolean pure, String script, String hooks) {}
+    private record Start(Path checkout, String project, List<String> args, Map<String, String> env, boolean pure, String script, String hooks, boolean freshTmp) {}
 
     private static final String HEADER = "sdlc-vitest-start 1\n";
 
@@ -132,7 +132,9 @@ final class VitestStartTests {
         VitestStart.starter = (checkout, project, hooks, args, env, timeout) -> {
             String script = args.size() == 1 ? read(Path.of(args.get(0))) : "";
             boolean pure = !Files.exists(checkout.resolve("src/half.test.js")) && read(checkout.resolve("src/calc.js")).contains("n / 3");
-            starts.add(new Start(checkout, project, args, env, pure, script, read(hooks)));
+            String tmp = env.get("TMPDIR");
+            boolean fresh = tmp != null && Path.of(tmp).isAbsolute() && Files.isDirectory(Path.of(tmp)) && Path.of(tmp).toFile().list().length == 0;
+            starts.add(new Start(checkout, project, args, env, pure, script, read(hooks), fresh));
             String said = account.apply(checkout), list = loaded.apply(checkout), why = failed.apply(checkout);
             try {
                 if (said != null) Files.writeString(Path.of(quoted(script, "reportTo")), said);
@@ -703,8 +705,14 @@ final class VitestStartTests {
         String list = s == null ? null : quoted(s.hooks(), "to"), report = s == null ? null : quoted(s.script(), "reportTo");
         check("vitest start: esbuild's sync API runs its service with no thread of its own in the start (ESBUILD_WORKER_THREADS=0), as a process the hook lets "
                 + "through by the binary's real path", s != null && "0".equals(s.env().get("ESBUILD_WORKER_THREADS")));
-        check("vitest start: no variable of the start's environment holds a path, only the flags SDLC_VITEST_START=1 and ESBUILD_WORKER_THREADS=0; the hook and the "
-                + "script hold their paths as JSON strings", s != null && s.env().equals(Map.of("CI", "1", "SDLC_VITEST_START", "1", "ESBUILD_WORKER_THREADS", "0"))
+        String tmp = s == null ? null : s.env().get("TMPDIR");
+        check("vitest start: Node runs with a temporary folder of its own (TMPDIR, TMP and TEMP), empty when it starts, apart from the start's own files, and "
+                + "removed when it ends, so no cache an earlier run left in the temporary folder runs in the start", s != null && s.freshTmp() && tmp.equals(s.env().get("TMP"))
+                && tmp.equals(s.env().get("TEMP")) && !Files.exists(Path.of(tmp)) && !Path.of(tmp).equals(Path.of(s.args().get(0)).getParent())
+                && !Path.of(s.args().get(0)).startsWith(Path.of(tmp)));
+        check("vitest start: no other variable of the start's environment holds a path, only the flags SDLC_VITEST_START=1 and ESBUILD_WORKER_THREADS=0; the hook and "
+                + "the script hold their paths as JSON strings", s != null && tmp != null && s.env().equals(Map.of("CI", "1", "SDLC_VITEST_START", "1", "ESBUILD_WORKER_THREADS", "0",
+                        "TMPDIR", tmp, "TMP", tmp, "TEMP", tmp))
                 && !s.hooks().contains("SDLC_VITEST")
                 && !s.script().contains("SDLC_VITEST") && list != null && list.endsWith("loaded.txt") && list.equals(quoted(s.script(), "to"))
                 && report != null && report.endsWith("start.json") && Path.of(report).resolveSibling("loaded.txt").equals(Path.of(list))

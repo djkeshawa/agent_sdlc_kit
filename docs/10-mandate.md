@@ -306,10 +306,14 @@ names them. The check reads two kinds, in the files as they are before the chang
   the CPUs. A configuration that starts anything else while Vitest starts makes the line
   `unknown`: `the top folder (its configuration starts a process (node tools/gen.mjs) while Vitest
   starts, ...)`. Another version of tinypool or esbuild (or esbuild on Windows, which has no `bin`
-  folder) can do the same. The start passes Node no path in the environment, only the flag
-  `SDLC_VITEST_START=1`, `CI=1` and `ESBUILD_WORKER_THREADS=0`; the last makes esbuild's sync API
-  (`transformSync`, `buildSync`) start its service as a process, which is let through, and not on a
-  thread of its own, which would be refused.
+  folder) can do the same. The start passes Node, in the environment, the flag
+  `SDLC_VITEST_START=1`, `CI=1` and `ESBUILD_WORKER_THREADS=0`, and a temporary folder of its own
+  (`TMPDIR`, `TMP` and `TEMP`), empty, which it removes when Vitest ends; no other path. The last
+  flag makes esbuild's sync API (`transformSync`, `buildSync`) start its service as a process, which
+  is let through, and not on a thread of its own, which would be refused. The temporary folder keeps
+  out a cache that an earlier run left in the machine's: jiti, with which Tailwind 3 loads its
+  configuration, keeps compiled files in `node-jiti` there and runs one again where its name and
+  the hash it ends with match, and no gate sees it.
 
   The line is `unknown`, and no test runs, where Vitest gives no account (not installed, it fails;
   the line then gives the first line of Vitest's error), where a project has a loader of its own
