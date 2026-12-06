@@ -142,7 +142,8 @@ as `src/main/java/org/junit/jupiter/api/Assertions.java` (also `junit/framework/
 `org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`, `org/testng/`): the project's
 own class of that name stands before the library's class in the test run, so it can make every
 assertion pass. Only the path is read. So are PostCSS's configuration (`postcss.config.*`, `.postcssrc*`), which Vite reads
-and which can run code, and anything committed in a `node_modules` folder, or a link named
+and which can run code, browserslist's (`.browserslistrc`, `browserslist`), which a PostCSS plugin such
+as autoprefixer reads, and anything committed in a `node_modules` folder, or a link named
 `node_modules`: the test run loads its packages from there. Builds follow links, and so does the
 check: when `src/test/resources/META-INF` is a link to `src/test/fixtures`, a change that adds
 `src/test/fixtures/services/org.junit...` is reported under the name the build reads,

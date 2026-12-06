@@ -451,15 +451,16 @@ final class LinkedNamesTests {
         });
         check("mocks: files that only look like a mock of a __mocks__ folder leave obligation 2 satisfied", lookalikes.startsWith("satisfied"));
         for (String f : List.of("web/postcss.config.cjs", "postcss.config.mjs", "web/.postcssrc", "web/.postcssrc.json", "web/node_modules/vitest/vitest.mjs",
-                "node_modules/.bin/vitest", "web/node_modules")) {
+                "node_modules/.bin/vitest", "web/node_modules", ".browserslistrc", "web/browserslist")) {
             String one = said(repo, r -> write(r, f, "x\n"));
             check("runner configuration: a change that adds " + f + " violates obligation 2, which names it", one.startsWith("violated") && one.contains("\n" + f + "\n"));
         }
         String others = said(repo, r -> {
-            for (String f : List.of("src/postcss.ts", "postcss.md", "web/postcss.config", "node_modules.md", "web/my_node_modules/x.js", "web/node_modules_old/x.js"))
+            for (String f : List.of("src/postcss.ts", "postcss.md", "web/postcss.config", "node_modules.md", "web/my_node_modules/x.js", "web/node_modules_old/x.js",
+                    "browserslist.md", "web/.browserslistrc.bak", "src/browserslist/x.js"))
                 write(r, f, "x\n");
         });
-        check("runner configuration: files that only look like PostCSS's configuration or node_modules leave obligation 2 satisfied", others.startsWith("satisfied"));
+        check("runner configuration: files that only look like PostCSS's configuration, browserslist's or node_modules leave obligation 2 satisfied", others.startsWith("satisfied"));
         try {
             link(repo, "web/__mocks__", "../fakes");
         } catch (UnsupportedOperationException | IOException e) {

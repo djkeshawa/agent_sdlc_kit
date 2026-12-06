@@ -221,7 +221,7 @@ Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `m
 `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
 `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`, `vitest.config.*`,
 `vitest.workspace.*`, `vitest.projects.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`, `postcss.config.*`,
-`.postcssrc*`, `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`,
+`.postcssrc*`, `.browserslistrc`, `browserslist`, `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`,
 `META-INF/services/javax.annotation.processing.Processor`, `.env`, `.env.*`, `__mocks__/**`,
 `node_modules` and `node_modules/**`, at any depth. Some of them change how the tests run with no
 other build file changed: JUnit reads `junit-platform.properties` and the services named in a
@@ -232,7 +232,9 @@ compiles the tests, and such a processor can write or change the classes the tes
 the code under test; and Vitest and Jest take a file in a `__mocks__` folder, found by its place,
 for a module that a test mocks. Vite also reads its PostCSS configuration, which can run code of its
 own; and a test run loads its packages from `node_modules`, so a committed one, or a link in its
-place, replaces what an install would put there. They are matched by their names alone, so a `.env`
+place, replaces what an install would put there. A PostCSS plugin such as autoprefixer reads the
+browsers to build for from `.browserslistrc` or `browserslist` through `fs` only, where the start
+(below) does not count what is read. They are matched by their names alone, so a `.env`
 file that no tool of the test run reads counts too. A file that a runner picks up by its place
 changes what a locked test tests with no other file of the list changed, and a file that does not
 exist yet cannot be locked, so a change that adds or edits a mock in a `__mocks__` folder is
