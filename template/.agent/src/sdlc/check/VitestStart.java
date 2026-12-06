@@ -233,13 +233,13 @@ public final class VitestStart {
                 entries = s.toList();
             }
             for (Path e : entries) {
-                String name = e.getFileName().toString();
+                String name = String.valueOf(e.getFileName());
                 if (name.startsWith(".") && !name.equals(".pnpm") && !name.equals(".bin")) continue;
                 String no = null;
                 if (name.startsWith("@") && Files.isDirectory(e, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                     Files.createDirectory(at.resolve(name));
                     try (java.util.stream.Stream<Path> s = Files.list(e)) {
-                        for (Path p : s.toList()) if (no == null) no = entry(p, at.resolve(name).resolve(p.getFileName().toString()));
+                        for (Path p : s.toList()) if (no == null) no = entry(p, at.resolve(name).resolve(String.valueOf(p.getFileName())));
                     }
                 } else no = entry(e, at.resolve(name));
                 if (no != null) return no;
@@ -396,7 +396,9 @@ public final class VitestStart {
         private static Path existing(Path p) {
             Path at = p, rest = Path.of("");
             while (at != null && !Files.exists(at)) {
-                rest = at.getFileName().resolve(rest);
+                Path name = at.getFileName();
+                if (name == null) return p;
+                rest = name.resolve(rest);
                 at = at.getParent();
             }
             return at == null ? p : real(at.toString()).resolve(rest).normalize();
