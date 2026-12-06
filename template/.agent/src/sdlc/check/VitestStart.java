@@ -116,6 +116,7 @@ public final class VitestStart {
             nodeModuleObject.register = keep(function (specifier) { refuse('a module loader of its own (' + String(specifier) + ')'); }, nodeModuleObject.register);
             // A read through fs of a file of the working folder outside node_modules is answered with the copy's file at the same place, or refused where
             // the copy holds none: as Node's loader, so a loader of the configuration's own reads no file of the change. A read stream opens with fs.open.
+            // A file of the copy outside node_modules that is read is written down: the configuration may take part of itself from it.
             const asPath = (p) => {
               if (p instanceof URL) p = p.href;
               else if (Buffer.isBuffer(p)) p = p.toString();
@@ -130,7 +131,14 @@ public final class VitestStart {
               if (at === undefined) return p;
               let r;
               try { r = real(at); } catch { return p; }
-              if (!inWork(r)) return p;
+              if (!inWork(r)) {
+                if (ofCopy(r)) {
+                  let file = false;
+                  try { file = stat(r).isFile(); } catch {}
+                  if (file) append(to, 'F ' + quote(r) + '\\n');
+                }
+                return p;
+              }
               const there = copy + r.slice(work.length);
               let file = false;
               try { file = stat(there).isFile(); } catch {}
@@ -200,6 +208,7 @@ public final class VitestStart {
             promised(fsObject.promises, 'open', [0], 1);
             nodeModuleObject.syncBuiltinESMExports();
             const inWork = (p) => (p === work || p.startsWith(work + sep)) && !p.slice(work.length).split(sep).includes('node_modules');
+            const ofCopy = (p) => p.startsWith(copy + sep) && !p.slice(copy.length).split(sep).includes('node_modules');
             const path = (url) => {
               let p = toPath(url);
               try { p = real(p); } catch {}
@@ -733,6 +742,7 @@ public final class VitestStart {
                     }
                     case 'V' -> place(p, "Vitest's own loader read it while Vitest started");
                     case 'D' -> place(p, "Vitest asked for it in the working folder while it started, and the check gave it the copy's file");
+                    case 'F' -> place(p, "the configuration read it while Vitest started");
                     case 'X' -> refused(p);
                     case 'M' -> missing.add(p);
                     case 'P' -> {

@@ -618,13 +618,16 @@ final class VitestStartTests {
             Files.writeString(copy.resolve("same.txt"), "copy");
             Files.writeString(work.resolve("added.txt"), "added");
             Files.writeString(work.resolve("node_modules/dep/x.txt"), "dep");
+            Files.createDirectories(copy.resolve("node_modules/dep"));
+            Files.writeString(copy.resolve("data.json"), "data");
+            Files.writeString(copy.resolve("node_modules/dep/y.txt"), "dep2");
             Files.writeString(own.resolve("hooks.mjs"), VitestStart.hooks(list, work, copy));
             Files.writeString(own.resolve("main.mjs"), """
                     import fs, { readFileSync } from 'node:fs';
                     import fsp from 'node:fs/promises';
                     import { join } from 'node:path';
                     import { pathToFileURL } from 'node:url';
-                    const work = process.argv[2], out = [];
+                    const work = process.argv[2], copy = process.argv[3], out = [];
                     const at = (f) => join(work, f);
                     const tryIt = async (name, f) => {
                       try { out.push(name + '=' + String(await f())); } catch (e) { out.push(name + '=' + (String(e && e.message).startsWith('sdlc check:') ? 'refused' : 'failed ' + e.code)); }
@@ -652,19 +655,24 @@ final class VitestStartTests {
                     await tryIt('stat', () => fs.statSync(at('added.txt')).size);
                     await tryIt('renameSync', () => { fs.renameSync(at('added.txt'), join(work, '..', 'own', 'm1')); return 'moved'; });
                     await tryIt('rename', () => fsp.rename(at('added.txt'), join(work, '..', 'own', 'm2')).then(() => 'moved'));
+                    await tryIt('copyRead', () => fsp.readFile(join(copy, 'data.json'), 'utf8'));
+                    await tryIt('copyInstalled', () => readFileSync(join(copy, 'node_modules/dep/y.txt'), 'utf8'));
                     console.log(out.join(' '));
                     """);
             Map<String, String> env = Map.of("NODE_OPTIONS", "");
-            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString(), work.toString());
+            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString(), work.toString(),
+                    copy.toString());
             String lines = Files.isRegularFile(list) ? Files.readString(list) : "";
             String forms = "readFileSync buffer url readFile promises openSync open handle stream copyFileSync copyFile cpSync linkSync blob";
             StringBuilder want = new StringBuilder();
             for (String f : forms.split(" ")) want.append(f).append("=copy ");
             for (String f : forms.split(" ")) want.append(f).append("=refused ");
-            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused");
+            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused copyRead=data copyInstalled=dep2");
             check("vitest start: Node's hook answers a read through fs of a file of the working folder with the copy's file in every form, and refuses one the copy lacks",
                     p.out().strip().equals(want.toString()) && lines.contains("D " + Json.quote(copy.resolve("same.txt").toString()) + "\n")
                     && lines.contains("X " + Json.quote(work.resolve("added.txt").toString()) + "\n") && Files.readString(work.resolve("same.txt")).equals("work") && Files.isRegularFile(work.resolve("added.txt")));
+            check("vitest start: Node's hook writes down each file of the copy that is read through fs, and none of node_modules",
+                    lines.contains("F " + Json.quote(copy.resolve("data.json").toString()) + "\n") && !lines.contains("y.txt"));
         } finally {
             delete(dir);
         }
@@ -770,6 +778,11 @@ final class VitestStartTests {
                 line(ran(repo, r -> write(r, "packages/s/index.js", "x\n"))).equals("violated  " + LINE + FROM_BOTH + "\npackages/s/index.js (Vitest asked for it in the working "
                         + "folder while it started, and the check gave it the copy's file, " + BY + ")\n"));
         check("vitest start: and leaves obligation 2 as it was where the change leaves it alone", line(ran(repo, r -> {})).startsWith("satisfied"));
+        vitestSays(c -> setup(c), c -> HEADER + "F " + Json.quote(c.resolve("src/env.js").toString()) + "\n");
+        check("vitest start: a changed file of the copy that the configuration read through fs while Vitest started is violated",
+                line(ran(repo, r -> write(r, "src/env.js", "x\n"))).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (the configuration read it while Vitest started, "
+                        + BY + ")\n"));
+        check("vitest start: and one the change leaves alone leaves obligation 2 as it was", line(ran(repo, r -> {})).startsWith("satisfied"));
         Start s = starts.isEmpty() ? null : starts.get(0);
         check("vitest start: the plugin and the hook answer a file of the working folder that the copy holds at the same place with the copy's file, and refuse "
                 + "one the copy does not hold", s != null && quoted(s.script(), "copy") != null && s.checkout().equals(Path.of(quoted(s.script(), "copy")))
