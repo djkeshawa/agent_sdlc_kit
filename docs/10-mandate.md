@@ -235,29 +235,51 @@ names them. The check reads two kinds, in the files as they are before the chang
   configuration Vitest finds in a folder above the one it runs in, a `root` given in another file,
   `workspace` given as a path, a setup file or an import named by a package's name (or by a folder
   whose `package.json` names a `main`), `createRequire`, and imports that start with `#`.
-- **What Vitest says it reads (the start).** When the check runs tests, it first asks Vitest. For
+- **What Vitest says it reads (the start).** When the check runs tests, and the text reading found
+  the line `satisfied` (or `unknown` only for values it cannot read), it first asks Vitest. For
   each Vitest project it would run a test in, it starts Vitest once on a copy of the base commit
   that holds nothing of the change, with a reporter of its own that writes what Vitest read and
-  then ends Vitest before any test file is looked for: no test and no global setup runs, and no
-  code of the change runs at all. Vitest reports its configuration file, the files that file
-  imported, the workspace file, and the paths it resolved for `setupFiles`, `globalSetup`,
-  `snapshotSerializers`, `runner`, `snapshotEnvironment`, `diff`, `workspace`, a custom `pool`,
-  `environment` or coverage provider, and the files the configuration loaded with `require`. Say
-  the root `vitest.config.js` names `./src/setup.js` and your tests live in `web/`: Vitest, run in
+  then ends Vitest before any test file is looked for: no test and no global setup runs. Vitest
+  reports its configuration file, the files that file imported, the workspace file, and the paths
+  it resolved for `setupFiles`, `globalSetup`, `snapshotSerializers`, `runner`,
+  `snapshotEnvironment`, `diff`, `workspace`, a custom `pool`, `environment` or coverage provider,
+  the files the configuration loaded with `require`, and the modules its own loader holds. Say the
+  root `vitest.config.js` names `./src/setup.js` and your tests live in `web/`: Vitest, run in
   `web/`, finds that configuration above it and loads `web/src/setup.js`, which the text reading
   does not see. A change to `web/src/setup.js` now makes the line `violated`: `web/src/setup.js
-  (Vitest loads it with setupFiles, by Vitest's own account of the code before the change)`. The
-  same goes for a setup file in a package of the repository that `node_modules` links to
-  (`@acme/test-setup` leading to `packages/test-setup/index.js`), `workspace` given as a path,
-  a `root` in another file, an import through `#` or a folder's `main`, and `createRequire`. The
-  line is `unknown`, and no test runs, where Vitest gives no account (not installed, it fails),
+  (Vitest loads it with setupFiles, by Vitest's own account of the code before the change)`.
+
+  Two more things keep the change's code out of the start. Node runs with a hook of the check's
+  own, which writes down every file Node loads and refuses any file of your working folder outside
+  `node_modules`. And the copy gets `node_modules` folders of its own: they link the packages you
+  installed, but a package of the repository that `node_modules` links into your working folder
+  (`@repo/test-config` leading to `packages/test-config`) is linked to the same folder of the copy.
+  Say `vitest.config.js` imports `@repo/test-config` and the change edits
+  `packages/test-config/index.js`: Vitest, started on the copy, loads that package as it was before
+  the change, and the line is `violated`: `packages/test-config/index.js (Node loaded it while
+  Vitest started, by Vitest's own account of the code before the change)`. The same goes for a
+  dynamic `import()` with a computed path, `workspace` given as a path, a `root` in another file,
+  an import through `#` or a folder's `main`, and `createRequire`. The check removes these folders
+  when Vitest ends; your test runs still use your own `node_modules`.
+
+  The line is `unknown`, and no test runs, where Vitest gives no account (not installed, it fails),
   where the configuration it took lies outside the copy (a `vitest.config.js` in the temporary
   folder above the copy is not believed), where it names a folder and the change touches a file in
-  it, or a file of your working folder that git does not track. The start only raises the line: it
-  never turns `violated` or `unknown` into `satisfied`. It does not see a file that the change adds
-  and that the configuration would take up (a new project matched by a glob, a new file in the place
-  of an import), what a setup file imports, installed packages, or a file the configuration reads
-  with its own code; it was proven with Vitest 3.2.4 only.
+  it, a file of your working folder that git does not track, or one the change does not touch (the
+  check cannot tell what else Vitest read there). It is also `unknown`, without a start, when your
+  `NODE_OPTIONS` loads a script into Node (`--require`, `--import`, `--loader`), which would run
+  before the hook, and when your temporary folder lies inside the repository. The start only raises
+  the line: it never turns `violated` or `unknown` into `satisfied`.
+
+  What it promises: in the start, neither Node nor Vitest's own loader loads a file that git tracks
+  and that the change touches. What it does not see: a file that the change adds and that the
+  configuration would take up (a new project matched by a glob, a new file in the place of an
+  import), what a setup file imports, installed packages, a file in `node_modules` that git does
+  not track even where it holds the change's code (an install copied from your working folder, a
+  package of the repository hard-linked or copied in), files in the folders above the copy, where
+  Node and Vite also look, and a file the configuration reads with `fs`. A Node without
+  `module.registerHooks` and Yarn Plug'n'Play (no `node_modules`) make the line `unknown`. It was
+  proven with Vitest 3.2.4 and Node 26 only.
 - **Parent and module POMs under another name.** Maven builds a project with its parent. Say
   `pom.xml` holds `<parent>...<relativePath>build/parent.xml</relativePath></parent>`. A change to
   `build/parent.xml` (one that adds a `testResource` that maps a folder of fixtures into

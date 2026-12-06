@@ -118,8 +118,8 @@ working tree that are not committed are part of the change; files that git ignor
 `unknown` or `not run`, and says where the fact comes from: *independent* (read from git
 alone) or *candidate-influenced* (the result of running the change's own build). Where the verifier
 runs tests with Vitest, obligation 2 is read from git and from Vitest itself, started on the code
-before the change (the start, below); no code of the change runs in it, so it is still
-independent, and its line says that it comes from both. An obligation
+before the change (the start, below); no file that git tracks and the change touches is loaded in
+it, so it is still independent, and its line says that it comes from both. An obligation
 is `not run` when the verifier was asked to run no test. That holds for obligations 3 to 5 also
 when a build file changed; obligation 2 is then still `violated`.
 
@@ -387,52 +387,95 @@ package, or by a folder whose `package.json` names a `main`; a file loaded throu
 `createRequire`, and an import that starts with `#`, which the `imports` of a `package.json` map.
 Where it runs tests, the start below reads them as Vitest reports them.
 
-The start. Where the verifier runs tests, and obligation 2 is not `violated` by the rules above, it
-asks Vitest which files it reads before it runs anything of the change. For each Vitest project
-that it would run a test in (the project of a scenario, of a `mustStayTrue` test or of a changed
-test file), it starts Vitest once, in that project's folder of a copy of the base commit that holds
-nothing of the change, with the packages linked as for its test runs, with a reporter of its own
-and with a filter that names no file. When Vitest has read its configuration, the reporter writes
-what Vitest says it read and ends the process: no test file is looked for, and no test and no
-global setup runs; the only code that runs is the code before the change (the configuration and
+The start. Where the verifier runs tests, and obligation 2 is `satisfied` by the rules above, or
+`unknown` only for values that the text reading cannot read, it asks Vitest which files it reads
+before it runs anything of the change. For each Vitest project that it would run a test in (the
+project of a scenario, of a `mustStayTrue` test or of a changed test file), it starts Vitest once,
+in that project's folder of a copy of the base commit that holds nothing of the change, with
+`node_modules` folders of its own (below), with a hook of its own in Node, with a reporter of its
+own and with a filter that names no file. When Vitest has read its configuration, the reporter
+writes what Vitest says it read and ends the process: no test file is looked for, and no test and
+no global setup runs; the only code that runs is the code before the change (the configuration and
 its plugins). The reporter writes, for the configuration and for each project: the configuration
 file that Vitest took; the files that the configuration imported, as Vite counts them
 (`configFileDependencies`); the workspace file; the paths that Vitest resolved for `setupFiles`,
 `globalSetup`, `snapshotSerializers`, `runner`, `snapshotEnvironment`, `diff` and `workspace`, and
 for a `pool` or a coverage provider (`coverage.customProviderModule`) given as a path; an
-`environment` given as a path, read from the project's root as Vitest reads it; and each file
-loaded with `require` in Vitest's process by then (`createRequire`). A path in the copy is the
-repository's path. A path that leads, through the linked `node_modules`, to a file of the working
-folder that git tracks (a package of the repository) is that file's path. A path in an installed
-package is not counted. A changed file, on either side of the change, at such a path makes
-obligation 2 `violated`, and the line names the file, what Vitest read it as and that this is
-Vitest's own account of the code before the change: `src/setup.js (Vitest loads it with
-setupFiles, by Vitest's own account of the code before the change)`. Obligation 2 is `unknown`,
-and the tests do not run, where Vitest gives no such account (it is not installed, it fails or
-does not end in time, its account cannot be read, or the account lacks a field the verifier reads:
-its version, its projects, the files loaded with `require`, and for the configuration and each
-project its root, its configuration file, what it imported, `setupFiles` and `globalSetup`); where the configuration that Vitest took is outside
-the copy (Vitest looks for one in the folders above, and above the copy is a temporary folder, so
-a file there is not believed); where a path it names is a folder in which the change touches a
-file; where a path leads to a file of the working folder that git does not track or that it
-ignores; where a path is outside the repository and outside any `node_modules` folder; and where a
-key that the verifier reads as a path is not resolved to one. The start only raises: a `violated`
-or `unknown` of the text reading stays; where Vitest's account names no changed file, obligation 2
-is what the text reading made it, and a value that the text reading cannot read still lets the
-tests run as above. Where the start ran, the line of obligation 2 says that its fact comes from git
-and from Vitest, started on the code before the change.
+`environment` given as a path, read from the project's root as Vitest reads it; each file loaded
+with `require` in Vitest's process by then (`createRequire`); and the modules that Vitest's own
+loader holds, which Node does not see (Vite's module graph and the module cache of Vitest's
+runner).
 
-The start does not say that Vitest reads no changed file where obligation 2 is `satisfied`. It does
-not see: a file that the change adds and that the configuration before the change would take up (a
-new file that a glob of `projects` matches, a new file in the place of a file that the
-configuration imports), as Vitest takes it up only on the code after the change, and such a file
-can run in Vitest's process before a reporter does; what a setup file imports; a file of an
-installed package; a file that the configuration reads with its own code (with `fs`, or an ES
-module that it loads by a path it computes); a file that a test file names for itself (an
-environment in a comment); other runners. It does not say that the test runs read the packages
-that it read: they link the `node_modules` of the working folder, as the start does. It was proven
-with Vitest 3.2.4 only; it reads Vitest's fields where they are, not by the version, and an
-account without them is none.
+The hook. Node runs Vitest with a hook of the verifier's own (`module.registerHooks`, loaded with
+`--import`), which writes down each file that Node resolves or loads, with `import`, a dynamic
+`import()`, `require` or `createRequire`, and counts it as a path that Vitest names. The hook
+refuses a file whose real path is in the working folder outside any `node_modules` folder: Node
+does not load it, and Vitest fails where it asked for it. A refused file that git tracks and the
+change touches makes obligation 2 `violated`: `packages/test-config/index.js (Vitest, started on
+the code before the change, asked for this file, which the change touches: the check refused it,
+so it did not run)`.
+
+The `node_modules` of the start. In the copy, the start makes `node_modules` folders of its own, in
+the project's folder and in each folder above it up to the copy's top where the working folder has
+one. Each entry in them links to the same entry of the working folder (`.pnpm` and `.bin` too;
+other entries whose name starts with `.` are left out), save a package of the repository: an entry
+whose real path is a folder of the working folder outside `node_modules`
+(`node_modules/@repo/test-config` leading to `packages/test-config`) links to the same folder of
+the copy, so Node reads
+that package as it was before the change. The same is done in a `node_modules` folder inside such a
+package and inside `.pnpm`, up to 1000 folders. The start removes these folders when Vitest ends,
+also when it fails. The test runs do not use them: they link the `node_modules` of the working
+folder.
+
+A path in the copy is the repository's path. A path that leads, through a link of `node_modules`,
+to a file of the working folder that git tracks is that file's path. A path in an installed package
+is not counted. A changed file, on either side of the change, at such a path makes obligation 2
+`violated`, and the line names the file, what Vitest read it as and that this is Vitest's own
+account of the code before the change: `src/setup.js (Vitest loads it with setupFiles, by Vitest's
+own account of the code before the change)`. Obligation 2 is `unknown`, and the tests do not run,
+where Vitest gives no such account (it is not installed, it fails or does not end in time, its
+account cannot be read, or the account lacks a field the verifier reads: its version, its
+projects, the files loaded with `require`, the modules of Vitest's own loader, and for the
+configuration and each project its root, its configuration file, what it imported, `setupFiles`
+and `globalSetup`); where the hook wrote no list of the files Node loaded, or a list that does not
+start as the hook starts it (a Node without `module.registerHooks`); where the configuration that
+Vitest took is outside the copy (Vitest looks for one in the folders above, and above the copy is a
+temporary folder, so a file there is not believed); where a path it names is a folder in which the
+change touches a file; where the hook refused a file that git does not track or that the change
+does not touch (Vitest then gives no account of what it reads after it); where a path leads to a
+file of the working folder that git does not track or that it ignores; where a path leads to a file
+of the working folder outside `node_modules` that the change does not touch (the verifier does not
+know what else Vitest read there); where a path is outside the repository and outside any
+`node_modules` folder; where a key that the verifier reads as a path is not resolved to one; and
+where the `node_modules` of the start cannot be made or need more than 1000 folders. Where Vitest
+fails because a file is missing in the copy (the entry of a package of the repository that is
+built and not committed, say), the line names that file. The verifier does not start Vitest, and
+obligation 2 is `unknown`, where `NODE_OPTIONS` loads a script into Node (`--require`, `--import`,
+`--loader`, `--experimental-loader`, `-r`), as it would run before the hook, and where the copy
+lies in the repository's working folder. The start only raises: a `violated` or `unknown` of the
+text reading stays; where Vitest's account names no changed file, obligation 2 is what the text
+reading made it, and a value that the text reading cannot read still lets the tests run as above.
+Where the start ran, the line of obligation 2 says that its fact comes from git and from Vitest,
+started on the code before the change.
+
+What the start says is this: in the start, neither Node nor Vitest's own loader loads a file that
+git tracks and that the change touches; where one would, obligation 2 is `violated` or `unknown`.
+It does not say that Vitest reads no changed file where obligation 2 is `satisfied`. It does not
+see: a file that the change adds and that the configuration before the change would take up (a new
+file that a glob of `projects` matches, a new file in the place of a file that the configuration
+imports), as Vitest takes it up only on the code after the change, and such a file can run in
+Vitest's process before a reporter does; what a setup file imports; a file in a `node_modules`
+folder that git does not track, also where it holds code of the change (an install copied from the
+working folder, a package of the repository hard-linked or copied into `node_modules`); a file of
+an installed package; a file in the folders above the copy, where Node and Vite also look for
+packages and configuration; a file that the configuration reads with its own code without loading
+it (with `fs`); a file that a test file names for itself (an environment in a comment); other
+runners. A Node without `module.registerHooks` makes obligation 2 `unknown`, and so does Yarn
+Plug'n'Play, which makes no `node_modules` folder for the start to link (Vitest is not found). It
+does not say that the test runs read the packages that it read: they link the `node_modules` of
+the working folder, where a package of the repository is as the change leaves it. It was proven
+with Vitest 3.2.4 and Node 26 only; it reads Vitest's fields where they are, not by the version,
+and an account without them is none.
 
 A POM that a `pom.xml` names under another name is the other: the file that it names as its parent
 with `relativePath`, and a file that it names with `module` (or `subproject`, as Maven 4 writes
