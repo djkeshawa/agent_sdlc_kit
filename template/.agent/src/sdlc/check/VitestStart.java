@@ -537,6 +537,35 @@ public final class VitestStart {
             // bundles the configuration), reads each chain now, under the gates, all at once between S and E in the list. Each folder, with why not
             // where it could not.
             const TSCONFIGS = @TSCONFIGS@;
+            // A chain that is broken in the code before the change fails each transform in the test runs too; what the change would have to touch
+            // to mend it, from tsconfck's error (Vite 7 bundles tsconfck 3): its code, the tsconfig file it names, and for an extends it could not
+            // resolve, the paths require.resolve tries for a path, or the folder Node finds for a package's name, through the start's node_modules.
+            const broken = (e) => {
+              const why = 'Vite failed on a stand-in TypeScript file: ' + String(firstLine(e)).split('\\n')[0];
+              if (!e || typeof e.code !== 'string' || typeof e.tsconfigFile !== 'string' || !isAbsolute(e.tsconfigFile)) return why;
+              const out = { why, code: e.code, file: e.tsconfigFile };
+              if (e.code === 'PARSE_FILE') out.missing = !!(e.cause && (e.cause.code === 'ENOENT' || e.cause.code === 'ENOTDIR'));
+              if (e.code !== 'EXTENDS_RESOLVE') return out;
+              const head = 'failed to resolve "extends":"', tail = '" in ' + e.tsconfigFile, m = String(e.message);
+              if (!m.startsWith(head) || !m.endsWith(tail) || m.length < head.length + tail.length + 1) return why;
+              const named = m.slice(head.length, m.length - tail.length);
+              out.extends = named;
+              if (named[0] === '.' || isAbsolute(named)) {
+                const at = resolvePath(dirname(e.tsconfigFile), named);
+                out.folder = at;
+                out.tried = ['', ...Object.keys(createRequire(e.tsconfigFile).extensions)].map((x) => at + x);
+                return out;
+              }
+              let folder = null;
+              for (let at = dirname(e.tsconfigFile); ; at = dirname(at)) {
+                if (!at.endsWith(sep + 'node_modules')) {
+                  try { if (statSync(join(at, 'node_modules', nameOf(named))).isDirectory()) folder = real(join(at, 'node_modules', nameOf(named))); } catch {}
+                }
+                if (folder !== null || dirname(at) === at) break;
+              }
+              out.package = { name: nameOf(named), folder };
+              return out;
+            };
             const tsconfigOf = async (vite, configs) => {
               const folders = new Set(TSCONFIGS.map((f) => join(copy, f)));
               for (const c of configs) if (c && typeof c.configFile === 'string') folders.add(dirname(c.configFile));
@@ -548,7 +577,7 @@ public final class VitestStart {
               append(to, 'S "ts"\\n');
               try {
                 await Promise.all([...folders].map((folder) => vite.transformWithEsbuild('', join(folder, 'sdlc-check-stand-in.ts')).catch((e) => {
-                  out[folder] = 'Vite failed on a stand-in TypeScript file: ' + String(firstLine(e)).split('\\n')[0];
+                  out[folder] = broken(e);
                 })));
               } finally {
                 append(to, 'E "ts"\\n');
@@ -982,7 +1011,8 @@ public final class VitestStart {
                     configs.add(c);
                 }
                 required = strings(top.get("required"));
-                if (!(top.get("tsconfig") instanceof Map<?, ?> folders) || !folders.values().stream().allMatch(v -> v == null || v instanceof String)) {
+                if (!(top.get("tsconfig") instanceof Map<?, ?> folders)
+                        || !folders.values().stream().allMatch(v -> v == null || v instanceof String || v instanceof Map<?, ?> b && b.get("why") instanceof String)) {
                     return "its account does not say whether Vite read the tsconfig.json of each folder";
                 }
                 tsconfigs = sdlc.util.Json.map(folders);
@@ -1018,10 +1048,66 @@ public final class VitestStart {
             }
             for (String file : required) place(file, "Vitest's configuration loads it with require");
             for (Map.Entry<String, Object> e : tsconfigs.entrySet()) {
-                if (!(e.getValue() instanceof String why)) continue;
+                String why, mend = null;
+                if (e.getValue() instanceof String w) why = w;
+                else if (e.getValue() instanceof Map<?, ?> b) {
+                    Map<String, Object> broken = sdlc.util.Json.map(b);
+                    why = (String) broken.get("why");
+                    mend = mends(broken);
+                    if (mend != null && mend.isEmpty()) continue;
+                } else continue;
                 String folder = real(e.getKey()).equals(pure) ? "the top folder" : ours(e.getKey());
                 unknown.add(sdlc.util.SafeOut.clean(folder) + " (Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test "
-                        + "runs, and the check could not have it read them while Vitest started: " + shown(ours(why), 300) + ")");
+                        + "runs, and the check could not have it read them while Vitest started: " + shown(ours(why), 300) + (mend == null ? ""
+                        : "; the chain is broken in the code before the change, and the change touches " + sdlc.util.SafeOut.clean(mend) + ", which could mend it") + ")");
+            }
+            return null;
+        }
+
+        // A tsconfig chain that is broken in the code before the change: each transform under it fails in the test runs too, unless the change mends
+        // it. "" where the change cannot (a file that is no JSON: what was read of the chain is in the list, the tsconfig.json itself is a build file;
+        // an extends that resolves to nothing the change touches), the changed path that could mend it, or null where the check cannot say (another
+        // failure, or one it cannot read).
+        private String mends(Map<String, Object> b) {
+            if (!(b.get("code") instanceof String code) || !(b.get("file") instanceof String file)) return null;
+            if (code.equals("PARSE_FILE")) {
+                if (!(b.get("missing") instanceof Boolean missing)) return null;
+                return missing ? touching(List.of(file), null) : "";
+            }
+            if (!code.equals("EXTENDS_RESOLVE")) return null;
+            if (b.get("package") instanceof Map<?, ?> pkg) {
+                if (!pkg.containsKey("folder")) return null;
+                if (pkg.get("folder") == null) return "";
+                if (!(pkg.get("folder") instanceof String folder)) return null;
+                String rel = repository(folder);
+                return rel == null || installed(Path.of(rel)) ? "" : touching(List.of(), folder);
+            }
+            if (!(b.get("folder") instanceof String folder) || !(b.get("tried") instanceof List<?> tried) || !tried.stream().allMatch(String.class::isInstance)) return null;
+            return touching(strings(tried), folder);
+        }
+
+        // The changed path that is one of these files, lies in this folder, or is a link on the way to one of them; "" where none is.
+        private String touching(List<String> files, String folder) {
+            List<String> targets = new ArrayList<>();
+            for (String f : files) {
+                String rel = repository(f);
+                if (rel != null) targets.add(rel);
+            }
+            String inside = folder == null ? null : repository(folder);
+            for (String c : changed) {
+                if (targets.contains(c) || inside != null && (inside.isEmpty() || c.equals(inside) || c.startsWith(inside + "/"))) return c;
+                for (String t : inside == null ? targets : java.util.stream.Stream.concat(targets.stream(), java.util.stream.Stream.of(inside)).toList()) {
+                    if (t.startsWith(c + "/")) return c;
+                }
+            }
+            return "";
+        }
+
+        // The path of a file of the copy or of the working folder, as the repository names it; null where it lies in neither.
+        private String repository(String file) {
+            Path p = Path.of(file).normalize(), root = real(Ctx.root.toString());
+            for (Path base : List.of(pure, real(pure.toString()), root)) {
+                if (p.startsWith(base)) return base.relativize(p).toString().replace('\\', '/');
             }
             return null;
         }
