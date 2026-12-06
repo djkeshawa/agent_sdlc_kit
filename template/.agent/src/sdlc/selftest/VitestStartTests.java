@@ -226,7 +226,7 @@ final class VitestStartTests {
             write(copy, "same.js", "// same.js\n");
             Files.createDirectories(copy.resolve("was-folder.js"));
             String script = VitestStart.script(list, work, copy, own.resolve("failed.txt"), own.resolve("start.json"), Map.of());
-            Files.writeString(own.resolve("plugin.mjs"), script.substring(0, script.indexOf("let ctx, report;")) + """
+            Files.writeString(own.resolve("plugin.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
                     const out = [];
                     const vite = { resolve: async (source) => ({ id: source }) };
                     const r = await plugin.resolveId.call(vite, '/@fs' + work + '/same.js?raw=1#top', undefined, {});
@@ -284,7 +284,7 @@ final class VitestStartTests {
             write(copy, "sub/package.json", "{\"name\":\"self-pkg\",\"exports\":\"./pre.mjs\",\"imports\":{\"#pre\":\"./pre.mjs\"}}\n");
             String script = VitestStart.script(own.resolve("loaded.txt"), dir.resolve("work"), copy, own.resolve("failed.txt"), own.resolve("start.json"),
                     Map.of("src/a.test.js", List.of("far"), "sub/c.test.js", List.of("repo", "node")));
-            Files.writeString(own.resolve("late.mjs"), script.substring(0, script.indexOf("let ctx, report;")) + """
+            Files.writeString(own.resolve("late.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
                     const { existsSync } = await import('node:fs');
                     const resolveId = async (id) => id === 'vitest-environment-repo' ? { id: join(copy, 'sub/env.js') } : isAbsolute(id) && existsSync(id) ? { id } : null;
                     const project = (root, config) => ({ config: { root, ...config }, vitenode: { resolveId } });
@@ -355,7 +355,7 @@ final class VitestStartTests {
     // An account as the reporter writes it: one project, its root the copy; setupFiles and the other values as given.
     private static String account(Path checkout, String configFile, List<String> setupFiles, List<String> deps, List<String> required, String more) {
         String config = "{\"configFile\":" + (configFile == null ? "null" : Json.quote(configFile)) + ",\"dependencies\":" + list(deps) + ",\"root\":" + Json.quote(checkout.toString())
-                + ",\"named\":{\"setupFiles\":" + list(setupFiles) + ",\"globalSetup\":[]" + more + "},\"late\":[],\"graph\":[],\"cache\":[],\"own\":false}";
+                + ",\"named\":{\"setupFiles\":" + list(setupFiles) + ",\"globalSetup\":[]" + more + "},\"css\":null,\"late\":[],\"graph\":[],\"cache\":[],\"own\":false}";
         return "{\"version\":\"3.2.4\",\"top\":" + config + ",\"workspaceFile\":null,\"projects\":[" + config + "],\"required\":" + list(required) + "}";
     }
 
@@ -815,6 +815,7 @@ final class VitestStartTests {
                 && s.script().contains("const there = copy + p.slice(work.length);") && s.script().contains("return { ...r, id: there + (rest ? rest[0] : '') };")
                 && s.script().contains("if (there === undefined) {\n      gate(r.id);") && s.hooks().contains("const there = copy + p.slice(work.length);")
                 && s.hooks().contains("return { ...r, url: toURL(there).href };") && s.hooks().contains("load(url, context, next) { seen('L', url);"));
+        css(repo);
         String pkg = repo.resolve("packages/s/index.js").toString();
         vitestSays(c -> setup(c), c -> HEADER + "V " + Json.quote(pkg) + "\n");
         check("vitest start: a file of the working folder that Vitest's own loader read is unknown",
@@ -841,6 +842,80 @@ final class VitestStartTests {
                 line(ran(repo, r -> {})).contains("it failed: " + "x".repeat(300) + "...)"));
         vitestSays(c -> null, c -> HEADER, c -> "\u0007 bell");
         check("vitest start: a control character in the error is shown as ?", line(ran(repo, r -> {})).contains("it failed: ? bell)"));
+    }
+
+    // What Vite loads only when it transforms CSS: the start has Vite load its PostCSS configuration for a stand-in, between S and E in the list.
+    private static void css(Path repo) throws IOException {
+        Step touch = r -> write(r, "src/env.js", "x\n");
+        Function<Path, String> env = c -> Json.quote(c.resolve("src/env.js").toString());
+        vitestSays(c -> setup(c), c -> HEADER + "S \"css\"\nL " + env.apply(c) + "\nE \"css\"\n");
+        check("vitest start: a changed file that Node loaded while Vite loaded its PostCSS configuration for the stand-in is violated",
+                line(ran(repo, touch)).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (Vite loads it with the PostCSS configuration, when it transforms CSS in "
+                        + "the test runs, " + BY + ")\n"));
+        vitestSays(c -> setup(c), c -> HEADER + "S \"css\"\nF " + env.apply(c) + "\nE \"css\"\n");
+        check("vitest start: a changed file that a PostCSS plugin read through fs for the stand-in (a scan of the sources) leaves obligation 2 as it was",
+                line(ran(repo, touch)).startsWith("satisfied"));
+        vitestSays(c -> setup(c), c -> HEADER + "S \"css\"\nE \"css\"\nF " + env.apply(c) + "\n");
+        check("vitest start: after the stand-in, a changed file read through fs counts again",
+                line(ran(repo, touch)).contains("src/env.js (the configuration read it while Vitest started, " + BY + ")"));
+        String tail = "\"late\":[],\"graph\":[],\"cache\":[],\"own\":false}]";
+        vitestSays(c -> setup(c).replace("\"css\":null," + tail, "\"css\":" + Json.quote("Vite failed on a stand-in CSS file: Failed to load PostCSS config (searchPath: "
+                + c + "): [Error] no \u0007") + "," + tail));
+        check("vitest start: where Vite could not load its PostCSS configuration for the stand-in, obligation 2 is unknown, with the first line of why",
+                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\nthe top folder (Vite loads its PostCSS configuration, and what that loads, only "
+                        + "when it transforms CSS in the test runs, and the check could not have it load them while Vitest started: Vite failed on a stand-in CSS file: "
+                        + "Failed to load PostCSS config (searchPath: the copy): [Error] no ?)\n"));
+        for (String bad : List.of("", "1", "[]")) {
+            vitestSays(c -> setup(c).replace("\"css\":null," + tail, (bad.isEmpty() ? "" : "\"css\":" + bad + ",") + tail));
+            check("vitest start: an account that does not say whether Vite loaded its PostCSS configuration is no account (" + bad + ")",
+                    line(ran(repo, r -> {})).contains("gave no account of the files it reads: its account does not say whether Vite loaded its PostCSS configuration)"));
+        }
+        Start s = starts.isEmpty() ? null : starts.get(0);
+        check("vitest start: the script has Vite, as Vitest imports it, load the PostCSS configuration of each project",
+                s != null && s.script().contains("vite = await import(pathToFileURL(createRequire(vitestNode).resolve('vite')).href);")
+                && s.script().contains("out.css = await cssOf(vite, p);"));
+        cssRuns();
+    }
+
+    // The start's stand-in CSS file, run in Node on stand-ins in place of Vite's: the script up to where it starts Vitest.
+    private static void cssRuns() throws IOException {
+        Path dir = Files.createTempDirectory("sdlc-css").toRealPath();
+        try {
+            if (Proc.WINDOWS || Proc.run(dir, "node", "--version").code() == 127) {
+                System.out.println("(the start's stand-in CSS file was not run in Node: node is not on the PATH, or this is Windows)");
+                return;
+            }
+            Path own = dir.resolve("own"), list = own.resolve("loaded.txt");
+            Files.createDirectories(own);
+            Files.writeString(list, "");
+            String script = VitestStart.script(list, dir.resolve("work"), dir.resolve("copy"), own.resolve("failed.txt"), own.resolve("start.json"), Map.of());
+            Files.writeString(own.resolve("css.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
+                    const out = [], one = { root: '/r1' }, two = { root: '/r2' };
+                    const vite = { version: '7.3.8', preprocessCSS: async (code, file, config) => {
+                      append(to, 'L "' + file + '"\\n');
+                      out.push(JSON.stringify([code, file, config.root]));
+                      if (config === two) throw new Error('Failed to load PostCSS config: [Error] no\\n  at x');
+                      return { code: '' };
+                    } };
+                    const project = (root, config) => ({ config: { root }, vite: { config } });
+                    out.push(await cssOf(vite, project('/p1', one)), await cssOf(vite, project('/p2', one)), await cssOf(vite, project('/p3', two)));
+                    out.push(await cssOf({ version: '4.5.0' }, project('/p4', one)), await cssOf('Vite cannot be loaded', project('/p5', one)));
+                    out.push(await cssOf(vite, { config: { root: '/p6' }, get vite() { throw new Error('none'); } }));
+                    console.log(out.join('|'));
+                    """);
+            Proc p = Proc.runWithEnv(own, Map.of("NODE_OPTIONS", ""), null, 60, "node", own.resolve("css.mjs").toString());
+            String lines = Files.readString(list), said = p.out().strip();
+            check("vitest start: in Node the start calls Vite's preprocessCSS with nothing, on a stand-in under the project's root that no file holds, with the "
+                    + "project's configuration of Vite, once for each configuration, between S and E in the list",
+                    said.startsWith("[\"\",\"/p1/sdlc-check-stand-in.css\",\"/r1\"]|[\"\",\"/p3/sdlc-check-stand-in.css\",\"/r2\"]|||Vite failed on a stand-in CSS file: ")
+                    && lines.equals("S \"css\"\nL \"/p1/sdlc-check-stand-in.css\"\nE \"css\"\nS \"css\"\nL \"/p3/sdlc-check-stand-in.css\"\nE \"css\"\n"));
+            check("vitest start: where Vite fails on the stand-in, the start says why in a line, and ends the stand-in in the list",
+                    said.contains("|Vite failed on a stand-in CSS file: Failed to load PostCSS config: [Error] no|"));
+            check("vitest start: a Vite without preprocessCSS is named by its version, and one that could not be loaded says so",
+                    said.endsWith("|Vite 4.5.0 has no preprocessCSS|Vite cannot be loaded|the project has no configuration of Vite"));
+        } finally {
+            delete(dir);
+        }
     }
 
     // NODE_OPTIONS: only options that cannot name code let Vitest start; a quote, a backslash or any other option keeps it from starting.

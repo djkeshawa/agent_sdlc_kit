@@ -436,12 +436,37 @@ public final class VitestStart {
               if (first && typeof first.text === 'string') return first.text;
               return e && typeof e.message === 'string' ? e.message : e;
             };
-            let ctx, report;
+            // What Vite loads only when it transforms a CSS file, in the test runs: its PostCSS configuration, what that imports and what its plugins
+            // load (a Tailwind configuration, say). Vite's own preprocessCSS, on an empty stand-in that no file holds, loads them now, under the gates,
+            // once for each configuration of Vite; its plugins then run on nothing. The list marks where it begins and ends: what a plugin reads
+            // through fs there (a scan of the sources) is not counted, what Node loads there is.
+            const css = new Map();
+            const cssOf = async (vite, p) => {
+              if (typeof vite === 'string') return vite;
+              if (typeof vite.preprocessCSS !== 'function') return 'Vite ' + vite.version + ' has no preprocessCSS';
+              const s = server(p), config = s && s.config;
+              if (!config || typeof p.config.root !== 'string') return 'the project has no configuration of Vite';
+              if (!css.has(config)) {
+                let why = null;
+                append(to, 'S "css"\\n');
+                try {
+                  await vite.preprocessCSS('', join(p.config.root, 'sdlc-check-stand-in.css'), config);
+                } catch (e) {
+                  why = 'Vite failed on a stand-in CSS file: ' + String(firstLine(e)).split('\\n')[0];
+                } finally {
+                  append(to, 'E "css"\\n');
+                }
+                css.set(config, why);
+              }
+              return css.get(config);
+            };
+            let ctx, report, vite, vitestNode;
             try {
               env.TEST = 'true';
               env.VITEST = 'true';
               env.NODE_ENV ??= 'test';
-              const api = await import(pathToFileURL(createRequire(join(process.cwd(), 'sdlc-start.js')).resolve('vitest/node')).href);
+              vitestNode = createRequire(join(process.cwd(), 'sdlc-start.js')).resolve('vitest/node');
+              const api = await import(pathToFileURL(vitestNode).href);
               if (typeof api.createVitest !== 'function') failed('vitest/node has no createVitest');
               ctx = await api.createVitest('test', { watch: false, run: true, reporters: ['junit'] }, { plugins: [plugin] });
               if (!Array.isArray(ctx.projects)) failed('Vitest has no list of its projects');
@@ -452,6 +477,12 @@ public final class VitestStart {
             } catch (e) {
               failed(firstLine(e));
             }
+            // Vite as Vitest imports it, from vitest/node; or why not.
+            try {
+              vite = await import(pathToFileURL(createRequire(vitestNode).resolve('vite')).href);
+            } catch (e) {
+              vite = 'Vite cannot be loaded as Vitest loads it: ' + String(firstLine(e)).split('\\n')[0];
+            }
             try {
               const root = server(ctx);
               report = { version: ctx.version, top: of(ctx.config, root, ctx.runner) };
@@ -461,6 +492,7 @@ public final class VitestStart {
                 const s = server(p), out = of(p.config, s, p.runner);
                 out.own = s !== root || p.runner !== ctx.runner;
                 out.late = await late(p);
+                out.css = await cssOf(vite, p);
                 report.projects.push(out);
               }
               report.required = Object.keys(createRequire(import.meta.url).cache);
@@ -578,7 +610,11 @@ public final class VitestStart {
     }
 
     private static String shown(String o) {
-        return sdlc.util.SafeOut.clean(o.codePointCount(0, o.length()) > 60 ? o.substring(0, o.offsetByCodePoints(0, 60)) + "..." : o);
+        return shown(o, 60);
+    }
+
+    private static String shown(String o, int most) {
+        return sdlc.util.SafeOut.clean(o.codePointCount(0, o.length()) > most ? o.substring(0, o.offsetByCodePoints(0, most)) + "..." : o);
     }
 
     private static void start(Path pure, String project, Map<String, List<String>> docblocks, int timeout, Reading r) {
@@ -744,15 +780,23 @@ public final class VitestStart {
                             + "which goes round the check's gates: the check refused it)");
                 }
             }
+            // Between S and E, Vite loaded its PostCSS configuration for a stand-in: what Node loads there counts, what a plugin reads through fs
+            // there (a scan of the sources) does not.
+            boolean standIn = false;
             for (String line : lines.subList(1, lines.size())) {
                 if (!(json(line) instanceof String p)) return "a line of its list of the files Node loaded cannot be read";
                 switch (line.charAt(0)) {
                     case 'R', 'L' -> {
-                        if (!mine(p)) place(p, "Node loaded it while Vitest started");
+                        if (!mine(p)) place(p, standIn ? "Vite loads it with the PostCSS configuration, when it transforms CSS in the test runs"
+                                : "Node loaded it while Vitest started");
                     }
                     case 'V' -> place(p, "Vitest's own loader read it while Vitest started");
                     case 'D' -> place(p, "Vitest asked for it in the working folder while it started, and the check gave it the copy's file");
-                    case 'F' -> place(p, "the configuration read it while Vitest started");
+                    case 'F' -> {
+                        if (!standIn) place(p, "the configuration read it while Vitest started");
+                    }
+                    case 'S' -> standIn = true;
+                    case 'E' -> standIn = false;
                     case 'X' -> refused(p);
                     case 'M' -> missing.add(p);
                     case 'P', 'B' -> {
@@ -810,6 +854,9 @@ public final class VitestStart {
                     if (!(c.get("late") instanceof List<?> late) || !late.stream().allMatch(Reading::wellFormed)) {
                         return "its account does not say what Vitest resolves only when it runs a test";
                     }
+                    if (!c.containsKey("css") || !(c.get("css") == null || c.get("css") instanceof String)) {
+                        return "its account does not say whether Vite loaded its PostCSS configuration";
+                    }
                     configs.add(c);
                 }
                 required = strings(top.get("required"));
@@ -836,6 +883,8 @@ public final class VitestStart {
                     }
                 }
                 if (c.get("late") instanceof List<?> late) for (Object o : late) late(sdlc.util.Json.map(o), where);
+                if (c.get("css") instanceof String why) unknown.add(where + " (Vite loads its PostCSS configuration, and what that loads, only when it transforms CSS in "
+                        + "the test runs, and the check could not have it load them while Vitest started: " + shown(ours(why), 300) + ")");
                 for (String key : List.of("graph", "cache")) {
                     if (!c.containsKey(key)) continue;
                     for (String id : strings(c.get(key))) if (Path.of(id).isAbsolute() && !mine(id)) place(id, "Vitest's own loader holds it");
@@ -904,12 +953,17 @@ public final class VitestStart {
         private String failed(Path failure) {
             try {
                 if (!Files.isRegularFile(failure, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.size(failure) > MAX_BYTES) return null;
-                String line = Files.readString(failure).lines().findFirst().orElse("").replace(pure + "/", "").replace(pure.toString(), "the copy");
+                String line = ours(Files.readString(failure).lines().findFirst().orElse(""));
                 if (line.codePointCount(0, line.length()) > 300) line = line.substring(0, line.offsetByCodePoints(0, 300)) + "...";
                 return line.isBlank() ? null : sdlc.util.SafeOut.clean(line);
             } catch (IOException | RuntimeException e) {
                 return null;
             }
+        }
+
+        // A line of Vitest's or Vite's, with the copy's paths as the repository's.
+        private String ours(String line) {
+            return line.replace(pure + "/", "").replace(pure.toString(), "the copy");
         }
 
         // The files Node could not find on the way, as the copy has them: a package of the repository whose entry the commit does not hold.
