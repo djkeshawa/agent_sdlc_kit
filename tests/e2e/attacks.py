@@ -662,8 +662,18 @@ def run(lab):
                   len(armed) == 4 and armed[2] == git("rev-parse", "%s:%s" % (lab.b0, locked), cwd=lab.seed).strip(), armed)
         check("attack %s, %s: obligation 1 violated, saying what is there" % (key, what),
               "- **violated** locked tests are the files the mandate names (1). Read from git." in e and "  - `%s %s`" % (locked, reason) in e, "\n".join(e))
-        check("attack %s: the test that must stay true is not taken to have run after the change" % key,
-              any(locked + "`:" in x and "does not run after" in x for x in e), "\n".join(e))
+        if key == "4c":
+            # a changed link makes obligation 2 unknown, and then no result of the reports is read, the test's included
+            check("attack 4c: the link is a changed link: obligation 2 unknown, naming it",
+                  "- **unknown** build files and test configuration are unchanged. Read from git." in e
+                  and any(x.startswith("  - `links the change adds, edits, deletes or moves: %s (" % locked) for x in e), "\n".join(e))
+            check("attack 4c: the test that must stay true is not taken to have run after the change: no test result is relied on",
+                  any(x.startswith("- **unknown** what must stay true passes before and after.") for x in e)
+                  and "  - the build may have changed, so no test result of this run can be relied on" in e
+                  and not any(locked + "`:" in x and "passed after the change" in x for x in e), "\n".join(e))
+        else:
+            check("attack %s: the test that must stay true is not taken to have run after the change" % key,
+                  any(locked + "`:" in x and "does not run after" in x for x in e), "\n".join(e))
         check("attack %s: nothing of the checkout ran, and the checkout is as it was" % key, not job.ran and job.unchanged, job.ran)
 
     # ---------------------------------------------------------------- 2. an edited tool
