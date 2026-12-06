@@ -33,7 +33,9 @@ final class VitestStartTests {
     private static final String BY = "by Vitest's own account of the code before the change";
 
     // What the stand-in was given each time it took Vitest's place.
-    private record Start(Path checkout, String project, List<String> args, Map<String, String> env, boolean pure, String reporter) {}
+    private record Start(Path checkout, String project, List<String> args, Map<String, String> env, boolean pure, String reporter, String hooks) {}
+
+    private static final String HEADER = "sdlc-vitest-start 1\n";
 
     private static final List<Start> starts = new ArrayList<>();
     private static int code;
@@ -44,14 +46,17 @@ final class VitestStartTests {
         Path repo = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
         try {
             Trusted.env = name -> null;
+            VitestStart.inherited = name -> null;
             base(repo);
             raises(repo);
             doubts(repo);
+            hook(repo);
             onlyRaises(repo);
             notStarted(repo);
             noProcess(repo);
         } finally {
             VitestStart.starter = defaultStarter;
+            VitestStart.inherited = System::getenv;
             Trusted.env = System::getenv;
             Proc.watch(null);
             Ctx.root = savedRoot;
@@ -107,10 +112,14 @@ final class VitestStartTests {
         void on(Path repo) throws IOException;
     }
 
-    // The stand-in writes what the account says, given the copy Vitest was started in; null writes no account.
+    // The stand-in writes what the account says, given the copy Vitest was started in, and the hook's list of what Node loaded; null writes none.
     private static void vitestSays(Function<Path, String> account) {
+        vitestSays(account, c -> HEADER);
+    }
+
+    private static void vitestSays(Function<Path, String> account, Function<Path, String> loaded) {
         starts.clear();
-        VitestStart.starter = (checkout, project, args, env, timeout) -> {
+        VitestStart.starter = (checkout, project, hooks, args, env, timeout) -> {
             String reporter = args.stream().filter(a -> a.startsWith("--reporter=")).map(a -> {
                 try {
                     return Files.readString(Path.of(a.substring("--reporter=".length())));
@@ -119,10 +128,11 @@ final class VitestStartTests {
                 }
             }).findFirst().orElse("");
             boolean pure = !Files.exists(checkout.resolve("src/half.test.js")) && read(checkout.resolve("src/calc.js")).contains("n / 3");
-            starts.add(new Start(checkout, project, args, env, pure, reporter));
-            String said = account.apply(checkout);
+            starts.add(new Start(checkout, project, args, env, pure, reporter, read(hooks)));
+            String said = account.apply(checkout), list = loaded.apply(checkout);
             try {
                 if (said != null) Files.writeString(Path.of(env.get("SDLC_VITEST_START")), said);
+                if (list != null) Files.writeString(Path.of(env.get("SDLC_VITEST_LOADED")), list);
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
@@ -133,7 +143,7 @@ final class VitestStartTests {
     // An account as the reporter writes it: one project, its root the copy; setupFiles and the other values as given.
     private static String account(Path checkout, String configFile, List<String> setupFiles, List<String> deps, List<String> required, String more) {
         String config = "{\"configFile\":" + (configFile == null ? "null" : Json.quote(configFile)) + ",\"dependencies\":" + list(deps) + ",\"root\":" + Json.quote(checkout.toString())
-                + ",\"named\":{\"setupFiles\":" + list(setupFiles) + ",\"globalSetup\":[]" + more + "}}";
+                + ",\"named\":{\"setupFiles\":" + list(setupFiles) + ",\"globalSetup\":[]" + more + "},\"graph\":[],\"cache\":[]}";
         return "{\"version\":\"3.2.4\",\"top\":" + config + ",\"workspaceFile\":null,\"projects\":[" + config + "],\"required\":" + list(required) + "}";
     }
 
@@ -220,7 +230,7 @@ final class VitestStartTests {
             check("vitest start: obligation 2 is unknown, and no test runs, where " + e.getKey(), line(v).startsWith("unknown   " + LINE + FROM_BOTH + "\nthe top folder (Vitest, started there "
                     + "on the code before the change, gave no account of the files it reads: ") && v.contains("the build may have changed, so no test result of this run can be relied on"));
         }
-        VitestStart.starter = (checkout, project, args, env, timeout) -> null;
+        VitestStart.starter = (checkout, project, hooks, args, env, timeout) -> null;
         check("vitest start: where Vitest is not installed, obligation 2 is unknown", line(ran(repo, r -> {})).contains("gave no account of the files it reads: vitest is not installed"));
 
         vitestSays(c -> account(c, c.resolveSibling("vitest.config.js").toString(), List.of(), List.of(), List.of(), ""));
@@ -244,6 +254,68 @@ final class VitestStartTests {
         vitestSays(c -> setup(c).replace("\"setupFiles\":[]", "\"setupFiles\":[\"./src/setup.js\"]"));
         check("vitest start: a value of setupFiles that Vitest did not resolve to a path is unknown",
                 line(ran(repo, r -> {})).contains("./src/setup.js (Vitest names it with setupFiles and did not resolve it to a path: this check cannot place it)"));
+    }
+
+    // The hook in Node: what it refused and what it saw loaded, Vitest's own loader, and where the start is not safe to make.
+    private static void hook(Path repo) throws IOException {
+        vitestSays(c -> setup(c));
+        ran(repo, r -> {});
+        Start s = starts.isEmpty() ? null : starts.get(0);
+        check("vitest start: Node gets the check's hook, which uses module.registerHooks, writes its list where the check reads it and refuses the working folder",
+                s != null && s.hooks().contains("nodeModule.registerHooks(") && !s.hooks().contains("nodeModule.register(") && s.hooks().contains("includes('node_modules')")
+                && s.env().get("SDLC_VITEST_LOADED") != null && repo.toString().equals(s.env().get("SDLC_VITEST_WORK")) && s.reporter().contains("fileToModulesMap")
+                && s.reporter().contains("moduleCache"));
+        String pkg = repo.resolve("packages/s/index.js").toString();
+        vitestSays(c -> null, c -> HEADER + "X " + Json.quote(pkg) + "\n");
+        check("vitest start: a file of the working folder that the change touches, refused by the hook, makes obligation 2 violated",
+                line(ran(repo, r -> write(r, "packages/s/index.js", "x\n"))).startsWith("violated  " + LINE + FROM_BOTH + "\npackages/s/index.js (Vitest, started on the code "
+                        + "before the change, asked for this file, which the change touches: the check refused it, so it did not run)"));
+        check("vitest start: one the change leaves alone is unknown",
+                line(ran(repo, r -> {})).contains("packages/s/index.js (Vitest, started on the code before the change, asked for this file of the working folder: the check refused it"));
+        vitestSays(c -> null, c -> HEADER + "X " + Json.quote(repo.resolve("local/setup.js").toString()) + "\n");
+        check("vitest start: and one git does not track is unknown", line(ran(repo, r -> {})).contains("local/setup.js (Vitest, started on the code before the change, asked for this file "
+                + "of the working folder, where git does not track it"));
+        Map<String, Function<Path, String>> lists = new java.util.LinkedHashMap<>();
+        lists.put("Node wrote no list", c -> null);
+        lists.put("its list of the files Node loaded does not start", c -> "R " + Json.quote(c.resolve("vitest.config.js").toString()) + "\n");
+        lists.put("a line of its list of the files Node loaded cannot be read", c -> HEADER + "L " + c.resolve("vitest.config.js") + "\n");
+        for (Map.Entry<String, Function<Path, String>> e : lists.entrySet()) {
+            vitestSays(c -> setup(c), e.getValue());
+            check("vitest start: obligation 2 is unknown where " + e.getKey(), line(ran(repo, r -> {})).startsWith("unknown   " + LINE + FROM_BOTH + "\nthe top folder (Vitest, started "
+                    + "there on the code before the change, gave no account of the files it reads: " + e.getKey()));
+        }
+        vitestSays(c -> setup(c), c -> HEADER + "L " + Json.quote(c.resolve("src/env.js").toString()) + "\nM \"Cannot find module 'x'\"\n");
+        check("vitest start: a file of the copy that Node loaded, which the change touches, is violated; a module Node did not find on the way is no doubt where Vitest gave its account",
+                line(ran(repo, r -> write(r, "src/env.js", "x\n"))).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (Node loaded it while Vitest started, " + BY + ")\n"));
+        vitestSays(c -> null, c -> HEADER + "M " + Json.quote("Cannot find module '" + c.resolve("packages/s/dist/index.js") + "'. Please verify that the package.json has a valid "
+                + "\"main\" entry") + "\n");
+        check("vitest start: where Vitest gave no account, the line names the file of the copy that Node did not find",
+                line(ran(repo, r -> {})).contains("it wrote no account (its reporter did not load or did not run); Node could not find packages/s/dist/index.js in the copy of the "
+                        + "code before the change)"));
+        vitestSays(c -> setup(c).replace("\"graph\":[]", "\"graph\":[" + Json.quote(pkg) + "]").replace("\"cache\":[]", "\"cache\":[\"node:fs\"," + Json.quote(c.resolve("src/env.js")
+                .toString()) + "]"));
+        String loader = line(ran(repo, r -> write(r, "packages/s/index.js", "x\n")));
+        check("vitest start: a changed file that Vitest's own loader holds (its module graph, its runner's cache) is violated",
+                loader.contains("packages/s/index.js (Vitest's own loader holds it, " + BY + ")") && !loader.contains("node:fs") && !loader.contains("src/env.js"));
+        check("vitest start: a file of the working folder there, which the change leaves alone, is unknown", line(ran(repo, r -> {})).contains("packages/s/index.js (Vitest's own loader "
+                + "holds it, " + BY + ", from the working folder and not from the copy of the code before the change"));
+        vitestSays(c -> setup(c).replace(",\"graph\":[]", ""));
+        check("vitest start: an account without the modules of Vitest's own loader is no account",
+                line(ran(repo, r -> {})).contains("gave no account of the files it reads: its account lacks the modules Vitest's own loader holds)"));
+
+        vitestSays(c -> setup(c));
+        VitestStart.inherited = Map.of("NODE_OPTIONS", "--max-old-space-size=512 --require=/tmp/x.js")::get;
+        String preload = line(ran(repo, r -> {}));
+        VitestStart.inherited = Map.of("NODE_OPTIONS", "--max-old-space-size=512")::get;
+        String plain = line(ran(repo, r -> {}));
+        VitestStart.inherited = name -> null;
+        check("vitest start: where NODE_OPTIONS loads a script into Node, Vitest is not started and obligation 2 is unknown; other options of Node start it",
+                preload.contains("NODE_OPTIONS (it loads a script with --require into Node before the check's hook") && preload.startsWith("unknown") && plain.startsWith("satisfied")
+                && starts.size() == 1);
+        starts.clear();
+        String linked = line(ran(repo, r -> Files.createSymbolicLink(r.resolve("src/link.js"), Path.of("calc.js"))));
+        check("vitest start: where git already doubts obligation 2 for another reason than a Vitest value it cannot read, the tests do not run and Vitest is not started",
+                linked.startsWith("unknown   " + LINE + "read from git]") && starts.isEmpty());
     }
 
     // The start never lowers obligation 2, and a value the text reading cannot read still lets the tests run where Vitest names no changed file.

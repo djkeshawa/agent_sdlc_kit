@@ -178,7 +178,8 @@ final class MandateVerdict {
         FromGit git = fromGit(m, change);
         Sides sides = new Sides(change, runners);
         // Before anything of the change runs, and before the tests are let run: what Vitest reads, by its own account of the code before the change.
-        if (!noRun && git.build() != State.VIOLATED) {
+        // Only where the tests would run on it: obligation 2 satisfied by git, or unknown only by Vitest values the text reading cannot read.
+        if (!noRun && (git.build() == State.SATISFIED || git.unreadOnly())) {
             try {
                 git = started(git, VitestStart.ask(m, change, runners, sides, timeout));
             } catch (RuntimeException e) {
