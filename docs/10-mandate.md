@@ -128,14 +128,20 @@ The build files are listed in [the spec](../spec/mandate-v0.md) (the paragraph "
 runner configuration, for obligation 2"). They include files that change how the tests run with
 no other build file changed: `junit-platform.properties`, a JUnit service file in a
 `META-INF/services` folder (a file there whose name starts with `org.junit.`, such as an extension
-JUnit detects by itself), and the `.env` files Vite reads into the code under test (`.env`,
+JUnit detects by itself), the file `META-INF/services/javax.annotation.processing.Processor` in
+any folder (the Java compiler runs the annotation processors it names while it compiles the tests,
+and a processor can rewrite what the tests run), and the `.env` files Vite reads into the code under test (`.env`,
 `.env.local`, `.env.test`, `.env.test.local`, any name that starts with `.env.`). The match is by
 name, so a `.env` file that Vite never reads (say, one for Docker Compose in a Java project) is
 reported too. So is a file in a `__mocks__` folder: Vitest and Jest take `src/__mocks__/db.js`,
 found by its place, for `src/db.js` when a test mocks that module, so a new mock can make a locked
 test pass on broken code with no other file of the list changed. A mock that does not exist yet
 cannot be locked, so a change that adds or edits one there is reported, also where no test mocks
-that module. So are PostCSS's configuration (`postcss.config.*`, `.postcssrc*`), which Vite reads
+that module. So is a file in the package folder of a test library right below a source root, such
+as `src/main/java/org/junit/jupiter/api/Assertions.java` (also `junit/framework/`,
+`org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`, `org/testng/`): the project's
+own class of that name stands before the library's class in the test run, so it can make every
+assertion pass. Only the path is read. So are PostCSS's configuration (`postcss.config.*`, `.postcssrc*`), which Vite reads
 and which can run code, and anything committed in a `node_modules` folder, or a link named
 `node_modules`: the test run loads its packages from there. Builds follow links, and so does the
 check: when `src/test/resources/META-INF` is a link to `src/test/fixtures`, a change that adds
@@ -262,6 +268,14 @@ names them. The check reads two kinds, in the files as they are before the chang
   `unknown`. A `relativePath` that leaves the repository or names no file in it names nothing
   (Maven then takes the parent from a repository), and a `relativePath` or `module` in an XML
   comment is not read.
+- **The POM that `.mvn/maven.config` names.** Maven takes the lines of `.mvn/maven.config` as
+  its arguments. Say it holds the two lines `-f` and `project.xml`: then `project.xml` is the
+  POM, and a change to it changes the build as much as a change to `pom.xml` would. So it makes
+  the line `violated`: `project.xml (the POM that .mvn/maven.config names with -f)`, and the
+  parent and modules `project.xml` names count as a `pom.xml`'s do. Any other file the config
+  names (a settings file after `-s`, a file a `-D` property names) counts too. Where the check
+  cannot be sure what the config names (an `-f` file the commit does not hold, a folder, a line
+  with a quote, `$` or `\`), the line is `unknown` for every change, and the tests do not run.
 
 Both are read through links the way the names of the list are: when `lnk` is a link to `real`
 and the configuration names `./lnk/setup.js`, a change to `real/setup.js` counts, and so does a

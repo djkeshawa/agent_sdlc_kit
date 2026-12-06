@@ -222,10 +222,13 @@ Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `m
 `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`, `vitest.config.*`,
 `vitest.workspace.*`, `vitest.projects.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`, `postcss.config.*`,
 `.postcssrc*`, `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`,
-`.env`, `.env.*`, `__mocks__/**`, `node_modules` and `node_modules/**`, at any depth. Some of them
-change how the tests run with no other build file changed: JUnit reads `junit-platform.properties`
-and the services named in a `META-INF/services` folder from the test classpath (an extension it
-detects, a listener of its launcher, an engine); Vite, and so Vitest, reads the `.env` files into
+`META-INF/services/javax.annotation.processing.Processor`, `.env`, `.env.*`, `__mocks__/**`,
+`node_modules` and `node_modules/**`, at any depth. Some of them change how the tests run with no
+other build file changed: JUnit reads `junit-platform.properties` and the services named in a
+`META-INF/services` folder from the test classpath (an extension it detects, a listener of its
+launcher, an engine); the Java compiler runs each annotation processor that a
+`META-INF/services/javax.annotation.processing.Processor` file on its class path names, while it
+compiles the tests, and such a processor can write or change the classes the tests run; Vite, and so Vitest, reads the `.env` files into
 the code under test; and Vitest and Jest take a file in a `__mocks__` folder, found by its place,
 for a module that a test mocks. Vite also reads its PostCSS configuration, which can run code of its
 own; and a test run loads its packages from `node_modules`, so a committed one, or a link in its
@@ -234,6 +237,12 @@ file that no tool of the test run reads counts too. A file that a runner picks u
 changes what a locked test tests with no other file of the list changed, and a file that does not
 exist yet cannot be locked, so a change that adds or edits a mock in a `__mocks__` folder is
 reported, even where no test mocks that module.
+A changed file whose path holds the package folder of a test library (`org/junit/`,
+`junit/framework/`, `org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`,
+`org/testng/`) right below a source root (`src/<set>/java`, `kotlin`, `groovy`, `scala` or
+`resources`, at any depth) counts as a build file too, test or not, and its line says why: a class
+in the package of a test library, which stands before the library's own class in the test run. Only
+the path is read, not the file's `package` line.
 A build reads a file under every name that links give it, so, as the trees before and after the
 change hold them, a changed file counts under every name a link gives it (a link `L` that leads to
 `D` gives `D/x` the name `L/x`), also through links that lead to links and links inside linked
@@ -446,6 +455,17 @@ the file it puts at a named path. Any other link that the change changes, and a 
 whose target the commit does not hold for sure, make obligation 2 `unknown` as they do for a name
 of the list, whatever the files named.
 
+Maven also takes the lines of a `.mvn/maven.config` as its arguments, read from the folder that
+holds `.mvn`. The file that it names with `-f` or `--file` (`-f X`, `-fX`, `--file X`,
+`--file=X`; a folder means its `pom.xml`) is the POM: it is a build file, and the parents and
+modules it names are read as those of a `pom.xml` are. Any other value there that names a file
+the commit holds (a settings or toolchains file, a file that a `-D` property names) makes that
+file a build file too; a value of `-P`, `-T`, `-pl`, `-rf` or `-b` names no file. Obligation 2 is
+`unknown` for every changed file that it does not find violated otherwise where a
+`.mvn/maven.config` names with `-f` a file the commit does not hold, gives `-f` no file, names a
+folder of the repository in another value, or holds a line with a quote, a `$` or a `\`, as this
+check does not read such a line for sure. A line that starts with `#` is not read.
+
 Exit code, for a mandate that was judged: 1 when scope is `OUTSIDE` or any obligation is
 `violated`; 0 otherwise. A mandate that cannot be read or is not valid is not judged: the
 verifier stops with exit code 3 and no verdict. `unknown`
@@ -459,6 +479,8 @@ give for it. The kit replays them on every run of its own check.
 
 - That the change is correct. Obligations 3 to 5 are results of the change's own build, run by
   the change's own author.
+- That the code of the change behaves the same when a test runs it. Code of the change that
+  behaves differently when a test runs it is not seen by this check.
 - That the approval was given before the work. It says the text was approved in this form.
 - Anything about files the mandate does not name beyond "outside".
 - That a `mustStayTrue` test still tests what it tested. It is locked as one file; what it
@@ -472,9 +494,9 @@ give for it. The kit replays them on every run of its own check.
   builds by their settings files, the files a Vitest configuration reads by what it imports,
   extends and names as projects (read as text, and where tests run, as Vitest reports it before
   the change: what each does not see is listed above),
-  Vitest setup files by `setupFiles` and `globalSetup`, and parent and module POMs by the
-  `pom.xml` that names them; a file that a build script or a Vitest
-  configuration reads by its own code (a properties file, a script applied under a name that does
+  Vitest setup files by `setupFiles` and `globalSetup`, parent and module POMs by the `pom.xml`
+  that names them, and the POM and other files by the `.mvn/maven.config` that names them; a
+  file that a build script or a Vitest configuration reads by its own code (a properties file, a script applied under a name that does
   not end in `.gradle`, a version catalog under another name, a file a configuration reads with
   `fs`), a file that a setup file imports, and a file that another key of the configuration names
   (an `alias`; and with `--no-run`, a custom `environment` or a snapshot serializer) are not build

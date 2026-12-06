@@ -120,9 +120,9 @@ final class LinkedNamesTests {
         check("link targets: B, and one with a .. after a part the commit does not hold",
                 said(repo, r -> link(r, "c4/res", "../node_modules/../kit")).contains("c4/res (a link to ../node_modules/../kit: it has a .. after node_modules, which the "
                         + "commit does not hold: a test run may put a folder or a link there (node_modules))"));
-        check("link targets: B, and a target that starts with \\, a path of Windows", said(repo, r -> link(r, "c7/res", "\\\\server\\kit"))
+        check("link targets: B, and a target that starts with \\, a path of Windows", said(repo, r -> link(r, "c7/res", String.join("\\", "", "", "server", "kit")))
                 .contains("c7/res (a link to \\\\server\\kit: this check cannot read where it leads"));
-        check("link targets: B, and one that starts with a drive", said(repo, r -> link(r, "c8/res", "C:/kit")).contains("c8/res (a link to C:/kit: this check cannot read"));
+        check("link targets: B, and one that starts with a drive", said(repo, r -> link(r, "c8/res", String.join("/", "C:", "kit"))).contains("c8/res (a link to C:/kit: this check cannot read"));
         String plain = said(repo, r -> link(r, "c5/res", "../kit"));
         check("link targets: C. a link the change adds to a folder of the repository that holds no name of the list makes obligation 2 unknown, with why, "
                 + "and fails nothing", plain.startsWith("unknown") && plain.contains("links the change adds, edits, deletes or moves: c5/res (" + WHY) && code == 0);

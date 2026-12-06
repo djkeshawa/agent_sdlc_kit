@@ -700,10 +700,12 @@ final class MandateFlowTests {
     private static void runnerConfiguration(Path repo) throws IOException {
         List<String> config = List.of("junit-platform.properties", "tests/src/test/resources/junit-platform.properties",
                 "src/test/resources/META-INF/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/org.junit.platform.launcher.LauncherSessionListener",
-                ".env", "web/.env.test", ".env.local", "web/.env.test.local");
+                ".env", "web/.env.test", ".env.local", "web/.env.test.local", "src/test/resources/META-INF/services/javax.annotation.processing.Processor",
+                "lib/src/main/resources/META-INF/services/javax.annotation.processing.Processor");
         List<String> alike = List.of("junit-platform.properties.md", "notes/my-junit-platform.properties", "src/test/resources/META-INF/services/com.example.Thing",
                 "src/test/resources/META-INF/services/org.slf4j.spi.SLF4JServiceProvider", "src/test/resources/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/deeper/org.junit.platform.engine.TestEngine",
-                "META-INF/org.junit.platform.engine.TestEngine", ".envrc", ".environment", "env.test", "web/my.env", "web/.env-test", "web/x.env.test");
+                "META-INF/org.junit.platform.engine.TestEngine", "META-INF/services/javax.annotation.processing.Processor.txt",
+                "src/test/resources/META-INF/services/javax.annotation.processing.Completion", ".envrc", ".environment", "env.test", "web/my.env", "web/.env-test", "web/x.env.test");
         for (String f : alike) write(repo, f, "x\n");
         String lookalikes = report(Map.of("mandate", "fix", "no-run", "true"));
         check("mandate: files that only look like JUnit's or Vite's configuration leave the second obligation satisfied",
@@ -716,7 +718,31 @@ final class MandateFlowTests {
         }
         check("mandate: the files beside them that only look like them are not named", alike.stream().noneMatch(f -> changed.contains("\n              " + f + "\n")));
         for (String f : Stream.concat(config.stream(), alike.stream()).toList()) Files.delete(repo.resolve(f));
-        for (String folder : List.of("tests/src", "src", "META-INF", "web", "notes")) {
+
+        List<String> shadows = List.of("src/main/java/org/junit/jupiter/api/Assertions.java", "src/test/java/junit/framework/TestCase.java",
+                "app/src/main/kotlin/org/opentest4j/AssertionFailedError.kt", "src/main/java/org/hamcrest/MatcherAssert.java", "src/testFixtures/java/org/assertj/core/api/Assertions.java",
+                "src/main/resources/org/mockito/Mockito.class", "src/main/groovy/org/testng/Assert.groovy");
+        List<String> beside = List.of("src/main/java/com/acme/org/junit/Helper.java", "docs/org/junit/notes.md", "src/main/java/org/junitx/Helper.java", "org/junit/Readme.txt");
+        for (String f : beside) write(repo, f, "x\n");
+        check("mandate: files that only hold the name of a test library's package leave the second obligation satisfied",
+                report(Map.of("mandate", "fix", "no-run", "true")).contains("satisfied build files and test configuration are unchanged"));
+        for (String f : shadows) write(repo, f, "x\n");
+        String shadowed = report(Map.of("mandate", "fix", "no-run", "true"));
+        for (String f : shadows) {
+            check("mandate: " + f + " is in the package of a test library and stands before it in the test run: it violates the second obligation",
+                    shadowed.contains("violated  build files and test configuration are unchanged") && code == 1
+                    && shadowed.contains("\n              " + f + " (a class in the package of a test library, which stands before the library's own class in the test run)\n"));
+        }
+        check("mandate: the files beside them are not named", beside.stream().noneMatch(f -> shadowed.contains("\n              " + f)));
+        for (String f : Stream.concat(shadows.stream(), beside.stream()).toList()) Files.delete(repo.resolve(f));
+        write(repo, "shared/org/junit/jupiter/api/Assertions.java", "x\n");
+        Files.createDirectories(repo.resolve("src/shadow"));
+        Files.createSymbolicLink(repo.resolve("src/shadow/java"), Path.of("../../shared"));
+        String linkedShadow = report(Map.of("mandate", "fix", "no-run", "true"));
+        check("mandate: a link that puts a file in the package folder of a test library below a source root violates the second obligation",
+                linkedShadow.contains("violated  build files and test configuration are unchanged") && linkedShadow.contains("src/shadow/java/org/junit/jupiter/api/Assertions.java") && code == 1);
+        Files.delete(repo.resolve("src/shadow/java"));
+        for (String folder : List.of("tests/src", "src", "META-INF", "web", "notes", "lib", "app", "docs/org", "org", "shared")) {
             try (Stream<Path> s = Files.walk(repo.resolve(folder))) {
                 for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }

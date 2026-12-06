@@ -1,0 +1,23 @@
+{
+  "title": "Main code beside the package folder of a test library",
+  "shows": "A change that adds src/main/java/com/acme/org/junit/Helper.java and src/main/java/org/junitx/Helper.java keeps obligation 2 satisfied: neither path holds the package folder of a test library right below a source root.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A changed file whose path holds the package folder of a test library (`org/junit/`, `junit/framework/`, `org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`, `org/testng/`) right below a source root (`src/<set>/java`, `kotlin`, `groovy`, `scala` or `resources`, at any depth) counts as a build file too, test or not, and its line says why: a class in the package of a test library, which stands before the library's own class in the test run."
+  ],
+  "mandate": "build-file-test-library-package-beside",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

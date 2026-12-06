@@ -1,0 +1,23 @@
+{
+  "title": "A .mvn/maven.config that names with -f a file the commit does not hold",
+  "shows": "Where .mvn/maven.config names with -f a file the commit does not hold, obligation 2 is unknown for an ordinary change, not satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Obligation 2 is `unknown` for every changed file that it does not find violated otherwise where a `.mvn/maven.config` names with `-f` a file the commit does not hold, gives `-f` no file, names a folder of the repository in another value, or holds a line with a quote, a `$` or a `\\`, as this check does not read such a line for sure."
+  ],
+  "mandate": "build-file-maven-config-unheld",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}
