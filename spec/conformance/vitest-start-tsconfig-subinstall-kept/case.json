@@ -1,0 +1,31 @@
+{
+  "title": "A tsconfig.json that extends a package which only its own folder's node_modules links, left alone",
+  "shows": "The same tsconfig.json and links; the change leaves packages/tsconfig alone and breaks the price: Vite resolves the chain of apps/web in the copy as in the working folder, so obligation 2 is satisfied and not unknown, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "The `node_modules` of the start."
+  ],
+  "mandate": "vitest-start-tsconfig-subinstall-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "nestedPackages": {
+    "apps/web": {
+      "@repo/tsconfig": "packages/tsconfig"
+    }
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

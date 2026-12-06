@@ -49,8 +49,8 @@ RESULTS = ("satisfied", "violated", "unknown", "not run")
 APPROVALS = ("none", "as-it-is", "then-edited")
 PARTS = ("base", "change", "later", "uncommitted", "case.json")
 TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "runner": str, "delete": list, "alsoApproved": list, "links": dict,
-       "packages": dict, "installed": dict, "expect": dict}
-TOP_OPTIONAL = {"runner", "delete", "alsoApproved", "links", "packages", "installed"}
+       "packages": dict, "installed": dict, "nestedPackages": dict, "expect": dict}
+TOP_OPTIONAL = {"runner", "delete", "alsoApproved", "links", "packages", "installed", "nestedPackages"}
 PACKAGE = re.compile(r"(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
 LISTS = ("delete", "alsoApproved")
 # the runners a case with runTests may name, and the files of its project that each needs in base/: a file that each pattern matches.
@@ -295,9 +295,19 @@ def project(folder, case):
         for name, rel in case["packages"].items():
             if not PACKAGE.fullmatch(name) or not exact(rel, str) or not safe_rel(rel) or not (folder / "base" / rel / "package.json").is_file():
                 raise Broken("case.json: packages links %r to %r, which is not a folder of base/ with a package.json" % (name, rel))
+    if "nestedPackages" in case:
+        if runner != "vitest" or not case["nestedPackages"]:
+            raise Broken("case.json: nestedPackages names folders below the top with packages of the repository, and only for a case whose runner is vitest")
+        for under, links in case["nestedPackages"].items():
+            if not exact(under, str) or not safe_rel(under) or "node_modules" in under.split("/") or not (folder / "base" / under).is_dir() \
+                    or not exact(links, dict) or not links:
+                raise Broken("case.json: nestedPackages names %r, which is not a folder of base/ outside node_modules with one or more packages" % (under,))
+            for name, rel in links.items():
+                if not PACKAGE.fullmatch(name) or not exact(rel, str) or not safe_rel(rel) or not (folder / "base" / rel / "package.json").is_file():
+                    raise Broken("case.json: nestedPackages links %r in %r to %r, which is not a folder of base/ with a package.json" % (name, under, rel))
     if "installed" in case:
-        if "packages" not in case or not case["installed"]:
-            raise Broken("case.json: installed names files of an installed package, and only for a case with packages, whose node_modules is its own")
+        if not ("packages" in case or "nestedPackages" in case) or not case["installed"]:
+            raise Broken("case.json: installed names files of an installed package, and only for a case with packages or nestedPackages, whose node_modules is its own")
         for rel, text in case["installed"].items():
             if not exact(rel, str) or not safe_rel(rel) or not exact(text, str):
                 raise Broken("case.json: installed writes %r, which is not a path inside node_modules with text" % (rel,))
@@ -496,7 +506,7 @@ def install(case, repo, runners):
     Maven needs nothing there."""
     if case.get("runner") != "vitest":
         return
-    if "packages" not in case:
+    if "packages" not in case and "nestedPackages" not in case:
         os.symlink(runners["vitest"], repo / "node_modules")
     else:
         mods = Path(runners["vitest"])
@@ -508,21 +518,26 @@ def install(case, repo, runners):
             elif not entry.name.startswith("."):
                 (repo / "node_modules").mkdir(exist_ok=True)
                 os.symlink(entry, repo / "node_modules" / entry.name)
-        for name, rel in case["packages"].items():
+        for name, rel in case.get("packages", {}).items():
             at = repo / "node_modules" / name
             at.parent.mkdir(parents=True, exist_ok=True)
             if at.is_symlink():
                 at.unlink()
             os.symlink(os.path.relpath(repo / rel, at.parent), at)
+        for under, links in case.get("nestedPackages", {}).items():
+            for name, rel in links.items():
+                at = repo / under / "node_modules" / name
+                at.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(os.path.relpath(repo / rel, at.parent), at)
         for rel, text in case.get("installed", {}).items():
             at = repo / "node_modules" / rel
             if any(p.is_symlink() for p in [at, *at.parents] if p != repo and repo in p.parents):
                 raise Broken("case.json: installed writes %r through a link of node_modules" % rel)
             at.parent.mkdir(parents=True, exist_ok=True)
             at.write_text(text, encoding="utf-8")
-    r = subprocess.run(["git", "check-ignore", "-q", "node_modules"], cwd=repo, env=ENV)
-    if r.returncode != 0:
-        raise Broken("the case's .gitignore does not ignore node_modules, so the packages would be part of the change")
+    for mods in ["node_modules", *[under + "/node_modules" for under in case.get("nestedPackages", {})]]:
+        if subprocess.run(["git", "check-ignore", "-q", mods], cwd=repo, env=ENV).returncode != 0:
+            raise Broken("the case's .gitignore does not ignore %s, so the packages would be part of the change" % mods)
 
 
 CODE = re.compile(r".*\.[cm]?[jt]sx?")

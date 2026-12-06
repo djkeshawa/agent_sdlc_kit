@@ -280,7 +280,8 @@ names them. The check reads two kinds, in the files as they are before the chang
   TypeScript. The script has Vite read both while Vitest starts, under the gates, with Vite's own
   functions and nothing written: `preprocessCSS` on an empty stand-in CSS file under each project's
   root, and `transformWithEsbuild` on an empty stand-in TypeScript file in each folder of the base
-  commit that holds a `tsconfig.json` git tracks, and in the folder of each configuration file.
+  commit that holds a `tsconfig.json` git tracks (inside a project's root or not), and in the
+  folder of each configuration file.
   Say `postcss.config.js` imports `./tools/postcss-price.js` and the change edits that plugin: the
   line is `violated`: `tools/postcss-price.js (Vite loads it with the PostCSS configuration, when it
   transforms CSS in the test runs, ...)`. Say `tsconfig.json` extends `@repo/tsconfig/base.json`
@@ -288,7 +289,19 @@ names them. The check reads two kinds, in the files as they are before the chang
   reads it as the tsconfig.json of a folder or what that extends, ...)`. For the CSS stand-in only
   what Node loads counts, not what a plugin reads with `fs`: Tailwind and the like scan your
   sources that way, and a change to a source is no change of the build. Where Vite fails on a
-  stand-in, the line is `unknown` with the first line of why.
+  stand-in, the line is `unknown` with the first line of why, save where the chain of a
+  `tsconfig.json` is broken in the code before the change: then each TypeScript transform under that
+  folder fails in your test runs too, and the line stays as it was, unless the change touches what
+  could mend the chain. Say `test/fixtures/missing/tsconfig.json` extends `./does-not-exist.json`:
+  a change elsewhere leaves the line `satisfied`, and a change that adds
+  `test/fixtures/missing/does-not-exist.json` (or `does-not-exist.json.js`, or a file in a folder of
+  that name) makes it `unknown`, naming that path. The same holds for a file that is no JSON (it
+  stays as it was; a change to the `tsconfig.json` itself makes the line `violated` by its name),
+  for an `extends` that names a package no `node_modules` holds, or an installed one (it stays as it
+  was), and for one that names a package of your repository whose files the change touches
+  (`unknown`). A `tsconfig.json` that extends a file git does not track (the
+  `.svelte-kit/tsconfig.json` or `.nuxt/tsconfig.json` that a framework generates in your working
+  folder) is broken so in the copy: the check takes the chain as ending there.
 
   Two gates keep the change's code out of the start, one in each loader: a hook of the check's own
   in Node, and a plugin of the check's own in Vite, which reads files that Node does not see (a
@@ -303,7 +316,11 @@ names them. The check reads two kinds, in the files as they are before the chang
   also gets `node_modules` folders of its own: they link the packages you installed (`.pnpm` is
   linked whole), but a package of the repository that `node_modules` links into your working
   folder (`@repo/test-config` leading to `packages/test-config`) is linked to the same folder of
-  the copy. Say `vitest.config.js` imports `@repo/test-config` and the change edits
+  the copy. It gets them in your project's folder, in each folder that gets a stand-in TypeScript
+  file, and in the folders above them, where your working folder has them: a `tsconfig.json` in
+  `apps/web` may extend `@repo/typescript-config/nextjs.json`, which only `apps/web/node_modules`
+  links. Where that would take more than 1000 such folders, the line is `unknown`. Say
+  `vitest.config.js` imports `@repo/test-config` and the change edits
   `packages/test-config/index.js`: Vitest, started on the copy, loads that package as it was before
   the change, and the line is `violated`: `packages/test-config/index.js (Node loaded it while
   Vitest started, by Vitest's own account of the code before the change)`. The same goes for a
@@ -377,7 +394,8 @@ names them. The check reads two kinds, in the files as they are before the chang
   `@plugin`), which Vite loads only when it transforms that file; nor configuration that a plugin
   of the project loads only when it resolves or transforms a file (a Babel configuration, say);
   nor a file of a name not on the list that a PostCSS plugin reads only with `fs`; nor a
-  `tsconfig.json` that git does not track or that lies above the copy. A Node without
+  `tsconfig.json` that git does not track or that lies above the copy, nor what a file that git does
+  not track sets or extends where a `tsconfig.json` extends it. A Node without
   `module.registerHooks` and Yarn
   Plug'n'Play (no `node_modules`) make the line `unknown`. It was proven with Vitest 3.2.4 and
   Node 26.7 only.

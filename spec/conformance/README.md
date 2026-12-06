@@ -43,7 +43,8 @@ mandates lock a test by its git blob id, so a changed line ending changes the ve
 | `alsoApproved` | no | The ids of other mandates of `base/` that are approved as `base/` has them, before the base is committed (step 2) |
 | `links` | no | Links made in the base, before it is committed (step 2): an object whose keys are the links' paths, none of them a path of `base/` or `change/`, and whose values are the relative paths they lead to |
 | `packages` | no, and only when `runner` is `vitest` | Packages of the repository that the install links into `node_modules`, as npm does for workspaces (step 10): an object whose keys are package names (`@repo/test-config`) and whose values are folders of `base/` that hold a `package.json` |
-| `installed` | no, and only with `packages` | Files of packages installed from a registry, which the install writes into the case's own `node_modules` (step 10): an object whose keys are paths inside `node_modules` (`bridge/index.ts`) and whose values are the files' text. git does not track them |
+| `nestedPackages` | no, and only when `runner` is `vitest` | Packages of the repository that an install in a folder below the top links into that folder's own `node_modules` (step 10), as an install run in one package of a workspace does: an object whose keys are folders of `base/` (`apps/web`) and whose values are objects as `packages` is one |
+| `installed` | no, and only with `packages` or `nestedPackages` | Files of packages installed from a registry, which the install writes into the case's own `node_modules` (step 10): an object whose keys are paths inside `node_modules` (`bridge/index.ts`) and whose values are the files' text. git does not track them |
 | `expect` | yes | The verdict, below |
 
 `expect`:
@@ -115,9 +116,12 @@ A case that runs tests needs its build tool:
   `npm install --no-package-lock` there (a lock file would be a new build file in the working
   tree, and so part of the change), or make `node_modules` a link to a folder that holds Vitest,
   as the kit does. The case's `.gitignore` ignores `node_modules`: nothing else may be left in
-  the working tree. A case with `packages` needs a `node_modules` folder of its own: a link to
-  each entry of a folder that holds Vitest, and for each package of `packages` a relative link to
-  its folder (`node_modules/@repo/test-config` to `../../packages/test-config`). A case with
+  the working tree. A case with `packages` or `nestedPackages` needs a `node_modules` folder of
+  its own: a link to each entry of a folder that holds Vitest, and for each package of `packages`
+  a relative link to its folder (`node_modules/@repo/test-config` to `../../packages/test-config`); with
+  `nestedPackages`, also a `node_modules` folder in each folder it names, with a relative link to
+  each of its packages (`apps/web/node_modules/@repo/tsconfig` to
+  `../../../../packages/tsconfig`), and the `.gitignore` ignores those too. A case with
   `installed` also gets those files, written into that `node_modules` folder, never through one
   of its links.
 
@@ -424,6 +428,10 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `vitest-start-postcss-plugin-config-kept` | vitest | The same, with `packages/theme` left alone and the price broken: obligation 2 `satisfied`, obligation 4 `violated` | the same |
 | `vitest-start-tsconfig-extends` | vitest | `tsconfig.json` extends `@repo/tsconfig/base.json`, which `node_modules` links to `packages/tsconfig` (`packages`); Vite reads it only when it transforms TypeScript in the test runs. The change turns off `useDefineForClassFields` there, which changes what `src/db.ts` does. The start has Vite read the `tsconfig.json` of each folder that holds one for an empty stand-in TypeScript file: obligation 2 `violated` | the same |
 | `vitest-start-tsconfig-extends-kept` | vitest | The same, with `packages/tsconfig` left alone and the price broken: obligation 2 `satisfied`, obligation 4 `violated` | the same |
+| `vitest-start-tsconfig-subinstall` | vitest | `apps/web/tsconfig.json` extends `@repo/tsconfig/base.json`, which only `apps/web/node_modules` links to `packages/tsconfig` (`nestedPackages`), as an install in `apps/web` makes it; the change turns off `useDefineForClassFields` there. The copy gets `node_modules` of its own in each folder that gets a stand-in TypeScript file, so Vite finds the copy's package: obligation 2 `violated` | the same; "The `node_modules` of the start." |
+| `vitest-start-tsconfig-subinstall-kept` | vitest | The same, with `packages/tsconfig` left alone and the price broken: the chain resolves in the copy as in the working folder, so obligation 2 is `satisfied` and not `unknown`, obligation 4 `violated` | the same |
+| `vitest-start-tsconfig-broken-kept` | vitest | `test/fixtures/missing/tsconfig.json` extends `./does-not-exist.json`, which no commit holds, so Vite fails on TypeScript there before the change and after it; the change touches nothing that could mend the chain and breaks the price: obligation 2 `satisfied` and not `unknown`, obligation 4 `violated` | the same as `vitest-start-tsconfig-extends`; "A chain that is broken in the code before the change." |
+| `vitest-start-tsconfig-broken-mended` | vitest | The same fixture; the change adds `test/fixtures/missing/does-not-exist.json`, which mends the chain, so Vite would read a file of the change in the test runs that the start could not have it read: obligation 2 `unknown`, naming that path, exit 0 | the same |
 | `gradle-scenario-passes` | gradle | As `maven-scenario-passes`, with Gradle's task `test` | the same; "A JVM test file is ..."; "The nearest folder above it that holds ..."; "For Gradle, the verifier runs the task `test` of the test's project, ..." |
 | `gradle-scenario-fails` | gradle | As `maven-scenario-fails` | the same |
 | `gradle-scenario-not-found` | gradle | As `maven-scenario-not-found` | the same |

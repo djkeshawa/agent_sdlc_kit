@@ -1,0 +1,31 @@
+{
+  "title": "A tsconfig.json that extends a package which only its own folder's node_modules links, and the change edits that package",
+  "shows": "apps/web/tsconfig.json extends @repo/tsconfig/base.json, which only apps/web/node_modules links to packages/tsconfig (nestedPackages), as an install in apps/web makes it; the node_modules at the top has no @repo/tsconfig. The change turns off useDefineForClassFields there, which changes what apps/web/src/db.ts does. The copy gets a node_modules of its own in apps/web too, where the stand-in TypeScript file is, so Vite finds the copy's package: packages/tsconfig/base.json is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "The `node_modules` of the start."
+  ],
+  "mandate": "vitest-start-tsconfig-subinstall",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "nestedPackages": {
+    "apps/web": {
+      "@repo/tsconfig": "packages/tsconfig"
+    }
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

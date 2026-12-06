@@ -464,7 +464,8 @@ each configuration of Vite, it calls `preprocessCSS` with no text on a stand-in 
 project's root (`sdlc-check-stand-in.css`, which no file holds): Vite loads the PostCSS
 configuration and runs its plugins on nothing. It calls `transformWithEsbuild` with no text on a
 stand-in `sdlc-check-stand-in.ts` in each folder of the base commit outside `node_modules` that
-holds a `tsconfig.json` that git tracks (the verifier reads them from git), and in the folder of
+holds a `tsconfig.json` that git tracks (the verifier reads them from git), inside a project's root
+or not, and in the folder of
 each configuration file (esbuild reads that chain by itself when it bundles a configuration
 written in TypeScript), all at once: Vite reads each folder's `tsconfig.json` (Vite's lookup takes
 that name only) and resolves and reads what it extends. The hook's list marks where each begins and
@@ -476,12 +477,36 @@ TypeScript stand-ins both count: `packages/tsconfig/base.json (Vite reads it as 
 of a folder or what that extends, when it transforms TypeScript in the test runs, by Vitest's own
 account of the code before the change)`. A file, process, thread or binding that a gate refused
 there counts as anywhere in the start. Obligation 2 is `unknown`, with the first line of why, where
-Vite fails on a stand-in, has no such function (the line names its version) or cannot be loaded as
+Vite fails on a stand-in (save a chain broken before the change, below), has no such function (the line names its version) or cannot be loaded as
 Vitest loads it: `the top folder (Vite loads its PostCSS configuration, and what that loads, only
 when it transforms CSS in the test runs, and the check could not have it load them while Vitest
 started: Vite failed on a stand-in CSS file: ...)`, `packages/web (Vite reads the tsconfig.json of
 this folder, and what it extends, only when it transforms TypeScript in the test runs, and the
 check could not have it read them while Vitest started: ...)`.
+
+A chain that is broken in the code before the change. Where Vite fails on a stand-in TypeScript file
+because the chain of its folder is broken in the code before the change, each transform under that
+folder fails in the test runs too, unless the change mends the chain; what Vite read of it before the
+break is in the hook's list already, and a `tsconfig.json` is a build file by its name. The start
+gives, beside the first line of the error, what the error of tsconfck (the library Vite bundles for
+it) says: its code, the file it names, and for an `extends` it could not resolve, the paths that
+Node's `require.resolve` tries for it (the path itself, then the path with each extension that this
+Node's `require` takes, `.js`, `.json` and `.node`; and the folder of that path) where it names a
+path, or the folder that Node finds for the package where it names one, looked up from the folder
+of the file upwards through the start's `node_modules`. Obligation 2 then stays as it was where a
+file of the chain is no JSON, where a file that the chain names is missing and the change does not
+add or touch that path, where a path that `extends` names leads to nothing the change touches (none
+of the paths tried, no file in that folder, no link on the way), where no `node_modules` holds the
+package that `extends` names (only an install, of build files by their names, could bring it), and
+where it names an installed package. It is `unknown` where the change touches what could mend the
+chain, a path tried, a file in that folder or in the folder of a package of the repository: the line
+names the folder and that path, `test/fx (... failed to resolve "extends":"./base.json" in
+test/fx/tsconfig.json; the chain is broken in the code before the change, and the change touches
+test/fx/base.json, which could mend it)`. Any other failure, or an error whose fields the start
+cannot read, makes it `unknown` as above. A `tsconfig.json` that extends a file that git does not
+track (one that a framework generates, `.svelte-kit/tsconfig.json` or `.nuxt/tsconfig.json`, in the
+working folder only) is broken so in the copy: the check takes the chain as ending there, and what
+that file sets and what it extends are not followed.
 
 The gates. The start holds to one rule. Each way by which its main thread can reach a file of the
 working folder outside `node_modules` (Node's loader, Vite's loader, a read through `fs`) is
@@ -554,14 +579,18 @@ again where its name and the hash of the source it ends with match, read through
 the copy, so no gate would see code planted there.
 
 The `node_modules` of the start. In the copy, the start makes `node_modules` folders of its own, in
-the project's folder and in each folder above it up to the copy's top where the working folder has
-one. Each entry in them links to the same entry of the working folder (`.pnpm` and `.bin` too, each
+the project's folder, in each folder that gets a stand-in TypeScript file (above), and in each folder
+above them up to the copy's top, where the working folder has one: a `tsconfig.json` may extend a
+package that only the `node_modules` of its own folder holds
+(`apps/web/node_modules/@repo/typescript-config` in a workspace, a docs site with an install of its
+own). Each entry in them links to the same entry of the working folder (`.pnpm` and `.bin` too, each
 linked whole; other entries whose name starts with `.` are left out), save a package of the
 repository: an entry whose real path is a folder of the working folder outside `node_modules`
 (`node_modules/@repo/test-config` leading to `packages/test-config`) links to the same folder of
 the copy, so Node reads that package as it was before the change. The same is done in a
 `node_modules` folder inside such a package, up to 1000 folders; not inside `.pnpm` or another
-installed package, whose links still lead to the working folder. The start removes these folders
+installed package, whose links still lead to the working folder. Where more would be needed,
+Vitest is not started and obligation 2 is `unknown`. The start removes these folders
 when Vitest ends, also when it fails. The test runs do not use them: they link the `node_modules`
 of the working folder.
 
@@ -630,7 +659,9 @@ change's file, and no gate sees it; configuration that a CSS file names in its o
 lets it; configuration that a plugin of the project loads only when it resolves or transforms a
 file (a Babel configuration that a plugin reads, say); a file of a name not on the list of build
 files that a PostCSS plugin reads through `fs` only (as for a scan of the sources, the check does
-not count such a read); a `tsconfig.json` that git does not track or that lies above the copy;
+not count such a read); a `tsconfig.json` that git does not track or that lies above the copy, and
+a file that git does not track which a `tsconfig.json` extends (a framework's generated
+`.svelte-kit/tsconfig.json` or `.nuxt/tsconfig.json`), with what it sets and what it extends;
 other runners. A Node without `module.registerHooks` makes obligation 2 `unknown`, and so does Yarn
 Plug'n'Play, which makes no `node_modules` folder for the start to link (Vitest is not found). It
 does not say that the test runs read the packages that it read: they link the `node_modules` of
