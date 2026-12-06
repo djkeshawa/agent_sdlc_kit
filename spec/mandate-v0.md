@@ -187,8 +187,8 @@ file is any file whose path holds `src/test/`. For Vitest, a test file is a file
 file or a file in a folder named `__tests__`, `__mocks__`, `__fixtures__`, `__snapshots__`,
 `fixtures`, `test` or `tests`, at any depth. Nothing else is one, though a person may take it for
 one: not `src/test-utils.js`, `src/setup.js`, `src/testing/util.js` or `vitest.setup.js`, and not
-a file the Vitest configuration names in `setupFiles`, which is test support by any reading; this
-version does not read the configuration.
+a file the Vitest configuration names in `setupFiles`, which is test support by any reading; for
+test support files this version does not read the configuration (for obligation 2 it does).
 
 In `path#name`, `name` is the exact name that the runner reports for one test, or a short form of
 it: for a Java test, the method's name without the parameter list or the row index that follow
@@ -291,6 +291,51 @@ regard to case, and so are these names of Gradle build logic: `buildSrc`, the en
 `.gradle.kts`, `.gradle.dcl` and `.versions.toml`, `gradle.properties`, `gradle/**` and
 `gradlew*`.
 
+Files that a build file names count as build files too, as the trees before and after the change
+hold them: a file named on either side counts. A Vitest setup file is one: a file that a Vitest or
+Vite configuration (`vitest.config.*`, `vite.config.*` or `vitest.workspace.*`) names with the key
+`setupFiles` or `globalSetup`. Vitest runs it before the tests, so a mock or a global set there
+changes what a locked test tests with no other file of the list changed. The configuration is read
+as text, outside its comments, strings and regular expressions; it is not run. The value given
+to the key with `:` or `=` names files when it is one string, or an array of strings, in quotes
+or in a template with no `${`; a call with strings in it, such as `resolve(__dirname, 'test',
+'setup.js')` or `new URL('./setup.js', import.meta.url)`, names each of its strings and its
+strings joined as a path. Each is a path from the configuration's folder, or, where the
+configuration gives `root`, from the folder that `root` names; a leading `/` is read from that
+same folder, as Vite reads it. A path also names what Vite would read for it: the path with one of
+the endings `.mjs`, `.js`, `.mts`, `.ts`, `.jsx`, `.tsx` and `.json`, and the file `index` with
+one of them in the folder of that path. A value the verifier cannot read so (a name, a spread, a
+call with no string in it, a template with `${`, an expression with an operator), a key used in
+code with no value given, and a `root` it cannot read make obligation 2 `unknown` for every
+changed file in the configuration's folder or in a folder its `root` names, with the key and the
+configuration, and obligations 3
+to 5 `unknown` as well (`not run` when no test was asked to run). The reading of comments and
+strings is not a JavaScript parser's, so a key that it takes for part of a comment or a string,
+followed by `:` or `=` and a value it can read on the same line, names files that may be setup
+files: obligation 2 is `unknown` for a change to one of them. A configuration with no such key
+names no file: its other strings (`include`, `root`, `alias`, `coverage`) make no file runner
+configuration, nor does the `main` of a `package.json`. What a setup file imports is not followed:
+a file that a setup file imports is not runner configuration by this rule, and neither is a file
+that the configuration imports.
+
+A POM that a `pom.xml` names under another name is the other: the file that it names as its parent
+with `relativePath`, and a file that it names with `module` (or `subproject`, as Maven 4 writes
+it), also in a profile. Maven reads the parent and the modules with the `pom.xml`, so a change to
+them changes the build with no file of the list changed. The path is read from the folder of the
+file that names it. A path that names a folder means the `pom.xml` in it, a build file by its name;
+a path that names a file of another name makes that file a build file, and the parents and modules
+it names are read in turn, from its own folder, 16 files of other names deep. Past that,
+obligation 2 is `unknown` for every changed file that it does not find violated otherwise, as a
+file it did not read may name it. A `relativePath` or a module that is empty, leaves the
+repository or names nothing in the tree names no file: Maven then takes the parent from a
+repository. A `pom.xml` with no `relativePath` reads `../pom.xml`, which is on the list by its
+name. The POM is read as XML text: a comment is not read as an element, a CDATA section is text,
+and the elements are read only where Maven reads them: `project/parent/relativePath`,
+`project/modules/module`, `project/profiles/profile/modules/module`, and the same with
+`subprojects/subproject`. A file named either way is read through links as a name of the list
+is: a changed file counts under every name a link gives it, and a link that the change adds,
+edits or deletes counts for the file it puts at a named path.
+
 Exit code, for a mandate that was judged: 1 when scope is `OUTSIDE` or any obligation is
 `violated`; 0 otherwise. A mandate that cannot be read or is not valid is not judged: the
 verifier stops with exit code 3 and no verdict. `unknown`
@@ -313,7 +358,10 @@ give for it. The kit replays them on every run of its own check.
   `violated` when the change edits it.
 - That the tests ran on the bytes that were locked, in a repository whose git filters rewrite
   files on checkout.
-- That no file the build reads changed. Obligation 2 knows build files by their names and
-  included builds by their settings files; a file that a build script reads by its own code (a
-  properties file, a script applied under a name that does not end in `.gradle`, a version
-  catalog under another name) is not a build file to it.
+- That no file the build reads changed. Obligation 2 knows build files by their names, included
+  builds by their settings files, Vitest setup files by the configuration's `setupFiles` and
+  `globalSetup`, and parent and module POMs by the `pom.xml` that names them; a file that a build
+  script reads by its own code (a properties file, a script applied under a name that does not end
+  in `.gradle`, a version catalog under another name), a file that a setup file or a Vitest
+  configuration imports, and a file that another key of the configuration names (an `alias`, a
+  custom `environment`, a snapshot serializer) are not build files to it.

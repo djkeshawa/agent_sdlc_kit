@@ -1,0 +1,24 @@
+{
+  "title": "A relativePath in an XML comment",
+  "shows": "pom.xml names build/parent.xml with relativePath only in an XML comment, and its parent has no relativePath; a change that edits build/parent.xml keeps obligation 2 satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A `pom.xml` with no `relativePath` reads `../pom.xml`, which is on the list by its name.",
+    "The POM is read as XML text: a comment is not read as an element, a CDATA section is text, and the elements are read only where Maven reads them: `project/parent/relativePath`, `project/modules/module`, `project/profiles/profile/modules/module`, and the same with `subprojects/subproject`."
+  ],
+  "mandate": "build-file-parent-pom-lookalike",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

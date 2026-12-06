@@ -164,6 +164,38 @@ git holds them: an included folder that is a link includes the folder it leads t
 `buildSrc/` or in an included build, or with a build file's name, count where they lead. Folder
 names and Gradle's file names are compared without regard to case, as macOS and Windows do.
 
+Some files change how the tests run although their names say nothing, because a file of the list
+names them. The check reads two kinds, in the files as they are before the change and after it:
+
+- **Vitest setup files.** Vitest runs the files that its configuration names with `setupFiles` or
+  `globalSetup` before the tests. Say `vitest.config.js` holds
+  `test: { setupFiles: ['./src/setup.js'] }`. A change that breaks `src/price.js` and adds
+  `vi.mock('./db.js', ...)` to `src/setup.js` can make a locked test of the price pass on broken
+  code. So a change to `src/setup.js` makes the line `violated`, and says which configuration
+  names it: `src/setup.js (a setup file that vitest.config.js names with setupFiles)`. The check
+  reads the configuration as text, not by running it. It reads one string or a list of strings,
+  and the strings in a call such as `resolve(__dirname, 'test/setup.js')`, from the
+  configuration's folder (or the folder its `root` names); `/src/setup.js` is read from that
+  folder too, and `./src/setup` also names `src/setup.ts` and the other endings Vite tries. Where
+  it cannot read the value (`setupFiles: setups`, a spread, a call with no string in it), it
+  cannot know which file is a setup file: a change to any file in the configuration's folder makes
+  the line `unknown`, with the key and the file. Other strings of the configuration (`include`,
+  `alias`, `coverage`) name no setup file, and a project with `setupFiles` stays `satisfied` for a
+  change that leaves its setup files alone. What a setup file imports is not followed.
+- **Parent and module POMs under another name.** Maven builds a project with its parent. Say
+  `pom.xml` holds `<parent>...<relativePath>build/parent.xml</relativePath></parent>`. A change to
+  `build/parent.xml` (one that adds a `testResource` that maps a folder of fixtures into
+  `META-INF/services`, say) changes the build as much as a change to `pom.xml` would. So it makes
+  the line `violated`: `build/parent.xml (the parent POM that pom.xml names with relativePath)`.
+  The same holds for a file that a `<module>` names, also in a profile, and for the parent of a
+  parent, read from that parent's own folder, up to 16 files deep; past that the line is
+  `unknown`. A `relativePath` that leaves the repository or names no file in it names nothing
+  (Maven then takes the parent from a repository), and a `relativePath` or `module` in an XML
+  comment is not read.
+
+Both are read through links the way the names of the list are: when `lnk` is a link to `real`
+and the configuration names `./lnk/setup.js`, a change to `real/setup.js` counts.
+
 The line of the scenarios and the line of what must stay true read every run the check made of
 the test's file after the change: their own run, and the runs the last line made of a file the
 change adds or edits. A test that fails in any of them fails, and the detail says in how many runs;

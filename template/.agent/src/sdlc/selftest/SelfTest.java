@@ -43,6 +43,7 @@ public final class SelfTest {
             MultiRepoTests.run(tmp);
             TrustTests.run();
             CheckTests.run();
+            NamedFilesTests.run();
             GradleTests.run();
             IntegrityTests.run();
             MandateTests.run();
