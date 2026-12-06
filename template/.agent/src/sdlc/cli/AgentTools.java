@@ -9,11 +9,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.core.Store;
+import sdlc.core.UsageException;
 import sdlc.util.Json;
+import sdlc.util.SafeOut;
 
 public final class AgentTools {
     static final List<String> EVENTS = List.of("PreToolUse:pre-tool-use", "PostToolUse:post-tool-use", "Stop:stop", "SessionStart:session-start");
@@ -25,12 +28,31 @@ public final class AgentTools {
     // Copilot's own agent, not a custom one: the prompt's body is the instruction, in the chat the user typed it in.
     public static final String OWN_INSTRUCTIONS = "agent";
 
+    // A name becomes a file path and a line of front matter: only names like the kit's own pass.
+    static final Pattern NAME = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
+    static final int NAME_MAX = 64;
+
     private AgentTools() {}
 
     public static void apply() throws IOException {
+        if (!generates()) return;
+        List<Agent> agents = agents();
+        List<Prompt> prompts = prompts();
         List<String> tools = Ctx.cfg.list("tools");
-        if (tools.contains("claude")) claude();
-        if (tools.contains("codex")) codex();
+        if (tools.contains("claude")) claude(agents, prompts);
+        if (tools.contains("codex")) codex(agents, prompts);
+    }
+
+    // Before the first write of config apply: a source it refuses leaves every file as it was.
+    public static void check() throws IOException {
+        if (!generates()) return;
+        agents();
+        prompts();
+    }
+
+    private static boolean generates() {
+        List<String> tools = Ctx.cfg.list("tools");
+        return tools.contains("claude") || tools.contains("codex");
     }
 
     // A guard that cannot be found refuses the call: a cd out of the repository must not switch the guard off.
@@ -54,19 +76,19 @@ public final class AgentTools {
         return hooks;
     }
 
-    static void claude() throws IOException {
+    static void claude(List<Agent> agents, List<Prompt> prompts) throws IOException {
         Path root = Ctx.root;
         Path settings = root.resolve(".claude/settings.json");
         Map<String, Object> s = Files.exists(settings) ? Json.obj(Json.parse(Files.readString(settings))) : new LinkedHashMap<>();
         s.put("hooks", hooks("claude"));
         Store.writeText(settings, Json.pretty(s) + "\n");
-        for (Agent a : agents()) {
+        for (Agent a : agents) {
             StringBuilder fm = new StringBuilder("---\nname: " + a.name() + "\ndescription: " + yamlString(a.description()) + "\n");
             List<String> mapped = claudeTools(a.tools());
             if (mapped != null) fm.append("tools: ").append(String.join(", ", mapped)).append('\n');
             Store.writeText(root.resolve(".claude/agents/" + a.name() + ".md"), fm + "---\n" + generated() + a.body());
         }
-        for (Prompt p : prompts()) {
+        for (Prompt p : prompts) {
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? "The user typed after the command: $ARGUMENTS\n\n" + p.body()
                     : p.agent().equals("orchestrator")
                     ? "You are the orchestrator for: $ARGUMENTS\nFollow `.claude/agents/orchestrator.md` exactly. Start the other agents it names as subagents (Task tool); never edit code yourself.\n"
@@ -101,21 +123,21 @@ public final class AgentTools {
         return new ArrayList<>(out);
     }
 
-    static void codex() throws IOException {
+    static void codex(List<Agent> agents, List<Prompt> prompts) throws IOException {
         Path root = Ctx.root;
         Store.writeText(root.resolve(".codex/hooks.json"), Json.pretty(Store.map("hooks", hooks("codex"))) + "\n");
-        for (Agent a : agents()) {
+        for (Agent a : agents) {
             String toml = "# " + generated().trim() + "\n"
-                    + "name = " + Json.write(a.name()) + "\n"
-                    + "description = " + Json.write(a.description()) + "\n"
+                    + "name = " + tomlString(a.name()) + "\n"
+                    + "description = " + tomlString(a.description()) + "\n"
                     + (a.tools().contains("edit") || a.tools().contains("execute") ? "" : "sandbox_mode = \"read-only\"\n")
-                    + "developer_instructions = " + Json.write(a.body()) + "\n";
+                    + "developer_instructions = " + tomlString(a.body()) + "\n";
             Store.writeText(root.resolve(".codex/agents/" + a.name() + ".toml"), toml);
         }
         Path skills = root.resolve(".agents/skills");
         copySkills(skills);
         List<String> commands = new ArrayList<>();
-        for (Prompt p : prompts()) {
+        for (Prompt p : prompts) {
             commands.add("/" + p.name());
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? p.body()
                     : p.agent().equals("orchestrator")
@@ -133,8 +155,8 @@ public final class AgentTools {
         for (Path f : list(Ctx.root.resolve(".github/agents"), ".agent.md")) {
             String[] fm = frontMatter(Files.readString(f));
             Map<String, String> m = fields(fm[0]);
-            out.add(new Agent(m.getOrDefault("name", sdlc.util.Fs.name(f).replace(".agent.md", "")), unquote(m.getOrDefault("description", "")),
-                    listValue(m.getOrDefault("tools", "")), fm[1].strip() + "\n"));
+            out.add(new Agent(name(f, "name", m.getOrDefault("name", sdlc.util.Fs.name(f).replace(".agent.md", ""))),
+                    line(f, "description", unquote(m.getOrDefault("description", ""))), listValue(m.getOrDefault("tools", "")), fm[1].strip() + "\n"));
         }
         return out;
     }
@@ -144,8 +166,9 @@ public final class AgentTools {
         for (Path f : list(Ctx.root.resolve(".github/prompts"), ".prompt.md")) {
             String[] fm = frontMatter(Files.readString(f));
             Map<String, String> m = fields(fm[0]);
-            out.add(new Prompt(m.getOrDefault("name", sdlc.util.Fs.name(f).replace(".prompt.md", "")), unquote(m.getOrDefault("description", "")),
-                    m.getOrDefault("agent", "orchestrator"), unquote(m.getOrDefault("argument-hint", "")), fm[1].strip() + "\n"));
+            out.add(new Prompt(name(f, "name", m.getOrDefault("name", sdlc.util.Fs.name(f).replace(".prompt.md", ""))),
+                    line(f, "description", unquote(m.getOrDefault("description", ""))), name(f, "agent", m.getOrDefault("agent", "orchestrator")),
+                    line(f, "argument-hint", unquote(m.getOrDefault("argument-hint", ""))), fm[1].strip() + "\n"));
         }
         return out;
     }
@@ -196,8 +219,39 @@ public final class AgentTools {
         return t;
     }
 
+    static String name(Path file, String field, String value) {
+        if (value.length() <= NAME_MAX && NAME.matcher(value).matches()) return value;
+        throw refused(file, field, value, "is not a name: use lower-case letters, digits and single hyphens, starting with a letter, at most " + NAME_MAX + " characters");
+    }
+
+    static String line(Path file, String field, String value) {
+        if (!breaksLine(value)) return value;
+        throw refused(file, field, value, "holds a line break or a control character");
+    }
+
+    // Some readers of front matter end a line at CR, NEL or U+2028 too, not only at LF.
+    static boolean breaksLine(String value) {
+        return value.codePoints().anyMatch(c -> c != '\t' && (Character.isISOControl(c) || c == 0x2028 || c == 0x2029));
+    }
+
+    private static UsageException refused(Path file, String field, String value, String why) {
+        return new UsageException(shown(Ctx.root.relativize(file).toString().replace('\\', '/')) + ": " + field + " '" + shown(value) + "' " + why
+                + ". config apply wrote nothing.");
+    }
+
+    // One line for the terminal: a line break or a control character shows as ?, a long value is cut.
+    static String shown(String s) {
+        String cut = s.length() > 80 ? s.substring(0, 80) + "..." : s;
+        return SafeOut.clean(cut.replace('\n', '?').replace('\t', '?'));
+    }
+
     static String yamlString(String s) {
         return "'" + s.replace("'", "''") + "'";
+    }
+
+    // TOML takes the escapes of JSON, but not a DEL as it is.
+    static String tomlString(String s) {
+        return Json.write(s).replace("\u007f", "\\u007f");
     }
 
     private static String generated() {

@@ -49,6 +49,7 @@ public final class SelfTest {
             MandateFlowTests.run();
             BuildLogicTests.run();
             PrReportTests.run();
+            ConfigApplyTests.run();
             PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {

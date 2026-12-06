@@ -251,6 +251,12 @@ gets the same setup. Then run the prompts of 8.4 in each tool; refusals look lik
 `Refused by project guardrail: ...` in Claude Code and `Command blocked by PreToolUse hook: ...`
 in Codex.
 
+The `name:` of an agent or a prompt (its file's name when it has none) becomes a file name and a
+line of front matter, so it is written as the kit's own: lower-case letters, digits and single
+hyphens, starting with a letter, at most 64 characters (`qa-verifier`). A description, an
+argument hint and a model stay on one line. `config apply` refuses anything else, names the file
+and the value, and writes nothing.
+
 Not seeing a hook fire? `touch .sdlc/hook-debug` makes the tool log every hook call it receives
 to `.sdlc/logs/hook-payloads.jsonl` (delete the file to stop). An empty log means the tool never
 called the hook: check trust (Codex), `/hooks` (Claude Code), or the settings (Copilot).

@@ -87,19 +87,21 @@ public final class Setup {
 
     public static int configApply() throws IOException {
         Path agents = Ctx.root.resolve(".github/agents");
+        Map<Path, String> updates = new LinkedHashMap<>();
         if (Files.isDirectory(agents)) {
             try (Stream<Path> files = Files.list(agents)) {
                 for (Path f : files.filter(p -> p.toString().endsWith(".agent.md")).toList()) {
-                    String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
-                    String model = Ctx.cfg.str("agents." + name + ".model");
                     String text = Files.readString(f);
-                    String updated = setModel(text, model);
-                    if (!updated.equals(text)) {
-                        Files.writeString(f, updated);
-                        System.out.println("- " + name + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
-                    }
+                    String updated = setModel(text, model(agentName(f)));
+                    if (!updated.equals(text)) updates.put(f, updated);
                 }
             }
+        }
+        AgentTools.check();
+        for (Map.Entry<Path, String> u : updates.entrySet()) {
+            Files.writeString(u.getKey(), u.getValue());
+            String model = model(agentName(u.getKey()));
+            System.out.println("- " + agentName(u.getKey()) + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
         }
         AgentTools.apply();
         Path mcp = Ctx.root.resolve(".vscode/mcp.json");
@@ -112,6 +114,18 @@ public final class Setup {
         return 0;
     }
 
+    private static String agentName(Path file) {
+        return sdlc.util.Fs.name(file).replace(".agent.md", "");
+    }
+
+    // The model goes into the agent's front matter: a line break in it would add a key of its own.
+    static String model(String agent) {
+        String model = Ctx.cfg.str("agents." + agent + ".model");
+        if (!AgentTools.breaksLine(model)) return model;
+        throw new UsageException(".agent/sdlc.yml: agents." + AgentTools.shown(agent) + ".model '" + AgentTools.shown(model)
+                + "' holds a line break or a control character. Nothing was written.");
+    }
+
     public static String setModel(String text, String model) {
         if (!text.startsWith("---")) return text;
         int end = text.indexOf("\n---", 3);
@@ -119,7 +133,8 @@ public final class Setup {
         List<String> lines = new ArrayList<>(List.of(text.substring(0, end).split("\n", -1)));
         lines.removeIf(l -> l.startsWith("model:"));
         if (!model.isBlank()) {
-            String value = model.contains(",") ? "[" + String.join(", ", Stream.of(model.split(",")).map(s -> "'" + s.trim() + "'").toList()) + "]" : "'" + model + "'";
+            String value = model.contains(",") ? "[" + String.join(", ", Stream.of(model.split(",")).map(s -> AgentTools.yamlString(s.trim())).toList()) + "]"
+                    : AgentTools.yamlString(model);
             int at = 1;
             for (int i = 0; i < lines.size(); i++) if (lines.get(i).startsWith("description:")) at = i + 1;
             lines.add(at, "model: " + value);
