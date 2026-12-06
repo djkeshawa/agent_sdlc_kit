@@ -104,6 +104,10 @@ final class MandateVerdict {
             else if (linked.maybe().containsKey(p)) maybe.add(linked.maybe().get(p));
             else if (named.maybe().containsKey(p)) maybe.add(named.maybe().get(p));
         }
+        build.addAll(linked.others(true));
+        maybe.addAll(linked.others(false));
+        build.addAll(named.others(true));
+        maybe.addAll(named.others(false));
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
         lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
         return new FromGit(lines, buildState, !build.isEmpty());

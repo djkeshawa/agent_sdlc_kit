@@ -140,6 +140,10 @@ final class BuildLogicTests {
         Files.createSymbolicLink(repo.resolve("sub/gradle"), Path.of("../tools/catalogs"));
         Files.createSymbolicLink(repo.resolve("config/forward"), Path.of("../real/settings.gradle"));
         Files.createSymbolicLink(repo.resolve("nested/settings.gradle"), Path.of("../config/forward"));
+        Files.createSymbolicLink(repo.resolve("tools/pick"), Path.of("src-logic"));
+        Files.createSymbolicLink(repo.resolve("tools/idle"), Path.of("src-logic"));
+        Files.createDirectories(repo.resolve("sub2"));
+        Files.createSymbolicLink(repo.resolve("sub2/buildSrc"), Path.of("../tools/pick/src"));
         base(repo);
         check("build logic: a file where a link in the place of buildSrc leads is build logic", obligation2(repo, "tools/src-logic/src/Conventions.java").equals("violated"));
         check("build logic: and where a link in the place of gradle/ leads", obligation2(repo, "tools/catalogs/libs.txt").equals("violated"));
@@ -157,6 +161,17 @@ final class BuildLogicTests {
         String retargeted = verdict(repo, true);
         check("build logic: a change that only points the link of an included folder elsewhere changes build logic",
                 retargeted.contains("violated  build files and test configuration are unchanged") && retargeted.contains("              build-logic ("));
+        reset(repo);
+        Files.delete(repo.resolve("tools/pick"));
+        Files.createSymbolicLink(repo.resolve("tools/pick"), Path.of("catalogs"));
+        String moved = verdict(repo, true);
+        check("build logic: and so does a change that points elsewhere a link on the way of a link in the place of buildSrc",
+                moved.contains("violated  build files and test configuration are unchanged") && moved.contains("tools/pick (on the way of the link sub2/buildSrc, build logic, "
+                        + "which leads elsewhere after the change)"));
+        reset(repo);
+        Files.delete(repo.resolve("tools/idle"));
+        Files.createSymbolicLink(repo.resolve("tools/idle"), Path.of("catalogs"));
+        check("build logic: but not one on the way of no link of build logic", verdict(repo, true).contains("satisfied build files and test configuration are unchanged"));
         reset(repo);
     }
 

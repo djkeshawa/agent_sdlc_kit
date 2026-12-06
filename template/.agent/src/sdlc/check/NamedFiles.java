@@ -47,7 +47,9 @@ final class NamedFiles {
         String deep;
     }
 
-    // listed: changed paths that a file of the list names; maybe: changed paths it may name.
+    // listed: changed paths that a file of the list names; maybe: changed paths it may name; moved: links the change moves that put a named file
+    // somewhere else, as LinkedNames says them. Its unread stays empty: links of a tree this check cannot read are said once, by the call of
+    // LinkedNames for the names of the list, whatever the names.
     static LinkedNames.Found of(Change change) {
         Found found = new Found();
         for (String tree : List.of(change.base, change.head)) {
@@ -56,8 +58,11 @@ final class NamedFiles {
             maven(t, found);
         }
         Map<String, String> hits = new LinkedHashMap<>(), maybe = new LinkedHashMap<>();
-        if (found.named.isEmpty() && found.hidden.isEmpty() && found.unread.isEmpty() && found.deep == null) return new LinkedNames.Found(hits, maybe);
-        LinkedNames.Found linked = found.named.isEmpty() ? new LinkedNames.Found(Map.of(), Map.of()) : LinkedNames.of(change, found.named::containsKey, n -> null);
+        List<String> moved = new ArrayList<>();
+        if (found.named.isEmpty() && found.hidden.isEmpty() && found.unread.isEmpty() && found.deep == null) return new LinkedNames.Found(hits, maybe, moved, List.of());
+        LinkedNames.Found linked = found.named.isEmpty() ? new LinkedNames.Found(Map.of(), Map.of(), List.of(), List.of())
+                : LinkedNames.of(change, found.named::containsKey, n -> null);
+        for (String m : linked.moved()) moved.add(m.charAt(0) + why(m.substring(1), found.named));
         for (Change.File f : change.files) {
             String p = f.path();
             Unread u = found.unread.stream().filter(x -> x.folders().stream().anyMatch(d -> d.isEmpty() || p.startsWith(d + "/"))).findFirst().orElse(null);
@@ -69,14 +74,14 @@ final class NamedFiles {
             else if (found.deep != null) maybe.put(p, p + " (" + found.deep + " names parent or module POMs more than " + PARENTS + " deep: this check does not read past that, and "
                     + "one it does not read may name this file)");
         }
-        return new LinkedNames.Found(hits, maybe);
+        return new LinkedNames.Found(hits, maybe, moved, List.of());
     }
 
     // What LinkedNames says of a changed file, and why the name it is read under counts.
     private static String why(String said, Map<String, String> named) {
         for (Map.Entry<String, String> e : named.entrySet()) {
             String n = e.getKey();
-            if (said.contains(" " + n + " ") || said.contains(" " + n + ")") || said.contains(" " + n + ",") || said.contains(" " + n + ":"))
+            if (said.contains(" " + n + " ") || said.contains(" " + n + ")") || said.contains(" " + n + ",") || said.contains(" " + n + ":") || said.contains(" " + n + ";"))
                 return said + ": " + n + " is " + e.getValue();
         }
         return said;

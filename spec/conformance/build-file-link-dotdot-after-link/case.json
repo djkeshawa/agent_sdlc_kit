@@ -3,7 +3,7 @@
   "shows": "hop is a link to fixtures/deep and src/test/resources/META-INF a link to ../../../hop/../fx, which the system reads as fixtures/fx (the .. goes up from where hop leads), not as fx; a change that adds fixtures/fx/services/org.junit.jupiter.api.extension.Extension violates obligation 2: the build reads it as META-INF/services/org.junit.jupiter.api.extension.Extension.",
   "spec": [
     "Build files and test-runner configuration are unchanged from the base",
-    "A link is read as the system reads it, part by part: a `..` after a part that is a link goes up from where that link leads, and an absolute target into the checkout (its path as given or its real path, also behind `/proc/self/root`) leads to that path of the repository.",
+    "A link is read as the system reads it, part by part: a `..` after a part that is a link goes up from where that link leads.",
     "`violated` when one changed."
   ],
   "mandate": "build-file-link-dotdot-after-link",

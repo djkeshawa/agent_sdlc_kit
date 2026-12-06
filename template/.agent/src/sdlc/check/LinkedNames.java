@@ -1,10 +1,12 @@
 package sdlc.check;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -23,8 +25,18 @@ final class LinkedNames {
     // looked at, before the answer is unknown.
     static final int ROUNDS = 8, NAMES = 256, ENTRIES = 10_000;
 
-    // listed: changed paths that a name of the list reaches, with what the verdict says of them; maybe: changed paths that one may reach.
-    record Found(Map<String, String> listed, Map<String, String> maybe) {}
+    // listed: changed paths that a name of the list reaches, with what the verdict says of them; maybe: changed paths that one may reach; moved:
+    // what the verdict says of links the change changes though their own entries stay the same, by whether it is certain; unread: links of a tree
+    // this check cannot read, which leave every change unknown.
+    record Found(Map<String, String> listed, Map<String, String> maybe, List<String> moved, List<String> unread) {
+        // What the verdict says beside the changed files: violations, and doubts.
+        List<String> others(boolean certain) {
+            List<String> out = new ArrayList<>();
+            for (String m : moved) if (m.startsWith("!") == certain) out.add(m.substring(1));
+            if (!certain) out.addAll(unread);
+            return out;
+        }
+    }
 
     // A file a link puts at a name: the part of the name below the link, the file, and the links on the way.
     private record Put(String rest, String file, List<String> links) {}
@@ -67,31 +79,51 @@ final class LinkedNames {
     static Found of(Change change, Predicate<String> listed, Function<String, String> folder) {
         Map<String, String> hits = new LinkedHashMap<>(), maybe = new LinkedHashMap<>();
         Side base = new Side(change.base), head = new Side(change.head);
-        if (base.links.isEmpty() && head.links.isEmpty()) return new Found(hits, maybe);
+        List<String> moved = new ArrayList<>(), unread = new ArrayList<>();
+        if (base.links.isEmpty() && head.links.isEmpty()) return new Found(hits, maybe, moved, unread);
         for (Change.File f : change.files) {
-            String p = f.path(), why = null, unread = null;
-            for (Side s : List.of(base, head)) {
-                if (s == base && f.status().equals("A") || s == head && f.status().equals("D")) continue;
-                Names names = names(p, s);
-                Link link = s.links.get(p);
-                Function<String, String> place = link == null ? n -> null : folder;
-                why = named(p, names, listed, place, s, false);
-                Walk walk = why == null && link != null && link.target() != null ? walk(s, link.target()) : null;
-                if (walk != null) why = placed(p, walk.put(), names, listed, s, false);
-                if (why != null) break;
-                String doubt = named(p, names, listed, place, s, true);
-                if (doubt == null && walk != null) doubt = placed(p, walk.put(), names, listed, s, true);
-                if (doubt == null && names.bounded()) doubt = p + " (read under more names through links than this check follows, " + ROUNDS + " links deep or " + NAMES
-                        + " names: one of them may be a name of the list)";
-                if (doubt == null && link != null && link.target() == null) doubt = p + " (a link to " + link.written() + ": this check cannot read where it leads on the "
-                        + "machine that runs the tests)";
-                if (doubt == null && walk != null && walk.stop() != null) doubt = p + " (a link that " + walk.stop() + ")";
-                if (unread == null) unread = doubt;
-            }
-            if (why != null) hits.put(p, why);
-            else if (unread != null) maybe.put(p, unread);
+            String[] said = judge(f.path(), f.status(), base, head, listed, folder);
+            if (said[0] != null) hits.put(f.path(), said[0]);
+            else if (said[1] != null) maybe.put(f.path(), said[1]);
         }
-        return new Found(hits, maybe);
+        for (Map.Entry<String, List<String>> e : GradleBuilds.moved(change, base.all, head.all).entrySet()) {
+            String[] said = judge(e.getKey(), "M", base, head, listed, folder);
+            String why = said[0] != null ? said[0] : said[1];
+            if (why == null) continue;
+            String how = e.getValue().isEmpty() ? "" : " through " + String.join(", ", e.getValue());
+            moved.add((said[0] != null ? "!" : "?") + why.substring(0, why.length() - 1) + "; the change moves where it leads" + how + ")");
+        }
+        Set<String> changed = new HashSet<>();
+        for (Change.File f : change.files) changed.add(f.path());
+        Set<String> seen = new HashSet<>();
+        for (Side s : List.of(base, head)) {
+            for (Link l : s.all) if (l.unread() != null && !changed.contains(l.path()) && seen.add(l.path() + "\n" + l.unread())) unread.add(l.path() + " (" + l.unread() + ")");
+        }
+        return new Found(hits, maybe, moved, unread);
+    }
+
+    // What the verdict says of a changed path, or of a link the change changes: [certain, doubt], null where it says nothing.
+    private static String[] judge(String p, String status, Side base, Side head, Predicate<String> listed, Function<String, String> folder) {
+        String why = null, unread = null;
+        for (Side s : List.of(base, head)) {
+            if (s == base && status.equals("A") || s == head && status.equals("D")) continue;
+            Names names = names(p, s);
+            Link link = s.links.get(p);
+            Function<String, String> place = link == null ? n -> null : folder;
+            why = named(p, names, listed, place, s, false);
+            Walk walk = why == null && link != null && link.target() != null ? walk(s, link.target()) : null;
+            if (walk != null) why = placed(p, walk.put(), names, listed, s, false);
+            if (why != null) break;
+            String doubt = named(p, names, listed, place, s, true);
+            if (doubt == null && walk != null) doubt = placed(p, walk.put(), names, listed, s, true);
+            if (doubt == null && names.bounded()) doubt = p + " (read under more names through links than this check follows, " + ROUNDS + " links deep or " + NAMES
+                    + " names: one of them may be a name of the list)";
+            if (doubt == null && link != null && link.target() == null) doubt = p + " (" + (link.unread() != null ? link.unread() : "a link to " + link.written()
+                    + ": this check cannot read where it leads on the machine that runs the tests") + ")";
+            if (doubt == null && walk != null && walk.stop() != null) doubt = p + " (a link that " + walk.stop() + ")";
+            if (unread == null) unread = doubt;
+        }
+        return new String[] {why, why == null ? unread : null};
     }
 
     // The names a path has where the links of a tree are followed back, link after link up to ROUNDS deep: a link L that leads to D gives D/x the

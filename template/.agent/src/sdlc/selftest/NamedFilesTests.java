@@ -175,6 +175,29 @@ final class NamedFilesTests {
             Files.delete(r.resolve("lnk"));
             link(r, "lnk", "src");
         }).startsWith("violated"));
+
+        write(repo, "a/real/setup.js", "export {};\n");
+        write(repo, "b/real/setup.js", "export {};\n");
+        link(repo, "mid", "a");
+        link(repo, "lnk2", "mid/real");
+        write(repo, "moved/vitest.config.js", "export default { test: { setupFiles: ['../lnk2/setup.js'] } };\n");
+        commit(repo, "a link in the middle");
+        String moved = said(repo, r -> {
+            Files.delete(r.resolve("mid"));
+            link(r, "mid", "b");
+        });
+        check("setup files: a link the change leaves as it is while a link on its way moves counts for the setup file it then puts at the name",
+                moved.startsWith("violated") && moved.contains("lnk2 (a link: it puts ") && moved.contains("/real/setup.js at lnk2/setup.js; the change moves where it leads through mid): "
+                        + "lnk2/setup.js is a setup file that moved/vitest.config.js names with setupFiles"));
+        check("setup files: and a change beside it that moves no link is satisfied", said(repo, r -> write(r, "b/real/other.js", "x\n")).startsWith("satisfied"));
+
+        write(repo, "real2/setup.js", "export {};\n");
+        link(repo, "abs", repo + "/real2");
+        write(repo, "absolute/vitest.config.js", "export default { test: { setupFiles: ['../abs/setup.js'] } };\n");
+        commit(repo, "a link this check cannot read");
+        String unread = said(repo, r -> write(r, "real2/setup.js", "x\n"));
+        check("setup files: a setup file reached only through a link this check cannot read leaves obligation 2 unknown, not satisfied",
+                unread.startsWith("unknown") && unread.contains("abs (a link to " + repo + "/real2, in the working folder"));
     }
 
     private static final String JUNIT = "<dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId></dependency></dependencies>\n";
@@ -244,6 +267,19 @@ final class NamedFilesTests {
         commit(repo, "linked");
         check("parent poms: a parent reached through a link counts under the name the pom.xml gives it", said(repo, r -> write(r, "buildreal/p.xml", pom("x")))
                 .contains("buildreal/p.xml (read as bl/p.xml through the link bl): bl/p.xml is the parent POM that linked/pom.xml names with relativePath"));
+
+        write(repo, "pa/p.xml", pom(""));
+        write(repo, "pb/p.xml", pom(""));
+        link(repo, "pmid", "pa");
+        link(repo, "pl", "pmid");
+        write(repo, "lp/pom.xml", pom("  <parent><relativePath>../pl/p.xml</relativePath></parent>\n"));
+        commit(repo, "a link in the middle");
+        String moved = said(repo, r -> {
+            Files.delete(r.resolve("pmid"));
+            link(r, "pmid", "pb");
+        });
+        check("parent poms: a link the change leaves as it is while a link on its way moves counts for the parent it then puts at the name",
+                moved.startsWith("violated") && moved.contains("the change moves where it leads through pmid): pl/p.xml is the parent POM that lp/pom.xml names with relativePath"));
     }
 
     // Parents are followed 16 files deep: the 16th is read, and one past it makes obligation 2 unknown.

@@ -136,13 +136,20 @@ reported under the name the build reads, `META-INF/services/org.junit...`, with 
 link that the change adds, edits or deletes counts for the files it puts at a name of the list,
 and a changed link in the place of `.mvn`, `META-INF`, `META-INF/services` or `__mocks__` counts
 wherever it leads. Links are read the way the system reads them: in `a/b/../c`, where `a/b` is a
-link, the `..` goes up from where `a/b` leads, and a link to an absolute path inside the checkout
-leads to that path of the repository. A link that the change adds or edits to a place the check
-cannot read on the machine that runs the tests (a path outside the repository, or one below
-`/proc/self/cwd`, the folder a test run starts in) makes the line `unknown`, with the link. Such a
-link that the change leaves alone is not followed, with one exception: a test run may start in more
-than one folder, so a link to `/proc/self/cwd/kit` may put `kit/x`, or `any/folder/kit/x`, at its
-name, and a changed file it may put at a name of the list makes the line `unknown`. Where links give a file more names than the check follows (a link to a folder above
+link, the `..` goes up from where `a/b` leads. A link counts as changed when where it leads
+changes, even if the link itself does not: say `src/test/resources/META-INF` leads to
+`../hop/fx`, and the change only points the link `src/test/hop` from `fixtures` to `alt`; then
+`META-INF` now leads to `src/test/alt/fx`, and the line names `META-INF` and `src/test/hop`. A link
+that the change adds or edits to a place the check cannot read on the machine that runs the tests
+(any absolute path, a path outside the repository, or one below `/proc/self/cwd`, the folder a test
+run starts in) makes the line `unknown`, with the link. An absolute path is never read as a path of
+the repository: the tests run in a copy of it, and a link to `/home/me/repo/lib` leads out of that
+copy into your working folder, where an ignored or untracked file of no commit can change what the
+tests do. Such a link that the change leaves alone is not followed, with these exceptions: one into
+the checkout, and one whose name or target is not UTF-8 (two such names can read the same), make
+the line `unknown` whatever the change; and as a test run may start in more than one folder, a link
+to `/proc/self/cwd/kit` may put `kit/x`, or `any/folder/kit/x`, at its name, and a changed file it
+may put at a name of the list makes the line `unknown`. Where links give a file more names than the check follows (a link to a folder above
 itself), the line is `unknown`. For Gradle they are more than `build.gradle` and
 `settings.gradle`: everything in `buildSrc/`, every file named `*.gradle`, `*.gradle.kts` or
 `*.gradle.dcl` wherever it is (a script plugin such as `ci/tests.gradle`, a precompiled script
@@ -194,7 +201,9 @@ names them. The check reads two kinds, in the files as they are before the chang
   comment is not read.
 
 Both are read through links the way the names of the list are: when `lnk` is a link to `real`
-and the configuration names `./lnk/setup.js`, a change to `real/setup.js` counts.
+and the configuration names `./lnk/setup.js`, a change to `real/setup.js` counts, and so does a
+change that leaves `lnk` alone but points a link on its way elsewhere, so that `lnk/setup.js` is
+another file after the change.
 
 The line of the scenarios and the line of what must stay true read every run the check made of
 the test's file after the change: their own run, and the runs the last line made of a file the
