@@ -184,6 +184,9 @@ final class VitestStartTests {
                 got.startsWith("violated") && got.contains("packages/s/index.js (in the folder of the package @repo/s, which Vitest's workers load first, by "
                         + "poolOptions.forks.execArgv: which of its files Node takes depends on the conditions it resolves with, so each counts, " + BY + ")"));
         check("vitest start: and one with no changed file in its folder leaves obligation 2 as it was", line(ran(repo, r -> {})).startsWith("satisfied"));
+        vitestSays(c -> late.apply(c, "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@repo/top\",\"folder\":" + Json.quote(c.toString()) + "}"));
+        check("vitest start: a package whose folder is the repository's top folder, linked from node_modules, counts every changed file",
+                line(ran(repo, r -> write(r, "packages/t/index.js", "// changed\n"))).contains("packages/t/index.js (in the folder of the package @repo/top, "));
         vitestSays(c -> late.apply(c, "{\"key\":\"environment\",\"name\":\"./src/env.js\",\"file\":" + env.apply(c) + "}"));
         check("vitest start: and one the change leaves alone keeps obligation 2 satisfied", line(ran(repo, r -> {})).startsWith("satisfied"));
         vitestSays(c -> late.apply(c, "{\"key\":\"environment\",\"name\":\"repo\",\"file\":null}"));
@@ -283,7 +286,12 @@ final class VitestStartTests {
             for (String f : List.of("a.mjs", "a.cjs", "d.mjs")) write(copy, "pkgs/dual/" + f, "// " + f + "\n");
             Files.createDirectories(copy.resolve("node_modules/@scope"));
             Files.createSymbolicLink(copy.resolve("node_modules/@scope/dual"), Path.of("../../pkgs/dual"));
-            write(copy, "sub/package.json", "{\"name\":\"self-pkg\",\"exports\":\"./pre.mjs\",\"imports\":{\"#pre\":\"./pre.mjs\"}}\n");
+            write(copy, "sub/package.json", "{\"name\":\"self-pkg\",\"exports\":{\".\":\"./pre.mjs\",\"./c\":{\"import\":\"./pre.mjs\",\"require\":\"./pre.cjs\",\"types\":"
+                    + "\"./none.d.ts\"}},\"imports\":{\"#pre\":\"./pre.mjs\",\"#t/*\":{\"node\":\"./t/*.mjs\",\"default\":null},\"#dep\":\"pre-pkg\",\"#none\":\"./none.mjs\"}}\n");
+            write(copy, "sub/t/x.mjs", "// x\n");
+            // A package of the repository, linked from node_modules, whose main lies outside its folder.
+            write(copy, "pkgs/out/package.json", "{\"name\":\"out-pkg\",\"main\":\"../../sub/pre.cjs\"}\n");
+            Files.createSymbolicLink(copy.resolve("node_modules/out-pkg"), Path.of("../pkgs/out"));
             String script = VitestStart.script(own.resolve("loaded.txt"), dir.resolve("work"), copy, own.resolve("failed.txt"), own.resolve("start.json"),
                     Map.of("src/a.test.js", List.of("far"), "sub/c.test.js", List.of("repo", "node")), List.of());
             Files.writeString(own.resolve("late.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
@@ -293,6 +301,7 @@ final class VitestStartTests {
                     const one = project(join(copy, 'sub'), { environment: 'repo', environmentMatchGlobs: [['x', './env2.js'], ['y', 'jsdom']],
                       poolMatchGlobs: [['**', join(copy, 'sub/pool.js')], ['**', 'forks'], ['**', 'rel.js']],
                       poolOptions: { forks: { execArgv: ['--import', './pre.mjs', '--require=pre-pkg', '--import', '@scope/dual/sub', '--import=self-pkg', '-r', '#pre',
+                        '--import=self-pkg/c', '-r', '#t/x', '--import', '#dep', '--import', '#none', '--import', '#missing', '--import', 'out-pkg',
                         '--require', 'missing-pkg', '--max-old-space-size=100', '--inspect', '-r'] } },
                       env: { NODE_OPTIONS: ' -r ./pre.cjs  --no-warnings' } });
                     const two = project(join(copy, 'two'), { env: { NODE_OPTIONS: '--no-warnings\t-r ./x.cjs' },
@@ -313,7 +322,12 @@ final class VitestStartTests {
                     + "\"sub/env.js\"},{\"key\":\"poolMatchGlobs\",\"name\":\"sub/pool.js\",\"file\":\"sub/pool.js\"},{\"key\":\"poolMatchGlobs\",\"name\":\"rel.js\",\"file\":null},"
                     + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"pre-pkg\","
                     + "\"folder\":\"node_modules/pre-pkg\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@scope/dual/sub\",\"folder\":\"pkgs/dual\"},"
-                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"self-pkg\",\"folder\":\"sub\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#pre\",\"folder\":\"sub\"},"
+                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"self-pkg\",\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#pre\",\"file\":"
+                    + "\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"self-pkg/c\",\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":"
+                    + "\"self-pkg/c\",\"file\":\"sub/pre.cjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#t/x\",\"file\":\"sub/t/x.mjs\"},{\"key\":"
+                    + "\"poolOptions.forks.execArgv\",\"name\":\"#dep\",\"folder\":\"node_modules/pre-pkg\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#none\",\"file\":null},"
+                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#missing\",\"file\":null},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"out-pkg\",\"folder\":"
+                    + "\"pkgs/out\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"out-pkg\",\"file\":\"sub/pre.cjs\"},"
                     + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"missing-pkg\",\"file\":null},{\"key\":\"poolOptions.forks.execArgv\",\"option\":\"--max-old-space-size=100\"},{\"key\":"
                     + "\"poolOptions.forks.execArgv\",\"option\":\"--inspect\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"undefined\",\"file\":null},"
                     + "{\"key\":\"env.NODE_OPTIONS\",\"name\":\"./pre.cjs\",\"file\":\"sub/pre.cjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\"},"
@@ -342,8 +356,16 @@ final class VitestStartTests {
             }
             check("vitest start: a worker's preload named by a package of the repository counts its whole folder, whatever conditions Node resolves it with",
                     p.out().contains("{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@scope/dual/sub\",\"folder\":\"pkgs/dual\"}"));
-            check("vitest start: so does one the project's own package names, by its name or by an entry of its imports",
-                    p.out().contains("\"name\":\"self-pkg\",\"folder\":\"sub\"}") && p.out().contains("\"name\":\"#pre\",\"folder\":\"sub\"}"));
+            check("vitest start: the project's own package is not counted whole: a preload by its name or by an entry of its imports is each file that the "
+                    + "entry names under any condition, a * filled in", p.out().contains("\"name\":\"self-pkg\",\"file\":\"sub/pre.mjs\"}")
+                    && p.out().contains("\"name\":\"#pre\",\"file\":\"sub/pre.mjs\"}") && p.out().contains("\"name\":\"self-pkg/c\",\"file\":\"sub/pre.mjs\"},{\"key\":"
+                    + "\"poolOptions.forks.execArgv\",\"name\":\"self-pkg/c\",\"file\":\"sub/pre.cjs\"}") && p.out().contains("\"name\":\"#t/x\",\"file\":\"sub/t/x.mjs\"}")
+                    && !p.out().contains("\"folder\":\"sub\""));
+            check("vitest start: an entry of the project's imports that names a package is that package's folder; one that names no file, and a name that no "
+                    + "entry holds, are unknown", p.out().contains("\"name\":\"#dep\",\"folder\":\"node_modules/pre-pkg\"}")
+                    && p.out().contains("\"name\":\"#none\",\"file\":null}") && p.out().contains("\"name\":\"#missing\",\"file\":null}"));
+            check("vitest start: a package that node_modules links counts its folder and each file that its main or exports name outside it",
+                    p.out().contains("\"name\":\"out-pkg\",\"folder\":\"pkgs/out\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"out-pkg\",\"file\":\"sub/pre.cjs\"}"));
             check("vitest start: a package name that no folder of node_modules holds is unknown", p.out().contains("\"name\":\"missing-pkg\",\"file\":null}"));
             for (String flag : List.of("--import", "--require", "-r", "--loader", "--experimental-loader")) {
                 check("vitest start: the start reads " + flag + " in a worker's options as a file it loads first", script.contains("'" + flag + "'")
@@ -560,6 +582,7 @@ final class VitestStartTests {
                     import { Worker } from 'node:worker_threads';
                     import { register } from 'node:module';
                     import { promisify } from 'node:util';
+                    import { open as namedOpen } from 'node:inspector';
                     const [service, loose, older] = process.argv.slice(2);
                     const out = [];
                     const tryIt = async (name, f) => {
@@ -579,6 +602,12 @@ final class VitestStartTests {
                     await tryIt('execve', () => typeof process.execve === 'function' ? process.execve(process.execPath, [process.execPath, '-e', 'console.log("execve ran")']) : (() => { throw new Error('sdlc check: none'); })());
                     await tryIt('worker', () => ended(new Worker('0', { eval: true })));
                     await tryIt('register', () => register('data:text/javascript,export{}'));
+                    await tryIt('inspectorOpen', async () => (await import('node:inspector')).open(0));
+                    await tryIt('namedOpen', () => namedOpen(0));
+                    await tryIt('session', async () => new (await import('node:inspector')).Session().connect());
+                    await tryIt('mainThread', async () => new (await import('node:inspector')).Session().connectToMainThread());
+                    await tryIt('promisesOpen', async () => (await import('node:inspector/promises')).open(0));
+                    await tryIt('promisesSession', async () => new (await import('node:inspector/promises')).Session().connect());
                     await tryIt('cpus', () => execSync('cat /proc/cpuinfo | grep "core id" | sort | uniq | wc -l').length > 0);
                     await tryIt('service', () => execFileSync(service, ['--service=1']));
                     await tryIt('serviceSpawn', () => ended(spawn(service, ['--service=1', '--ping'])));
@@ -588,9 +617,11 @@ final class VitestStartTests {
                     await tryIt('kept', () => [execSync.name, spawnSync.name, execFileSync.name, typeof exec[promisify.custom], typeof execFile[promisify.custom]].join(','));
                     console.log(out.join(' '));
                     """);
+            // node:inspector/promises keeps its own open, taken when it loads: loaded before the hook, it must still be refused.
+            Files.writeString(own.resolve("early.cjs"), "require('node:inspector/promises');\n");
             Map<String, String> env = Map.of("NODE_OPTIONS", "");
-            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString(), service.toString(),
-                    loose.toString(), older.toString());
+            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--require", own.resolve("early.cjs").toString(), "--import", own.resolve("hooks.mjs").toUri().toString(),
+                    own.resolve("main.mjs").toString(), service.toString(), loose.toString(), older.toString());
             String lines = Files.isRegularFile(list) ? Files.readString(list) : "";
             String said = p.out().strip();
             check("vitest start: Node's hook refuses every way to start a process, a thread or a loader of its own, and writes each down first",
@@ -601,6 +632,10 @@ final class VitestStartTests {
                     && lines.contains("B \"spawn_sync\"\n"));
             check("vitest start: Node's hook refuses process.binding for every name, so no binding of fs reads round its gate, and writes it down first",
                     said.contains(" bindingFs=refused ") && lines.contains("B \"fs\"\n"));
+            check("vitest start: Node's hook refuses an inspector session and the inspector, which reach Node's internals round its gates, also by "
+                    + "node:inspector/promises (loaded before the hook) and a named import, and writes each down first", said.contains(" inspectorOpen=refused namedOpen=refused session=refused "
+                    + "mainThread=refused promisesOpen=refused promisesSession=refused ") && lines.contains("P \"an inspector session (Session.connect)\"\n")
+                    && lines.contains("P \"an inspector session (Session.connectToMainThread)\"\n") && lines.contains("P \"the inspector (inspector.open)\"\n"));
             check("vitest start: it lets through tinypool's count of the CPUs and esbuild's service, installed and asked as a service, and nothing else of esbuild",
                     said.endsWith(" cpus=true service=ran serviceSpawn=ran older=ran noService=refused loose=refused kept=execSync,spawnSync,execFileSync,function,function"));
         } finally {
@@ -627,7 +662,14 @@ final class VitestStartTests {
             Files.writeString(work.resolve("node_modules/dep/x.txt"), "dep");
             Files.createDirectories(copy.resolve("node_modules/dep"));
             Files.writeString(copy.resolve("data.json"), "data");
+            Files.writeString(copy.resolve("data-buffer.json"), "buffer");
+            Files.writeString(copy.resolve("data-url.json"), "url");
             Files.writeString(copy.resolve("node_modules/dep/y.txt"), "dep2");
+            // Files that process.loadEnvFile reads in Node's own code.
+            Files.writeString(work.resolve("same.env"), "SDLC_ENV_SAME=work\n");
+            Files.writeString(copy.resolve("same.env"), "SDLC_ENV_SAME=copy\n");
+            Files.writeString(work.resolve("added.env"), "SDLC_ENV_ADDED=added\n");
+            Files.writeString(copy.resolve("data.env"), "SDLC_ENV_DATA=data\n");
             // Links in node_modules that lead into the working folder: the gate must read a path at its real path.
             if (!Proc.WINDOWS) for (String f : List.of("same.txt", "added.txt")) Files.createSymbolicLink(work.resolve("node_modules/link-" + f), Path.of("..", f));
             Files.writeString(own.resolve("hooks.mjs"), VitestStart.hooks(list, work, copy));
@@ -668,6 +710,11 @@ final class VitestStartTests {
                     await tryIt('rename', () => fsp.rename(at('added.txt'), join(work, '..', 'own', 'm2')).then(() => 'moved'));
                     await tryIt('copyRead', () => fsp.readFile(join(copy, 'data.json'), 'utf8'));
                     await tryIt('copyInstalled', () => readFileSync(join(copy, 'node_modules/dep/y.txt'), 'utf8'));
+                    await tryIt('copyBuffer', () => readFileSync(Buffer.from(join(copy, 'data-buffer.json')), 'utf8'));
+                    await tryIt('copyUrl', () => fsp.readFile(pathToFileURL(join(copy, 'data-url.json')), 'utf8'));
+                    await tryIt('loadEnv', () => { process.loadEnvFile(at('same.env')); return process.env.SDLC_ENV_SAME; });
+                    await tryIt('loadEnvAdded', () => { process.loadEnvFile(at('added.env')); return process.env.SDLC_ENV_ADDED; });
+                    await tryIt('loadEnvCopy', () => { process.loadEnvFile(join(copy, 'data.env')); return process.env.SDLC_ENV_DATA; });
                     console.log(out.join(' '));
                     """);
             Map<String, String> env = Map.of("NODE_OPTIONS", "");
@@ -678,7 +725,7 @@ final class VitestStartTests {
             StringBuilder want = new StringBuilder();
             for (String f : forms.split(" ")) want.append(f).append("=copy ");
             for (String f : forms.split(" ")) want.append(f).append("=refused ");
-            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused copyRead=data copyInstalled=dep2");
+            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused copyRead=data copyInstalled=dep2 copyBuffer=buffer copyUrl=url loadEnv=copy loadEnvAdded=refused loadEnvCopy=data");
             check("vitest start: Node's hook answers a read through fs of a file of the working folder with the copy's file in every form, and refuses one the copy lacks",
                     p.out().strip().equals(want.toString()) && lines.contains("D " + Json.quote(copy.resolve("same.txt").toString()) + "\n")
                     && lines.contains("X " + Json.quote(work.resolve("added.txt").toString()) + "\n") && Files.readString(work.resolve("same.txt")).equals("work") && Files.isRegularFile(work.resolve("added.txt")));
@@ -687,6 +734,12 @@ final class VitestStartTests {
                     + "file, or refused", p.out().contains(" nmLink=copy ") && p.out().contains(" nmLink=refused "));
             check("vitest start: Node's hook writes down each file of the copy that is read through fs, and none of node_modules",
                     lines.contains("F " + Json.quote(copy.resolve("data.json").toString()) + "\n") && !lines.contains("y.txt"));
+            check("vitest start: so is one read by a path given as a Buffer or as a URL, also through fs.promises",
+                    lines.contains("F " + Json.quote(copy.resolve("data-buffer.json").toString()) + "\n") && lines.contains("F " + Json.quote(copy.resolve("data-url.json").toString()) + "\n"));
+            check("vitest start: Node's hook answers process.loadEnvFile, which reads in Node's own code, as a read through fs: the copy's file, refused, and a "
+                    + "file of the copy written down", p.out().contains(" loadEnv=copy loadEnvAdded=refused loadEnvCopy=data")
+                    && lines.contains("D " + Json.quote(copy.resolve("same.env").toString()) + "\n") && lines.contains("X " + Json.quote(work.resolve("added.env").toString()) + "\n")
+                    && lines.contains("F " + Json.quote(copy.resolve("data.env").toString()) + "\n"));
         } finally {
             delete(dir);
         }

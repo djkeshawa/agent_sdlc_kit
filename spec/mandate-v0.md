@@ -425,16 +425,22 @@ resolves each, and loads none of them: an environment that is
 not built in (`node`, `jsdom`, `happy-dom`, `edge-runtime`) through the project's own resolver,
 `vitest-environment-<name>` first and then the name as a path from the project's root (a name that
 starts with `.` or `/` as that path only); a pool that is not built in as the path Vitest resolved;
-a file loaded first by its path from the folder that the workers start in. A file loaded first by
-a package's name, or by an entry of `imports` (`#...`) of the package that folder lies in, is the
-package's whole folder, found as Node finds a bare name (the project's own package by its name,
-then `node_modules` from that folder upward): which of its files Node takes depends on the
-conditions it resolves with, and Vitest gives its workers conditions of its own (`--conditions
-development`, or what `ssr.resolve.conditions` holds), so the verifier does not pick one. Each
-changed file in such a folder makes obligation 2 `violated`: `packages/pre/pre.mjs (in the folder of
-the package @repo/pre, which Vitest's workers load first, by poolOptions.forks.execArgv: which of
-its files Node takes depends on the conditions it resolves with, so each counts, by Vitest's own
-account of the code before the change)`; the folder of an installed package is not counted. The
+a file loaded first by its path from the folder that the workers start in. Which file a name that
+is no path gives depends on the conditions Node resolves it with, and Vitest gives its workers
+conditions of its own (`--conditions development`, or what `ssr.resolve.conditions` holds), so the
+verifier does not pick one. A file loaded first by the name of the package that the workers'
+folder lies in (the project's own package, by the name and `exports` of its `package.json`), or
+by an entry of its `imports` (`#...`), is each file that the matching entry names under any
+condition: every string in that entry, a `*` of its key filled in, read from the package's folder;
+a string that names a package is that package, as below; an entry that names no file that the
+verifier finds, and a name that no entry holds, make obligation 2 `unknown`. A file loaded first by
+another package's name is the package's whole folder, found in `node_modules` from the workers'
+folder upward, and each file outside that folder that its `main` or `exports` name, read from the
+path that `node_modules` gives it, as Node reads them. Each changed file in such a folder makes
+obligation 2 `violated`: `packages/pre/pre.mjs (in the folder of the package @repo/pre, which
+Vitest's workers load first, by poolOptions.forks.execArgv: which of its files Node takes depends
+on the conditions it resolves with, so each counts, by Vitest's own account of the code before the
+change)`; the folder of an installed package is not counted. The
 verifier reads the comments from git, from each test file that it runs with
 Vitest, as it is after the change and as it was before, every such comment (Vitest takes the
 first); a test file's names are resolved in each project whose root holds the file, or in each
@@ -507,7 +513,8 @@ working folder's file through the link that the install made, and a gate answers
 
 Node's hook answers a read through `fs` the same way: `readFile`, `open` and `openAsBlob`, in each
 of their forms (with a callback, sync, `fs.promises`, a `FileHandle`, a read stream, a path given as
-a URL or a `Buffer`), and the file read by `copyFile`, `cp`, `link` and `rename`, read a file of the
+a URL or a `Buffer`), the file read by `copyFile`, `cp`, `link` and `rename`, and the file that
+`process.loadEnvFile` reads in Node's own code (`.env` where it names none), read a file of the
 working folder outside `node_modules` from the copy where the copy holds a file at that place, and
 are refused otherwise (a configuration that finds a package of the repository by its own lookup and
 reads it with `readFileSync` then reads the copy's). The hook writes down each file of the copy
@@ -520,7 +527,11 @@ refuses each way out of its thread: a process (`child_process` in each of its fo
 `process.execve`), a thread (`worker_threads.Worker`) and a loader of Node's on a thread of its own
 (`module.register`). It refuses `process.binding` for every name: Node's internal bindings go round
 each gate (`fs`, `spawn_sync`, `process_wrap`), and Vitest's own start asks for none. A
-configuration that asks for one makes obligation 2 `unknown`. It lets through only what Vitest itself starts: esbuild's
+configuration that asks for one makes obligation 2 `unknown`. It refuses an inspector session
+(`Session.prototype.connect` and `connectToMainThread`) and `inspector.open`, of `node:inspector`
+and of `node:inspector/promises`, as a way out of its thread: a session reaches Node's internals
+round each gate, and Vitest's own start opens none (it opens the inspector only in its workers, and
+coverage connects its session there). It lets through only what Vitest itself starts: esbuild's
 service (an executable `esbuild` in the `bin` folder of an installed `esbuild` or
 `@esbuild/<platform>` package, started with `--service=`), with which Vite bundles the
 configuration, and the three commands with which tinypool counts the CPUs (`cat /proc/cpuinfo`
@@ -604,7 +615,8 @@ It does not say that Vitest reads no changed file where obligation 2 is `satisfi
 see: a file that the change adds and that the configuration before the change would take up (a new
 file that a glob of `projects` matches, a new file in the place of a file that the configuration
 imports), as Vitest takes it up only on the code after the change, and such a file can run in
-Vitest's process before a reporter does; what a setup file imports; a file in a `node_modules`
+Vitest's process before a reporter does; what a setup file imports; what a global setup file does
+when it runs (it may set `NODE_OPTIONS` for the workers, say), as the start never runs it; a file in a `node_modules`
 folder that git does not track, also where it holds code of the change (an install copied from the
 working folder, a package of the repository hard-linked or copied into `node_modules`); a file of
 an installed package; a file in the folders above the copy, where Node and Vite also look for

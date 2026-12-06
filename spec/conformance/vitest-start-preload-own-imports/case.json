@@ -1,0 +1,24 @@
+{
+  "title": "A worker preload named by an entry of the project's own imports, whose file the change edits",
+  "shows": "package.json maps #pre to ./tools/pre.mjs, and vitest.config.js gives the forks pool --import #pre; the change edits tools/pre.mjs so that a wrong price passes. The project's own package is not counted whole: the start places each file the entry names, and tools/pre.mjs is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-preload-own-imports",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}
