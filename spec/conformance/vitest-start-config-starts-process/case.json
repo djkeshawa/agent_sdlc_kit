@@ -1,0 +1,24 @@
+{
+  "title": "A configuration that runs a script of the repository in a process of its own, which the change edits",
+  "shows": "vitest.config.js runs node tools/gen.mjs with execFileSync while it is read, and the change edits tools/gen.mjs. A process of its own is where the check's gates do not stand, so the start refuses it: tools/gen.mjs does not run while Vitest starts, and obligation 2 is unknown, not satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-config-starts-process",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}

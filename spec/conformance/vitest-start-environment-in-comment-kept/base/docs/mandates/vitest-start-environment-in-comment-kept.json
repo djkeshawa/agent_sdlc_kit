@@ -1,0 +1,27 @@
+{
+  "mandate": "v0",
+  "id": "vitest-start-environment-in-comment-kept",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "A price is the number times the rate",
+      "test": "src/price.test.js"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**",
+      "packages/**",
+      "web/**",
+      "tools/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/half.test.js#halves"
+    ],
+    "locked": {
+      "src/price.test.js": "56fedc2054de1e23dfda9d09bbcc839ca13357f4"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "title": "A configuration in TypeScript, which starts only what Vitest starts itself",
+  "shows": "vitest.config.ts, which Vite bundles with esbuild's service, runs its tests in forks, whose pool counts the CPUs with commands of its own; the change breaks the price. The start lets esbuild's service and tinypool's commands through, so obligation 2 is satisfied, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-config-starts-process-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

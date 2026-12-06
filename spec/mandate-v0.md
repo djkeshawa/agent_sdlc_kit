@@ -403,13 +403,41 @@ says it read and ends the process. It writes, for the configuration and for each
 file that Vitest took; the files that the configuration imported, as Vite counts them
 (`configFileDependencies`); the workspace file; the paths that Vitest resolved for `setupFiles`,
 `globalSetup`, `snapshotSerializers`, `runner`, `snapshotEnvironment`, `diff` and `workspace`, and
-for a `pool` or a coverage provider (`coverage.customProviderModule`) given as a path; an
-`environment` given as a path, read from the project's root as Vitest reads it; each file loaded
-with `require` in Vitest's process by then (`createRequire`); and the modules that Vitest's own
+for a `pool` or a coverage provider (`coverage.customProviderModule`) given as a path; each file loaded
+with `require` in Vitest's process by then (`createRequire`); the modules that Vitest's own
 loader holds, which Node does not see (Vite's module graph and the module cache of Vitest's
-runner).
+runner); and, for each project, what Vitest resolves late (below).
 
-The gates. Two gates of the verifier's own, one in each loader, keep the files of the working
+What Vitest resolves late. Vitest resolves some names only in its worker, when it runs a test, so
+no loader sees them while it starts: the environment of a test file (`environment`, the
+environments of `environmentMatchGlobs`, and the name that a test file gives in a comment,
+`@vitest-environment <name>` or `@jest-environment <name>`), the pools of `poolMatchGlobs`, and the
+files its workers load first (`--import`, `--require`, `-r`, `--loader` and
+`--experimental-loader`, with `=` or followed by the file, in `poolOptions.<pool>.execArgv` of
+`threads`, `forks`, `vmThreads` and `vmForks`, and in `NODE_OPTIONS` of the configuration's `env`).
+The script resolves each as Vitest's worker does, and loads none of them: an environment that is
+not built in (`node`, `jsdom`, `happy-dom`, `edge-runtime`) through the project's own resolver,
+`vitest-environment-<name>` first and then the name as a path from the project's root (a name that
+starts with `.` or `/` as that path only); a pool that is not built in as the path Vitest resolved;
+a file loaded first from the folder that the workers start in, or by Node's `require` lookup where
+it is no path. The verifier reads the comments from git, from each test file that it runs with
+Vitest, as it is after the change and as it was before, every such comment (Vitest takes the
+first); a test file's names are resolved in each project whose root holds the file, or in each
+project where none does. The workers' options are read from the configuration and from each
+project. A file so resolved is placed as the paths above: `tools/pre.mjs (Vitest's workers load it
+first, by poolOptions.forks.execArgv, by Vitest's own account of the code before the change)`,
+`packages/env/index.js (Vitest loads it with @vitest-environment in src/price.test.js, by Vitest's
+own account of the code before the change)`. Obligation 2 is `unknown` where such a name resolves
+to no file, and where a worker's option is not one that the verifier lets through in
+`NODE_OPTIONS` (below), or the configuration's `NODE_OPTIONS` holds a quote, a backslash or a
+control character. What a file so resolved imports is not followed.
+
+The gates. The start holds to one rule. Each way by which its main thread can reach a file of the
+working folder outside `node_modules` (Node's loader, Vite's loader, a read through `fs`) is
+answered with the copy's file or refused. Each way to leave that thread (a process, a thread, a
+loader of Node's on a thread of its own) is refused, save what Vitest itself starts. What the
+configuration needed and a gate refused ends as `unknown` or `violated`, never `satisfied`.
+Two gates of the verifier's own, one in each loader, keep the files of the working
 folder out of the start. Node runs the script with a hook (`module.registerHooks`, loaded with
 `--import`), which writes down each file that Node resolves or loads, with `import`, a dynamic
 `import()`, `require` or `createRequire`, and counts it as a path that Vitest names. Vite reads the
@@ -430,6 +458,28 @@ file, which the change touches: the check refused it, so it did not run)`. The g
 `node_modules` of the start below, keep the change's code out: a package installed in
 `node_modules` (in `.pnpm`, say) that imports a package of the repository by name reaches the
 working folder's file through the link that the install made, and a gate answers or refuses it.
+
+Node's hook answers a read through `fs` the same way: `readFile`, `open` and `openAsBlob`, in each
+of their forms (with a callback, sync, `fs.promises`, a `FileHandle`, a read stream, a path given as
+a URL or a `Buffer`), and the file read by `copyFile`, `cp`, `link` and `rename`, read a file of the
+working folder outside `node_modules` from the copy where the copy holds a file at that place, and
+are refused otherwise (a configuration that finds a package of the repository by its own lookup and
+reads it with `readFileSync` then reads the copy's). An open only to write is no read; `stat`,
+`readdir`, `realpath` and `exists` are left as they are. The hook also refuses each way out of its
+thread: a process (`child_process` in each of its forms, `process.binding` of `spawn_sync` and
+`process_wrap`, `process.execve`), a thread (`worker_threads.Worker`) and a loader of Node's on a
+thread of its own (`module.register`). It lets through only what Vitest itself starts: esbuild's
+service (an executable `esbuild` in the `bin` folder of an installed `esbuild` or
+`@esbuild/<platform>` package, started with `--service=`), with which Vite bundles the
+configuration, and the three commands with which tinypool counts the CPUs (`cat /proc/cpuinfo`
+piped for `physical id`, the same for `core id`, and `sysctl -n hw.physicalcpu_max`). A refused
+process, thread or loader makes obligation 2 `unknown`: `the top folder (its configuration starts a
+process (node tools/gen.mjs) while Vitest starts, where the check cannot keep the change's files out: the
+check refused it)`, or `violated` where Vitest's account names a changed file. Another version of
+tinypool or esbuild, one that starts other commands or keeps esbuild elsewhere (on Windows,
+`@esbuild/win32-x64/esbuild.exe` has no `bin` folder), can make obligation 2 `unknown`. The start
+passes Node no path in its environment: the hook and the script hold their paths in their own text,
+and the environment holds only `CI=1` and the flag `SDLC_VITEST_START=1`.
 
 The `node_modules` of the start. In the copy, the start makes `node_modules` folders of its own, in
 the project's folder and in each folder above it up to the copy's top where the working folder has
@@ -496,16 +546,17 @@ Vitest's process before a reporter does; what a setup file imports; a file in a 
 folder that git does not track, also where it holds code of the change (an install copied from the
 working folder, a package of the repository hard-linked or copied into `node_modules`); a file of
 an installed package; a file in the folders above the copy, where Node and Vite also look for
-packages and configuration; a file that the configuration reads with its own code without loading
-it (with `fs`); a file that a test file names for itself (an environment in a comment); other
-runners. A Node without `module.registerHooks` makes obligation 2 `unknown`, and so does Yarn
+packages and configuration; what a file that Vitest resolves late imports; anything that a native
+addon of an installed package reads or starts, as it does not go through Node's `fs`,
+`child_process` or loader; other runners. A Node without `module.registerHooks` makes obligation 2 `unknown`, and so does Yarn
 Plug'n'Play, which makes no `node_modules` folder for the start to link (Vitest is not found). It
 does not say that the test runs read the packages that it read: they link the `node_modules` of
 the working folder, where a package of the repository is as the change leaves it. Vite's plugin
 stands on the Vite server of the configuration only, so a project with a loader of its own is
 unseen by it, and the start holds such a project to having loaded no module. A configuration that
-reads a file with its own code and runs it (`fs.readFileSync` and `eval`) is seen by neither gate,
-as neither Node nor Vite loads that file. It was proven with Vitest 3.2.4 and Node 26.7 only; it
+reads a file of the working folder with its own code and runs it (`fs.readFileSync` and `eval`)
+reads the copy's file, or is refused; one that reads a file of the copy so runs code before the
+change, which the start allows. It was proven with Vitest 3.2.4 and Node 26.7 only; it
 reads Vitest's fields where they are, not by the version, and an account without them is none.
 
 A POM that a `pom.xml` names under another name is the other: the file that it names as its parent

@@ -1,0 +1,31 @@
+{
+  "title": "An installed package that reads a package of the repository with fs, left alone",
+  "shows": "The same installed package ownload, reading packages/b with readFileSync; the change leaves packages/b alone and breaks the price: the read gets the copy's file, so obligation 2 is satisfied and not unknown, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-installed-reads-package-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/b": "packages/b"
+  },
+  "installed": {
+    "ownload/package.json": "{ \"name\": \"ownload\", \"type\": \"module\", \"main\": \"index.js\" }\n",
+    "ownload/index.js": "import { readFileSync, existsSync, realpathSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\n\nconst find = (name, from) => {\n  for (let d = from; ; d = dirname(d)) {\n    const p = join(d, 'node_modules', name);\n    if (existsSync(p)) return realpathSync(p);\n    if (d === dirname(d)) throw new Error(name + ' not found');\n  }\n};\nconst code = readFileSync(join(find('@repo/b', dirname(fileURLToPath(import.meta.url))), 'index.js'), 'utf8');\nexport default (await import('data:text/javascript,' + encodeURIComponent(code))).default;\n"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

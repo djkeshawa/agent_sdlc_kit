@@ -243,12 +243,24 @@ names them. The check reads two kinds, in the files as they are before the chang
   starting a run, so no test file is looked for and no test and no global setup runs. Vitest
   reports its configuration file, the files that file imported, the workspace file, and the paths
   it resolved for `setupFiles`, `globalSetup`, `snapshotSerializers`, `runner`,
-  `snapshotEnvironment`, `diff`, `workspace`, a custom `pool`, `environment` or coverage provider,
+  `snapshotEnvironment`, `diff`, `workspace`, a custom `pool` or coverage provider,
   the files the configuration loaded with `require`, and the modules its own loader holds. Say the
   root `vitest.config.js` names `./src/setup.js` and your tests live in `web/`: Vitest, run in
   `web/`, finds that configuration above it and loads `web/src/setup.js`, which the text reading
   does not see. A change to `web/src/setup.js` now makes the line `violated`: `web/src/setup.js
   (Vitest loads it with setupFiles, by Vitest's own account of the code before the change)`.
+
+  Some names Vitest resolves only when it runs a test, so no loader sees them while it starts: the
+  environment (`environment`, `environmentMatchGlobs`, and a comment `// @vitest-environment repo`
+  or `@jest-environment` in a test file), the pools of `poolMatchGlobs`, and what its workers load
+  first (`--import`, `--require`, `-r`, `--loader`, `--experimental-loader` in
+  `poolOptions.<pool>.execArgv` or in the configuration's `env.NODE_OPTIONS`). The script resolves
+  each as Vitest's worker would, without loading it; the check reads the comments from git, from
+  each test file it runs. Say `src/price.test.js` starts with `// @vitest-environment repo`, and
+  `vitest-environment-repo` is a package of the repository: a change to `packages/env/index.js`
+  makes the line `violated`: `packages/env/index.js (Vitest loads it with @vitest-environment in
+  src/price.test.js, ...)`. A name that resolves to no file, and a worker option that is not one of
+  the harmless ones below, make the line `unknown`. What such a file imports is not followed.
 
   Two gates keep the change's code out of the start, one in each loader: a hook of the check's own
   in Node, and a plugin of the check's own in Vite, which reads files that Node does not see (a
@@ -270,6 +282,21 @@ names them. The check reads two kinds, in the files as they are before the chang
   dynamic `import()` with a computed path, `workspace` given as a path, a `root` in another file,
   an import through `#` or a folder's `main`, and `createRequire`. The check removes these folders
   when Vitest ends; your test runs still use your own `node_modules`.
+
+  The rule behind the gates: every way the start can reach a file of your working folder outside
+  `node_modules` (Node's loader, Vite's loader, a read through `fs`) gets the copy's file or is
+  refused, and every way to leave the start's thread is refused, save what Vitest starts itself.
+  So the hook also answers `fs` reads (`readFile`, `open`, `openAsBlob`, their sync and promise
+  forms, a read stream, and the file read by `copyFile`, `cp`, `link` and `rename`) with the copy's
+  file, or refuses them; `stat`, `readdir`, `realpath` and `exists` are left alone. Say an installed
+  package loads `@repo/b` with its own lookup and `readFileSync`: it reads the copy's
+  `packages/b/index.js`, and a change to it makes the line `violated`. And the hook refuses a child
+  process, a `worker_threads.Worker` and `module.register`, and lets through only esbuild's service
+  (with which Vite bundles the configuration) and the commands with which tinypool counts the CPUs.
+  A configuration that starts anything else while Vitest starts makes the line `unknown`: `the top
+  folder (its configuration starts a process (node tools/gen.mjs) while Vitest starts, ...)`.
+  Another version of tinypool or esbuild (or esbuild on Windows, which has no `bin` folder) can do
+  the same. The start passes Node no path in the environment, only the flag `SDLC_VITEST_START=1`.
 
   The line is `unknown`, and no test runs, where Vitest gives no account (not installed, it fails;
   the line then gives the first line of Vitest's error), where a project has a loader of its own
@@ -294,8 +321,8 @@ names them. The check reads two kinds, in the files as they are before the chang
   import), what a setup file imports, installed packages, a file in `node_modules` that git does
   not track even where it holds the change's code (an install copied from your working folder, a
   package of the repository hard-linked or copied in), files in the folders above the copy, where
-  Node and Vite also look, and a file the configuration reads with `fs`, also one it then runs
-  with `eval` (neither Node nor Vite loads it). A Node without `module.registerHooks` and Yarn
+  Node and Vite also look, what a file that Vitest resolves late imports, and what a native addon
+  of an installed package reads or starts (it does not go through Node's `fs` or loader). A Node without `module.registerHooks` and Yarn
   Plug'n'Play (no `node_modules`) make the line `unknown`. It was proven with Vitest 3.2.4 and
   Node 26.7 only.
 - **Parent and module POMs under another name.** Maven builds a project with its parent. Say
