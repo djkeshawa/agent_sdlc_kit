@@ -200,6 +200,58 @@ final class VitestStartTests {
         lateRuns();
     }
 
+    // The start's plugin and its reading of the configuration, run in Node on stand-ins in place of Vitest's: the script up to where it starts Vitest.
+    private static void startRuns() throws IOException {
+        Path dir = Files.createTempDirectory("sdlc-plugin").toRealPath();
+        try {
+            if (Proc.WINDOWS || Proc.run(dir, "node", "--version").code() == 127) {
+                System.out.println("(the start's plugin was not run in Node: node is not on the PATH, or this is Windows)");
+                return;
+            }
+            Path work = dir.resolve("work"), copy = dir.resolve("copy"), own = dir.resolve("own"), list = own.resolve("loaded.txt");
+            Files.createDirectories(own);
+            for (String f : List.of("same.js", "added.js", "lib/my_node_modules/x.js", "node_modules/dep/x.js", "was-folder.js")) write(work, f, "// " + f + "\n");
+            write(copy, "same.js", "// same.js\n");
+            Files.createDirectories(copy.resolve("was-folder.js"));
+            String script = VitestStart.script(list, work, copy, own.resolve("failed.txt"), own.resolve("start.json"), Map.of());
+            Files.writeString(own.resolve("plugin.mjs"), script.substring(0, script.indexOf("let ctx, report;")) + """
+                    const out = [];
+                    const vite = { resolve: async (source) => ({ id: source }) };
+                    const r = await plugin.resolveId.call(vite, '/@fs' + work + '/same.js?raw=1#top', undefined, {});
+                    out.push('resolve=' + (r && r.id === copy + '/same.js?raw=1#top' ? 'copy' : JSON.stringify(r)));
+                    const tryIt = (name, f) => { try { f(); out.push(name + '=ran'); } catch { out.push(name + '=refused'); } };
+                    tryIt('fs', () => plugin.load('/@fs' + work + '/added.js'));
+                    tryIt('query', () => plugin.load(work + '/added.js?import'));
+                    tryIt('hash', () => plugin.transform('', work + '/added.js#x'));
+                    tryIt('named', () => plugin.load(work + '/lib/my_node_modules/x.js'));
+                    tryIt('dep', () => plugin.load(work + '/node_modules/dep/x.js'));
+                    out.push('folder=' + await plugin.resolveId.call(vite, work + '/was-folder.js', undefined, {}).then(() => 'ran', () => 'refused'));
+                    console.log(out.join(' '));
+                    const config = { root: copy, setupFiles: ['/s'], globalSetup: ['/g'], snapshotSerializers: ['/ss'], runner: '/r', snapshotEnvironment: '/se', diff: '/d',
+                      workspace: '/w', pool: '/p', environment: 'e', coverage: { customProviderModule: '/c' } };
+                    console.log(JSON.stringify(of(config, undefined, undefined).named));
+                    """);
+            Proc p = Proc.runWithEnv(own, Map.of("NODE_OPTIONS", ""), null, 60, "node", own.resolve("plugin.mjs").toString());
+            String[] lines = p.out().strip().split("\n");
+            String said = lines[0], named = lines.length > 1 ? lines[1] : "", seen = Files.isRegularFile(list) ? Files.readString(list) : "";
+            check("vitest start: the plugin reads a file Vite names /@fs/<path>?query#hash as its path: the copy's file where the copy holds it",
+                    said.startsWith("resolve=copy ") && seen.contains("D " + Json.quote(copy.resolve("same.js").toString()) + "\n"));
+            check("vitest start: and refuses one the copy lacks, named with /@fs/, with a query or with a hash", said.contains(" fs=refused query=refused hash=refused ")
+                    && seen.split(java.util.regex.Pattern.quote("X " + Json.quote(work.resolve("added.js").toString()) + "\n"), -1).length == 4);
+            check("vitest start: the plugin refuses a file of the working folder in a folder whose name only holds node_modules, and lets an installed one through",
+                    said.contains(" named=refused dep=ran "));
+            check("vitest start: the plugin answers a file of the working folder with the copy's only where the copy has a file there, not a folder",
+                    said.endsWith(" folder=refused") && seen.contains("X " + Json.quote(work.resolve("was-folder.js").toString()) + "\n")
+                    && !seen.contains("D " + Json.quote(copy.resolve("was-folder.js").toString())));
+            for (String key : List.of("setupFiles", "globalSetup", "snapshotSerializers", "runner", "snapshotEnvironment", "diff", "workspace", "pool", "coverage.customProviderModule")) {
+                check("vitest start: the account holds the configuration's " + key, named.contains(Json.quote(key) + ":"));
+            }
+            check("vitest start: the account leaves the environment to what Vitest resolves late", named.startsWith("{") && !named.contains("\"environment\""));
+        } finally {
+            delete(dir);
+        }
+    }
+
     // The start's own resolving of the late names, run in Node on stand-in projects in place of Vitest's: the script up to where it starts Vitest.
     private static void lateRuns() throws IOException {
         Path dir = Files.createTempDirectory("sdlc-late").toRealPath();
@@ -222,7 +274,8 @@ final class VitestStartTests {
                       poolMatchGlobs: [['**', join(copy, 'sub/pool.js')], ['**', 'forks'], ['**', 'rel.js']],
                       poolOptions: { forks: { execArgv: ['--import', './pre.mjs', '--require=pre-pkg', '--max-old-space-size=100', '--inspect', '-r'] } },
                       env: { NODE_OPTIONS: ' -r ./pre.cjs  --no-warnings' } });
-                    const two = project(join(copy, 'two'), { env: { NODE_OPTIONS: '--no-warnings\t-r ./x.cjs' } });
+                    const two = project(join(copy, 'two'), { env: { NODE_OPTIONS: '--no-warnings\t-r ./x.cjs' },
+                      poolOptions: { threads: { execArgv: ['--experimental-loader=./pre.mjs'] }, vmForks: { execArgv: ['--require', './pre.cjs'] } } });
                     const ctx = { config: { root: copy, poolOptions: { vmThreads: { execArgv: ['--loader=./pre.mjs'] } }, env: { NODE_OPTIONS: '--no-warnings "-r ./pre.cjs"' } }, projects: [one, two] };
                     for (const p of ctx.projects) console.log(JSON.stringify(await late(p)).replaceAll(copy + '/', ''));
                     """);
@@ -235,11 +288,22 @@ final class VitestStartTests {
                     + "\"poolOptions.forks.execArgv\",\"option\":\"--inspect\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"undefined\",\"file\":null},"
                     + "{\"key\":\"env.NODE_OPTIONS\",\"name\":\"./pre.cjs\",\"file\":\"sub/pre.cjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\"},"
                     + "{\"key\":\"poolOptions.vmThreads.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings \\\"-r ./pre.cjs\\\"\"}]";
-            String two = "[{\"key\":\"@vitest-environment in src/a.test.js\",\"name\":\"far\",\"file\":null},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\\t-r ./x.cjs\"},"
+            String two = "[{\"key\":\"@vitest-environment in src/a.test.js\",\"name\":\"far\",\"file\":null},{\"key\":\"poolOptions.threads.execArgv\",\"name\":\"./pre.mjs\","
+                    + "\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.vmForks.execArgv\",\"name\":\"./pre.cjs\",\"file\":\"sub/pre.cjs\"},"
+                    + "{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\\t-r ./x.cjs\"},"
                     + "{\"key\":\"poolOptions.vmThreads.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings \\\"-r ./pre.cjs\\\"\"}]";
             check("vitest start: in Node the start resolves an environment as Vitest's worker does, skips the built-in ones, takes the environment a test file "
                     + "names where a project holds it (or in each project where none does), a pool path, both forms of a preload option, and the options of the "
                     + "top configuration; an option with a quote or a tab is one option", p.out().strip().equals(one + "\n" + two));
+            // Each name on its own, so that one taken out shows by its name.
+            for (String key : List.of("environment", "environmentMatchGlobs", "@vitest-environment in sub/c.test.js", "poolMatchGlobs", "poolOptions.threads.execArgv",
+                    "poolOptions.forks.execArgv", "poolOptions.vmThreads.execArgv", "poolOptions.vmForks.execArgv", "env.NODE_OPTIONS")) {
+                check("vitest start: the start reports what Vitest resolves late by " + key, p.out().contains("{\"key\":" + Json.quote(key) + ",\"name\":"));
+            }
+            for (String flag : List.of("--import", "--require", "-r", "--loader", "--experimental-loader")) {
+                check("vitest start: the start reads " + flag + " in a worker's options as a file it loads first", script.contains("'" + flag + "'")
+                        && !p.out().contains("\"option\":\"" + flag));
+            }
         } finally {
             delete(dir);
         }
@@ -397,19 +461,30 @@ final class VitestStartTests {
             Files.writeString(copy.resolve("changed.mjs"), "export default 'base';\n");
             Files.writeString(work.resolve("added.mjs"), "export default 'added';\n");
             Files.writeString(work.resolve("node_modules/dep/index.mjs"), "export default 'dep';\n");
+            // A folder of the repository whose name only holds node_modules, and a file of the working folder where the copy has a folder.
+            Files.createDirectories(work.resolve("lib/my_node_modules"));
+            Files.writeString(work.resolve("lib/my_node_modules/x.mjs"), "export default 'named';\n");
+            Files.writeString(work.resolve("was-folder.mjs"), "export default 'file';\n");
+            Files.createDirectories(copy.resolve("was-folder.mjs"));
             Files.writeString(own.resolve("hooks.mjs"), VitestStart.hooks(list, work, copy));
             Files.writeString(own.resolve("main.mjs"), "import { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n"
                     + "const at = (f) => pathToFileURL(join(process.env.HOOK_WORK, f)).href;\n"
                     + "const got = [];\n"
-                    + "for (const f of ['same.mjs', 'changed.mjs', 'added.mjs', 'node_modules/dep/index.mjs']) {\n"
+                    + "for (const f of ['same.mjs', 'changed.mjs', 'added.mjs', 'node_modules/dep/index.mjs', 'lib/my_node_modules/x.mjs', 'was-folder.mjs']) {\n"
                     + "  try { got.push((await import(at(f))).default); } catch { got.push('refused'); }\n"
                     + "}\n"
                     + "console.log(got.join(' '));\n");
             Map<String, String> env = Map.of("HOOK_WORK", work.toString(), "NODE_OPTIONS", "");
             Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString());
             String lines = Files.isRegularFile(list) ? Files.readString(list) : "";
+            String[] got = p.out().strip().split(" ", -1);
+            check("vitest start: Node's hook refuses a file of the working folder in a folder whose name only holds node_modules",
+                    got.length == 6 && got[4].equals("refused") && lines.contains("X " + Json.quote(work.resolve("lib/my_node_modules/x.mjs").toString()) + "\n"));
+            check("vitest start: Node's hook answers a file of the working folder with the copy's only where the copy has a file there, not a folder",
+                    got.length == 6 && got[5].equals("refused") && lines.contains("X " + Json.quote(work.resolve("was-folder.mjs").toString()) + "\n")
+                    && !lines.contains("D " + Json.quote(copy.resolve("was-folder.mjs").toString())));
             check("vitest start: Node's hook gives the copy's file for one of the working folder that the copy holds, also one of equal bytes, refuses one the "
-                    + "copy lacks, and lets an installed package through", p.out().strip().equals("work base refused dep")
+                    + "copy lacks, and lets an installed package through", p.out().strip().startsWith("work base refused dep ")
                     && lines.contains("D " + Json.quote(copy.resolve("same.mjs").toString()) + "\n") && lines.contains("D " + Json.quote(copy.resolve("changed.mjs").toString()) + "\n")
                     && lines.contains("X " + Json.quote(work.resolve("added.mjs").toString()) + "\n") && !lines.contains("L " + Json.quote(work.resolve("same.mjs").toString()))
                     && !lines.contains("L " + Json.quote(work.resolve("changed.mjs").toString())));
@@ -561,6 +636,7 @@ final class VitestStartTests {
         hookRuns();
         hookRefuses();
         hookReads();
+        startRuns();
         check("vitest start: Node gets the check's hook, which uses module.registerHooks, writes its list where the check reads it and refuses the working folder",
                 s != null && s.hooks().contains("nodeModule.registerHooks(") && !s.hooks().contains("nodeModule.register(") && s.hooks().contains("includes('node_modules')")
                 && quoted(s.hooks(), "to") != null && repo.toString().equals(quoted(s.hooks(), "work")) && s.script().contains("fileToModulesMap")
@@ -569,7 +645,7 @@ final class VitestStartTests {
         check("vitest start: no variable of the start's environment holds a path, only the flag SDLC_VITEST_START=1; the hook and the script hold their paths "
                 + "as JSON strings", s != null && s.env().equals(Map.of("CI", "1", "SDLC_VITEST_START", "1")) && !s.hooks().contains("SDLC_VITEST")
                 && !s.script().contains("SDLC_VITEST") && list != null && list.endsWith("loaded.txt") && list.equals(quoted(s.script(), "to"))
-                && report != null && report.endsWith("start.json") && Path.of(report).getParent().equals(Path.of(list).getParent())
+                && report != null && report.endsWith("start.json") && Path.of(report).resolveSibling("loaded.txt").equals(Path.of(list))
                 && s.hooks().contains("const to = " + Json.quote(list) + ", work = " + Json.quote(repo.toString()) + ", copy = " + Json.quote(s.checkout().toString()) + ";"));
         String pkg = repo.resolve("packages/s/index.js").toString();
         vitestSays(c -> null, c -> HEADER + "X " + Json.quote(pkg) + "\n");
