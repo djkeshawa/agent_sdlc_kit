@@ -59,6 +59,7 @@ final class VitestStartTests {
         } finally {
             VitestStart.starter = defaultStarter;
             VitestStart.inherited = System::getenv;
+            VitestStart.workingFolder = () -> Ctx.root;
             Trusted.env = System::getenv;
             Proc.watch(null);
             Ctx.root = savedRoot;
@@ -308,6 +309,16 @@ final class VitestStartTests {
                 line(ran(repo, r -> {})).contains("gave no account of the files it reads: its account lacks the modules Vitest's own loader holds)"));
 
         nodeOptions(repo);
+        vitestSays(c -> setup(c));
+        VitestStart.workingFolder = () -> Path.of(System.getProperty("java.io.tmpdir"));
+        String inside;
+        try {
+            inside = line(ran(repo, r -> {}));
+        } finally {
+            VitestStart.workingFolder = () -> Ctx.root;
+        }
+        check("vitest start: where the copy of the code before the change lies in the working folder, Vitest is not started and obligation 2 is unknown",
+                inside.startsWith("unknown") && inside.contains(" (the copy of the code before the change lies in the repository's working folder") && starts.isEmpty());
         starts.clear();
         String linked = line(ran(repo, r -> Files.createSymbolicLink(r.resolve("src/link.js"), Path.of("calc.js"))));
         check("vitest start: where git already doubts obligation 2 for another reason than a Vitest value it cannot read, the tests do not run and Vitest is not started",

@@ -35,6 +35,9 @@ public final class VitestStart {
     // The environment the started Node inherits; the self tests put a stand-in here.
     public static volatile Function<String, String> inherited = System::getenv;
 
+    // The working folder that the copy of the code before the change must lie outside of; the self tests put a folder here that holds the copy.
+    public static volatile java.util.function.Supplier<Path> workingFolder = () -> Ctx.root;
+
     private static final String REPORT_TO = "SDLC_VITEST_START", LOADED_TO = "SDLC_VITEST_LOADED", WORK = "SDLC_VITEST_WORK";
 
     static final String HEADER = "sdlc-vitest-start 1";
@@ -154,7 +157,7 @@ public final class VitestStart {
     private static String unsafe(Path pure) {
         String options = nodeOptions(inherited.apply("NODE_OPTIONS"));
         if (options != null) return options;
-        if (Reading.real(pure.toString()).startsWith(Reading.real(Ctx.root.toString()))) return pure + " (the copy of the code before the change lies in the repository's "
+        if (Reading.real(pure.toString()).startsWith(Reading.real(workingFolder.get().toString()))) return pure + " (the copy of the code before the change lies in the repository's "
                 + "working folder, where the check's hook cannot keep it apart from the change: Vitest was not started on it)";
         return null;
     }
