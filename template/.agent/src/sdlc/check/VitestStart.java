@@ -206,6 +206,11 @@ public final class VitestStart {
             promised(fsObject, 'openAsBlob');
             for (const name of ['readFile', 'copyFile', 'cp', 'link', 'rename']) promised(fsObject.promises, name);
             promised(fsObject.promises, 'open', [0], 1);
+            // process.loadEnvFile reads its file in Node's own code, past the functions above: its path is answered the same way.
+            if (typeof process.loadEnvFile === 'function') {
+              const loadEnvFile = process.loadEnvFile;
+              process.loadEnvFile = keep(function (file = '.env') { return loadEnvFile.call(this, answer(file)); }, loadEnvFile);
+            }
             nodeModuleObject.syncBuiltinESMExports();
             const inWork = (p) => (p === work || p.startsWith(work + sep)) && !p.slice(work.length).split(sep).includes('node_modules');
             const ofCopy = (p) => p.startsWith(copy + sep) && !p.slice(copy.length).split(sep).includes('node_modules');

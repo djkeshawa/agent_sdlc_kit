@@ -624,6 +624,11 @@ final class VitestStartTests {
             Files.createDirectories(copy.resolve("node_modules/dep"));
             Files.writeString(copy.resolve("data.json"), "data");
             Files.writeString(copy.resolve("node_modules/dep/y.txt"), "dep2");
+            // Files that process.loadEnvFile reads in Node's own code.
+            Files.writeString(work.resolve("same.env"), "SDLC_ENV_SAME=work\n");
+            Files.writeString(copy.resolve("same.env"), "SDLC_ENV_SAME=copy\n");
+            Files.writeString(work.resolve("added.env"), "SDLC_ENV_ADDED=added\n");
+            Files.writeString(copy.resolve("data.env"), "SDLC_ENV_DATA=data\n");
             // Links in node_modules that lead into the working folder: the gate must read a path at its real path.
             if (!Proc.WINDOWS) for (String f : List.of("same.txt", "added.txt")) Files.createSymbolicLink(work.resolve("node_modules/link-" + f), Path.of("..", f));
             Files.writeString(own.resolve("hooks.mjs"), VitestStart.hooks(list, work, copy));
@@ -664,6 +669,9 @@ final class VitestStartTests {
                     await tryIt('rename', () => fsp.rename(at('added.txt'), join(work, '..', 'own', 'm2')).then(() => 'moved'));
                     await tryIt('copyRead', () => fsp.readFile(join(copy, 'data.json'), 'utf8'));
                     await tryIt('copyInstalled', () => readFileSync(join(copy, 'node_modules/dep/y.txt'), 'utf8'));
+                    await tryIt('loadEnv', () => { process.loadEnvFile(at('same.env')); return process.env.SDLC_ENV_SAME; });
+                    await tryIt('loadEnvAdded', () => { process.loadEnvFile(at('added.env')); return process.env.SDLC_ENV_ADDED; });
+                    await tryIt('loadEnvCopy', () => { process.loadEnvFile(join(copy, 'data.env')); return process.env.SDLC_ENV_DATA; });
                     console.log(out.join(' '));
                     """);
             Map<String, String> env = Map.of("NODE_OPTIONS", "");
@@ -674,7 +682,7 @@ final class VitestStartTests {
             StringBuilder want = new StringBuilder();
             for (String f : forms.split(" ")) want.append(f).append("=copy ");
             for (String f : forms.split(" ")) want.append(f).append("=refused ");
-            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused copyRead=data copyInstalled=dep2");
+            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused copyRead=data copyInstalled=dep2 loadEnv=copy loadEnvAdded=refused loadEnvCopy=data");
             check("vitest start: Node's hook answers a read through fs of a file of the working folder with the copy's file in every form, and refuses one the copy lacks",
                     p.out().strip().equals(want.toString()) && lines.contains("D " + Json.quote(copy.resolve("same.txt").toString()) + "\n")
                     && lines.contains("X " + Json.quote(work.resolve("added.txt").toString()) + "\n") && Files.readString(work.resolve("same.txt")).equals("work") && Files.isRegularFile(work.resolve("added.txt")));
@@ -683,6 +691,10 @@ final class VitestStartTests {
                     + "file, or refused", p.out().contains(" nmLink=copy ") && p.out().contains(" nmLink=refused "));
             check("vitest start: Node's hook writes down each file of the copy that is read through fs, and none of node_modules",
                     lines.contains("F " + Json.quote(copy.resolve("data.json").toString()) + "\n") && !lines.contains("y.txt"));
+            check("vitest start: Node's hook answers process.loadEnvFile, which reads in Node's own code, as a read through fs: the copy's file, refused, and a "
+                    + "file of the copy written down", p.out().contains(" loadEnv=copy loadEnvAdded=refused loadEnvCopy=data")
+                    && lines.contains("D " + Json.quote(copy.resolve("same.env").toString()) + "\n") && lines.contains("X " + Json.quote(work.resolve("added.env").toString()) + "\n")
+                    && lines.contains("F " + Json.quote(copy.resolve("data.env").toString()) + "\n"));
         } finally {
             delete(dir);
         }
