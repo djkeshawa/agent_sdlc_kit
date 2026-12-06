@@ -180,6 +180,9 @@ final class VitestStartTests {
                 got.startsWith("violated") && got.contains("packages/s/index.js (in the folder of the package @repo/s, which Vitest's workers load first, by "
                         + "poolOptions.forks.execArgv: which of its files Node takes depends on the conditions it resolves with, so each counts, " + BY + ")"));
         check("vitest start: and one with no changed file in its folder leaves obligation 2 as it was", line(ran(repo, r -> {})).startsWith("satisfied"));
+        vitestSays(c -> late.apply(c, "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@repo/top\",\"folder\":" + Json.quote(c.toString()) + "}"));
+        check("vitest start: a package whose folder is the repository's top folder, linked from node_modules, counts every changed file",
+                line(ran(repo, r -> write(r, "packages/t/index.js", "// changed\n"))).contains("packages/t/index.js (in the folder of the package @repo/top, "));
         vitestSays(c -> late.apply(c, "{\"key\":\"environment\",\"name\":\"./src/env.js\",\"file\":" + env.apply(c) + "}"));
         check("vitest start: and one the change leaves alone keeps obligation 2 satisfied", line(ran(repo, r -> {})).startsWith("satisfied"));
         vitestSays(c -> late.apply(c, "{\"key\":\"environment\",\"name\":\"repo\",\"file\":null}"));
@@ -653,6 +656,8 @@ final class VitestStartTests {
             Files.writeString(work.resolve("node_modules/dep/x.txt"), "dep");
             Files.createDirectories(copy.resolve("node_modules/dep"));
             Files.writeString(copy.resolve("data.json"), "data");
+            Files.writeString(copy.resolve("data-buffer.json"), "buffer");
+            Files.writeString(copy.resolve("data-url.json"), "url");
             Files.writeString(copy.resolve("node_modules/dep/y.txt"), "dep2");
             // Files that process.loadEnvFile reads in Node's own code.
             Files.writeString(work.resolve("same.env"), "SDLC_ENV_SAME=work\n");
@@ -699,6 +704,8 @@ final class VitestStartTests {
                     await tryIt('rename', () => fsp.rename(at('added.txt'), join(work, '..', 'own', 'm2')).then(() => 'moved'));
                     await tryIt('copyRead', () => fsp.readFile(join(copy, 'data.json'), 'utf8'));
                     await tryIt('copyInstalled', () => readFileSync(join(copy, 'node_modules/dep/y.txt'), 'utf8'));
+                    await tryIt('copyBuffer', () => readFileSync(Buffer.from(join(copy, 'data-buffer.json')), 'utf8'));
+                    await tryIt('copyUrl', () => fsp.readFile(pathToFileURL(join(copy, 'data-url.json')), 'utf8'));
                     await tryIt('loadEnv', () => { process.loadEnvFile(at('same.env')); return process.env.SDLC_ENV_SAME; });
                     await tryIt('loadEnvAdded', () => { process.loadEnvFile(at('added.env')); return process.env.SDLC_ENV_ADDED; });
                     await tryIt('loadEnvCopy', () => { process.loadEnvFile(join(copy, 'data.env')); return process.env.SDLC_ENV_DATA; });
@@ -712,7 +719,7 @@ final class VitestStartTests {
             StringBuilder want = new StringBuilder();
             for (String f : forms.split(" ")) want.append(f).append("=copy ");
             for (String f : forms.split(" ")) want.append(f).append("=refused ");
-            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused copyRead=data copyInstalled=dep2 loadEnv=copy loadEnvAdded=refused loadEnvCopy=data");
+            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused copyRead=data copyInstalled=dep2 copyBuffer=buffer copyUrl=url loadEnv=copy loadEnvAdded=refused loadEnvCopy=data");
             check("vitest start: Node's hook answers a read through fs of a file of the working folder with the copy's file in every form, and refuses one the copy lacks",
                     p.out().strip().equals(want.toString()) && lines.contains("D " + Json.quote(copy.resolve("same.txt").toString()) + "\n")
                     && lines.contains("X " + Json.quote(work.resolve("added.txt").toString()) + "\n") && Files.readString(work.resolve("same.txt")).equals("work") && Files.isRegularFile(work.resolve("added.txt")));
@@ -721,6 +728,8 @@ final class VitestStartTests {
                     + "file, or refused", p.out().contains(" nmLink=copy ") && p.out().contains(" nmLink=refused "));
             check("vitest start: Node's hook writes down each file of the copy that is read through fs, and none of node_modules",
                     lines.contains("F " + Json.quote(copy.resolve("data.json").toString()) + "\n") && !lines.contains("y.txt"));
+            check("vitest start: so is one read by a path given as a Buffer or as a URL, also through fs.promises",
+                    lines.contains("F " + Json.quote(copy.resolve("data-buffer.json").toString()) + "\n") && lines.contains("F " + Json.quote(copy.resolve("data-url.json").toString()) + "\n"));
             check("vitest start: Node's hook answers process.loadEnvFile, which reads in Node's own code, as a read through fs: the copy's file, refused, and a "
                     + "file of the copy written down", p.out().contains(" loadEnv=copy loadEnvAdded=refused loadEnvCopy=data")
                     && lines.contains("D " + Json.quote(copy.resolve("same.env").toString()) + "\n") && lines.contains("X " + Json.quote(work.resolve("added.env").toString()) + "\n")
