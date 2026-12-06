@@ -17,9 +17,10 @@ import sdlc.mandate.Mandate;
 import sdlc.util.Proc;
 
 // The start of obligation 2: before anything of the change runs, Vitest is started once in each project the check would run a test in, on a copy of
-// the base commit that holds nothing of the change, with a reporter that writes the files Vitest read as its configuration, the files its resolved
-// configuration names and the modules its own loader holds, and then ends the process: no test file is looked for and no global setup runs. A hook
-// in Node writes down every file Node loads and refuses a file of the working folder, so no file of the change runs. It only raises obligation 2.
+// the base commit that holds nothing of the change, by a script of the check's own that reads the configuration as Vitest's CLI does, writes the files
+// Vitest read as its configuration, the files its resolved configuration names and the modules its own loader holds, and then ends the process: no
+// test file is looked for and no global setup runs. Two gates write down every file loaded and refuse a file of the working folder, so no file of
+// the change runs: a hook in Node, and a plugin of Vite on the root server for what Vitest's own loader reads. It only raises obligation 2.
 public final class VitestStart {
     private VitestStart() {}
 
@@ -38,7 +39,8 @@ public final class VitestStart {
     // The working folder that the copy of the code before the change must lie outside of; the self tests put a folder here that holds the copy.
     public static volatile java.util.function.Supplier<Path> workingFolder = () -> Ctx.root;
 
-    private static final String REPORT_TO = "SDLC_VITEST_START", LOADED_TO = "SDLC_VITEST_LOADED", WORK = "SDLC_VITEST_WORK";
+    private static final String REPORT_TO = "SDLC_VITEST_START", LOADED_TO = "SDLC_VITEST_LOADED", FAILED_TO = "SDLC_VITEST_FAILED", WORK = "SDLC_VITEST_WORK",
+            COPY = "SDLC_VITEST_COPY";
 
     static final String HEADER = "sdlc-vitest-start 1";
 
@@ -73,13 +75,52 @@ public final class VitestStart {
             append(to, 'sdlc-vitest-start 1\\n');
             """;
 
-    // Vitest 3.2.4 resolves each of these keys to a path from the project's root; pool and the coverage provider only where they are not
-    // built in, and an environment is a path where it starts with . or /, read from the root (Vitest's worker reads it so).
-    static final String REPORTER = """
-            // sdlc check: the files vitest read as its configuration, the files its resolved configuration names and the modules its own loader
-            // holds, as vitest has them; then the process ends, before any test file is looked for and before any global setup runs
-            import { writeFileSync } from 'node:fs';
+    // Node runs this in place of Vitest's CLI. It reads the configuration as the CLI does (createVitest, and the coverage provider where coverage is
+    // on), never calls start(), so no test file is looked for and no global setup runs, writes the account, and ends. Its plugin goes first on the
+    // root server, whose loader reads the configuration's imports: resolveId, load and transform each refuse a file of the working folder (transform
+    // runs for every plugin, where resolveId and load end at the first that answers). Vitest 3.2.4 resolves each of KEYS to a path from the
+    // project's root; pool and the coverage provider only where they are not built in, and an environment is a path where it starts with . or /,
+    // read from the root (Vitest's worker reads it so).
+    static final String START = """
+            // sdlc check: Vitest, started on the code before the change without running anything: the files it read as its configuration, the
+            // files its resolved configuration names and the modules its own loader holds, as Vitest has them; a file of the working folder outside
+            // node_modules is refused, so it never runs
+            import { appendFileSync, realpathSync, writeFileSync } from 'node:fs';
             import { createRequire } from 'node:module';
+            import { isAbsolute, join, sep } from 'node:path';
+            import { pathToFileURL } from 'node:url';
+            const append = appendFileSync, real = realpathSync, write = writeFileSync, quote = JSON.stringify, exit = process.exit.bind(process);
+            const env = process.env, to = env.SDLC_VITEST_LOADED, work = env.SDLC_VITEST_WORK, failTo = env.SDLC_VITEST_FAILED, reportTo = env.SDLC_VITEST_START;
+            const failed = (why) => {
+              write(failTo, String(why).split('\\n')[0].slice(0, 400));
+              exit(1);
+            };
+            const inWork = (p) => (p === work || p.startsWith(work + sep)) && !p.slice(work.length).split(sep).includes('node_modules');
+            const path = (id) => {
+              if (typeof id !== 'string' || id.startsWith('\\0')) return undefined;
+              let p = id.replace(/[?#].*$/, '');
+              if (p.startsWith('/@fs/')) p = p.slice(4);
+              if (!isAbsolute(p)) return undefined;
+              try { return real(p); } catch { return p; }
+            };
+            const gate = (id) => {
+              const p = path(id);
+              if (p === undefined) return;
+              if (!inWork(p)) return append(to, 'V ' + quote(p) + '\\n');
+              append(to, 'X ' + quote(p) + '\\n');
+              throw new Error('sdlc check: the start may not load ' + p + ', a file of the working folder');
+            };
+            const plugin = {
+              name: 'sdlc-check-gate',
+              enforce: 'pre',
+              async resolveId(source, importer, options) {
+                const r = await this.resolve(source, importer, { ...options, skipSelf: true });
+                if (r && !r.external) gate(r.id);
+                return r;
+              },
+              load(id) { gate(id); return null; },
+              transform(code, id) { gate(id); return null; },
+            };
             const KEYS = ['setupFiles', 'globalSetup', 'snapshotSerializers', 'runner', 'snapshotEnvironment', 'diff', 'workspace', 'pool', 'environment'];
             const paths = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.filter((x) => typeof x === 'string') : undefined);
             const keys = (m) => (m && typeof m.keys === 'function' ? [...m.keys()].filter((k) => typeof k === 'string') : undefined);
@@ -99,19 +140,43 @@ public final class VitestStart {
               return out;
             };
             const server = (p) => { try { return p.vite; } catch { return undefined; } };
-            export default class {
-              onInit(ctx) {
-                try {
-                  const report = { version: ctx.version, top: of(ctx.config, ctx.vite, ctx.runner) };
-                  if ('_workspaceConfigPath' in ctx) report.workspaceFile = typeof ctx._workspaceConfigPath === 'string' ? ctx._workspaceConfigPath : null;
-                  if (Array.isArray(ctx.projects)) report.projects = ctx.projects.map((p) => of(p.config, server(p), p.runner));
-                  report.required = Object.keys(createRequire(import.meta.url).cache);
-                  writeFileSync(process.env.SDLC_VITEST_START, JSON.stringify(report));
-                } finally {
-                  process.exit(0);
-                }
+            // esbuild, which bundles the configuration, says what it could not resolve in errors, and only that it failed in its message.
+            const firstLine = (e) => {
+              const first = e && Array.isArray(e.errors) ? e.errors[0] : undefined;
+              if (first && typeof first.text === 'string') return first.text;
+              return e && typeof e.message === 'string' ? e.message : e;
+            };
+            let ctx, report;
+            try {
+              env.TEST = 'true';
+              env.VITEST = 'true';
+              env.NODE_ENV ??= 'test';
+              const api = await import(pathToFileURL(createRequire(join(process.cwd(), 'sdlc-start.js')).resolve('vitest/node')).href);
+              if (typeof api.createVitest !== 'function') failed('vitest/node has no createVitest');
+              ctx = await api.createVitest('test', { watch: false, run: true, reporters: ['junit'] }, { plugins: [plugin] });
+              if (!Array.isArray(ctx.projects)) failed('Vitest has no list of its projects');
+              if (ctx.config && ctx.config.coverage && ctx.config.coverage.enabled) {
+                if (typeof ctx.initCoverageProvider !== 'function') failed('coverage is on, and Vitest has no initCoverageProvider');
+                await ctx.initCoverageProvider();
               }
+            } catch (e) {
+              failed(firstLine(e));
             }
+            try {
+              const root = server(ctx);
+              report = { version: ctx.version, top: of(ctx.config, root, ctx.runner) };
+              if ('_workspaceConfigPath' in ctx) report.workspaceFile = typeof ctx._workspaceConfigPath === 'string' ? ctx._workspaceConfigPath : null;
+              report.projects = ctx.projects.map((p) => {
+                const s = server(p), out = of(p.config, s, p.runner);
+                out.own = s !== root || p.runner !== ctx.runner;
+                return out;
+              });
+              report.required = Object.keys(createRequire(import.meta.url).cache);
+            } catch (e) {
+              failed(firstLine(e));
+            }
+            write(reportTo, JSON.stringify(report));
+            exit(0);
             """;
 
     record Found(List<String> violated, List<String> unknown) {}
@@ -194,16 +259,16 @@ public final class VitestStart {
                 return;
             }
             tmp = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
-            Path reporter = tmp.resolve("start.mjs"), report = tmp.resolve("start.json"), hooks = tmp.resolve("hooks.mjs"), loaded = tmp.resolve("loaded.txt");
-            Files.writeString(reporter, REPORTER);
+            Path script = tmp.resolve("start.mjs"), report = tmp.resolve("start.json"), hooks = tmp.resolve("hooks.mjs"), loaded = tmp.resolve("loaded.txt");
+            Path failure = tmp.resolve("failed.txt");
+            Files.writeString(script, START);
             Files.writeString(hooks, HOOKS);
             r.own = tmp;
-            // A filter that names no file: should the reporter not end the process, no test file is found, so none runs and no global setup.
-            List<String> args = List.of("run", "--reporter=" + reporter, "sdlc-start-names-no-file-" + java.util.UUID.randomUUID());
-            Map<String, String> env = Map.of("CI", "1", REPORT_TO, report.toString(), LOADED_TO, loaded.toString(), WORK, Reading.real(Ctx.root.toString()).toString());
-            Proc p = starter.start(pure, project, hooks, args, env, timeout);
+            Map<String, String> env = Map.of("CI", "1", REPORT_TO, report.toString(), LOADED_TO, loaded.toString(), FAILED_TO, failure.toString(),
+                    WORK, Reading.real(Ctx.root.toString()).toString(), COPY, Reading.real(pure.toString()).toString());
+            Proc p = starter.start(pure, project, hooks, List.of(script.toString()), env, timeout);
             String no = p == null ? "vitest is not installed in the repository" : r.loaded(loaded);
-            if (no == null) no = p.code() == 124 ? "it did not end within " + timeout + " seconds" : r.read(report, where);
+            if (no == null) no = p.code() == 124 ? "it did not end within " + timeout + " seconds" : r.read(report, failure, where);
             if (no != null) r.unknown.add(where + " (Vitest, started there on the code before the change, gave no account of the files it reads: " + no + ")");
         } catch (IOException e) {
             r.unknown.add(where + " (Vitest could not be started there on the code before the change: " + e.getMessage() + ")");
@@ -215,7 +280,7 @@ public final class VitestStart {
     private static Proc node(Path checkout, String project, Path hooks, List<String> args, Map<String, String> env, int timeoutSeconds) {
         Path entry = Runners.Vitest.dependencies(checkout, project);
         if (entry == null) return null;
-        List<String> cmd = new ArrayList<>(List.of("node", "--import", hooks.toUri().toString(), entry.toString()));
+        List<String> cmd = new ArrayList<>(List.of("node", "--import", hooks.toUri().toString()));
         cmd.addAll(args);
         return Proc.runWithEnv(checkout.resolve(project), env, null, timeoutSeconds, cmd.toArray(new String[0]));
     }
@@ -342,6 +407,7 @@ public final class VitestStart {
                     case 'R', 'L' -> {
                         if (!mine(p)) place(p, "Node loaded it while Vitest started");
                     }
+                    case 'V' -> place(p, "Vitest's own loader read it while Vitest started");
                     case 'X' -> refused(p);
                     case 'M' -> missing.add(p);
                     default -> {
@@ -363,19 +429,30 @@ public final class VitestStart {
         }
 
         // The reason the report is no report, or null once its paths are placed.
-        String read(Path json, String where) {
+        String read(Path json, Path failure, String where) {
             Map<String, Object> top;
             List<Map<String, Object>> configs = new ArrayList<>();
             List<String> required;
             try {
-                if (!Files.isRegularFile(json, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return "it wrote no account (its reporter did not load or did not run)" + missed();
+                if (!Files.isRegularFile(json, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    String why = failed(failure);
+                    return (why == null ? "it wrote no account (it ended before it wrote one)" : "it failed: " + why) + missed();
+                }
                 if (Files.size(json) > MAX_BYTES) return "its account is larger than " + (MAX_BYTES >> 20) + " MB";
                 top = sdlc.util.Json.map(sdlc.util.Json.parseStrict(Files.readString(json)));
                 if (!(top.get("version") instanceof String) || !(top.get("projects") instanceof List<?> projects) || projects.isEmpty()) return "its account has no version or no projects";
                 Map<String, Object> first = config(top.get("top"));
                 if (!(first.get("graph") instanceof List<?>) || !(first.get("cache") instanceof List<?>)) return "its account lacks the modules Vitest's own loader holds";
                 configs.add(first);
-                for (Object p : projects) configs.add(config(p));
+                for (Object p : projects) {
+                    Map<String, Object> c = config(p);
+                    if (!(c.get("own") instanceof Boolean own)) return "its account does not say whether a project has a loader of its own";
+                    // The check's plugin stands on the root server only: a project's own loader must not have loaded anything yet.
+                    if (own && (!(c.get("graph") instanceof List<?> graph) || !graph.isEmpty() || !(c.get("cache") instanceof List<?> cache) || !cache.isEmpty())) {
+                        return "the project of " + c.get("root") + " has a loader of its own that holds modules, which the check's plugin does not see";
+                    }
+                    configs.add(c);
+                }
                 required = strings(top.get("required"));
             } catch (IOException | RuntimeException e) {
                 return "its account cannot be read (" + e.getMessage() + ")";
@@ -408,6 +485,18 @@ public final class VitestStart {
             }
             for (String file : required) place(file, "Vitest's configuration loads it with require");
             return null;
+        }
+
+        // The first line of the error that ended Vitest, as the start wrote it, with the copy's paths as the repository's; null where it wrote none.
+        private String failed(Path failure) {
+            try {
+                if (!Files.isRegularFile(failure, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.size(failure) > MAX_BYTES) return null;
+                String line = Files.readString(failure).lines().findFirst().orElse("").replace(pure + "/", "").replace(pure.toString(), "the copy");
+                if (line.codePointCount(0, line.length()) > 300) line = line.substring(0, line.offsetByCodePoints(0, 300)) + "...";
+                return line.isBlank() ? null : sdlc.util.SafeOut.clean(line);
+            } catch (IOException | RuntimeException e) {
+                return null;
+            }
         }
 
         // The files Node could not find on the way, as the copy has them: a package of the repository whose entry the commit does not hold.
