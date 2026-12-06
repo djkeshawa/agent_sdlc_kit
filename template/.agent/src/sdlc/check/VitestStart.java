@@ -49,24 +49,41 @@ public final class VitestStart {
             // sdlc check: every file Node resolves or loads while Vitest starts is written down; a file of the working folder outside node_modules is
             // refused, so it never runs
             import * as nodeModule from 'node:module';
-            import { appendFileSync, realpathSync } from 'node:fs';
-            import { fileURLToPath } from 'node:url';
+            import { appendFileSync, realpathSync, statSync } from 'node:fs';
+            import { fileURLToPath, pathToFileURL } from 'node:url';
             import { sep } from 'node:path';
-            const to = process.env.SDLC_VITEST_LOADED, work = process.env.SDLC_VITEST_WORK;
-            const append = appendFileSync, real = realpathSync, toPath = fileURLToPath, quote = JSON.stringify;
+            const to = process.env.SDLC_VITEST_LOADED, work = process.env.SDLC_VITEST_WORK, copy = process.env.SDLC_VITEST_COPY;
+            const append = appendFileSync, real = realpathSync, stat = statSync, toPath = fileURLToPath, toURL = pathToFileURL, quote = JSON.stringify;
             if (typeof nodeModule.registerHooks !== 'function') throw new Error('sdlc check: this Node has no module.registerHooks');
-            const seen = (kind, url) => {
-              if (typeof url !== 'string' || !url.startsWith('file:')) return;
+            const inWork = (p) => (p === work || p.startsWith(work + sep)) && !p.slice(work.length).split(sep).includes('node_modules');
+            const path = (url) => {
               let p = toPath(url);
               try { p = real(p); } catch {}
-              const refused = (p === work || p.startsWith(work + sep)) && !p.slice(work.length).split(sep).includes('node_modules');
+              return p;
+            };
+            const seen = (kind, url) => {
+              if (typeof url !== 'string' || !url.startsWith('file:')) return;
+              const p = path(url), refused = inWork(p);
               append(to, (refused ? 'X ' : kind + ' ') + quote(p) + '\\n');
               if (refused) throw new Error('sdlc check: the start may not load ' + p + ', a file of the working folder');
+            };
+            // A file of the working folder that the copy holds at the same place is answered with the copy's file, never with the working folder's.
+            const inCopy = (url) => {
+              if (typeof url !== 'string' || !url.startsWith('file:')) return undefined;
+              const p = path(url);
+              if (!inWork(p)) return undefined;
+              const there = copy + p.slice(work.length);
+              try { return stat(there).isFile() ? there : undefined; } catch { return undefined; }
             };
             nodeModule.registerHooks({
               resolve(specifier, context, next) {
                 let r;
                 try { r = next(specifier, context); } catch (e) { append(to, 'M ' + quote(String(e && e.message)) + '\\n'); throw e; }
+                const there = inCopy(r.url);
+                if (there !== undefined) {
+                  append(to, 'D ' + quote(there) + '\\n');
+                  return { ...r, url: toURL(there).href };
+                }
                 seen('R', r.url);
                 return r;
               },
@@ -85,12 +102,12 @@ public final class VitestStart {
             // sdlc check: Vitest, started on the code before the change without running anything: the files it read as its configuration, the
             // files its resolved configuration names and the modules its own loader holds, as Vitest has them; a file of the working folder outside
             // node_modules is refused, so it never runs
-            import { appendFileSync, realpathSync, writeFileSync } from 'node:fs';
+            import { appendFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
             import { createRequire } from 'node:module';
             import { isAbsolute, join, sep } from 'node:path';
             import { pathToFileURL } from 'node:url';
             const append = appendFileSync, real = realpathSync, write = writeFileSync, quote = JSON.stringify, exit = process.exit.bind(process);
-            const env = process.env, to = env.SDLC_VITEST_LOADED, work = env.SDLC_VITEST_WORK, failTo = env.SDLC_VITEST_FAILED, reportTo = env.SDLC_VITEST_START;
+            const env = process.env, to = env.SDLC_VITEST_LOADED, work = env.SDLC_VITEST_WORK, copy = env.SDLC_VITEST_COPY, failTo = env.SDLC_VITEST_FAILED, reportTo = env.SDLC_VITEST_START;
             const failed = (why) => {
               write(failTo, String(why).split('\\n')[0].slice(0, 400));
               exit(1);
@@ -110,13 +127,25 @@ public final class VitestStart {
               append(to, 'X ' + quote(p) + '\\n');
               throw new Error('sdlc check: the start may not load ' + p + ', a file of the working folder');
             };
+            // A file of the working folder that the copy holds at the same place is answered with the copy's file, never with the working folder's.
+            const inCopy = (p) => {
+              const there = copy + p.slice(work.length);
+              try { return statSync(there).isFile() ? there : undefined; } catch { return undefined; }
+            };
             const plugin = {
               name: 'sdlc-check-gate',
               enforce: 'pre',
               async resolveId(source, importer, options) {
                 const r = await this.resolve(source, importer, { ...options, skipSelf: true });
-                if (r && !r.external) gate(r.id);
-                return r;
+                if (!r || r.external) return r;
+                const p = path(r.id), there = p !== undefined && inWork(p) ? inCopy(p) : undefined;
+                if (there === undefined) {
+                  gate(r.id);
+                  return r;
+                }
+                append(to, 'D ' + quote(there) + '\\n');
+                const rest = r.id.match(/[?#].*$/);
+                return { ...r, id: there + (rest ? rest[0] : '') };
               },
               load(id) { gate(id); return null; },
               transform(code, id) { gate(id); return null; },
@@ -408,6 +437,7 @@ public final class VitestStart {
                         if (!mine(p)) place(p, "Node loaded it while Vitest started");
                     }
                     case 'V' -> place(p, "Vitest's own loader read it while Vitest started");
+                    case 'D' -> place(p, "Vitest asked for it in the working folder while it started, and the check gave it the copy's file");
                     case 'X' -> refused(p);
                     case 'M' -> missing.add(p);
                     default -> {

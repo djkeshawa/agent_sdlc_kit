@@ -340,6 +340,17 @@ final class VitestStartTests {
         check("vitest start: a changed file of the copy that Vitest's own loader read is violated; one of an installed package is not counted",
                 line(ran(repo, r -> write(r, "src/env.js", "x\n"))).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (Vitest's own loader read it while Vitest started, " + BY
                         + ")\n"));
+        vitestSays(c -> setup(c), c -> HEADER + "D " + Json.quote(c.resolve("packages/s/index.js").toString()) + "\n");
+        check("vitest start: a file of the working folder that Vitest asked for, answered with the copy's file, is violated where the change touches it",
+                line(ran(repo, r -> write(r, "packages/s/index.js", "x\n"))).equals("violated  " + LINE + FROM_BOTH + "\npackages/s/index.js (Vitest asked for it in the working "
+                        + "folder while it started, and the check gave it the copy's file, " + BY + ")\n"));
+        check("vitest start: and leaves obligation 2 as it was where the change leaves it alone", line(ran(repo, r -> {})).startsWith("satisfied"));
+        Start s = starts.isEmpty() ? null : starts.get(0);
+        check("vitest start: the plugin and the hook answer a file of the working folder that the copy holds at the same place with the copy's file, and refuse "
+                + "one the copy does not hold", s != null && s.env().get("SDLC_VITEST_COPY") != null && s.checkout().equals(Path.of(s.env().get("SDLC_VITEST_COPY")))
+                && s.script().contains("const there = copy + p.slice(work.length);") && s.script().contains("return { ...r, id: there + (rest ? rest[0] : '') };")
+                && s.script().contains("if (there === undefined) {\n      gate(r.id);") && s.hooks().contains("const there = copy + p.slice(work.length);")
+                && s.hooks().contains("return { ...r, url: toURL(there).href };") && s.hooks().contains("load(url, context, next) { seen('L', url);"));
         String pkg = repo.resolve("packages/s/index.js").toString();
         vitestSays(c -> setup(c), c -> HEADER + "V " + Json.quote(pkg) + "\n");
         check("vitest start: a file of the working folder that Vitest's own loader read is unknown",
