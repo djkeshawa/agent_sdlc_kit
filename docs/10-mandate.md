@@ -260,12 +260,17 @@ names them. The check reads two kinds, in the files as they are before the chang
   from each test file it runs. Say `src/price.test.js` starts with `// @vitest-environment repo`,
   and `vitest-environment-repo` is a package of the repository: a change to `packages/env/index.js`
   makes the line `violated`: `packages/env/index.js (Vitest loads it with @vitest-environment in
-  src/price.test.js, ...)`. A file that the workers load first by a package's name (`--import
-  @repo/pre`) counts as the package's whole folder, as Vitest gives its workers conditions of its
-  own (`--conditions development`) and which file Node then takes is not the check's to guess: a
-  change to any file in `packages/pre` makes the line `violated`. A name that resolves to no file or
-  package, and a worker option that is not one of the harmless ones below, make the line
-  `unknown`. What such a file imports is not followed.
+  src/price.test.js, ...)`. Vitest gives its workers conditions of its own (`--conditions
+  development`), so which file a package name gives is not the check's to guess. A file that the
+  workers load first by another package's name (`--import @repo/pre`) counts as the package's whole
+  folder, and as each file outside it that its `main` or `exports` name: a change to any file in
+  `packages/pre` makes the line `violated`. One loaded by your project's own package name, or by an
+  entry of its `imports` (`--import #pre`), counts as each file that the matching entry of
+  `exports` or `imports` names under any condition: with `"imports": { "#pre": "./tools/pre.mjs" }`,
+  a change to `tools/pre.mjs` makes the line `violated`, and a change elsewhere in your project
+  does not. A name that resolves to no file or package, an entry that names no file the check
+  finds, and a worker option that is not one of the harmless ones below, make the line `unknown`.
+  What such a file imports is not followed.
 
   Two gates keep the change's code out of the start, one in each loader: a hook of the check's own
   in Node, and a plugin of the check's own in Vite, which reads files that Node does not see (a
@@ -293,15 +298,21 @@ names them. The check reads two kinds, in the files as they are before the chang
   refused, and every way to leave the start's thread is refused, save what Vitest starts itself;
   what those let-through processes read, they read by themselves, and no gate sees it.
   So the hook also answers `fs` reads (`readFile`, `open`, `openAsBlob`, their sync and promise
-  forms, a read stream, and the file read by `copyFile`, `cp`, `link` and `rename`) with the copy's
-  file, or refuses them; `stat`, `readdir`, `realpath` and `exists` are left alone. Say an installed
+  forms, a read stream, the file read by `copyFile`, `cp`, `link` and `rename`, and the file that
+  `process.loadEnvFile` reads in Node's own code) with the copy's file, or refuses them; `stat`,
+  `readdir`, `realpath` and `exists` are left alone. Say `vitest.config.js` calls
+  `process.loadEnvFile('tools/test.env')` and the change adds `NODE_OPTIONS=--import
+  ./tools/setup.mjs` to that file: the line is `violated`: `tools/test.env (the configuration read it
+  while Vitest started, ...)`. Say an installed
   package loads `@repo/b` with its own lookup and `readFileSync`: it reads the copy's
   `packages/b/index.js`, and a change to it makes the line `violated`. Each file of the copy so read
   counts: say `vitest.config.js` reads `tools/vitest.json` with `readFileSync` and spreads it into
   `test`; a change to that file makes the line `violated`: `tools/vitest.json (the configuration
   read it while Vitest started, ...)`. And the hook refuses a child process, a
-  `worker_threads.Worker`, `module.register` and `process.binding` (for every name: Node's internal
-  bindings go round the gates, and Vitest's own start uses none), and lets through only esbuild's
+  `worker_threads.Worker`, `module.register`, `process.binding` (for every name: Node's internal
+  bindings go round the gates, and Vitest's own start uses none) and an inspector session or
+  `inspector.open` (a session reaches the same internals; Vitest opens the inspector, and coverage
+  its session, only in its workers), and lets through only esbuild's
   service (with which Vite bundles the configuration) and the commands with which tinypool counts
   the CPUs. A configuration that starts anything else while Vitest starts makes the line
   `unknown`: `the top folder (its configuration starts a process (node tools/gen.mjs) while Vitest
@@ -331,7 +342,8 @@ names them. The check reads two kinds, in the files as they are before the chang
   What it promises: in the start, neither Node nor Vitest's own loader loads a file that git tracks
   and that the change touches. What it does not see: a file that the change adds and that the
   configuration would take up (a new project matched by a glob, a new file in the place of an
-  import), what a setup file imports, installed packages, a file in `node_modules` that git does
+  import), what a setup file imports, what a global setup file does when it runs (it may set
+  `NODE_OPTIONS` for the workers, say: the start never runs it), installed packages, a file in `node_modules` that git does
   not track even where it holds the change's code (an install copied from your working folder, a
   package of the repository hard-linked or copied in), files in the folders above the copy, where
   Node and Vite also look, what a file that Vitest resolves late imports, and what a native addon
