@@ -408,7 +408,9 @@ file that Vitest took; the files that the configuration imported, as Vite counts
 for a `pool` or a coverage provider (`coverage.customProviderModule`) given as a path; each file loaded
 with `require` in Vitest's process by then (`createRequire`); the modules that Vitest's own
 loader holds, which Node does not see (Vite's module graph and the module cache of Vitest's
-runner); and, for each project, what Vitest resolves late (below).
+runner); for each project, what Vitest resolves late, and whether Vite loaded its PostCSS
+configuration; and, for each folder whose `tsconfig.json` Vite was asked to read, whether it read
+it (both below).
 
 What Vitest resolves late. Vitest resolves some names only in its worker, when it runs a test, so
 no loader sees them while it starts: the environment of a test file (`environment`, the
@@ -444,6 +446,36 @@ own account of the code before the change)`. Obligation 2 is `unknown` where suc
 to no file and no package folder, and where a worker's option is not one that the verifier lets through in
 `NODE_OPTIONS` (below), or the configuration's `NODE_OPTIONS` holds a quote, a backslash or a
 control character. What a file so resolved imports is not followed.
+
+What Vite reads only when it transforms a file. Vite looks up two configurations of its own only
+when it transforms a file in the test runs, so no loader sees them while Vitest starts: its PostCSS
+configuration, what `postcss.config.js` imports and what its plugins load (a Tailwind configuration
+and what that requires, say), when it transforms CSS; and the `tsconfig.json` nearest to a
+TypeScript file and each file that it names with `extends`, when it transforms TypeScript. The
+script has Vite read both while Vitest starts, under the gates, with Vite's own functions, taken
+from the `vite` that Vitest's `vitest/node` imports; it writes no file. For each project, once for
+each configuration of Vite, it calls `preprocessCSS` with no text on a stand-in path under the
+project's root (`sdlc-check-stand-in.css`, which no file holds): Vite loads the PostCSS
+configuration and runs its plugins on nothing. It calls `transformWithEsbuild` with no text on a
+stand-in `sdlc-check-stand-in.ts` in each folder of the base commit outside `node_modules` that
+holds a `tsconfig.json` that git tracks (the verifier reads them from git), and in the folder of
+each configuration file (esbuild reads that chain by itself when it bundles a configuration
+written in TypeScript), all at once: Vite reads each folder's `tsconfig.json` (Vite's lookup takes
+that name only) and resolves and reads what it extends. The hook's list marks where each begins and
+ends. For the CSS stand-in, each file that Node resolves or loads counts as a path that Vite names,
+and a file that a plugin reads through `fs` does not, as a plugin that scans the sources (Tailwind's
+does) reads them so: `tools/postcss-price.js (Vite loads it with the PostCSS configuration, when it
+transforms CSS in the test runs, by Vitest's own account of the code before the change)`. For the
+TypeScript stand-ins both count: `packages/tsconfig/base.json (Vite reads it as the tsconfig.json
+of a folder or what that extends, when it transforms TypeScript in the test runs, by Vitest's own
+account of the code before the change)`. A file, process, thread or binding that a gate refused
+there counts as anywhere in the start. Obligation 2 is `unknown`, with the first line of why, where
+Vite fails on a stand-in, has no such function (the line names its version) or cannot be loaded as
+Vitest loads it: `the top folder (Vite loads its PostCSS configuration, and what that loads, only
+when it transforms CSS in the test runs, and the check could not have it load them while Vitest
+started: Vite failed on a stand-in CSS file: ...)`, `packages/web (Vite reads the tsconfig.json of
+this folder, and what it extends, only when it transforms TypeScript in the test runs, and the
+check could not have it read them while Vitest started: ...)`.
 
 The gates. The start holds to one rule. Each way by which its main thread can reach a file of the
 working folder outside `node_modules` (Node's loader, Vite's loader, a read through `fs`) is
@@ -532,7 +564,8 @@ where Vitest gives no such account (it is not installed, its `vitest/node` has n
 it fails or does not end in time, its account cannot be read, or the account lacks a field the
 verifier reads: its version, its projects, the files loaded with `require`, the modules of Vitest's
 own loader, and for the configuration and each project its root, its configuration file, what it
-imported, `setupFiles`, `globalSetup` and whether the project has a loader of its own); where
+imported, `setupFiles`, `globalSetup`, whether the project has a loader of its own and whether
+Vite loaded its PostCSS configuration, and whether Vite read the `tsconfig.json` of each folder); where
 coverage is on and Vitest cannot make its coverage provider ready; where a project has a loader of
 its own (one that does not share the configuration's Vite server, on which alone the plugin
 stands) and that loader holds a module; where the hook wrote no list of the files Node loaded, or
@@ -577,13 +610,16 @@ working folder, a package of the repository hard-linked or copied into `node_mod
 an installed package; a file in the folders above the copy, where Node and Vite also look for
 packages and configuration; what a file that Vitest resolves late imports; anything that a native
 addon of an installed package reads or starts, as it does not go through Node's `fs`,
-`child_process` or loader; what esbuild's service, which the start lets through, reads by itself:
-a configuration that asks it for a file of the working folder (`esbuild.build` on a path that leads
-there through a link under `node_modules`, say) gets the change's file, and no gate sees it; what
-the PostCSS configuration (`postcss.config.js`, a build file by its name) imports and what its
-plugins load (a Tailwind configuration, say), as Vite loads them when it transforms CSS in the test
-runs, not while Vitest starts; the files that a `tsconfig.json` names with `extends` (a package of
-the repository, say); other runners. A Node without `module.registerHooks` makes obligation 2 `unknown`, and so does Yarn
+`child_process` or loader (Tailwind 4's scanner, say); what esbuild's service, which the
+start lets through, reads by itself: a configuration that asks it for a file of the working folder
+(`esbuild.build` on a path that leads there through a link under `node_modules`, say) gets the
+change's file, and no gate sees it; configuration that a CSS file names in its own text (Tailwind
+4's `@config` and `@plugin`), which Vite loads only when it transforms that file, where `test.css`
+lets it; configuration that a plugin of the project loads only when it resolves or transforms a
+file (a Babel configuration that a plugin reads, say); a file of a name not on the list of build
+files that a PostCSS plugin reads through `fs` only (as for a scan of the sources, the check does
+not count such a read); a `tsconfig.json` that git does not track or that lies above the copy;
+other runners. A Node without `module.registerHooks` makes obligation 2 `unknown`, and so does Yarn
 Plug'n'Play, which makes no `node_modules` folder for the start to link (Vitest is not found). It
 does not say that the test runs read the packages that it read: they link the `node_modules` of
 the working folder, where a package of the repository is as the change leaves it. Vite's plugin

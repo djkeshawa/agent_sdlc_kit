@@ -268,6 +268,23 @@ names them. The check reads two kinds, in the files as they are before the chang
   package, and a worker option that is not one of the harmless ones below, make the line
   `unknown`. What such a file imports is not followed.
 
+  Vite, too, reads two configurations of its own only when it transforms a file in the test runs:
+  its PostCSS configuration, with what `postcss.config.js` imports and what its plugins load (a
+  Tailwind configuration and what that requires), when it transforms CSS; and the `tsconfig.json`
+  nearest to a TypeScript file, with each file it names in `extends`, when it transforms
+  TypeScript. The script has Vite read both while Vitest starts, under the gates, with Vite's own
+  functions and nothing written: `preprocessCSS` on an empty stand-in CSS file under each project's
+  root, and `transformWithEsbuild` on an empty stand-in TypeScript file in each folder of the base
+  commit that holds a `tsconfig.json` git tracks, and in the folder of each configuration file.
+  Say `postcss.config.js` imports `./tools/postcss-price.js` and the change edits that plugin: the
+  line is `violated`: `tools/postcss-price.js (Vite loads it with the PostCSS configuration, when it
+  transforms CSS in the test runs, ...)`. Say `tsconfig.json` extends `@repo/tsconfig/base.json`
+  and the change turns off `useDefineForClassFields` there: `packages/tsconfig/base.json (Vite
+  reads it as the tsconfig.json of a folder or what that extends, ...)`. For the CSS stand-in only
+  what Node loads counts, not what a plugin reads with `fs`: Tailwind and the like scan your
+  sources that way, and a change to a source is no change of the build. Where Vite fails on a
+  stand-in, the line is `unknown` with the first line of why.
+
   Two gates keep the change's code out of the start, one in each loader: a hook of the check's own
   in Node, and a plugin of the check's own in Vite, which reads files that Node does not see (a
   configuration or a package written in TypeScript). Each writes down every file it is asked for.
@@ -340,13 +357,16 @@ names them. The check reads two kinds, in the files as they are before the chang
   not track even where it holds the change's code (an install copied from your working folder, a
   package of the repository hard-linked or copied in), files in the folders above the copy, where
   Node and Vite also look, what a file that Vitest resolves late imports, and what a native addon
-  of an installed package reads or starts (it does not go through Node's `fs` or loader). Nor does
-  it see what esbuild's service, which the start lets through, reads by itself: a configuration
-  that asks it for a file of your working folder (`esbuild.build` on a path that leads there
-  through a link under `node_modules`, say) gets the change's file, and no gate sees it. Nor what
-  `postcss.config.js` imports or what its plugins load (a Tailwind configuration, say), as Vite
-  loads them when it transforms CSS in the test runs, nor the files that a `tsconfig.json` names
-  with `extends`. A Node without `module.registerHooks` and Yarn
+  of an installed package reads or starts (it does not go through Node's `fs` or loader; Tailwind
+  4's scanner, say). Nor does it see what esbuild's service, which the start lets through, reads by
+  itself: a configuration that asks it for a file of your working folder (`esbuild.build` on a path
+  that leads there through a link under `node_modules`, say) gets the change's file, and no gate
+  sees it. Nor configuration that a CSS file names in its own text (Tailwind 4's `@config` and
+  `@plugin`), which Vite loads only when it transforms that file; nor configuration that a plugin
+  of the project loads only when it resolves or transforms a file (a Babel configuration, say);
+  nor a file of a name not on the list that a PostCSS plugin reads only with `fs`; nor a
+  `tsconfig.json` that git does not track or that lies above the copy. A Node without
+  `module.registerHooks` and Yarn
   Plug'n'Play (no `node_modules`) make the line `unknown`. It was proven with Vitest 3.2.4 and
   Node 26.7 only.
 - **Parent and module POMs under another name.** Maven builds a project with its parent. Say

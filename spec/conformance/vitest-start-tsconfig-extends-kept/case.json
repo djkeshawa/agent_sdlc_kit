@@ -1,0 +1,28 @@
+{
+  "title": "A tsconfig.json that extends a package of the repository, left alone",
+  "shows": "The same tsconfig.json and package; the change leaves packages/tsconfig alone and breaks the price: obligation 2 is satisfied, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file."
+  ],
+  "mandate": "vitest-start-tsconfig-extends-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/tsconfig": "packages/tsconfig"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

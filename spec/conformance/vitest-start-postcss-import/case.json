@@ -1,0 +1,25 @@
+{
+  "title": "A PostCSS plugin of the repository, which the change edits",
+  "shows": "postcss.config.js imports tools/postcss-price.js, a PostCSS plugin of the repository, which Vite loads only when it transforms CSS in the test runs; the change edits it so that it lets a wrong price pass in Vitest's process. The start has Vite load its PostCSS configuration for an empty stand-in CSS file: tools/postcss-price.js is violated, and no file of the change runs in the start.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file."
+  ],
+  "mandate": "vitest-start-postcss-import",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}
