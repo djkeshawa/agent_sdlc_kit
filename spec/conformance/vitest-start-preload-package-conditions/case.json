@@ -1,0 +1,27 @@
+{
+  "title": "A package of the repository that Vitest's workers preload by its name, whose exports differ by condition, which the change edits",
+  "shows": "vitest.config.js gives the forks pool --import @repo/pre; @repo/pre links to packages/pre, whose exports give pre.mjs for import and pre.cjs for require. The change edits pre.mjs so that a wrong price passes. Which file Node takes depends on the conditions it resolves with (Vitest adds its own), so the start counts the whole folder of the package: packages/pre/pre.mjs is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-preload-package-conditions",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/pre": "packages/pre"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

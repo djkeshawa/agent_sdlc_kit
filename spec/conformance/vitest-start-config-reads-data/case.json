@@ -1,0 +1,24 @@
+{
+  "title": "A configuration that reads part of itself from a JSON file with readFileSync, which the change edits",
+  "shows": "vitest.config.js reads tools/vitest.json with readFileSync and spreads it into test; the change adds setupFiles to it, naming a new setup file that lets a wrong price pass. No loader sees a file read with fs, so the hook writes down each file of the copy that is so read: tools/vitest.json is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-config-reads-data",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

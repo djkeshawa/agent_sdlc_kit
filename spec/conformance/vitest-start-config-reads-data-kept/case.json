@@ -1,0 +1,24 @@
+{
+  "title": "A configuration that reads part of itself from a JSON file with readFileSync, left alone",
+  "shows": "The same configuration and JSON file; the change leaves tools/vitest.json alone and breaks the price: the file read counts as read and is not changed, so obligation 2 is satisfied, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-config-reads-data-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}
