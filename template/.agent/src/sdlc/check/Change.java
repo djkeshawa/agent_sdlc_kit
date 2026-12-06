@@ -55,9 +55,10 @@ public final class Change {
         return new Change(base, baseName, head, diff(base, head));
     }
 
+    // --ignore-submodules=none: a submodule entry counts whatever .gitmodules, which the change itself can write, or git's settings say of it.
     private static List<File> diff(String base, String head) {
         List<File> files = new ArrayList<>();
-        Proc diff = Proc.run(Ctx.root, "git", "diff", "--name-status", "--no-renames", "-z", base, head);
+        Proc diff = Proc.run(Ctx.root, "git", "diff", "--name-status", "--no-renames", "--ignore-submodules=none", "-z", base, head);
         if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
         String[] parts = diff.out().split("\0");
         for (int i = 0; i + 1 < parts.length; i += 2) files.add(new File(parts[i].substring(0, 1), parts[i + 1]));

@@ -46,8 +46,8 @@ final class PrReport {
     static final String ADVISORY = "> **ADVISORY.** This report does not block a merge, and no saving in review effort is claimed from it.";
     static final String NOT_TRUSTWORTHY = "> **NOT TRUSTWORTHY FOR THIS PULL REQUEST.**";
     static final String STEERING = "the change touches files that decide how this report is made or what it is checked against:";
-    static final String TOOL = "the change touches the sdlc tool in the checkout, its hooks or the settings of the hooks. This report ran none of them. "
-            + "After a merge the team's machines run them:";
+    static final String TOOL = "the change touches the sdlc tool in the checkout, its hooks, the settings of both, or the skills, commands and MCP servers of the agents. "
+            + "This report ran none of them. After a merge the team's machines run them:";
     static final String NO_MANDATE = "No mandate is declared in this pull request.";
     static final String BODY = "SDLC_PR_BODY";
     private static final String CANDIDATE = "From the candidate's own build, which ran the pull request's code; not protected.";
@@ -115,7 +115,9 @@ final class PrReport {
             md.add(NOT_TRUSTWORTHY);
             for (Map.Entry<String, List<String>> why : steering.entrySet()) {
                 md.add("> - " + why.getKey());
-                for (String f : why.getValue()) md.add(">   - " + code(f));
+                List<String> files = why.getValue();
+                for (String f : files.subList(0, Math.min(files.size(), MAX_SHOWN))) md.add(">   - " + code(f));
+                if (files.size() > MAX_SHOWN) md.add(">   - and " + (files.size() - MAX_SHOWN) + " more");
             }
             if (source != null && source.untrusted() != null) md.add("> - " + source.untrusted());
         }
@@ -587,10 +589,13 @@ final class PrReport {
 
     // What a team member's machine runs after a merge, and this report never does: the tool, the git hooks, and the files that set the hooks of
     // Copilot, Claude Code and Codex up or switch them off. Under .agent every file counts but the text that is only read; the compiled copy and
-    // local.env count too, as git puts a committed one in the place of a team member's own, which it ignores.
+    // local.env count too, as git puts a committed one in the place of a team member's own, which it ignores; local.env.example, as setup makes
+    // local.env of it. Then what an agent starts a program from before any hook sees it: the skills and commands of Claude Code, the prompts that
+    // config apply turns into commands, the agents (a name that climbs out of .claude/agents makes one a command too), the copies of the skills for
+    // Codex, and the MCP servers of Claude Code.
     private static final List<String> TOOL_PATHS = List.of(".agent", ".githooks", ".github/hooks", ".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json",
-            ".vscode/settings.json");
-    private static final Set<String> TOOL_TEXT = Set.of(".agent/readme.md", ".agent/local.env.example", ".agent/kit.version");
+            ".vscode/settings.json", ".github/skills", ".claude/skills", ".agents/skills", ".claude/commands", ".github/prompts", ".github/agents", ".mcp.json");
+    private static final Set<String> TOOL_TEXT = Set.of(".agent/readme.md", ".agent/kit.version");
 
     // An entry at one of the paths, below it, or where a folder above it is: there it is a link or a submodule entry that stands for the folder.
     private static boolean tool(String p) {

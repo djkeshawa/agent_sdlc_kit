@@ -297,15 +297,21 @@ that is your choice to make.
   `.github/` (CODEOWNERS, 5.6) look at every change of this file. Protection that does not rest
   on that lives outside the repository: a workflow that an organisation ruleset requires from a
   central repository. This file is not that.
-- **The same label, with another reason,** follows when the pull request changes the tool in the
-  checkout, its hooks or the settings of the hooks: anything under `.agent/` (but not its
-  templates, its README, `local.env.example` and `kit.version`), `.githooks/`, `.github/hooks/`,
-  `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json` and
-  `.vscode/settings.json`. Here the report itself is not in doubt: the tool in the image made it,
-  and nothing of the checkout ran. The label is there for what comes after the merge. From then
-  on each team member's `sdlc`, git hooks and agent hooks are the changed ones, on their own
-  machines, with their own tokens. Read such a change as closely as a change of this workflow.
-  What counts and what does not is listed in [docs/09](09-check.md#report-on-a-pull-request).
+- **The same label, with another reason,** follows when the pull request changes what a team
+  member's machine runs after a merge without asking them: the tool in the checkout, its hooks,
+  the settings of both, and the skills, commands and MCP servers of the agents. That is anything
+  under `.agent/` (but not its templates, its README and `kit.version`; `local.env.example`
+  counts, as `sdlc setup` makes a new member's `local.env` of it), `.githooks/`,
+  `.github/hooks/`, `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json`,
+  `.vscode/settings.json`, `.github/skills/`, `.claude/skills/`, `.agents/skills/`,
+  `.claude/commands/`, `.github/prompts/`, `.github/agents/` and `.mcp.json`. A submodule entry
+  at such a path counts though the pull request's `.gitmodules` says to ignore it. Here the
+  report itself is not in doubt: the tool in the image made it, and nothing of the checkout ran.
+  The label is there for what comes after the merge. From then on each team member's `sdlc`, git
+  hooks, agent hooks, skills and commands are the changed ones, on their own machines, with their
+  own tokens. Read such a change as closely as a change of this workflow. What counts, what does
+  not and why is listed in [docs/09](09-check.md#report-on-a-pull-request); some files of the
+  agents are left out there only because it is not known that they start a program.
 
 The rest of the report is described in [docs/09](09-check.md#report-on-a-pull-request).
 

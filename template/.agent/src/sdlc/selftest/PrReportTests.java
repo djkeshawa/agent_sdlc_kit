@@ -33,8 +33,8 @@ final class PrReportTests {
     private static final String ADVISORY = "> **ADVISORY.** This report does not block a merge, and no saving in review effort is claimed from it.";
     private static final String UNTRUSTED = "> **NOT TRUSTWORTHY FOR THIS PULL REQUEST.**";
     private static final String STEERING = "> - the change touches files that decide how this report is made or what it is checked against:";
-    private static final String TOOL = "> - the change touches the sdlc tool in the checkout, its hooks or the settings of the hooks. This report ran none of them. "
-            + "After a merge the team's machines run them:";
+    private static final String TOOL = "> - the change touches the sdlc tool in the checkout, its hooks, the settings of both, or the skills, commands and MCP servers of the agents. "
+            + "This report ran none of them. After a merge the team's machines run them:";
     private static final String NO_MANDATE = "No mandate is declared in this pull request.";
     private static final String CANDIDATE = "From the candidate's own build, which ran the pull request's code; not protected.";
     private static final String FIX = "src/test/java/demo/FixTest.java";
@@ -458,13 +458,84 @@ final class PrReportTests {
         check("pr report: a change of other files has the advisory label alone", code == 0 && plain.equals(ADVISORY + "\n\n" + NO_MANDATE + "\n"));
         git(repo, "switch", "-q", "fix");
         tool(repo);
+        ignoredSubmodules(repo);
+        crowded(repo);
+    }
+
+    // A submodule entry that the pull request's own .gitmodules, or the checkout's git settings, tell git to ignore is a changed file all the same:
+    // named by the label where it is the tool or steers the report, and OUTSIDE where the mandate does not cover it.
+    private static void ignoredSubmodules(Path repo) throws IOException {
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "main");
+        String build = ADVISORY + "\n\n" + UNTRUSTED + "\n" + TOOL + "\n>   - `.agent/.build`\n\n" + NO_MANDATE + "\n";
+        try {
+            submodules(repo, "sub-tool", "main", ".agent/.build");
+            String r = report(env, Map.of());
+            check("pr report: a submodule entry at .agent/.build that .gitmodules says to ignore is named as the tool", code == 0 && r.equals(build));
+            // the same, where only the checkout's git settings say to ignore it
+            write(repo, ".gitmodules", "[submodule \".agent/.build\"]\n\tpath = .agent/.build\n\turl = ./elsewhere\n");
+            git(repo, "config", "diff.ignoreSubmodules", "all");
+            git(repo, "config", "submodule..agent/.build.ignore", "all");
+            String set = report(env, Map.of());
+            check("pr report: so it is where the checkout's git settings say to ignore submodules", code == 0 && set.equals(build));
+            git(repo, "config", "--unset", "diff.ignoreSubmodules");
+            git(repo, "config", "--unset", "submodule..agent/.build.ignore");
+            git(repo, "checkout", "-q", "--", ".gitmodules");
+
+            submodules(repo, "sub-actions", "main", ".github/actions/setup");
+            String actions = report(env, Map.of());
+            check("pr report: a submodule entry at .github/actions/setup that .gitmodules says to ignore is named as steering the report",
+                    code == 0 && actions.equals(ADVISORY + "\n\n" + UNTRUSTED + "\n" + STEERING + "\n>   - `.github/actions/setup`\n\n" + NO_MANDATE + "\n"));
+
+            submodules(repo, "sub-scope", "fix", "vendor/lib");
+            String scope = report(Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: fix"), Map.of());
+            check("pr report: a submodule entry outside the mandate's scope that .gitmodules says to ignore is OUTSIDE",
+                    code == 0 && scope.contains("**OUTSIDE**: 3 changed files are not covered by the mandate:\n\n- `.agent/sdlc.yml`\n- `.gitmodules`\n- `vendor/lib`\n")
+                            && scope.contains("- changed: 6 files"));
+        } finally {
+            Proc.run(repo, "git", "config", "--unset", "diff.ignoreSubmodules");
+            Proc.run(repo, "git", "config", "--unset", "submodule..agent/.build.ignore");
+            Proc.run(repo, "git", "checkout", "-q", "--", ".gitmodules");
+            git(repo, "switch", "-q", "fix");
+        }
+    }
+
+    // A branch from the given one with one commit: a .gitmodules that says to ignore each path, and a submodule entry at each path.
+    private static void submodules(Path repo, String branch, String from, String... paths) throws IOException {
+        git(repo, "switch", "-q", "-c", branch, from);
+        String id = Proc.run(repo, "git", "rev-parse", "main").out().strip();
+        StringBuilder modules = new StringBuilder();
+        for (String p : paths) modules.append("[submodule \"").append(p).append("\"]\n\tpath = ").append(p).append("\n\turl = ./elsewhere\n\tignore = all\n");
+        write(repo, ".gitmodules", modules.toString());
+        git(repo, "add", "--", ".gitmodules");
+        for (String p : paths) git(repo, "update-index", "--add", "--cacheinfo", "160000," + id + "," + p);
+        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "vendor");
+    }
+
+    // A pull request that changes more files of the first reason than the label shows, and one of the tool: each list stops at 50 lines and says
+    // how many more there are, so that the second reason stays near the top of the report.
+    private static void crowded(Path repo) throws IOException {
+        git(repo, "switch", "-q", "-c", "crowded", "main");
+        try {
+            for (int i = 0; i < 52; i++) add(repo, ".github/actions/pad/" + String.format("%02d", i) + ".yml");
+            add(repo, ".agent/bin/sdlc");
+            commit(repo, "many actions, and the launcher");
+            String r = report(Map.of("GITHUB_BASE_REF", "main"), Map.of());
+            String head = ADVISORY + "\n\n" + UNTRUSTED + "\n" + STEERING + "\n>   - `.github/actions/pad/00.yml`\n";
+            check("pr report: the first reason lists 50 of its 52 files and says how many more there are, and the second reason follows with its file",
+                    code == 0 && r.startsWith(head) && r.contains(">   - `.github/actions/pad/49.yml`\n>   - and 2 more\n" + TOOL + "\n>   - `.agent/bin/sdlc`\n\n" + NO_MANDATE)
+                            && !r.contains("pad/50.yml"));
+        } finally {
+            git(repo, "switch", "-q", "fix");
+        }
     }
 
     // The tool in the checkout, its hooks and the files that set the hooks up: the report runs none of them, and says that the change touches them.
     private static void tool(Path repo) throws IOException {
         Map<String, String> env = Map.of("GITHUB_BASE_REF", "main");
         for (String path : List.of(".agent/Sdlc.java", ".agent/src/sdlc/Main.java", ".agent/bin/sdlc", ".agent/.build/sdlc/Main.class", ".agent/local.env", ".agent/attack.sh",
-                ".githooks/pre-commit", ".github/hooks/guardrails.json", ".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json", ".vscode/settings.json")) {
+                ".agent/local.env.example", ".githooks/pre-commit", ".github/hooks/guardrails.json", ".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json",
+                ".vscode/settings.json", ".github/skills/code-review/SKILL.md", ".claude/skills/code-review/SKILL.md", ".agents/skills/code-review/SKILL.md", ".claude/commands/review.md",
+                ".github/prompts/review.prompt.md", ".github/agents/reviewer.agent.md", ".mcp.json")) {
             git(repo, "switch", "-q", "-c", "tool-" + path.replaceAll("[^A-Za-z0-9]", "-"), "main");
             add(repo, path);
             commit(repo, "touch one file");
@@ -472,7 +543,7 @@ final class PrReportTests {
             check("pr report: a change of " + path + " gets the label, which says that it is the tool or its hooks, not run here and run by the team after a merge",
                     code == 0 && r.equals(ADVISORY + "\n\n" + UNTRUSTED + "\n" + TOOL + "\n>   - `" + path + "`\n\n" + NO_MANDATE + "\n"));
         }
-        for (String path : List.of(".agent/templates/lld.md", ".agent/README.md", ".agent/local.env.example", ".agent/kit.version")) {
+        for (String path : List.of(".agent/templates/lld.md", ".agent/README.md", ".agent/kit.version")) {
             git(repo, "switch", "-q", "-c", "text-" + path.replaceAll("[^A-Za-z0-9]", "-"), "main");
             add(repo, path);
             commit(repo, "touch one file");
@@ -480,10 +551,10 @@ final class PrReportTests {
             check("pr report: a change of " + path + ", which nothing runs and no hook reads, has the advisory label alone", code == 0 && r.equals(ADVISORY + "\n\n" + NO_MANDATE + "\n"));
         }
         git(repo, "switch", "-q", "-c", "text-others", "main");
-        for (String path : List.of("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", ".github/agents/reviewer.agent.md", ".github/prompts/review.prompt.md",
-                ".github/skills/code-review/SKILL.md", ".github/instructions/java.instructions.md", ".github/CODEOWNERS", ".claude/agents/reviewer.md", ".claude/commands/review.md",
-                ".claude/skills/code-review/SKILL.md", ".codex/agents/reviewer.toml", ".agents/skills/code-review/SKILL.md", ".vscode/extensions.json", ".vscode/mcp.json", ".mcp.json",
-                ".gitattributes", ".gitignore", "gradlew", ".mvn/wrapper/maven-wrapper.properties", "agent/Sdlc.java", "services/a/.agent/Sdlc.java", "services/a/.githooks/pre-commit")) {
+        for (String path : List.of("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", ".github/instructions/java.instructions.md", ".github/CODEOWNERS",
+                ".claude/agents/reviewer.md", ".codex/agents/reviewer.toml", ".codex/config.toml", ".vscode/extensions.json", ".vscode/mcp.json", ".vscode/tasks.json",
+                ".gitattributes", ".gitignore", "gradlew", ".mvn/wrapper/maven-wrapper.properties", "agent/Sdlc.java", "services/a/.agent/Sdlc.java", "services/a/.githooks/pre-commit",
+                ".github/skills.md", ".claude/commands.md")) {
             add(repo, path);
         }
         commit(repo, "touch what an agent reads, and files that only look like the tool");
