@@ -1,0 +1,1 @@
+SAMPLE-GROUND-TRUTH: mean() must not divide when count() is 0.

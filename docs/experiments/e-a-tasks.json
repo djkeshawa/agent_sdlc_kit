@@ -27,7 +27,8 @@
    "repo": "OpenRefine/OpenRefine",
    "build": "maven",
    "base_commit": "35b01fb33bd58760253f3c6c0524cdc50c81adc0",
-   "has_test_change": true
+   "has_test_change": true,
+   "note": "A probe found it unusable as listed: at its base commit the project builds with Ant, not Maven."
   },
   {
    "id": "spring-ai-alibaba_fix2195_induce1934",
@@ -35,7 +36,8 @@
    "repo": "alibaba/spring-ai-alibaba",
    "build": "maven",
    "base_commit": "569192e87b510d9fa8b28823c854bb8736481906",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "jenkins_fix26260_induce7658",
@@ -43,7 +45,8 @@
    "repo": "jenkinsci/jenkins",
    "build": "maven",
    "base_commit": "31f6dde490b7097fcc8760a7ebcc1f6b23fa507e",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "keycloak_fix23078_induce10660",
@@ -59,7 +62,8 @@
    "repo": "langchain4j/langchain4j",
    "build": "maven",
    "base_commit": "5ec127dcb72177923f6af3c714cfae312d63c3d0",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "languagetool_fix2908_induce609",
@@ -75,7 +79,8 @@
    "repo": "netty/netty",
    "build": "maven",
    "base_commit": "4b1df148a6caf13d7a696f68452bb9243f83dcb9",
-   "has_test_change": true
+   "has_test_change": true,
+   "note": "A probe found it unusable: its base commit is from 2013 and builds at Java source level 1.6."
   },
   {
    "id": "OpenMetadata_fix18521_induce14825",
@@ -91,7 +96,8 @@
    "repo": "thingsboard/thingsboard",
    "build": "maven",
    "base_commit": "cf942478b3783bb4bb24a53d23f21c85d7842816",
-   "has_test_change": false
+   "has_test_change": false,
+   "phase_a": true
   },
   {
    "id": "vespa_fix35535_induce13976",
@@ -115,7 +121,8 @@
    "repo": "OpenRefine/OpenRefine",
    "build": "maven",
    "base_commit": "4e90cba651f2011fafd261c3708b4cdaa5571ef4",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "spring-ai-alibaba_fix2076_induce1520",
@@ -123,7 +130,8 @@
    "repo": "alibaba/spring-ai-alibaba",
    "build": "maven",
    "base_commit": "b0842af24d0371838d18240f24e5464622245862",
-   "has_test_change": false
+   "has_test_change": false,
+   "phase_a": true
   },
   {
    "id": "jenkins_fix26358_induce8418",
@@ -131,7 +139,8 @@
    "repo": "jenkinsci/jenkins",
    "build": "maven",
    "base_commit": "1197586811a81f15a56256e33e5f95b20b6e342b",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "keycloak_fix23215_induce21170",
@@ -147,7 +156,8 @@
    "repo": "langchain4j/langchain4j",
    "build": "maven",
    "base_commit": "554cec866941480b0f267c55a3c4c28677da5522",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "netty_fix14480_induce1",
@@ -155,7 +165,8 @@
    "repo": "netty/netty",
    "build": "maven",
    "base_commit": "7b4fe3d25c01576636985320ebf16393cd21c13c",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "OpenMetadata_fix19827_induce19544",
@@ -171,7 +182,8 @@
    "repo": "thingsboard/thingsboard",
    "build": "maven",
    "base_commit": "75801045cfcdda85b90973d7e3079b22b747de52",
-   "has_test_change": false
+   "has_test_change": false,
+   "phase_a": true
   },
   {
    "id": "openapi-generator_fix17775_induce17267",
@@ -195,7 +207,8 @@
    "repo": "alibaba/spring-ai-alibaba",
    "build": "maven",
    "base_commit": "7efb3a372ab8eeee45277b67cde01590b8e26e10",
-   "has_test_change": false
+   "has_test_change": false,
+   "phase_a": true
   },
   {
    "id": "jenkins_fix26522_induce9148",
@@ -203,7 +216,8 @@
    "repo": "jenkinsci/jenkins",
    "build": "maven",
    "base_commit": "9459e1e0616070d0ad813e580efe8665f16cb405",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "keycloak_fix23234_induce21170",
@@ -219,7 +233,8 @@
    "repo": "langchain4j/langchain4j",
    "build": "maven",
    "base_commit": "cb7af710200738ffc25370155da872b132450e69",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "netty_fix16200_induce15080",
@@ -227,7 +242,8 @@
    "repo": "netty/netty",
    "build": "maven",
    "base_commit": "45b3bc3635d7eb6db18ef4e2e8194a16a4e2e2ee",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "OpenMetadata_fix27050_induce18565",
@@ -243,7 +259,8 @@
    "repo": "thingsboard/thingsboard",
    "build": "maven",
    "base_commit": "99afad3f6fa9e27fbf81c531ca3917b597df1e24",
-   "has_test_change": false
+   "has_test_change": false,
+   "phase_a": true
   },
   {
    "id": "openapi-generator_fix7742_induce3446",
@@ -267,7 +284,8 @@
    "repo": "OpenRefine/OpenRefine",
    "build": "maven",
    "base_commit": "88f7fb28524e9d87d7b6a46aa0cac79cfb094a89",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "spring-ai-alibaba_comment112",
@@ -275,7 +293,8 @@
    "repo": "alibaba/spring-ai-alibaba",
    "build": "maven",
    "base_commit": "afe0afd1c231e98a2740a0acdea12ce0ffc8e0fe",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "flink_comment19263",
@@ -291,7 +310,8 @@
    "repo": "jenkinsci/jenkins",
    "build": "maven",
    "base_commit": "9012a5b35aca298e4cfa23c6ca95242690c232c3",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "keycloak_comment48166",
@@ -307,7 +327,8 @@
    "repo": "knowm/XChange",
    "build": "maven",
    "base_commit": "3b4a7d16d4e7be3411370109ef9f9dd5745e4a4a",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "langchain4j_comment2017",
@@ -315,7 +336,8 @@
    "repo": "langchain4j/langchain4j",
    "build": "maven",
    "base_commit": "917836710960f6fdba180c1f8f8d5908c795a2a5",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "languagetool_comment7712",
@@ -331,7 +353,8 @@
    "repo": "netty/netty",
    "build": "maven",
    "base_commit": "3f043859191a0699c9475d0c7c72ebd6a16aa54a",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "OpenMetadata_comment11388",
@@ -347,7 +370,8 @@
    "repo": "thingsboard/thingsboard",
    "build": "maven",
    "base_commit": "e62665bdcd7429769e09a509112f3ab6732754a0",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "vespa_comment14801",
@@ -371,7 +395,8 @@
    "repo": "OpenRefine/OpenRefine",
    "build": "maven",
    "base_commit": "66aeaa44094d6e01f10308aee7570550b0b4184b",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "spring-ai-alibaba_comment1710",
@@ -379,7 +404,8 @@
    "repo": "alibaba/spring-ai-alibaba",
    "build": "maven",
    "base_commit": "5b7528071d514282f305b9e197337d667a83b16d",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "flink_comment21582",
@@ -395,7 +421,8 @@
    "repo": "jenkinsci/jenkins",
    "build": "maven",
    "base_commit": "8af4d4c2172d4d721bbb89a1db83d552b3f9d99a",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "keycloak_comment7649",
@@ -411,7 +438,8 @@
    "repo": "knowm/XChange",
    "build": "maven",
    "base_commit": "13a54ee2db71d74b2cd4ed4266fd36565acd318e",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "langchain4j_comment2620",
@@ -419,7 +447,8 @@
    "repo": "langchain4j/langchain4j",
    "build": "maven",
    "base_commit": "a538754a4f089ea3272dc083150ee82f9f217d12",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "languagetool_comment4273",
@@ -435,7 +464,8 @@
    "repo": "netty/netty",
    "build": "maven",
    "base_commit": "e83132fcf2f3ee560826586043ed9a87ef2dcfbf",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "OpenMetadata_comment13030",
@@ -451,7 +481,8 @@
    "repo": "thingsboard/thingsboard",
    "build": "maven",
    "base_commit": "760d1cb2801c99c64a963bc168bf7fce562a73f8",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "vespa_comment26173",
@@ -483,7 +514,8 @@
    "repo": "alibaba/spring-ai-alibaba",
    "build": "maven",
    "base_commit": "3f49e5013df37960f8aab411a3ea3508c5e451f9",
-   "has_test_change": true
+   "has_test_change": true,
+   "phase_a": true
   },
   {
    "id": "flink_comment16595",
@@ -493,5 +525,6 @@
    "base_commit": "b2255483c4a99f933b34282bda4f638706e171ef",
    "has_test_change": false
   }
- ]
+ ],
+ "phase_a_note": "phase_a marks the 30 tasks of the first phase: checked without test runs, each project cloned from its own repository. See README.md."
 }

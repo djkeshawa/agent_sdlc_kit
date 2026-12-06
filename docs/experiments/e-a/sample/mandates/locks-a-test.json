@@ -1,0 +1,13 @@
+{
+  "mandate": "v0",
+  "id": "locks-a-test",
+  "intent": "A tally can report the mean of its numbers, and the tests it has stay as they are",
+  "mustStayTrue": [
+    { "is": "Adding numbers gives their sum", "test": "src/test/java/com/example/tally/TallyTest.java" }
+  ],
+  "scope": { "paths": ["src/main/java/com/example/tally/**", "src/test/java/com/example/tally/**"] },
+  "oracle": {
+    "scenarios": ["src/test/java/com/example/tally/TallyTest.java#sumOfThreeNumbers"],
+    "locked": { "src/test/java/com/example/tally/TallyTest.java": "bdf082674d50c2b1f156d1c82a6a51cf2566440d" }
+  }
+}
