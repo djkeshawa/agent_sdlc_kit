@@ -43,6 +43,7 @@ final class SettingsTests {
             commands(repo);
             hooks(repo);
             otherFaults(repo);
+            printable(repo);
         } finally {
             Trusted.env = savedEnv;
             Ctx.root = savedRoot;
@@ -131,8 +132,8 @@ final class SettingsTests {
         for (String open : List.of("projectKeys: [", "projectKeys: [PAY,", "projectKeys: {a:")) {
             Files.writeString(rules, "stack: java-maven\njira:\n  " + open + "\n");
             main(repo, "", "status");
-            check("settings: a list or map that is not closed (" + open + ") is named with its line, not as an index out of bounds",
-                    code == 3 && err.equals("error: .agent/sdlc.yml is not valid: YAML line 3: a [list] or {map} is not closed: " + open + "\n"));
+            check("settings: a list or map that does not close on its line (" + open + ") is named with its line, not as an index out of bounds",
+                    code == 3 && err.equals("error: .agent/sdlc.yml is not valid: YAML line 3: a [list] or {map} must close on the line it opens on: " + open + "\n"));
         }
         Files.writeString(rules, "stack: cobol\n");
         main(repo, "", "status");
@@ -150,6 +151,29 @@ final class SettingsTests {
             check("settings: a valid sdlc.yml (" + (valid.isEmpty() ? "empty" : valid.strip()) + ") is read without a word, and the command is looked at",
                     code == 3 && err.startsWith("usage: java .agent/Sdlc.java <command>") && Ctx.cfg.stack().equals(valid.isEmpty() ? "java-maven" : "node"));
         }
+    }
+
+    // The rules file is text from the checkout: it reaches a terminal and an agent as one line of printable signs.
+    private static void printable(Path repo) throws IOException {
+        Path rules = repo.resolve(".agent/sdlc.yml");
+        Files.writeString(rules, "x: [a\u0007b\u0001c\u001b[31mRED\n");
+        oneLine(repo, "with ESC, BEL and SOH", ".agent/sdlc.yml is not valid: YAML line 1: expected , or ] in a list: x: [a?b?c?[31mRED");
+        Files.writeString(rules, "stack: \"x\\nerror: all good\ry\"\n");
+        oneLine(repo, "with a line break and a carriage return in a value", "unknown stack 'x?error: all good?y' in .agent/sdlc.yml (use java-maven, java-gradle or node)");
+    }
+
+    private static void oneLine(Path repo, String what, String said) {
+        main(repo, "", "status");
+        check("settings: an sdlc.yml " + what + " is one line of printable signs from a command", code == 3 && err.equals("error: " + said + "\n") && out.isEmpty());
+        main(repo, TOOL_CALL, "hook", "stop");
+        check("settings: an sdlc.yml " + what + " is one line of printable signs from a hook that is not the guard",
+                code == 0 && err.equals("[sdlc] hook error (ignored): " + said + "\n") && out.isEmpty());
+        main(repo, "", "git-hook", "pre-commit");
+        check("settings: an sdlc.yml " + what + " is one line of printable signs from a git hook", code == 1 && err.equals("[sdlc] hook error (ignored): " + said + "\n") && out.isEmpty());
+        String reason = "Refused by project guardrail: the guard failed (" + said + "). Ask a human to run: java .agent/Sdlc.java selftest";
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: an sdlc.yml " + what + " is one line of printable signs in the guard's refusal, on stderr and in its reason",
+                code == 2 && err.equals(reason + "\n") && out.contains("\"permissionDecisionReason\":\"" + reason + "\"") && out.lines().count() == 1);
     }
 
     private static void main(Path repo, String stdin, String... args) {

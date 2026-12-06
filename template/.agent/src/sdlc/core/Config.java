@@ -20,11 +20,12 @@ public final class Config {
     }
 
     // The checkout's own rules are not valid: its message is the whole line for a person, with the file and what is wrong in it.
+    // A line break the file puts in a value is shown as ?, so the file cannot add a line that reads like one of the tool's.
     public static final class Invalid extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
 
         Invalid(String message) {
-            super(message);
+            super(String.valueOf(message).replace('\r', '?').replace('\n', '?'));
         }
     }
 
