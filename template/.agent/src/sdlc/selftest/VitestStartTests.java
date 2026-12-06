@@ -171,6 +171,9 @@ final class VitestStartTests {
         check("vitest start: so are a file that NODE_OPTIONS of the configuration preloads, a pool of poolMatchGlobs and the environment a test file names",
                 got.contains("src/setup.js (Vitest's workers load it first, by env.NODE_OPTIONS, " + BY + ")") && got.contains("src/env.js (Vitest loads it with poolMatchGlobs, ")
                 && got.contains("src/env.js (Vitest loads it with @vitest-environment in src/half.test.js, "));
+        vitestSays(c -> late.apply(c, "{\"key\":\"process.env.NODE_OPTIONS\",\"name\":\"./src/setup.js\",\"file\":" + pre.apply(c) + "}"));
+        check("vitest start: so is a file that NODE_OPTIONS preloads, which the configuration's own code set",
+                line(ran(repo, touch)).contains("src/setup.js (Vitest's workers load it first, by process.env.NODE_OPTIONS, " + BY + ")"));
         vitestSays(c -> late.apply(c, "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@repo/s\",\"folder\":" + Json.quote(c.resolve("packages/s").toString()) + "}"));
         got = line(ran(repo, r -> write(r, "packages/s/index.js", "// changed\n")));
         check("vitest start: a package that Vitest's workers load first by its name counts whole: a changed file in its folder is violated",
@@ -292,6 +295,13 @@ final class VitestStartTests {
                       poolOptions: { threads: { execArgv: ['--experimental-loader=./pre.mjs'] }, vmForks: { execArgv: ['--require', './pre.cjs'] } } });
                     const ctx = { config: { root: copy, poolOptions: { vmThreads: { execArgv: ['--loader=./pre.mjs'] } }, env: { NODE_OPTIONS: '--no-warnings "-r ./pre.cjs"' } }, projects: [one, two] };
                     for (const p of ctx.projects) console.log(JSON.stringify(await late(p)).replaceAll(copy + '/', ''));
+                    // NODE_OPTIONS that the configuration's own code set: the workers get {...process.env, ...ctx.config.env}.
+                    const three = project(join(copy, 'three'), {});
+                    delete ctx.config.env;
+                    process.env.NODE_OPTIONS = '--import ./pre.mjs --no-warnings';
+                    console.log(JSON.stringify(await late(three)).replaceAll(copy + '/', ''));
+                    ctx.config.env = { NODE_OPTIONS: '--no-warnings' };
+                    console.log(JSON.stringify(await late(three)).replaceAll(copy + '/', ''));
                     """);
             Proc p = Proc.runWithEnv(sub, Map.of("NODE_OPTIONS", ""), null, 60, "node", own.resolve("late.mjs").toString());
             String one = "[{\"key\":\"environment\",\"name\":\"repo\",\"file\":\"sub/env.js\"},{\"key\":\"environmentMatchGlobs\",\"name\":\"./env2.js\",\"file\":\"sub/env2.js\"},"
@@ -308,12 +318,22 @@ final class VitestStartTests {
                     + "\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.vmForks.execArgv\",\"name\":\"./pre.cjs\",\"file\":\"sub/pre.cjs\"},"
                     + "{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\\t-r ./x.cjs\"},"
                     + "{\"key\":\"poolOptions.vmThreads.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings \\\"-r ./pre.cjs\\\"\"}]";
+            String three = "[{\"key\":\"@vitest-environment in src/a.test.js\",\"name\":\"far\",\"file\":null},{\"key\":\"poolOptions.vmThreads.execArgv\",\"name\":"
+                    + "\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"process.env.NODE_OPTIONS\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},"
+                    + "{\"key\":\"process.env.NODE_OPTIONS\",\"option\":\"--no-warnings\"}]";
+            String threeTop = "[{\"key\":\"@vitest-environment in src/a.test.js\",\"name\":\"far\",\"file\":null},{\"key\":\"poolOptions.vmThreads.execArgv\",\"name\":"
+                    + "\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\"}]";
+            String[] outs = p.out().strip().split("\n");
             check("vitest start: in Node the start resolves an environment as Vitest's worker does, skips the built-in ones, takes the environment a test file "
                     + "names where a project holds it (or in each project where none does), a pool path, both forms of a preload option, and the options of the "
-                    + "top configuration; an option with a quote or a tab is one option", p.out().strip().equals(one + "\n" + two));
+                    + "top configuration; an option with a quote or a tab is one option", outs.length == 4 && (outs[0] + "\n" + outs[1]).equals(one + "\n" + two));
+            check("vitest start: NODE_OPTIONS that the configuration's own code sets in process.env is read as the workers get it",
+                    outs.length == 4 && outs[2].equals(three));
+            check("vitest start: where the top configuration's env sets NODE_OPTIONS too, the workers get that one, and the start reads that one",
+                    outs.length == 4 && outs[3].equals(threeTop));
             // Each name on its own, so that one taken out shows by its name.
             for (String key : List.of("environment", "environmentMatchGlobs", "@vitest-environment in sub/c.test.js", "poolMatchGlobs", "poolOptions.threads.execArgv",
-                    "poolOptions.forks.execArgv", "poolOptions.vmThreads.execArgv", "poolOptions.vmForks.execArgv", "env.NODE_OPTIONS")) {
+                    "poolOptions.forks.execArgv", "poolOptions.vmThreads.execArgv", "poolOptions.vmForks.execArgv", "env.NODE_OPTIONS", "process.env.NODE_OPTIONS")) {
                 check("vitest start: the start reports what Vitest resolves late by " + key, p.out().contains("{\"key\":" + Json.quote(key) + ",\"name\":"));
             }
             check("vitest start: a worker's preload named by a package of the repository counts its whole folder, whatever conditions Node resolves it with",

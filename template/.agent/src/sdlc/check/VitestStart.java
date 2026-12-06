@@ -398,6 +398,13 @@ public final class VitestStart {
                 if (!Array.isArray(pair) || typeof pair[1] !== 'string' || BUILT_IN_POOLS.includes(pair[1])) continue;
                 out.push({ key: 'poolMatchGlobs', name: pair[1], file: isAbsolute(pair[1]) ? path(pair[1]) ?? null : null });
               }
+              const nodeOptions = (key, options) => {
+                if (/["'\\\\]/.test(options) || [...options].some((ch) => ch !== ' ' && (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127))) {
+                  out.push({ key, option: options });
+                } else {
+                  argv(key, options.split(' ').filter((o) => o !== ''));
+                }
+              };
               // The pools start their workers with the options of the top configuration (vitest.config.poolOptions, ctx.config.env); a project's are read too.
               for (const at of c === ctx.config ? [c] : [c, ctx.config]) {
                 for (const pool of ['threads', 'forks', 'vmThreads', 'vmForks']) {
@@ -405,14 +412,12 @@ public final class VitestStart {
                   if (Array.isArray(list)) argv('poolOptions.' + pool + '.execArgv', list);
                 }
                 const options = at.env && at.env.NODE_OPTIONS;
-                if (typeof options === 'string') {
-                  if (/["'\\\\]/.test(options) || [...options].some((ch) => ch !== ' ' && (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127))) {
-                    out.push({ key: 'env.NODE_OPTIONS', option: options });
-                  } else {
-                    argv('env.NODE_OPTIONS', options.split(' ').filter((o) => o !== ''));
-                  }
-                }
+                if (typeof options === 'string') nodeOptions('env.NODE_OPTIONS', options);
               }
+              // The workers get {...process.env, ...ctx.config.env}: NODE_OPTIONS that the configuration's own code set, where the top configuration's
+              // env sets none.
+              const top = ctx.config.env && ctx.config.env.NODE_OPTIONS;
+              if (typeof top !== 'string' && typeof process.env.NODE_OPTIONS === 'string') nodeOptions('process.env.NODE_OPTIONS', process.env.NODE_OPTIONS);
               return out;
             };
             const server = (p) => { try { return p.vite; } catch { return undefined; } };
@@ -839,7 +844,7 @@ public final class VitestStart {
                         + "options that cannot name code: it cannot place what they load)");
                 return;
             }
-            boolean preload = key.endsWith("execArgv") || key.equals("env.NODE_OPTIONS");
+            boolean preload = key.endsWith("execArgv") || key.endsWith("env.NODE_OPTIONS");
             String what = preload ? "Vitest's workers load it first, by " + key : "Vitest loads it with " + key;
             if (e.get("folder") instanceof String folder) whole(folder, sdlc.util.SafeOut.clean((String) e.get("name")), key);
             else if (e.get("file") instanceof String file) place(file, what);
