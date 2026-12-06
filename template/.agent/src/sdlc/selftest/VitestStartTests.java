@@ -151,10 +151,104 @@ final class VitestStartTests {
         return m.find() && Json.parseStrict(m.group(1)) instanceof String s ? s : null;
     }
 
+    // The names Vitest resolves only when it runs a test, as the start reports them, and the comments of a test file that name its environment.
+    private static void late(Path repo) throws IOException {
+        java.util.function.BiFunction<Path, String, String> late = (c, entries) -> setup(c).replace("\"late\":[]", "\"late\":[" + entries + "]");
+        Function<Path, String> env = c -> Json.quote(c.resolve("src/env.js").toString()), pre = c -> Json.quote(c.resolve("src/setup.js").toString());
+        Step touch = r -> {
+            write(r, "src/env.js", "export default {};\n// changed\n");
+            write(r, "src/setup.js", "// changed\n");
+        };
+        vitestSays(c -> late.apply(c, "{\"key\":\"environmentMatchGlobs\",\"name\":\"./src/env.js\",\"file\":" + env.apply(c) + "},{\"key\":\"poolOptions.forks.execArgv\","
+                + "\"name\":\"./src/setup.js\",\"file\":" + pre.apply(c) + "}"));
+        String got = line(ran(repo, touch));
+        check("vitest start: an environment that Vitest resolves when it runs a test, and a file its workers load first, are violated where the change touches them",
+                got.startsWith("violated") && got.contains("src/env.js (Vitest loads it with environmentMatchGlobs, " + BY + ")")
+                && got.contains("src/setup.js (Vitest's workers load it first, by poolOptions.forks.execArgv, " + BY + ")"));
+        vitestSays(c -> late.apply(c, "{\"key\":\"env.NODE_OPTIONS\",\"name\":\"./src/setup.js\",\"file\":" + pre.apply(c) + "},{\"key\":\"poolMatchGlobs\",\"name\":"
+                + "\"./src/env.js\",\"file\":" + env.apply(c) + "},{\"key\":\"@vitest-environment in src/half.test.js\",\"name\":\"./src/env.js\",\"file\":" + env.apply(c) + "}"));
+        got = line(ran(repo, touch));
+        check("vitest start: so are a file that NODE_OPTIONS of the configuration preloads, a pool of poolMatchGlobs and the environment a test file names",
+                got.contains("src/setup.js (Vitest's workers load it first, by env.NODE_OPTIONS, " + BY + ")") && got.contains("src/env.js (Vitest loads it with poolMatchGlobs, ")
+                && got.contains("src/env.js (Vitest loads it with @vitest-environment in src/half.test.js, "));
+        vitestSays(c -> late.apply(c, "{\"key\":\"environment\",\"name\":\"./src/env.js\",\"file\":" + env.apply(c) + "}"));
+        check("vitest start: and one the change leaves alone keeps obligation 2 satisfied", line(ran(repo, r -> {})).startsWith("satisfied"));
+        vitestSays(c -> late.apply(c, "{\"key\":\"environment\",\"name\":\"repo\",\"file\":null}"));
+        check("vitest start: a name Vitest resolves when it runs a test, which the start could not resolve, is unknown",
+                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\nrepo (Vitest loads it with environment when it runs a test, and the check could not "
+                        + "resolve it to a path: this check cannot place it)\n"));
+        vitestSays(c -> late.apply(c, "{\"key\":\"poolOptions.threads.execArgv\",\"option\":\"--inspect\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--max_old_space_size=4096\"}"));
+        check("vitest start: an option Vitest starts its workers with that is not harmless is unknown; a harmless one is let through",
+                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\nthe top folder (Vitest starts its workers with --inspect, from poolOptions.threads.execArgv, "
+                        + "and this check lets through only options that cannot name code: it cannot place what they load)\n"));
+        for (String bad : List.of("", "{\"key\":\"environment\",\"name\":\"repo\"}", "{\"key\":\"environment\",\"name\":\"repo\",\"file\":\"src/env.js\"}",
+                "{\"key\":\"environment\",\"option\":\"--inspect\",\"name\":\"x\"}", "{\"name\":\"repo\",\"file\":null}", "\"x\"")) {
+            vitestSays(c -> bad.isEmpty() ? setup(c).replace(",\"late\":[]", "") : late.apply(c, bad));
+            String no = line(ran(repo, r -> {}));
+            check("vitest start: an account whose list of late names is missing or malformed is no account (" + bad + ")", no.startsWith("unknown")
+                    && no.contains("gave no account of the files it reads: its account does not say what Vitest resolves only when it runs a test)"));
+        }
+        vitestSays(c -> setup(c));
+        ran(repo, r -> write(r, "src/half.test.js", "/**\n * @vitest-environment repo\n * @jest-environment other-env\n * @vitest-environment-options {}\n */\n"
+                + "import { test } from 'vitest';\ntest('halves', () => {});\n// @vitest-environment repo\n"));
+        Start s = starts.isEmpty() ? null : starts.get(0);
+        check("vitest start: the script gets every environment that a test file it runs names in a comment, read from git, each once",
+                s != null && s.script().contains("const DOCBLOCKS = {\"src/half.test.js\":[\"repo\",\"other-env\"]};"));
+        check("vitest start: names in comments are found as Vitest finds them, also the jest form, and each name once",
+                VitestStart.docblocks("/* @vitest-environment a-b */ // @jest-environment c\n@vitest-environment-options {}\n@vitest-environment\ta-b @vitest-environment  e_f!")
+                        .equals(List.of("a-b", "c", "e_f")) && VitestStart.docblocks(null).isEmpty());
+        lateRuns();
+    }
+
+    // The start's own resolving of the late names, run in Node on stand-in projects in place of Vitest's: the script up to where it starts Vitest.
+    private static void lateRuns() throws IOException {
+        Path dir = Files.createTempDirectory("sdlc-late").toRealPath();
+        try {
+            if (Proc.WINDOWS || Proc.run(dir, "node", "--version").code() == 127) {
+                System.out.println("(the start's late names were not resolved in Node: node is not on the PATH, or this is Windows)");
+                return;
+            }
+            Path copy = dir.resolve("copy"), own = dir.resolve("own"), sub = copy.resolve("sub");
+            for (Path p : List.of(own, copy.resolve("two"), copy.resolve("node_modules/pre-pkg"))) Files.createDirectories(p);
+            for (String f : List.of("sub/env.js", "sub/env2.js", "sub/pool.js", "sub/pre.mjs", "sub/pre.cjs", "node_modules/pre-pkg/index.js")) write(copy, f, "// " + f + "\n");
+            write(copy, "node_modules/pre-pkg/package.json", "{\"main\":\"index.js\"}\n");
+            String script = VitestStart.script(own.resolve("loaded.txt"), dir.resolve("work"), copy, own.resolve("failed.txt"), own.resolve("start.json"),
+                    Map.of("src/a.test.js", List.of("far"), "sub/c.test.js", List.of("repo", "node")));
+            Files.writeString(own.resolve("late.mjs"), script.substring(0, script.indexOf("let ctx, report;")) + """
+                    const { existsSync } = await import('node:fs');
+                    const resolveId = async (id) => id === 'vitest-environment-repo' ? { id: join(copy, 'sub/env.js') } : isAbsolute(id) && existsSync(id) ? { id } : null;
+                    const project = (root, config) => ({ config: { root, ...config }, vitenode: { resolveId } });
+                    const one = project(join(copy, 'sub'), { environment: 'repo', environmentMatchGlobs: [['x', './env2.js'], ['y', 'jsdom']],
+                      poolMatchGlobs: [['**', join(copy, 'sub/pool.js')], ['**', 'forks'], ['**', 'rel.js']],
+                      poolOptions: { forks: { execArgv: ['--import', './pre.mjs', '--require=pre-pkg', '--max-old-space-size=100', '--inspect', '-r'] } },
+                      env: { NODE_OPTIONS: ' -r ./pre.cjs  --no-warnings' } });
+                    const two = project(join(copy, 'two'), { env: { NODE_OPTIONS: '--no-warnings\t-r ./x.cjs' } });
+                    const ctx = { config: { root: copy, poolOptions: { vmThreads: { execArgv: ['--loader=./pre.mjs'] } }, env: { NODE_OPTIONS: '--no-warnings "-r ./pre.cjs"' } }, projects: [one, two] };
+                    for (const p of ctx.projects) console.log(JSON.stringify(await late(p)).replaceAll(copy + '/', ''));
+                    """);
+            Proc p = Proc.runWithEnv(sub, Map.of("NODE_OPTIONS", ""), null, 60, "node", own.resolve("late.mjs").toString());
+            String one = "[{\"key\":\"environment\",\"name\":\"repo\",\"file\":\"sub/env.js\"},{\"key\":\"environmentMatchGlobs\",\"name\":\"./env2.js\",\"file\":\"sub/env2.js\"},"
+                    + "{\"key\":\"@vitest-environment in src/a.test.js\",\"name\":\"far\",\"file\":null},{\"key\":\"@vitest-environment in sub/c.test.js\",\"name\":\"repo\",\"file\":"
+                    + "\"sub/env.js\"},{\"key\":\"poolMatchGlobs\",\"name\":\"sub/pool.js\",\"file\":\"sub/pool.js\"},{\"key\":\"poolMatchGlobs\",\"name\":\"rel.js\",\"file\":null},"
+                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"pre-pkg\","
+                    + "\"file\":\"node_modules/pre-pkg/index.js\"},{\"key\":\"poolOptions.forks.execArgv\",\"option\":\"--max-old-space-size=100\"},{\"key\":"
+                    + "\"poolOptions.forks.execArgv\",\"option\":\"--inspect\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"undefined\",\"file\":null},"
+                    + "{\"key\":\"env.NODE_OPTIONS\",\"name\":\"./pre.cjs\",\"file\":\"sub/pre.cjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\"},"
+                    + "{\"key\":\"poolOptions.vmThreads.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings \\\"-r ./pre.cjs\\\"\"}]";
+            String two = "[{\"key\":\"@vitest-environment in src/a.test.js\",\"name\":\"far\",\"file\":null},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\\t-r ./x.cjs\"},"
+                    + "{\"key\":\"poolOptions.vmThreads.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings \\\"-r ./pre.cjs\\\"\"}]";
+            check("vitest start: in Node the start resolves an environment as Vitest's worker does, skips the built-in ones, takes the environment a test file "
+                    + "names where a project holds it (or in each project where none does), a pool path, both forms of a preload option, and the options of the "
+                    + "top configuration; an option with a quote or a tab is one option", p.out().strip().equals(one + "\n" + two));
+        } finally {
+            delete(dir);
+        }
+    }
+
     // An account as the reporter writes it: one project, its root the copy; setupFiles and the other values as given.
     private static String account(Path checkout, String configFile, List<String> setupFiles, List<String> deps, List<String> required, String more) {
         String config = "{\"configFile\":" + (configFile == null ? "null" : Json.quote(configFile)) + ",\"dependencies\":" + list(deps) + ",\"root\":" + Json.quote(checkout.toString())
-                + ",\"named\":{\"setupFiles\":" + list(setupFiles) + ",\"globalSetup\":[]" + more + "},\"graph\":[],\"cache\":[],\"own\":false}";
+                + ",\"named\":{\"setupFiles\":" + list(setupFiles) + ",\"globalSetup\":[]" + more + "},\"late\":[],\"graph\":[],\"cache\":[],\"own\":false}";
         return "{\"version\":\"3.2.4\",\"top\":" + config + ",\"workspaceFile\":null,\"projects\":[" + config + "],\"required\":" + list(required) + "}";
     }
 
@@ -223,14 +317,16 @@ final class VitestStartTests {
         check("vitest start: a changed file that the configuration loads with require is violated, a module of an installed package is not counted",
                 line(ran(repo, r -> write(r, "src/env.js", "module.exports = {};\n"))).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (Vitest's configuration loads it with require, "
                         + BY + ")\n"));
-        vitestSays(c -> account(c, null, List.of(), List.of(), List.of(), ",\"environment\":\"./src/env.js\",\"pool\":\"forks\",\"runner\":" + Json.quote(c.resolve("src/setup.js").toString())));
+        vitestSays(c -> account(c, null, List.of(), List.of(), List.of(), ",\"pool\":\"forks\",\"runner\":" + Json.quote(c.resolve("src/setup.js").toString()))
+                .replace("\"late\":[]", "\"late\":[{\"key\":\"environment\",\"name\":\"./src/env.js\",\"file\":" + Json.quote(c.resolve("src/env.js").toString()) + "}]"));
         String keys = line(ran(repo, r -> {
             write(r, "src/env.js", "export default {};\n// changed\n");
             write(r, "src/setup.js", "// changed\n");
         }));
-        check("vitest start: an environment given as a path is read from the root, a pool that is built in is no path, and runner is a path Vitest resolved",
+        check("vitest start: an environment the start resolved is placed, a pool that is built in is no path, and runner is a path Vitest resolved",
                 keys.contains("src/env.js (Vitest loads it with environment, " + BY + ")") && keys.contains("src/setup.js (Vitest loads it with runner, " + BY + ")")
                 && !keys.contains("forks"));
+        late(repo);
         vitestSays(c -> setup(c, repo.resolve("packages/s/index.js").toString()));
         check("vitest start: a path that leads into the working folder at a file git tracks (a package of the repository) is that file",
                 line(ran(repo, r -> write(r, "packages/s/index.js", "vi.mock('../../src/calc.js');\n"))).contains("packages/s/index.js (Vitest loads it with setupFiles, " + BY + ")"));

@@ -240,16 +240,16 @@ public final class VitestStart {
     // on), never calls start(), so no test file is looked for and no global setup runs, writes the account, and ends. Its plugin goes first on the
     // root server, whose loader reads the configuration's imports: resolveId, load and transform each refuse a file of the working folder (transform
     // runs for every plugin, where resolveId and load end at the first that answers). Vitest 3.2.4 resolves each of KEYS to a path from the
-    // project's root; pool and the coverage provider only where they are not built in, and an environment is a path where it starts with . or /,
-    // read from the root (Vitest's worker reads it so).
+    // project's root; pool and the coverage provider only where they are not built in. What Vitest resolves only when it runs a test (the
+    // environments, the pools of poolMatchGlobs, what its workers preload) the script resolves as Vitest's worker does, and reports as late.
     static final String START = """
             // sdlc check: Vitest, started on the code before the change without running anything: the files it read as its configuration, the
             // files its resolved configuration names and the modules its own loader holds, as Vitest has them; a file of the working folder outside
             // node_modules is refused, so it never runs
             import { appendFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
             import { createRequire } from 'node:module';
-            import { isAbsolute, join, sep } from 'node:path';
-            import { pathToFileURL } from 'node:url';
+            import { isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
+            import { fileURLToPath, pathToFileURL } from 'node:url';
             const append = appendFileSync, real = realpathSync, write = writeFileSync, quote = JSON.stringify, exit = process.exit.bind(process);
             const env = process.env, to = @LOADED@, work = @WORK@, copy = @COPY@, failTo = @FAILED@, reportTo = @REPORT@;
             const failed = (why) => {
@@ -294,7 +294,7 @@ public final class VitestStart {
               load(id) { gate(id); return null; },
               transform(code, id) { gate(id); return null; },
             };
-            const KEYS = ['setupFiles', 'globalSetup', 'snapshotSerializers', 'runner', 'snapshotEnvironment', 'diff', 'workspace', 'pool', 'environment'];
+            const KEYS = ['setupFiles', 'globalSetup', 'snapshotSerializers', 'runner', 'snapshotEnvironment', 'diff', 'workspace', 'pool'];
             const paths = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.filter((x) => typeof x === 'string') : undefined);
             const keys = (m) => (m && typeof m.keys === 'function' ? [...m.keys()].filter((k) => typeof k === 'string') : undefined);
             const of = (config, server, runner) => {
@@ -310,6 +310,83 @@ public final class VitestStart {
               if (graph !== undefined) out.graph = graph;
               const cache = keys(runner && runner.moduleCache);
               if (cache !== undefined) out.cache = cache;
+              return out;
+            };
+            // The names Vitest resolves only when it runs a test, which no loader has seen yet: the environment of each test file, the pools of
+            // poolMatchGlobs and what its workers load first. Each is resolved here as Vitest's worker resolves it (loadEnvironment, through the project's
+            // resolveId), and loaded by nothing. DOCBLOCKS: the environments each test file names in a comment, as the check read them from git.
+            const DOCBLOCKS = @DOCBLOCKS@;
+            const BUILT_IN_ENVIRONMENTS = ['node', 'jsdom', 'happy-dom', 'edge-runtime'];
+            const BUILT_IN_POOLS = ['threads', 'forks', 'vmThreads', 'vmForks', 'typescript', 'browser'];
+            const PRELOADS = ['--import', '--require', '-r', '--loader', '--experimental-loader'];
+            const under = (root, p) => typeof root === 'string' && (p === root || p.startsWith(root + sep));
+            const resolved = async (p, id) => {
+              const r = await p.vitenode.resolveId(id, undefined, 'ssr');
+              const file = r && typeof r.id === 'string' ? path(r.id) : undefined;
+              return file === undefined ? null : file;
+            };
+            const environment = async (p, name) => {
+              const root = p.config.root;
+              if (name[0] === '.' || name[0] === '/') return resolved(p, resolvePath(root, name));
+              const id = (await p.vitenode.resolveId('vitest-environment-' + name, undefined, 'ssr'))?.id ?? resolvePath(root, name);
+              return resolved(p, id);
+            };
+            // What a worker's --import or --require names, from the folder the workers start in; null where it is no file this can find.
+            const preload = (spec) => {
+              if (typeof spec !== 'string' || spec === '') return null;
+              try {
+                if (spec.startsWith('file:')) return real(fileURLToPath(spec));
+                if (spec[0] === '.' || isAbsolute(spec)) return real(resolvePath(process.cwd(), spec));
+                return real(createRequire(join(process.cwd(), 'sdlc-start.js')).resolve(spec));
+              } catch {
+                return null;
+              }
+            };
+            const late = async (p) => {
+              const c = p.config, out = [];
+              const env = async (key, name) => {
+                if (typeof name !== 'string' || BUILT_IN_ENVIRONMENTS.includes(name)) return;
+                let file = null;
+                try { file = await environment(p, name); } catch {}
+                out.push({ key, name, file });
+              };
+              const argv = (key, list) => {
+                for (let i = 0; i < list.length; i++) {
+                  const a = String(list[i]), eq = a.indexOf('='), flag = eq < 0 ? a : a.slice(0, eq);
+                  if (!PRELOADS.includes(flag)) {
+                    out.push({ key, option: a });
+                    continue;
+                  }
+                  const spec = eq < 0 ? list[++i] : a.slice(eq + 1);
+                  out.push({ key, name: String(spec), file: preload(spec) });
+                }
+              };
+              await env('environment', c.environment);
+              for (const pair of Array.isArray(c.environmentMatchGlobs) ? c.environmentMatchGlobs : []) if (Array.isArray(pair)) await env('environmentMatchGlobs', pair[1]);
+              for (const [file, names] of Object.entries(DOCBLOCKS)) {
+                const at = join(copy, file);
+                if (!under(c.root, at) && ctx.projects.some((q) => under(q.config.root, at))) continue;
+                for (const name of names) await env('@vitest-environment in ' + file, name);
+              }
+              for (const pair of Array.isArray(c.poolMatchGlobs) ? c.poolMatchGlobs : []) {
+                if (!Array.isArray(pair) || typeof pair[1] !== 'string' || BUILT_IN_POOLS.includes(pair[1])) continue;
+                out.push({ key: 'poolMatchGlobs', name: pair[1], file: isAbsolute(pair[1]) ? path(pair[1]) ?? null : null });
+              }
+              // The pools start their workers with the options of the top configuration (vitest.config.poolOptions, ctx.config.env); a project's are read too.
+              for (const at of c === ctx.config ? [c] : [c, ctx.config]) {
+                for (const pool of ['threads', 'forks', 'vmThreads', 'vmForks']) {
+                  const list = at.poolOptions && at.poolOptions[pool] && at.poolOptions[pool].execArgv;
+                  if (Array.isArray(list)) argv('poolOptions.' + pool + '.execArgv', list);
+                }
+                const options = at.env && at.env.NODE_OPTIONS;
+                if (typeof options === 'string') {
+                  if (/["'\\\\]/.test(options) || [...options].some((ch) => ch !== ' ' && (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127))) {
+                    out.push({ key: 'env.NODE_OPTIONS', option: options });
+                  } else {
+                    argv('env.NODE_OPTIONS', options.split(' ').filter((o) => o !== ''));
+                  }
+                }
+              }
               return out;
             };
             const server = (p) => { try { return p.vite; } catch { return undefined; } };
@@ -339,11 +416,13 @@ public final class VitestStart {
               const root = server(ctx);
               report = { version: ctx.version, top: of(ctx.config, root, ctx.runner) };
               if ('_workspaceConfigPath' in ctx) report.workspaceFile = typeof ctx._workspaceConfigPath === 'string' ? ctx._workspaceConfigPath : null;
-              report.projects = ctx.projects.map((p) => {
+              report.projects = [];
+              for (const p of ctx.projects) {
                 const s = server(p), out = of(p.config, s, p.runner);
                 out.own = s !== root || p.runner !== ctx.runner;
-                return out;
-              });
+                out.late = await late(p);
+                report.projects.push(out);
+              }
               report.required = Object.keys(createRequire(import.meta.url).cache);
             } catch (e) {
               failed(firstLine(e));
@@ -360,8 +439,20 @@ public final class VitestStart {
     }
 
     // The start script, the same way.
-    public static String script(Path loaded, Path work, Path copy, Path failed, Path report) {
-        return filled(START, Map.of("LOADED", js(loaded), "WORK", js(work), "COPY", js(copy), "FAILED", js(failed), "REPORT", js(report)));
+    public static String script(Path loaded, Path work, Path copy, Path failed, Path report, Map<String, List<String>> docblocks) {
+        return filled(START, Map.of("LOADED", js(loaded), "WORK", js(work), "COPY", js(copy), "FAILED", js(failed), "REPORT", js(report), "DOCBLOCKS",
+                sdlc.util.Json.write(new java.util.TreeMap<String, Object>(docblocks))));
+    }
+
+    // The environments a test file names in a comment, as Vitest reads them when it runs it (groupFilesByEnv); Vitest takes the first, the check takes each.
+    private static final Pattern DOCBLOCK = Pattern.compile("@(?:vitest|jest)-environment\\s+([\\w-]+)\\b");
+
+    public static List<String> docblocks(String code) {
+        List<String> names = new ArrayList<>();
+        if (code == null) return names;
+        java.util.regex.Matcher m = DOCBLOCK.matcher(code);
+        while (m.find()) if (!names.contains(m.group(1))) names.add(m.group(1));
+        return names;
     }
 
     private static String js(Path p) {
@@ -395,10 +486,14 @@ public final class VitestStart {
         tests.removeIf(p -> !Runners.Vitest.testFile(p));
         if (tests.isEmpty()) return null;
         Scratch pure = sides.old();
-        Set<String> projects = new TreeSet<>();
+        Map<String, Map<String, List<String>>> projects = new java.util.TreeMap<>();
         for (String path : tests) {
             Runner owner = runners.stream().filter(r -> r.runs(pure.dir, path)).findFirst().orElse(null);
-            if (owner instanceof Runners.Vitest) projects.add(Runners.Vitest.project(pure.dir, path));
+            if (!(owner instanceof Runners.Vitest)) continue;
+            Map<String, List<String>> named = projects.computeIfAbsent(Runners.Vitest.project(pure.dir, path), k -> new java.util.TreeMap<>());
+            List<String> names = docblocks(change.after(path));
+            for (String name : docblocks(change.before(path))) if (!names.contains(name)) names.add(name);
+            if (!names.isEmpty()) named.put(path, names);
         }
         if (projects.isEmpty()) return null;
         Set<String> changed = new LinkedHashSet<>();
@@ -406,7 +501,7 @@ public final class VitestStart {
         Reading r = new Reading(pure.dir, changed);
         String unsafe = unsafe(pure.dir);
         if (unsafe != null) r.unknown.add(unsafe);
-        else for (String project : projects) start(pure.dir, project, timeout, r);
+        else for (Map.Entry<String, Map<String, List<String>>> e : projects.entrySet()) start(pure.dir, e.getKey(), e.getValue(), timeout, r);
         return new Found(new ArrayList<>(r.violated), new ArrayList<>(r.unknown));
     }
 
@@ -430,18 +525,23 @@ public final class VitestStart {
             return "NODE_OPTIONS (it holds a tab or another control character, which this check does not read" + not;
         }
         for (String o : options.split(" ")) {
-            if (o.isEmpty()) continue;
-            int eq = o.indexOf('=');
-            String spelled = (eq < 0 ? o : o.substring(0, eq)).replace('_', '-') + (eq < 0 ? "" : o.substring(eq));
-            if (HARMLESS.stream().noneMatch(h -> h.matcher(spelled).matches())) {
-                String shown = o.codePointCount(0, o.length()) > 60 ? o.substring(0, o.offsetByCodePoints(0, 60)) + "..." : o;
-                return "NODE_OPTIONS (it holds " + sdlc.util.SafeOut.clean(shown) + ", and this check lets through only options that cannot name code" + not;
-            }
+            if (!o.isEmpty() && !harmless(o)) return "NODE_OPTIONS (it holds " + shown(o) + ", and this check lets through only options that cannot name code" + not;
         }
         return null;
     }
 
-    private static void start(Path pure, String project, int timeout, Reading r) {
+    // An option of Node that HARMLESS lets through, its name spelled with - where Node also takes _.
+    static boolean harmless(String o) {
+        int eq = o.indexOf('=');
+        String spelled = (eq < 0 ? o : o.substring(0, eq)).replace('_', '-') + (eq < 0 ? "" : o.substring(eq));
+        return HARMLESS.stream().anyMatch(h -> h.matcher(spelled).matches());
+    }
+
+    private static String shown(String o) {
+        return sdlc.util.SafeOut.clean(o.codePointCount(0, o.length()) > 60 ? o.substring(0, o.offsetByCodePoints(0, 60)) + "..." : o);
+    }
+
+    private static void start(Path pure, String project, Map<String, List<String>> docblocks, int timeout, Reading r) {
         String where = project.isEmpty() ? "the top folder" : project;
         Path tmp = null;
         try (View view = new View(pure)) {
@@ -454,7 +554,7 @@ public final class VitestStart {
             Path script = tmp.resolve("start.mjs"), report = tmp.resolve("start.json"), hooks = tmp.resolve("hooks.mjs"), loaded = tmp.resolve("loaded.txt");
             Path failure = tmp.resolve("failed.txt");
             Path work = Reading.real(Ctx.root.toString()), copy = Reading.real(pure.toString());
-            Files.writeString(script, script(loaded, work, copy, failure, report));
+            Files.writeString(script, script(loaded, work, copy, failure, report, docblocks));
             Files.writeString(hooks, hooks(loaded, work, copy));
             r.own = tmp;
             Map<String, String> env = Map.of("CI", "1", STARTING, "1");
@@ -558,8 +658,8 @@ public final class VitestStart {
 
     private static final long MAX_BYTES = 10L * 1024 * 1024;
 
-    // The keys of a configuration whose values must be paths Vitest resolved; the others may be a name that is no path (a pool or an environment
-    // that is built in, a coverage provider that is not custom).
+    // The keys of a configuration whose values must be paths Vitest resolved; the others may be a name that is no path (a pool that is built in,
+    // a coverage provider that is not custom).
     private static final List<String> RESOLVED = List.of("setupFiles", "globalSetup", "snapshotSerializers", "runner", "snapshotEnvironment", "diff", "workspace");
 
     private static final class Reading {
@@ -656,6 +756,9 @@ public final class VitestStart {
                     if (own && (!(c.get("graph") instanceof List<?> graph) || !graph.isEmpty() || !(c.get("cache") instanceof List<?> cache) || !cache.isEmpty())) {
                         return "the project of " + c.get("root") + " has a loader of its own that holds modules, which the check's plugin does not see";
                     }
+                    if (!(c.get("late") instanceof List<?> late) || !late.stream().allMatch(Reading::wellFormed)) {
+                        return "its account does not say what Vitest resolves only when it runs a test";
+                    }
                     configs.add(c);
                 }
                 required = strings(top.get("required"));
@@ -677,12 +780,11 @@ public final class VitestStart {
                 for (Map.Entry<String, Object> e : named.entrySet()) {
                     List<String> values = e.getValue() instanceof String one ? List.of(one) : strings(e.getValue());
                     for (String v : values) {
-                        boolean env = e.getKey().equals("environment") && (v.startsWith(".") || v.startsWith("/"));
-                        String path = env ? Path.of((String) c.get("root")).resolve(v).toString() : v;
-                        if (Path.of(path).isAbsolute()) place(path, "Vitest loads it with " + e.getKey());
+                        if (Path.of(v).isAbsolute()) place(v, "Vitest loads it with " + e.getKey());
                         else if (RESOLVED.contains(e.getKey())) unknown.add(v + " (Vitest names it with " + e.getKey() + " and did not resolve it to a path: this check cannot place it)");
                     }
                 }
+                if (c.get("late") instanceof List<?> late) for (Object o : late) late(sdlc.util.Json.map(o), where);
                 for (String key : List.of("graph", "cache")) {
                     if (!c.containsKey(key)) continue;
                     for (String id : strings(c.get(key))) if (Path.of(id).isAbsolute() && !mine(id)) place(id, "Vitest's own loader holds it");
@@ -690,6 +792,29 @@ public final class VitestStart {
             }
             for (String file : required) place(file, "Vitest's configuration loads it with require");
             return null;
+        }
+
+        // An entry of what Vitest resolves only when it runs a test: a key with an option of Node, or a key with a name and the file it resolved to (or null).
+        private static boolean wellFormed(Object o) {
+            if (!(o instanceof Map<?, ?> m) || !(m.get("key") instanceof String)) return false;
+            if (m.containsKey("option")) return m.get("option") instanceof String && !m.containsKey("name");
+            return m.get("name") instanceof String && m.containsKey("file") && (m.get("file") == null || m.get("file") instanceof String f && Path.of(f).isAbsolute());
+        }
+
+        // The names Vitest resolves only when it runs a test, the check resolved them as Vitest does: each file is placed; a name that resolved to none, or an
+        // option of Node that is not harmless, is unknown.
+        private void late(Map<String, Object> e, String where) {
+            String key = sdlc.util.SafeOut.clean((String) e.get("key"));
+            if (e.get("option") instanceof String option) {
+                if (!harmless(option)) unknown.add(where + " (Vitest starts its workers with " + shown(option) + ", from " + key + ", and this check lets through only "
+                        + "options that cannot name code: it cannot place what they load)");
+                return;
+            }
+            boolean preload = key.endsWith("execArgv") || key.equals("env.NODE_OPTIONS");
+            String what = preload ? "Vitest's workers load it first, by " + key : "Vitest loads it with " + key;
+            if (e.get("file") instanceof String file) place(file, what);
+            else unknown.add(shown((String) e.get("name")) + " (" + what + (preload ? "" : " when it runs a test") + ", and the check could not resolve it to a path: "
+                    + "this check cannot place it)");
         }
 
         // The first line of the error that ended Vitest, as the start wrote it, with the copy's paths as the repository's; null where it wrote none.
