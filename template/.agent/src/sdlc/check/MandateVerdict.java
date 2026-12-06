@@ -40,10 +40,11 @@ final class MandateVerdict {
     private static final Pattern BUILD = Pattern.compile("(.*/)?(pom\\.xml|mvnw|mvnw\\.cmd|build\\.gradle[^/]*|settings\\.gradle[^/]*|gradle\\.properties|gradlew[^/]*"
             + "|package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc[^/]*"
             + "|vite\\.config\\.[^/]+|vitest\\.config\\.[^/]+|vitest\\.workspace\\.[^/]+|jest\\.config\\.[^/]+|babel\\.config\\.[^/]+|\\.babelrc[^/]*|tsconfig[^/]*\\.json"
-            + "|junit-platform\\.properties|\\.env|\\.env\\.[^/]*)"
-            + "|(.*/)?(\\.mvn|gradle|__mocks__)/.*|(.*/)?META-INF/services/org\\.junit\\.[^/]*");
+            + "|junit-platform\\.properties|\\.env|\\.env\\.[^/]*|postcss\\.config\\.[^/]+|\\.postcssrc[^/]*|node_modules)"
+            + "|(.*/)?(\\.mvn|gradle|__mocks__|node_modules)/.*|(.*/)?META-INF/services/org\\.junit\\.[^/]*");
 
-    // A folder of the list (Gradle's are GradleBuilds'): a changed link in its place counts wherever it leads.
+    // A folder of the list (Gradle's are GradleBuilds'): a changed link in its place counts wherever it leads. node_modules is on the list by its
+    // own name, so a link in its place is a build file already.
     private static final Pattern FOLDER = Pattern.compile("(?:.*/)?(\\.mvn|META-INF(?:/services)?|__mocks__)");
 
     static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout) {
@@ -103,6 +104,8 @@ final class MandateVerdict {
         }
         build.addAll(linked.others(true));
         maybe.addAll(linked.others(false));
+        if (gradle.bounded()) maybe.add("links lead from Gradle build logic to more folders than this check follows (" + GradleBuilds.MAX_LINKS
+                + "): a changed file may be in one of them");
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
         lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
         return new FromGit(lines, buildState, !build.isEmpty());

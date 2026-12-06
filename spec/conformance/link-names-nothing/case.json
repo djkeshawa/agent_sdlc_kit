@@ -1,0 +1,26 @@
+{
+  "title": "An unchanged link that names nothing",
+  "shows": "src/lib is a link to ../node_modules/lib, which the commit does not hold, with no .. after it; a change that only edits src/app.txt keeps obligation 2 satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A link whose target stays inside the tree through parts the tree holds is read, and so is one that names nothing (a missing part with no `..` after it, or a `..` after a file)."
+  ],
+  "mandate": "link-names-nothing",
+  "approval": "as-it-is",
+  "runTests": false,
+  "links": {
+    "src/lib": "../node_modules/lib"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

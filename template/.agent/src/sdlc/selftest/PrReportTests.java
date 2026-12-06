@@ -34,6 +34,7 @@ final class PrReportTests {
     private static final String UNTRUSTED = "> **NOT TRUSTWORTHY FOR THIS PULL REQUEST.**";
     private static final String NO_MANDATE = "No mandate is declared in this pull request.";
     private static final String CANDIDATE = "From the candidate's own build, which ran the pull request's code; not protected.";
+    private static final String MAY_HAVE = "the build may have changed, so no test result of this run can be relied on";
     private static final String FIX = "src/test/java/demo/FixTest.java";
     private static final String KEEP = "src/test/java/demo/KeepTest.java";
     private static final String FAIL = "<failure type=\"java.lang.AssertionError\" message=\"expected 2\"/>";
@@ -358,8 +359,9 @@ final class PrReportTests {
             String link = withReports(env, reports, passed);
             check("pr report: a locked test replaced by a link with its blob id violates obligation 1, which says it is a link",
                     code == 0 && link.contains("- **violated** locked tests are the files the mandate names (1). Read from git.\n  - `" + KEEP + " is a link, not a file`"));
-            check("pr report: a test that must stay true replaced by a link does not run after the change, whatever the reports say",
-                    link.contains("`" + KEEP + "`: is a link in the pull request, not a file, so it does not run after the change") && !link.contains("passed after the change;"));
+            check("pr report: a test that must stay true replaced by a link is a changed link: obligation 2 is unknown, and the test runs are not relied on, whatever "
+                    + "the reports say", link.contains("- **unknown** build files and test configuration are unchanged") && link.contains("links the change adds, edits, "
+                    + "deletes or moves: " + KEEP + " (") && link.contains(MAY_HAVE) && !link.contains("passed after the change;"));
 
             entryHead(repo, KEEP, "160000", keep);
             String gitlink = withReports(env, reports, passed);
@@ -377,8 +379,8 @@ final class PrReportTests {
 
             entryHead(repo, FIX, "120000", fix);
             String scenario = withReports(env, reports, passed);
-            check("pr report: a scenario's file replaced by a link gets no result from the reports",
-                    scenario.contains("- **unknown** scenarios found, ran and passed: 0 of 1") && scenario.contains("`" + FIX + "#fixes` is a link in the pull request, not a file, so no report is its"));
+            check("pr report: a scenario's file replaced by a link gets no result from the reports: it is a changed link",
+                    scenario.contains("links the change adds, edits, deletes or moves: " + FIX + " (") && scenario.contains(MAY_HAVE) && !scenario.contains("#fixes` passed"));
 
             // a base that has the mandate, and a pull request whose copy of it is a link with the same blob id
             git(repo, "update-ref", "refs/remotes/origin/with-mandate", "fix");
@@ -659,8 +661,9 @@ final class PrReportTests {
             Files.createSymbolicLink(link, Path.of("../../../../../f/src/test/java/demo/LoneTest.java"));
             commit(repo, "a link to the lone test");
             String r = withReports(env, reports, Map.of("TEST-demo.LoneTest.xml", xml("demo.LoneTest", "runs", "")));
-            check("pr report: a file of the same name that is a link may declare the class, so the result is unknown",
-                    r.contains("`f/src/test/java/demo/LoneTest.java#runs` is reported as `demo.LoneTest`, a class name that 2 files of the pull request may have"));
+            check("pr report: a file of the same name that is a link the change adds is a changed link, so the result is unknown",
+                    r.contains("links the change adds, edits, deletes or moves: h/src/test/java/demo/LoneTest.java (") && r.contains(MAY_HAVE)
+                            && !r.contains("LoneTest.java#runs` passed"));
         } catch (UnsupportedOperationException | IOException e) {
             System.out.println("(the self test of a test file that is a link was not run: this file system makes no link: " + e.getMessage() + ")");
         }

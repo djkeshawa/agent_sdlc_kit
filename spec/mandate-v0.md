@@ -213,49 +213,47 @@ report, or tests of more than one method share a display name, ended alike and s
 things), the file gives no result: a scenario or a `mustStayTrue` test in it is `unknown`, and its
 tests could not be judged.
 
-Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `mvnw`,
-`mvnw.cmd`, `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`,
-`package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,
-`pnpm-workspace.yaml`, `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`,
-`vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`,
-`tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`, `.env`, `.env.*`,
-`__mocks__/**`, at any depth. The last five change how the tests run with no other build file
-changed: JUnit reads `junit-platform.properties` and the services named in a `META-INF/services`
-folder from the test classpath (an extension it detects, a listener of its launcher, an engine);
-Vite, and so Vitest, reads the `.env` files into the code under test; and Vitest and Jest take a
-file in a `__mocks__` folder, found by its place, for a module that a test mocks. They are matched
-by their names alone, so a `.env` file that no tool of the test run reads counts too. A file that a
-runner picks up by its place changes what a locked test tests with no other file of the list
-changed, and a file that does not exist yet cannot be locked, so a change that adds or edits a mock
-in a `__mocks__` folder is reported, even where no test mocks that module. A build reads a file under every
-name that links give it, so, as the trees before and after the change hold them, a changed file
-counts under every name a link gives it (a link `L` that leads to `D` gives `D/x` the name `L/x`),
-also through links that lead to links and links inside linked folders; a link that the change
-adds, edits or deletes, or turns into or out of a file, counts for every file it puts at a name of
-the list, changed or not, and, in the place of the folder `.mvn`, `META-INF`, `META-INF/services`
-or `__mocks__`, wherever it leads, also out of the repository or to nothing. A link is read as the
-system reads it, part by part: a `..` after a part that is a link goes up from where that link
-leads. An absolute target is never read as a path of the repository: the tests run in a copy of
-the repository, and an absolute path leads out of that copy, into the working folder or elsewhere.
-A link whose own entry the change leaves as it is, but whose place, read to the end, is not the
-same in the trees before and after the change (a link or a folder on its way changed, or it can be
-read on one side only), is a link the change changes: all of the above holds for it, and the line
-names it and the changed paths on its way. A link that the change changes and whose target the
-verifier cannot read on the machine that runs the tests (an absolute path, a path that leaves the
-repository, a path below `/proc/self/cwd`, the folder a test run starts in) makes obligation 2
-`unknown`, with the link, not `satisfied`. A link the change leaves as it was and whose target the
-verifier cannot read is not followed, with these exceptions. A link to an absolute path into the
-checkout (its path as given or its real path, also behind `/proc/self/root`) makes obligation 2
-`unknown` whatever the change, with the link: the test runs read the working folder through it,
-which can hold files of no commit. So does a link whose name or target is not UTF-8, as two such
-names can read the same once git's bytes are read as text, and a link below `/proc/self/cwd` with a
-`..` after a name. And for a link `L` to `/proc/self/cwd/D`: a test run may start in more than one
-folder (Maven in the folder of the build and in a module's folder, Gradle in the build's folder,
-Vitest in the project's folder, each in a copy of the repository), so `L/x` may be the name of
-`F/D/x` for any folder `F` (a `.` in `D` and a `..` before its first name are left out), and where
-such a name is one of the list, obligation 2 is `unknown` for that file. Where links give
-a changed file more names than the verifier follows (8 links deep, 256 names, or 10,000 entries
-below a changed link), obligation 2 is `unknown` for that file, not `satisfied`. Gradle build logic counts as build files too, at any depth:
+Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `mvnw`, `mvnw.cmd`,
+`build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`, `package.json`,
+`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`,
+`bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`, `vitest.config.*`,
+`vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`, `postcss.config.*`,
+`.postcssrc*`, `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`,
+`.env`, `.env.*`, `__mocks__/**`, `node_modules` and `node_modules/**`, at any depth. Some of them
+change how the tests run with no other build file changed: JUnit reads `junit-platform.properties`
+and the services named in a `META-INF/services` folder from the test classpath (an extension it
+detects, a listener of its launcher, an engine); Vite, and so Vitest, reads the `.env` files into
+the code under test; and Vitest and Jest take a file in a `__mocks__` folder, found by its place,
+for a module that a test mocks. Vite also reads its PostCSS configuration, which can run code of its
+own; and a test run loads its packages from `node_modules`, so a committed one, or a link in its
+place, replaces what an install would put there. They are matched by their names alone, so a `.env`
+file that no tool of the test run reads counts too. A file that a runner picks up by its place
+changes what a locked test tests with no other file of the list changed, and a file that does not
+exist yet cannot be locked, so a change that adds or edits a mock in a `__mocks__` folder is
+reported, even where no test mocks that module.
+A build reads a file under every name that links give it, so, as the trees before and after the
+change hold them, a changed file counts under every name a link gives it (a link `L` that leads to
+`D` gives `D/x` the name `L/x`), also through links that lead to links and links inside linked
+folders; a link that the change adds, edits or deletes, or turns into or out of a file, counts for
+every file it puts at a name of the list, changed or not, and, in the place of the folder `.mvn`,
+`META-INF`, `META-INF/services`, `__mocks__` or `node_modules`, wherever it leads, also out of the
+repository or to nothing. A link is read as the system reads it, part by part: a `..` after a part
+that is a link goes up from where that link leads. A link whose own entry the change leaves as it
+is, but whose place, read to the end, is not the same in the trees before and after the change, is a
+link the change changes too, and the line names the changed paths on its way. Any other link that
+the change changes makes obligation 2 `unknown`, not `satisfied`, with the links: a test run follows
+a link to its real path and through folders that the run itself puts in place (`node_modules`),
+which the verifier does not read. A link of the tree before or after the change whose target the
+commit does not hold for sure makes obligation 2 `unknown` whatever the change, with the link: an
+absolute target, however it is written; a relative target that climbs above the repository's root at
+any step; a target with a `..` after a part that the tree does not hold; and a name or target that
+is not UTF-8, as two such names can read the same once git's bytes are read as text. A repository
+that holds such a link always gets `unknown` for obligation 2. A link whose target stays inside the
+tree through parts the tree holds is read, and so is one that names nothing (a missing part with no
+`..` after it, or a `..` after a file). Where links give a changed file more names than the verifier
+follows (8 links deep, 256 names, or 10,000 entries below a changed link), obligation 2 is `unknown`
+for that file, not `satisfied`.
+Gradle build logic counts as build files too, at any depth:
 everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or
 `.gradle.dcl` (a script plugin, a precompiled script plugin, an init script); a file whose name
 ends in `.versions.toml` (a version catalog); and everything in the folder of an included build.
@@ -290,10 +288,10 @@ leads to is included as well (and so for a folder that may be an included build)
 link inside an included build or inside `buildSrc` leads, and where a link that has the name of
 a Gradle build file leads, is build logic too; a link in the place of a folder named `buildSrc`
 or `gradle` is build logic, and so is where it leads; and a settings file reached by a link named
-`settings.gradle*`, also through other links, is read from the link's folder too. A link that leads out
-of the repository is not followed. A link is read part by part, as the system reads it: a `..`
-after a part that is a link goes up from where that link leads, and an absolute target is not
-followed. A link that is build logic by these rules and whose place, read to the end, is not the
+`settings.gradle*`, also through other links, is read from the link's folder too. A link is read part by part, as the system reads it,
+and one whose target the commit does not hold for sure makes obligation 2 `unknown` as above.
+Links are followed from build logic to 1,000 folders; where more are left to follow, obligation 2
+is `unknown`, not `satisfied`. A link that is build logic by these rules and whose place, read to the end, is not the
 same before and after the change, while its own entry is, makes the paths on its way that the
 change changes build logic. An included folder is compared with the changed files without
 regard to case, and so are these names of Gradle build logic: `buildSrc`, the endings `.gradle`,

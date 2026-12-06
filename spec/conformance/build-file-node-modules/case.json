@@ -1,0 +1,25 @@
+{
+  "title": "A package committed in node_modules",
+  "shows": "A change that adds web/node_modules/vitest/vitest.mjs violates obligation 2: a test run loads its packages from node_modules.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `mvnw`, `mvnw.cmd`, `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`, `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`, `vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`, `postcss.config.*`, `.postcssrc*`, `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`, `.env`, `.env.*`, `__mocks__/**`, `node_modules` and `node_modules/**`, at any depth.",
+    "Vite also reads its PostCSS configuration, which can run code of its own; and a test run loads its packages from `node_modules`, so a committed one, or a link in its place, replaces what an install would put there.",
+    "`violated` when one changed."
+  ],
+  "mandate": "build-file-node-modules",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}
