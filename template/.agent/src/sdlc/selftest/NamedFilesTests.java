@@ -219,7 +219,7 @@ final class NamedFilesTests {
         commit(repo, "a link this check cannot read");
         String unread = said(repo, r -> write(r, "real2/setup.js", "x\n"));
         check("setup files: a setup file reached only through a link this check cannot read leaves obligation 2 unknown, not satisfied",
-                unread.startsWith("unknown") && unread.contains("abs (a link to " + repo + "/real2, in the working folder"));
+                unread.startsWith("unknown") && unread.contains("abs (") && unread.contains("an absolute target"));
     }
 
     private static final String JUNIT = "<dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId></dependency></dependencies>\n";
@@ -514,16 +514,27 @@ final class NamedFilesTests {
                 quiet.contains("not run   scenarios found, ran and passed") && !quiet.contains("this result rests on") && code == 0);
         reset(repo);
 
-        for (String[] stop : new String[][] {{"r/s.js", "a setup file whose folder is not certain"}, {"package.json", "a changed build file"}}) {
-            write(repo, stop[0], "{}\n");
-            write(repo, "tests/g.t", "g: needs fixed\n");
-            write(repo, "prod.txt", "fixed\n");
-            String stopped = verdict(run);
-            check("vitest gate: " + stop[1] + " beside the value this check cannot read stops the tests",
-                    stopped.contains("unknown   scenarios found, ran and passed   [") && stopped.contains("no test result of this run can be relied on")
-                    && !stopped.contains("this result rests on"));
-            reset(repo);
-        }
+        Map<String, Step> stops = new java.util.LinkedHashMap<>();
+        stops.put("a setup file whose folder is not certain", r -> write(r, "r/s.js", "{}\n"));
+        stops.put("a changed build file", r -> write(r, "package.json", "{}\n"));
+        boolean links = linksMade(repo);
+        if (links) stops.put("a link the change adds", r -> link(r, "docs/prod.txt", "../prod.txt"));
+        for (Map.Entry<String, Step> stop : stops.entrySet()) gateStops(repo, run, stop.getKey(), stop.getValue());
+        if (!links) return;
+        link(repo, "abs", "/tmp/sdlc-gate-elsewhere");
+        commit(repo, "a link whose target the commit does not hold");
+        gateStops(repo, run, "a link of the tree whose target the commit does not hold for sure", r -> {});
+    }
+
+    private static void gateStops(Path repo, Map<String, String> run, String what, Step step) throws IOException {
+        step.on(repo);
+        write(repo, "tests/g.t", "g: needs fixed\n");
+        write(repo, "prod.txt", "fixed\n");
+        String stopped = verdict(run);
+        check("vitest gate: " + what + " beside the value this check cannot read stops the tests",
+                stopped.contains("unknown   scenarios found, ran and passed   [") && stopped.contains("no test result of this run can be relied on")
+                && !stopped.contains("this result rests on"));
+        reset(repo);
     }
 
     private static String alone(Path repo, String config, String text, Step step) throws IOException {

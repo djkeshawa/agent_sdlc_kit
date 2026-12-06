@@ -54,6 +54,7 @@ final class BuildLogicTests {
         Path hidden = Files.createTempDirectory("sdlc-buildlogic-hidden").toRealPath();
         Path links = Files.createTempDirectory("sdlc-buildlogic-links").toRealPath();
         Path above = Files.createTempDirectory("sdlc-buildlogic-above").toRealPath();
+        Path bound = Files.createTempDirectory("sdlc-buildlogic-bound").toRealPath();
         try {
             Trusted.env = name -> null;
             literal(literal);
@@ -61,11 +62,12 @@ final class BuildLogicTests {
             hidden(hidden);
             links(links);
             above(above);
+            bound(bound);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
-            for (Path p : List.of(literal, unread, hidden, links, above)) delete(p);
+            for (Path p : List.of(literal, unread, hidden, links, above, bound)) delete(p);
         }
     }
 
@@ -129,7 +131,7 @@ final class BuildLogicTests {
         Files.createSymbolicLink(repo.resolve("buildSrc/src/Shared.groovy"), Path.of("../../shared/Shared.groovy"));
         Files.createDirectories(repo.resolve("app"));
         Files.createSymbolicLink(repo.resolve("app/build.gradle"), Path.of("../conf/root.build"));
-        Files.createSymbolicLink(repo.resolve("tools/build-logic/away"), Path.of("../../../elsewhere"));
+        Files.createSymbolicLink(repo.resolve("tools/build-logic/away"), Path.of("../../nowhere"));
         write(repo, "settings-more/settings.gradle", "includeBuild '../build-logic'\n");
         write(repo, "tools/src-logic/src/Conventions.java", "class Conventions {}\n");
         write(repo, "tools/catalogs/libs.txt", "junit\n");
@@ -171,8 +173,44 @@ final class BuildLogicTests {
         reset(repo);
         Files.delete(repo.resolve("tools/idle"));
         Files.createSymbolicLink(repo.resolve("tools/idle"), Path.of("catalogs"));
-        check("build logic: but not one on the way of no link of build logic", verdict(repo, true).contains("satisfied build files and test configuration are unchanged"));
+        String idle = verdict(repo, true);
+        check("build logic: but not one on the way of no link of build logic, which is a changed link: unknown, not violated",
+                idle.contains("unknown   build files and test configuration are unchanged") && idle.contains("links the change adds, edits, deletes or moves: tools/idle ("));
         reset(repo);
+    }
+
+    // Links are followed from build logic to 1,000 folders: a repository that holds 1,000 links of build logic beside buildSrc, a link, leaves a
+    // change where buildSrc leads unknown, not satisfied; with 997 such links it is read.
+    private static void bound(Path repo) throws IOException {
+        write(repo, "tools/a/bs/src/Plugin.groovy", "class Plugin {}\n");
+        write(repo, "g/README.txt", "g\n");
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        try {
+            Files.createSymbolicLink(repo.resolve("buildSrc"), Path.of("tools/a/bs"));
+        } catch (UnsupportedOperationException | IOException e) {
+            System.out.println("(the self tests of the bound on links were not run: this file system makes no link: " + e.getMessage() + ")");
+            return;
+        }
+        for (int i = 0; i < 997; i++) {
+            Path at = repo.resolve(String.format("d/k%04d/gradle", i));
+            Files.createDirectories(at.getParent());
+            Files.createSymbolicLink(at, Path.of("../../g"));
+        }
+        base(repo);
+        check("build logic: 997 links of build logic beside buildSrc, a link, are followed", obligation2(repo, "tools/a/bs/src/Plugin.groovy").equals("violated"));
+        for (int i = 997; i < 1000; i++) {
+            Path at = repo.resolve(String.format("d/k%04d/gradle", i));
+            Files.createDirectories(at.getParent());
+            Files.createSymbolicLink(at, Path.of("../../g"));
+        }
+        commit(repo, "1000 links");
+        write(repo, "tools/a/bs/src/Plugin.groovy", "class Plugin { int x; }\n");
+        String past = verdict(repo, true);
+        reset(repo);
+        check("build logic: with 1,000 the bound is reached: unknown, not satisfied, with why",
+                past.contains("unknown   build files and test configuration are unchanged") && past.contains("links lead from Gradle build logic to more folders than this check "
+                        + "follows (1000)"));
     }
 
     // The folder of a settings file, and those above it, are the build that does the including; a path that leaves the repository names no folder of it.

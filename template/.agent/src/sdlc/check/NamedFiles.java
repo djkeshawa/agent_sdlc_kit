@@ -55,10 +55,10 @@ final class NamedFiles {
         String deep;
     }
 
-    // listed: changed paths that a file of the list names; maybe: changed paths it may name; moved: links the change moves that put a named file
-    // somewhere else, as LinkedNames says them; unread: the values of Vitest configurations this check cannot read, each said once, as any
-    // changed file may be one they name. Links of a tree this check cannot read are said once, by the call of LinkedNames for the names of the
-    // list, whatever the names.
+    // listed: changed paths that a file of the list names; maybe: changed paths it may name; violated: links the change moves that put a named
+    // file somewhere else, as LinkedNames says them; unknown: the values of Vitest configurations this check cannot read, each said once, as any
+    // changed file may be one they name. What LinkedNames doubts of links (a changed link, a link whose target the commit does not hold for sure,
+    // more names than it follows) does not hang on the names, so the call of LinkedNames for the names of the list says it, once.
     static LinkedNames.Found of(Change change) {
         Found found = new Found();
         for (String tree : List.of(change.base, change.head)) {
@@ -67,22 +67,21 @@ final class NamedFiles {
             maven(t, found);
         }
         Map<String, String> hits = new LinkedHashMap<>(), maybe = new LinkedHashMap<>();
-        List<String> moved = new ArrayList<>();
-        if (found.named.isEmpty() && found.hidden.isEmpty() && found.unread.isEmpty() && found.deep == null) return new LinkedNames.Found(hits, maybe, moved, List.of());
+        List<String> violated = new ArrayList<>();
+        if (found.named.isEmpty() && found.hidden.isEmpty() && found.unread.isEmpty() && found.deep == null) return new LinkedNames.Found(hits, maybe, violated, List.of());
         LinkedNames.Found linked = found.named.isEmpty() ? new LinkedNames.Found(Map.of(), Map.of(), List.of(), List.of())
                 : LinkedNames.of(change, found.named::containsKey, n -> null);
-        for (String m : linked.moved()) moved.add(m.charAt(0) + why(m.substring(1), found.named));
+        for (String m : linked.violated()) violated.add(why(m, found.named));
         for (Change.File f : change.files) {
             String p = f.path();
             if (found.named.containsKey(p)) hits.put(p, p + " (" + found.named.get(p) + ")");
             else if (linked.listed().containsKey(p)) hits.put(p, why(linked.listed().get(p), found.named));
             else if (found.hidden.containsKey(p)) maybe.put(p, p + " (" + found.hidden.get(p) + ")");
-            else if (linked.maybe().containsKey(p)) maybe.put(p, why(linked.maybe().get(p), found.named));
             else if (found.deep != null) maybe.put(p, p + " (" + found.deep + ": this check does not read past that, and one it does not read may name this file)");
         }
         Set<String> unread = new LinkedHashSet<>();
         for (Unread u : found.unread) unread.add(unread(u.config(), u.key()));
-        return new LinkedNames.Found(hits, maybe, moved, List.copyOf(unread));
+        return new LinkedNames.Found(hits, maybe, violated, List.copyOf(unread));
     }
 
     // The line of obligation 2 for a value of a Vitest configuration that this check cannot read.

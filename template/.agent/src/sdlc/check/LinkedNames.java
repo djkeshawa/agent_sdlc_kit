@@ -25,26 +25,26 @@ final class LinkedNames {
     // looked at, before the answer is unknown.
     static final int ROUNDS = 8, NAMES = 256, ENTRIES = 10_000;
 
-    // listed: changed paths that a name of the list reaches, with what the verdict says of them; maybe: changed paths that one may reach; moved:
-    // what the verdict says of links the change changes though their own entries stay the same, by whether it is certain; unread: links of a tree
-    // this check cannot read, which leave every change unknown.
-    record Found(Map<String, String> listed, Map<String, String> maybe, List<String> moved, List<String> unread) {
-        // What the verdict says beside the changed files: violations, and doubts.
+    // How many links a line of the verdict names before it says how many more there are.
+    static final int SHOWN = 5;
+
+    static final String WHY_LINKS = "a test run follows a link to its real path and through folders that the run itself puts in place (node_modules), which "
+            + "this check does not read";
+
+    // listed: changed paths that a name of the list reaches, with what the verdict says of them; maybe: changed paths that one may reach;
+    // violated and unknown: what the verdict says beside the changed files (links the change moves, other changed links, links of a tree whose
+    // targets the commit does not hold for sure).
+    record Found(Map<String, String> listed, Map<String, String> maybe, List<String> violated, List<String> unknown) {
         List<String> others(boolean certain) {
-            List<String> out = new ArrayList<>();
-            for (String m : moved) if (m.startsWith("!") == certain) out.add(m.substring(1));
-            if (!certain) out.addAll(unread);
-            return out;
+            return certain ? violated : unknown;
         }
     }
 
     // A file a link puts at a name: the part of the name below the link, the file, and the links on the way.
     private record Put(String rest, String file, List<String> links) {}
 
-    // How a name is reached: the links on the way, and whether one of them leads below the folder a test run starts in, so that it may not be.
-    private record Via(List<String> links, boolean may) {}
-
-    private record Names(Map<String, Via> vias, boolean bounded) {}
+    // The names of a path, each with the links on the way to it.
+    private record Names(Map<String, List<String>> vias, boolean bounded) {}
 
     // The files a changed link puts at names below it, and why that may not be all of them (null where it is).
     private record Walk(List<Put> put, String stop) {}
@@ -79,27 +79,39 @@ final class LinkedNames {
     static Found of(Change change, Predicate<String> listed, Function<String, String> folder) {
         Map<String, String> hits = new LinkedHashMap<>(), maybe = new LinkedHashMap<>();
         Side base = new Side(change.base), head = new Side(change.head);
-        List<String> moved = new ArrayList<>(), unread = new ArrayList<>();
-        if (base.links.isEmpty() && head.links.isEmpty()) return new Found(hits, maybe, moved, unread);
+        List<String> violated = new ArrayList<>(), unknown = new ArrayList<>(), other = new ArrayList<>();
+        if (base.links.isEmpty() && head.links.isEmpty()) return new Found(hits, maybe, violated, unknown);
+        Set<String> changed = new HashSet<>();
         for (Change.File f : change.files) {
+            changed.add(f.path());
             String[] said = judge(f.path(), f.status(), base, head, listed, folder);
             if (said[0] != null) hits.put(f.path(), said[0]);
             else if (said[1] != null) maybe.put(f.path(), said[1]);
+            else if (base.links.containsKey(f.path()) || head.links.containsKey(f.path())) other.add(f.path());
         }
         for (Map.Entry<String, List<String>> e : GradleBuilds.moved(change, base.all, head.all).entrySet()) {
             String[] said = judge(e.getKey(), "M", base, head, listed, folder);
-            String why = said[0] != null ? said[0] : said[1];
-            if (why == null) continue;
             String how = e.getValue().isEmpty() ? "" : " through " + String.join(", ", e.getValue());
-            moved.add((said[0] != null ? "!" : "?") + why.substring(0, why.length() - 1) + "; the change moves where it leads" + how + ")");
+            String why = said[0] != null ? said[0] : said[1];
+            if (why == null) other.add(e.getKey() + " (moved" + how + ")");
+            else (said[0] != null ? violated : unknown).add(why.substring(0, why.length() - 1) + "; the change moves where it leads" + how + ")");
         }
-        Set<String> changed = new HashSet<>();
-        for (Change.File f : change.files) changed.add(f.path());
-        Set<String> seen = new HashSet<>();
+        if (!other.isEmpty()) unknown.add("links the change adds, edits, deletes or moves: " + some(other) + " (" + WHY_LINKS + ")");
+        Map<String, String> unread = new LinkedHashMap<>();
         for (Side s : List.of(base, head)) {
-            for (Link l : s.all) if (l.unread() != null && !changed.contains(l.path()) && seen.add(l.path() + "\n" + l.unread())) unread.add(l.path() + " (" + l.unread() + ")");
+            for (Link l : s.all) if (l.unread() != null && !changed.contains(l.path())) unread.putIfAbsent(l.path(), l.path() + " (" + l.unread() + ")");
         }
-        return new Found(hits, maybe, moved, unread);
+        List<String> lines = new ArrayList<>(unread.values());
+        unknown.addAll(lines.subList(0, Math.min(SHOWN, lines.size())));
+        int more = lines.size() - SHOWN;
+        if (more > 0) unknown.add("and " + more + " more " + (more == 1 ? "link whose target" : "links whose targets") + " the commit does not hold for sure");
+        return new Found(hits, maybe, violated, unknown);
+    }
+
+    // The first SHOWN of a list, and how many more there are.
+    private static String some(List<String> all) {
+        String shown = String.join(", ", all.subList(0, Math.min(SHOWN, all.size())));
+        return all.size() > SHOWN ? shown + " and " + (all.size() - SHOWN) + " more" : shown;
     }
 
     // What the verdict says of a changed path, or of a link the change changes: [certain, doubt], null where it says nothing.
@@ -110,13 +122,12 @@ final class LinkedNames {
             Names names = names(p, s);
             Link link = s.links.get(p);
             Function<String, String> place = link == null ? n -> null : folder;
-            why = named(p, names, listed, place, s, false);
+            why = named(p, names, listed, place);
             Walk walk = why == null && link != null && link.target() != null ? walk(s, link.target()) : null;
-            if (walk != null) why = placed(p, walk.put(), names, listed, s, false);
+            if (walk != null) why = placed(p, walk.put(), names, listed);
             if (why != null) break;
-            String doubt = named(p, names, listed, place, s, true);
-            if (doubt == null && walk != null) doubt = placed(p, walk.put(), names, listed, s, true);
-            if (doubt == null && names.bounded()) doubt = p + " (read under more names through links than this check follows, " + ROUNDS + " links deep or " + NAMES
+            String doubt = null;
+            if (names.bounded()) doubt = p + " (read under more names through links than this check follows, " + ROUNDS + " links deep or " + NAMES
                     + " names: one of them may be a name of the list)";
             if (doubt == null && link != null && link.target() == null) doubt = p + " (" + (link.unread() != null ? link.unread() : "a link to " + link.written()
                     + ": this check cannot read where it leads on the machine that runs the tests") + ")";
@@ -127,24 +138,24 @@ final class LinkedNames {
     }
 
     // The names a path has where the links of a tree are followed back, link after link up to ROUNDS deep: a link L that leads to D gives D/x the
-    // name L/x; a link L to /proc/self/cwd/D may give it, and gives F/D/x the name L/x for every folder F, as a name it may have.
+    // name L/x.
     private static Names names(String path, Side s) {
-        Map<String, Via> vias = new LinkedHashMap<>();
-        vias.put(path, new Via(List.of(), false));
+        Map<String, List<String>> vias = new LinkedHashMap<>();
+        vias.put(path, List.of());
         List<String> frontier = List.of(path);
         for (int depth = 1; !frontier.isEmpty(); depth++) {
             List<String> next = new ArrayList<>();
             for (String n : frontier) {
                 for (Link l : s.all) {
-                    for (String rest : rests(n, l)) {
-                        String m = l.path() + rest;
-                        if (vias.containsKey(m)) continue;
-                        if (depth > ROUNDS || vias.size() >= NAMES) return new Names(vias, true);
-                        List<String> chain = new ArrayList<>(vias.get(n).links());
-                        chain.add(l.path());
-                        vias.put(m, new Via(chain, vias.get(n).may() || l.below() != null));
-                        next.add(m);
-                    }
+                    String rest = rest(n, l.target());
+                    if (rest == null) continue;
+                    String m = l.path() + rest;
+                    if (vias.containsKey(m)) continue;
+                    if (depth > ROUNDS || vias.size() >= NAMES) return new Names(vias, true);
+                    List<String> chain = new ArrayList<>(vias.get(n));
+                    chain.add(l.path());
+                    vias.put(m, List.copyOf(chain));
+                    next.add(m);
                 }
             }
             frontier = next;
@@ -152,57 +163,35 @@ final class LinkedNames {
         return new Names(vias, false);
     }
 
-    // What follows the link's path in each name the link gives n ("" where it names n itself).
-    private static List<String> rests(String n, Link l) {
-        String t = l.target();
-        if (t != null) return t.isEmpty() ? List.of("/" + n) : n.equals(t) ? List.of("") : n.startsWith(t + "/") ? List.of(n.substring(t.length())) : List.of();
-        if (l.below() == null) return List.of();
-        List<String> out = new ArrayList<>();
-        String b = l.below();
-        for (int i = 0; ; i = n.indexOf('/', i) + 1) {
-            String tail = n.substring(i);
-            if (b.isEmpty()) out.add("/" + tail);
-            else if (tail.equals(b)) out.add("");
-            else if (tail.startsWith(b + "/")) out.add(tail.substring(b.length()));
-            if (n.indexOf('/', i) < 0) return out;
-        }
+    // What follows the link's path in the name a link to t gives n ("" where it names n itself), or null where it gives none.
+    private static String rest(String n, String t) {
+        return t == null ? null : t.isEmpty() ? "/" + n : n.equals(t) ? "" : n.startsWith(t + "/") ? n.substring(t.length()) : null;
     }
 
-    // A name of the list the path is read under, or, for a changed link, a folder of the list it is in the place of; may: only names it may have.
-    private static String named(String path, Names names, Predicate<String> listed, Function<String, String> place, Side s, boolean may) {
-        for (Map.Entry<String, Via> e : names.vias().entrySet()) {
-            if (e.getValue().may() == may && !e.getKey().equals(path) && listed.test(e.getKey()))
-                return path + " (" + (may ? "may be read" : "read") + " as " + e.getKey() + through(e.getValue().links()) + doubt(e.getValue(), s) + ")";
+    // A name of the list the path is read under, or, for a changed link, a folder of the list it is in the place of.
+    private static String named(String path, Names names, Predicate<String> listed, Function<String, String> place) {
+        for (Map.Entry<String, List<String>> e : names.vias().entrySet()) {
+            if (!e.getKey().equals(path) && listed.test(e.getKey())) return path + " (read as " + e.getKey() + through(e.getValue()) + ")";
         }
-        for (Map.Entry<String, Via> e : names.vias().entrySet()) {
+        for (Map.Entry<String, List<String>> e : names.vias().entrySet()) {
             String name = place.apply(e.getKey());
-            if (name != null && e.getValue().may() == may) return path + " (a link " + (may ? "that may be " : "") + "in the place of the folder " + name
-                    + (e.getKey().equals(path) ? "" : ", read as " + e.getKey() + through(e.getValue().links())) + doubt(e.getValue(), s) + ")";
+            if (name != null) return path + " (a link in the place of the folder " + name + (e.getKey().equals(path) ? "" : ", read as " + e.getKey() + through(e.getValue())) + ")";
         }
         return null;
     }
 
-    // A changed link that puts a file at a name of the list; may: at a name it may have.
-    private static String placed(String path, List<Put> put, Names names, Predicate<String> listed, Side s, boolean may) {
+    // A changed link that puts a file at a name of the list.
+    private static String placed(String path, List<Put> put, Names names, Predicate<String> listed) {
         for (Put x : put) {
-            for (Map.Entry<String, Via> e : names.vias().entrySet()) {
+            for (Map.Entry<String, List<String>> e : names.vias().entrySet()) {
                 String at = e.getKey() + x.rest();
-                if (e.getValue().may() != may || !listed.test(at)) continue;
-                List<String> via = new ArrayList<>(e.getValue().links());
+                if (!listed.test(at)) continue;
+                List<String> via = new ArrayList<>(e.getValue());
                 via.addAll(x.links());
-                return path + " (a link: it " + (may ? "may put " : "puts ") + x.file() + " at " + at + (via.isEmpty() ? "" : "," + through(via)) + doubt(e.getValue(), s) + ")";
+                return path + " (a link: it puts " + x.file() + " at " + at + (via.isEmpty() ? "" : "," + through(via)) + ")";
             }
         }
         return null;
-    }
-
-    private static String doubt(Via via, Side s) {
-        if (!via.may()) return "";
-        for (String l : via.links()) {
-            Link link = s.links.get(l);
-            if (link != null && link.below() != null) return ": " + l + " leads to " + link.written() + ", below the folder a test run starts in, which this check cannot tell";
-        }
-        return "";
     }
 
     // The files at the names below a changed link that leads to target, link after link up to ROUNDS deep and ENTRIES entries looked at.

@@ -132,27 +132,32 @@ reported too. So is a file in a `__mocks__` folder: Vitest and Jest take `src/__
 found by its place, for `src/db.js` when a test mocks that module, so a new mock can make a locked
 test pass on broken code with no other file of the list changed. A mock that does not exist yet
 cannot be locked, so a change that adds or edits one there is reported, also where no test mocks
-that module. Builds follow links, and so does the check: when `src/test/resources/META-INF` is a
-link to `src/test/fixtures`, a change that adds `src/test/fixtures/services/org.junit...` is
-reported under the name the build reads, `META-INF/services/org.junit...`, with the link. A
-link that the change adds, edits or deletes counts for the files it puts at a name of the list,
-and a changed link in the place of `.mvn`, `META-INF`, `META-INF/services` or `__mocks__` counts
-wherever it leads. Links are read the way the system reads them: in `a/b/../c`, where `a/b` is a
-link, the `..` goes up from where `a/b` leads. A link counts as changed when where it leads
-changes, even if the link itself does not: say `src/test/resources/META-INF` leads to
-`../hop/fx`, and the change only points the link `src/test/hop` from `fixtures` to `alt`; then
-`META-INF` now leads to `src/test/alt/fx`, and the line names `META-INF` and `src/test/hop`. A link
-that the change adds or edits to a place the check cannot read on the machine that runs the tests
-(any absolute path, a path outside the repository, or one below `/proc/self/cwd`, the folder a test
-run starts in) makes the line `unknown`, with the link. An absolute path is never read as a path of
-the repository: the tests run in a copy of it, and a link to `/home/me/repo/lib` leads out of that
-copy into your working folder, where an ignored or untracked file of no commit can change what the
-tests do. Such a link that the change leaves alone is not followed, with these exceptions: one into
-the checkout, and one whose name or target is not UTF-8 (two such names can read the same), make
-the line `unknown` whatever the change; and as a test run may start in more than one folder, a link
-to `/proc/self/cwd/kit` may put `kit/x`, or `any/folder/kit/x`, at its name, and a changed file it
-may put at a name of the list makes the line `unknown`. Where links give a file more names than the check follows (a link to a folder above
-itself), the line is `unknown`. For Gradle they are more than `build.gradle` and
+that module. So are PostCSS's configuration (`postcss.config.*`, `.postcssrc*`), which Vite reads
+and which can run code, and anything committed in a `node_modules` folder, or a link named
+`node_modules`: the test run loads its packages from there. Builds follow links, and so does the
+check: when `src/test/resources/META-INF` is a link to `src/test/fixtures`, a change that adds
+`src/test/fixtures/services/org.junit...` is reported under the name the build reads,
+`META-INF/services/org.junit...`, with the link. A link that the change adds, edits or deletes
+counts for the files it puts at a name of the list, and a changed link in the place of `.mvn`,
+`META-INF`, `META-INF/services`, `__mocks__` or `node_modules` counts wherever it leads. Links are
+read the way the system reads them: in `a/b/../c`, where `a/b` is a link, the `..` goes up from
+where `a/b` leads. A link counts as changed when where it leads changes, even if the link itself
+does not: say `src/test/resources/META-INF` leads to `../hop/fx`, and the change only points the
+link `src/test/hop` from `fixtures` to `alt`; then `META-INF` now leads to `src/test/alt/fx`, and
+the line names `META-INF` and `src/test/hop`. Any other changed link makes the line `unknown`, not
+`satisfied`, and names it: a test run follows a link to its real path (Vitest looks for
+`__mocks__` beside the real file) and through folders the run puts in place itself, such as
+`node_modules`, which the check does not read. And a link anywhere in the repository whose target
+the commit does not hold for sure makes the line `unknown` for every change: an absolute target,
+however it is written (`/home/me/repo/lib`, `//home/me/repo/lib`, `/proc/self/cwd/lib`), as the
+tests run in a copy and such a link leads out of it, into your working folder or elsewhere; a
+relative target that climbs above the repository's root (`../../lib`); one with a `..` after a part
+the commit does not hold (`../node_modules/../src/lib`), as the run may put something there; and a
+name or target that is not UTF-8. So a repository that holds such a link always gets `unknown`:
+make the link relative and keep it inside the repository to have a verdict. A link that stays
+inside through parts the commit holds is read, and so is one that only names nothing. Where links
+give a file more names than the check follows (a link to a folder above itself), the line is
+`unknown`. For Gradle they are more than `build.gradle` and
 `settings.gradle`: everything in `buildSrc/`, every file named `*.gradle`, `*.gradle.kts` or
 `*.gradle.dcl` wherever it is (a script plugin such as `ci/tests.gradle`, a precompiled script
 plugin), every `*.versions.toml`, everything under `gradle/`, `gradlew`, and everything in a build
@@ -170,7 +175,8 @@ takes for part of a comment or a string, and that looks like a call (`// include
 still counts: a change to a file in the folder it names makes the line `unknown`, not `violated`.
 Delete such a comment, or write it without the quotes, to have a verdict. Links are followed as
 git holds them: an included folder that is a link includes the folder it leads to, and links in
-`buildSrc/` or in an included build, or with a build file's name, count where they lead. Folder
+`buildSrc/` or in an included build, or with a build file's name, count where they lead. Where they
+lead from build logic to more than 1,000 folders, the check stops there and the line is `unknown`. Folder
 names and Gradle's file names are compared without regard to case, as macOS and Windows do.
 
 Some files change how the tests run although their names say nothing, because a file of the list

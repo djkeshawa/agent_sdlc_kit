@@ -1,10 +1,10 @@
 package sdlc.check;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -34,7 +34,7 @@ final class GradleBuilds {
     private static final Pattern IN_BUILDSRC = Pattern.compile("(?:.*/)?buildSrc/.*", Pattern.CASE_INSENSITIVE);
     private static final Pattern ROOT = Pattern.compile("^\\$(?:\\{(?:rootDir|settingsDir)}|rootDir|settingsDir)/");
     private static final Pattern WORD = Pattern.compile("(?<![\\w$])includeBuild(?![\\w$])");
-    private static final int MAX_LINKS = 1000;
+    static final int MAX_LINKS = 1000;
 
     // A folder (or file) that counts as build logic, and why, as the verdict says it.
     record Included(String folder, String why) {}
@@ -42,21 +42,19 @@ final class GradleBuilds {
     // A script that includes a build at a place the check cannot read as a folder, with the call as written.
     record Unread(String settings, String call) {}
 
-    // A link of the repository: the path it leads to in the repository, read as the system reads it (null where this check cannot place it: out of
-    // the repository, an absolute path, links that do not end); for a link to /proc/self/cwd/..., the path below the folder a test run starts in,
-    // which this check cannot tell; its target as written; and why the check cannot read it at all, where that holds even when the change leaves
-    // it as it is (its name or target is not UTF-8, or it leads into the working folder), else null.
-    record Link(String path, String target, String below, String written, String unread) {}
+    // A link of the repository: the path it leads to in the repository, read as the system reads it (null where it leads to nothing this check can
+    // place); its target as written; why the commit does not hold its target for sure, else null; and the paths of the links followed when it is
+    // read to the end.
+    record Link(String path, String target, String written, String unread, List<String> way) {}
 
     // Not UTF-8: git's bytes decoded, with a byte that is not UTF-8 read as this character, so that two names can read the same.
     static final char NOT_UTF8 = '�';
 
-    private static final Pattern PROC_ROOT = Pattern.compile("^/proc/(?:self|thread-self|[0-9]+)/root(?=/)");
-    private static final Pattern RUN_FOLDER = Pattern.compile("/proc/(?:self|thread-self|[0-9]+)/cwd(?:/(.*))?");
     private static final Map<String, List<Link>> LINKS = new ConcurrentHashMap<>();
 
-    // included: build logic; maybe: folders a settings file names with includeBuild where the check took the call for a comment or a string.
-    record Logic(List<Included> included, List<Included> maybe, List<Unread> unread, Set<String> builds) {
+    // included: build logic; maybe: folders a settings file names with includeBuild where the check took the call for a comment or a string;
+    // bounded: links lead from build logic to more folders than this check follows.
+    record Logic(List<Included> included, List<Included> maybe, List<Unread> unread, Set<String> builds, boolean bounded) {
         Included including(String path) {
             return within(included, path);
         }
@@ -129,8 +127,8 @@ final class GradleBuilds {
             if (IN_BUILDSRC.matcher(l.path()).matches()) included.add(new Included(l.target(), "where the link " + l.path() + " in buildSrc leads"));
             else if (NAMED.matcher(l.path()).matches() || SCRIPT.matcher(l.path()).matches()) included.add(new Included(l.target(), "the file the link " + l.path() + " leads to"));
         }
-        follow(included, links);
-        follow(maybe, links);
+        boolean bounded = follow(included, links);
+        if (follow(maybe, links)) bounded = true;
         for (Map.Entry<String, List<String>> e : moved(change, links(change.base), links(change.head)).entrySet()) {
             String p = e.getKey(), name = lower(p.substring(p.lastIndexOf('/') + 1));
             boolean logic = name.equals("buildsrc") || name.equals("gradle") || IN_BUILDSRC.matcher(p).matches() || NAMED.matcher(p).matches()
@@ -143,16 +141,17 @@ final class GradleBuilds {
                 for (String script : files(tree, ":(icase)*build.gradle*", ":(icase)*settings.gradle*")) if (SCRIPT.matcher(script).matches()) builds.add(folder(script));
             }
         }
-        return new Logic(List.copyOf(included), List.copyOf(maybe), List.copyOf(unread), builds);
+        return new Logic(List.copyOf(included), List.copyOf(maybe), List.copyOf(unread), builds, bounded);
     }
 
     // Where links lead from the folders found: a folder whose path, or a part of it, is a link counts where the link leads too; a link inside such a
-    // folder leads to a folder or a file that counts as well.
-    private static void follow(Set<Included> found, List<Link> links) {
+    // folder leads to a folder or a file that counts as well. True where it stopped at MAX_LINKS folders with more to follow.
+    private static boolean follow(Set<Included> found, List<Link> links) {
         List<Included> todo = new ArrayList<>(found);
         Set<String> seen = new HashSet<>();
         for (Included i : found) seen.add(lower(i.folder()));
-        while (!todo.isEmpty() && seen.size() < MAX_LINKS) {
+        while (!todo.isEmpty()) {
+            if (seen.size() >= MAX_LINKS) return true;
             Included i = todo.remove(todo.size() - 1);
             String f = lower(i.folder());
             for (Link l : links) {
@@ -173,6 +172,7 @@ final class GradleBuilds {
                 }
             }
         }
+        return false;
     }
 
     // Where a path leads when the links of its tree are followed, link after link and part by part; null where it leaves the repository or does not end.
@@ -202,34 +202,41 @@ final class GradleBuilds {
         String key = Ctx.root + "\n" + tree;
         List<Link> known = LINKS.get(key);
         if (known != null) return known;
-        Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-r", "-z", tree);
+        Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-r", "-t", "-z", tree);
         if (!ls.ok()) throw new UsageException("git ls-tree failed: " + ls.err().strip());
         List<String> paths = new ArrayList<>(), ids = new ArrayList<>();
+        Map<String, String> modes = new HashMap<>();
         for (String entry : ls.out().split("\0")) {
+            int tab = entry.indexOf('\t'), space = entry.indexOf(' ');
+            if (tab < 0 || space < 0) continue;
+            modes.put(entry.substring(tab + 1), entry.substring(0, space));
             if (!entry.startsWith("120000 ")) continue;
-            int tab = entry.indexOf('\t');
             paths.add(entry.substring(tab + 1));
             ids.add(entry.substring(entry.lastIndexOf(' ', tab) + 1, tab));
         }
         List<String> texts = texts(ids);
         Map<String, String> written = new LinkedHashMap<>();
         for (int i = 0; i < paths.size(); i++) if (paths.get(i).indexOf(NOT_UTF8) < 0) written.put(paths.get(i), texts.get(i));
-        List<String> roots = roots();
-        List<Link> out = new ArrayList<>();
+        List<Link> read = new ArrayList<>();
         for (int i = 0; i < paths.size(); i++) {
             String p = paths.get(i), text = texts.get(i);
+            String[] why = new String[1];
+            List<String> way = new ArrayList<>();
             boolean named = p.indexOf(NOT_UTF8) < 0 && text.indexOf(NOT_UTF8) < 0;
-            String below = named ? below(text) : null;
-            String unread = !named ? "a link whose name or target is not UTF-8: this check cannot tell it from other names, so it cannot read where it leads"
-                    : below == null && RUN_FOLDER.matcher(PROC_ROOT.matcher(text).replaceFirst("")).matches() ? "a link to " + text + ", which leads from the folder "
-                            + "a test run starts in by a way this check cannot read"
-                    : text.startsWith("/") && inCheckout(text, roots) ? "a link to " + text + ", in the working folder: the test runs read the working folder through it, "
-                            + "not the commit" : null;
-            out.add(new Link(p, named ? leads(p, written, null) : null, below, text, unread));
+            String to = named ? leads(p, written, modes, way, why) : null;
+            read.add(new Link(p, to, text, !named ? UNREADABLE : why[0] == null ? null : "a link to " + text + ": " + why[0], way));
+        }
+        List<Link> out = new ArrayList<>();
+        for (Link l : read) {
+            List<String> way = new ArrayList<>(l.way());
+            if (l.target() != null) resolve(l.target(), read, way);
+            out.add(new Link(l.path(), l.target(), l.written(), l.unread(), List.copyOf(way)));
         }
         LINKS.put(key, List.copyOf(out));
         return LINKS.get(key);
     }
+
+    private static final String UNREADABLE = "a link whose name or target is not UTF-8: this check cannot tell it from other names, so it cannot read where it leads";
 
     // The targets of links as written, by their blob ids, in their order: one git cat-file --batch, read by its byte counts, and one git cat-file
     // for each link past a place where that reading does not hold (a target that is not UTF-8 is one).
@@ -257,13 +264,14 @@ final class GradleBuilds {
     }
 
     // Where a link leads in the repository, read as the system reads it: part by part from the link's folder, a part that is a link replaced by
-    // where that link leads before the next part is read (so a .. after it goes up from there). Null where it leaves the repository, is absolute
-    // (the test runs read it on the machine, not in the commit), is empty or not UTF-8, or does not end within TURNS links; its last part may be a
-    // link. through: where given, gets the path of each link followed.
-    static String leads(String link, Map<String, String> written, List<String> through) {
+    // where that link leads before the next part is read (so a .. after it goes up from there); its last part may be a link. Null where it leads
+    // to nothing this check can place: where why gets the reason, the commit does not hold the target for sure (an absolute target, which the test
+    // runs read on their machine; one that climbs above the root; a .. after a part the tree does not hold, which a test run may put in place);
+    // else it is empty, does not end within TURNS links or has a .. after a file, and names nothing. through gets the path of each link followed.
+    static String leads(String link, Map<String, String> written, Map<String, String> modes, List<String> through, String[] why) {
         List<String> at = new ArrayList<>();
         Deque<String> parts = new ArrayDeque<>();
-        if (!enter(written.get(link), folder(link), at, parts)) return null;
+        if (!enter(written.get(link), folder(link), at, parts, why)) return null;
         int turns = 0;
         while (!parts.isEmpty()) {
             String part = parts.pop();
@@ -271,20 +279,30 @@ final class GradleBuilds {
             String here = String.join("/", at);
             if (!at.isEmpty() && written.containsKey(here)) {
                 if (++turns > TURNS) return null;
-                if (through != null) through.add(here);
+                through.add(here);
                 parts.push(part);
                 at.remove(at.size() - 1);
-                if (!enter(written.get(here), String.join("/", at), at, parts)) return null;
+                if (!enter(written.get(here), String.join("/", at), at, parts, why)) {
+                    if (why[0] != null) why[0] = "it leads through the link " + here + " to " + why[0];
+                    return null;
+                }
             } else if (part.equals("..")) {
-                if (at.isEmpty()) return null;
+                String mode = at.isEmpty() ? null : modes.get(here);
+                if (at.isEmpty()) why[0] = "it climbs above the root of the repository, out of the copy the tests run in";
+                else if (mode == null || !mode.equals("040000") && !file(mode)) why[0] = "it has a .. after " + here + ", which the commit does not hold: "
+                        + "a test run may put a folder or a link there (node_modules)";
+                if (!"040000".equals(mode)) return null;
                 at.remove(at.size() - 1);
             } else at.add(part);
         }
         return String.join("/", at);
     }
 
-    // Where a target is read from, and its parts put before those still to be read: from the folder. False where it cannot be placed.
-    private static boolean enter(String text, String from, List<String> at, Deque<String> parts) {
+    // Where a target is read from, and its parts put before those still to be read: from the folder. False where it cannot be placed, with why
+    // for an absolute target or one that is not UTF-8.
+    private static boolean enter(String text, String from, List<String> at, Deque<String> parts, String[] why) {
+        if (text != null && text.startsWith("/")) why[0] = "an absolute target, which the test runs read on their machine, not in the commit";
+        if (text != null && text.indexOf(NOT_UTF8) >= 0) why[0] = "a target that is not UTF-8";
         if (text == null || text.isEmpty() || text.indexOf(NOT_UTF8) >= 0 || text.startsWith("/") || text.startsWith("\\") || text.matches("[A-Za-z]:.*")) return false;
         at.clear();
         if (!from.isEmpty()) at.addAll(List.of(from.split("/")));
@@ -293,11 +311,8 @@ final class GradleBuilds {
         return true;
     }
 
-    // Whether an absolute path leads into the checkout: its path as given or its real path, also behind /proc/self/root.
-    private static boolean inCheckout(String text, List<String> roots) {
-        String t = PROC_ROOT.matcher(text).replaceFirst("");
-        for (String r : roots) if (t.equals(r) || t.startsWith(r + "/")) return true;
-        return false;
+    private static boolean file(String mode) {
+        return mode.equals("100644") || mode.equals("100755");
     }
 
     // Where a link of a tree leads, read to the end: "=" and a path of the repository, or "?" and the target as written where this check cannot
@@ -305,16 +320,6 @@ final class GradleBuilds {
     static String place(Link l, List<Link> all) {
         String to = l.target() == null ? null : resolve(l.target(), all);
         return to == null ? "?" + l.written() : "=" + to;
-    }
-
-    // The paths of the links followed when a link of a tree is read to the end.
-    static List<String> route(Link l, List<Link> all) {
-        Map<String, String> written = new LinkedHashMap<>();
-        for (Link x : all) if (x.path().indexOf(NOT_UTF8) < 0) written.put(x.path(), x.written());
-        List<String> through = new ArrayList<>();
-        String to = leads(l.path(), written, through);
-        if (to != null) resolve(to, all, through);
-        return through;
     }
 
     // The links whose entries the change leaves as they are while where they lead changes, each with the changed paths on its way in either tree
@@ -329,7 +334,7 @@ final class GradleBuilds {
             Link was = then.get(now.path());
             if (was == null || changed.contains(now.path()) || !was.written().equals(now.written()) || place(was, before).equals(place(now, after))) continue;
             Set<String> via = new LinkedHashSet<>();
-            for (List<String> way : List.of(route(was, before), route(now, after))) {
+            for (List<String> way : List.of(was.way(), now.way())) {
                 for (String p : way) {
                     for (String up = p; !up.isEmpty(); up = folder(up)) if (changed.contains(up)) via.add(up);
                 }
@@ -337,33 +342,6 @@ final class GradleBuilds {
             out.put(now.path(), List.copyOf(via));
         }
         return out;
-    }
-
-    // The path below a folder a test run starts in, or a folder above it, that a target /proc/self/cwd/... names: as a run may start in any folder,
-    // a .. before the first name goes to another such folder and is left out, and so is a "."; null where it is no such target or a .. follows a
-    // name.
-    static String below(String text) {
-        Matcher m = RUN_FOLDER.matcher(PROC_ROOT.matcher(text).replaceFirst(""));
-        if (!m.matches()) return null;
-        List<String> out = new ArrayList<>();
-        for (String part : (m.group(1) == null ? "" : m.group(1)).split("/")) {
-            if (part.equals("..") && !out.isEmpty()) return null;
-            if (!part.isEmpty() && !part.equals(".") && !part.equals("..")) out.add(part);
-        }
-        return String.join("/", out);
-    }
-
-    // The checkout's path as given and its real path, as the system writes them.
-    private static List<String> roots() {
-        Set<String> out = new LinkedHashSet<>();
-        out.add(Ctx.root.toAbsolutePath().normalize().toString().replace('\\', '/'));
-        try {
-            out.add(Ctx.root.toRealPath().toString().replace('\\', '/'));
-        } catch (IOException e) {
-            // the path as given is enough
-        }
-        out.removeIf(r -> !r.startsWith("/") || r.equals("/"));
-        return List.copyOf(out);
     }
 
     private static String blob(String tree, String path) {
