@@ -3,7 +3,7 @@
   "shows": "A change that edits pom.xml, inside scope.paths, violates obligation 2 and exits 1; with no test run, obligations 3 to 5 are not run.",
   "spec": [
     "Build files and test-runner configuration are unchanged from the base",
-    "Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `mvnw`, `mvnw.cmd`, `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`, `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`, `vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`, `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`, `.env`, `.env.*`, at any depth.",
+    "Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `mvnw`, `mvnw.cmd`, `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`, `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`, `vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`, `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`, `.env`, `.env.*`, `__mocks__/**`, at any depth.",
     "`violated` when one changed.",
     "That holds for obligations 3 to 5 also when a build file changed; obligation 2 is then still `violated`."
   ],

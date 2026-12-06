@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -18,7 +19,8 @@ import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
 
-// Obligation 2 reads a changed file under every name a link gives it, and a changed link for the files it puts at a name of the list.
+// Obligation 2 reads a changed file under every name a link gives it, and a changed link for the files it puts at a name of the list; and it counts
+// the mocks a runner takes from a __mocks__ folder by their place.
 final class LinkedNamesTests {
     private LinkedNamesTests() {}
 
@@ -35,15 +37,50 @@ final class LinkedNamesTests {
         Path savedRoot = Ctx.root;
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-linkednames").toRealPath();
+        Path mocks = Files.createTempDirectory("sdlc-mocks").toRealPath();
         try {
             Trusted.env = name -> null;
             links(repo);
+            mocks(mocks);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             delete(repo);
+            delete(mocks);
         }
+    }
+
+    private static void mocks(Path repo) throws IOException {
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        write(repo, "src/db.js", "export const price = () => 1;\n");
+        write(repo, "lib/__mocks__/api.js", "export const get = () => null;\n");
+        write(repo, "fakes/db.js", "export const price = () => 0;\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+        String added = said(repo, r -> write(r, "src/__mocks__/db.js", "export const price = () => 0;\n"));
+        check("mocks: a mock the change adds in a __mocks__ folder violates obligation 2, which names it", added.startsWith("violated") && added.contains("\nsrc/__mocks__/db.js\n"));
+        check("mocks: and one it edits", said(repo, r -> write(r, "lib/__mocks__/api.js", "export const get = () => 1;\n")).contains("\nlib/__mocks__/api.js\n"));
+        check("mocks: and one it deletes", said(repo, r -> Files.delete(r.resolve("lib/__mocks__/api.js"))).contains("\nlib/__mocks__/api.js\n"));
+        check("mocks: and one in a folder below __mocks__ at the root, as for a scoped package",
+                said(repo, r -> write(r, "__mocks__/@scope/pkg.js", "export default {};\n")).contains("\n__mocks__/@scope/pkg.js\n"));
+        String lookalikes = said(repo, r -> {
+            for (String f : List.of("mocks/x.js", "__mocks__.js", "src/__mocks__x/y.js", "src/x__mocks__/y.js", "src/__mocks/y.js")) write(r, f, "x\n");
+        });
+        check("mocks: files that only look like a mock of a __mocks__ folder leave obligation 2 satisfied", lookalikes.startsWith("satisfied"));
+        try {
+            link(repo, "web/__mocks__", "../fakes");
+        } catch (UnsupportedOperationException | IOException e) {
+            System.out.println("(the self tests of linked mocks were not run: this file system makes no link: " + e.getMessage() + ")");
+            return;
+        }
+        commit(repo, "a linked __mocks__ folder");
+        check("mocks: a file that a link in the place of __mocks__ leads to is a mock",
+                said(repo, r -> write(r, "fakes/db.js", "export const price = () => 2;\n")).contains("fakes/db.js (read as web/__mocks__/db.js through the link web/__mocks__)"));
+        check("mocks: a link the change adds in the place of __mocks__ is violated wherever it leads",
+                said(repo, r -> link(r, "api/__mocks__", "../nowhere")).contains("api/__mocks__ (a link in the place of the folder __mocks__)"));
     }
 
     private static void links(Path repo) throws IOException {

@@ -219,17 +219,21 @@ Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `m
 `pnpm-workspace.yaml`, `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`,
 `vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`,
 `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`, `.env`, `.env.*`,
-at any depth. The last four change how the tests run with no other build file changed: JUnit reads
-`junit-platform.properties` and the services named in a `META-INF/services` folder from the test
-classpath (an extension it detects, a listener of its launcher, an engine), and Vite, and so
-Vitest, reads the `.env` files into the code under test. They are matched by their names alone,
-so a `.env` file that no tool of the test run reads counts too. A build reads a file under every
+`__mocks__/**`, at any depth. The last five change how the tests run with no other build file
+changed: JUnit reads `junit-platform.properties` and the services named in a `META-INF/services`
+folder from the test classpath (an extension it detects, a listener of its launcher, an engine);
+Vite, and so Vitest, reads the `.env` files into the code under test; and Vitest and Jest take a
+file in a `__mocks__` folder, found by its place, for a module that a test mocks. They are matched
+by their names alone, so a `.env` file that no tool of the test run reads counts too. A file that a
+runner picks up by its place changes what a locked test tests with no other file of the list
+changed, and a file that does not exist yet cannot be locked, so a change that adds or edits a mock
+in a `__mocks__` folder is reported, even where no test mocks that module. A build reads a file under every
 name that links give it, so, as the trees before and after the change hold them, a changed file
 counts under every name a link gives it (a link `L` that leads to `D` gives `D/x` the name `L/x`),
 also through links that lead to links and links inside linked folders; a link that the change
 adds, edits or deletes, or turns into or out of a file, counts for every file it puts at a name of
-the list, changed or not, and, in the place of the folder `.mvn`, `META-INF` or
-`META-INF/services`, wherever it leads, also out of the repository or to nothing. Where links give
+the list, changed or not, and, in the place of the folder `.mvn`, `META-INF`, `META-INF/services`
+or `__mocks__`, wherever it leads, also out of the repository or to nothing. Where links give
 a changed file more names than the verifier follows (8 links deep, 256 names, or 10,000 entries
 below a changed link), obligation 2 is `unknown` for that file, not `satisfied`. Gradle build logic counts as build files too, at any depth:
 everything in a folder named `buildSrc`; a file whose name ends in `.gradle`, `.gradle.kts` or

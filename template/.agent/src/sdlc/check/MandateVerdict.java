@@ -41,10 +41,10 @@ final class MandateVerdict {
             + "|package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc[^/]*"
             + "|vite\\.config\\.[^/]+|vitest\\.config\\.[^/]+|vitest\\.workspace\\.[^/]+|jest\\.config\\.[^/]+|babel\\.config\\.[^/]+|\\.babelrc[^/]*|tsconfig[^/]*\\.json"
             + "|junit-platform\\.properties|\\.env|\\.env\\.[^/]*)"
-            + "|(.*/)?(\\.mvn|gradle)/.*|(.*/)?META-INF/services/org\\.junit\\.[^/]*");
+            + "|(.*/)?(\\.mvn|gradle|__mocks__)/.*|(.*/)?META-INF/services/org\\.junit\\.[^/]*");
 
     // A folder of the list (Gradle's are GradleBuilds'): a changed link in its place counts wherever it leads.
-    private static final Pattern FOLDER = Pattern.compile("(?:.*/)?(\\.mvn|META-INF(?:/services)?)");
+    private static final Pattern FOLDER = Pattern.compile("(?:.*/)?(\\.mvn|META-INF(?:/services)?|__mocks__)");
 
     static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout) {
         String id = opt.get("mandate");

@@ -3,7 +3,7 @@
   "shows": "src/test/resources/META-INF is a link to src/test/fixtures; a change that adds src/test/fixtures/services/org.junit.jupiter.api.extension.Extension violates obligation 2: the build reads it as META-INF/services/org.junit.jupiter.api.extension.Extension.",
   "spec": [
     "Build files and test-runner configuration are unchanged from the base",
-    "A build reads a file under every name that links give it, so, as the trees before and after the change hold them, a changed file counts under every name a link gives it (a link `L` that leads to `D` gives `D/x` the name `L/x`), also through links that lead to links and links inside linked folders; a link that the change adds, edits or deletes, or turns into or out of a file, counts for every file it puts at a name of the list, changed or not, and, in the place of the folder `.mvn`, `META-INF` or `META-INF/services`, wherever it leads, also out of the repository or to nothing.",
+    "A build reads a file under every name that links give it, so, as the trees before and after the change hold them, a changed file counts under every name a link gives it (a link `L` that leads to `D` gives `D/x` the name `L/x`), also through links that lead to links and links inside linked folders; a link that the change adds, edits or deletes, or turns into or out of a file, counts for every file it puts at a name of the list, changed or not, and, in the place of the folder `.mvn`, `META-INF`, `META-INF/services` or `__mocks__`, wherever it leads, also out of the repository or to nothing.",
     "`violated` when one changed."
   ],
   "mandate": "build-file-linked-meta-inf",
