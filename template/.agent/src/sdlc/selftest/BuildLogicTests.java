@@ -194,14 +194,14 @@ final class BuildLogicTests {
         }
         for (int i = 0; i < 997; i++) {
             Path at = repo.resolve(String.format("d/k%04d/gradle", i));
-            Files.createDirectories(at.getParent());
+            sdlc.util.Fs.makeParent(at);
             Files.createSymbolicLink(at, Path.of("../../g"));
         }
         base(repo);
         check("build logic: 997 links of build logic beside buildSrc, a link, are followed", obligation2(repo, "tools/a/bs/src/Plugin.groovy").equals("violated"));
         for (int i = 997; i < 1000; i++) {
             Path at = repo.resolve(String.format("d/k%04d/gradle", i));
-            Files.createDirectories(at.getParent());
+            sdlc.util.Fs.makeParent(at);
             Files.createSymbolicLink(at, Path.of("../../g"));
         }
         commit(repo, "1000 links");
