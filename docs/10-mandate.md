@@ -184,9 +184,15 @@ names them. The check reads two kinds, in the files as they are before the chang
   and the strings in a call such as `resolve(__dirname, 'test/setup.js')`, from the
   configuration's folder (or the folder its `root` names); `/src/setup.js` is read from that
   folder too, and `./src/setup` also names `src/setup.ts` and the other endings Vite tries. Where
-  it cannot read the value (`setupFiles: setups`, a spread, a call with no string in it), it
-  cannot know which file is a setup file: a change to any file in the configuration's folder makes
-  the line `unknown`, with the key and the file. Other strings of the configuration (`include`,
+  it cannot read the value (`setupFiles: setups`, a spread, a call with no string in it, a
+  template with `${...}`), it cannot know which file is a setup file, and that file may be
+  anywhere: a change to any file makes the line `unknown`, and the line says once which
+  configuration and which key: `vitest.config.js (this check cannot read its setupFiles, which may
+  name any file of the change)`. The words `setupFiles` and `globalSetup` work as a net: where one
+  of them stands and the check does not read it as a key with a value it can read (in a comment,
+  in a string, as a computed key `['setupFiles']`), the line is `unknown` too. So a key left in a
+  comment, such as `// setupFiles: ['./old.js']`, makes every change `unknown`: delete it to get a
+  verdict. Other strings of the configuration (`include`,
   `alias`, `coverage`) name no setup file, and a project with `setupFiles` stays `satisfied` for a
   change that leaves its setup files alone. What a setup file imports is not followed, as what a
   locked test imports is not locked with it.
@@ -202,6 +208,15 @@ names them. The check reads two kinds, in the files as they are before the chang
   from. Two examples: a configuration with a key `root`, which may not be Vitest's
   (`const paths = { root: './dist' }`), and a `vitest.shared.js` at the top that the
   configurations of two packages import, whose `./setup.js` may mean the file of either package.
+  A JSON file it imports is read too, and `vitest.projects.*` is a file of the list like
+  `vitest.workspace.*`.
+
+  This is text reading, not Vitest's own answer; a later version asks Vitest which files it read.
+  Until then the check does not see some layouts, and the line can say `satisfied` while a file
+  Vitest reads changed: a configuration Vitest finds in a folder above the one it runs in, a
+  `root` given in another file, `workspace` given as a path, a setup file or an import named by a
+  package's name (or by a folder whose `package.json` names a `main`), `createRequire`, and
+  imports that start with `#`.
 - **Parent and module POMs under another name.** Maven builds a project with its parent. Say
   `pom.xml` holds `<parent>...<relativePath>build/parent.xml</relativePath></parent>`. A change to
   `build/parent.xml` (one that adds a `testResource` that maps a folder of fixtures into

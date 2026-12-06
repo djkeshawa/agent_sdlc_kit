@@ -1,0 +1,25 @@
+{
+  "title": "A setup key left in a comment",
+  "shows": "vitest.config.js holds // setupFiles: ['./src/old.js'] in a comment; obligation 2 is unknown for any change, the price of reading the words as a net.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "The words `setupFiles` and `globalSetup` are a net: each place in a file Vitest reads as configuration where one of them stands, and that the verifier does not read as a key given a value it can read, is a value it cannot read.",
+    "That holds for a key in a comment, in a string or a template, in what the verifier takes for a regular expression, a computed key such as `['setupFiles']`, a key set with brackets, and a key held in a name.",
+    "The price of the net is that a key left in a comment (`// setupFiles: ['./old.js']`) makes obligation 2 `unknown` for every change."
+  ],
+  "mandate": "build-file-vitest-key-in-comment",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

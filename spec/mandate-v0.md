@@ -217,7 +217,8 @@ Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `m
 `mvnw.cmd`, `build.gradle*`, `settings.gradle*`, `gradle.properties`, `gradle/**`, `gradlew*`,
 `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`,
 `pnpm-workspace.yaml`, `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`,
-`vitest.config.*`, `vitest.workspace.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`,
+`vitest.config.*`, `vitest.workspace.*`, `vitest.projects.*`, `jest.config.*`, `babel.config.*`,
+`.babelrc*`,
 `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`, `.env`, `.env.*`,
 `__mocks__/**`, at any depth. The last five change how the tests run with no other build file
 changed: JUnit reads `junit-platform.properties` and the services named in a `META-INF/services`
@@ -302,24 +303,27 @@ regard to case, and so are these names of Gradle build logic: `buildSrc`, the en
 
 Files that a build file names count as build files too, as the trees before and after the change
 hold them: a file named on either side counts. A Vitest configuration is a file of the list
-(`vitest.config.*`, `vite.config.*` or `vitest.workspace.*`) and the files that it reads, in
-turn, 16 files deep: a file that it imports by a relative path (`import x from './x'`,
-`import './x'`, `export { x } from './x'`, and `require` or `import( )` given one string), a file
-that it names with `extends`, and a file of any name that an entry of its `projects` or
-`workspace`, or of the list that a `vitest.workspace.*` file exports, names. A path that a file
-imports is read from its own folder, with the endings Vite tries (below) and a `.ts` file for a
-`.js` path; the name of a package is not followed. An entry is read from the folder of the
-configuration that names it; a folder names the configurations of the list in it, a glob is read
-with the signs `*`, `**` and `{a,b}` against the files of the tree outside `node_modules`, an
-entry that starts with `!` names no file, and a project written in place (an object, a call given
-one, a function) is read as part of its file. Each file reached so is a build file itself, and
-the line says which file reaches it: `vitest.unit.config.js (a configuration that
-vitest.config.js names with projects)`, `vitest.shared.js (a file that vitest.config.js
-imports)`. Past 16 files, obligation 2 is `unknown` for every changed file that it does not find
-violated otherwise, as a file it did not read may name it. An `import( )` or a `require` given
-anything but one string, and an `extends` or a list of projects that the verifier cannot read
-(a name, a glob with another sign), make obligation 2 `unknown` for every changed file in the
-folder of the file that holds them, as a `setupFiles` it cannot read does.
+(`vitest.config.*`, `vite.config.*`, `vitest.workspace.*` or `vitest.projects.*`) and the files
+that it reads, in turn, 16 files deep: a file that it imports by a relative path
+(`import x from './x'`, `import './x'`, `export { x } from './x'`, and `require` or `import( )`
+given one string), a file that it names with `extends`, and a file of any name that an entry of
+its `projects` or `workspace`, or of the list that a `vitest.workspace.*` or `vitest.projects.*`
+file exports, names. A path that a file imports is read from its own folder, with the endings
+Vite tries (below) and a `.ts` file for a `.js` path, and it names each of these files that the
+tree holds, as the verifier does not know which one Vite takes; the name of a package is not
+followed. An entry is read from the folder of the configuration that names it; a folder names the
+configurations of the list in it, a glob is read with the signs `*`, `**` and `{a,b}` against the
+files of the tree outside `node_modules`, an entry that starts with `!` names no file, and a
+project written in place (an object, a call given one, a function) is read as part of its file.
+Each file reached so is a build file itself, and the line says which file reaches it:
+`vitest.unit.config.js (a configuration that vitest.config.js names with projects)`,
+`vitest.shared.js (a file that vitest.config.js imports)`. A JSON file reached so is read for its
+keys as a script is; as JSON cannot name its own folder, its paths are read from the folders of
+the configurations that reach it. Past 16 files, obligation 2 is `unknown` for every changed file
+that it does not find violated otherwise, as a file it did not read may name it. An `import( )` or
+a `require` given anything but one string, an import whose path holds a `\`, and an `extends` or
+a list of projects that the verifier cannot read (a name, a glob with another sign, a list that
+an operator goes on with) are values that it cannot read, as below.
 
 A Vitest setup file is a build file too: a file that such a configuration names with the key
 `setupFiles` or `globalSetup`. Vitest runs it before the tests, so a mock or a global set there
@@ -340,19 +344,35 @@ name, with the folder: `src/setup.js (a setup file that vitest.config.js names w
 it reads it from the repository's top folder, one of the folders it may read it from)`. So does a
 configuration that a project may name so. A path also names what Vite would read for it: the path
 with one of the endings `.mjs`, `.js`, `.mts`, `.ts`, `.jsx`, `.tsx` and `.json`, and the file
-`index` with one of them in the folder of that path. A value the verifier cannot read so (a name,
-a spread, a call with no string in it, a template with `${`, an expression with an operator), a
-key used in code with no value given, and a `root` it cannot read make obligation 2 `unknown` for
-every changed file in the configuration's folder or in a folder its `root` names, with the key and
-the configuration, and obligations 3
-to 5 `unknown` as well (`not run` when no test was asked to run). The reading of comments and
-strings is not a JavaScript parser's, so a key that it takes for part of a comment or a string,
-followed by `:` or `=` and a value it can read on the same line, names files that may be setup
-files: obligation 2 is `unknown` for a change to one of them. A configuration with no such key
-names no setup file: its other strings (`include`, `root`, `alias`, `coverage`) make no file
-runner configuration, nor does the `main` of a `package.json`. What a setup file imports is not
-followed, as what a locked test imports is not locked with it: a file that a setup file imports is
-not runner configuration by this rule.
+`index` with one of them in the folder of that path.
+
+A value the verifier cannot read so (a name, a spread, a call with no string in it, a template
+with `${`, an expression with an operator, an array or a string that goes on past its end, as
+`['./a.js'].concat(more)` or `as const` do), a key used in code with no value given, and a `root`
+it cannot read make obligation 2 `unknown` for every changed file, wherever it is, as such a value
+may name a file anywhere in the repository, and obligations 3 to 5 `unknown` as well (`not run`
+when no test was asked to run). The line names the configuration and what it cannot
+read, once: `vitest.config.js (this check cannot read its setupFiles, which may name any file of
+the change)`. The words `setupFiles` and `globalSetup` are a net: each place in a file Vitest reads
+as configuration where one of them stands, and that the verifier does not read as a key given a
+value it can read, is a value it cannot read. That holds for a key in a comment, in a string or a
+template, in what the verifier takes for a regular expression, a computed key such as
+`['setupFiles']`, a key set with brackets, and a key held in a name. A `\` in code, outside
+strings, templates, regular expressions and comments, is one too, as it may write a name. The
+price of the net is that a key left in a comment (`// setupFiles: ['./old.js']`) makes
+obligation 2 `unknown` for every change. A configuration with no such key names no setup file:
+its other strings (`include`, `root`, `alias`, `coverage`) make no file runner configuration, nor
+does the `main` of a `package.json`. What a setup file imports is not followed, as what a locked
+test imports is not locked with it: a file that a setup file imports is not runner configuration
+by this rule.
+
+This reading of Vitest's configuration is text reading, not Vitest's own: a later version of the
+verifier asks Vitest which files it read. Until then the verifier does not see the following, and
+obligation 2 can be `satisfied` while a file of them changed: a configuration that Vitest finds in
+a folder above the one it runs in; a `root` that another file gives, and the roots of projects
+nested in projects; `workspace` given as a path to a file; a setup file or an import named by the
+name of a package, or by a folder whose `package.json` names a `main`; a file loaded through
+`createRequire`, and an import that starts with `#`, which the `imports` of a `package.json` map.
 
 A POM that a `pom.xml` names under another name is the other: the file that it names as its parent
 with `relativePath`, and a file that it names with `module` (or `subproject`, as Maven 4 writes
@@ -398,8 +418,9 @@ give for it. The kit replays them on every run of its own check.
   files on checkout.
 - That no file the build reads changed. Obligation 2 knows build files by their names, included
   builds by their settings files, the files a Vitest configuration reads by what it imports,
-  extends and names as projects, Vitest setup files by `setupFiles` and `globalSetup`, and parent
-  and module POMs by the `pom.xml` that names them; a file that a build script or a Vitest
+  extends and names as projects (read as text: what that reading does not see is listed above),
+  Vitest setup files by `setupFiles` and `globalSetup`, and parent and module POMs by the
+  `pom.xml` that names them; a file that a build script or a Vitest
   configuration reads by its own code (a properties file, a script applied under a name that does
   not end in `.gradle`, a version catalog under another name, a file a configuration reads with
   `fs`), a file that a setup file imports, and a file that another key of the configuration names

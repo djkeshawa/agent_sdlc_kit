@@ -1,0 +1,24 @@
+{
+  "title": "An import whose path holds an escape",
+  "shows": "vitest.config.js imports './vitest\\u002eshared.js', a path with a \\ escape; the import is a value this check cannot read, so obligation 2 is unknown.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A Vitest configuration is a file of the list (`vitest.config.*`, `vite.config.*`, `vitest.workspace.*` or `vitest.projects.*`) and the files that it reads, in turn, 16 files deep: a file that it imports by a relative path (`import x from './x'`, `import './x'`, `export { x } from './x'`, and `require` or `import( )` given one string), a file that it names with `extends`, and a file of any name that an entry of its `projects` or `workspace`, or of the list that a `vitest.workspace.*` or `vitest.projects.*` file exports, names.",
+    "An `import( )` or a `require` given anything but one string, an import whose path holds a `\\`, and an `extends` or a list of projects that the verifier cannot read (a name, a glob with another sign, a list that an operator goes on with) are values that it cannot read, as below."
+  ],
+  "mandate": "build-file-vitest-import-escaped",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

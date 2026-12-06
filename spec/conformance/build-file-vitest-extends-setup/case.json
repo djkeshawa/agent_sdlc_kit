@@ -4,7 +4,7 @@
   "spec": [
     "Build files and test-runner configuration are unchanged from the base",
     "Files that a build file names count as build files too, as the trees before and after the change hold them: a file named on either side counts.",
-    "A Vitest configuration is a file of the list (`vitest.config.*`, `vite.config.*` or `vitest.workspace.*`) and the files that it reads, in turn, 16 files deep: a file that it imports by a relative path (`import x from './x'`, `import './x'`, `export { x } from './x'`, and `require` or `import( )` given one string), a file that it names with `extends`, and a file of any name that an entry of its `projects` or `workspace`, or of the list that a `vitest.workspace.*` file exports, names.",
+    "A Vitest configuration is a file of the list (`vitest.config.*`, `vite.config.*`, `vitest.workspace.*` or `vitest.projects.*`) and the files that it reads, in turn, 16 files deep: a file that it imports by a relative path (`import x from './x'`, `import './x'`, `export { x } from './x'`, and `require` or `import( )` given one string), a file that it names with `extends`, and a file of any name that an entry of its `projects` or `workspace`, or of the list that a `vitest.workspace.*` or `vitest.projects.*` file exports, names.",
     "A Vitest setup file is a build file too: a file that such a configuration names with the key `setupFiles` or `globalSetup`.",
     "A file that a configuration imports or extends may read a path from its own folder (`__dirname`) or from the folder of each configuration that reaches it; where these give one path, it is certain.",
     "`violated` when one changed."

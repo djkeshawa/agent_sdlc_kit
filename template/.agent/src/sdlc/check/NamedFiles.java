@@ -31,9 +31,9 @@ final class NamedFiles {
     // How many files deep a Vitest configuration's imports, extends and projects are followed.
     static final int REACH = 16;
 
-    private static final Pattern CONFIG = Pattern.compile("(?:.*/)?(?:vite\\.config\\.[^/]+|vitest\\.config\\.[^/]+|vitest\\.workspace\\.[^/]+)");
-    private static final Pattern WORKSPACE = Pattern.compile("(?:.*/)?vitest\\.workspace\\.[^/]+");
-    private static final Pattern SCRIPT = Pattern.compile(".*\\.[cm]?[jt]sx?");
+    private static final Pattern CONFIG = Pattern.compile("(?:.*/)?(?:vite\\.config\\.[^/]+|vitest\\.config\\.[^/]+|vitest\\.(?:workspace|projects)\\.[^/]+)");
+    private static final Pattern WORKSPACE = Pattern.compile("(?:.*/)?vitest\\.(?:workspace|projects)\\.[^/]+");
+    private static final Pattern SCRIPT = Pattern.compile(".*\\.(?:[cm]?[jt]sx?|json)");
     private static final Pattern POM = Pattern.compile("(?:.*/)?pom\\.xml");
     private static final List<String> KEYS = List.of("setupFiles", "globalSetup");
     private static final Pattern WORD = Pattern.compile("(?<![\\w$])(setupFiles|globalSetup)(?![\\w$])");
@@ -46,8 +46,8 @@ final class NamedFiles {
     private static final Set<String> HERE = Set.of("__dirname", "import.meta.dirname", "process.cwd()");
     private static final Set<String> BEFORE_REGEX = Set.of("return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof", "yield", "await");
 
-    // A key whose value this check cannot read, in a configuration whose project is folders.
-    private record Unread(String config, String key, List<String> folders) {}
+    // A value this check cannot read in a file Vitest reads as configuration; it may name any file of the change.
+    private record Unread(String config, String key) {}
 
     private static final class Found {
         final Map<String, String> named = new LinkedHashMap<>(), hidden = new LinkedHashMap<>();
@@ -56,8 +56,9 @@ final class NamedFiles {
     }
 
     // listed: changed paths that a file of the list names; maybe: changed paths it may name; moved: links the change moves that put a named file
-    // somewhere else, as LinkedNames says them. Its unread stays empty: links of a tree this check cannot read are said once, by the call of
-    // LinkedNames for the names of the list, whatever the names.
+    // somewhere else, as LinkedNames says them; unread: the values of Vitest configurations this check cannot read, each said once, as any
+    // changed file may be one they name. Links of a tree this check cannot read are said once, by the call of LinkedNames for the names of the
+    // list, whatever the names.
     static LinkedNames.Found of(Change change) {
         Found found = new Found();
         for (String tree : List.of(change.base, change.head)) {
@@ -73,15 +74,20 @@ final class NamedFiles {
         for (String m : linked.moved()) moved.add(m.charAt(0) + why(m.substring(1), found.named));
         for (Change.File f : change.files) {
             String p = f.path();
-            Unread u = found.unread.stream().filter(x -> x.folders().stream().anyMatch(d -> d.isEmpty() || p.startsWith(d + "/"))).findFirst().orElse(null);
             if (found.named.containsKey(p)) hits.put(p, p + " (" + found.named.get(p) + ")");
             else if (linked.listed().containsKey(p)) hits.put(p, why(linked.listed().get(p), found.named));
             else if (found.hidden.containsKey(p)) maybe.put(p, p + " (" + found.hidden.get(p) + ")");
             else if (linked.maybe().containsKey(p)) maybe.put(p, why(linked.maybe().get(p), found.named));
-            else if (u != null) maybe.put(p, p + " (in the folder of " + u.config() + ", whose " + u.key() + " this check cannot read: it may name this file)");
             else if (found.deep != null) maybe.put(p, p + " (" + found.deep + ": this check does not read past that, and one it does not read may name this file)");
         }
-        return new LinkedNames.Found(hits, maybe, moved, List.of());
+        Set<String> unread = new LinkedHashSet<>();
+        for (Unread u : found.unread) unread.add(unread(u.config(), u.key()));
+        return new LinkedNames.Found(hits, maybe, moved, List.copyOf(unread));
+    }
+
+    // The line of obligation 2 for a value of a Vitest configuration that this check cannot read.
+    static String unread(String config, String key) {
+        return config + " (this check cannot read its " + key + ", which may name any file of the change)";
     }
 
     // What LinkedNames says of a changed file, and why the name it is read under counts.
@@ -234,7 +240,7 @@ final class NamedFiles {
     // setupFiles and globalSetup from its project's folder (its root): the configuration's folder, or the folder its root key names. Node and
     // Maven join a path to a folder as text and take out . and .. so; the file at the path is then read through the links of the system.
     private static void vitest(Tree t, Found found) {
-        List<String> tops = t.holding(CONFIG, List.of(""), "*vite.config.*", "*vitest.config.*", "*vitest.workspace.*");
+        List<String> tops = t.holding(CONFIG, List.of(""), "*vite.config.*", "*vitest.config.*", "*vitest.workspace.*", "*vitest.projects.*");
         if (tops.isEmpty()) return;
         Map<String, String> read = t.texts(tops);
         Map<String, Node> nodes = new LinkedHashMap<>();
@@ -303,7 +309,8 @@ final class NamedFiles {
     // The folders of a node, with its roots read; a root it cannot read goes to unread.
     private static Bases bases(Node n, List<Unread> unread) {
         Js js = n.js;
-        Set<String> own = new LinkedHashSet<>(List.of(GradleBuilds.folder(n.path)));
+        Set<String> own = new LinkedHashSet<>();
+        if (n.config || !n.path.endsWith(".json") || n.from.isEmpty()) own.add(GradleBuilds.folder(n.path));
         if (!n.config) own.addAll(n.from);
         boolean set = KEYS.stream().anyMatch(k -> !js.keys(key(k), true).isEmpty()) || !js.keys(PROJECTS, true).isEmpty() || !js.keys(EXTENDS, false).isEmpty();
         Set<String> roots = new LinkedHashSet<>(), all = new LinkedHashSet<>(own);
@@ -320,7 +327,7 @@ final class NamedFiles {
                 }
             }
             if (rs == null) {
-                unread.add(new Unread(n.path, "root (the folder it reads its setup files from)", List.copyOf(all)));
+                unread.add(new Unread(n.path, "root"));
                 break;
             }
         }
@@ -353,16 +360,15 @@ final class NamedFiles {
         Js js = n.js;
         String home = GradleBuilds.folder(n.path);
         for (String spec : js.imports()) {
-            if (spec == null) unread.add(new Unread(n.path, "import", b.all()));
+            if (spec == null) unread.add(new Unread(n.path, "import"));
             else if (spec.equals(".") || spec.equals("..") || spec.startsWith("./") || spec.startsWith("../")) {
-                String m = module(t, normal(join(home, spec)));
-                if (m != null) out.add(new Edge(m, false, true, "a file that " + n.path + " imports", home));
+                for (String m : module(t, normal(join(home, spec)))) out.add(new Edge(m, false, true, "a file that " + n.path + " imports", home));
             }
         }
         for (int at : js.keys(EXTENDS, false)) {
             if (js.word(js.next(at), "true") || js.word(js.next(at), "false")) continue;
             List<String> v = js.value(at);
-            if (v == null) unread.add(new Unread(n.path, "extends", b.all()));
+            if (v == null) unread.add(new Unread(n.path, "extends"));
             else for (String s : v) reach(t, s, b, false, "a configuration that " + n.path + " names with extends", out);
         }
         List<List<String>> lists = new ArrayList<>();
@@ -380,7 +386,7 @@ final class NamedFiles {
         for (int i = 0; i < lists.size(); i++) {
             String why = "a configuration that " + n.path + (keys.get(i).equals("list of projects") ? " names as a project" : " names with " + keys.get(i));
             if (lists.get(i) == null) {
-                unread.add(new Unread(n.path, keys.get(i), b.all()));
+                unread.add(new Unread(n.path, keys.get(i)));
                 continue;
             }
             for (String s : lists.get(i)) {
@@ -395,7 +401,7 @@ final class NamedFiles {
                 for (String g : List.copyOf(new LinkedHashSet<>(concat(certain.keySet(), may.keySet())))) {
                     Pattern glob = glob(g);
                     if (glob == null) {
-                        unread.add(new Unread(n.path, keys.get(i), b.all()));
+                        unread.add(new Unread(n.path, keys.get(i)));
                         break;
                     }
                     String base = certain.containsKey(g) ? certain.get(g) : may.get(g);
@@ -419,18 +425,19 @@ final class NamedFiles {
         for (String f : concat(certain.keySet(), may.keySet())) if (!f.isEmpty() && t.file(f)) out.add(new Edge(f, config, certain.containsKey(f), why, certain.getOrDefault(f, may.get(f))));
     }
 
-    // The file Vite reads for a path a module imports: the path, the path of a .ts file for one of a .js file, the path with one of its endings,
-    // or the file index with one of them in the folder of the path; null where none is a file.
-    private static String module(Tree t, String path) {
-        if (path == null) return null;
+    // The files Vite may read for a path a module imports: the path, the path of a .ts file for one of a .js file, the path with one of its
+    // endings, and the file index with one of them in the folder of the path, each where it is a file.
+    private static List<String> module(Tree t, String path) {
+        if (path == null) return List.of();
         List<String> tries = new ArrayList<>();
         if (!path.isEmpty()) tries.add(path);
         Matcher js = Pattern.compile("(.*)\\.([cm]?)js(x?)").matcher(path);
         if (js.matches()) tries.add(js.group(1) + "." + js.group(2) + "ts" + js.group(3));
         for (String ext : EXTENSIONS) if (!path.isEmpty()) tries.add(path + ext);
         for (String ext : EXTENSIONS) tries.add(join(path, "index" + ext));
-        for (String p : tries) if (t.file(p)) return p;
-        return null;
+        List<String> out = new ArrayList<>();
+        for (String p : tries) if (t.file(p) && !out.contains(p)) out.add(p);
+        return out;
     }
 
     // A glob of the signs * (in one part of a path), ** (any parts) and {a,b} as a pattern of paths; null for any other sign.
@@ -459,43 +466,29 @@ final class NamedFiles {
         return braces == 0 ? Pattern.compile(re.toString()) : null;
     }
 
-    // The setup files a node names, from its folders: certain where the node is certain and its folders give one path, may otherwise.
+    // The setup files a node names, from its folders: certain where the node is certain and its folders give one path, may otherwise. Each
+    // other place where setupFiles or globalSetup stands (a key whose value it cannot read, a name, a string, a template, what it takes for a
+    // comment or a regular expression) is a value this check cannot read, and so is a \ in code, which may write a name.
     private static void setup(Node n, Found found) {
         Js js = n.js;
         Bases b = n.bases;
-        for (String k : KEYS) {
-            for (int at : js.keys(key(k), true)) {
-                List<String> paths = js.value(at);
-                if (paths == null) {
-                    found.unread.add(new Unread(n.path, k, b.all()));
-                    continue;
-                }
-                String why = "a setup file that " + n.path + " names with " + k;
-                for (String p : paths) {
-                    Map<String, String> certain = new LinkedHashMap<>(), may = new LinkedHashMap<>();
-                    targets(p, b, n.sure, certain, may);
-                    for (String c : certain.keySet()) name(c, found.named, why);
-                    for (Map.Entry<String, String> m : may.entrySet())
-                        name(m.getKey(), found.hidden, why + (n.sure ? "" : ", and this check is not certain that Vitest reads " + n.path) + may(m.getValue()));
-                }
+        for (Matcher w = WORD.matcher(js.text); w.find();) {
+            String k = w.group(1);
+            List<String> paths = js.given(w.start(), w.end());
+            if (paths == null) {
+                found.unread.add(new Unread(n.path, k));
+                continue;
+            }
+            String why = "a setup file that " + n.path + " names with " + k;
+            for (String p : paths) {
+                Map<String, String> certain = new LinkedHashMap<>(), may = new LinkedHashMap<>();
+                targets(p, b, n.sure, certain, may);
+                for (String c : certain.keySet()) name(c, found.named, why);
+                for (Map.Entry<String, String> m : may.entrySet())
+                    name(m.getKey(), found.hidden, why + (n.sure ? "" : ", and this check is not certain that Vitest reads " + n.path) + may(m.getValue()));
             }
         }
-        String text = js.text;
-        for (Matcher w = WORD.matcher(text); w.find();) {
-            if (js.code(w.start()) || js.quotedKey(w.start(), w.end())) continue;
-            int from = w.end(), eol = text.indexOf('\n', from);
-            if (from < text.length() && (text.charAt(from) == '\'' || text.charAt(from) == '"')) from++;
-            Js line = Js.scan(text.substring(from, Math.max(from, eol < 0 ? text.length() : eol)));
-            int k = line.next(0);
-            if (!line.assigns(k)) continue;
-            List<String> paths = line.value(k + 1);
-            if (paths == null) continue;
-            for (String p : paths)
-                for (String f : b.all()) {
-                    String n2 = normal(join(f, p));
-                    if (n2 != null) name(n2, found.hidden, n.path + " names it with " + w.group(1) + " where this check reads a comment or a string");
-                }
-        }
+        if (js.escaped()) found.unread.add(new Unread(n.path, "names written with a \\ escape"));
     }
 
     private static String may(String folder) {
@@ -706,6 +699,22 @@ final class NamedFiles {
             return s != null && s.end() == end + 1 && next(s.end()) < text.length() && text.charAt(next(s.end())) == ':';
         }
 
+        // The strings given to a key that stands at start, in code or in quotes, with : or =; null where it is not given a value read so.
+        List<String> given(int start, int end) {
+            int after;
+            if (code(start)) after = end;
+            else if (quotedKey(start, end)) after = end + 1;
+            else return null;
+            int k = next(after);
+            return assigns(k) ? value(k + 1) : null;
+        }
+
+        // Whether a \ stands in code: outside strings, templates, regular expressions and comments, where it writes a character of a name.
+        boolean escaped() {
+            for (int i = 0; i < text.length(); i++) if (kind[i] == CODE && text.charAt(i) == '\\') return true;
+            return false;
+        }
+
         // Whether the code at k gives a value: a : or an = (not ==, not =>).
         boolean assigns(int k) {
             if (k >= text.length() || !code(k)) return false;
@@ -739,8 +748,7 @@ final class NamedFiles {
             if (text.charAt(i) == '[') {
                 int end = close(i);
                 if (end < 0) return null;
-                int k = next(end + 1);
-                if (k < n && ",;)}]".indexOf(text.charAt(k)) < 0 && !text.substring(end + 1, k).contains("\n")) return null;
+                if (!ends(end)) return null;
                 int from = i + 1, depth = 0;
                 for (int j = i + 1; j <= end; j++) {
                     if (!code(j)) continue;
@@ -804,11 +812,11 @@ final class NamedFiles {
                 Str s = strings.get(start);
                 int p = start - 1;
                 while (p >= 0 && (kind[p] == COMMENT || kind[p] == CODE && Character.isWhitespace(text.charAt(p)))) p--;
-                if (p < 0 || kind[p] != CODE || s.value() == null || s.computed()) continue;
+                if (p < 0 || kind[p] != CODE) continue;
                 int w = p;
                 while (w >= 0 && kind[w] == CODE && (Character.isLetterOrDigit(text.charAt(w)) || text.charAt(w) == '_' || text.charAt(w) == '$')) w--;
                 String word = text.substring(w + 1, p + 1);
-                if ((word.equals("from") || word.equals("import")) && (w < 0 || text.charAt(w) != '.')) out.add(s.value());
+                if ((word.equals("from") || word.equals("import")) && (w < 0 || text.charAt(w) != '.')) out.add(s.value() == null || s.computed() ? null : s.value());
             }
             for (Matcher m = DYNAMIC.matcher(text); m.find();) {
                 if (!code(m.start())) continue;
@@ -844,7 +852,7 @@ final class NamedFiles {
             if (i >= text.length()) return null;
             if (text.charAt(i) != '[' || !code(i)) return value(at);
             int end = close(i);
-            if (end < 0) return null;
+            if (end < 0 || !ends(end)) return null;
             List<String> out = new ArrayList<>();
             int from = i + 1, depth = 0;
             for (int j = i + 1; j <= end; j++) {
@@ -872,6 +880,17 @@ final class NamedFiles {
             for (int i = k; i < j; i++) code.append(kind[i] == CODE ? text.charAt(i) : ' ');
             String c = code.toString().strip();
             return c.matches("(?s)[\\w$.]+\\s*\\(\\s*\\{.*") || c.matches("(?s)(?:async\\s+)?(?:function\\b.*|\\([^)]*\\)\\s*=>.*|[\\w$]+\\s*=>.*)");
+        }
+
+        // Whether the value that ends at end ends there: a , ; ) } or ] follows, or the end of the text, or, on a new line, a statement (a word
+        // that does not go on with the value, as as, satisfies, in and instanceof do).
+        private boolean ends(int end) {
+            int k = next(end + 1);
+            if (k >= text.length() || ",;)}]".indexOf(text.charAt(k)) >= 0) return true;
+            if (!text.substring(end + 1, k).contains("\n") || !Character.isJavaIdentifierStart(text.charAt(k))) return false;
+            int w = k;
+            while (w < text.length() && Character.isJavaIdentifierPart(text.charAt(w))) w++;
+            return !Set.of("as", "satisfies", "in", "instanceof").contains(text.substring(k, w));
         }
 
         // The place of the bracket that closes the one at i, or -1.
