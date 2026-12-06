@@ -404,6 +404,17 @@ the file it puts at a named path. Any other link that the change changes, and a 
 whose target the commit does not hold for sure, make obligation 2 `unknown` as they do for a name
 of the list, whatever the files named.
 
+Maven also takes the lines of a `.mvn/maven.config` as its arguments, read from the folder that
+holds `.mvn`. The file that it names with `-f` or `--file` (`-f X`, `-fX`, `--file X`,
+`--file=X`; a folder means its `pom.xml`) is the POM: it is a build file, and the parents and
+modules it names are read as those of a `pom.xml` are. Any other value there that names a file
+the commit holds (a settings or toolchains file, a file that a `-D` property names) makes that
+file a build file too; a value of `-P`, `-T`, `-pl`, `-rf` or `-b` names no file. Obligation 2 is
+`unknown` for every changed file that it does not find violated otherwise where a
+`.mvn/maven.config` names with `-f` a file the commit does not hold, gives `-f` no file, names a
+folder of the repository in another value, or holds a line with a quote, a `$` or a `\`, as this
+check does not read such a line for sure. A line that starts with `#` is not read.
+
 Exit code, for a mandate that was judged: 1 when scope is `OUTSIDE` or any obligation is
 `violated`; 0 otherwise. A mandate that cannot be read or is not valid is not judged: the
 verifier stops with exit code 3 and no verdict. `unknown`
@@ -431,9 +442,9 @@ give for it. The kit replays them on every run of its own check.
 - That no file the build reads changed. Obligation 2 knows build files by their names, included
   builds by their settings files, the files a Vitest configuration reads by what it imports,
   extends and names as projects (read as text: what that reading does not see is listed above),
-  Vitest setup files by `setupFiles` and `globalSetup`, and parent and module POMs by the
-  `pom.xml` that names them; a file that a build script or a Vitest
-  configuration reads by its own code (a properties file, a script applied under a name that does
+  Vitest setup files by `setupFiles` and `globalSetup`, parent and module POMs by the `pom.xml`
+  that names them, and the POM and other files by the `.mvn/maven.config` that names them; a
+  file that a build script or a Vitest configuration reads by its own code (a properties file, a script applied under a name that does
   not end in `.gradle`, a version catalog under another name, a file a configuration reads with
   `fs`), a file that a setup file imports, and a file that another key of the configuration names
   (an `alias`, a custom `environment`, a snapshot serializer) are not build files to it.

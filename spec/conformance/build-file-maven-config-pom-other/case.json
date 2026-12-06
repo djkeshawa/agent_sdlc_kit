@@ -1,0 +1,23 @@
+{
+  "title": "A POM that .mvn/maven.config does not name",
+  "shows": "A change to other.xml, which neither .mvn/maven.config nor a POM names, keeps obligation 2 satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "The file that it names with `-f` or `--file` (`-f X`, `-fX`, `--file X`, `--file=X`; a folder means its `pom.xml`) is the POM: it is a build file, and the parents and modules it names are read as those of a `pom.xml` are."
+  ],
+  "mandate": "build-file-maven-config-pom-other",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

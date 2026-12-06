@@ -1,0 +1,24 @@
+{
+  "title": "The POM that .mvn/maven.config names with -f",
+  "shows": "A change to project.xml, which .mvn/maven.config names with -f, violates obligation 2: Maven builds the project with that file as its POM.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "The file that it names with `-f` or `--file` (`-f X`, `-fX`, `--file X`, `--file=X`; a folder means its `pom.xml`) is the POM: it is a build file, and the parents and modules it names are read as those of a `pom.xml` are.",
+    "`violated` when one changed."
+  ],
+  "mandate": "build-file-maven-config-pom",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

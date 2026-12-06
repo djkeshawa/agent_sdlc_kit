@@ -21,7 +21,7 @@ import sdlc.util.Proc;
 
 // Files that a file of the list names, which the test run reads with it: the files a Vitest or Vite configuration reads (what it imports, what
 // it extends, the configurations it names as projects, in turn) and the setup files these name with setupFiles or globalSetup, and the parent
-// and module POMs a pom.xml names under another name, parent after parent. Read from the trees before and after the change; a named file is also
+// and module POMs a pom.xml names under another name, parent after parent, and the POM and other files a .mvn/maven.config names. Read from the trees before and after the change; a named file is also
 // read under the names links give it, as LinkedNames reads a name of the list.
 final class NamedFiles {
     private NamedFiles() {}
@@ -35,6 +35,11 @@ final class NamedFiles {
     private static final Pattern WORKSPACE = Pattern.compile("(?:.*/)?vitest\\.(?:workspace|projects)\\.[^/]+");
     private static final Pattern SCRIPT = Pattern.compile(".*\\.(?:[cm]?[jt]sx?|json)");
     private static final Pattern POM = Pattern.compile("(?:.*/)?pom\\.xml");
+    private static final Pattern MAVEN_CONFIG = Pattern.compile("(?:.*/)?\\.mvn/maven\\.config");
+    private static final Pattern UNSURE = Pattern.compile(".*[\"'`$\\\\].*");
+    private static final Set<String> NOT_F = Set.of("-fae", "-ff", "-fn", "-fos");
+    private static final Set<String> NO_PATH = Set.of("-P", "--activate-profiles", "-T", "--threads", "-pl", "--projects", "-rf", "--resume-from", "-b", "--builder");
+    private static final List<String> FILE_OPTIONS = List.of("-gs", "-gt", "-s", "-t");
     private static final List<String> KEYS = List.of("setupFiles", "globalSetup");
     private static final Pattern WORD = Pattern.compile("(?<![\\w$])(setupFiles|globalSetup)(?![\\w$])");
     private static final Pattern ROOT = Pattern.compile("(?<![\\w$])root(?![\\w$])");
@@ -52,7 +57,7 @@ final class NamedFiles {
     private static final class Found {
         final Map<String, String> named = new LinkedHashMap<>(), hidden = new LinkedHashMap<>();
         final List<Unread> unread = new ArrayList<>();
-        String deep;
+        String deep, doubt;
     }
 
     // listed: changed paths that a file of the list names; maybe: changed paths it may name; violated: links the change moves that put a named
@@ -68,7 +73,7 @@ final class NamedFiles {
         }
         Map<String, String> hits = new LinkedHashMap<>(), maybe = new LinkedHashMap<>();
         List<String> violated = new ArrayList<>();
-        if (found.named.isEmpty() && found.hidden.isEmpty() && found.unread.isEmpty() && found.deep == null) return new LinkedNames.Found(hits, maybe, violated, List.of());
+        if (found.named.isEmpty() && found.hidden.isEmpty() && found.unread.isEmpty() && found.deep == null && found.doubt == null) return new LinkedNames.Found(hits, maybe, violated, List.of());
         LinkedNames.Found linked = found.named.isEmpty() ? new LinkedNames.Found(Map.of(), Map.of(), List.of(), List.of())
                 : LinkedNames.of(change, found.named::containsKey, n -> null);
         for (String m : linked.violated()) violated.add(why(m, found.named));
@@ -78,6 +83,7 @@ final class NamedFiles {
             else if (linked.listed().containsKey(p)) hits.put(p, why(linked.listed().get(p), found.named));
             else if (found.hidden.containsKey(p)) maybe.put(p, p + " (" + found.hidden.get(p) + ")");
             else if (found.deep != null) maybe.put(p, p + " (" + found.deep + ": this check does not read past that, and one it does not read may name this file)");
+            else if (found.doubt != null) maybe.put(p, p + " (" + found.doubt + ": it may name this file)");
         }
         Set<String> unread = new LinkedHashSet<>();
         for (Unread u : found.unread) unread.add(unread(u.config(), u.key()));
@@ -509,7 +515,8 @@ final class NamedFiles {
     private static void maven(Tree t, Found found) {
         Deque<String[]> todo = new ArrayDeque<>();
         Map<String, Integer> depth = new HashMap<>();
-        List<String> poms = t.holding(POM, List.of("relativePath", "module", "subproject"), "*pom.xml");
+        List<String> poms = new ArrayList<>(t.holding(POM, List.of("relativePath", "module", "subproject"), "*pom.xml"));
+        for (String pom : mavenConfig(t, found)) if (!poms.contains(pom)) poms.add(pom);
         Map<String, String> read = t.texts(poms);
         for (String pom : poms) {
             depth.put(pom, 0);
@@ -535,6 +542,70 @@ final class NamedFiles {
                 todo.add(new String[] {next, named ? root : next});
             }
         }
+    }
+
+    // Maven takes the lines of .mvn/maven.config as arguments, read from the folder that holds .mvn: the file it names with -f or --file is the
+    // POM (a folder means its pom.xml), returned to be read as a pom.xml is; any other value that names a file of the tree makes that file a build
+    // file. What this check cannot be sure of there (an -f the tree does not hold, a folder, quotes, $ or \) is a doubt on every changed file.
+    private static List<String> mavenConfig(Tree t, Found found) {
+        List<String> configs = new ArrayList<>(t.holding(MAVEN_CONFIG, List.of("-"), "*maven.config"));
+        for (Link l : t.links) if ((l.path().equals(".mvn") || l.path().endsWith("/.mvn")) && t.file(l.path() + "/maven.config")) configs.add(l.path() + "/maven.config");
+        Map<String, String> texts = t.texts(configs);
+        List<String> poms = new ArrayList<>();
+        for (String config : configs) {
+            String text = texts.containsKey(config) ? texts.get(config) : t.text(config), home = GradleBuilds.folder(GradleBuilds.folder(config));
+            if (text == null) continue;
+            List<String> args = new ArrayList<>();
+            for (String line : text.split("\n")) {
+                String l = line.strip();
+                if (l.isEmpty() || l.startsWith("#")) continue;
+                if (UNSURE.matcher(l).matches()) doubt(found, config + " holds a line this check cannot read for sure");
+                else args.addAll(List.of(l.split("\\s+")));
+            }
+            for (int i = 0; i < args.size(); i++) {
+                String a = args.get(i), name = a.indexOf('=') < 0 ? a : a.substring(0, a.indexOf('='));
+                String option = null, value = null;
+                if (name.startsWith("--") && name.length() >= 4 && "--file".startsWith(name)) {
+                    option = "--file";
+                    value = name.equals(a) ? null : a.substring(name.length() + 1);
+                } else if (a.startsWith("-f") && !a.startsWith("--") && !NOT_F.contains(a)) {
+                    option = "-f";
+                    value = a.length() == 2 ? null : a.substring(a.startsWith("-f=") ? 3 : 2);
+                }
+                if (option != null) {
+                    if (value == null && i + 1 < args.size()) value = args.get(++i);
+                    if (value == null) {
+                        doubt(found, config + " gives " + option + " no file");
+                        continue;
+                    }
+                    String n = value.startsWith("/") ? null : normal(join(home, value)), pom = n == null ? null : t.folder(n) ? join(n, "pom.xml") : n;
+                    if (pom == null || !t.file(pom)) doubt(found, config + " names " + value + " with " + option + ", which the commit does not hold as a file");
+                    else {
+                        if (!POM.matcher(pom).matches()) found.named.putIfAbsent(pom, "the POM that " + config + " names with " + option);
+                        poms.add(pom);
+                    }
+                    continue;
+                }
+                if (NO_PATH.contains(a)) {
+                    i++;
+                    continue;
+                }
+                List<String> values = new ArrayList<>(List.of(a));
+                if (!name.equals(a)) values.add(a.substring(name.length() + 1));
+                for (String o : FILE_OPTIONS) if (a.startsWith(o) && a.length() > o.length()) values.add(a.substring(o.length()));
+                for (String v : values) {
+                    String n = v.isEmpty() || v.startsWith("-") || v.startsWith("/") ? null : normal(join(home, v));
+                    if (n == null) continue;
+                    if (t.file(n)) found.named.putIfAbsent(n, "a file that " + config + " names");
+                    else if (t.folder(n)) doubt(found, config + " names the folder " + (n.isEmpty() ? "at the top of the repository" : n) + ", and this check does not read which of its files the build reads");
+                }
+            }
+        }
+        return poms;
+    }
+
+    private static void doubt(Found found, String why) {
+        if (found.doubt == null) found.doubt = why;
     }
 
     private static String join(String folder, String path) {

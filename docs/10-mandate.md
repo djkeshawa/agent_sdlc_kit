@@ -243,6 +243,14 @@ names them. The check reads two kinds, in the files as they are before the chang
   `unknown`. A `relativePath` that leaves the repository or names no file in it names nothing
   (Maven then takes the parent from a repository), and a `relativePath` or `module` in an XML
   comment is not read.
+- **The POM that `.mvn/maven.config` names.** Maven takes the lines of `.mvn/maven.config` as
+  its arguments. Say it holds the two lines `-f` and `project.xml`: then `project.xml` is the
+  POM, and a change to it changes the build as much as a change to `pom.xml` would. So it makes
+  the line `violated`: `project.xml (the POM that .mvn/maven.config names with -f)`, and the
+  parent and modules `project.xml` names count as a `pom.xml`'s do. Any other file the config
+  names (a settings file after `-s`, a file a `-D` property names) counts too. Where the check
+  cannot be sure what the config names (an `-f` file the commit does not hold, a folder, a line
+  with a quote, `$` or `\`), the line is `unknown` for every change, and the tests do not run.
 
 Both are read through links the way the names of the list are: when `lnk` is a link to `real`
 and the configuration names `./lnk/setup.js`, a change to `real/setup.js` counts, and so does a

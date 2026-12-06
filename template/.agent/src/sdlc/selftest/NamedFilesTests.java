@@ -38,10 +38,12 @@ final class NamedFilesTests {
         Path deep = Files.createTempDirectory("sdlc-deeppoms").toRealPath();
         Path reach = Files.createTempDirectory("sdlc-vitestreach").toRealPath();
         Path gate = Files.createTempDirectory("sdlc-vitestgate").toRealPath();
+        Path config = Files.createTempDirectory("sdlc-mavenconfig").toRealPath();
         try {
             Trusted.env = name -> null;
             vitest(vitest);
             maven(maven);
+            mavenConfig(config);
             deep(deep);
             reach(reach);
             gate(gate);
@@ -54,6 +56,7 @@ final class NamedFilesTests {
             delete(deep);
             delete(reach);
             delete(gate);
+            delete(config);
         }
     }
 
@@ -305,6 +308,67 @@ final class NamedFilesTests {
         });
         check("parent poms: a link the change leaves as it is while a link on its way moves counts for the parent it then puts at the name",
                 moved.startsWith("violated") && moved.contains("the change moves where it leads through pmid): pl/p.xml is the parent POM that lp/pom.xml names with relativePath"));
+    }
+
+    // .mvn/maven.config gives Maven arguments: the file it names with -f is the POM, read as a pom.xml is, and any other file it names is a build
+    // file; what this check cannot read for sure there makes obligation 2 unknown.
+    private static void mavenConfig(Path repo) throws IOException {
+        base(repo);
+        write(repo, ".mvn/maven.config", "# the build of the project\n-f\nproject.xml\n-s\nci/settings.xml\n-Dsuite=ci/suite.txt\n-T 1C\n-P\ntest\n-pl\nsrc\n-fae\n");
+        write(repo, "project.xml", pom("  <parent><relativePath>build/parent.xml</relativePath></parent>\n"));
+        write(repo, "build/parent.xml", pom(""));
+        write(repo, "ci/settings.xml", "<settings/>\n");
+        write(repo, "ci/suite.txt", "all\n");
+        write(repo, "b/.mvn/maven.config", "-fapp.xml\n-gsglobal.xml\n");
+        write(repo, "b/app.xml", pom(""));
+        write(repo, "b/global.xml", "<settings/>\n");
+        write(repo, "c/.mvn/maven.config", "--file=c.xml\n");
+        write(repo, "c/c.xml", pom(""));
+        write(repo, "d/.mvn/maven.config", "--file d.xml\n");
+        write(repo, "d/d.xml", pom(""));
+        write(repo, "e/.mvn/maven.config", "-f\nsub\n");
+        write(repo, "e/sub/pom.xml", pom("  <modules><module>m.xml</module></modules>\n"));
+        write(repo, "e/sub/m.xml", pom(""));
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+
+        String pomOf = said(repo, r -> write(r, "project.xml", pom("<build><testResources/></build>\n")));
+        check("maven.config: a change to the file .mvn/maven.config names with -f violates obligation 2, with the file and why",
+                pomOf.startsWith("violated") && pomOf.contains("project.xml (the POM that .mvn/maven.config names with -f)"));
+        check("maven.config: that file is read as a pom.xml is: its parent counts",
+                said(repo, r -> write(r, "build/parent.xml", pom("x"))).contains("build/parent.xml (the parent POM that project.xml names with relativePath)"));
+        check("maven.config: a settings file it names counts", said(repo, r -> write(r, "ci/settings.xml", "x\n")).contains("ci/settings.xml (a file that .mvn/maven.config names)"));
+        check("maven.config: and a file a property names", said(repo, r -> write(r, "ci/suite.txt", "x\n")).contains("ci/suite.txt (a file that .mvn/maven.config names)"));
+        check("maven.config: -fX, read from the folder that holds .mvn", said(repo, r -> write(r, "b/app.xml", pom("x"))).contains("b/app.xml (the POM that b/.mvn/maven.config names with -f)"));
+        check("maven.config: -gsX", said(repo, r -> write(r, "b/global.xml", "x\n")).contains("b/global.xml (a file that b/.mvn/maven.config names)"));
+        check("maven.config: --file=X", said(repo, r -> write(r, "c/c.xml", pom("x"))).contains("c/c.xml (the POM that c/.mvn/maven.config names with --file)"));
+        check("maven.config: --file X on one line", said(repo, r -> write(r, "d/d.xml", pom("x"))).contains("d/d.xml (the POM that d/.mvn/maven.config names with --file)"));
+        check("maven.config: -f with a folder means its pom.xml, whose modules count",
+                said(repo, r -> write(r, "e/sub/m.xml", pom("x"))).contains("e/sub/m.xml (a module POM that e/sub/pom.xml names with module)"));
+        check("maven.config: an ordinary change beside them is satisfied (-fae, -T 1C, profiles and projects name no file)",
+                said(repo, r -> write(r, "src/app.txt", "more\n")).startsWith("satisfied"));
+
+        String gone = alone(repo, "u/.mvn/maven.config", "-f\ngone.xml\n", r -> write(r, "src/app.txt", "more\n"));
+        check("maven.config: an -f the commit does not hold makes obligation 2 unknown for every change",
+                gone.startsWith("unknown") && gone.contains("src/app.txt (u/.mvn/maven.config names gone.xml with -f, which the commit does not hold as a file: it may name this file)"));
+        String quoted = alone(repo, "q/.mvn/maven.config", "-Dx=\"a b\"\n", r -> write(r, "src/app.txt", "more\n"));
+        check("maven.config: a line with quotes is not read for sure", quoted.startsWith("unknown")
+                && quoted.contains("src/app.txt (q/.mvn/maven.config holds a line this check cannot read for sure: it may name this file)"));
+        check("maven.config: nor one with a $", alone(repo, "q/.mvn/maven.config", "-Drevision=${env.REV}\n", r -> write(r, "src/app.txt", "more\n")).startsWith("unknown"));
+        String bare = alone(repo, "q/.mvn/maven.config", "-f\n", r -> write(r, "src/app.txt", "more\n"));
+        check("maven.config: an -f with no file after it", bare.startsWith("unknown") && bare.contains("q/.mvn/maven.config gives -f no file"));
+        write(repo, "q/repo/lib.jar", "jar\n");
+        String folder = alone(repo, "q/.mvn/maven.config", "-Dmaven.repo.local=repo\n", r -> write(r, "q/repo/lib.jar", "x\n"));
+        check("maven.config: a folder it names makes obligation 2 unknown", folder.startsWith("unknown") && folder.contains("q/.mvn/maven.config names the folder q/repo"));
+
+        if (!linksMade(repo)) return;
+        write(repo, "real/maven.config", "-f\nlinked.xml\n");
+        link(repo, "l/.mvn", "../real");
+        write(repo, "l/linked.xml", pom(""));
+        commit(repo, "a linked .mvn");
+        check("maven.config: one in a .mvn that is a link is read too",
+                said(repo, r -> write(r, "l/linked.xml", pom("x"))).contains("l/linked.xml (the POM that l/.mvn/maven.config names with -f)"));
     }
 
     // Parents are followed 16 files deep: the 16th is read, and one past it makes obligation 2 unknown.
