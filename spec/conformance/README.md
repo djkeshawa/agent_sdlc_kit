@@ -43,6 +43,7 @@ mandates lock a test by its git blob id, so a changed line ending changes the ve
 | `alsoApproved` | no | The ids of other mandates of `base/` that are approved as `base/` has them, before the base is committed (step 2) |
 | `links` | no | Links made in the base, before it is committed (step 2): an object whose keys are the links' paths, none of them a path of `base/` or `change/`, and whose values are the relative paths they lead to |
 | `packages` | no, and only when `runner` is `vitest` | Packages of the repository that the install links into `node_modules`, as npm does for workspaces (step 10): an object whose keys are package names (`@repo/test-config`) and whose values are folders of `base/` that hold a `package.json` |
+| `installed` | no, and only with `packages` | Files of packages installed from a registry, which the install writes into the case's own `node_modules` (step 10): an object whose keys are paths inside `node_modules` (`bridge/index.ts`) and whose values are the files' text. git does not track them |
 | `expect` | yes | The verdict, below |
 
 `expect`:
@@ -116,7 +117,9 @@ A case that runs tests needs its build tool:
   as the kit does. The case's `.gitignore` ignores `node_modules`: nothing else may be left in
   the working tree. A case with `packages` needs a `node_modules` folder of its own: a link to
   each entry of a folder that holds Vitest, and for each package of `packages` a relative link to
-  its folder (`node_modules/@repo/test-config` to `../../packages/test-config`).
+  its folder (`node_modules/@repo/test-config` to `../../packages/test-config`). A case with
+  `installed` also gets those files, written into that `node_modules` folder, never through one
+  of its links.
 
 The expected verdicts do not depend on the versions the kit uses, with these exceptions:
 
@@ -395,6 +398,8 @@ case, and obligation 4 is absent unless the mandate has `mustStayTrue`.
 | `vitest-witness-reads-what-code-returned` | vitest | Before the change the code returns `undefined` and the test reads a property of it: not told from a call of what did not exist, obligation 5 `unknown` | "The report does not tell a test that calls what does not exist from one that reads what the code returned, ..." |
 | `vitest-start-config-imports-package` | vitest | `vitest.config.js` imports `@repo/test-config` by name, which `node_modules` links to `packages/test-config` (`packages`); the change gives it an alias that swaps the module the locked test checks. Vitest, started on the code before the change, loads `packages/test-config/index.js` of the copy: obligation 2 `violated`, and no file of the change runs in the start | the row of obligation 2 |
 | `vitest-start-config-imports-package-kept` | vitest | The same, with `packages/test-config` left alone and the price broken: obligation 2 `satisfied`, obligation 4 `violated` | the same |
+| `vitest-start-installed-imports-package` | vitest | `vitest.workspace.js` imports the installed package `bridge` (`installed`), written in TypeScript, so that Vite's own loader and not Node runs it; `bridge` imports `@repo/b`, which `node_modules` links to `packages/b` of the working folder, and the change gives `packages/b` an alias that swaps the module the locked test checks. The check gives Vitest the copy's `packages/b/index.js`: obligation 2 `violated`, and no file of the change runs in the start | the row of obligation 2 |
+| `vitest-start-installed-imports-package-kept` | vitest | The same, with `packages/b` left alone and the price broken: the working folder's file is answered with the copy's, so obligation 2 is `satisfied` and not `unknown`, and obligation 4 `violated` | the same |
 | `vitest-start-two-projects` | vitest | `api` and `web` are projects of their own under one `vitest.config.js` (`setupFiles: ['./src/setup.js']`); the change edits `web/src/setup.js`, which only Vitest started in `web` loads: obligation 2 `violated` | the same |
 | `vitest-start-two-projects-kept` | vitest | The same, with both setup files left alone and the price of `web` broken: obligation 2 `satisfied`, obligation 4 `violated` | the same |
 | `gradle-scenario-passes` | gradle | As `maven-scenario-passes`, with Gradle's task `test` | the same; "A JVM test file is ..."; "The nearest folder above it that holds ..."; "For Gradle, the verifier runs the task `test` of the test's project, ..." |

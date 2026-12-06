@@ -238,8 +238,9 @@ names them. The check reads two kinds, in the files as they are before the chang
 - **What Vitest says it reads (the start).** When the check runs tests, and the text reading found
   the line `satisfied` (or `unknown` only for values it cannot read), it first asks Vitest. For
   each Vitest project it would run a test in, it starts Vitest once on a copy of the base commit
-  that holds nothing of the change, with a reporter of its own that writes what Vitest read and
-  then ends Vitest before any test file is looked for: no test and no global setup runs. Vitest
+  that holds nothing of the change, from a script of its own: the script reads the configuration as
+  Vitest's command line does (`createVitest`), writes what Vitest read and ends Vitest without
+  starting a run, so no test file is looked for and no test and no global setup runs. Vitest
   reports its configuration file, the files that file imported, the workspace file, and the paths
   it resolved for `setupFiles`, `globalSetup`, `snapshotSerializers`, `runner`,
   `snapshotEnvironment`, `diff`, `workspace`, a custom `pool`, `environment` or coverage provider,
@@ -249,12 +250,20 @@ names them. The check reads two kinds, in the files as they are before the chang
   does not see. A change to `web/src/setup.js` now makes the line `violated`: `web/src/setup.js
   (Vitest loads it with setupFiles, by Vitest's own account of the code before the change)`.
 
-  Two more things keep the change's code out of the start. Node runs with a hook of the check's
-  own, which writes down every file Node loads and refuses any file of your working folder outside
-  `node_modules`. And the copy gets `node_modules` folders of its own: they link the packages you
-  installed, but a package of the repository that `node_modules` links into your working folder
-  (`@repo/test-config` leading to `packages/test-config`) is linked to the same folder of the copy.
-  Say `vitest.config.js` imports `@repo/test-config` and the change edits
+  Two gates keep the change's code out of the start, one in each loader: a hook of the check's own
+  in Node, and a plugin of the check's own in Vite, which reads files that Node does not see (a
+  configuration or a package written in TypeScript). Each writes down every file it is asked for.
+  When it is asked for a file of your working folder outside `node_modules`, it gives the file at
+  the same path in the copy, or refuses it when the copy has none; it never loads your working
+  folder's file, not even one equal to the copy's. Say an installed package `bridge`, written in
+  TypeScript, imports `@repo/b`, and the change edits `packages/b/index.js`: the install's link
+  leads into your working folder, the plugin gives Vitest the copy's `packages/b/index.js`, and the
+  line is `violated`: `packages/b/index.js (Vitest asked for it in the working folder while it
+  started, and the check gave it the copy's file, ...)`. The gates give the guarantee. The copy
+  also gets `node_modules` folders of its own: they link the packages you installed (`.pnpm` is
+  linked whole), but a package of the repository that `node_modules` links into your working
+  folder (`@repo/test-config` leading to `packages/test-config`) is linked to the same folder of
+  the copy. Say `vitest.config.js` imports `@repo/test-config` and the change edits
   `packages/test-config/index.js`: Vitest, started on the copy, loads that package as it was before
   the change, and the line is `violated`: `packages/test-config/index.js (Node loaded it while
   Vitest started, by Vitest's own account of the code before the change)`. The same goes for a
@@ -262,7 +271,9 @@ names them. The check reads two kinds, in the files as they are before the chang
   an import through `#` or a folder's `main`, and `createRequire`. The check removes these folders
   when Vitest ends; your test runs still use your own `node_modules`.
 
-  The line is `unknown`, and no test runs, where Vitest gives no account (not installed, it fails),
+  The line is `unknown`, and no test runs, where Vitest gives no account (not installed, it fails;
+  the line then gives the first line of Vitest's error), where a project has a loader of its own
+  that holds modules (the plugin stands on the configuration's own Vite server only),
   where the configuration it took lies outside the copy (a `vitest.config.js` in the temporary
   folder above the copy is not believed), where it names a folder and the change touches a file in
   it, a file of your working folder that git does not track, or one the change does not touch (the
@@ -283,9 +294,10 @@ names them. The check reads two kinds, in the files as they are before the chang
   import), what a setup file imports, installed packages, a file in `node_modules` that git does
   not track even where it holds the change's code (an install copied from your working folder, a
   package of the repository hard-linked or copied in), files in the folders above the copy, where
-  Node and Vite also look, and a file the configuration reads with `fs`. A Node without
-  `module.registerHooks` and Yarn Plug'n'Play (no `node_modules`) make the line `unknown`. It was
-  proven with Vitest 3.2.4 and Node 26 only.
+  Node and Vite also look, and a file the configuration reads with `fs`, also one it then runs
+  with `eval` (neither Node nor Vite loads it). A Node without `module.registerHooks` and Yarn
+  Plug'n'Play (no `node_modules`) make the line `unknown`. It was proven with Vitest 3.2.4 and
+  Node 26.7 only.
 - **Parent and module POMs under another name.** Maven builds a project with its parent. Say
   `pom.xml` holds `<parent>...<relativePath>build/parent.xml</relativePath></parent>`. A change to
   `build/parent.xml` (one that adds a `testResource` that maps a folder of fixtures into

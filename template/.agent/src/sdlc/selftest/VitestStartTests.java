@@ -191,6 +191,10 @@ final class VitestStartTests {
                 && !s.script().contains(".start(") && s.script().contains("env.VITEST = 'true'") && s.script().contains("env.NODE_ENV ??= 'test'")
                 && s.script().contains("await ctx.initCoverageProvider()") && s.script().contains("exit(0)") && s.script().contains("configFileDependencies")
                 && "1".equals(s.env().get("CI")));
+        check("vitest start: the script calls nothing of Vitest that looks for test files or runs them, and a vitest/node without createVitest gives no account",
+                s != null && s.script().contains("if (typeof api.createVitest !== 'function') failed('vitest/node has no createVitest');")
+                && !java.util.regex.Pattern.compile("startVitest|\\.(start|init|standalone|collect|listFiles|globTestSpecifications|runFiles|rerunFiles|runTestSpecifications"
+                        + "|rerunTestSpecifications|mergeReports|clean|cleanCoverage)\\(").matcher(s.script()).find());
         check("vitest start: its plugin goes first on the root server and refuses a file of the working folder in resolveId, load and transform",
                 s != null && s.script().contains("enforce: 'pre'") && s.script().contains("this.resolve(source, importer, { ...options, skipSelf: true })")
                 && s.script().contains("load(id) { gate(id); return null; }") && s.script().contains("transform(code, id) { gate(id); return null; }")
@@ -270,10 +274,51 @@ final class VitestStartTests {
     }
 
     // The hook in Node: what it refused and what it saw loaded, Vitest's own loader, and where the start is not safe to make.
+    // The hook as Node runs it: a file of the working folder that the copy holds is answered with the copy's file, one the copy lacks is refused.
+    private static void hookRuns(String hooks) throws IOException {
+        Path dir = Files.createTempDirectory("sdlc-hook").toRealPath();
+        try {
+            if (Proc.run(dir, "node", "--version").code() == 127) {
+                System.out.println("(the check's hook was not run: node is not on the PATH)");
+                return;
+            }
+            Path work = dir.resolve("work"), copy = dir.resolve("copy"), own = dir.resolve("own"), list = own.resolve("loaded.txt");
+            Files.createDirectories(work.resolve("node_modules/dep"));
+            Files.createDirectories(copy);
+            Files.createDirectories(own);
+            Files.writeString(work.resolve("same.mjs"), "export default 'work';\n");
+            Files.writeString(copy.resolve("same.mjs"), "export default 'work';\n");
+            Files.writeString(work.resolve("changed.mjs"), "export default 'change';\n");
+            Files.writeString(copy.resolve("changed.mjs"), "export default 'base';\n");
+            Files.writeString(work.resolve("added.mjs"), "export default 'added';\n");
+            Files.writeString(work.resolve("node_modules/dep/index.mjs"), "export default 'dep';\n");
+            Files.writeString(own.resolve("hooks.mjs"), hooks);
+            Files.writeString(own.resolve("main.mjs"), "import { join } from 'node:path';\nimport { pathToFileURL } from 'node:url';\n"
+                    + "const at = (f) => pathToFileURL(join(process.env.HOOK_WORK, f)).href;\n"
+                    + "const got = [];\n"
+                    + "for (const f of ['same.mjs', 'changed.mjs', 'added.mjs', 'node_modules/dep/index.mjs']) {\n"
+                    + "  try { got.push((await import(at(f))).default); } catch { got.push('refused'); }\n"
+                    + "}\n"
+                    + "console.log(got.join(' '));\n");
+            Map<String, String> env = Map.of("SDLC_VITEST_LOADED", list.toString(), "SDLC_VITEST_WORK", work.toString(), "SDLC_VITEST_COPY", copy.toString(),
+                    "HOOK_WORK", work.toString(), "NODE_OPTIONS", "");
+            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString());
+            String lines = Files.isRegularFile(list) ? Files.readString(list) : "";
+            check("vitest start: Node's hook gives the copy's file for one of the working folder that the copy holds, also one of equal bytes, refuses one the "
+                    + "copy lacks, and lets an installed package through", p.out().strip().equals("work base refused dep")
+                    && lines.contains("D " + Json.quote(copy.resolve("same.mjs").toString()) + "\n") && lines.contains("D " + Json.quote(copy.resolve("changed.mjs").toString()) + "\n")
+                    && lines.contains("X " + Json.quote(work.resolve("added.mjs").toString()) + "\n") && !lines.contains("L " + Json.quote(work.resolve("same.mjs").toString()))
+                    && !lines.contains("L " + Json.quote(work.resolve("changed.mjs").toString())));
+        } finally {
+            delete(dir);
+        }
+    }
+
     private static void hook(Path repo) throws IOException {
         vitestSays(c -> setup(c));
         ran(repo, r -> {});
         Start s = starts.isEmpty() ? null : starts.get(0);
+        hookRuns(s == null ? "" : s.hooks());
         check("vitest start: Node gets the check's hook, which uses module.registerHooks, writes its list where the check reads it and refuses the working folder",
                 s != null && s.hooks().contains("nodeModule.registerHooks(") && !s.hooks().contains("nodeModule.register(") && s.hooks().contains("includes('node_modules')")
                 && s.env().get("SDLC_VITEST_LOADED") != null && repo.toString().equals(s.env().get("SDLC_VITEST_WORK")) && s.script().contains("fileToModulesMap")

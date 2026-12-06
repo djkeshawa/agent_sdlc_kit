@@ -404,7 +404,7 @@ public final class VitestStart {
         final Set<String> changed;
         final Set<String> violated = new LinkedHashSet<>(), unknown = new LinkedHashSet<>();
         final List<String> missing = new ArrayList<>();
-        // The start's own folder (its reporter and its hook), whose files are not the repository's.
+        // The start's own folder (its script and its hook), whose files are not the repository's.
         Path own;
 
         Reading(Path pure, Set<String> changed) {

@@ -1,0 +1,31 @@
+{
+  "title": "An installed package that imports a package of the repository, which the change edits",
+  "shows": "vitest.workspace.js imports the installed package bridge, written in TypeScript, so Vitest's own loader runs it and not Node; bridge imports @repo/b, which the working folder's node_modules links to packages/b, and the change gives packages/b an alias that swaps the module the locked test checks: the check gives Vitest the copy's packages/b/index.js in place of the working folder's, so the change's code does not run, and obligation 2 is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-installed-imports-package",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/b": "packages/b"
+  },
+  "installed": {
+    "bridge/package.json": "{ \"name\": \"bridge\", \"type\": \"module\", \"main\": \"index.ts\" }\n",
+    "bridge/index.ts": "import b from '@repo/b';\nexport default b;\n"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

@@ -49,8 +49,8 @@ RESULTS = ("satisfied", "violated", "unknown", "not run")
 APPROVALS = ("none", "as-it-is", "then-edited")
 PARTS = ("base", "change", "later", "uncommitted", "case.json")
 TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "runner": str, "delete": list, "alsoApproved": list, "links": dict,
-       "packages": dict, "expect": dict}
-TOP_OPTIONAL = {"runner", "delete", "alsoApproved", "links", "packages"}
+       "packages": dict, "installed": dict, "expect": dict}
+TOP_OPTIONAL = {"runner", "delete", "alsoApproved", "links", "packages", "installed"}
 PACKAGE = re.compile(r"(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
 LISTS = ("delete", "alsoApproved")
 # the runners a case with runTests may name, and the files of its project that each needs in base/: a file that each pattern matches.
@@ -295,6 +295,12 @@ def project(folder, case):
         for name, rel in case["packages"].items():
             if not PACKAGE.fullmatch(name) or not exact(rel, str) or not safe_rel(rel) or not (folder / "base" / rel / "package.json").is_file():
                 raise Broken("case.json: packages links %r to %r, which is not a folder of base/ with a package.json" % (name, rel))
+    if "installed" in case:
+        if "packages" not in case or not case["installed"]:
+            raise Broken("case.json: installed names files of an installed package, and only for a case with packages, whose node_modules is its own")
+        for rel, text in case["installed"].items():
+            if not exact(rel, str) or not safe_rel(rel) or not exact(text, str):
+                raise Broken("case.json: installed writes %r, which is not a path inside node_modules with text" % (rel,))
     if not [rel for rel in files(folder / "base") + files(folder / "change") if TEST_FILE[runner].fullmatch(rel)]:
         raise Broken("runner %s needs a test file in base/ or change/ (%s)" % (runner, TEST_FILE[runner].pattern))
 
@@ -508,6 +514,12 @@ def install(case, repo, runners):
             if at.is_symlink():
                 at.unlink()
             os.symlink(os.path.relpath(repo / rel, at.parent), at)
+        for rel, text in case.get("installed", {}).items():
+            at = repo / "node_modules" / rel
+            if any(p.is_symlink() for p in [at, *at.parents] if p != repo and repo in p.parents):
+                raise Broken("case.json: installed writes %r through a link of node_modules" % rel)
+            at.parent.mkdir(parents=True, exist_ok=True)
+            at.write_text(text, encoding="utf-8")
     r = subprocess.run(["git", "check-ignore", "-q", "node_modules"], cwd=repo, env=ENV)
     if r.returncode != 0:
         raise Broken("the case's .gitignore does not ignore node_modules, so the packages would be part of the change")
