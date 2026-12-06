@@ -576,7 +576,8 @@ without asking them, or takes its settings from.
 | Anything under `.agent/`, but for the three kinds below | `Sdlc.java`, `src/` and `bin/` are the tool and its launchers. `.build/` (the compiled copy) and `local.env` are ignored by git, but a pull request can still commit them, and a pull then puts them in the place of a team member's own. `local.env.example` is what `sdlc setup` copies to a new member's `local.env`: a line such as `JIRA_BASE_URL=...` there becomes their setting, and the tool then sends their token to that address. Every other file there counts as well, so that a file the tool gets later is not missed. `sdlc.yml` and `org.yml` are named under the first reason |
 | `.githooks/` | git runs these scripts at each commit and push |
 | `.github/hooks/` | The hooks of Copilot: which command guards each step of an agent |
-| `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json` | The same for Claude Code and Codex, as `sdlc config apply` writes them |
+| `.claude/settings.json`, `.claude/settings.local.json` | The same for Claude Code, as `sdlc config apply` writes them. Claude Code started in a folder below the root (`services/a`) ran a `SessionStart` hook of `services/a/.claude/settings.json` and loaded none of the root's hooks, so such a file counts in any folder |
+| Anything under `.codex/` | `hooks.json` is the same for Codex. `config.toml` and the agents of `agents/` are read only in a project the member has trusted, and the setup guide tells Codex users to trust it. In a trusted project Codex started the `command` of an MCP server in `config.toml` when the session began, with no question, and took `sandbox_mode = "danger-full-access"` and `approval_policy = "never"` from it. In a project not trusted it used none of these. Codex printed that it ignores `notify` in a project's file |
 | `.vscode/settings.json` | It switches the hooks of Copilot on or off, and lists the commands an agent runs without a question |
 | `.github/skills/`, `.claude/skills/`, `.agents/skills/` | A skill's front matter can allow a command (`allowed-tools: Bash(...)`), and a line of its text can name a command to run (`` !`...` ``). Claude Code runs that command when the skill is used, before the agent makes any tool call, so no hook sees it. `sdlc config apply` copies `.github/skills/` to `.claude/skills/`, and to `.agents/skills/` for Codex |
 | `.claude/commands/` | The same for a command of Claude Code: the member types the command, and the line runs |
@@ -593,18 +594,13 @@ What does not count, and why:
   `.github/instructions/`. An agent reads them as text, and what it does with them goes through
   its tool calls, which the hooks see. The CODEOWNERS file the kit installs sends them to the
   tech leads.
-- The agents as `sdlc config apply` writes them, `.claude/agents/` and `.codex/agents/`: their
-  source, `.github/agents/`, counts, and the copies carry no more than a name, a description,
-  the tools and the text. A file there written by hand may hold more. Claude Code reads hooks in
-  the front matter of an agent file; in runs with Claude Code 2.1.321 a `Stop` hook there ran
-  neither for the agent of the session nor for a subagent, and a `PreToolUse` hook was not tried
-  (the agent made no tool call). An agent file of Codex was not tried: Codex ignored the
-  project's own settings, as the project was not trusted (next item). So it is not known that
-  they start no program, and a reviewer reads a change of them as closely.
-- `.codex/config.toml`: Codex reads it only in a project the member has trusted, and then it
-  can name MCP servers and a `notify` program. That was not run: Codex here ignores it in a
-  project not trusted, and trusting one changes the machine's own Codex settings. It is not
-  counted; it is not known to start nothing.
+- The agents of Claude Code as `sdlc config apply` writes them, `.claude/agents/`: their source,
+  `.github/agents/`, counts, and the copies carry no more than a name, a description, the tools
+  and the text. A file there written by hand may hold more. Claude Code reads hooks in the front
+  matter of an agent file; in runs with Claude Code 2.1.321 a `Stop` hook there ran neither for
+  the agent of the session nor for a subagent, and a `PreToolUse` hook was not tried (the agent
+  made no tool call). So it is not known that they start no program, and a reviewer reads a
+  change of them as closely. (`.codex/agents/` counts with the rest of `.codex/`.)
 - `.vscode/mcp.json` and `.vscode/tasks.json`: in a run, VS Code 1.149 opened a trusted folder
   with a server in the first and a task to run when the folder opens in the second, and started
   neither within 45 seconds. Copilot Chat, which starts the servers it uses, was not run here,
@@ -618,9 +614,19 @@ What does not count, and why:
 One edit of a skill makes up to three lines of the label, one for the source and one for each
 copy that the pull request also changes.
 
+The files of the agent products count in any folder, not only at the root: `.claude/settings.json`,
+`.claude/settings.local.json`, `.claude/skills/`, `.claude/commands/`, `.agents/skills/`,
+`.codex/` and `.mcp.json`, as `services/a/.claude/skills/notes/SKILL.md`. Claude Code found that
+skill and ran its line when the agent worked in `services/a`. Where the member's settings allow
+the Skill tool it ran with no question; where they do not, Claude Code asked "Execute skill:
+notes", and that question does not show the command. The kit's own paths (`.agent/`,
+`.githooks/`, `.github/...`, `.vscode/settings.json`) count only at the root, where the tool and
+the hooks look for them. A name that only looks like one counts nowhere: `services/a/claude/skills/`,
+`services/.claudex/skills/`, `docs/.mcp.json.md`, `x.codex/config.toml`.
+
 A path counts however its letters are cased (`.Agent/Sdlc.java`), as some file systems take such
 a name for the same file. A link or a submodule entry at one of the paths counts, and so does one
-where a folder above it is (`.claude`, `.githooks`). A file that is deleted is named by its path,
+where a folder above it is (`.claude`, `.githooks`, `services/a/.claude`). A file that is deleted is named by its path,
 and a file that is moved is named by the path it had there or the path it got there.
 - A JVM test file's results are those of its class. A report names the class, not its module:
   when two files of the pull request declare the same class, as two modules with

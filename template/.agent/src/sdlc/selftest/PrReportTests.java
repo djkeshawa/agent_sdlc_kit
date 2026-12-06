@@ -33,7 +33,7 @@ final class PrReportTests {
     private static final String ADVISORY = "> **ADVISORY.** This report does not block a merge, and no saving in review effort is claimed from it.";
     private static final String UNTRUSTED = "> **NOT TRUSTWORTHY FOR THIS PULL REQUEST.**";
     private static final String STEERING = "> - the change touches files that decide how this report is made or what it is checked against:";
-    private static final String TOOL = "> - the change touches the sdlc tool in the checkout, its hooks, the settings of both, or the skills, commands and MCP servers of the agents. "
+    private static final String TOOL = "> - the change touches the sdlc tool in the checkout, its hooks, or the settings, skills, commands and MCP servers of the agents. "
             + "This report ran none of them. After a merge the team's machines run them:";
     private static final String NO_MANDATE = "No mandate is declared in this pull request.";
     private static final String CANDIDATE = "From the candidate's own build, which ran the pull request's code; not protected.";
@@ -524,6 +524,17 @@ final class PrReportTests {
             check("pr report: the first reason lists 50 of its 52 files and says how many more there are, and the second reason follows with its file",
                     code == 0 && r.startsWith(head) && r.contains(">   - `.github/actions/pad/49.yml`\n>   - and 2 more\n" + TOOL + "\n>   - `.agent/bin/sdlc`\n\n" + NO_MANDATE)
                             && !r.contains("pad/50.yml"));
+
+            // exactly 50 of the first reason, and 52 of the second
+            git(repo, "switch", "-q", "-c", "crowded-tool", "main");
+            for (int i = 0; i < 50; i++) add(repo, ".github/actions/pad/" + String.format("%02d", i) + ".yml");
+            for (int i = 0; i < 52; i++) add(repo, ".agent/pad/" + String.format("%02d", i));
+            commit(repo, "50 actions, 52 files of the tool");
+            String both = report(Map.of("GITHUB_BASE_REF", "main"), Map.of());
+            check("pr report: a reason with exactly 50 files lists them all and says no more",
+                    code == 0 && both.contains(">   - `.github/actions/pad/49.yml`\n" + TOOL + "\n") && !both.contains(">   - and 0 more"));
+            check("pr report: the second reason lists 50 of its 52 files too, and says how many more there are",
+                    both.contains(">   - `.agent/pad/49`\n>   - and 2 more\n\n" + NO_MANDATE) && !both.contains("`.agent/pad/50`"));
         } finally {
             git(repo, "switch", "-q", "fix");
         }
@@ -535,7 +546,9 @@ final class PrReportTests {
         for (String path : List.of(".agent/Sdlc.java", ".agent/src/sdlc/Main.java", ".agent/bin/sdlc", ".agent/.build/sdlc/Main.class", ".agent/local.env", ".agent/attack.sh",
                 ".agent/local.env.example", ".githooks/pre-commit", ".github/hooks/guardrails.json", ".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json",
                 ".vscode/settings.json", ".github/skills/code-review/SKILL.md", ".claude/skills/code-review/SKILL.md", ".agents/skills/code-review/SKILL.md", ".claude/commands/review.md",
-                ".github/prompts/review.prompt.md", ".github/agents/reviewer.agent.md", ".mcp.json")) {
+                ".github/prompts/review.prompt.md", ".github/agents/reviewer.agent.md", ".mcp.json", ".codex/config.toml", ".codex/agents/reviewer.toml",
+                "services/a/.claude/skills/notes/SKILL.md", "services/a/.claude/commands/x.md", "services/a/.claude/settings.json", "services/a/.claude/settings.local.json",
+                "services/a/.agents/skills/notes/SKILL.md", "services/a/.codex/config.toml", "services/a/.mcp.json")) {
             git(repo, "switch", "-q", "-c", "tool-" + path.replaceAll("[^A-Za-z0-9]", "-"), "main");
             add(repo, path);
             commit(repo, "touch one file");
@@ -552,9 +565,10 @@ final class PrReportTests {
         }
         git(repo, "switch", "-q", "-c", "text-others", "main");
         for (String path : List.of("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", ".github/instructions/java.instructions.md", ".github/CODEOWNERS",
-                ".claude/agents/reviewer.md", ".codex/agents/reviewer.toml", ".codex/config.toml", ".vscode/extensions.json", ".vscode/mcp.json", ".vscode/tasks.json",
+                ".claude/agents/reviewer.md", ".vscode/extensions.json", ".vscode/mcp.json", ".vscode/tasks.json",
                 ".gitattributes", ".gitignore", "gradlew", ".mvn/wrapper/maven-wrapper.properties", "agent/Sdlc.java", "services/a/.agent/Sdlc.java", "services/a/.githooks/pre-commit",
-                ".github/skills.md", ".claude/commands.md")) {
+                "services/a/.github/skills/x/SKILL.md", "services/a/.vscode/settings.json", ".github/skills.md", ".claude/commands.md", "services/a/claude/skills/x",
+                "services/.claudex/skills/x", "docs/.mcp.json.md", "x.codex/config.toml", "services/a/.claude/agents/x.md")) {
             add(repo, path);
         }
         commit(repo, "touch what an agent reads, and files that only look like the tool");
@@ -570,7 +584,9 @@ final class PrReportTests {
         try {
             for (String[] entry : new String[][] {{".Agent/Sdlc.java", "100644", "a file whose name differs in case"}, {".GITHOOKS/pre-push", "100755", "a hook whose folder differs in case"},
                     {".agent/Sdlc.java", "120000", "a link"}, {".agent/src", "160000", "a submodule entry where the tool's sources are"}, {".githooks", "120000", "a link where the hooks are"},
-                    {".claude", "120000", "a link where the folder of the hooks' settings is"}}) {
+                    {".claude", "120000", "a link where the folder of the hooks' settings is"}, {"Services/A/.Claude/Skills/notes/SKILL.md", "100644",
+                    "a skill below the root whose name differs in case"}, {"services/a/.claude", "120000", "a link where a folder of Claude Code below the root is"},
+                    {"services/a/.mcp.json", "160000", "a submodule entry where the MCP servers below the root are"}}) {
                 entryHead(repo, entry[0], entry[1], blob);
                 String r = report(env, Map.of());
                 check("pr report: " + entry[2] + " (" + entry[0] + ") is named as the tool, after the files that steer the report",

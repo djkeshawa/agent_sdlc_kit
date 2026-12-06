@@ -302,10 +302,12 @@ that is your choice to make.
   the settings of both, and the skills, commands and MCP servers of the agents. That is anything
   under `.agent/` (but not its templates, its README and `kit.version`; `local.env.example`
   counts, as `sdlc setup` makes a new member's `local.env` of it), `.githooks/`,
-  `.github/hooks/`, `.claude/settings.json`, `.claude/settings.local.json`, `.codex/hooks.json`,
-  `.vscode/settings.json`, `.github/skills/`, `.claude/skills/`, `.agents/skills/`,
-  `.claude/commands/`, `.github/prompts/`, `.github/agents/` and `.mcp.json`. A submodule entry
-  at such a path counts though the pull request's `.gitmodules` says to ignore it. Here the
+  `.github/hooks/`, `.vscode/settings.json`, `.github/skills/`, `.github/prompts/` and
+  `.github/agents/` at the root, and `.claude/settings.json`, `.claude/settings.local.json`,
+  `.claude/skills/`, `.claude/commands/`, `.agents/skills/`, anything under `.codex/` and
+  `.mcp.json` in any folder (Claude Code and Codex find them in the folder they start in, as
+  `services/a/.claude/skills/`). A submodule entry at such a path counts though the pull
+  request's `.gitmodules` says to ignore it. Here the
   report itself is not in doubt: the tool in the image made it, and nothing of the checkout ran.
   The label is there for what comes after the merge. From then on each team member's `sdlc`, git
   hooks, agent hooks, skills and commands are the changed ones, on their own machines, with their

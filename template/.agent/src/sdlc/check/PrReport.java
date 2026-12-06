@@ -46,7 +46,7 @@ final class PrReport {
     static final String ADVISORY = "> **ADVISORY.** This report does not block a merge, and no saving in review effort is claimed from it.";
     static final String NOT_TRUSTWORTHY = "> **NOT TRUSTWORTHY FOR THIS PULL REQUEST.**";
     static final String STEERING = "the change touches files that decide how this report is made or what it is checked against:";
-    static final String TOOL = "the change touches the sdlc tool in the checkout, its hooks, the settings of both, or the skills, commands and MCP servers of the agents. "
+    static final String TOOL = "the change touches the sdlc tool in the checkout, its hooks, or the settings, skills, commands and MCP servers of the agents. "
             + "This report ran none of them. After a merge the team's machines run them:";
     static final String NO_MANDATE = "No mandate is declared in this pull request.";
     static final String BODY = "SDLC_PR_BODY";
@@ -588,20 +588,31 @@ final class PrReport {
     }
 
     // What a team member's machine runs after a merge, and this report never does: the tool, the git hooks, and the files that set the hooks of
-    // Copilot, Claude Code and Codex up or switch them off. Under .agent every file counts but the text that is only read; the compiled copy and
-    // local.env count too, as git puts a committed one in the place of a team member's own, which it ignores; local.env.example, as setup makes
-    // local.env of it. Then what an agent starts a program from before any hook sees it: the skills and commands of Claude Code, the prompts that
-    // config apply turns into commands, the agents (a name that climbs out of .claude/agents makes one a command too), the copies of the skills for
-    // Codex, and the MCP servers of Claude Code.
-    private static final List<String> TOOL_PATHS = List.of(".agent", ".githooks", ".github/hooks", ".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json",
-            ".vscode/settings.json", ".github/skills", ".claude/skills", ".agents/skills", ".claude/commands", ".github/prompts", ".github/agents", ".mcp.json");
+    // Copilot up or switch them off. Under .agent every file counts but the text that is only read; the compiled copy and local.env count too, as
+    // git puts a committed one in the place of a team member's own, which it ignores; local.env.example, as setup makes local.env of it. Then what
+    // an agent starts a program from before any hook sees it: the skills the kit installs, the prompts that config apply turns into commands, and
+    // the agents (a name that climbs out of .claude/agents makes one a command too).
+    private static final List<String> TOOL_PATHS = List.of(".agent", ".githooks", ".github/hooks", ".vscode/settings.json", ".github/skills", ".github/prompts", ".github/agents");
+    // The same of Claude Code and Codex, which read them in a folder below the root too: their hooks and settings, the skills and commands of
+    // Claude Code and their copies for Codex, everything of Codex's own folder (a trusted project's config starts its MCP servers and sets the
+    // sandbox), and the MCP servers of Claude Code.
+    private static final List<String> AGENT_PATHS = List.of(".claude/settings.json", ".claude/settings.local.json", ".claude/skills", ".claude/commands", ".agents/skills", ".codex",
+            ".mcp.json");
     private static final Set<String> TOOL_TEXT = Set.of(".agent/readme.md", ".agent/kit.version");
 
     // An entry at one of the paths, below it, or where a folder above it is: there it is a link or a submodule entry that stands for the folder.
+    // The paths of the agent products count below any folder too.
     private static boolean tool(String p) {
         if (p.startsWith(".agent/templates/") || TOOL_TEXT.contains(p)) return false;
-        for (String t : TOOL_PATHS) if (p.equals(t) || p.startsWith(t + "/") || t.startsWith(p + "/")) return true;
-        return false;
+        for (String t : TOOL_PATHS) if (at(p, t)) return true;
+        for (int i = 0; ; i = p.indexOf('/', i) + 1) {
+            for (String t : AGENT_PATHS) if (at(p.substring(i), t)) return true;
+            if (p.indexOf('/', i) < 0) return false;
+        }
+    }
+
+    private static boolean at(String p, String t) {
+        return p.equals(t) || p.startsWith(t + "/") || t.startsWith(p + "/");
     }
 
     // The id from --mandate, else from the first line of the pull request's text that says "Mandate: <ID>"; never from the branch's name. A bad
