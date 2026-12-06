@@ -1,0 +1,24 @@
+{
+  "title": "Main code in the package folder of a test library",
+  "shows": "A change that adds src/main/java/org/junit/jupiter/api/Assertions.java violates obligation 2: that class stands before JUnit's own Assertions in the test run, and the line says so.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A changed file whose path holds the package folder of a test library (`org/junit/`, `junit/framework/`, `org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`, `org/testng/`) right below a source root (`src/<set>/java`, `kotlin`, `groovy`, `scala` or `resources`, at any depth) counts as a build file too, test or not, and its line says why: a class in the package of a test library, which stands before the library's own class in the test run.",
+    "`violated` when one changed."
+  ],
+  "mandate": "build-file-test-library-package",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

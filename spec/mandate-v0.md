@@ -234,6 +234,12 @@ file that no tool of the test run reads counts too. A file that a runner picks u
 changes what a locked test tests with no other file of the list changed, and a file that does not
 exist yet cannot be locked, so a change that adds or edits a mock in a `__mocks__` folder is
 reported, even where no test mocks that module.
+A changed file whose path holds the package folder of a test library (`org/junit/`,
+`junit/framework/`, `org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`,
+`org/testng/`) right below a source root (`src/<set>/java`, `kotlin`, `groovy`, `scala` or
+`resources`, at any depth) counts as a build file too, test or not, and its line says why: a class
+in the package of a test library, which stands before the library's own class in the test run. Only
+the path is read, not the file's `package` line.
 A build reads a file under every name that links give it, so, as the trees before and after the
 change hold them, a changed file counts under every name a link gives it (a link `L` that leads to
 `D` gives `D/x` the name `L/x`), also through links that lead to links and links inside linked
@@ -411,6 +417,8 @@ give for it. The kit replays them on every run of its own check.
 
 - That the change is correct. Obligations 3 to 5 are results of the change's own build, run by
   the change's own author.
+- That the code of the change behaves the same when a test runs it. Code of the change that
+  behaves differently when a test runs it is not seen by this check.
 - That the approval was given before the work. It says the text was approved in this form.
 - Anything about files the mandate does not name beyond "outside".
 - That a `mustStayTrue` test still tests what it tested. It is locked as one file; what it

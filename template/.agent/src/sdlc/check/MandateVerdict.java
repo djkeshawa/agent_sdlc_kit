@@ -46,6 +46,9 @@ final class MandateVerdict {
     // A folder of the list (Gradle's are GradleBuilds'): a changed link in its place counts wherever it leads. node_modules is on the list by its
     // own name, so a link in its place is a build file already.
     private static final Pattern FOLDER = Pattern.compile("(?:.*/)?(\\.mvn|META-INF(?:/services)?|__mocks__)");
+    private static final Pattern SHADOW = Pattern.compile("(?:.*/)?src/[^/]+/(?:java|kotlin|groovy|scala|resources)/"
+            + "(?:org/junit|junit/framework|org/opentest4j|org/hamcrest|org/assertj|org/mockito|org/testng)/.+");
+    static final String SHADOWS = "a class in the package of a test library, which stands before the library's own class in the test run";
 
     static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout) {
         String id = opt.get("mandate");
@@ -88,7 +91,7 @@ final class MandateVerdict {
         else lines.add(new Line(broken.isEmpty() ? State.SATISFIED : State.VIOLATED, "locked tests are the files the mandate names (" + m.locked().size() + ")", true, broken));
 
         GradleBuilds.Logic gradle = GradleBuilds.of(change);
-        LinkedNames.Found linked = LinkedNames.of(change, n -> BUILD.matcher(n).matches(), n -> {
+        LinkedNames.Found linked = LinkedNames.of(change, n -> BUILD.matcher(n).matches() || SHADOW.matcher(n).matches(), n -> {
             java.util.regex.Matcher at = FOLDER.matcher(n);
             return at.matches() ? at.group(1) : null;
         });
@@ -99,6 +102,7 @@ final class MandateVerdict {
             GradleBuilds.Included in = gradle.including(p), perhaps = gradle.perhaps(p);
             GradleBuilds.Unread unread = gradle.mayHold(p);
             if (BUILD.matcher(p).matches() || GradleBuilds.NAMED.matcher(p).matches()) build.add(p);
+            else if (SHADOW.matcher(p).matches()) build.add(p + " (" + SHADOWS + ")");
             else if (in != null) build.add(p + " (" + in.why() + ")");
             else if (linked.listed().containsKey(p)) build.add(linked.listed().get(p));
             else if (named.listed().containsKey(p)) build.add(named.listed().get(p));

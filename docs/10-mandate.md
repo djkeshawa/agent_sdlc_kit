@@ -134,7 +134,11 @@ reported too. So is a file in a `__mocks__` folder: Vitest and Jest take `src/__
 found by its place, for `src/db.js` when a test mocks that module, so a new mock can make a locked
 test pass on broken code with no other file of the list changed. A mock that does not exist yet
 cannot be locked, so a change that adds or edits one there is reported, also where no test mocks
-that module. So are PostCSS's configuration (`postcss.config.*`, `.postcssrc*`), which Vite reads
+that module. So is a file in the package folder of a test library right below a source root, such
+as `src/main/java/org/junit/jupiter/api/Assertions.java` (also `junit/framework/`,
+`org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`, `org/testng/`): the project's
+own class of that name stands before the library's class in the test run, so it can make every
+assertion pass. Only the path is read. So are PostCSS's configuration (`postcss.config.*`, `.postcssrc*`), which Vite reads
 and which can run code, and anything committed in a `node_modules` folder, or a link named
 `node_modules`: the test run loads its packages from there. Builds follow links, and so does the
 check: when `src/test/resources/META-INF` is a link to `src/test/fixtures`, a change that adds
