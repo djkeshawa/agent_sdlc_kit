@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 import sdlc.check.Check;
@@ -133,7 +134,8 @@ final class VitestStartTests {
             String script = args.size() == 1 ? read(Path.of(args.get(0))) : "";
             boolean pure = !Files.exists(checkout.resolve("src/half.test.js")) && read(checkout.resolve("src/calc.js")).contains("n / 3");
             String tmp = env.get("TMPDIR");
-            boolean fresh = tmp != null && Path.of(tmp).isAbsolute() && Files.isDirectory(Path.of(tmp)) && Path.of(tmp).toFile().list().length == 0;
+            String[] inTmp = tmp != null && Path.of(tmp).isAbsolute() ? Path.of(tmp).toFile().list() : null;
+            boolean fresh = inTmp != null && inTmp.length == 0;
             starts.add(new Start(checkout, project, args, env, pure, script, read(hooks), fresh));
             String said = account.apply(checkout), list = loaded.apply(checkout), why = failed.apply(checkout);
             try {
@@ -934,12 +936,13 @@ final class VitestStartTests {
                 System.out.println("(the start's stand-in TypeScript files were not run in Node: node is not on the PATH, or this is Windows)");
                 return;
             }
-            Path own = dir.resolve("own"), list = own.resolve("loaded.txt");
+            Path own = dir.resolve("own"), list = own.resolve("loaded.txt"), copy = dir.resolve("c");
+            UnaryOperator<String> at = s -> s.replace("/c/", copy + "/").replace("\"/c\"", "\"" + copy + "\"");
             Files.createDirectories(own);
             Files.writeString(list, "");
-            String script = VitestStart.script(list, dir.resolve("work"), Path.of("/c"), own.resolve("failed.txt"), own.resolve("start.json"), Map.of(),
+            String script = VitestStart.script(list, dir.resolve("work"), copy, own.resolve("failed.txt"), own.resolve("start.json"), Map.of(),
                     List.of("", "web", "bad"));
-            Files.writeString(own.resolve("ts.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
+            Files.writeString(own.resolve("ts.mjs"), script.substring(0, script.indexOf("let ctx, report")) + at.apply("""
                     const calls = [];
                     const vite = { version: '7.3.8', transformWithEsbuild: async (code, file, ...rest) => {
                       append(to, 'F "' + file + '"\\n');
@@ -950,19 +953,19 @@ final class VitestStartTests {
                     const configs = [{ configFile: '/c/tools/vitest.config.ts' }, { configFile: '/c/web/vite.config.ts' }, { configFile: undefined }, undefined];
                     console.log(calls.join('|') + ' ' + JSON.stringify(await tsconfigOf(vite, configs)) + ' ' + calls.join('|'));
                     console.log(JSON.stringify(await tsconfigOf({ version: '4.5.0' }, [])) + ' ' + JSON.stringify(await tsconfigOf('Vite cannot be loaded', [])));
-                    """);
+                    """));
             Proc p = Proc.runWithEnv(own, Map.of("NODE_OPTIONS", ""), null, 60, "node", own.resolve("ts.mjs").toString());
             String lines = Files.readString(list), said = p.out().strip();
             check("vitest start: in Node the start calls Vite's transformWithEsbuild with nothing, on a stand-in in each folder that holds a tsconfig.json and in "
                     + "the folder of each configuration file, each folder once, between S and E in the list",
-                    said.startsWith("{\"/c\":null,\"/c/web\":null,\"/c/bad\":\"Vite failed on a stand-in TypeScript file: failed to resolve \\\"extends\\\"\",\"/c/tools\":null} "
+                    said.startsWith(at.apply("{\"/c\":null,\"/c/web\":null,\"/c/bad\":\"Vite failed on a stand-in TypeScript file: failed to resolve \\\"extends\\\"\",\"/c/tools\":null} "
                             + "[\"\",\"/c/sdlc-check-stand-in.ts\",0]|[\"\",\"/c/web/sdlc-check-stand-in.ts\",0]|[\"\",\"/c/bad/sdlc-check-stand-in.ts\",0]|"
-                            + "[\"\",\"/c/tools/sdlc-check-stand-in.ts\",0]\n")
-                    && lines.equals("S \"ts\"\nF \"/c/sdlc-check-stand-in.ts\"\nF \"/c/web/sdlc-check-stand-in.ts\"\nF \"/c/bad/sdlc-check-stand-in.ts\"\n"
-                            + "F \"/c/tools/sdlc-check-stand-in.ts\"\nE \"ts\"\n"));
+                            + "[\"\",\"/c/tools/sdlc-check-stand-in.ts\",0]\n"))
+                    && lines.equals(at.apply("S \"ts\"\nF \"/c/sdlc-check-stand-in.ts\"\nF \"/c/web/sdlc-check-stand-in.ts\"\nF \"/c/bad/sdlc-check-stand-in.ts\"\n"
+                            + "F \"/c/tools/sdlc-check-stand-in.ts\"\nE \"ts\"\n")));
             check("vitest start: a Vite without transformWithEsbuild is named by its version for each folder, and one that could not be loaded says so",
-                    said.endsWith("\n{\"/c\":\"Vite 4.5.0 has no transformWithEsbuild\",\"/c/web\":\"Vite 4.5.0 has no transformWithEsbuild\",\"/c/bad\":\"Vite 4.5.0 has no "
-                            + "transformWithEsbuild\"} {\"/c\":\"Vite cannot be loaded\",\"/c/web\":\"Vite cannot be loaded\",\"/c/bad\":\"Vite cannot be loaded\"}"));
+                    said.endsWith(at.apply("\n{\"/c\":\"Vite 4.5.0 has no transformWithEsbuild\",\"/c/web\":\"Vite 4.5.0 has no transformWithEsbuild\",\"/c/bad\":\"Vite 4.5.0 has no "
+                            + "transformWithEsbuild\"} {\"/c\":\"Vite cannot be loaded\",\"/c/web\":\"Vite cannot be loaded\",\"/c/bad\":\"Vite cannot be loaded\"}")));
         } finally {
             delete(dir);
         }
