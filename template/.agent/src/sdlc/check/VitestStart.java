@@ -211,6 +211,17 @@ public final class VitestStart {
               const loadEnvFile = process.loadEnvFile;
               process.loadEnvFile = keep(function (file = '.env') { return loadEnvFile.call(this, answer(file)); }, loadEnvFile);
             }
+            // An inspector session reaches Node's internals round each gate, as a binding does; Vitest's own start opens none (coverage connects
+            // its session in the workers).
+            for (const name of ['node:inspector', 'node:inspector/promises']) {
+              let inspector;
+              try { inspector = nodeModuleObject.createRequire(import.meta.url)(name); } catch { continue; }
+              if (typeof inspector.open === 'function') inspector.open = keep(function () { refuse('the inspector (inspector.open)'); }, inspector.open);
+              const session = inspector.Session && inspector.Session.prototype;
+              for (const way of ['connect', 'connectToMainThread']) {
+                if (session && Object.hasOwn(session, way)) session[way] = keep(function () { refuse('an inspector session (Session.' + way + ')'); }, session[way]);
+              }
+            }
             nodeModuleObject.syncBuiltinESMExports();
             const inWork = (p) => (p === work || p.startsWith(work + sep)) && !p.slice(work.length).split(sep).includes('node_modules');
             const ofCopy = (p) => p.startsWith(copy + sep) && !p.slice(copy.length).split(sep).includes('node_modules');

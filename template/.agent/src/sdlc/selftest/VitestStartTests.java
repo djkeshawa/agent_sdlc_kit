@@ -556,6 +556,7 @@ final class VitestStartTests {
                     import { Worker } from 'node:worker_threads';
                     import { register } from 'node:module';
                     import { promisify } from 'node:util';
+                    import { open as namedOpen } from 'node:inspector';
                     const [service, loose, older] = process.argv.slice(2);
                     const out = [];
                     const tryIt = async (name, f) => {
@@ -575,6 +576,12 @@ final class VitestStartTests {
                     await tryIt('execve', () => typeof process.execve === 'function' ? process.execve(process.execPath, [process.execPath, '-e', 'console.log("execve ran")']) : (() => { throw new Error('sdlc check: none'); })());
                     await tryIt('worker', () => ended(new Worker('0', { eval: true })));
                     await tryIt('register', () => register('data:text/javascript,export{}'));
+                    await tryIt('inspectorOpen', async () => (await import('node:inspector')).open(0));
+                    await tryIt('namedOpen', () => namedOpen(0));
+                    await tryIt('session', async () => new (await import('node:inspector')).Session().connect());
+                    await tryIt('mainThread', async () => new (await import('node:inspector')).Session().connectToMainThread());
+                    await tryIt('promisesOpen', async () => (await import('node:inspector/promises')).open(0));
+                    await tryIt('promisesSession', async () => new (await import('node:inspector/promises')).Session().connect());
                     await tryIt('cpus', () => execSync('cat /proc/cpuinfo | grep "core id" | sort | uniq | wc -l').length > 0);
                     await tryIt('service', () => execFileSync(service, ['--service=1']));
                     await tryIt('serviceSpawn', () => ended(spawn(service, ['--service=1', '--ping'])));
@@ -597,6 +604,10 @@ final class VitestStartTests {
                     && lines.contains("B \"spawn_sync\"\n"));
             check("vitest start: Node's hook refuses process.binding for every name, so no binding of fs reads round its gate, and writes it down first",
                     said.contains(" bindingFs=refused ") && lines.contains("B \"fs\"\n"));
+            check("vitest start: Node's hook refuses an inspector session and the inspector, which reach Node's internals round its gates, also by "
+                    + "node:inspector/promises and a named import, and writes each down first", said.contains(" inspectorOpen=refused namedOpen=refused session=refused "
+                    + "mainThread=refused promisesOpen=refused promisesSession=refused ") && lines.contains("P \"an inspector session (Session.connect)\"\n")
+                    && lines.contains("P \"an inspector session (Session.connectToMainThread)\"\n") && lines.contains("P \"the inspector (inspector.open)\"\n"));
             check("vitest start: it lets through tinypool's count of the CPUs and esbuild's service, installed and asked as a service, and nothing else of esbuild",
                     said.endsWith(" cpus=true service=ran serviceSpawn=ran older=ran noService=refused loose=refused kept=execSync,spawnSync,execFileSync,function,function"));
         } finally {
