@@ -267,7 +267,8 @@ public final class VitestStart {
     // runs for every plugin, where resolveId and load end at the first that answers). Vitest 3.2.4 resolves each of KEYS to a path from the
     // project's root; pool and the coverage provider only where they are not built in. What Vitest resolves only when it runs a test (the
     // environments, the pools of poolMatchGlobs, what its workers preload) the script resolves, and reports as late: an environment through the
-    // project's resolveId, a preload by its path, or by a package's name as the package's whole folder.
+    // project's resolveId, a preload by its path, by an installed or linked package's name as the package's whole folder, or by the project's own
+    // package (its name or an entry of its imports) as each file the entry names.
     static final String START = """
             // sdlc check: Vitest, started on the code before the change without running anything: the files it read as its configuration, the
             // files its resolved configuration names and the modules its own loader holds, as Vitest has them; a file of the working folder outside
@@ -357,41 +358,95 @@ public final class VitestStart {
               const id = (await p.vitenode.resolveId('vitest-environment-' + name, undefined, 'ssr'))?.id ?? resolvePath(root, name);
               return resolved(p, id);
             };
-            // What a worker's --import or --require names, from the folder the workers start in: a path is a file; a package's name (or an entry of
-            // the imports of the package that folder lies in) is the package's whole folder, as Node's lookup finds it, since which of its files Node
-            // takes depends on the conditions it resolves with (Vitest adds its own). A file of null where it is neither.
+            // What a worker's --import or --require names, from the folder the workers start in: a path is a file. A package's name that node_modules
+            // holds is the package's whole folder, since which of its files Node takes depends on the conditions it resolves with (Vitest adds its
+            // own), and each file outside it that its main or exports name. The package that folder lies in, by its name or by an entry of its
+            // imports, is each file that the entry names under any condition, not its folder: that is the project's own. A file of null where none is found.
             const scope = (from) => {
               for (let at = from; ; at = dirname(at)) {
                 if (exists(join(at, 'package.json'))) return at;
                 if (dirname(at) === at) return null;
               }
             };
-            const packageFolder = (spec) => {
-              const here = process.cwd(), own = scope(here);
-              if (spec[0] === '#') return own === null ? null : real(own);
-              const parts = spec.split('/'), name = spec[0] === '@' ? parts.slice(0, 2).join('/') : parts[0];
-              if (own !== null) {
-                try {
-                  const pkg = JSON.parse(readFileSync(join(own, 'package.json'), 'utf8'));
-                  if (pkg && pkg.name === name && pkg.exports !== undefined) return real(own);
-                } catch {}
+            const manifest = (folder) => {
+              try { return JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')); } catch { return undefined; }
+            };
+            // Every target that a value of exports or imports names under any condition: each string in it, a * filled in.
+            const targets = (v, fill, out = []) => {
+              if (typeof v === 'string') out.push(fill === undefined ? v : v.replaceAll('*', fill));
+              else if (Array.isArray(v)) for (const x of v) targets(x, fill, out);
+              else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) targets(x, fill, out);
+              return out;
+            };
+            // The targets of the entry of exports or imports that matches key, by its name or by a pattern with one *, as Node picks it.
+            const entry = (map, key) => {
+              if (map === null || typeof map !== 'object' || Array.isArray(map)) return undefined;
+              if (Object.hasOwn(map, key) && !key.includes('*')) return targets(map[key]);
+              let best;
+              for (const k of Object.keys(map)) {
+                const star = k.indexOf('*'), head = k.slice(0, star), tail = k.slice(star + 1);
+                if (star < 0 || star !== k.lastIndexOf('*') || key.length < k.length || !key.startsWith(head) || !key.endsWith(tail)) continue;
+                if (best === undefined || head.length > best.head.length || (head.length === best.head.length && k.length > best.k.length)) best = { k, head, tail };
               }
-              for (let at = here; ; at = dirname(at)) {
-                const there = join(at, 'node_modules', name);
-                try { if (statSync(there).isDirectory()) return real(there); } catch {}
-                if (dirname(at) === at) return null;
+              return best === undefined ? undefined : targets(map[best.k], key.slice(best.head.length, key.length - best.tail.length));
+            };
+            const sugar = (e) => typeof e === 'string' || Array.isArray(e) || (e !== null && typeof e === 'object' && !Object.keys(e).some((k) => k.startsWith('.')))
+              ? { '.': e } : e;
+            const nameOf = (spec) => spec.split('/').slice(0, spec[0] === '@' ? 2 : 1).join('/');
+            const installed = (spec, from) => {
+              for (let at = from; ; at = dirname(at)) {
+                const there = join(at, 'node_modules', nameOf(spec));
+                let folder;
+                try { if (statSync(there).isDirectory()) folder = real(there); } catch {}
+                if (folder !== undefined) return [{ folder }, ...outside(there, folder)];
+                if (dirname(at) === at) return [{ file: null }];
               }
             };
-            const preload = (spec) => {
-              if (typeof spec !== 'string' || spec === '') return { file: null };
-              try {
-                if (spec.startsWith('file:')) return { file: real(fileURLToPath(spec)) };
-                if (spec[0] === '.' || isAbsolute(spec)) return { file: real(resolvePath(process.cwd(), spec)) };
-              } catch {
-                return { file: null };
+            // The files that a package's main and exports name outside its folder, from the path node_modules gives it, as Node resolves them.
+            const outside = (there, folder) => {
+              const pkg = manifest(there), out = [];
+              if (pkg === undefined || pkg === null) return out;
+              const list = pkg.exports === undefined ? [] : targets(sugar(pkg.exports)).filter((t) => !t.includes('*') && (t.startsWith('./') || t.startsWith('../')));
+              if (typeof pkg.main === 'string') list.push(pkg.main);
+              for (const t of list) {
+                try {
+                  const p = real(resolvePath(there, t));
+                  if (!under(folder, p) && statSync(p).isFile() && !out.some((o) => o.file === p)) out.push({ file: p });
+                } catch {}
               }
-              const folder = packageFolder(spec);
-              return folder === null ? { file: null } : { folder };
+              return out;
+            };
+            // The files that targets of the project's own package name: a path from its folder that is a file, a package's name as above; none found is null.
+            const files = (own, list) => {
+              const out = [];
+              for (const t of list === undefined ? [] : list) {
+                if (t.startsWith('./') || t.startsWith('../')) {
+                  try {
+                    const p = real(resolvePath(own, t));
+                    if (statSync(p).isFile() && !out.some((o) => o.file === p)) out.push({ file: p });
+                  } catch {}
+                } else if (t !== '' && !t.startsWith('node:') && !t.startsWith('#') && !isAbsolute(t)) {
+                  out.push(...installed(t, own));
+                }
+              }
+              return out.length === 0 ? [{ file: null }] : out;
+            };
+            const bare = (spec) => {
+              const here = process.cwd(), own = scope(here), pkg = own === null ? undefined : manifest(own);
+              const mine = pkg !== undefined && pkg !== null && typeof pkg === 'object';
+              if (spec[0] === '#') return mine ? files(own, entry(pkg.imports, spec)) : [{ file: null }];
+              if (mine && pkg.name === nameOf(spec) && pkg.exports !== undefined) return files(own, entry(sugar(pkg.exports), '.' + spec.slice(nameOf(spec).length)));
+              return installed(spec, here);
+            };
+            const preload = (spec) => {
+              if (typeof spec !== 'string' || spec === '') return [{ file: null }];
+              try {
+                if (spec.startsWith('file:')) return [{ file: real(fileURLToPath(spec)) }];
+                if (spec[0] === '.' || isAbsolute(spec)) return [{ file: real(resolvePath(process.cwd(), spec)) }];
+              } catch {
+                return [{ file: null }];
+              }
+              return bare(spec);
             };
             const late = async (p) => {
               const c = p.config, out = [];
@@ -409,7 +464,7 @@ public final class VitestStart {
                     continue;
                   }
                   const spec = eq < 0 ? list[++i] : a.slice(eq + 1);
-                  out.push({ key, name: String(spec), ...preload(spec) });
+                  for (const found of preload(spec)) out.push({ key, name: String(spec), ...found });
                 }
               };
               await env('environment', c.environment);

@@ -279,7 +279,12 @@ final class VitestStartTests {
             for (String f : List.of("a.mjs", "a.cjs", "d.mjs")) write(copy, "pkgs/dual/" + f, "// " + f + "\n");
             Files.createDirectories(copy.resolve("node_modules/@scope"));
             Files.createSymbolicLink(copy.resolve("node_modules/@scope/dual"), Path.of("../../pkgs/dual"));
-            write(copy, "sub/package.json", "{\"name\":\"self-pkg\",\"exports\":\"./pre.mjs\",\"imports\":{\"#pre\":\"./pre.mjs\"}}\n");
+            write(copy, "sub/package.json", "{\"name\":\"self-pkg\",\"exports\":{\".\":\"./pre.mjs\",\"./c\":{\"import\":\"./pre.mjs\",\"require\":\"./pre.cjs\",\"types\":"
+                    + "\"./none.d.ts\"}},\"imports\":{\"#pre\":\"./pre.mjs\",\"#t/*\":{\"node\":\"./t/*.mjs\",\"default\":null},\"#dep\":\"pre-pkg\",\"#none\":\"./none.mjs\"}}\n");
+            write(copy, "sub/t/x.mjs", "// x\n");
+            // A package of the repository, linked from node_modules, whose main lies outside its folder.
+            write(copy, "pkgs/out/package.json", "{\"name\":\"out-pkg\",\"main\":\"../../sub/pre.cjs\"}\n");
+            Files.createSymbolicLink(copy.resolve("node_modules/out-pkg"), Path.of("../pkgs/out"));
             String script = VitestStart.script(own.resolve("loaded.txt"), dir.resolve("work"), copy, own.resolve("failed.txt"), own.resolve("start.json"),
                     Map.of("src/a.test.js", List.of("far"), "sub/c.test.js", List.of("repo", "node")));
             Files.writeString(own.resolve("late.mjs"), script.substring(0, script.indexOf("let ctx, report;")) + """
@@ -289,6 +294,7 @@ final class VitestStartTests {
                     const one = project(join(copy, 'sub'), { environment: 'repo', environmentMatchGlobs: [['x', './env2.js'], ['y', 'jsdom']],
                       poolMatchGlobs: [['**', join(copy, 'sub/pool.js')], ['**', 'forks'], ['**', 'rel.js']],
                       poolOptions: { forks: { execArgv: ['--import', './pre.mjs', '--require=pre-pkg', '--import', '@scope/dual/sub', '--import=self-pkg', '-r', '#pre',
+                        '--import=self-pkg/c', '-r', '#t/x', '--import', '#dep', '--import', '#none', '--import', '#missing', '--import', 'out-pkg',
                         '--require', 'missing-pkg', '--max-old-space-size=100', '--inspect', '-r'] } },
                       env: { NODE_OPTIONS: ' -r ./pre.cjs  --no-warnings' } });
                     const two = project(join(copy, 'two'), { env: { NODE_OPTIONS: '--no-warnings\t-r ./x.cjs' },
@@ -309,7 +315,12 @@ final class VitestStartTests {
                     + "\"sub/env.js\"},{\"key\":\"poolMatchGlobs\",\"name\":\"sub/pool.js\",\"file\":\"sub/pool.js\"},{\"key\":\"poolMatchGlobs\",\"name\":\"rel.js\",\"file\":null},"
                     + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"./pre.mjs\",\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"pre-pkg\","
                     + "\"folder\":\"node_modules/pre-pkg\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@scope/dual/sub\",\"folder\":\"pkgs/dual\"},"
-                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"self-pkg\",\"folder\":\"sub\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#pre\",\"folder\":\"sub\"},"
+                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"self-pkg\",\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#pre\",\"file\":"
+                    + "\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"self-pkg/c\",\"file\":\"sub/pre.mjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":"
+                    + "\"self-pkg/c\",\"file\":\"sub/pre.cjs\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#t/x\",\"file\":\"sub/t/x.mjs\"},{\"key\":"
+                    + "\"poolOptions.forks.execArgv\",\"name\":\"#dep\",\"folder\":\"node_modules/pre-pkg\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#none\",\"file\":null},"
+                    + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"#missing\",\"file\":null},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"out-pkg\",\"folder\":"
+                    + "\"pkgs/out\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"out-pkg\",\"file\":\"sub/pre.cjs\"},"
                     + "{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"missing-pkg\",\"file\":null},{\"key\":\"poolOptions.forks.execArgv\",\"option\":\"--max-old-space-size=100\"},{\"key\":"
                     + "\"poolOptions.forks.execArgv\",\"option\":\"--inspect\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"undefined\",\"file\":null},"
                     + "{\"key\":\"env.NODE_OPTIONS\",\"name\":\"./pre.cjs\",\"file\":\"sub/pre.cjs\"},{\"key\":\"env.NODE_OPTIONS\",\"option\":\"--no-warnings\"},"
@@ -338,8 +349,16 @@ final class VitestStartTests {
             }
             check("vitest start: a worker's preload named by a package of the repository counts its whole folder, whatever conditions Node resolves it with",
                     p.out().contains("{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"@scope/dual/sub\",\"folder\":\"pkgs/dual\"}"));
-            check("vitest start: so does one the project's own package names, by its name or by an entry of its imports",
-                    p.out().contains("\"name\":\"self-pkg\",\"folder\":\"sub\"}") && p.out().contains("\"name\":\"#pre\",\"folder\":\"sub\"}"));
+            check("vitest start: the project's own package is not counted whole: a preload by its name or by an entry of its imports is each file that the "
+                    + "entry names under any condition, a * filled in", p.out().contains("\"name\":\"self-pkg\",\"file\":\"sub/pre.mjs\"}")
+                    && p.out().contains("\"name\":\"#pre\",\"file\":\"sub/pre.mjs\"}") && p.out().contains("\"name\":\"self-pkg/c\",\"file\":\"sub/pre.mjs\"},{\"key\":"
+                    + "\"poolOptions.forks.execArgv\",\"name\":\"self-pkg/c\",\"file\":\"sub/pre.cjs\"}") && p.out().contains("\"name\":\"#t/x\",\"file\":\"sub/t/x.mjs\"}")
+                    && !p.out().contains("\"folder\":\"sub\""));
+            check("vitest start: an entry of the project's imports that names a package is that package's folder; one that names no file, and a name that no "
+                    + "entry holds, are unknown", p.out().contains("\"name\":\"#dep\",\"folder\":\"node_modules/pre-pkg\"}")
+                    && p.out().contains("\"name\":\"#none\",\"file\":null}") && p.out().contains("\"name\":\"#missing\",\"file\":null}"));
+            check("vitest start: a package that node_modules links counts its folder and each file that its main or exports name outside it",
+                    p.out().contains("\"name\":\"out-pkg\",\"folder\":\"pkgs/out\"},{\"key\":\"poolOptions.forks.execArgv\",\"name\":\"out-pkg\",\"file\":\"sub/pre.cjs\"}"));
             check("vitest start: a package name that no folder of node_modules holds is unknown", p.out().contains("\"name\":\"missing-pkg\",\"file\":null}"));
             for (String flag : List.of("--import", "--require", "-r", "--loader", "--experimental-loader")) {
                 check("vitest start: the start reads " + flag + " in a worker's options as a file it loads first", script.contains("'" + flag + "'")
