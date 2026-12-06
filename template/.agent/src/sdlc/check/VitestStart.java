@@ -39,8 +39,8 @@ public final class VitestStart {
     // The working folder that the copy of the code before the change must lie outside of; the self tests put a folder here that holds the copy.
     public static volatile java.util.function.Supplier<Path> workingFolder = () -> Ctx.root;
 
-    private static final String REPORT_TO = "SDLC_VITEST_START", LOADED_TO = "SDLC_VITEST_LOADED", FAILED_TO = "SDLC_VITEST_FAILED", WORK = "SDLC_VITEST_WORK",
-            COPY = "SDLC_VITEST_COPY";
+    // Set while the start runs, and only then; it holds no path: the start's own files write their paths into themselves.
+    private static final String STARTING = "SDLC_VITEST_START";
 
     static final String HEADER = "sdlc-vitest-start 1";
 
@@ -55,7 +55,7 @@ public final class VitestStart {
             import fsObject, { appendFileSync, realpathSync, statSync } from 'node:fs';
             import { fileURLToPath, pathToFileURL } from 'node:url';
             import { resolve as resolvePath, sep } from 'node:path';
-            const to = process.env.SDLC_VITEST_LOADED, work = process.env.SDLC_VITEST_WORK, copy = process.env.SDLC_VITEST_COPY;
+            const to = @LOADED@, work = @WORK@, copy = @COPY@;
             const append = appendFileSync, real = realpathSync, stat = statSync, toPath = fileURLToPath, toURL = pathToFileURL, quote = JSON.stringify;
             if (typeof nodeModule.registerHooks !== 'function') throw new Error('sdlc check: this Node has no module.registerHooks');
             // Nothing leaves this thread, where the hook stands: a process, a thread or a loader of its own is refused, but for what Vitest starts itself.
@@ -251,7 +251,7 @@ public final class VitestStart {
             import { isAbsolute, join, sep } from 'node:path';
             import { pathToFileURL } from 'node:url';
             const append = appendFileSync, real = realpathSync, write = writeFileSync, quote = JSON.stringify, exit = process.exit.bind(process);
-            const env = process.env, to = env.SDLC_VITEST_LOADED, work = env.SDLC_VITEST_WORK, copy = env.SDLC_VITEST_COPY, failTo = env.SDLC_VITEST_FAILED, reportTo = env.SDLC_VITEST_START;
+            const env = process.env, to = @LOADED@, work = @WORK@, copy = @COPY@, failTo = @FAILED@, reportTo = @REPORT@;
             const failed = (why) => {
               write(failTo, String(why).split('\\n')[0].slice(0, 400));
               exit(1);
@@ -354,6 +354,25 @@ public final class VitestStart {
 
     record Found(List<String> violated, List<String> unknown) {}
 
+    // The hook, with the paths it writes to and keeps apart written into it as JSON strings, in one pass.
+    public static String hooks(Path loaded, Path work, Path copy) {
+        return filled(HOOKS, Map.of("LOADED", js(loaded), "WORK", js(work), "COPY", js(copy)));
+    }
+
+    // The start script, the same way.
+    public static String script(Path loaded, Path work, Path copy, Path failed, Path report) {
+        return filled(START, Map.of("LOADED", js(loaded), "WORK", js(work), "COPY", js(copy), "FAILED", js(failed), "REPORT", js(report)));
+    }
+
+    private static String js(Path p) {
+        return sdlc.util.Json.quote(p.toString());
+    }
+
+    // Each @NAME@ replaced by its literal, in one pass, so a literal that holds @NAME@ is not filled again.
+    private static String filled(String text, Map<String, String> literals) {
+        return Pattern.compile("@([A-Z]+)@").matcher(text).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(literals.get(m.group(1))));
+    }
+
     // The options of NODE_OPTIONS that the start lets through, one reason a line: none of them can name a file or code that Node would load.
     private static final List<Pattern> HARMLESS = List.of(
             // a size of memory or a count, in digits
@@ -434,11 +453,11 @@ public final class VitestStart {
             tmp = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
             Path script = tmp.resolve("start.mjs"), report = tmp.resolve("start.json"), hooks = tmp.resolve("hooks.mjs"), loaded = tmp.resolve("loaded.txt");
             Path failure = tmp.resolve("failed.txt");
-            Files.writeString(script, START);
-            Files.writeString(hooks, HOOKS);
+            Path work = Reading.real(Ctx.root.toString()), copy = Reading.real(pure.toString());
+            Files.writeString(script, script(loaded, work, copy, failure, report));
+            Files.writeString(hooks, hooks(loaded, work, copy));
             r.own = tmp;
-            Map<String, String> env = Map.of("CI", "1", REPORT_TO, report.toString(), LOADED_TO, loaded.toString(), FAILED_TO, failure.toString(),
-                    WORK, Reading.real(Ctx.root.toString()).toString(), COPY, Reading.real(pure.toString()).toString());
+            Map<String, String> env = Map.of("CI", "1", STARTING, "1");
             Proc p = starter.start(pure, project, hooks, List.of(script.toString()), env, timeout);
             String no = p == null ? "vitest is not installed in the repository" : r.loaded(loaded, where);
             if (no == null) no = p.code() == 124 ? "it did not end within " + timeout + " seconds" : r.read(report, failure, where);
