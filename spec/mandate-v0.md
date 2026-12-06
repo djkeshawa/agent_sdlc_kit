@@ -219,10 +219,13 @@ Build files and runner configuration, for obligation 2: `pom.xml`, `.mvn/**`, `m
 `bun.lock`, `bun.lockb`, `.npmrc`, `.yarnrc*`, `vite.config.*`, `vitest.config.*`,
 `vitest.workspace.*`, `vitest.projects.*`, `jest.config.*`, `babel.config.*`, `.babelrc*`, `postcss.config.*`,
 `.postcssrc*`, `tsconfig*.json`, `junit-platform.properties`, `META-INF/services/org.junit.*`,
-`.env`, `.env.*`, `__mocks__/**`, `node_modules` and `node_modules/**`, at any depth. Some of them
-change how the tests run with no other build file changed: JUnit reads `junit-platform.properties`
-and the services named in a `META-INF/services` folder from the test classpath (an extension it
-detects, a listener of its launcher, an engine); Vite, and so Vitest, reads the `.env` files into
+`META-INF/services/javax.annotation.processing.Processor`, `.env`, `.env.*`, `__mocks__/**`,
+`node_modules` and `node_modules/**`, at any depth. Some of them change how the tests run with no
+other build file changed: JUnit reads `junit-platform.properties` and the services named in a
+`META-INF/services` folder from the test classpath (an extension it detects, a listener of its
+launcher, an engine); the Java compiler runs each annotation processor that a
+`META-INF/services/javax.annotation.processing.Processor` file on its class path names, while it
+compiles the tests, and such a processor can write or change the classes the tests run; Vite, and so Vitest, reads the `.env` files into
 the code under test; and Vitest and Jest take a file in a `__mocks__` folder, found by its place,
 for a module that a test mocks. Vite also reads its PostCSS configuration, which can run code of its
 own; and a test run loads its packages from `node_modules`, so a committed one, or a link in its

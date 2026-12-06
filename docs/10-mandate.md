@@ -125,7 +125,9 @@ The build files are listed in [the spec](../spec/mandate-v0.md) (the paragraph "
 runner configuration, for obligation 2"). They include files that change how the tests run with
 no other build file changed: `junit-platform.properties`, a JUnit service file in a
 `META-INF/services` folder (a file there whose name starts with `org.junit.`, such as an extension
-JUnit detects by itself), and the `.env` files Vite reads into the code under test (`.env`,
+JUnit detects by itself), the file `META-INF/services/javax.annotation.processing.Processor` in
+any folder (the Java compiler runs the annotation processors it names while it compiles the tests,
+and a processor can rewrite what the tests run), and the `.env` files Vite reads into the code under test (`.env`,
 `.env.local`, `.env.test`, `.env.test.local`, any name that starts with `.env.`). The match is by
 name, so a `.env` file that Vite never reads (say, one for Docker Compose in a Java project) is
 reported too. So is a file in a `__mocks__` folder: Vitest and Jest take `src/__mocks__/db.js`,

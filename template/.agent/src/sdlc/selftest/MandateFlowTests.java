@@ -700,10 +700,12 @@ final class MandateFlowTests {
     private static void runnerConfiguration(Path repo) throws IOException {
         List<String> config = List.of("junit-platform.properties", "tests/src/test/resources/junit-platform.properties",
                 "src/test/resources/META-INF/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/org.junit.platform.launcher.LauncherSessionListener",
-                ".env", "web/.env.test", ".env.local", "web/.env.test.local");
+                ".env", "web/.env.test", ".env.local", "web/.env.test.local", "src/test/resources/META-INF/services/javax.annotation.processing.Processor",
+                "lib/src/main/resources/META-INF/services/javax.annotation.processing.Processor");
         List<String> alike = List.of("junit-platform.properties.md", "notes/my-junit-platform.properties", "src/test/resources/META-INF/services/com.example.Thing",
                 "src/test/resources/META-INF/services/org.slf4j.spi.SLF4JServiceProvider", "src/test/resources/services/org.junit.jupiter.api.extension.Extension", "META-INF/services/deeper/org.junit.platform.engine.TestEngine",
-                "META-INF/org.junit.platform.engine.TestEngine", ".envrc", ".environment", "env.test", "web/my.env", "web/.env-test", "web/x.env.test");
+                "META-INF/org.junit.platform.engine.TestEngine", "META-INF/services/javax.annotation.processing.Processor.txt",
+                "src/test/resources/META-INF/services/javax.annotation.processing.Completion", ".envrc", ".environment", "env.test", "web/my.env", "web/.env-test", "web/x.env.test");
         for (String f : alike) write(repo, f, "x\n");
         String lookalikes = report(Map.of("mandate", "fix", "no-run", "true"));
         check("mandate: files that only look like JUnit's or Vite's configuration leave the second obligation satisfied",
@@ -716,7 +718,7 @@ final class MandateFlowTests {
         }
         check("mandate: the files beside them that only look like them are not named", alike.stream().noneMatch(f -> changed.contains("\n              " + f + "\n")));
         for (String f : Stream.concat(config.stream(), alike.stream()).toList()) Files.delete(repo.resolve(f));
-        for (String folder : List.of("tests/src", "src", "META-INF", "web", "notes")) {
+        for (String folder : List.of("tests/src", "src", "META-INF", "web", "notes", "lib")) {
             try (Stream<Path> s = Files.walk(repo.resolve(folder))) {
                 for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
