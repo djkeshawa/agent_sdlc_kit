@@ -49,12 +49,72 @@ public final class VitestStart {
             // sdlc check: every file Node resolves or loads while Vitest starts is written down; a file of the working folder outside node_modules is
             // refused, so it never runs
             import * as nodeModule from 'node:module';
+            import nodeModuleObject from 'node:module';
+            import childProcess from 'node:child_process';
+            import workerThreads from 'node:worker_threads';
             import { appendFileSync, realpathSync, statSync } from 'node:fs';
             import { fileURLToPath, pathToFileURL } from 'node:url';
             import { sep } from 'node:path';
             const to = process.env.SDLC_VITEST_LOADED, work = process.env.SDLC_VITEST_WORK, copy = process.env.SDLC_VITEST_COPY;
             const append = appendFileSync, real = realpathSync, stat = statSync, toPath = fileURLToPath, toURL = pathToFileURL, quote = JSON.stringify;
             if (typeof nodeModule.registerHooks !== 'function') throw new Error('sdlc check: this Node has no module.registerHooks');
+            // Nothing leaves this thread, where the hook stands: a process, a thread or a loader of its own is refused, but for what Vitest starts itself.
+            const refuse = (what) => {
+              append(to, 'P ' + quote(String(what).slice(0, 300)) + '\\n');
+              throw new Error('sdlc check: the start may not start ' + what);
+            };
+            // The commands tinypool runs to count the CPUs (tinypool/dist/index.js, physicalCpuCount):
+            const OWN = [
+              // on Linux, the physical CPUs
+              'cat /proc/cpuinfo | grep "physical id" | sort |uniq | wc -l',
+              // on Linux, the cores of each
+              'cat /proc/cpuinfo | grep "core id" | sort | uniq | wc -l',
+              // on macOS
+              'sysctl -n hw.physicalcpu_max',
+            ];
+            // esbuild's own service, which Vite bundles the configuration with: its executable, installed in node_modules.
+            const esbuild = (file, args) => {
+              let parts;
+              try { parts = real(String(file)).split(sep); } catch { return false; }
+              const n = parts.length, at = (i) => parts[n - i];
+              const installed = at(2) === 'bin' && at(1) === 'esbuild' && ((at(3) === 'esbuild' && at(4) === 'node_modules') || (at(4) === '@esbuild' && at(5) === 'node_modules'));
+              return installed && typeof args[0] === 'string' && args[0].startsWith('--service=');
+            };
+            const shown = (file, args) => [file, ...(Array.isArray(args) ? args : [])].map(String).join(' ');
+            const keep = (wrapper, was) => Object.defineProperties(wrapper, Object.getOwnPropertyDescriptors(was));
+            const spawn = childProcess.ChildProcess.prototype.spawn;
+            childProcess.ChildProcess.prototype.spawn = keep(function (options) {
+              const args = options && Array.isArray(options.args) ? options.args.slice(1) : [];
+              if (!(options && esbuild(options.file, args))) refuse('a process (' + shown(options && options.file, args) + ')');
+              return spawn.call(this, options);
+            }, spawn);
+            for (const name of ['spawnSync', 'execFileSync']) {
+              const was = childProcess[name];
+              childProcess[name] = keep(function (file, args, ...rest) {
+                if (!esbuild(file, Array.isArray(args) ? args : [])) refuse('a process (' + shown(file, args) + ')');
+                return was.call(this, file, args, ...rest);
+              }, was);
+            }
+            const execSync = childProcess.execSync;
+            childProcess.execSync = keep(function (command, ...rest) {
+              if (!OWN.includes(command)) refuse('a process (' + String(command) + ')');
+              return execSync.call(this, command, ...rest);
+            }, execSync);
+            const binding = process.binding;
+            process.binding = keep(function (name) {
+              if (name === 'spawn_sync' || name === 'process_wrap') refuse('a process (process.binding ' + String(name) + ')');
+              return binding.call(this, name);
+            }, binding);
+            if (typeof process.execve === 'function') process.execve = keep(function (file) { refuse('a process (process.execve ' + String(file) + ')'); }, process.execve);
+            const Worker = workerThreads.Worker;
+            workerThreads.Worker = class extends Worker {
+              constructor(file, options) {
+                refuse('a thread (' + String(file) + ')');
+                super(file, options);
+              }
+            };
+            nodeModuleObject.register = keep(function (specifier) { refuse('a module loader of its own (' + String(specifier) + ')'); }, nodeModuleObject.register);
+            nodeModuleObject.syncBuiltinESMExports();
             const inWork = (p) => (p === work || p.startsWith(work + sep)) && !p.slice(work.length).split(sep).includes('node_modules');
             const path = (url) => {
               let p = toPath(url);
@@ -296,7 +356,7 @@ public final class VitestStart {
             Map<String, String> env = Map.of("CI", "1", REPORT_TO, report.toString(), LOADED_TO, loaded.toString(), FAILED_TO, failure.toString(),
                     WORK, Reading.real(Ctx.root.toString()).toString(), COPY, Reading.real(pure.toString()).toString());
             Proc p = starter.start(pure, project, hooks, List.of(script.toString()), env, timeout);
-            String no = p == null ? "vitest is not installed in the repository" : r.loaded(loaded);
+            String no = p == null ? "vitest is not installed in the repository" : r.loaded(loaded, where);
             if (no == null) no = p.code() == 124 ? "it did not end within " + timeout + " seconds" : r.read(report, failure, where);
             if (no != null) r.unknown.add(where + " (Vitest, started there on the code before the change, gave no account of the files it reads: " + no + ")");
         } catch (IOException e) {
@@ -413,7 +473,8 @@ public final class VitestStart {
         }
 
         // The list the hook wrote: every file Node loaded, and those it refused. The reason it is no list, or null once its paths are placed.
-        String loaded(Path list) {
+        // A process, a thread or a loader that the configuration started, and the hook refused, comes first: the hook stands in this thread only.
+        String loaded(Path list, String where) {
             List<String> lines;
             try {
                 if (!Files.isRegularFile(list, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return "Node wrote no list of the files it loaded (the check's hook did not load: "
@@ -425,13 +486,13 @@ public final class VitestStart {
             }
             if (lines.isEmpty() || !lines.get(0).equals(HEADER)) return "its list of the files Node loaded does not start as the check's hook starts it";
             for (String line : lines.subList(1, lines.size())) {
-                Object path;
-                try {
-                    path = line.length() > 2 && line.charAt(1) == ' ' ? sdlc.util.Json.parseStrict(line.substring(2)) : null;
-                } catch (RuntimeException e) {
-                    path = null;
+                if (line.startsWith("P ") && json(line) instanceof String what) {
+                    unknown.add(where + " (its configuration starts " + sdlc.util.SafeOut.clean(what) + " while Vitest starts, where the check cannot keep the change's "
+                            + "files out: the check refused it)");
                 }
-                if (!(path instanceof String p)) return "a line of its list of the files Node loaded cannot be read";
+            }
+            for (String line : lines.subList(1, lines.size())) {
+                if (!(json(line) instanceof String p)) return "a line of its list of the files Node loaded cannot be read";
                 switch (line.charAt(0)) {
                     case 'R', 'L' -> {
                         if (!mine(p)) place(p, "Node loaded it while Vitest started");
@@ -440,12 +501,23 @@ public final class VitestStart {
                     case 'D' -> place(p, "Vitest asked for it in the working folder while it started, and the check gave it the copy's file");
                     case 'X' -> refused(p);
                     case 'M' -> missing.add(p);
+                    case 'P' -> {
+                    }
                     default -> {
                         return "a line of its list of the files Node loaded cannot be read";
                     }
                 }
             }
             return null;
+        }
+
+        // The text of a line of the list after its kind, or null where it is none.
+        private static Object json(String line) {
+            try {
+                return line.length() > 2 && line.charAt(1) == ' ' ? sdlc.util.Json.parseStrict(line.substring(2)) : null;
+            } catch (RuntimeException e) {
+                return null;
+            }
         }
 
         // A file of the working folder that Node was asked for and the hook refused: it did not run, and Vitest gave no account after it.

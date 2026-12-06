@@ -314,11 +314,79 @@ final class VitestStartTests {
         }
     }
 
+    // The hook as Node runs it: nothing leaves the thread it stands in, but esbuild's service and tinypool's count of the CPUs.
+    private static void hookRefuses(String hooks) throws IOException {
+        Path dir = Files.createTempDirectory("sdlc-hook").toRealPath();
+        try {
+            if (Proc.WINDOWS || Proc.run(dir, "node", "--version").code() == 127) {
+                System.out.println("(the check's hook was not run on what it refuses: node is not on the PATH, or this is Windows)");
+                return;
+            }
+            Path work = dir.resolve("work"), copy = dir.resolve("copy"), own = dir.resolve("own"), list = own.resolve("loaded.txt");
+            Path service = dir.resolve("app/node_modules/@esbuild/linux-x64/bin/esbuild"), loose = dir.resolve("app/bin/esbuild");
+            Path older = dir.resolve("app/node_modules/esbuild/bin/esbuild");
+            for (Path p : List.of(work, copy, own, service.getParent(), loose.getParent(), older.getParent())) Files.createDirectories(p);
+            for (Path p : List.of(service, loose, older)) {
+                Files.writeString(p, "#!/bin/sh\necho ran\n");
+                p.toFile().setExecutable(true);
+            }
+            Files.writeString(own.resolve("hooks.mjs"), hooks);
+            Files.writeString(own.resolve("main.mjs"), """
+                    import cp, { spawn, spawnSync, execSync, execFileSync, exec, execFile, fork } from 'node:child_process';
+                    import { Worker } from 'node:worker_threads';
+                    import { register } from 'node:module';
+                    import { promisify } from 'node:util';
+                    const [service, loose, older] = process.argv.slice(2);
+                    const out = [];
+                    const tryIt = async (name, f) => {
+                      try { const r = await f(); out.push(name + '=' + (r === undefined ? 'ran' : String(r).trim())); } catch (e) { out.push(name + '=' + (String(e && e.message).startsWith('sdlc check:') ? 'refused' : 'failed')); }
+                    };
+                    const ended = (c) => new Promise((ok, no) => { c.on('error', no); c.on('exit', () => ok()); });
+                    await tryIt('spawn', () => ended(spawn(process.execPath, ['-e', '0'])));
+                    await tryIt('exec', () => ended(exec('true')));
+                    await tryIt('execFile', () => ended(execFile(process.execPath, ['-e', '0'])));
+                    await tryIt('fork', () => ended(fork('-e')));
+                    await tryIt('spawnSync', () => spawnSync(process.execPath, ['-e', '0']).status);
+                    await tryIt('execFileSync', () => execFileSync(process.execPath, ['-e', '0']));
+                    await tryIt('execSync', () => execSync('true'));
+                    await tryIt('cpEcho', () => cp.execSync('echo x'));
+                    await tryIt('binding', () => process.binding('spawn_sync'));
+                    await tryIt('execve', () => typeof process.execve === 'function' ? process.execve(process.execPath, [process.execPath, '-e', 'console.log("execve ran")']) : (() => { throw new Error('sdlc check: none'); })());
+                    await tryIt('worker', () => ended(new Worker('0', { eval: true })));
+                    await tryIt('register', () => register('data:text/javascript,export{}'));
+                    await tryIt('cpus', () => execSync('cat /proc/cpuinfo | grep "core id" | sort | uniq | wc -l').length > 0);
+                    await tryIt('service', () => execFileSync(service, ['--service=1']));
+                    await tryIt('serviceSpawn', () => ended(spawn(service, ['--service=1', '--ping'])));
+                    await tryIt('older', () => execFileSync(older, ['--service=1']));
+                    await tryIt('noService', () => execFileSync(service, ['--version']));
+                    await tryIt('loose', () => execFileSync(loose, ['--service=1']));
+                    await tryIt('kept', () => [execSync.name, spawnSync.name, execFileSync.name, typeof exec[promisify.custom], typeof execFile[promisify.custom]].join(','));
+                    console.log(out.join(' '));
+                    """);
+            Map<String, String> env = Map.of("SDLC_VITEST_LOADED", list.toString(), "SDLC_VITEST_WORK", work.toString(), "SDLC_VITEST_COPY", copy.toString(), "NODE_OPTIONS", "");
+            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString(), service.toString(),
+                    loose.toString(), older.toString());
+            String lines = Files.isRegularFile(list) ? Files.readString(list) : "";
+            String said = p.out().strip();
+            check("vitest start: Node's hook refuses every way to start a process, a thread or a loader of its own, and writes each down first",
+                    said.startsWith("spawn=refused exec=refused execFile=refused fork=refused spawnSync=refused execFileSync=refused execSync=refused cpEcho=refused "
+                            + "binding=refused execve=refused worker=refused register=refused ")
+                    && !said.contains("execve ran") && lines.contains("P " + Json.quote("a process (true)")) && lines.contains("P " + Json.quote("a process (echo x)"))
+                    && lines.contains("P \"a thread (0)\"") && lines.contains("P \"a module loader of its own (data:text/javascript,export{})\"")
+                    && lines.contains("P \"a process (process.binding spawn_sync)\""));
+            check("vitest start: it lets through tinypool's count of the CPUs and esbuild's service, installed and asked as a service, and nothing else of esbuild",
+                    said.endsWith(" cpus=true service=ran serviceSpawn=ran older=ran noService=refused loose=refused kept=execSync,spawnSync,execFileSync,function,function"));
+        } finally {
+            delete(dir);
+        }
+    }
+
     private static void hook(Path repo) throws IOException {
         vitestSays(c -> setup(c));
         ran(repo, r -> {});
         Start s = starts.isEmpty() ? null : starts.get(0);
         hookRuns(s == null ? "" : s.hooks());
+        hookRefuses(s == null ? "" : s.hooks());
         check("vitest start: Node gets the check's hook, which uses module.registerHooks, writes its list where the check reads it and refuses the working folder",
                 s != null && s.hooks().contains("nodeModule.registerHooks(") && !s.hooks().contains("nodeModule.register(") && s.hooks().contains("includes('node_modules')")
                 && s.env().get("SDLC_VITEST_LOADED") != null && repo.toString().equals(s.env().get("SDLC_VITEST_WORK")) && s.script().contains("fileToModulesMap")
@@ -381,6 +449,21 @@ final class VitestStartTests {
 
     // Vitest's own loader: what the plugin of the root server saw, a project with a loader of its own, and the error that ended the start.
     private static void loaders(Path repo) throws IOException {
+        String started = "the top folder (its configuration starts a process (node tools/gen.mjs) while Vitest starts, where the check cannot keep the change's files out: "
+                + "the check refused it)\n";
+        vitestSays(c -> null, c -> HEADER + "R " + Json.quote(c.resolve("vitest.config.js").toString()) + "\nP " + Json.quote("a process (node tools/gen.mjs)") + "\n",
+                c -> "sdlc check: the start may not start a process (node tools/gen.mjs)");
+        check("vitest start: a process that the configuration starts, refused by the hook, makes obligation 2 unknown, and says so before why Vitest gave no account",
+                line(ran(repo, r -> {})).startsWith("unknown   " + LINE + FROM_BOTH + "\n" + started + "the top folder (Vitest, started there on the code before the change, gave no "
+                        + "account of the files it reads: it failed: sdlc check: the start may not start a process"));
+        vitestSays(c -> setup(c), c -> HEADER + "P " + Json.quote("a thread (file:///w/gen.mjs)") + "\nP " + Json.quote("a module loader of its own (\u001b[1mloader)") + "\n");
+        check("vitest start: so does a thread or a loader of its own that the configuration catches the refusal of and goes on, with each named and no control character",
+                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\nthe top folder (its configuration starts a thread (file:///w/gen.mjs) while Vitest starts, "
+                        + "where the check cannot keep the change's files out: the check refused it)\nthe top folder (its configuration starts a module loader of its own "
+                        + "(?[1mloader) while Vitest starts, where the check cannot keep the change's files out: the check refused it)\n"));
+        vitestSays(c -> setup(c, "src/setup.js"), c -> HEADER + "P " + Json.quote("a process (node tools/gen.mjs)") + "\n");
+        check("vitest start: a changed file that Vitest names stays violated beside a refused process", line(ran(repo, r -> write(r, "src/setup.js", "x\n")))
+                .equals("violated  " + LINE + FROM_BOTH + "\nsrc/setup.js (Vitest loads it with setupFiles, " + BY + ")\n"));
         vitestSays(c -> setup(c), c -> HEADER + "V " + Json.quote(c.resolve("src/env.js").toString()) + "\nV " + Json.quote("/sdlc-nowhere/node_modules/p/index.ts") + "\n");
         check("vitest start: a changed file of the copy that Vitest's own loader read is violated; one of an installed package is not counted",
                 line(ran(repo, r -> write(r, "src/env.js", "x\n"))).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (Vitest's own loader read it while Vitest started, " + BY

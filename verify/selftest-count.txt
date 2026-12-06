@@ -1,6 +1,6 @@
 # The least number of self tests that must pass, on Linux with node on the PATH.
 # It stands against self tests that are lost without anyone seeing it: a test class that is no
 # longer called, a block that returns early. Raise it when self tests are added; lower it only
-# with the reason written here. The measured count was 2398 on 2026-12-06 on a machine with
-# node; without node four fewer run, so the floor is the count without them. One line with digits only.
-2394
+# with the reason written here. The measured count was 2403 on 2026-12-06 on a machine with
+# node; without node six fewer run, so the floor is the count without them. One line with digits only.
+2397
