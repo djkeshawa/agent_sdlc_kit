@@ -25,7 +25,8 @@ public final class Setup {
         System.out.println("Setting up the agent SDLC kit in " + Ctx.root);
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException(Ctx.root + " is not a git repository");
         // setup writes these and makes the hooks runnable: not through a link
-        for (String f : List.of(".gitignore", ".gitattributes", ".agent/local.env", ".agent/local.env.example", ".agent/bin/sdlc", ".githooks")) Links.none(Ctx.root.resolve(f));
+        for (String f : List.of(".gitignore", ".gitattributes", ".agent/local.env", ".agent/local.env.example", ".agent/bin/sdlc")) Links.target(Ctx.root.resolve(f));
+        Links.none(Ctx.root.resolve(".githooks"));
         if (Files.isDirectory(Ctx.root.resolve(".githooks"))) {
             try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
                 for (Path h : hooks.toList()) Links.none(h);
@@ -100,7 +101,7 @@ public final class Setup {
             if (!updated.equals(text)) updates.put(f, updated);
         }
         AgentTools.Plan plan = AgentTools.plan();
-        Path mcp = Links.none(Ctx.root.resolve(".vscode/mcp.json"));
+        Path mcp = Links.target(Ctx.root.resolve(".vscode/mcp.json"));
         boolean generate = !Files.exists(mcp) || Files.readString(mcp).contains("\"_generatedBy\"");
         for (Map.Entry<Path, String> u : updates.entrySet()) {
             Files.writeString(u.getKey(), u.getValue());

@@ -257,8 +257,14 @@ hyphens, starting with a letter, at most 64 characters (`qa-verifier`). A descri
 argument hint and a model stay on one line. `config apply` refuses anything else, names the file
 and the value, and writes nothing. It also reads its sources and writes its copies only as files of
 the repository itself: a link in `.github/agents`, `.github/prompts` or `.github/skills`, or in the
-place of `.claude`, `.codex`, `.agents`, `CLAUDE.md` or `.vscode/mcp.json` (or of a file or folder
-in them), is refused the same way; `setup` and `upgrade` refuse a link where they write.
+place of `.claude`, `.codex`, `.agents` or `.vscode/mcp.json` (or of a file or folder in them), is
+refused the same way, and so is a folder where it writes a file. `setup` and `upgrade` refuse a link
+or a folder where they write. A `CLAUDE.md` that is a link (to `AGENTS.md`, say) is yours: it is
+left as it is, and `config apply` says so; if it does not lead to `AGENTS.md`, make sure it brings
+`AGENTS.md` in. The files of a skill are copied byte for byte, an image too. With
+`tools: [copilot]` no name is checked and nothing of `.github/prompts`, `.github/skills`, `.claude`,
+`.codex`, `.agents` or `CLAUDE.md` is read or written; only the model edit of `.github/agents` and
+`.vscode/mcp.json` remain, with the same checks for a link or a folder.
 
 Not seeing a hook fire? `touch .sdlc/hook-debug` makes the tool log every hook call it receives
 to `.sdlc/logs/hook-payloads.jsonl` (delete the file to stop). An empty log means the tool never

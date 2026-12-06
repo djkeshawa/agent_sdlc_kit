@@ -35,28 +35,43 @@ public final class AgentTools {
 
     private AgentTools() {}
 
-    // Every file config apply writes, with its text, and what it reports. Worked out before the first write: a source or a target it
-    // refuses leaves every file as it was.
-    public record Plan(Map<Path, String> files, List<String> lines) {}
+    // Every file config apply writes, with its text or the file of .github/skills it copies as it is, and what it reports. Worked out
+    // before the first write: a source or a target it refuses leaves every file as it was. The last word for a file wins.
+    public record Plan(Map<Path, String> files, Map<Path, Path> copies, List<String> lines) {
+        void text(Path to, String text) {
+            copies.remove(to);
+            files.put(to, text);
+        }
+
+        void copy(Path to, Path from) {
+            files.remove(to);
+            copies.put(to, from);
+        }
+    }
 
     public static void apply() throws IOException {
         write(plan());
     }
 
     public static Plan plan() throws IOException {
-        Plan plan = new Plan(new LinkedHashMap<>(), new ArrayList<>());
+        Plan plan = new Plan(new LinkedHashMap<>(), new LinkedHashMap<>(), new ArrayList<>());
         if (!generates()) return plan;
         List<Agent> agents = agents();
         List<Prompt> prompts = prompts();
-        Map<String, String> skills = skills();
+        Map<String, Path> skills = skills();
         List<String> tools = Ctx.cfg.list("tools");
         if (tools.contains("claude")) claude(plan, agents, prompts, skills);
         if (tools.contains("codex")) codex(plan, agents, prompts, skills);
-        for (Path f : plan.files().keySet()) Links.none(f);
+        for (Path f : plan.files().keySet()) Links.target(f);
+        for (Path f : plan.copies().keySet()) Links.target(f);
         return plan;
     }
 
-    public static void write(Plan plan) {
+    public static void write(Plan plan) throws IOException {
+        for (Map.Entry<Path, Path> c : plan.copies().entrySet()) {
+            sdlc.util.Fs.makeParent(c.getKey());
+            Files.write(c.getKey(), Files.readAllBytes(c.getValue()));
+        }
         plan.files().forEach(Store::writeText);
         plan.lines().forEach(System.out::println);
     }
@@ -87,33 +102,45 @@ public final class AgentTools {
         return hooks;
     }
 
-    static void claude(Plan plan, List<Agent> agents, List<Prompt> prompts, Map<String, String> skills) throws IOException {
+    static void claude(Plan plan, List<Agent> agents, List<Prompt> prompts, Map<String, Path> skills) throws IOException {
         Path root = Ctx.root;
-        Map<Path, String> files = plan.files();
-        Path settings = Links.none(root.resolve(".claude/settings.json")); // read before it is written
+        Path settings = Links.target(root.resolve(".claude/settings.json")); // read before it is written
         Map<String, Object> s = Files.exists(settings) ? Json.obj(Json.parse(Files.readString(settings))) : new LinkedHashMap<>();
         s.put("hooks", hooks("claude"));
-        files.put(settings, Json.pretty(s) + "\n");
+        plan.text(settings, Json.pretty(s) + "\n");
         for (Agent a : agents) {
             StringBuilder fm = new StringBuilder("---\nname: " + a.name() + "\ndescription: " + yamlString(a.description()) + "\n");
             List<String> mapped = claudeTools(a.tools());
             if (mapped != null) fm.append("tools: ").append(String.join(", ", mapped)).append('\n');
-            files.put(root.resolve(".claude/agents/" + a.name() + ".md"), fm + "---\n" + generated() + a.body());
+            plan.text(root.resolve(".claude/agents/" + a.name() + ".md"), fm + "---\n" + generated() + a.body());
         }
         for (Prompt p : prompts) {
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? "The user typed after the command: $ARGUMENTS\n\n" + p.body()
                     : p.agent().equals("orchestrator")
                     ? "You are the orchestrator for: $ARGUMENTS\nFollow `.claude/agents/orchestrator.md` exactly. Start the other agents it names as subagents (Task tool); never edit code yourself.\n"
                     : "Use the `" + p.agent() + "` subagent for: $ARGUMENTS\nGive it only the key. When it finishes, report its result to the user as it is.\n";
-            files.put(root.resolve(".claude/commands/" + p.name() + ".md"),
+            plan.text(root.resolve(".claude/commands/" + p.name() + ".md"),
                     "---\ndescription: " + yamlString(p.description()) + "\nargument-hint: " + yamlString(p.argumentHint()) + "\n---\n" + generated() + body);
         }
-        skills.forEach((rel, text) -> files.put(root.resolve(".claude/skills").resolve(rel), text));
+        skills.forEach((rel, from) -> plan.copy(root.resolve(".claude/skills").resolve(rel), from));
         Path claudeMd = root.resolve("CLAUDE.md");
         String import_ = "@AGENTS.md";
-        if (!Files.exists(claudeMd)) files.put(claudeMd, "# Claude Code\n\nThe rules for every agent in this repository:\n\n" + import_ + "\n");
-        else if (!Files.readString(claudeMd).contains(import_)) files.put(claudeMd, Files.readString(claudeMd).stripTrailing() + "\n\n" + import_ + "\n");
+        if (Files.isSymbolicLink(claudeMd)) plan.lines().add(linkedClaudeMd(claudeMd));
+        else if (!Files.exists(Links.target(claudeMd))) plan.text(claudeMd, "# Claude Code\n\nThe rules for every agent in this repository:\n\n" + import_ + "\n");
+        else if (!Files.readString(claudeMd).contains(import_)) plan.text(claudeMd, Files.readString(claudeMd).stripTrailing() + "\n\n" + import_ + "\n");
         plan.lines().add("- Claude Code: .claude/settings.json hooks, .claude/agents, .claude/commands, .claude/skills, CLAUDE.md -> AGENTS.md");
+    }
+
+    // A CLAUDE.md that is a link (often to AGENTS.md) is the team's own: it is neither read nor written.
+    private static String linkedClaudeMd(Path claudeMd) {
+        boolean toAgents;
+        try {
+            toAgents = claudeMd.toRealPath().equals(Ctx.root.resolve("AGENTS.md").toRealPath());
+        } catch (IOException e) {
+            toAgents = false;
+        }
+        return toAgents ? "- CLAUDE.md is a link to AGENTS.md: left as it is"
+                : "- CLAUDE.md is a link, not to AGENTS.md of this repository: left as it is. Make sure it brings in AGENTS.md (the line @AGENTS.md).";
     }
 
     public static List<String> claudeTools(List<String> copilot) {
@@ -135,20 +162,19 @@ public final class AgentTools {
         return new ArrayList<>(out);
     }
 
-    static void codex(Plan plan, List<Agent> agents, List<Prompt> prompts, Map<String, String> skillFiles) {
+    static void codex(Plan plan, List<Agent> agents, List<Prompt> prompts, Map<String, Path> skillFiles) {
         Path root = Ctx.root;
-        Map<Path, String> files = plan.files();
-        files.put(root.resolve(".codex/hooks.json"), Json.pretty(Store.map("hooks", hooks("codex"))) + "\n");
+        plan.text(root.resolve(".codex/hooks.json"), Json.pretty(Store.map("hooks", hooks("codex"))) + "\n");
         for (Agent a : agents) {
             String toml = "# " + generated().trim() + "\n"
                     + "name = " + tomlString(a.name()) + "\n"
                     + "description = " + tomlString(a.description()) + "\n"
                     + (a.tools().contains("edit") || a.tools().contains("execute") ? "" : "sandbox_mode = \"read-only\"\n")
                     + "developer_instructions = " + tomlString(a.body()) + "\n";
-            files.put(root.resolve(".codex/agents/" + a.name() + ".toml"), toml);
+            plan.text(root.resolve(".codex/agents/" + a.name() + ".toml"), toml);
         }
         Path skills = root.resolve(".agents/skills");
-        skillFiles.forEach((rel, text) -> files.put(skills.resolve(rel), text));
+        skillFiles.forEach((rel, from) -> plan.copy(skills.resolve(rel), from));
         List<String> commands = new ArrayList<>();
         for (Prompt p : prompts) {
             commands.add("/" + p.name());
@@ -156,7 +182,7 @@ public final class AgentTools {
                     : p.agent().equals("orchestrator")
                     ? "You are the orchestrator. Follow the developer_instructions in `.codex/agents/orchestrator.toml` exactly, for the story the user named. Start the other agents it names (designer, implementer, reviewer, qa-verifier, ci-fixer) as subagents by name; never edit code yourself.\n"
                     : "Start the `" + p.agent() + "` agent (`.codex/agents/" + p.agent() + ".toml`) as a subagent with only the key the user named, then report its result as it is.\n";
-            files.put(skills.resolve(p.name()).resolve("SKILL.md"), "---\nname: " + p.name() + "\ndescription: " + yamlString(p.description()
+            plan.text(skills.resolve(p.name()).resolve("SKILL.md"), "---\nname: " + p.name() + "\ndescription: " + yamlString(p.description()
                     + " Use when the user types /" + p.name() + " " + p.argumentHint() + " or asks for this step.") + "\n---\n" + generated() + body);
         }
         plan.lines().add("- Codex: .codex/hooks.json, .codex/agents/*.toml, .agents/skills (skills and " + String.join(", ", commands) + "); AGENTS.md is read natively");
@@ -186,15 +212,16 @@ public final class AgentTools {
         return out;
     }
 
-    // The files of .github/skills by their place in it. A link there, to a file or a folder, is refused, not followed.
-    private static Map<String, String> skills() throws IOException {
-        Map<String, String> out = new LinkedHashMap<>();
+    // The files of .github/skills by their place in it, copied as they are (a skill may hold an image). A link there, to a file or a
+    // folder, is refused, not followed.
+    private static Map<String, Path> skills() throws IOException {
+        Map<String, Path> out = new LinkedHashMap<>();
         Path from = Links.none(Ctx.root.resolve(".github/skills"));
         if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) return out;
         try (Stream<Path> s = Files.walk(from)) {
             for (Path f : s.toList()) {
                 Links.none(f);
-                if (Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) out.put(from.relativize(f).toString(), Files.readString(f));
+                if (Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) out.put(from.relativize(f).toString(), f);
             }
         }
         return out;

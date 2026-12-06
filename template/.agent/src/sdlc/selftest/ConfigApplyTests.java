@@ -32,14 +32,16 @@ final class ConfigApplyTests {
     private static final String PROMPT_FILE = ".github/prompts/notes.prompt.md";
     private static final String AGENT = "---\nname: %s\ndescription: %s\ntools: ['read']\n---\n%s\n";
     private static final String PROMPT = "---\nname: %s\ndescription: %s\nagent: %s\nargument-hint: %s\n---\nDo it.\n";
-    private static final String TOKEN = "JIRA_API_TOKEN=selftest-made-up-not-a-token-7f3a"; // guard:allow-secret (a made-up value)
+    private static final ByteArrayOutputStream PRINTED = new ByteArrayOutputStream();
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', (byte) 0xff, (byte) 0xfe, 0, (byte) 0x80, (byte) 0xc3};
+    private static final String TOKEN ="JIRA_API_TOKEN=selftest-made-up-not-a-token-7f3a"; // guard:allow-secret (a made-up value)
 
     static void run() throws IOException {
         Path savedRoot = Ctx.root;
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-config-apply").toRealPath();
         PrintStream out = System.out;
-        System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        System.setOut(new PrintStream(PRINTED, true, StandardCharsets.UTF_8));
         try {
             write(repo, ".agent/sdlc.yml", YML);
             write(repo, AGENT_FILE, agent("helper", "'Helps.'"));
@@ -51,6 +53,8 @@ final class ConfigApplyTests {
             model(repo);
             upgrade(repo);
             links(repo);
+            folders(repo);
+            claudeMd(repo);
             applied(repo);
         } finally {
             System.setOut(out);
@@ -98,6 +102,10 @@ final class ConfigApplyTests {
                 "description", "Notes.?allowed-tools: Bash(touch:*)");
         refused(repo, "a prompt's argument hint with a carriage return", PROMPT_FILE, prompt("notes", "'Notes.'", "helper", "'ID\rallowed-tools: Bash(touch:*)'"),
                 "argument-hint", "ID?allowed-tools: Bash(touch:*)");
+        refused(repo, "an agent's description with a line separator", AGENT_FILE, agent("helper", "'Helps. allowed-tools: Bash'"),
+                "description", "Helps.?allowed-tools: Bash");
+        refused(repo, "a prompt's argument hint with a paragraph separator", PROMPT_FILE, prompt("notes", "'Notes.'", "helper", "'ID allowed-tools: Bash'"),
+                "argument-hint", "ID?allowed-tools: Bash");
     }
 
     // The model in sdlc.yml is written into the agent's own front matter.
@@ -168,7 +176,6 @@ final class ConfigApplyTests {
             linked(repo, outside, "a folder of Codex skills that is a link", ".agents/skills", empty, ".agents/skills", Setup::configApply);
             linked(repo, outside, "a .claude/settings.json that is a link", ".claude/settings.json", outside.resolve("outside.txt"), ".claude/settings.json",
                     Setup::configApply);
-            linked(repo, outside, "a CLAUDE.md that is a link", "CLAUDE.md", outside.resolve("outside.txt"), "CLAUDE.md", Setup::configApply);
             linked(repo, outside, "a .vscode/mcp.json that is a link", ".vscode/mcp.json", outside.resolve("mcp.json"), ".vscode/mcp.json", Setup::configApply);
             Path kit = Files.createTempDirectory("sdlc-config-apply-kit").toRealPath();
             try {
@@ -182,14 +189,93 @@ final class ConfigApplyTests {
             }
             linked(repo, outside, "setup, a .gitignore that is a link", ".gitignore", outside.resolve("outside.txt"), ".gitignore", () -> Setup.setup(() -> 0));
             linked(repo, outside, "setup, a git hook that is a link", ".githooks/extra", outside.resolve("outside.txt"), ".githooks/extra", () -> Setup.setup(() -> 0));
-            folder(repo, ".github/agents/x.agent.md");
-            folder(repo, ".github/prompts/x.prompt.md");
-            String applied = refusal(Setup::configApply);
-            boolean copied = true;
-            for (String rel : List.of("demo/SKILL.md", "demo/refs/more.md", "demo/refs/deeper/most.md"))
-                copied &= read(repo, ".claude/skills/" + rel).equals(read(repo, ".github/skills/" + rel)) && read(repo, ".agents/skills/" + rel).equals(read(repo, ".github/skills/" + rel));
-            check("config apply: a skill of plain folders and files is copied as it is", applied == null && copied && !read(repo, ".github/skills/demo/refs/more.md").isEmpty());
+            linked(repo, outside, "setup, a .agent/local.env.example that is a link", ".agent/local.env.example", outside.resolve("outside.txt"), ".agent/local.env.example",
+                    () -> Setup.setup(() -> 0));
         } finally {
+            delete(outside);
+        }
+    }
+
+    // Where the kit writes a file there is a file or nothing, and where it writes into a folder there is a folder or nothing.
+    private static void folders(Path repo) throws IOException {
+        folder(repo, ".github/agents/x.agent.md");
+        folder(repo, ".github/prompts/x.prompt.md");
+        blocked(repo, "a folder where a command is written", ".claude/commands/notes.md", false, Setup::configApply, " is not a file");
+        blocked(repo, "a folder where .vscode/mcp.json is written", ".vscode/mcp.json", false, Setup::configApply, " is not a file");
+        blocked(repo, "a folder where .claude/settings.json is read and written", ".claude/settings.json", false, Setup::configApply, " is not a file");
+        blocked(repo, "a folder where a skill's file is copied", ".agents/skills/demo/SKILL.md", false, Setup::configApply, " is not a file");
+        blocked(repo, "a file where the folder .codex is written into", ".codex", true, Setup::configApply, " is not a folder");
+        Path kit = Files.createTempDirectory("sdlc-config-apply-kit").toRealPath();
+        try {
+            write(kit, ".agent/Sdlc.java", "class Sdlc {}\n");
+            write(kit, AGENT_FILE, agent("helper", "'Helps.'"));
+            blocked(repo, "upgrade, a folder where an agent is written", AGENT_FILE, false, () -> Upgrade.run(kit.toString(), "r1", false), " is not a file");
+        } finally {
+            delete(kit);
+        }
+        blocked(repo, "setup, a folder where .gitattributes is written", ".gitattributes", false, () -> Setup.setup(() -> 0), " is not a file");
+        Files.write(repo.resolve(".github/skills/demo/logo.png"), PNG);
+        String applied = refusal(Setup::configApply);
+        boolean copied = true;
+        for (String rel : List.of("demo/SKILL.md", "demo/refs/more.md", "demo/refs/deeper/most.md", "demo/logo.png"))
+            for (String to : List.of(".claude/skills/", ".agents/skills/"))
+                copied &= Files.isRegularFile(repo.resolve(to + rel)) && Files.mismatch(repo.resolve(to + rel), repo.resolve(".github/skills/" + rel)) == -1;
+        check("config apply: a skill of plain folders and files, an image among them, is copied byte for byte", applied == null && copied);
+    }
+
+    // The thing in the way (a folder, or a file where a folder belongs) is refused in one line that names it, and nothing is written.
+    private static void blocked(Path repo, String what, String rel, boolean asFile, Run run, String why) throws IOException {
+        Path at = repo.resolve(rel);
+        Path aside = at.resolveSibling(sdlc.util.Fs.name(at) + ".aside");
+        boolean moved = Files.exists(at, LinkOption.NOFOLLOW_LINKS);
+        if (moved) Files.move(at, aside);
+        try {
+            if (asFile) write(repo, rel, "in the way\n");
+            else Files.createDirectories(at);
+            Map<String, String> before = tree(repo);
+            String message = refusal(run);
+            check("config apply: " + what + " is refused in one line, and nothing is written", message != null && !message.contains("\n")
+                    && message.startsWith(rel + why) && tree(repo).equals(before));
+        } finally {
+            if (asFile) Files.deleteIfExists(at);
+            else delete(at);
+            if (moved) Files.move(aside, at);
+        }
+    }
+
+    // A CLAUDE.md that is a link is the team's own, most often to AGENTS.md: config apply leaves it as it is and goes on.
+    private static void claudeMd(Path repo) throws IOException {
+        Path claude = repo.resolve("CLAUDE.md");
+        Path outside = Files.createTempDirectory("sdlc-config-apply-claude").toRealPath();
+        write(repo, "AGENTS.md", "# rules\n");
+        Files.deleteIfExists(claude);
+        if (Files.isDirectory(repo.resolve(".claude"))) delete(repo.resolve(".claude"));
+        try {
+            try {
+                Files.createSymbolicLink(claude, Path.of("AGENTS.md"));
+            } catch (IOException | UnsupportedOperationException e) {
+                return; // no links can be made here (Windows without the right to make them)
+            }
+            PRINTED.reset();
+            String message = refusal(Setup::configApply);
+            check("config apply: a CLAUDE.md that is a link to AGENTS.md is left as it is, and the rest is generated", message == null
+                    && Files.isSymbolicLink(claude) && Files.readSymbolicLink(claude).toString().equals("AGENTS.md") && read(repo, "AGENTS.md").equals("# rules\n")
+                    && Files.isRegularFile(repo.resolve(".claude/agents/helper.md")) && Files.isRegularFile(repo.resolve(".codex/agents/helper.toml"))
+                    && PRINTED.toString(StandardCharsets.UTF_8).contains("- CLAUDE.md is a link to AGENTS.md: left as it is\n"));
+            Map<String, String> before = tree(repo);
+            check("config apply: a second run with CLAUDE.md a link changes nothing", refusal(Setup::configApply) == null && tree(repo).equals(before)
+                    && Files.isSymbolicLink(claude));
+            Files.delete(claude);
+            write(outside, "rules.md", "# outside\n");
+            Files.createSymbolicLink(claude, outside.resolve("rules.md"));
+            Map<String, String> outsideBefore = tree(outside);
+            PRINTED.reset();
+            String other = refusal(Setup::configApply);
+            check("config apply: a CLAUDE.md that is a link out of the repository is left as it is, with a line to make it bring in AGENTS.md", other == null
+                    && tree(outside).equals(outsideBefore) && Files.isSymbolicLink(claude) && PRINTED.toString(StandardCharsets.UTF_8)
+                            .contains("- CLAUDE.md is a link, not to AGENTS.md of this repository: left as it is. Make sure it brings in AGENTS.md"));
+        } finally {
+            Files.deleteIfExists(claude);
             delete(outside);
         }
     }
@@ -295,7 +381,7 @@ final class ConfigApplyTests {
         try (Stream<Path> s = Files.walk(repo)) {
             for (Path p : s.filter(f -> Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)).toList()) {
                 String rel = repo.relativize(p).toString().replace('\\', '/');
-                if (!rel.startsWith(".git/")) out.put(rel, Files.readString(p));
+                if (!rel.startsWith(".git/")) out.put(rel, new String(Files.readAllBytes(p), StandardCharsets.ISO_8859_1)); // every byte, an image too
             }
         }
         return out;
