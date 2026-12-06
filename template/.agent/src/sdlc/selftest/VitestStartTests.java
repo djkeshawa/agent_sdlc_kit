@@ -701,8 +701,11 @@ final class VitestStartTests {
                 && quoted(s.hooks(), "to") != null && repo.toString().equals(quoted(s.hooks(), "work")) && s.script().contains("fileToModulesMap")
                 && s.script().contains("moduleCache"));
         String list = s == null ? null : quoted(s.hooks(), "to"), report = s == null ? null : quoted(s.script(), "reportTo");
-        check("vitest start: no variable of the start's environment holds a path, only the flag SDLC_VITEST_START=1; the hook and the script hold their paths "
-                + "as JSON strings", s != null && s.env().equals(Map.of("CI", "1", "SDLC_VITEST_START", "1")) && !s.hooks().contains("SDLC_VITEST")
+        check("vitest start: esbuild's sync API runs its service with no thread of its own in the start (ESBUILD_WORKER_THREADS=0), as a process the hook lets "
+                + "through by the binary's real path", s != null && "0".equals(s.env().get("ESBUILD_WORKER_THREADS")));
+        check("vitest start: no variable of the start's environment holds a path, only the flags SDLC_VITEST_START=1 and ESBUILD_WORKER_THREADS=0; the hook and the "
+                + "script hold their paths as JSON strings", s != null && s.env().equals(Map.of("CI", "1", "SDLC_VITEST_START", "1", "ESBUILD_WORKER_THREADS", "0"))
+                && !s.hooks().contains("SDLC_VITEST")
                 && !s.script().contains("SDLC_VITEST") && list != null && list.endsWith("loaded.txt") && list.equals(quoted(s.script(), "to"))
                 && report != null && report.endsWith("start.json") && Path.of(report).resolveSibling("loaded.txt").equals(Path.of(list))
                 && s.hooks().contains("const to = " + Json.quote(list) + ", work = " + Json.quote(repo.toString()) + ", copy = " + Json.quote(s.checkout().toString()) + ";"));

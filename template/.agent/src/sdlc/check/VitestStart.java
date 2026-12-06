@@ -597,7 +597,8 @@ public final class VitestStart {
             Files.writeString(script, script(loaded, work, copy, failure, report, docblocks));
             Files.writeString(hooks, hooks(loaded, work, copy));
             r.own = tmp;
-            Map<String, String> env = Map.of("CI", "1", STARTING, "1");
+            // esbuild's sync API then runs its service with execFileSync, which the hook lets through by the binary's real path, not on a thread of its own.
+            Map<String, String> env = Map.of("CI", "1", STARTING, "1", "ESBUILD_WORKER_THREADS", "0");
             Proc p = starter.start(pure, project, hooks, List.of(script.toString()), env, timeout);
             String no = p == null ? "vitest is not installed in the repository" : r.loaded(loaded, where);
             if (no == null) no = p.code() == 124 ? "it did not end within " + timeout + " seconds" : r.read(report, failure, where);
