@@ -51,6 +51,7 @@ final class VitestStartTests {
             raises(repo);
             doubts(repo);
             hook(repo);
+            view(repo);
             onlyRaises(repo);
             notStarted(repo);
             noProcess(repo);
@@ -68,7 +69,7 @@ final class VitestStartTests {
     private static final VitestStart.Starter defaultStarter = VitestStart.starter;
 
     private static void base(Path repo) throws IOException {
-        write(repo, ".gitignore", "/local/\n/node_modules/\n");
+        write(repo, ".gitignore", "/local/\nnode_modules/\n");
         write(repo, "package.json", "{\"type\":\"module\",\"devDependencies\":{\"vitest\":\"3.2.4\"}}\n");
         write(repo, "vitest.config.js", "export default { test: {} };\n");
         write(repo, "docs/mandates/m.json", "{\"mandate\":\"v0\",\"id\":\"m\",\"intent\":\"Change one thing\",\"scope\":{\"paths\":[\"**\"]},"
@@ -80,6 +81,8 @@ final class VitestStartTests {
         write(repo, "src/boot/package.json", "{\"main\":\"main.js\"}\n");
         write(repo, "src/env.js", "export default {};\n");
         write(repo, "packages/s/index.js", "// a package of the repository\n");
+        write(repo, "packages/t/index.js", "// a package that packages/s depends on\n");
+        write(repo, "src/keep.test.js", "import { test } from 'vitest';\ntest('keeps', () => {});\n");
         write(repo, "local/setup.js", "// ignored by git\n");
         git(repo, "init", "-q", "-b", "main");
         commit(repo, "base");
@@ -316,6 +319,77 @@ final class VitestStartTests {
         String linked = line(ran(repo, r -> Files.createSymbolicLink(r.resolve("src/link.js"), Path.of("calc.js"))));
         check("vitest start: where git already doubts obligation 2 for another reason than a Vitest value it cannot read, the tests do not run and Vitest is not started",
                 linked.startsWith("unknown   " + LINE + "read from git]") && starts.isEmpty());
+    }
+
+    // The start's own node_modules: a package of the repository is taken from the copy, an installed one from the working folder, and the folders
+    // are gone again before the tests run in the copy.
+    private static void view(Path repo) throws IOException {
+        Path nm = repo.resolve("node_modules");
+        write(repo, "node_modules/vitest/vitest.mjs", "// does nothing\n");
+        write(repo, "node_modules/.bin/vitest", "");
+        write(repo, "node_modules/.cache/x", "");
+        Files.createDirectories(nm.resolve("@repo"));
+        Files.createSymbolicLink(nm.resolve("@repo/s"), repo.resolve("packages/s"));
+        Files.createDirectories(repo.resolve("packages/s/node_modules/@repo"));
+        Files.createSymbolicLink(repo.resolve("packages/s/node_modules/@repo/t"), repo.resolve("packages/t"));
+        List<String> layouts = new ArrayList<>(), later = new ArrayList<>();
+        Path[] copy = new Path[1];
+        try {
+            vitestSays(c -> {
+                copy[0] = c;
+                layouts.add(layout(c, repo));
+                try {
+                    write(c, "node_modules/.vite-temp/vitest.config.js.mjs", "// Vite's bundle of the configuration\n");
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
+                return setup(c);
+            });
+            Proc.watch(cmd -> {
+                if (copy[0] != null && cmd.size() > 1 && cmd.get(1).startsWith(copy[0].toString()) && cmd.contains("--reporter=junit")) {
+                    later.add(Files.isSymbolicLink(copy[0].resolve("node_modules")) + " " + Files.exists(copy[0].resolve("packages/s/node_modules"),
+                            java.nio.file.LinkOption.NOFOLLOW_LINKS));
+                }
+            });
+            String v = ran(repo, r -> write(r, "src/keep.test.js", "import { test } from 'vitest';\ntest('keeps', () => {});\n// changed\n"));
+            Proc.watch(null);
+            check("vitest start: Vitest starts with node_modules of its own in the copy: a package of the repository from the copy (in a package's own node_modules "
+                    + "too), an installed package from the working folder, no folder of the working folder's whose name starts with a dot but .bin",
+                    layouts.equals(List.of("own folder; @repo/s from the copy; vitest from the working folder; .bin; nested own folder; @repo/t from the copy")) && line(v).startsWith("satisfied"));
+            check("vitest start: what Vite writes into node_modules in the start stays in the copy", !Files.exists(nm.resolve(".vite-temp")));
+            check("vitest start: before the tests run in the copy, its own node_modules are gone, so the tests link the working folder's as before",
+                    !later.isEmpty() && later.stream().allMatch("true false"::equals));
+            vitestSays(c -> null, c -> HEADER + "M " + Json.quote("Cannot find module '" + c.resolve("node_modules/@repo/s/dist/index.js") + "'") + "\n");
+            check("vitest start: a package of the repository whose entry the commit does not hold is unknown, and the line names the file",
+                    line(ran(repo, r -> {})).contains("Node could not find packages/s/dist/index.js in the copy of the code before the change"));
+            vitestSays(c -> setup(c));
+            VitestStart.maxViews = 1;
+            String many = line(ran(repo, r -> {}));
+            VitestStart.maxViews = 1000;
+            check("vitest start: where the copy would need more folders of node_modules than the check builds, Vitest is not started and obligation 2 is unknown",
+                    many.contains("the top folder (Vitest was not started there on the code before the change: it needs more than 1 folders of node_modules)") && starts.isEmpty());
+        } finally {
+            Proc.watch(null);
+            VitestStart.maxViews = 1000;
+            delete(nm);
+            delete(repo.resolve("packages/s/node_modules"));
+        }
+    }
+
+    private static String layout(Path c, Path repo) {
+        List<String> out = new ArrayList<>();
+        try {
+            Path nm = c.resolve("node_modules"), inner = c.resolve("packages/s/node_modules");
+            if (Files.isDirectory(nm, java.nio.file.LinkOption.NOFOLLOW_LINKS)) out.add("own folder");
+            if (Files.readSymbolicLink(nm.resolve("@repo/s")).equals(c.resolve("packages/s"))) out.add("@repo/s from the copy");
+            if (Files.readSymbolicLink(nm.resolve("vitest")).equals(repo.resolve("node_modules/vitest"))) out.add("vitest from the working folder");
+            if (Files.exists(nm.resolve(".bin")) && !Files.exists(nm.resolve(".cache"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) out.add(".bin");
+            if (Files.isDirectory(inner, java.nio.file.LinkOption.NOFOLLOW_LINKS)) out.add("nested own folder");
+            if (Files.readSymbolicLink(inner.resolve("@repo/t")).equals(c.resolve("packages/t"))) out.add("@repo/t from the copy");
+        } catch (IOException e) {
+            out.add(e.toString());
+        }
+        return String.join("; ", out);
     }
 
     // The start never lowers obligation 2, and a value the text reading cannot read still lets the tests run where Vitest names no changed file.

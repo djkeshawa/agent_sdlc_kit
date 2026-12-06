@@ -156,7 +156,12 @@ public final class VitestStart {
     private static void start(Path pure, String project, int timeout, Reading r) {
         String where = project.isEmpty() ? "the top folder" : project;
         Path tmp = null;
-        try {
+        try (View view = new View(pure)) {
+            String cannot = view.build(project);
+            if (cannot != null) {
+                r.unknown.add(where + " (Vitest was not started there on the code before the change: " + cannot + ")");
+                return;
+            }
             tmp = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
             Path reporter = tmp.resolve("start.mjs"), report = tmp.resolve("start.json"), hooks = tmp.resolve("hooks.mjs"), loaded = tmp.resolve("loaded.txt");
             Files.writeString(reporter, REPORTER);
@@ -182,6 +187,83 @@ public final class VitestStart {
         List<String> cmd = new ArrayList<>(List.of("node", "--import", hooks.toUri().toString(), entry.toString()));
         cmd.addAll(args);
         return Proc.runWithEnv(checkout.resolve(project), env, null, timeoutSeconds, cmd.toArray(new String[0]));
+    }
+
+    // The most node_modules folders the start builds for one project; the self tests set it lower.
+    public static volatile int maxViews = 1000;
+
+    // The start's own node_modules: where the working folder has node_modules (in the project and the folders above it), the copy gets a real folder
+    // whose entries link to the working folder's entries, except a package of the repository (an entry whose real path lies in the working folder
+    // outside node_modules), which links to the same folder in the copy, and gets a folder of its own in turn. Taken away again after the start:
+    // the copy is used again for test runs, which link the working folder's node_modules whole.
+    private static final class View implements AutoCloseable {
+        private final Path copy, root;
+        private final List<Path> made = new ArrayList<>();
+        private final Set<Path> visited = new java.util.HashSet<>();
+
+        View(Path copy) {
+            this.copy = copy;
+            this.root = Reading.real(Ctx.root.toString());
+        }
+
+        // null once the folders stand, or why they cannot.
+        String build(String project) {
+            try {
+                String dir = project;
+                while (true) {
+                    Path work = Ctx.root.resolve(dir).resolve("node_modules");
+                    String no = Files.isDirectory(work) ? folder(work, copy.resolve(dir).resolve("node_modules")) : null;
+                    if (no != null) return no;
+                    if (dir.isEmpty()) return null;
+                    dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "";
+                }
+            } catch (IOException | RuntimeException e) {
+                return "its node_modules cannot be built in the copy (" + e.getMessage() + ")";
+            }
+        }
+
+        private String folder(Path work, Path at) throws IOException {
+            if (Files.isSymbolicLink(at)) Files.delete(at);
+            else if (Files.exists(at, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
+            if (made.size() >= maxViews) return "it needs more than " + maxViews + " folders of node_modules";
+            Files.createDirectory(at);
+            made.add(at);
+            List<Path> entries;
+            try (java.util.stream.Stream<Path> s = Files.list(work)) {
+                entries = s.toList();
+            }
+            for (Path e : entries) {
+                String name = e.getFileName().toString();
+                if (name.startsWith(".") && !name.equals(".pnpm") && !name.equals(".bin")) continue;
+                String no = null;
+                if (name.startsWith("@") && Files.isDirectory(e, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    Files.createDirectory(at.resolve(name));
+                    try (java.util.stream.Stream<Path> s = Files.list(e)) {
+                        for (Path p : s.toList()) if (no == null) no = entry(p, at.resolve(name).resolve(p.getFileName().toString()));
+                    }
+                } else no = entry(e, at.resolve(name));
+                if (no != null) return no;
+            }
+            return null;
+        }
+
+        private String entry(Path e, Path to) throws IOException {
+            Path real = Reading.real(e.toString());
+            if (!real.startsWith(root) || Reading.installed(root.relativize(real))) {
+                Files.createSymbolicLink(to, e);
+                return null;
+            }
+            Path inCopy = copy.resolve(root.relativize(real));
+            Files.createSymbolicLink(to, inCopy);
+            Path nested = real.resolve("node_modules");
+            if (Files.isDirectory(nested) && Files.isDirectory(inCopy, java.nio.file.LinkOption.NOFOLLOW_LINKS) && visited.add(real)) return folder(nested, inCopy.resolve("node_modules"));
+            return null;
+        }
+
+        @Override
+        public void close() {
+            for (int i = made.size() - 1; i >= 0; i--) Runners.deleteTree(made.get(i));
+        }
     }
 
     private static final String BY = "by Vitest's own account of the code before the change";
