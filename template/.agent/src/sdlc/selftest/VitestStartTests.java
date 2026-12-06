@@ -381,12 +381,82 @@ final class VitestStartTests {
         }
     }
 
+    // The hook as Node runs it on reads through fs: a file of the working folder that the copy holds is read from the copy, one it lacks is refused,
+    // in every form; a file of node_modules, of the copy and a write are left alone.
+    private static void hookReads(String hooks) throws IOException {
+        Path dir = Files.createTempDirectory("sdlc-hook").toRealPath();
+        try {
+            if (Proc.run(dir, "node", "--version").code() == 127) {
+                System.out.println("(the check's hook was not run on reads: node is not on the PATH)");
+                return;
+            }
+            Path work = dir.resolve("work"), copy = dir.resolve("copy"), own = dir.resolve("own"), list = own.resolve("loaded.txt");
+            Files.createDirectories(work.resolve("node_modules/dep"));
+            Files.createDirectories(copy);
+            Files.createDirectories(own);
+            Files.writeString(work.resolve("same.txt"), "work");
+            Files.writeString(copy.resolve("same.txt"), "copy");
+            Files.writeString(work.resolve("added.txt"), "added");
+            Files.writeString(work.resolve("node_modules/dep/x.txt"), "dep");
+            Files.writeString(own.resolve("hooks.mjs"), hooks);
+            Files.writeString(own.resolve("main.mjs"), """
+                    import fs, { readFileSync } from 'node:fs';
+                    import fsp from 'node:fs/promises';
+                    import { join } from 'node:path';
+                    import { pathToFileURL } from 'node:url';
+                    const work = process.argv[2], out = [];
+                    const at = (f) => join(work, f);
+                    const tryIt = async (name, f) => {
+                      try { out.push(name + '=' + String(await f())); } catch (e) { out.push(name + '=' + (String(e && e.message).startsWith('sdlc check:') ? 'refused' : 'failed ' + e.code)); }
+                    };
+                    const cb = (f) => new Promise((ok, no) => f((e, v) => (e ? no(e) : ok(v))));
+                    const stream = (p) => new Promise((ok, no) => { let s = ''; fs.createReadStream(p).on('data', (d) => (s += d)).on('end', () => ok(s)).on('error', no); });
+                    for (const f of ['same.txt', 'added.txt']) {
+                      await tryIt('readFileSync', () => readFileSync(at(f), 'utf8'));
+                      await tryIt('buffer', () => fs.readFileSync(Buffer.from(at(f)), 'utf8'));
+                      await tryIt('url', () => fs.readFileSync(pathToFileURL(at(f)), 'utf8'));
+                      await tryIt('readFile', () => cb((d) => fs.readFile(at(f), 'utf8', d)));
+                      await tryIt('promises', () => fsp.readFile(at(f), 'utf8'));
+                      await tryIt('openSync', () => { const fd = fs.openSync(at(f)); const b = Buffer.alloc(8); const n = fs.readSync(fd, b); fs.closeSync(fd); return b.toString('utf8', 0, n); });
+                      await tryIt('open', () => cb((d) => fs.open(at(f), 'r', d)).then((fd) => { const b = Buffer.alloc(8); const n = fs.readSync(fd, b); fs.closeSync(fd); return b.toString('utf8', 0, n); }));
+                      await tryIt('handle', async () => { const h = await fsp.open(at(f)); try { return await h.readFile('utf8'); } finally { await h.close(); } });
+                      await tryIt('stream', () => stream(at(f)));
+                      await tryIt('copyFileSync', () => { fs.copyFileSync(at(f), join(work, '..', 'own', 'c1')); return readFileSync(join(work, '..', 'own', 'c1'), 'utf8'); });
+                      await tryIt('copyFile', () => fsp.copyFile(at(f), join(work, '..', 'own', 'c2')).then(() => readFileSync(join(work, '..', 'own', 'c2'), 'utf8')));
+                      await tryIt('cpSync', () => { fs.cpSync(at(f), join(work, '..', 'own', 'c3')); return readFileSync(join(work, '..', 'own', 'c3'), 'utf8'); });
+                      await tryIt('linkSync', () => { fs.rmSync(join(work, '..', 'own', 'l1'), { force: true }); fs.linkSync(at(f), join(work, '..', 'own', 'l1')); return readFileSync(join(work, '..', 'own', 'l1'), 'utf8'); });
+                      await tryIt('blob', () => (fs.openAsBlob ? fs.openAsBlob(at(f)).then((b) => b.text()) : 'none'));
+                    }
+                    await tryIt('installed', () => readFileSync(at('node_modules/dep/x.txt'), 'utf8'));
+                    await tryIt('write', () => { fs.writeFileSync(at('written.txt'), 'w'); const fd = fs.openSync(at('written.txt'), 'a'); fs.closeSync(fd); return 'ok'; });
+                    await tryIt('stat', () => fs.statSync(at('added.txt')).size);
+                    await tryIt('renameSync', () => { fs.renameSync(at('added.txt'), join(work, '..', 'own', 'm1')); return 'moved'; });
+                    await tryIt('rename', () => fsp.rename(at('added.txt'), join(work, '..', 'own', 'm2')).then(() => 'moved'));
+                    console.log(out.join(' '));
+                    """);
+            Map<String, String> env = Map.of("SDLC_VITEST_LOADED", list.toString(), "SDLC_VITEST_WORK", work.toString(), "SDLC_VITEST_COPY", copy.toString(), "NODE_OPTIONS", "");
+            Proc p = Proc.runWithEnv(own, env, null, 60, "node", "--import", own.resolve("hooks.mjs").toUri().toString(), own.resolve("main.mjs").toString(), work.toString());
+            String lines = Files.isRegularFile(list) ? Files.readString(list) : "";
+            String forms = "readFileSync buffer url readFile promises openSync open handle stream copyFileSync copyFile cpSync linkSync blob";
+            StringBuilder want = new StringBuilder();
+            for (String f : forms.split(" ")) want.append(f).append("=copy ");
+            for (String f : forms.split(" ")) want.append(f).append("=refused ");
+            want.append("installed=dep write=ok stat=5 renameSync=refused rename=refused");
+            check("vitest start: Node's hook answers a read through fs of a file of the working folder with the copy's file in every form, and refuses one the copy lacks",
+                    p.out().strip().equals(want.toString()) && lines.contains("D " + Json.quote(copy.resolve("same.txt").toString()) + "\n")
+                    && lines.contains("X " + Json.quote(work.resolve("added.txt").toString()) + "\n") && Files.readString(work.resolve("same.txt")).equals("work") && Files.isRegularFile(work.resolve("added.txt")));
+        } finally {
+            delete(dir);
+        }
+    }
+
     private static void hook(Path repo) throws IOException {
         vitestSays(c -> setup(c));
         ran(repo, r -> {});
         Start s = starts.isEmpty() ? null : starts.get(0);
         hookRuns(s == null ? "" : s.hooks());
         hookRefuses(s == null ? "" : s.hooks());
+        hookReads(s == null ? "" : s.hooks());
         check("vitest start: Node gets the check's hook, which uses module.registerHooks, writes its list where the check reads it and refuses the working folder",
                 s != null && s.hooks().contains("nodeModule.registerHooks(") && !s.hooks().contains("nodeModule.register(") && s.hooks().contains("includes('node_modules')")
                 && s.env().get("SDLC_VITEST_LOADED") != null && repo.toString().equals(s.env().get("SDLC_VITEST_WORK")) && s.script().contains("fileToModulesMap")

@@ -52,9 +52,9 @@ public final class VitestStart {
             import nodeModuleObject from 'node:module';
             import childProcess from 'node:child_process';
             import workerThreads from 'node:worker_threads';
-            import { appendFileSync, realpathSync, statSync } from 'node:fs';
+            import fsObject, { appendFileSync, realpathSync, statSync } from 'node:fs';
             import { fileURLToPath, pathToFileURL } from 'node:url';
-            import { sep } from 'node:path';
+            import { resolve as resolvePath, sep } from 'node:path';
             const to = process.env.SDLC_VITEST_LOADED, work = process.env.SDLC_VITEST_WORK, copy = process.env.SDLC_VITEST_COPY;
             const append = appendFileSync, real = realpathSync, stat = statSync, toPath = fileURLToPath, toURL = pathToFileURL, quote = JSON.stringify;
             if (typeof nodeModule.registerHooks !== 'function') throw new Error('sdlc check: this Node has no module.registerHooks');
@@ -114,6 +114,90 @@ public final class VitestStart {
               }
             };
             nodeModuleObject.register = keep(function (specifier) { refuse('a module loader of its own (' + String(specifier) + ')'); }, nodeModuleObject.register);
+            // A read through fs of a file of the working folder outside node_modules is answered with the copy's file at the same place, or refused where
+            // the copy holds none: as Node's loader, so a loader of the configuration's own reads no file of the change. A read stream opens with fs.open.
+            const asPath = (p) => {
+              if (p instanceof URL) p = p.href;
+              else if (Buffer.isBuffer(p)) p = p.toString();
+              if (typeof p !== 'string') return undefined;
+              if (p.startsWith('file:')) {
+                try { p = toPath(p); } catch { return undefined; }
+              }
+              return resolvePath(p);
+            };
+            const answer = (p) => {
+              const at = asPath(p);
+              if (at === undefined) return p;
+              let r;
+              try { r = real(at); } catch { return p; }
+              if (!inWork(r)) return p;
+              const there = copy + r.slice(work.length);
+              let file = false;
+              try { file = stat(there).isFile(); } catch {}
+              if (file) {
+                append(to, 'D ' + quote(there) + '\\n');
+                return there;
+              }
+              append(to, 'X ' + quote(r) + '\\n');
+              throw new Error('sdlc check: the start may not read ' + r + ', a file of the working folder');
+            };
+            // Whether flags of open read the file: those that only write do not.
+            const reads = (flags) => {
+              if (flags === undefined || flags === null) return true;
+              if (typeof flags === 'number') return (flags & 3) !== fsObject.constants.O_WRONLY;
+              return /[r+]/.test(String(flags));
+            };
+            // The forms of a function: sync throws, callback calls back with the refusal, promise rejects.
+            const sync = (holder, name, at = [0], flagsAt = -1) => {
+              const was = holder[name];
+              if (typeof was !== 'function') return;
+              holder[name] = keep(function (...args) {
+                if (flagsAt < 0 || reads(args[flagsAt])) for (const i of at) args[i] = answer(args[i]);
+                return was.apply(this, args);
+              }, was);
+            };
+            const callback = (holder, name, at = [0], flagsAt = -1) => {
+              const was = holder[name];
+              if (typeof was !== 'function') return;
+              holder[name] = keep(function (...args) {
+                try {
+                  if (flagsAt < 0 || typeof args[flagsAt] === 'function' || reads(args[flagsAt])) for (const i of at) args[i] = answer(args[i]);
+                } catch (e) {
+                  const done = args.findLast((a) => typeof a === 'function');
+                  if (done === undefined) throw e;
+                  process.nextTick(done, e);
+                  return undefined;
+                }
+                return was.apply(this, args);
+              }, was);
+            };
+            const promised = (holder, name, at = [0], flagsAt = -1) => {
+              const was = holder[name];
+              if (typeof was !== 'function') return;
+              holder[name] = keep(function (...args) {
+                try {
+                  if (flagsAt < 0 || reads(args[flagsAt])) for (const i of at) args[i] = answer(args[i]);
+                } catch (e) {
+                  return Promise.reject(e);
+                }
+                return was.apply(this, args);
+              }, was);
+            };
+            sync(fsObject, 'readFileSync');
+            sync(fsObject, 'openSync', [0], 1);
+            sync(fsObject, 'copyFileSync');
+            sync(fsObject, 'cpSync');
+            sync(fsObject, 'linkSync');
+            sync(fsObject, 'renameSync');
+            callback(fsObject, 'readFile');
+            callback(fsObject, 'open', [0], 1);
+            callback(fsObject, 'copyFile');
+            callback(fsObject, 'cp');
+            callback(fsObject, 'link');
+            callback(fsObject, 'rename');
+            promised(fsObject, 'openAsBlob');
+            for (const name of ['readFile', 'copyFile', 'cp', 'link', 'rename']) promised(fsObject.promises, name);
+            promised(fsObject.promises, 'open', [0], 1);
             nodeModuleObject.syncBuiltinESMExports();
             const inWork = (p) => (p === work || p.startsWith(work + sep)) && !p.slice(work.length).split(sep).includes('node_modules');
             const path = (url) => {
