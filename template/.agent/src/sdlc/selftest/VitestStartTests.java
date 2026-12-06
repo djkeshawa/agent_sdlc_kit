@@ -1,0 +1,360 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Stream;
+
+import sdlc.check.Check;
+import sdlc.check.VitestStart;
+import sdlc.core.Config;
+import sdlc.core.Ctx;
+import sdlc.core.Trusted;
+import sdlc.util.Json;
+import sdlc.util.Proc;
+
+// The start of obligation 2: Vitest, started on the code before the change, says which files it reads. A stand-in takes Vitest's place and writes
+// the account that the reporter would; the reporter itself is proven against Vitest outside the self tests.
+final class VitestStartTests {
+    private VitestStartTests() {}
+
+    private static final String LINE = "build files and test configuration are unchanged   [";
+    private static final String FROM_BOTH = "read from git and from Vitest, started on the code before the change]";
+    private static final String BY = "by Vitest's own account of the code before the change";
+
+    // What the stand-in was given each time it took Vitest's place.
+    private record Start(Path checkout, String project, List<String> args, Map<String, String> env, boolean pure, String reporter) {}
+
+    private static final List<Start> starts = new ArrayList<>();
+    private static int code;
+
+    static void run() throws IOException {
+        Path savedRoot = Ctx.root;
+        Config savedCfg = Ctx.cfg;
+        Path repo = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
+        try {
+            Trusted.env = name -> null;
+            base(repo);
+            raises(repo);
+            doubts(repo);
+            onlyRaises(repo);
+            notStarted(repo);
+            noProcess(repo);
+        } finally {
+            VitestStart.starter = defaultStarter;
+            Trusted.env = System::getenv;
+            Proc.watch(null);
+            Ctx.root = savedRoot;
+            Ctx.cfg = savedCfg;
+            delete(repo);
+        }
+    }
+
+    private static final VitestStart.Starter defaultStarter = VitestStart.starter;
+
+    private static void base(Path repo) throws IOException {
+        write(repo, ".gitignore", "/local/\n/node_modules/\n");
+        write(repo, "package.json", "{\"type\":\"module\",\"devDependencies\":{\"vitest\":\"3.2.4\"}}\n");
+        write(repo, "vitest.config.js", "export default { test: {} };\n");
+        write(repo, "docs/mandates/m.json", "{\"mandate\":\"v0\",\"id\":\"m\",\"intent\":\"Change one thing\",\"scope\":{\"paths\":[\"**\"]},"
+                + "\"oracle\":{\"scenarios\":[\"src/half.test.js#halves\"]}}\n");
+        write(repo, "src/calc.js", "export const half = (n) => Math.floor(n / 3);\n");
+        write(repo, "src/setup.js", "// set up\n");
+        write(repo, "src/old-setup.js", "// set up, as it was\n");
+        write(repo, "src/boot/main.js", "// boot\n");
+        write(repo, "src/boot/package.json", "{\"main\":\"main.js\"}\n");
+        write(repo, "src/env.js", "export default {};\n");
+        write(repo, "packages/s/index.js", "// a package of the repository\n");
+        write(repo, "local/setup.js", "// ignored by git\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+    }
+
+    // The change: the code and its test, and whatever the step adds.
+    private static String verdict(Path repo, Map<String, String> opt, Step step) throws IOException {
+        write(repo, "src/calc.js", "export const half = (n) => Math.floor(n / 2);\n");
+        write(repo, "src/half.test.js", "import { test } from 'vitest';\ntest('halves', () => {});\n");
+        step.on(repo);
+        PrintStream out = System.out;
+        ByteArrayOutputStream sink = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
+        try {
+            code = Check.run(opt);
+        } finally {
+            System.setOut(out);
+            git(repo, "reset", "-q", "--hard");
+            git(repo, "clean", "-fdq");
+        }
+        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
+
+    private static String ran(Path repo, Step step) throws IOException {
+        return verdict(repo, Map.of("mandate", "m", "runs", "1"), step);
+    }
+
+    interface Step {
+        void on(Path repo) throws IOException;
+    }
+
+    // The stand-in writes what the account says, given the copy Vitest was started in; null writes no account.
+    private static void vitestSays(Function<Path, String> account) {
+        starts.clear();
+        VitestStart.starter = (checkout, project, args, env, timeout) -> {
+            String reporter = args.stream().filter(a -> a.startsWith("--reporter=")).map(a -> {
+                try {
+                    return Files.readString(Path.of(a.substring("--reporter=".length())));
+                } catch (IOException e) {
+                    return "";
+                }
+            }).findFirst().orElse("");
+            boolean pure = !Files.exists(checkout.resolve("src/half.test.js")) && read(checkout.resolve("src/calc.js")).contains("n / 3");
+            starts.add(new Start(checkout, project, args, env, pure, reporter));
+            String said = account.apply(checkout);
+            try {
+                if (said != null) Files.writeString(Path.of(env.get("SDLC_VITEST_START")), said);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+            return new Proc(0, "", "");
+        };
+    }
+
+    // An account as the reporter writes it: one project, its root the copy; setupFiles and the other values as given.
+    private static String account(Path checkout, String configFile, List<String> setupFiles, List<String> deps, List<String> required, String more) {
+        String config = "{\"configFile\":" + (configFile == null ? "null" : Json.quote(configFile)) + ",\"dependencies\":" + list(deps) + ",\"root\":" + Json.quote(checkout.toString())
+                + ",\"named\":{\"setupFiles\":" + list(setupFiles) + ",\"globalSetup\":[]" + more + "}}";
+        return "{\"version\":\"3.2.4\",\"top\":" + config + ",\"workspaceFile\":null,\"projects\":[" + config + "],\"required\":" + list(required) + "}";
+    }
+
+    private static String setup(Path checkout, String... files) {
+        List<String> abs = new ArrayList<>();
+        for (String f : files) abs.add(f.startsWith("/") ? f : checkout.resolve(f).toString());
+        return account(checkout, checkout.resolve("vitest.config.js").toString(), abs, List.of(checkout.resolve("vitest.config.js").toString()), List.of(), "");
+    }
+
+    private static String list(List<String> items) {
+        List<String> quoted = new ArrayList<>();
+        for (String i : items) quoted.add(Json.quote(i));
+        return "[" + String.join(",", quoted) + "]";
+    }
+
+    private static String line(String verdict) {
+        StringBuilder out = new StringBuilder();
+        boolean in = false;
+        for (String l : verdict.split("\n")) {
+            if (l.contains(LINE)) {
+                in = true;
+                out.append(l.strip()).append('\n');
+            } else if (in && l.startsWith("              ")) out.append(l.strip()).append('\n');
+            else if (in) break;
+        }
+        return out.toString();
+    }
+
+    private static void raises(Path repo) throws IOException {
+        vitestSays(c -> setup(c, "src/setup.js"));
+        String v = ran(repo, r -> write(r, "src/setup.js", "vi.mock('./calc.js');\n"));
+        check("vitest start: a changed file that Vitest says it loads with setupFiles makes obligation 2 violated, with what it read it as, and no test runs",
+                line(v).equals("violated  " + LINE + FROM_BOTH + "\nsrc/setup.js (Vitest loads it with setupFiles, " + BY + ")\n")
+                && v.contains("unknown   scenarios found, ran and passed   [from the change's own test run]\n              the build changed") && code == 1);
+        Start s = starts.isEmpty() ? null : starts.get(0);
+        check("vitest start: Vitest is started once, in the project, on a copy of the base that holds nothing of the change",
+                starts.size() == 1 && s.pure() && s.project().isEmpty() && !s.checkout().startsWith(repo));
+        check("vitest start: with its own reporter, which ends Vitest in onInit, and a filter that names no file, so no test and no global setup runs",
+                s != null && s.args().get(0).equals("run") && s.args().size() == 3 && s.args().get(2).startsWith("sdlc-start-names-no-file-")
+                && s.reporter().contains("onInit(ctx)") && s.reporter().contains("process.exit(0)") && s.reporter().contains("configFileDependencies")
+                && "1".equals(s.env().get("CI")));
+
+        check("vitest start: a file the change deletes, which Vitest read before it, is violated",
+                line(ran(repo, r -> {
+                    vitestSays(c -> setup(c, "src/old-setup.js"));
+                    Files.delete(r.resolve("src/old-setup.js"));
+                })).contains("src/old-setup.js (Vitest loads it with setupFiles, " + BY + ")"));
+        vitestSays(c -> account(c, c.resolve("vitest.config.js").toString(), List.of(), List.of(c.resolve("src/env.js").toString(), c.resolve("vitest.config.js").toString()),
+                List.of(), ""));
+        check("vitest start: a changed file that the configuration imports is violated",
+                line(ran(repo, r -> write(r, "src/env.js", "export default { test: { setupFiles: ['./src/setup.js'] } };\n")))
+                        .contains("src/env.js (Vitest's configuration imports it, " + BY + ")"));
+        vitestSays(c -> account(c, c.resolve("vitest.config.js").toString(), List.of(), List.of(), List.of("/usr/lib/node_modules/x/index.js", c.resolve("src/env.js").toString()), ""));
+        check("vitest start: a changed file that the configuration loads with require is violated, a module of an installed package is not counted",
+                line(ran(repo, r -> write(r, "src/env.js", "module.exports = {};\n"))).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (Vitest's configuration loads it with require, "
+                        + BY + ")\n"));
+        vitestSays(c -> account(c, null, List.of(), List.of(), List.of(), ",\"environment\":\"./src/env.js\",\"pool\":\"forks\",\"runner\":" + Json.quote(c.resolve("src/setup.js").toString())));
+        String keys = line(ran(repo, r -> {
+            write(r, "src/env.js", "export default {};\n// changed\n");
+            write(r, "src/setup.js", "// changed\n");
+        }));
+        check("vitest start: an environment given as a path is read from the root, a pool that is built in is no path, and runner is a path Vitest resolved",
+                keys.contains("src/env.js (Vitest loads it with environment, " + BY + ")") && keys.contains("src/setup.js (Vitest loads it with runner, " + BY + ")")
+                && !keys.contains("forks"));
+        vitestSays(c -> setup(c, repo.resolve("packages/s/index.js").toString()));
+        check("vitest start: a path that leads into the working folder at a file git tracks (a package of the repository) is that file",
+                line(ran(repo, r -> write(r, "packages/s/index.js", "vi.mock('../../src/calc.js');\n"))).contains("packages/s/index.js (Vitest loads it with setupFiles, " + BY + ")"));
+        vitestSays(c -> setup(c, "src/setup.js"));
+        String kept = ran(repo, r -> {});
+        check("vitest start: where Vitest's account names no changed file, obligation 2 stays satisfied, the tests run, and the line says where its fact comes from",
+                line(kept).equals("satisfied " + LINE + FROM_BOTH + "\n") && kept.contains("scenarios found, ran and passed: 0 of 1") && starts.size() == 1);
+    }
+
+    private static void doubts(Path repo) throws IOException {
+        Map<String, Function<Path, String>> none = new java.util.LinkedHashMap<>();
+        none.put("it writes no account", c -> null);
+        none.put("its account cannot be read", c -> "{\"version\":");
+        none.put("its account lacks a field the check reads (globalSetup)", c -> setup(c, "src/setup.js").replace(",\"globalSetup\":[]", ""));
+        none.put("its account lacks the files Vitest loaded with require", c -> setup(c, "src/setup.js").replace(",\"required\":[]", ""));
+        none.put("its account names no project", c -> setup(c, "src/setup.js").replaceFirst("\"projects\":\\[.*\\],\"required\"", "\"projects\":[],\"required\""));
+        for (Map.Entry<String, Function<Path, String>> e : none.entrySet()) {
+            vitestSays(e.getValue());
+            String v = ran(repo, r -> {});
+            check("vitest start: obligation 2 is unknown, and no test runs, where " + e.getKey(), line(v).startsWith("unknown   " + LINE + FROM_BOTH + "\nthe top folder (Vitest, started there "
+                    + "on the code before the change, gave no account of the files it reads: ") && v.contains("the build may have changed, so no test result of this run can be relied on"));
+        }
+        VitestStart.starter = (checkout, project, args, env, timeout) -> null;
+        check("vitest start: where Vitest is not installed, obligation 2 is unknown", line(ran(repo, r -> {})).contains("gave no account of the files it reads: vitest is not installed"));
+
+        vitestSays(c -> account(c, c.resolveSibling("vitest.config.js").toString(), List.of(), List.of(), List.of(), ""));
+        check("vitest start: a configuration that Vitest took outside the copy (in the temporary folder above it) is not believed: unknown",
+                line(ran(repo, r -> {})).contains("took the configuration " + starts.get(0).checkout().resolveSibling("vitest.config.js")
+                        + ", which is outside the copy of the repository it was started in: this check does not believe that account)"));
+        vitestSays(c -> setup(c, "src/boot"));
+        check("vitest start: a folder that Vitest names, where the change touches a file in it, is unknown",
+                line(ran(repo, r -> write(r, "src/boot/main.js", "vi.mock('../calc.js');\n"))).startsWith("unknown")
+                && line(ran(repo, r -> write(r, "src/boot/main.js", "x\n"))).contains("src/boot (Vitest loads it with setupFiles, " + BY + ", and it is a folder in which the change "
+                        + "touches files: this check does not know which of them Vitest loads)"));
+        check("vitest start: a folder with no changed file in it leaves obligation 2 as it was", line(ran(repo, r -> {})).startsWith("satisfied"));
+        vitestSays(c -> setup(c, repo.resolve("local/setup.js").toString()));
+        check("vitest start: a path into the working folder at a file git ignores is unknown",
+                line(ran(repo, r -> {})).contains("local/setup.js (Vitest loads it with setupFiles, " + BY + ", from the working folder, where git does not track it)"));
+        vitestSays(c -> setup(c, "/sdlc-nowhere/setup.js"));
+        check("vitest start: a path outside the repository and outside any node_modules folder is unknown",
+                line(ran(repo, r -> {})).contains("/sdlc-nowhere/setup.js (Vitest loads it with setupFiles, " + BY + ", and it is outside the repository and outside any node_modules"));
+        vitestSays(c -> setup(c, "/sdlc-nowhere/node_modules/pkg/setup.js"));
+        check("vitest start: a path in an installed package is not counted", line(ran(repo, r -> {})).startsWith("satisfied"));
+        vitestSays(c -> setup(c).replace("\"setupFiles\":[]", "\"setupFiles\":[\"./src/setup.js\"]"));
+        check("vitest start: a value of setupFiles that Vitest did not resolve to a path is unknown",
+                line(ran(repo, r -> {})).contains("./src/setup.js (Vitest names it with setupFiles and did not resolve it to a path: this check cannot place it)"));
+    }
+
+    // The start never lowers obligation 2, and a value the text reading cannot read still lets the tests run where Vitest names no changed file.
+    private static void onlyRaises(Path repo) throws IOException {
+        vitestSays(c -> setup(c));
+        String unread = ran(repo, r -> write(r, "vitest.config.js", "const s = ['./src/setup.js'];\nexport default { test: { setupFiles: s } };\n"));
+        check("vitest start: a changed build file is violated by git, and Vitest is not started", line(unread).startsWith("violated  " + LINE + "read from git]") && starts.isEmpty());
+        write(repo, "vitest.config.js", "const s = ['./src/setup.js'];\nexport default { test: { setupFiles: s } };\n");
+        commit(repo, "a value the text reading cannot read");
+        String gate = ran(repo, r -> {});
+        check("vitest start: an unknown of the text reading stays unknown where Vitest names no changed file, and the tests still run on it (the gate)",
+                line(gate).startsWith("unknown   " + LINE + FROM_BOTH + "\nvitest.config.js (this check cannot read its setupFiles") && starts.size() == 1
+                && gate.contains("this result rests on a Vitest configuration that this check cannot read") && gate.contains("scenarios found, ran and passed: 0 of 1"));
+        vitestSays(c -> setup(c, "src/boot"));
+        String both = ran(repo, r -> write(r, "src/boot/main.js", "x\n"));
+        check("vitest start: a doubt of the start beside one of the text reading keeps both, and stops the tests",
+                line(both).contains("vitest.config.js (this check cannot read its setupFiles") && line(both).contains("src/boot (Vitest loads it with setupFiles")
+                && both.contains("the build may have changed") && !both.contains("this result rests on"));
+        vitestSays(c -> setup(c, "src/setup.js"));
+        check("vitest start: and a changed file Vitest names makes it violated", line(ran(repo, r -> write(r, "src/setup.js", "x\n"))).startsWith("violated  " + LINE + FROM_BOTH
+                + "\nsrc/setup.js (Vitest loads it with setupFiles"));
+        write(repo, "vitest.config.js", "export default { test: {} };\n");
+        commit(repo, "a configuration the text reading reads");
+    }
+
+    // Where the check runs no test with Vitest, it starts no Vitest.
+    private static void notStarted(Path repo) throws IOException {
+        vitestSays(c -> setup(c, "src/setup.js"));
+        String quiet = verdict(repo, Map.of("mandate", "m", "no-run", "true"), r -> write(r, "src/setup.js", "x\n"));
+        check("vitest start: asked to run no test, the check starts no Vitest, and the line is read from git", starts.isEmpty() && line(quiet).startsWith("satisfied " + LINE + "read from git]"));
+        write(repo, "docs/mandates/j.json", "{\"mandate\":\"v0\",\"id\":\"j\",\"intent\":\"Change one thing\",\"scope\":{\"paths\":[\"**\"]},\"oracle\":{\"scenarios\":[\"src/notes.txt\"]}}\n");
+        commit(repo, "a mandate with no Vitest test");
+        starts.clear();
+        String plain = verdict(repo, Map.of("mandate", "j", "runs", "1"), r -> {
+            Files.delete(r.resolve("src/half.test.js"));
+            write(r, "src/setup.js", "x\n");
+        });
+        check("vitest start: where no test of the change or of the mandate is a Vitest test, no Vitest is started", starts.isEmpty() && line(plain).startsWith("satisfied " + LINE + "read from git]"));
+    }
+
+    // With the starter that starts node: a run starts Vitest, and neither --no-run nor the pull-request report does.
+    private static void noProcess(Path repo) throws IOException {
+        VitestStart.starter = defaultStarter;
+        write(repo, "node_modules/vitest/vitest.mjs", "// a stand-in that writes no account\n");
+        List<List<String>> started = new ArrayList<>();
+        Proc.watch(cmd -> {
+            synchronized (started) {
+                started.add(cmd);
+            }
+        });
+        try {
+            String v = ran(repo, r -> {});
+            boolean vitest = started.stream().anyMatch(c -> String.join(" ", c).contains("vitest.mjs run --reporter="));
+            check("vitest start: in a run, the check starts Vitest (the control of the two below)", vitest && line(v).startsWith("unknown"));
+            started.clear();
+            verdict(repo, Map.of("mandate", "m", "no-run", "true"), r -> write(r, "src/setup.js", "x\n"));
+            check("vitest start: with --no-run, no process of Vitest is started", !started.isEmpty() && started.stream().noneMatch(VitestStartTests::vitest));
+            started.clear();
+            git(repo, "switch", "-q", "-c", "m");
+            write(repo, "src/calc.js", "export const half = (n) => Math.floor(n / 2);\n");
+            write(repo, "src/half.test.js", "import { test } from 'vitest';\ntest('halves', () => {});\n");
+            commit(repo, "the change");
+            git(repo, "update-ref", "refs/remotes/origin/main", "main");
+            Trusted.env = Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: m")::get;
+            String r = verdict(repo, Map.of("pr-report", "true"), x -> {});
+            check("vitest start: the pull-request report starts no process of Vitest", !started.isEmpty() && started.stream().noneMatch(VitestStartTests::vitest)
+                    && r.contains("build files and test configuration are unchanged"));
+        } finally {
+            Proc.watch(null);
+            Trusted.env = name -> null;
+        }
+    }
+
+    // git reads files named vitest.config.js; Vitest is node, or its entry vitest.mjs.
+    private static boolean vitest(List<String> cmd) {
+        return cmd.get(0).equals("node") || cmd.stream().anyMatch(a -> a.endsWith("vitest.mjs"));
+    }
+
+    private static String read(Path p) {
+        try {
+            return Files.readString(p);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static void commit(Path repo, String subject) {
+        git(repo, "add", "-A");
+        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
+    }
+
+    private static void write(Path repo, String rel, String text) throws IOException {
+        Path f = repo.resolve(rel);
+        sdlc.util.Fs.makeParent(f);
+        Files.writeString(f, text);
+    }
+
+    private static void git(Path repo, String... args) {
+        String[] cmd = new String[args.length + 1];
+        cmd[0] = "git";
+        System.arraycopy(args, 0, cmd, 1, args.length);
+        Proc p = Proc.run(repo, cmd);
+        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
+    }
+
+    private static void delete(Path dir) throws IOException {
+        try (Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.deleteIfExists(p);
+            }
+        }
+    }
+}

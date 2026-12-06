@@ -116,14 +116,17 @@ working tree that are not committed are part of the change; files that git ignor
 
 **Evidence** (what is known about each obligation?). Each line is `satisfied`, `violated`,
 `unknown` or `not run`, and says where the fact comes from: *independent* (read from git
-alone) or *candidate-influenced* (the result of running the change's own build). An obligation
+alone) or *candidate-influenced* (the result of running the change's own build). Where the verifier
+runs tests with Vitest, obligation 2 is read from git and from Vitest itself, started on the code
+before the change (the start, below); no code of the change runs in it, so it is still
+independent, and its line says that it comes from both. An obligation
 is `not run` when the verifier was asked to run no test. That holds for obligations 3 to 5 also
 when a build file changed; obligation 2 is then still `violated`.
 
 | # | Obligation | Source | Result |
 | --- | --- | --- | --- |
 | 1 | Locked tests have the blob ids the mandate names | independent | `violated` when one differs or is missing |
-| 2 | Build files and test-runner configuration are unchanged from the base | independent | `violated` when one changed. Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass |
+| 2 | Build files and test-runner configuration are unchanged from the base | independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change | `violated` when one changed. Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass |
 | 3 | Each scenario was found, ran and passed after the change | candidate-influenced | `violated` when one fails, or does not compile or load after the change; `unknown` when one is not found, when its name fits more than one test, or when it cannot be run for a reason outside the code (no build tool, a timeout) |
 | 4 | Each `mustStayTrue` test passes before the change and after it | candidate-influenced | `violated` when it fails, or does not compile or load, on either side; `unknown` when it cannot be run for a reason outside the code |
 | 5 | The witness: tests the change adds or edits fail before it and pass after it | candidate-influenced | Reported with its counts. `violated` when a new test passes on both sides, a changed test fails after, tests that ran before the change do not run after it, or an old test that passed before the change fails as it was on the code after it, in every run, and was taken out of the way in every run after the change that the check made; the line gives the number of tests behind each, "at least N" where a file's counts prove only a least number. Whether a test is new or ran before is read from a run of the edited file as it was, on the base commit; a test file the change only moved (by the text check's rule: the same lines, or for a JVM source the same but for its package and import lines) is run as it was at the path it had, and it is compared with its run as it was by counts only, as its reported names change with its path or package: by the count of tests that ran and do not run now, and by the count of new tests that pass on both sides with the number of tests it reported as it was and after the change in place of the names gone and new (its lines are the lines it had, but a source of rows can give it more; where it reports as many tests as it had, none of them is new); a test is known by its exact reported name and nothing else, and what names cannot tell is decided by counting each file's tests, said of the file, as a count does not say which tests. Tests that ran and do not run now: the cases that passed at the first try as the file was (R0), less the cases not skipped after the change (R1), at least R0 - R1 in every run, whatever became of them (deleted, skipped, hidden in a skipped case or an empty report); the count does not say whether the change of the tests or of the code took them. It is `violated` where the file as it was, run on the code after the change, runs more cases there than the file runs now in every run of it there that gave a usable report (R4 > R1, R4 counting the cases there that are not skipped, less those that passed only when the build ran them again: on the same code the change of the tests runs fewer), or where no run of it there gives a usable report (with the reason); `unknown` where R4 <= R1 in any usable run of it there, whatever another gave (the change of the code may have taken them), where only cases that passed when the build ran them again make the count, and where the report as it was holds a failure. Other counts: a file's new names, less its names gone and less its tests that do not pass on both sides, are that many new tests that pass on both sides, where more than none are left (a test renamed beside a new sensitive test leaves none); more broken old tests taken away than tests that could be their rewrites is taken out of the way. Those counts are taken only from reports that list every test they rest on: a test that failed or threw may stand for a fault outside the tests (in their place, or as a case of its own), a skipped case for any number of tests (an ignored class, a disabled factory or template), a report with no test for a class stopped in its set-up, and a case the build ran again (Surefire's `rerunFailingTestsCount`; Vitest's `retry`, as Vitest itself counts it beside its JUnit report) for a set-up run again. New tests that pass on both sides need the report as it was to report a test, hold no failure and no case run again, and skip each case as often under its name as the other; old tests taken out of the way need that no report after the change holds a failure. What only such a report would prove is `unknown`, with the reason. A case that failed every time the build ran it failed; one that passed only when run again is unstable. An old test taken out of the way is not counted again among the tests that ran and do not run now. Whether the change broke an old test it took away is read from a run of the edited file as it was, on the code after the change, made for each edited file whose list of tests changed; where that run does not compile, load or report an old test as passed or failed, the line is `unknown`, and so it is for an old test that fails there only beside the other edited test files as they were (its file alone put back on the code after the change does not fail). Where the changed test files do not compile together before the change, each is run alone on both sides; a test that passes after the change only beside the other changed test files is `unknown`. Where more than eight of them do not, none is run alone, and their tests could not be judged before the change, so they are `unknown`. A run that does not say which tests passed at the first try (a version of Vitest that does not count retries) leaves its file judged by its failures alone, every other verdict of it `unknown`. Every verdict is made from every run the check made: each run as it was with each run before and after the change; a changed test that fails in any run after the change fails, and so does a changed test file that does not compile or load in any run after the change (a run that gives no result for a reason outside the code is unstable, not a failure); another verdict of a test stands only where every such combination agrees, and new tests are counted again in each. Every difference among a file's reports (a test gone, new, switched off or on, or with another result, between the file as it was and after the change, or from one run of a way to another) is answered by a line of the check; one no rule answered for is printed as `unknown` or unstable. A line that is not `violated` answers only for the tests it names or whose counts it speaks of. The order in which a report lists its tests is not read: runs are compared by counts and names. A test replaced by another under its own name, in a file whose list of tests stayed the same, is not seen. `unknown` when any of the change's tests could not be judged, gave different results from run to run, was skipped or has no runner, or when none is sensitive. A test that throws before the change, the same exception type in every run, and passes after it counts as sensitive, and the line says how many of the sensitive tests did so; an exception that says the code it calls did not exist or did not link, or one from outside the test (an error of the virtual machine, a class's set-up, a time limit), leaves it `unknown`. For a JVM test that is a linkage error of `java.lang` (`NoSuchMethodError`, `NoClassDefFoundError` and the like), or a `ClassNotFoundException`, `NoSuchMethodException` or `NoSuchFieldException`. For a Vitest test it is a `TypeError` that says a thing `is not a function`, `is not a constructor`, or `Cannot read properties of undefined` or `of null`, or a `ReferenceError` that says a thing `is not defined`, unless the first place of its stack in the report is a file of the code under test (a file that is not a test file, not a test support file and not in `node_modules`): thrown there, it is a fault of that code and counts. The report does not tell a test that calls what does not exist from one that reads what the code returned, so both are `unknown`, and so is such an error where the report gives no place. The first place is a file of the code under test only where that is certain: the text before its line and column is a path, or a function's name and a path, and a path may hold spaces, so the whole text and each part of it after a space are read as the path; where any of them is a test file, a test support file, in `node_modules`, a URL, an absolute path or a path that leaves the project (`../`), or none of them can be a path, it is not. Thrown in the code under test, such an error may still come from a thing the test passed in that did not exist (a callback, an option); the report cannot tell, and it counts. Each sensitive test is listed as approved with the mandate (its file is in `oracle.locked`) or written with the change, and one that threw with the exception |
@@ -366,13 +369,61 @@ does the `main` of a `package.json`. What a setup file imports is not followed, 
 test imports is not locked with it: a file that a setup file imports is not runner configuration
 by this rule.
 
-This reading of Vitest's configuration is text reading, not Vitest's own: a later version of the
-verifier asks Vitest which files it read. Until then the verifier does not see the following, and
-obligation 2 can be `satisfied` while a file of them changed: a configuration that Vitest finds in
-a folder above the one it runs in; a `root` that another file gives, and the roots of projects
-nested in projects; `workspace` given as a path to a file; a setup file or an import named by the
-name of a package, or by a folder whose `package.json` names a `main`; a file loaded through
+This reading of Vitest's configuration is text reading, not Vitest's own. Asked to run no test
+(`--no-run`), the verifier reads nothing else, and it does not see the following, so obligation 2
+can be `satisfied` while a file of them changed: a configuration that Vitest finds in a folder
+above the one it runs in; a `root` that another file gives, and the roots of projects nested in
+projects; `workspace` given as a path to a file; a setup file or an import named by the name of a
+package, or by a folder whose `package.json` names a `main`; a file loaded through
 `createRequire`, and an import that starts with `#`, which the `imports` of a `package.json` map.
+Where it runs tests, the start below reads them as Vitest reports them.
+
+The start. Where the verifier runs tests, and obligation 2 is not `violated` by the rules above, it
+asks Vitest which files it reads before it runs anything of the change. For each Vitest project
+that it would run a test in (the project of a scenario, of a `mustStayTrue` test or of a changed
+test file), it starts Vitest once, in that project's folder of a copy of the base commit that holds
+nothing of the change, with the packages linked as for its test runs, with a reporter of its own
+and with a filter that names no file. When Vitest has read its configuration, the reporter writes
+what Vitest says it read and ends the process: no test file is looked for, and no test and no
+global setup runs; the only code that runs is the code before the change (the configuration and
+its plugins). The reporter writes, for the configuration and for each project: the configuration
+file that Vitest took; the files that the configuration imported, as Vite counts them
+(`configFileDependencies`); the workspace file; the paths that Vitest resolved for `setupFiles`,
+`globalSetup`, `snapshotSerializers`, `runner`, `snapshotEnvironment`, `diff` and `workspace`, and
+for a `pool` or a coverage provider (`coverage.customProviderModule`) given as a path; an
+`environment` given as a path, read from the project's root as Vitest reads it; and each file
+loaded with `require` in Vitest's process by then (`createRequire`). A path in the copy is the
+repository's path. A path that leads, through the linked `node_modules`, to a file of the working
+folder that git tracks (a package of the repository) is that file's path. A path in an installed
+package is not counted. A changed file, on either side of the change, at such a path makes
+obligation 2 `violated`, and the line names the file, what Vitest read it as and that this is
+Vitest's own account of the code before the change: `src/setup.js (Vitest loads it with
+setupFiles, by Vitest's own account of the code before the change)`. Obligation 2 is `unknown`,
+and the tests do not run, where Vitest gives no such account (it is not installed, it fails or
+does not end in time, its account cannot be read, or the account lacks a field the verifier reads:
+its version, its projects, the files loaded with `require`, and for the configuration and each
+project its root, its configuration file, what it imported, `setupFiles` and `globalSetup`); where the configuration that Vitest took is outside
+the copy (Vitest looks for one in the folders above, and above the copy is a temporary folder, so
+a file there is not believed); where a path it names is a folder in which the change touches a
+file; where a path leads to a file of the working folder that git does not track or that it
+ignores; where a path is outside the repository and outside any `node_modules` folder; and where a
+key that the verifier reads as a path is not resolved to one. The start only raises: a `violated`
+or `unknown` of the text reading stays; where Vitest's account names no changed file, obligation 2
+is what the text reading made it, and a value that the text reading cannot read still lets the
+tests run as above. Where the start ran, the line of obligation 2 says that its fact comes from git
+and from Vitest, started on the code before the change.
+
+The start does not say that Vitest reads no changed file where obligation 2 is `satisfied`. It does
+not see: a file that the change adds and that the configuration before the change would take up (a
+new file that a glob of `projects` matches, a new file in the place of a file that the
+configuration imports), as Vitest takes it up only on the code after the change, and such a file
+can run in Vitest's process before a reporter does; what a setup file imports; a file of an
+installed package; a file that the configuration reads with its own code (with `fs`, or an ES
+module that it loads by a path it computes); a file that a test file names for itself (an
+environment in a comment); other runners. It does not say that the test runs read the packages
+that it read: they link the `node_modules` of the working folder, as the start does. It was proven
+with Vitest 3.2.4 only; it reads Vitest's fields where they are, not by the version, and an
+account without them is none.
 
 A POM that a `pom.xml` names under another name is the other: the file that it names as its parent
 with `relativePath`, and a file that it names with `module` (or `subproject`, as Maven 4 writes
@@ -419,10 +470,12 @@ give for it. The kit replays them on every run of its own check.
   files on checkout.
 - That no file the build reads changed. Obligation 2 knows build files by their names, included
   builds by their settings files, the files a Vitest configuration reads by what it imports,
-  extends and names as projects (read as text: what that reading does not see is listed above),
+  extends and names as projects (read as text, and where tests run, as Vitest reports it before
+  the change: what each does not see is listed above),
   Vitest setup files by `setupFiles` and `globalSetup`, and parent and module POMs by the
   `pom.xml` that names them; a file that a build script or a Vitest
   configuration reads by its own code (a properties file, a script applied under a name that does
   not end in `.gradle`, a version catalog under another name, a file a configuration reads with
   `fs`), a file that a setup file imports, and a file that another key of the configuration names
-  (an `alias`, a custom `environment`, a snapshot serializer) are not build files to it.
+  (an `alias`; and with `--no-run`, a custom `environment` or a snapshot serializer) are not build
+  files to it.

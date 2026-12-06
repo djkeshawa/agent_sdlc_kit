@@ -51,6 +51,7 @@ public final class SelfTest {
             BuildLogicTests.run();
             LinkedNamesTests.run();
             PrReportTests.run();
+            VitestStartTests.run();
             PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {

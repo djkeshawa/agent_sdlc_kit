@@ -1012,6 +1012,10 @@ public final class Runners {
             return TEST_FILE.matcher(path).matches() || SUPPORT_DIR.matcher(path).matches();
         }
 
+        static boolean testFile(String path) {
+            return TEST_FILE.matcher(path).matches();
+        }
+
         private static final Pattern PACKAGES = Pattern.compile("(^|.*/)(package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc(\\.yml)?|\\.pnpmfile\\.cjs)$");
 
         private static final List<String> INSTALLS = List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "bundledDependencies",
@@ -1069,7 +1073,7 @@ public final class Runners {
             }
         }
 
-        private static String project(Path checkout, String path) {
+        static String project(Path checkout, String path) {
             return nearest(checkout, path, d -> {
                 try {
                     Path pkg = d.resolve("package.json");
@@ -1141,7 +1145,7 @@ public final class Runners {
             return out;
         }
 
-        private static Path dependencies(Path checkout, String project) {
+        static Path dependencies(Path checkout, String project) {
             Path entry = null;
             String dir = project;
             while (true) {

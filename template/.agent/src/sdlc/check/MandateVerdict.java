@@ -28,7 +28,12 @@ final class MandateVerdict {
         }
     }
 
-    record Line(State state, String what, boolean independent, List<String> details) {}
+    // source: where the fact comes from, where it is not what independent says.
+    record Line(State state, String what, boolean independent, List<String> details, String source) {
+        Line(State state, String what, boolean independent, List<String> details) {
+            this(state, what, independent, details, null);
+        }
+    }
 
     record Result(String scope, List<String> outside, String approval, List<Line> lines, String unresolved) {
         boolean failed() {
@@ -119,6 +124,33 @@ final class MandateVerdict {
         return new FromGit(lines, buildState, !build.isEmpty(), build.isEmpty() && !maybe.isEmpty() && named.unknown().containsAll(maybe));
     }
 
+    static final String BUILD_LINE = "build files and test configuration are unchanged";
+
+    // Obligation 2 with what Vitest said of the code before the change (VitestStart), where tests run with Vitest: a file it reads that the change touches makes it violated, a doubt of the
+    // start unknown, and the tests then do not run; where the start found neither, it stays as git had it.
+    static FromGit started(FromGit git, VitestStart.Found found) {
+        if (found == null) return git;
+        List<Line> lines = new ArrayList<>(git.lines());
+        int at = 0;
+        while (!lines.get(at).what().equals(BUILD_LINE)) at++;
+        Line was = lines.get(at);
+        State state = was.state();
+        List<String> details = new ArrayList<>(was.details());
+        boolean unreadOnly = git.unreadOnly();
+        if (!found.violated().isEmpty()) {
+            state = State.VIOLATED;
+            details = found.violated();
+            unreadOnly = false;
+        } else if (!found.unknown().isEmpty()) {
+            state = State.UNKNOWN;
+            if (was.state() == State.SATISFIED) details.clear();
+            details.addAll(found.unknown());
+            unreadOnly = false;
+        }
+        lines.set(at, new Line(state, was.what(), true, details, VitestStart.SOURCE));
+        return new FromGit(lines, state, git.changed() || state == State.VIOLATED, unreadOnly);
+    }
+
     static String buildWhy(boolean changed) {
         return changed ? "the build changed, so no test result of this run can be relied on" : "the build may have changed, so no test result of this run can be relied on";
     }
@@ -140,6 +172,16 @@ final class MandateVerdict {
         String scope = !outside.isEmpty() ? "OUTSIDE" : inForce ? "INSIDE" : "AMENDED";
 
         FromGit git = fromGit(m, change);
+        Sides sides = new Sides(change, runners);
+        // Before anything of the change runs, and before the tests are let run: what Vitest reads, by its own account of the code before the change.
+        if (!noRun && git.build() != State.VIOLATED) {
+            try {
+                git = started(git, VitestStart.ask(m, change, runners, sides, timeout));
+            } catch (RuntimeException e) {
+                sides.close();
+                throw e;
+            }
+        }
         List<Line> lines = new ArrayList<>(git.lines());
         State buildState = git.build();
 
@@ -147,6 +189,7 @@ final class MandateVerdict {
                 ? "\"this fails if " + m.failsIf() + "\": the approver named no test that covers it" : null;
 
         if (noRun || buildState != State.SATISFIED && !git.unreadOnly()) {
+            sides.close();
             State s = noRun ? State.NOT_RUN : State.UNKNOWN;
             List<String> why = noRun ? List.of() : List.of(buildWhy(git.changed()));
             lines.add(new Line(s, SCENARIOS, false, why));
@@ -156,7 +199,7 @@ final class MandateVerdict {
         }
 
         int own = lines.size();
-        try (Sides sides = new Sides(change, runners)) {
+        try (sides) {
             Set<String> wanted = new LinkedHashSet<>();
             for (Mandate.Scenario s : m.scenarios()) wanted.add(s.path());
             for (Mandate.Truth t : m.mustStayTrue()) wanted.add(t.test());
@@ -258,7 +301,7 @@ final class MandateVerdict {
                 Line l = lines.get(i);
                 List<String> details = new ArrayList<>(l.details());
                 details.add(RESTS);
-                lines.set(i, new Line(l.state(), l.what(), l.independent(), details));
+                lines.set(i, new Line(l.state(), l.what(), l.independent(), details, l.source()));
             }
         }
         return new Result(scope, outside, approval, lines, unresolved);
@@ -467,7 +510,8 @@ final class MandateVerdict {
         out.println();
         out.println("Evidence");
         for (Line l : r.lines()) {
-            out.println("  " + pad(l.state().word, 10) + safe(l.what()) + "   [" + (l.independent() ? "read from git" : "from the change's own test run") + "]");
+            String source = l.source() != null ? l.source() : l.independent() ? "read from git" : "from the change's own test run";
+            out.println("  " + pad(l.state().word, 10) + safe(l.what()) + "   [" + source + "]");
             for (String d : l.details()) out.println("              " + safe(d));
         }
         if (r.unresolved() != null) out.println("  unresolved " + safe(r.unresolved()));

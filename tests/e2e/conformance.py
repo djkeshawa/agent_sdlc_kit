@@ -412,7 +412,9 @@ LINE_OF = {
     "5": (r"the change's own tests fail before it and pass after it", r"the change's own tests: \d+ fails? before it and pass(es)? after it\b.*",
           r"the change adds or edits no test this version can run"),
 }
-SOURCE_OF = {"read from git": "independent", "from the change's own test run": "candidate-influenced"}
+# obligation 2, where tests run with Vitest, is read from git and from Vitest started on the code before the change: no code of the change runs
+SOURCE_OF = {"read from git": "independent", "read from git and from Vitest, started on the code before the change": "independent",
+             "from the change's own test run": "candidate-influenced"}
 DETAIL = " " * 14
 
 
@@ -428,7 +430,7 @@ def obligations(out):
             break
         if line.startswith(DETAIL) and line[len(DETAIL)] != " " or line.startswith("  unresolved "):
             continue
-        m = re.fullmatch(r"  (satisfied|violated|unknown|not run) +(\S.*?)   \[(read from git|from the change's own test run)\]", line)
+        m = re.fullmatch(r"  (satisfied|violated|unknown|not run) +(\S.*?)   \[(%s)\]" % "|".join(map(re.escape, SOURCE_OF)), line)
         if not m:
             raise RuntimeError("a line of the evidence that is no obligation and no detail of one: %r" % line)
         which = [k for k, forms in LINE_OF.items() if any(re.fullmatch(f, m.group(2)) for f in forms)]
