@@ -449,10 +449,17 @@ know what else Vitest read there); where a path is outside the repository and ou
 `node_modules` folder; where a key that the verifier reads as a path is not resolved to one; and
 where the `node_modules` of the start cannot be made or need more than 1000 folders. Where Vitest
 fails because a file is missing in the copy (the entry of a package of the repository that is
-built and not committed, say), the line names that file. The verifier does not start Vitest, and
-obligation 2 is `unknown`, where `NODE_OPTIONS` loads a script into Node (`--require`, `--import`,
-`--loader`, `--experimental-loader`, `-r`), as it would run before the hook, and where the copy
-lies in the repository's working folder. The start only raises: a `violated` or `unknown` of the
+built and not committed, say), the line names that file. Of `NODE_OPTIONS`, which Node reads
+before the hook, the verifier lets through only options that cannot name code, each on its own
+between spaces and passed to Node as it is: `--max-old-space-size`, `--max-semi-space-size` and
+`--stack-trace-limit` with a value of digits, `--dns-result-order` with `ipv4first`, `ipv6first`
+or `verbatim`, and `--enable-source-maps`, `--no-warnings`, `--no-deprecation`,
+`--trace-warnings`, `--trace-deprecation`, `--openssl-legacy-provider` and
+`--experimental-vm-modules`, with `_` read as `-` in a name, as Node reads it. The verifier does
+not start Vitest, and obligation 2 is `unknown`, where `NODE_OPTIONS` holds anything else (any
+other option, a quote, a backslash, a tab or another control character), and the line says to run
+the check with `NODE_OPTIONS` unset or holding only such options; and where the copy lies in the
+repository's working folder. The start only raises: a `violated` or `unknown` of the
 text reading stays; where Vitest's account names no changed file, obligation 2 is what the text
 reading made it, and a value that the text reading cannot read still lets the tests run as above.
 Where the start ran, the line of obligation 2 says that its fact comes from git and from Vitest,

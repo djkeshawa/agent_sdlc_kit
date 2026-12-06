@@ -266,9 +266,15 @@ names them. The check reads two kinds, in the files as they are before the chang
   where the configuration it took lies outside the copy (a `vitest.config.js` in the temporary
   folder above the copy is not believed), where it names a folder and the change touches a file in
   it, a file of your working folder that git does not track, or one the change does not touch (the
-  check cannot tell what else Vitest read there). It is also `unknown`, without a start, when your
-  `NODE_OPTIONS` loads a script into Node (`--require`, `--import`, `--loader`), which would run
-  before the hook, and when your temporary folder lies inside the repository. The start only raises
+  check cannot tell what else Vitest read there). Node reads `NODE_OPTIONS` before the hook, so the
+  check lets through only options that cannot name code: the sizes `--max-old-space-size=N`,
+  `--max-semi-space-size=N` and `--stack-trace-limit=N`, `--dns-result-order=ipv4first` (or
+  `ipv6first`, `verbatim`), `--enable-source-maps`, `--no-warnings`, `--no-deprecation`,
+  `--trace-warnings`, `--trace-deprecation`, `--openssl-legacy-provider` and
+  `--experimental-vm-modules`. Anything else in it (another option, a quote, a backslash, a tab)
+  makes the line `unknown` without a start. VS Code's debug terminal, for one, sets a quoted
+  `--require`: run the check in a plain terminal, or with `NODE_OPTIONS` unset. The line is also
+  `unknown`, without a start, when your temporary folder lies inside the repository. The start only raises
   the line: it never turns `violated` or `unknown` into `satisfied`.
 
   What it promises: in the start, neither Node nor Vitest's own loader loads a file that git tracks

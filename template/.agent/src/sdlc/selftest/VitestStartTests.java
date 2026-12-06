@@ -307,20 +307,64 @@ final class VitestStartTests {
         check("vitest start: an account without the modules of Vitest's own loader is no account",
                 line(ran(repo, r -> {})).contains("gave no account of the files it reads: its account lacks the modules Vitest's own loader holds)"));
 
-        vitestSays(c -> setup(c));
-        VitestStart.inherited = Map.of("NODE_OPTIONS", "--max-old-space-size=512 --require=/tmp/x.js")::get;
-        String preload = line(ran(repo, r -> {}));
-        VitestStart.inherited = Map.of("NODE_OPTIONS", "--max-old-space-size=512")::get;
-        String plain = line(ran(repo, r -> {}));
-        VitestStart.inherited = name -> null;
-        check("vitest start: where NODE_OPTIONS loads a script into Node, Vitest is not started and obligation 2 is unknown; other options of Node start it",
-                preload.contains("NODE_OPTIONS (it loads a script with --require into Node before the check's hook") && preload.startsWith("unknown") && plain.startsWith("satisfied")
-                && starts.size() == 1);
+        nodeOptions(repo);
         starts.clear();
         String linked = line(ran(repo, r -> Files.createSymbolicLink(r.resolve("src/link.js"), Path.of("calc.js"))));
         check("vitest start: where git already doubts obligation 2 for another reason than a Vitest value it cannot read, the tests do not run and Vitest is not started",
                 linked.startsWith("unknown   " + LINE + "read from git]") && starts.isEmpty());
     }
+
+    // NODE_OPTIONS: only options that cannot name code let Vitest start; a quote, a backslash or any other option keeps it from starting.
+    private static void nodeOptions(Path repo) throws IOException {
+        String quoted = "NODE_OPTIONS (it holds a quote or a backslash, and this check does not read quoted options" + NOT;
+        String control = "NODE_OPTIONS (it holds a tab or another control character, which this check does not read" + NOT;
+        Map<String, String> refused = new java.util.LinkedHashMap<>();
+        refused.put("\"--require\" /r/tools/preload.cjs", quoted);
+        refused.put("\"--require=/r/tools/preload.cjs\"", quoted);
+        refused.put("'--require' /r/tools/preload.cjs", quoted);
+        refused.put("--require /r/tools\\ x/preload.cjs", quoted);
+        refused.put("--experimental_loader=/r/tools/preload.mjs", token("--experimental_loader=/r/tools/preload.mjs"));
+        refused.put("--require /r/tools/preload.cjs", token("--require"));
+        refused.put("--max-old-space-size=512 -r=/r/x.js", token("-r=/r/x.js"));
+        refused.put("--conditions=development", token("--conditions=development"));
+        refused.put("--max-old-space-size 2048", token("--max-old-space-size"));
+        refused.put("--stack-trace-limit=1e3", token("--stack-trace-limit=1e3"));
+        refused.put("--dns-result-order=other", token("--dns-result-order=other"));
+        refused.put("--import=" + "x".repeat(200), token("--import=" + "x".repeat(51) + "..."));
+        refused.put("--import=/r/a\u0007.mjs", control);
+        refused.put("--enable-source-maps\t--require=/r/x.js", control);
+        refused.put("--enable-source-maps\n--require=/r/x.js", control);
+        refused.put("--enable-source-maps --require=/r/x.js", token("--enable-source-maps --require=/r/x.js"));
+        for (Map.Entry<String, String> e : refused.entrySet()) {
+            String shown = e.getKey().replaceAll("\\p{Cntrl}", "?");
+            check("vitest start: NODE_OPTIONS " + shown.substring(0, Math.min(60, shown.length())) + " keeps Vitest from starting",
+                    e.getValue().equals(VitestStart.nodeOptions(e.getKey())));
+        }
+        List<String> allowed = List.of("--max-old-space-size=4096", "--max-semi-space-size=64", "--stack-trace-limit=50", "--enable-source-maps", "--no-warnings",
+                "--no-deprecation", "--trace-warnings", "--trace-deprecation", "--openssl-legacy-provider", "--experimental-vm-modules", "--dns-result-order=ipv4first",
+                "--dns-result-order=ipv6first", "--dns-result-order=verbatim");
+        for (String o : allowed) check("vitest start: NODE_OPTIONS " + o + " lets Vitest start", VitestStart.nodeOptions(o) == null);
+        check("vitest start: NODE_OPTIONS with every option it lets through, and blank or unset, lets Vitest start",
+                VitestStart.nodeOptions("  " + String.join("  ", allowed) + " ") == null && VitestStart.nodeOptions(" ") == null && VitestStart.nodeOptions(null) == null);
+        check("vitest start: an option it lets through may be spelled with _ as Node reads it",
+                VitestStart.nodeOptions("--max_old_space_size=2048 --enable_source_maps --dns_result_order=verbatim") == null);
+
+        vitestSays(c -> setup(c));
+        VitestStart.inherited = Map.of("NODE_OPTIONS", "\"--require\" " + repo.resolve("src/calc.js"))::get;
+        String preload = line(ran(repo, r -> {}));
+        VitestStart.inherited = Map.of("NODE_OPTIONS", "--max-old-space-size=2048 --enable-source-maps")::get;
+        String plain = line(ran(repo, r -> {}));
+        VitestStart.inherited = name -> null;
+        check("vitest start: where NODE_OPTIONS holds what the check does not let through, Vitest is not started and obligation 2 is unknown; harmless options start it",
+                preload.startsWith("unknown") && preload.contains(quoted) && plain.startsWith("satisfied") && starts.size() == 1);
+    }
+
+    private static String token(String shown) {
+        return "NODE_OPTIONS (it holds " + shown + ", and this check lets through only options that cannot name code" + NOT;
+    }
+
+    private static final String NOT = ": Vitest was not started on the code before the change; to have it started, run the check with NODE_OPTIONS unset or holding only "
+            + "options that cannot name code, such as --max-old-space-size=4096)";
 
     // Every part of the account is read: each project's start, the workspace file, the configuration file, the projects of the account, a path
     // through a link, and its size.

@@ -113,7 +113,18 @@ public final class VitestStart {
 
     record Found(List<String> violated, List<String> unknown) {}
 
-    private static final Pattern PRELOAD = Pattern.compile("^(-r|--require|--import|--loader|--experimental-loader)(=.*)?$");
+    // The options of NODE_OPTIONS that the start lets through, one reason a line: none of them can name a file or code that Node would load.
+    private static final List<Pattern> HARMLESS = List.of(
+            // a size of memory or a count, in digits
+            Pattern.compile("--(max-old-space-size|max-semi-space-size|stack-trace-limit)=[0-9]+"),
+            // what Node prints about warnings, deprecations and stack traces
+            Pattern.compile("--(enable-source-maps|no-warnings|no-deprecation|trace-warnings|trace-deprecation)"),
+            // which algorithms OpenSSL offers
+            Pattern.compile("--openssl-legacy-provider"),
+            // whether the vm module may build ES modules, as Vitest's vmThreads pool asks
+            Pattern.compile("--experimental-vm-modules"),
+            // the order of the addresses that a host name resolves to
+            Pattern.compile("--dns-result-order=(ipv4first|ipv6first|verbatim)"));
 
     // null where the check would run no test with Vitest, so nothing was started.
     static Found ask(Mandate m, Change change, List<Runner> runners, Sides sides, int timeout) {
@@ -139,17 +150,34 @@ public final class VitestStart {
         return new Found(new ArrayList<>(r.violated), new ArrayList<>(r.unknown));
     }
 
-    // Why the start cannot keep the change's code out, or null: a preload Node runs before the hook, or a copy that lies in the working folder.
+    // Why the start cannot keep the change's code out, or null: an option of Node that it does not let through, or a copy that lies in the working folder.
     private static String unsafe(Path pure) {
-        String options = inherited.apply("NODE_OPTIONS");
-        if (options != null) {
-            for (String o : options.trim().split("\\s+")) {
-                if (PRELOAD.matcher(o).matches()) return "NODE_OPTIONS (it loads a script with " + o.replaceFirst("=.*", "") + " into Node before the check's hook can keep "
-                        + "the change's files out: Vitest was not started on the code before the change)";
-            }
-        }
+        String options = nodeOptions(inherited.apply("NODE_OPTIONS"));
+        if (options != null) return options;
         if (Reading.real(pure.toString()).startsWith(Reading.real(Ctx.root.toString()))) return pure + " (the copy of the code before the change lies in the repository's "
                 + "working folder, where the check's hook cannot keep it apart from the change: Vitest was not started on it)";
+        return null;
+    }
+
+    // Why Node, given these NODE_OPTIONS, may run code before the check's hook, or null. Node splits them on spaces and reads quotes and backslashes;
+    // this check reads no quote, no backslash and no control character, and passes the options it lets through to Node as they are.
+    public static String nodeOptions(String options) {
+        if (options == null || options.isBlank()) return null;
+        String not = ": Vitest was not started on the code before the change; to have it started, run the check with NODE_OPTIONS unset or holding only "
+                + "options that cannot name code, such as --max-old-space-size=4096)";
+        if (options.contains("\"") || options.contains("'") || options.contains("\\")) return "NODE_OPTIONS (it holds a quote or a backslash, and this check does not read quoted options" + not;
+        if (options.codePoints().anyMatch(c -> c != ' ' && (Character.isISOControl(c) || sdlc.util.SafeOut.unprintable(c)))) {
+            return "NODE_OPTIONS (it holds a tab or another control character, which this check does not read" + not;
+        }
+        for (String o : options.split(" ")) {
+            if (o.isEmpty()) continue;
+            int eq = o.indexOf('=');
+            String spelled = (eq < 0 ? o : o.substring(0, eq)).replace('_', '-') + (eq < 0 ? "" : o.substring(eq));
+            if (HARMLESS.stream().noneMatch(h -> h.matcher(spelled).matches())) {
+                String shown = o.codePointCount(0, o.length()) > 60 ? o.substring(0, o.offsetByCodePoints(0, 60)) + "..." : o;
+                return "NODE_OPTIONS (it holds " + sdlc.util.SafeOut.clean(shown) + ", and this check lets through only options that cannot name code" + not;
+            }
+        }
         return null;
     }
 
