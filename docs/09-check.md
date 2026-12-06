@@ -549,6 +549,11 @@ The report:
   without them. The label is there for what comes after a merge: from then on every team
   member's `sdlc`, git hooks, agent hooks and agent commands are the changed ones, and they run
   them without being asked. A reviewer must read such a change.
+- A third reason lists each submodule entry, wherever it is, that the change adds, moves to
+  another commit, removes, or turns into or out of a file or folder: the submodule's files are
+  in another repository, which the report does not read, and a team member who updates
+  submodules gets them. An entry at a path of the first two reasons is named there, not again.
+  See the last row of the table below.
 - Each reason lists at most 50 files, then says how many more there are, so that a pull request
   with many files of one reason cannot push the other out of a step summary.
 - With no mandate declared, it says so and stops there. So it does when the declared id is not
@@ -584,6 +589,7 @@ without asking them, or takes its settings from.
 | `.github/prompts/` | `sdlc config apply` makes a command of Claude Code (and a skill for Codex) of each prompt; one with `agent: agent` keeps its text, with such lines. The command it writes allows no command of its own, so Claude Code refuses the line unless the member's own permission settings allow that command; where they do, it runs without a question |
 | `.github/agents/` | `sdlc config apply` writes the copy of an agent at the path its `name:` gives, and a name that climbs out of `.claude/agents/` (`../commands/notes`) makes the agent's text a command of Claude Code, with such lines |
 | `.mcp.json` | The MCP servers of Claude Code. `claude -p` in the checkout started the `command` of each server there with no question, a server nobody had approved too |
+| A submodule entry anywhere (third reason) | The pull request holds one entry, the commit of another repository; the report sees that entry and cannot read what is in it. A run: a submodule added at `services/b`, and one moved to another commit at `vendor/kit`, whose repository held `.claude/settings.json`, a skill and `.mcp.json`. After the merge the files were on disk after `git clone --recurse-submodules`, `git pull --recurse-submodules` or `git submodule update --init`, and not after a plain clone or pull. Claude Code started in that folder ran the `SessionStart` hook of the submodule's settings with no question. So it matters where a member updates submodules and an agent works in that folder. The same files added as plain files get the second reason |
 
 What does not count, and why:
 

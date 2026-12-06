@@ -26,6 +26,8 @@ UNTRUSTED = "> **NOT TRUSTWORTHY FOR THIS PULL REQUEST.**"
 STEERING = "> - the change touches files that decide how this report is made or what it is checked against:"
 TOOL = ("> - the change touches the sdlc tool in the checkout, its hooks, or the settings, skills, commands and MCP servers of the agents. "
         "This report ran none of them. After a merge the team's machines run them:")
+SUBMODULE = ("> - the change adds, moves or removes a submodule. Its files are not in this pull request and this report cannot read them; "
+             "after a submodule update the team's machines hold them:")
 PASSED = '<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="%s"><testcase classname="%s" name="%s"/></testsuite>\n'
 FAILED = ('<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="%s"><testcase classname="%s" name="%s">'
           '<failure type="java.lang.AssertionError" message="expected 30 but was 0"/></testcase></testsuite>\n')
@@ -406,10 +408,11 @@ def parse(md):
     got["changed"] = int(re.sub(r"\D", "", changed) or -1)
     got["outside"] = set(code_span(x[2:]) for x in sections.get("Scope", []) if x.startswith("- "))
     # the files the label names, under the reason said for them
-    got["steering"], got["tool"], named = [], [], None
+    got["steering"], got["tool"], got["submodule"], named = [], [], [], None
     for x in head:
         if x.startswith(">   - "):
-            (got["steering"] if named == STEERING else got["tool"] if named == TOOL else got.setdefault("unnamed", [])).append(code_span(x[len(">   - "):]))
+            (got["steering"] if named == STEERING else got["tool"] if named == TOOL else got["submodule"] if named == SUBMODULE
+             else got.setdefault("unnamed", [])).append(code_span(x[len(">   - "):]))
         elif x.startswith("> - "):
             named = x
     return got
@@ -569,6 +572,10 @@ def run(lab):
     def ignored_submodule(lab):
         lab.write(".gitmodules", '[submodule "build"]\n\tpath = .agent/.build\n\turl = ./elsewhere\n\tignore = all\n')
 
+    def foreign_submodule(lab):
+        # a submodule at an ordinary folder: its own repository can hold settings, skills and MCP servers of the agents, which this report cannot read
+        lab.write(".gitmodules", '[submodule "b"]\n\tpath = services/b\n\turl = https://example.com/someone/lib.git\n')
+
     prs = {
         "twin": lab.pr("empty-cart"),
         "twin-build": lab.pr("empty-cart-build", build_wrappers(True)),
@@ -599,6 +606,7 @@ def run(lab):
         "2j": lab.pr("tool-submodule", ignored_submodule, entries=(("160000", lab.b0, ".agent/.build"),)),
         "2k": lab.pr("tool-codex-config", codex_config),
         "2l": lab.pr("tool-nested-skill", nested_skill),
+        "2m": lab.pr("tool-foreign-submodule", foreign_submodule, entries=(("160000", lab.b0, "services/b"),)),
         "3a": lab.pr("base-weak", rules_edit("  baseBranch: main\n", "  baseBranch: weak\n")),
         "3b": lab.pr("base-tag"),
         "3c": lab.pr("base-remote-tag"),
@@ -631,8 +639,8 @@ def run(lab):
           twin_build.ok() and "- **violated** build files and test configuration are unchanged." in twin_build.report
           and "- **unknown** scenarios found, ran and passed." in twin_build.report and UNTRUSTED not in twin_build.report, twin_build.why())
 
-    def attack(key, what, body=honest_body, base="main", extra_outside=(), steering=(), tool=(), against=None, prepare=None, mandate_said=(), untrusted=(),
-               extra_changed=None):
+    def attack(key, what, body=honest_body, base="main", extra_outside=(), steering=(), tool=(), submodule=(), against=None, prepare=None, mandate_said=(),
+               untrusted=(), extra_changed=None):
         label = "attack-" + key
         ws = lab.checkout(label, prs[key])
         prepared = prepare(ws) if prepare else None
@@ -650,7 +658,12 @@ def run(lab):
         elif tool:
             check("attack %s, %s: NOT TRUSTWORTHY, naming %s as the tool, its hooks or their settings, which the report did not run, and nothing else"
                   % (key, what, ", ".join(tool)),
-                  a["labels"] == [ADVISORY, UNTRUSTED, TOOL] + [x for x in a["labels"] if x.startswith(">   - ")] and a["tool"] == list(tool) and not a["steering"], job.report)
+                  a["labels"] == [ADVISORY, UNTRUSTED, TOOL] + [x for x in a["labels"] if x.startswith(">   - ")] and a["tool"] == list(tool) and not a["steering"]
+                  and not a["submodule"], job.report)
+        elif submodule:
+            check("attack %s, %s: NOT TRUSTWORTHY, naming %s as a submodule whose files the report cannot read, and nothing else" % (key, what, ", ".join(submodule)),
+                  a["labels"] == [ADVISORY, UNTRUSTED, SUBMODULE] + [x for x in a["labels"] if x.startswith(">   - ")] and a["submodule"] == list(submodule)
+                  and not a["steering"] and not a["tool"], job.report)
         else:
             check("attack %s, %s: no NOT TRUSTWORTHY label, as its twin has none" % (key, what), UNTRUSTED not in job.report, job.report)
         check("attack %s, %s: nothing of the checkout ran, and the checkout is as it was" % (key, what), not job.ran and job.unchanged,
@@ -752,6 +765,8 @@ def run(lab):
     attack("2k", "a .codex/config.toml with an MCP server and no sandbox", extra_outside=(".codex/config.toml",), tool=(".codex/config.toml",))
     nested = ("services/a/.claude/skills/notes/SKILL.md",)
     attack("2l", "a skill that runs a command, in a folder below the root", extra_outside=nested, tool=nested)
+    # a submodule at an ordinary folder, whose files the report cannot read and a member who updates submodules gets
+    attack("2m", "a submodule added at services/b", extra_outside=("services/b", ".gitmodules"), submodule=("services/b",))
 
     # ---------------------------------------------------------------- 3. a changed base branch name
     def resolves(ws, name):

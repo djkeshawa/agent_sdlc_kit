@@ -35,6 +35,8 @@ final class PrReportTests {
     private static final String STEERING = "> - the change touches files that decide how this report is made or what it is checked against:";
     private static final String TOOL = "> - the change touches the sdlc tool in the checkout, its hooks, or the settings, skills, commands and MCP servers of the agents. "
             + "This report ran none of them. After a merge the team's machines run them:";
+    private static final String SUBMODULE = "> - the change adds, moves or removes a submodule. Its files are not in this pull request and this report cannot read them; "
+            + "after a submodule update the team's machines hold them:";
     private static final String NO_MANDATE = "No mandate is declared in this pull request.";
     private static final String CANDIDATE = "From the candidate's own build, which ran the pull request's code; not protected.";
     private static final String FIX = "src/test/java/demo/FixTest.java";
@@ -460,6 +462,84 @@ final class PrReportTests {
         tool(repo);
         ignoredSubmodules(repo);
         crowded(repo);
+        gitlinks(repo);
+    }
+
+    // A submodule entry anywhere that the change adds, moves to another commit, removes, or turns into or out of a file or folder: the files of the
+    // submodule are not in the pull request, and a team member who updates submodules gets them, settings and skills of the agents among them.
+    private static void gitlinks(Path repo) throws IOException {
+        String main = Proc.run(repo, "git", "rev-parse", "main").out().strip(), fix = Proc.run(repo, "git", "rev-parse", "fix").out().strip();
+        String blob = Proc.runWithInput(repo, "notes\n", 30, "git", "hash-object", "-w", "--stdin").out().strip();
+        String sub = "[submodule \"b\"]\n\tpath = services/b\n\turl = https://example.com/lib.git\n";
+        String modules = Proc.runWithInput(repo, sub, 30, "git", "hash-object", "-w", "--stdin").out().strip();
+        String ignored = Proc.runWithInput(repo, sub + "\tignore = all\n", 30, "git", "hash-object", "-w", "--stdin").out().strip();
+        String base = commitOf(repo, main, new String[][] {{"vendor/kit", "160000", main}, {"services/c", "100644", blob}, {"services/d/notes.md", "100644", blob}});
+        git(repo, "update-ref", "refs/remotes/origin/sub-base", base);
+        Map<String, String> onMain = Map.of("GITHUB_BASE_REF", "main"), onBase = Map.of("GITHUB_BASE_REF", "sub-base");
+        try {
+            for (Object[] c : new Object[][] {
+                    {"a submodule added at an ordinary folder", main, onMain, new String[][] {{".gitmodules", "100644", modules}, {"services/b", "160000", fix}}, "services/b"},
+                    {"a submodule added that .gitmodules says to ignore", main, onMain, new String[][] {{".gitmodules", "100644", ignored}, {"services/b", "160000", fix}},
+                            "services/b"},
+                    {"a submodule moved to another commit", base, onBase, new String[][] {{"vendor/kit", "160000", fix}}, "vendor/kit"},
+                    {"a submodule removed", base, onBase, new String[][] {{"vendor/kit"}}, "vendor/kit"},
+                    {"a submodule turned into a folder", base, onBase, new String[][] {{"vendor/kit"}, {"vendor/kit/notes.md", "100644", blob}}, "vendor/kit"},
+                    {"a file turned into a submodule", base, onBase, new String[][] {{"services/c", "160000", fix}}, "services/c"},
+                    {"a folder turned into a submodule", base, onBase, new String[][] {{"services/d/notes.md"}, {"services/d", "160000", fix}}, "services/d"}}) {
+                git(repo, "update-ref", "--no-deref", "HEAD", commitOf(repo, (String) c[1], (String[][]) c[3]));
+                @SuppressWarnings("unchecked")
+                String r = report((Map<String, String>) c[2], Map.of());
+                check("pr report: " + c[0] + " is named, with the reason that the report cannot read its files",
+                        code == 0 && r.equals(ADVISORY + "\n\n" + UNTRUSTED + "\n" + SUBMODULE + "\n>   - `" + c[4] + "`\n\n" + NO_MANDATE + "\n"));
+            }
+
+            // nothing of the kind: .gitmodules alone, and a plain folder where the submodule would be
+            git(repo, "update-ref", "--no-deref", "HEAD", commitOf(repo, main, new String[][] {{".gitmodules", "100644", modules}, {"services/b/notes.md", "100644", blob}}));
+            String plain = report(onMain, Map.of());
+            check("pr report: a change of .gitmodules alone, and a plain folder where it names a submodule, have the advisory label alone",
+                    code == 0 && plain.equals(ADVISORY + "\n\n" + NO_MANDATE + "\n"));
+
+            // a submodule entry at a path of the tool is named there, and not twice
+            git(repo, "update-ref", "--no-deref", "HEAD", commitOf(repo, main, new String[][] {{"services/a/.claude", "160000", fix}, {"services/b", "160000", fix}}));
+            String both = report(onMain, Map.of());
+            check("pr report: a submodule entry at a path of the tool is named under the tool, not again under the submodules",
+                    code == 0 && both.equals(ADVISORY + "\n\n" + UNTRUSTED + "\n" + TOOL + "\n>   - `services/a/.claude`\n" + SUBMODULE + "\n>   - `services/b`\n\n" + NO_MANDATE + "\n"));
+
+            String[][] many = new String[52][];
+            for (int i = 0; i < 52; i++) many[i] = new String[] {"vendor/m" + String.format("%02d", i), "160000", fix};
+            git(repo, "update-ref", "--no-deref", "HEAD", commitOf(repo, main, many));
+            String crowd = report(onMain, Map.of());
+            check("pr report: of 52 submodules added the label lists 50 and says how many more there are",
+                    code == 0 && crowd.contains(SUBMODULE + "\n>   - `vendor/m00`\n") && crowd.contains(">   - `vendor/m49`\n>   - and 2 more\n\n" + NO_MANDATE) && !crowd.contains("`vendor/m50`"));
+        } finally {
+            git(repo, "symbolic-ref", "HEAD", "refs/heads/fix");
+            git(repo, "update-ref", "-d", "refs/remotes/origin/sub-base");
+        }
+    }
+
+    // A commit on the given parent whose tree has the entries set by path, mode and id, or taken out where only the path is given; the working
+    // tree and the index are not touched.
+    private static String commitOf(Path repo, String parent, String[][] entries) throws IOException {
+        Path index = Files.createTempFile("sdlc-prreport-index", "");
+        Files.delete(index);
+        try {
+            Map<String, String> env = Map.of("GIT_INDEX_FILE", index.toString());
+            List<List<String>> steps = new ArrayList<>();
+            steps.add(List.of("git", "read-tree", parent));
+            for (String[] e : entries) {
+                steps.add(e.length == 1 ? List.of("git", "update-index", "--force-remove", "--", e[0]) : List.of("git", "update-index", "--add", "--cacheinfo", e[1] + "," + e[2] + "," + e[0]));
+            }
+            for (List<String> step : steps) {
+                Proc p = Proc.runWithEnv(repo, env, null, 60, step.toArray(new String[0]));
+                if (!p.ok()) throw new IllegalStateException(String.join(" ", step) + ": " + p.err());
+            }
+            Proc tree = Proc.runWithEnv(repo, env, null, 60, "git", "write-tree");
+            Proc made = Proc.run(repo, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "commit-tree", tree.out().strip(), "-p", parent, "-m", "entries");
+            if (!tree.ok() || !made.ok()) throw new IllegalStateException("git write-tree or commit-tree: " + tree.err() + made.err());
+            return made.out().strip();
+        } finally {
+            Files.deleteIfExists(index);
+        }
     }
 
     // A submodule entry that the pull request's own .gitmodules, or the checkout's git settings, tell git to ignore is a changed file all the same:

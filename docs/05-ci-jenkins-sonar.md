@@ -306,9 +306,14 @@ that is your choice to make.
   `.github/agents/` at the root, and `.claude/settings.json`, `.claude/settings.local.json`,
   `.claude/skills/`, `.claude/commands/`, `.agents/skills/`, anything under `.codex/` and
   `.mcp.json` in any folder (Claude Code and Codex find them in the folder they start in, as
-  `services/a/.claude/skills/`). A submodule entry at such a path counts though the pull
-  request's `.gitmodules` says to ignore it. Here the
-  report itself is not in doubt: the tool in the image made it, and nothing of the checkout ran.
+  `services/a/.claude/skills/`, and inside `.agent/templates/` too). A submodule entry at such a
+  path counts as one changed entry, though the pull request's `.gitmodules` says to ignore it.
+  The report does not look into a submodule: it cannot read the files of the other repository.
+  So any submodule entry the pull request adds, moves to another commit or removes, wherever it
+  is, gets the label with a third reason: after a submodule update the team's machines hold
+  files that nobody saw here, and those can be settings, skills and MCP servers of the agents.
+  Here the report itself is not in doubt: the tool in the image made it, and nothing of the
+  checkout ran.
   The label is there for what comes after the merge. From then on each team member's `sdlc`, git
   hooks, agent hooks, skills and commands are the changed ones, on their own machines, with their
   own tokens. Read such a change as closely as a change of this workflow. What counts, what does
