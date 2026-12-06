@@ -44,9 +44,13 @@ public final class Upgrade {
             if (root.equals(Ctx.root)) throw new UsageException("--from is this repository");
             List<String> changed = new ArrayList<>(), added = new ArrayList<>(), local = new ArrayList<>();
             List<String> theirs = owned(root), ours = owned(Ctx.root);
-            // every file is read and checked before the first one is written
+            // every file is read and checked before the first one is written, and none is reached through a link of this repository
             Map<String, String> wants = new LinkedHashMap<>();
-            for (String rel : theirs) wants.put(rel, expected(rel, Files.readString(root.resolve(rel))));
+            for (String rel : theirs) {
+                Links.none(Ctx.root.resolve(rel));
+                wants.put(rel, expected(rel, Files.readString(root.resolve(rel))));
+            }
+            Links.none(Ctx.root.resolve(".agent/kit.version"));
             for (String rel : theirs) {
                 Path to = Ctx.root.resolve(rel);
                 String want = wants.get(rel);

@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
@@ -31,6 +32,7 @@ final class ConfigApplyTests {
     private static final String PROMPT_FILE = ".github/prompts/notes.prompt.md";
     private static final String AGENT = "---\nname: %s\ndescription: %s\ntools: ['read']\n---\n%s\n";
     private static final String PROMPT = "---\nname: %s\ndescription: %s\nagent: %s\nargument-hint: %s\n---\nDo it.\n";
+    private static final String TOKEN = "JIRA_API_TOKEN=selftest-made-up-not-a-token-7f3a"; // guard:allow-secret (a made-up value)
 
     static void run() throws IOException {
         Path savedRoot = Ctx.root;
@@ -48,6 +50,7 @@ final class ConfigApplyTests {
             values(repo);
             model(repo);
             upgrade(repo);
+            links(repo);
             applied(repo);
         } finally {
             System.setOut(out);
@@ -129,6 +132,103 @@ final class ConfigApplyTests {
         }
     }
 
+    // A source read through a link could bring .agent/local.env or a file from outside into a copy that is committed; a copy
+    // written through a link lands outside the repository, or over the file the link leads to.
+    private static void links(Path repo) throws IOException {
+        Path outside = Files.createTempDirectory("sdlc-config-apply-outside").toRealPath();
+        try {
+            write(repo, ".agent/local.env", TOKEN + "\n");
+            write(repo, ".github/skills/demo/SKILL.md", "---\nname: demo\n---\nDemo.\n");
+            write(repo, ".github/skills/demo/refs/more.md", "More.\n");
+            write(repo, ".github/skills/demo/refs/deeper/most.md", "Most.\n");
+            write(outside, "outside.txt", "outside, " + TOKEN + "\n");
+            write(outside, "agent.md", agent("other", "'Other.'"));
+            write(outside, "mcp.json", "{\"_generatedBy\": \"outside\"}\n");
+            write(outside, "skills/far/SKILL.md", "---\nname: far\n---\nFar.\n");
+            write(outside, "agents/other.agent.md", agent("other", "'Other.'"));
+            write(outside, "prompts/other.prompt.md", prompt("other", "'Other.'", "helper", "'ID'"));
+            Path empty = Files.createDirectories(outside.resolve("empty"));
+            boolean made = linked(repo, outside, "a skill's file that is a link to .agent/local.env", ".github/skills/x/SKILL.md", Path.of("../../../.agent/local.env"),
+                    ".github/skills/x/SKILL.md", Setup::configApply);
+            if (!made) return; // no links can be made here (Windows without the right to make them)
+            linked(repo, outside, "a skill's file that is a link out of the repository", ".github/skills/x/SKILL.md", outside.resolve("outside.txt"),
+                    ".github/skills/x/SKILL.md", Setup::configApply);
+            linked(repo, outside, "a skill's folder that is a link out of the repository", ".github/skills/demo/refs/away", outside.resolve("skills/far"),
+                    ".github/skills/demo/refs/away", Setup::configApply);
+            linked(repo, outside, "a folder of skills that is a link", ".github/skills", outside.resolve("skills"), ".github/skills", Setup::configApply);
+            linked(repo, outside, "a folder of agents that is a link", ".github/agents", outside.resolve("agents"), ".github/agents", Setup::configApply);
+            linked(repo, outside, "an agent that is a link", ".github/agents/other.agent.md", outside.resolve("agent.md"), ".github/agents/other.agent.md", Setup::configApply);
+            linked(repo, outside, "a folder of prompts that is a link", ".github/prompts", outside.resolve("prompts"), ".github/prompts", Setup::configApply);
+            linked(repo, outside, "a prompt that is a link to .agent/local.env", ".github/prompts/other.prompt.md", Path.of("../../.agent/local.env"),
+                    ".github/prompts/other.prompt.md", Setup::configApply);
+            linked(repo, outside, "a .claude that is a link out of the repository", ".claude", empty, ".claude", Setup::configApply);
+            linked(repo, outside, "a copy of an agent that is a link to a file", ".claude/agents/helper.md", outside.resolve("outside.txt"), ".claude/agents/helper.md",
+                    Setup::configApply);
+            linked(repo, outside, "a .codex that is a link out of the repository", ".codex", empty, ".codex", Setup::configApply);
+            linked(repo, outside, "a folder of Codex skills that is a link", ".agents/skills", empty, ".agents/skills", Setup::configApply);
+            linked(repo, outside, "a .claude/settings.json that is a link", ".claude/settings.json", outside.resolve("outside.txt"), ".claude/settings.json",
+                    Setup::configApply);
+            linked(repo, outside, "a CLAUDE.md that is a link", "CLAUDE.md", outside.resolve("outside.txt"), "CLAUDE.md", Setup::configApply);
+            linked(repo, outside, "a .vscode/mcp.json that is a link", ".vscode/mcp.json", outside.resolve("mcp.json"), ".vscode/mcp.json", Setup::configApply);
+            Path kit = Files.createTempDirectory("sdlc-config-apply-kit").toRealPath();
+            try {
+                write(kit, ".agent/Sdlc.java", "class Sdlc {}\n");
+                write(kit, AGENT_FILE, agent("helper", "'Helps.'"));
+                linked(repo, outside, "upgrade, a folder of agents that is a link", ".github/agents", empty, ".github/agents", () -> Upgrade.run(kit.toString(), "r1", false));
+                linked(repo, outside, "upgrade, a .agent/kit.version that is a link", ".agent/kit.version", outside.resolve("outside.txt"), ".agent/kit.version",
+                        () -> Upgrade.run(kit.toString(), "r1", false));
+            } finally {
+                delete(kit);
+            }
+            linked(repo, outside, "setup, a .gitignore that is a link", ".gitignore", outside.resolve("outside.txt"), ".gitignore", () -> Setup.setup(() -> 0));
+            linked(repo, outside, "setup, a git hook that is a link", ".githooks/extra", outside.resolve("outside.txt"), ".githooks/extra", () -> Setup.setup(() -> 0));
+            folder(repo, ".github/agents/x.agent.md");
+            folder(repo, ".github/prompts/x.prompt.md");
+            String applied = refusal(Setup::configApply);
+            boolean copied = true;
+            for (String rel : List.of("demo/SKILL.md", "demo/refs/more.md", "demo/refs/deeper/most.md"))
+                copied &= read(repo, ".claude/skills/" + rel).equals(read(repo, ".github/skills/" + rel)) && read(repo, ".agents/skills/" + rel).equals(read(repo, ".github/skills/" + rel));
+            check("config apply: a skill of plain folders and files is copied as it is", applied == null && copied && !read(repo, ".github/skills/demo/refs/more.md").isEmpty());
+        } finally {
+            delete(outside);
+        }
+    }
+
+    // One line that names the link, and no file changes, in the repository or where the link leads; no file the run wrote holds the token.
+    private static boolean linked(Path repo, Path outside, String what, String rel, Path target, String named, Run run) throws IOException {
+        Path at = repo.resolve(rel);
+        Path aside = at.resolveSibling(sdlc.util.Fs.name(at) + ".aside");
+        boolean moved = Files.exists(at, LinkOption.NOFOLLOW_LINKS);
+        if (moved) Files.move(at, aside);
+        try {
+            sdlc.util.Fs.makeParent(at);
+            try {
+                Files.createSymbolicLink(at, target);
+            } catch (IOException | UnsupportedOperationException e) {
+                return false;
+            }
+            Map<String, String> before = tree(repo), beforeOutside = tree(outside);
+            String message = refusal(run);
+            Map<String, String> after = tree(repo);
+            boolean token = after.entrySet().stream().anyMatch(e -> !e.getKey().equals(".agent/local.env") && e.getValue().contains(TOKEN));
+            check("links: " + what + " is refused, and nothing is written", message != null && !message.contains("\n") && message.startsWith(named + " is a link: ")
+                    && after.equals(before) && tree(outside).equals(beforeOutside) && !token);
+            return true;
+        } finally {
+            Files.deleteIfExists(at);
+            if (moved) Files.move(aside, at);
+        }
+    }
+
+    private static void folder(Path repo, String rel) throws IOException {
+        Files.createDirectories(repo.resolve(rel));
+        Map<String, String> before = tree(repo);
+        String message = refusal(Setup::configApply);
+        check("config apply: a folder named as an agent or a prompt (" + rel + ") is refused in one line, and nothing is written",
+                message != null && message.startsWith(rel + " is not a file") && !message.contains("\n") && tree(repo).equals(before));
+        Files.delete(repo.resolve(rel));
+    }
+
     private static void applied(Path repo) throws IOException {
         String longest = "a" + "-b".repeat(31) + "c";
         write(repo, AGENT_FILE, AGENT.formatted("helper", "it's \"fine\"", "Help.\u007f"));
@@ -185,7 +285,7 @@ final class ConfigApplyTests {
             return null;
         } catch (UsageException e) {
             return e.getMessage();
-        } catch (RuntimeException e) { // a source that is not refused may fail later, at a write: that is a failed check, not a crash of the self tests
+        } catch (RuntimeException | IOException e) { // a source that is not refused may fail later, at a write: that is a failed check, not a crash of the self tests
             return "failed: " + e;
         }
     }
@@ -193,7 +293,7 @@ final class ConfigApplyTests {
     private static Map<String, String> tree(Path repo) throws IOException {
         Map<String, String> out = new TreeMap<>();
         try (Stream<Path> s = Files.walk(repo)) {
-            for (Path p : s.filter(Files::isRegularFile).toList()) {
+            for (Path p : s.filter(f -> Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)).toList()) {
                 String rel = repo.relativize(p).toString().replace('\\', '/');
                 if (!rel.startsWith(".git/")) out.put(rel, Files.readString(p));
             }

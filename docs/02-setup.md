@@ -255,7 +255,10 @@ The `name:` of an agent or a prompt (its file's name when it has none) becomes a
 line of front matter, so it is written as the kit's own: lower-case letters, digits and single
 hyphens, starting with a letter, at most 64 characters (`qa-verifier`). A description, an
 argument hint and a model stay on one line. `config apply` refuses anything else, names the file
-and the value, and writes nothing.
+and the value, and writes nothing. It also reads its sources and writes its copies only as files of
+the repository itself: a link in `.github/agents`, `.github/prompts` or `.github/skills`, or in the
+place of `.claude`, `.codex`, `.agents`, `CLAUDE.md` or `.vscode/mcp.json` (or of a file or folder
+in them), is refused the same way; `setup` and `upgrade` refuse a link where they write.
 
 Not seeing a hook fire? `touch .sdlc/hook-debug` makes the tool log every hook call it receives
 to `.sdlc/logs/hook-payloads.jsonl` (delete the file to stop). An empty log means the tool never

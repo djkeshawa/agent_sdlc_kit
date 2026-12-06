@@ -24,6 +24,13 @@ public final class Setup {
     public static int setup(java.util.function.IntSupplier selfTest) throws IOException {
         System.out.println("Setting up the agent SDLC kit in " + Ctx.root);
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException(Ctx.root + " is not a git repository");
+        // setup writes these and makes the hooks runnable: not through a link
+        for (String f : List.of(".gitignore", ".gitattributes", ".agent/local.env", ".agent/local.env.example", ".agent/bin/sdlc", ".githooks")) Links.none(Ctx.root.resolve(f));
+        if (Files.isDirectory(Ctx.root.resolve(".githooks"))) {
+            try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
+                for (Path h : hooks.toList()) Links.none(h);
+            }
+        }
         Proc.run(Ctx.root, "git", "config", "core.hooksPath", ".githooks");
         System.out.println("- git hooks: core.hooksPath = .githooks");
         addLines(Ctx.root.resolve(".gitignore"), List.of("# agent SDLC kit (local only)", ".sdlc/", ".agent/local.env", ".agent/.build/"));
@@ -86,26 +93,22 @@ public final class Setup {
     }
 
     public static int configApply() throws IOException {
-        Path agents = Ctx.root.resolve(".github/agents");
         Map<Path, String> updates = new LinkedHashMap<>();
-        if (Files.isDirectory(agents)) {
-            try (Stream<Path> files = Files.list(agents)) {
-                for (Path f : files.filter(p -> p.toString().endsWith(".agent.md")).toList()) {
-                    String text = Files.readString(f);
-                    String updated = setModel(text, model(agentName(f)));
-                    if (!updated.equals(text)) updates.put(f, updated);
-                }
-            }
+        for (Path f : AgentTools.list(Ctx.root.resolve(".github/agents"), ".agent.md")) {
+            String text = Files.readString(f);
+            String updated = setModel(text, model(agentName(f)));
+            if (!updated.equals(text)) updates.put(f, updated);
         }
-        AgentTools.check();
+        AgentTools.Plan plan = AgentTools.plan();
+        Path mcp = Links.none(Ctx.root.resolve(".vscode/mcp.json"));
+        boolean generate = !Files.exists(mcp) || Files.readString(mcp).contains("\"_generatedBy\"");
         for (Map.Entry<Path, String> u : updates.entrySet()) {
             Files.writeString(u.getKey(), u.getValue());
             String model = model(agentName(u.getKey()));
             System.out.println("- " + agentName(u.getKey()) + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
         }
-        AgentTools.apply();
-        Path mcp = Ctx.root.resolve(".vscode/mcp.json");
-        if (!Files.exists(mcp) || Files.readString(mcp).contains("\"_generatedBy\"")) {
+        AgentTools.write(plan);
+        if (generate) {
             Store.writeText(mcp, Json.pretty(mcpConfig()) + "\n");
             System.out.println("- .vscode/mcp.json generated (Atlassian" + (Ctx.cfg.bool("mcp.servers.github", true) ? ", GitHub" : "") + (sonarMcp() ? ", SonarQube" : "") + ", all read-only)");
         } else {
