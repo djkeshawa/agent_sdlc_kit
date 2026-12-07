@@ -411,10 +411,14 @@ uncommitted changes are checked, and the report says so.
 | `--no-run` | Read the diff only; run no tests |
 | `--since 30d` | Replay the check over each recent commit of the branch (`12h`, `2w`, `3m` or a date). `--max N` sets how many (default 20). Per commit: the counts, the line of each verdict about a file that fails a change, the line of each test that fails before by an exception (with what it threw), the line of a moved test file, and the text check's problems and notes. A report on the past: it never fails |
 | `--stop-hook` | For an agent's Stop hook; see below |
-| `--pr-report` | In CI: an advisory report on a pull request, in Markdown. It runs nothing of the pull request; see [Report on a pull request](#report-on-a-pull-request). It takes only the three options below; any other option is a usage error |
+| `--pr-report` | In CI: an advisory report on a pull request, in Markdown. It runs nothing of the pull request; see [Report on a pull request](#report-on-a-pull-request). It takes only the seven options below; any other option is a usage error |
 | `--mandate ID` | With `--pr-report`: the mandate to report on. Without it, the report reads the id from the pull request's text |
 | `--reports DIR` | With `--pr-report`: the folder of JUnit XML reports that the pull request's own build wrote |
 | `--out FILE` | With `--pr-report`: write the report to this file, not to standard output. A link is not written through, and inside the checkout no folder of the path may be a link |
+| `--pull FILE` | With `--pr-report`: the pull request as the code host gives it. Goes with `--reviews`; see [Reviews from the code host](#reviews-from-the-code-host) |
+| `--reviews FILE` | With `--pr-report`: the pull request's reviews as the code host gives them. Goes with `--pull` |
+| `--events FILE` | With `--pr-report`, `--pull` and `--reviews`: the pull request's events, to tell who dismissed a review |
+| `--commits FILE` | With `--pr-report`, `--pull` and `--reviews`: who the host says wrote each commit of the pull request |
 | `--landed` | In CI: a coverage report of the commits that landed on the base branch, against the records of verdicts. It runs nothing; see [What landed on the base branch](#what-landed-on-the-base-branch). It takes `--records DIR`, `--since COMMIT`, `--max N` (default 200) and `--out FILE`; any other option is a usage error |
 
 Exit code: 0 when nothing is wrong, 1 when a changed test fails, a new test passes on both sides,
@@ -568,7 +572,8 @@ The report:
   valid, with the labels all the same. Without a mandate there is no line on the build either:
   a changed `mvnw` or `pom.xml` is named only where obligation 2 is judged.
 - The approval is not checked: an approval recorded on someone's machine means nothing in CI. Files
-  outside the mandate are listed as OUTSIDE.
+  outside the mandate are listed as OUTSIDE. With the files of the code host, the approval line
+  says what the reviews show (see [Reviews from the code host](#reviews-from-the-code-host)).
 - Obligations 1 and 2 follow the rules of `--mandate`, read from git. A locked test counts only as a
   plain file: a link or a submodule entry at its path with the same blob id is `violated`, and
   the line says which. A test that must stay true, or a scenario's file, that the pull request
@@ -653,6 +658,46 @@ and a file that is moved is named by the path it had there or the path it got th
   pull request end with the name a report gives, as in two packages with `src/index.test.ts`,
   neither gets the result: it is unknown.
 - Obligation 5, the witness, is not run: it needs runs before and after the change.
+
+### Reviews from the code host
+
+The report can say whether a review on the code host approved the mandate. The CI fetches the
+files from the host and passes their paths. The report reads them as data. Each must be a plain
+file of at most 5 MB, in UTF-8 and strict JSON. A file that cannot be read whole makes the
+approval unknown.
+
+| Option | The file |
+| --- | --- |
+| `--pull` | The pull request: `GET /pulls/{n}`, or the event payload that holds it under `pull_request` |
+| `--reviews` | Its reviews: `GET /pulls/{n}/reviews`, every page of 100, as `gh api --paginate --slurp` writes them |
+| `--events` | Its events: `GET /issues/{n}/events`, in the same pages. Only the dismissed reviews are read |
+| `--commits` | One entry per commit of the pull request, with its authors, co-authors and committer as the host links them to accounts (GraphQL `authors` and `committer`) |
+
+`--pull` and `--reviews` go together. `--events` and `--commits` go only with them. Any other set
+is a usage error. These shapes come from GitHub's documentation. They have not been seen from a
+real host yet.
+
+The rule, in short: an approval counts when it was given on a commit that brings the mandate and
+its locked tests and nothing else, and that holds the mandate as the pull request has it now. A
+locked test counts as one only by the rules at the tip of the base branch: under `paths.test`,
+and not under its `paths.main`, `paths.protected` or `paths.ask` in a folder where the base
+branch keeps no test. Where it does not count, approve a commit of the mandate alone.
+Approvals by bots, by the author of the pull request, and by anyone the host names as a writer of
+the work do not count. A later change request by the same reviewer cancels their approval. Every
+doubt gives unknown.
+
+- Without `--commits` the report cannot tell who wrote the work, so the result is unknown.
+- A review dismissed by a push still counts, when `--events` names the commit that dismissed it.
+- A list of reviews whose last page holds exactly 100 may be cut short, so it gives unknown.
+- In this version the result is at most unknown. When a review counts by the rule, the report says
+  which review, by whom and on which commit, and that it does not act on it yet. The label and
+  the scope words stay as they are.
+- Under what the report does not say, it adds that the files are the host's (a forged file can
+  raise the result), that a reviewer can read the work before approving the commit of the
+  mandate, and the two limits above.
+
+The whole report asks git with replace refs off (`GIT_NO_REPLACE_OBJECTS=1`), so a replace ref in
+the checkout cannot show another tree than the pull request's.
 
 ## What landed on the base branch
 

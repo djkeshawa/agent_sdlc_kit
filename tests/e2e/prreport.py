@@ -1,6 +1,7 @@
 """sdlc check --pr-report as CI runs it: the tool's classes from outside the checkout, the base from the event, the mandate from the
 pull request's text, the test reports of the pull request's own build in a folder. Run by flow.py in its namespace; by hand:
 python3 -I tests/e2e/prreport.py BUILD WORKDIR, with BUILD a copy of a self-test copy's .agent/.build outside any .agent folder."""
+import json
 import os
 import shutil
 import subprocess
@@ -127,6 +128,61 @@ def _pr_report_checks(build, work):
     check("pr report: --base with --pr-report is a usage error", code == 3 and "--base does not go with --pr-report" in err, out + err)
     code, out, err = report("--mandate", "other-mandate")
     check("pr report: a --mandate that is not the one the text declares is a usage error", code == 3 and "name different mandates" in err, out + err)
+    _host_checks(git, write, report, work, keep)
+
+
+def _host_checks(git, write, report, work, keep):
+    # an honest pull request: a first commit of the mandate alone, which the lead approves on the host, then the work by its author
+    git("switch", "-q", "-f", "-c", "honest-cart", "main")
+    write("docs/mandates/empty-cart.json", """{
+  "mandate": "v0",
+  "id": "empty-cart",
+  "intent": "An empty cart totals zero, not an error",
+  "scope": { "paths": ["src/**"] },
+  "oracle": { "scenarios": ["src/test/java/shop/CartTest.java"], "locked": { "src/test/java/shop/CartTest.java": "%s" } }
+}
+""" % keep)
+    git("add", "-A")
+    git("commit", "-qm", "the mandate")
+    first = git("rev-parse", "HEAD").strip()
+    write("src/main/java/shop/Cart.java", "package shop;\npublic class Cart { public int total() { return 0 + 0 + 0; } }\n")
+    git("add", "-A")
+    git("commit", "-qm", "the work")
+    head = git("rev-parse", "HEAD").strip()
+    url = "https://api.github.com/repos/o/shop/pulls/7"
+    user = {"id": 1, "login": "author", "type": "User"}
+    lead = {"id": 2, "login": "lead", "type": "User"}
+    pull = {"url": url, "number": 7, "head": {"sha": head, "ref": "honest-cart"}, "base": {"ref": "main"}, "user": user}
+    review = {"id": 101, "node_id": "PRR_1", "user": lead, "body": "", "state": "APPROVED", "commit_id": first, "pull_request_url": url,
+              "submitted_at": "2026-12-08T10:00:00Z"}
+    comment = dict(review, id=102, state="COMMENTED", user=user, commit_id=head)
+    events = [[{"id": 5, "event": "labeled", "actor": user}]]
+
+    def actor(account):
+        return {"email": account["login"] + "@example.com", "user": {"login": account["login"], "databaseId": account["id"]}}
+
+    commits = [{"oid": c, "authors": {"totalCount": 1, "nodes": [actor(user)]}, "committer": actor(user)} for c in (first, head)]
+    files = {}
+    for name, value in (("pull", pull), ("reviews", [[review, comment]]), ("events", events), ("commits", commits)):
+        files[name] = work / ("host-%s.json" % name)
+        files[name].write_text(json.dumps(value))
+    host = [a for name in ("pull", "reviews", "events", "commits") for a in ("--" + name, str(files[name]))]
+    code, out, err = report(*host)
+    check("pr report: an honest pull request with the four files of the host: the lead's approval of the mandate's own commit counts by the rule, and the result "
+          "stays unknown in this version", code == 0 and "- approval: **unknown**: a review counts by the rule, and this version of the report does not act on it yet: "
+          "review 101 by `lead` on commit %s: " % first[:12] in out and "\n  - counts by the rule: review 101 by `lead` on commit %s: " % first[:12] in out
+          and "\n  - reviews that only comment or are pending, counted and not judged: 1\n" in out and "**satisfied**: " not in out, out + err)
+    check("pr report: and nothing else changes: the label of a mandate the pull request brings stays, and what the report does not say names the host's files",
+          out.startswith(ADVISORY + "\n\n" + UNTRUSTED) and "> - the mandate `empty-cart` is not on the base branch" in out
+          and "- that the review files are the host's: the report reads the files the workflow fetched, and a forged file can raise the result" in out
+          and "without the diff in view" not in out and "INSIDE" not in out, out)
+    files["reviews"].write_text(json.dumps([[dict(review, pull_request_url=url.replace("/7", "/8"))]]))
+    code, out, err = report(*host)
+    check("pr report: a review file that holds a review of another pull request makes the approval unknown, and no review is judged",
+          code == 0 and "- approval: **unknown**: the review file holds review 101 of another pull request (`%s`)" % url.replace("/7", "/8") in out
+          and "  - counts by the rule" not in out, out + err)
+    code, out, err = report("--pull", str(files["pull"]))
+    check("pr report: --pull without --reviews is a usage error (exit 3)", code == 3 and "--pull and --reviews go together" in err and out == "", out + err)
 
 
 def _main_in_flow():

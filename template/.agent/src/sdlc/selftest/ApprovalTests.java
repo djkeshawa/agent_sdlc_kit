@@ -29,10 +29,10 @@ final class ApprovalTests {
     private static final String M = "docs/mandates/fix.json";
     private static final String FIX = "src/test/java/demo/FixTest.java";
     private static final String PROD = "src/main/java/demo/Prod.java";
-    private static final String URL = "https://api.github.com/repos/o/r/pulls/7";
+    static final String URL = "https://api.github.com/repos/o/r/pulls/7";
     private static final String V1 = "{\"mandate\":\"v0\",\"id\":\"fix\",\"intent\":\"The fix is applied\",\"scope\":{\"paths\":[\"src/**\"]}}\n";
     private static final String V2 = "{\"mandate\":\"v0\",\"id\":\"fix\",\"intent\":\"The fix is applied\",\"failsIf\":\"the old total shows\",\"scope\":{\"paths\":[\"src/**\"]}}\n";
-    private static final long AUTHOR = 1, LEAD = 2, OTHER = 3;
+    static final long AUTHOR = 1, LEAD = 2, OTHER = 3;
     // paths.main, paths.protected and paths.ask of the rules at the base tip, together.
     private static final List<String> NOT_TESTS = List.of("**/src/main/**", ".agent/**", "pom.xml");
 
@@ -660,35 +660,35 @@ final class ApprovalTests {
         }
     }
 
-    private static String pull(String head) {
+    static String pull(String head) {
         return "{\"url\":\"" + URL + "\",\"number\":7,\"head\":{\"sha\":\"" + head + "\",\"ref\":\"fix\"},\"base\":{\"ref\":\"main\"},\"user\":{\"id\":1,\"login\":\"author\",\"type\":\"User\"}}";
     }
 
-    private static String approved(long id, String commit, String login, long user) {
+    static String approved(long id, String commit, String login, long user) {
         return review(id, "APPROVED", commit, login, user);
     }
 
-    private static String review(long id, String state, String commit, String login, long user) {
+    static String review(long id, String state, String commit, String login, long user) {
         return review(id, state, commit, "{\"id\":" + user + ",\"login\":" + sdlc.util.Json.quote(login) + ",\"type\":\"User\"}", URL);
     }
 
-    private static String review(long id, String state, String commit, String user, String url) {
+    static String review(long id, String state, String commit, String user, String url) {
         return "{\"id\":" + id + ",\"node_id\":\"PRR_x\",\"user\":" + user + ",\"body\":\"\",\"state\":\"" + state + "\",\"commit_id\":" + (commit == null ? "null" : "\"" + commit + "\"")
                 + ",\"pull_request_url\":\"" + url + "\",\"submitted_at\":\"2026-12-08T10:00:00Z\"}";
     }
 
-    private static String pages(String... reviews) {
+    static String pages(String... reviews) {
         List<String> out = new ArrayList<>();
         for (int i = 0; i < reviews.length; i += 100) out.add("[" + String.join(",", List.of(reviews).subList(i, Math.min(reviews.length, i + 100))) + "]");
         return "[" + (out.isEmpty() ? "[]" : String.join(",", out)) + "]";
     }
 
-    private static String dismissal(String review, String state, String commit, String actor) {
+    static String dismissal(String review, String state, String commit, String actor) {
         return "{\"id\":5,\"event\":\"review_dismissed\",\"actor\":{\"id\":7,\"login\":\"" + actor + "\",\"type\":\"User\"},\"dismissed_review\":{\"state\":\"" + state
                 + "\",\"review_id\":" + review + ",\"dismissal_message\":\"stale\"" + (commit == null ? "" : ",\"dismissal_commit_id\":\"" + commit + "\"") + "}}";
     }
 
-    private static String events(String... dismissals) {
+    static String events(String... dismissals) {
         return "[[{\"id\":4,\"event\":\"labeled\"}," + String.join(",", dismissals) + "]]";
     }
 
@@ -698,7 +698,7 @@ final class ApprovalTests {
     }
 
     // One commit as the host attributes it: the committer's account, then the authors'; 0 for an identity the host gives no account.
-    private static String commit(String oid, long committer, long... authors) {
+    static String commit(String oid, long committer, long... authors) {
         List<String> nodes = new ArrayList<>();
         for (long id : authors) nodes.add(actor(id));
         return "{\"oid\":\"" + oid + "\",\"authors\":{\"totalCount\":" + authors.length + ",\"nodes\":[" + String.join(",", nodes) + "]},\"committer\":" + actor(committer) + "}";

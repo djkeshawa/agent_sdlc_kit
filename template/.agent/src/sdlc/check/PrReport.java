@@ -53,7 +53,9 @@ final class PrReport {
     static final String NO_MANDATE = "No mandate is declared in this pull request.";
     static final String BODY = "SDLC_PR_BODY";
     private static final String CANDIDATE = "From the candidate's own build, which ran the pull request's code; not protected.";
-    private static final Set<String> OPTIONS = Set.of("pr-report", "mandate", "reports", "out");
+    private static final Set<String> OPTIONS = Set.of("pr-report", "mandate", "reports", "out", "pull", "reviews", "events", "commits");
+    private static final String NO_REPLACE = "GIT_NO_REPLACE_OBJECTS";
+    static final int MAX_REVIEWS = 20;
     private static final Pattern DECLARED = Pattern.compile("(?i)\\s*mandate\\s*:\\s*(\\S+)\\s*");
     private static final Pattern PACKAGE = Pattern.compile("\\s*package\\s+([\\p{L}\\p{N}_$.]+)\\s*;?\\s*");
     private static final Pattern PACKAGE_WORD = Pattern.compile("\\s*package\\b.*");
@@ -84,13 +86,26 @@ final class PrReport {
     // The obligations as the report states them, and the state of obligation 2 (build files and test configuration) as git gave it.
     record Evidence(List<Line> lines, State build) {}
 
+    // The files the CI fetched from the code host (--pull, --reviews, --events, --commits), each null where it is not given.
+    record Host(Path pull, Path reviews, Path events, Path commits) {
+        boolean given() {
+            return pull != null || reviews != null || events != null || commits != null;
+        }
+    }
+
     // What the report judged, before a word of it is printed. tip and head are commits, change.base the merge base; rules is null where the base
     // tip has no .agent/sdlc.yml. steering holds the reasons of the label. id is null where no mandate is declared; source is null where none is
-    // read; outside, reports and evidence are null where no mandate could be read, and reports where --reports (folder) is not given.
+    // read; outside, reports, evidence and rule are null where no mandate could be read, and reports where --reports (folder) is not given.
+    // rule: what the approval rule says of the host's files, not run where none is given; the report acts on approval() only.
     record Judged(String name, String variable, String tip, String head, Config rules, Change change, Map<String, List<String>> steering, Declared id,
-            Source source, List<String> outside, String folder, Reports reports, Evidence evidence) {
+            Source source, List<String> outside, String folder, Reports reports, Evidence evidence, Host host, Approval.Outcome rule) {
         boolean untrusted() {
             return !steering.isEmpty() || source != null && source.untrusted() != null;
+        }
+
+        // The approval the report acts on: the rule's, held under the cap of this version. null where no mandate is read.
+        Approval approval() {
+            return rule == null ? null : cap(rule.approval());
         }
 
         // The mandate's own file, relative to the root; null where no mandate is read.
@@ -106,38 +121,73 @@ final class PrReport {
         if (!opt.get("pr-report").equals("true")) throw new UsageException("--pr-report takes no value, not '" + opt.get("pr-report") + "'");
         String reports = value(opt, "reports", "--reports takes the folder that holds the test reports of the pull request's own build");
         String out = value(opt, "out", "--out takes the file to write the report to");
-        String event = Trusted.eventBase();
-        if (event.isEmpty()) {
-            throw new UsageException("--pr-report takes the base branch from the pull request event only, and none is set: set " + String.join(", ", Trusted.BASE_VARIABLES)
-                    + " (the first that is set counts)");
+        Host host = new Host(hostFile(opt, "pull", "--pull takes the file of the pull request as the host gives it (GET /pulls/{n}, or the event payload)"),
+                hostFile(opt, "reviews", "--reviews takes the file of the pull request's reviews as the host gives them (GET /pulls/{n}/reviews, every page)"),
+                hostFile(opt, "events", "--events takes the file of the pull request's events as the host gives them (GET /issues/{n}/events, every page)"),
+                hostFile(opt, "commits", "--commits takes the file of the host's attribution of each commit of the pull request"));
+        // a wrong set of them is the usage error the rule says, whether a mandate is read or not
+        if ((host.pull() == null) != (host.reviews() == null) || host.pull() == null && host.given()) {
+            Approval.of(host.pull(), host.reviews(), host.events(), host.commits(), null);
         }
-        Declared id = declared(opt.get("mandate"), Trusted.env.apply(BODY));
-        String ref = Trusted.baseRef(), name = Trusted.shortName(ref);
-        if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + name + " is not in this checkout: fetch it first (git fetch origin " + event + ")");
-        if (!Git.refExists("HEAD^{commit}")) throw new UsageException("this checkout has no commit");
-        Proc mb = Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD");
-        if (!mb.ok() || mb.out().isBlank()) throw new UsageException("this checkout has no commit in common with " + name + " (a shallow clone?): fetch more history");
-        if (out != null) {
-            String link = throughLink(Path.of(out));
-            if (link != null) throw new UsageException("--out " + out + " " + link + ": the report is not written there");
+        String replace = Proc.ENV.get(NO_REPLACE);
+        // a replace ref of the checkout would show another commit or tree than the pull request's: the rules, the mandate, the change
+        Proc.ENV.put(NO_REPLACE, "1");
+        try {
+            String event = Trusted.eventBase();
+            if (event.isEmpty()) {
+                throw new UsageException("--pr-report takes the base branch from the pull request event only, and none is set: set " + String.join(", ", Trusted.BASE_VARIABLES)
+                        + " (the first that is set counts)");
+            }
+            Declared id = declared(opt.get("mandate"), Trusted.env.apply(BODY));
+            String ref = Trusted.baseRef(), name = Trusted.shortName(ref);
+            if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + name + " is not in this checkout: fetch it first (git fetch origin " + event + ")");
+            if (!Git.refExists("HEAD^{commit}")) throw new UsageException("this checkout has no commit");
+            Proc mb = Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD");
+            if (!mb.ok() || mb.out().isBlank()) throw new UsageException("this checkout has no commit in common with " + name + " (a shallow clone?): fetch more history");
+            if (out != null) {
+                String link = throughLink(Path.of(out));
+                if (link != null) throw new UsageException("--out " + out + " " + link + ": the report is not written there");
+            }
+            write(out, String.join("\n", print(judge(id, ref, name, mb.out().strip(), reports, host))) + "\n");
+        } finally {
+            if (replace == null) Proc.ENV.remove(NO_REPLACE);
+            else Proc.ENV.put(NO_REPLACE, replace);
         }
-        write(out, String.join("\n", print(judge(id, ref, name, mb.out().strip(), reports))) + "\n");
         return 0;
     }
 
     // Everything the report judges, read in the order the report needs it; it prints nothing, and nothing but git starts.
-    static Judged judge(Declared id, String ref, String name, String base, String folder) {
+    static Judged judge(Declared id, String ref, String name, String base, String folder, Host host) {
         String tip = rev(ref + "^{commit}"), head = rev("HEAD^{commit}");
-        Config rules = rules(ref, name);
-        Ctx.cfg = rules != null ? rules : Config.parse("stack: java-maven\n");
+        Config rules = rules(ref, name), atTip = rules != null ? rules : Config.parse("stack: java-maven\n");
+        Ctx.cfg = atTip;
         Change change = Change.between(base, name, rev("HEAD^{tree}"));
         Source source = id == null || id.problem() != null ? null : source(ref, change.head, id.id());
         Map<String, List<String>> steering = steering(change);
-        if (source == null || source.problem() != null) return new Judged(name, variable(), tip, head, rules, change, steering, id, source, null, folder, null, null);
+        if (source == null || source.problem() != null) {
+            return new Judged(name, variable(), tip, head, rules, change, steering, id, source, null, folder, null, null, host, null);
+        }
         Mandate m = source.read().mandate();
         List<String> outside = MandateVerdict.outside(m, change);
         Reports r = folder == null ? null : reports(Path.of(folder));
-        return new Judged(name, variable(), tip, head, rules, change, steering, id, source, outside, folder, r, lines(m, change, r));
+        Evidence evidence = lines(m, change, r);
+        Approval.Outcome rule = Approval.of(host.pull(), host.reviews(), host.events(), host.commits(), ground(ref, head, id.id(), m, atTip));
+        return new Judged(name, variable(), tip, head, rules, change, steering, id, source, outside, folder, r, evidence, host, rule);
+    }
+
+    // What the reviews are judged against: the base branch and the event's name for it, the head this report reads, the mandate's id and its locks as
+    // the report reads them, and the lists of the rules at the tip of the base branch, never the pull request's.
+    private static Approval.Ground ground(String ref, String head, String id, Mandate m, Config atTip) {
+        List<String> notTests = new ArrayList<>(atTip.list("paths.main"));
+        notTests.addAll(atTip.list("paths.protected"));
+        notTests.addAll(atTip.list("paths.ask"));
+        return new Approval.Ground(ref, Trusted.eventBase(), head, id, m.locked(), atTip.list("paths.test"), notTests, atTip.list("gates.botAccounts"));
+    }
+
+    // The cap of this version: the report acts on no approval yet. Where a review counts by the rule, the result stays unknown and says which.
+    static Approval cap(Approval a) {
+        if (a.state() != State.SATISFIED) return a;
+        return new Approval(State.UNKNOWN, a.basis(), "a review counts by the rule, and this version of the report does not act on it yet: " + a.reason());
     }
 
     // The report's text, made from what was judged only.
@@ -196,7 +246,7 @@ final class PrReport {
         if (j.source().problem() != null) return;
         Mandate m = j.source().read().mandate();
         md.add("- intent: " + code(m.intent()));
-        md.add("- approval: not checked in this report");
+        approval(md, j);
         md.add("");
         md.add("### Scope");
         md.add("");
@@ -231,9 +281,39 @@ final class PrReport {
         md.add("");
         md.add("- that the change is correct: the tests and the code come from the same author");
         md.add("- that the mandate was approved: the approval is not checked");
+        if (j.host().given()) {
+            md.add("- that the review files are the host's: the report reads the files the workflow fetched, and a forged file can raise the result");
+            md.add("- that a reviewer did not read the work: a reviewer can read it on the host before approving the commit of the mandate");
+            md.add("- that a dismissed approval was dismissed by a push: it is counted so when the host's event names a dismissal_commit_id, which has not been seen "
+                    + "from a real host");
+            md.add("- that no review follows a last page of exactly 100 entries: such a list is read as possibly cut, and the approval is unknown");
+        }
         md.add("- that a test result is true: the build that wrote the reports ran the pull request's own code, which can write any result");
         if (lines.stream().anyMatch(l -> l.state() == State.UNKNOWN || l.state() == State.NOT_RUN)) md.add("- anything about an obligation marked unknown or not run");
         if (m.apis() != null) md.add("- whether the change keeps to scope.apis: this version does not check it");
+    }
+
+    // Today's line where no file of the host is given. Else the result the report acts on and why, then each review the rule judged, and the count
+    // of those that only comment. Every text of the host or of the pull request is in a code span in the rule's reasons already.
+    private static void approval(List<String> md, Judged j) {
+        if (!j.host().given()) {
+            md.add("- approval: not checked in this report");
+            return;
+        }
+        Approval a = j.approval();
+        md.add("- approval: **" + a.word() + "**: " + a.reason());
+        List<Approval.Judged> reviews = j.rule().reviews();
+        for (Approval.Judged r : reviews.subList(0, Math.min(reviews.size(), MAX_REVIEWS))) md.add("  - " + counted(r.state()) + ": " + r.reason());
+        if (reviews.size() > MAX_REVIEWS) md.add("  - and " + (reviews.size() - MAX_REVIEWS) + " more");
+        if (a.basis() == Approval.Basis.REVIEW) md.add("  - reviews that only comment or are pending, counted and not judged: " + j.rule().comments());
+    }
+
+    private static String counted(State s) {
+        return switch (s) {
+            case SATISFIED -> "counts by the rule";
+            case VIOLATED -> "does not count";
+            default -> "cannot be judged";
+        };
     }
 
     // The mandate at the tip of the base branch, where the plan reads it; the pull request's own copy only where the base branch has none.
@@ -726,6 +806,11 @@ final class PrReport {
         if (v == null) return null;
         if (v.equals("true") || v.isBlank()) throw new UsageException(what);
         return v;
+    }
+
+    private static Path hostFile(Map<String, String> opt, String key, String what) {
+        String v = value(opt, key, what);
+        return v == null ? null : Path.of(v);
     }
 
     private static String variable() {
