@@ -1235,7 +1235,7 @@ final class VitestStartTests {
             check("vitest start: Vitest is started in each project the check runs tests in, and what the second names counts",
                     starts.size() == 2 && starts.get(0).project().isEmpty() && starts.get(1).project().equals("web") && two.contains("web/src/setup.js (Vitest loads it with setupFiles"));
         } finally {
-            git(repo, "rm", "-rq", "web");
+            git(repo, "rm", "-rqf", "web");
             commit(repo, "one project again");
         }
     }
@@ -1329,7 +1329,7 @@ final class VitestStartTests {
             Proc.watch(null);
             delete(web);
             delete(site);
-            git(repo, "rm", "-rq", "apps", "packages/cfg", "site");
+            git(repo, "rm", "-rqf", "apps", "packages/cfg", "site");
             commit(repo, "no app");
         }
     }
