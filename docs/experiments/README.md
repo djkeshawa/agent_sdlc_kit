@@ -12,8 +12,8 @@ bug). All 60 are Java projects that build with Maven, from 13 repositories; 47 o
 requests change test files.
 
 Only task ids, repository names and base commits are recorded here. The benchmark states no
-licence, so none of its content is copied. Each task builds from the benchmark's own container
-image.
+licence, so none of its content is copied. The benchmark has a container image for each task;
+this experiment pulls and runs none of them (see `e-a/protocol.md`).
 
 Not verified: the build tool was checked at the base commit of one task per repository, and
 "changes test files" is read from file paths in each task's diff.
@@ -27,8 +27,9 @@ benchmark is pulled or run. No test is run: `sdlc check --mandate` is called wit
 Two selected tasks carry a `note`: a probe found them unusable. They are not in phase A.
 
 `e-a/harness.py` is the part of phase A that needs no model. It is one Python file with no
-dependency. Every input is a local path, and every result goes to a folder outside this
-repository.
+dependency. It needs Python 3.11 or newer (it reads `task.toml` with `tomllib`), and so does
+`e-a/draft.py`, which imports it. Every input is a local path, and every result goes to a folder
+outside this repository.
 
 | Command | What it does |
 | --- | --- |
