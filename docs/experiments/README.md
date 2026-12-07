@@ -17,3 +17,10 @@ image.
 
 Not verified: the build tool was checked at the base commit of one task per repository, and
 "changes test files" is read from file paths in each task's diff.
+
+## Ledger simulation
+
+`ledger/simulate.py` simulates the ledger of section 6.6 and checks each number the section
+states. `ledger.md` has the results: where they agree with the plan, where they differ, and the
+assumptions added. Run `python3 docs/experiments/ledger/simulate.py --check` for the exact part
+only.
