@@ -150,7 +150,11 @@ that name was (or the other way round): Vite takes a folder `src/tsconfig.json` 
 `tsconfig.json` of `src` and fails on every TypeScript file there, and Vitest takes a folder
 `vitest.workspace.ts` for its workspace file and cannot load it. The line names the folder:
 `src/tsconfig.json (the change adds a folder of this name, ...)`. A folder of another name of the
-list (`src/package.json/`, `vitest.config.ts/`) is not reported: runs showed no effect of one. Builds follow links, and so does the
+list (`src/package.json/`, `vitest.config.ts/`) is not reported: runs showed no effect of one.
+A name of the list in another letter case, such as `Package.json`, `POM.XML` or
+`Node_Modules/pkg/index.js`, gives `unknown`, not `violated`: macOS and Windows ignore letter case
+by default and read it as the build file, Linux does not, and the check cannot tell which machine
+runs your tests. (Gradle's names count in any letter case, as before.) Builds follow links, and so does the
 check: when `src/test/resources/META-INF` is a link to `src/test/fixtures`, a change that adds
 `src/test/fixtures/services/org.junit...` is reported under the name the build reads,
 `META-INF/services/org.junit...`, with the link. A link that the change adds, edits or deletes

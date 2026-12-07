@@ -255,6 +255,17 @@ A changed file whose path holds the package folder of a test library (`org/junit
 `resources`, at any depth) counts as a build file too, test or not, and its line says why: a class
 in the package of a test library, which stands before the library's own class in the test run. Only
 the path is read, not the file's `package` line.
+A changed path that is none of these as it is written, but is one when the case of its letters
+is ignored (`Package.json`, `Node_Modules/pkg/index.js`, `POM.XML`,
+`src/main/java/Org/JUnit/A.java`), makes obligation 2 `unknown`, with the path.
+A file system that ignores letter case, as macOS and Windows have by default, reads such a name
+as the build file, and the check cannot tell which machine runs the tests. The same holds for a
+changed file that a link gives such a name, and for a folder named as one of the three names
+above in another letter case that the change adds or removes. Beside a changed build file that is
+written as the list has it, the obligation is `violated` as before. Letters are compared by their
+upper and lower case in Unicode, so a long s counts as `s`; a name that differs from a name of
+the list in any other way is not read as it. The names of Gradle build logic are compared without
+regard to case already (below), so they are `violated` in any letter case.
 A build reads a file under every name that links give it, so, as the trees before and after the
 change hold them, a changed file counts under every name a link gives it (a link `L` that leads to
 `D` gives `D/x` the name `L/x`), also through links that lead to links and links inside linked

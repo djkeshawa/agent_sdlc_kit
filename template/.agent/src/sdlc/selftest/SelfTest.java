@@ -49,6 +49,7 @@ public final class SelfTest {
             MandateTests.run();
             MandateFlowTests.run();
             BuildLogicTests.run();
+            OtherCaseTests.run();
             LinkedNamesTests.run();
             PrReportTests.run();
             VitestStartTests.run();

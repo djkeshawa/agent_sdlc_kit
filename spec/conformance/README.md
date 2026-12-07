@@ -316,6 +316,7 @@ case, as no test runs.
 | `build-file-postcss-lookalike` | as it is | The change adds `web/postcss.config` (no extension), `src/postcss.ts` and `notes/postcssrc.md`: obligation 2 `satisfied` | the list of build files |
 | `build-file-node-modules` | as it is | The change adds `web/node_modules/vitest/vitest.mjs`: obligation 2 `violated` | the list of build files; "Vite also reads its PostCSS configuration, ..." |
 | `build-file-node-modules-lookalike` | as it is | The change adds `node_modules.md`, `web/my_node_modules/x.js` and `web/node_modules_old/x.js`: obligation 2 `satisfied` | the list of build files |
+| `build-name-other-case` | as it is | The change adds `Package.json`, a name of the list in another letter case: obligation 2 `unknown`, exit code 0 | "A changed path that is none of these as it is written, ..." |
 | `build-file-linked-node-modules` | as it is | `web/node_modules` is a link (`links`) to `../vendor-mods`; the change adds `vendor-mods/vitest/vitest.mjs`: obligation 2 `violated` | "A build reads a file under every name that links give it, ..." |
 | `link-above-root` | as it is | `src/lib` is a link (`links`) to `../../outside/lib`, which climbs above the root; the change edits `src/app.txt`: obligation 2 `unknown` | "A link of the tree before or after the change whose target the commit does not hold for sure ..."; "A repository that holds such a link ..." |
 | `link-above-root-dot` | as it is | `lib` is a link (`links`) at the root to `./../lib-real`; the change edits `src/app.txt`: obligation 2 `unknown` | the same |
