@@ -32,7 +32,7 @@ final class PrWorkflowTests {
     static final String FILE = ".github/workflows/sdlc-pr-report.yml";
     static final String TESTS = "tests", REPORT = "report";
     // The report job as the kit ships it, but for runs-on: the SHA-256 of its canonical form (see canonical). A change of that job in the kit sets it anew.
-    static final String REPORT_DIGEST = "74b8ce428e5a3a81992c4650642adfa41a23b7f0fb99fa09fceb78955487e69b";
+    static final String REPORT_DIGEST = "c6a5d03d2e58d576195c53386dd492c572e5caebd80fbac49eaf171e2cc47b59";
     static final String GATE = "!endsWith(env.SDLC_IMAGE,format('@sha256:{0}{0}{0}{0}','0000000000000000'))";
     private static final Set<String> READ = Set.of("read", "none");
     private static final Pattern PINNED = Pattern.compile("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@\\s]+)?@[0-9a-f]{40}");
@@ -42,6 +42,9 @@ final class PrWorkflowTests {
     private static final Pattern EXPRESSION = Pattern.compile("\\$\\{\\{(.*?)}}", Pattern.DOTALL);
     private static final Pattern SECRETS = Pattern.compile("(?i)(?<![\\w.$-])secrets(?![\\w-])");
     private static final Pattern TOKEN = Pattern.compile("(?i)(?<![\\w.$-])github\\s*(\\.\\s*token(?![\\w-])|\\[\\s*['\"]token['\"]\\s*])");
+    private static final Pattern TOKEN_NAME = Pattern.compile("(?i)(?<![A-Za-z0-9_])(GH|GITHUB)_TOKEN(?![A-Za-z0-9_])");
+    // The one place an expression may name the token: GH_TOKEN in the env of the report job's first step (see fetchFirst).
+    static final String FETCH_TOKEN = "/jobs/" + REPORT + "/steps/0/env/GH_TOKEN";
 
     record Flow(Map<String, Object> doc, List<String> raw) {}
 
@@ -51,7 +54,8 @@ final class PrWorkflowTests {
     static final Rule PERMISSIONS = new Rule("its token is contents: read and nothing more, and no job asks for more than read", PrWorkflowTests::readOnly);
     static final Rule IMAGE = new Rule("the workflow's env holds SDLC_IMAGE only, pinned by a sha256 digest", PrWorkflowTests::image);
     static final Rule DEFAULTS = new Rule("the workflow sets no default shell or folder for its jobs", f -> !f.doc().containsKey("defaults"));
-    static final Rule SECRET = new Rule("no expression names a secret or the token, and no job inherits secrets", PrWorkflowTests::noSecrets);
+    static final Rule SECRET = new Rule("no expression names a secret, and none the token but GH_TOKEN of the report job's first step, a script before the checkout "
+            + "while nothing else of that job names a token; and no job inherits secrets", PrWorkflowTests::noSecrets);
     static final Rule CHECKOUT = new Rule("the tests job keeps no credential in its checkout", PrWorkflowTests::testsCheckout);
     static final Rule UPLOAD = new Rule("the tests job keeps its reports also when the tests fail", PrWorkflowTests::uploadsAlways);
     static final Rule GATED = new Rule("in the tests job, every step that runs a command, and the upload, waits for SDLC_IMAGE to be set", PrWorkflowTests::gated);
@@ -100,6 +104,7 @@ final class PrWorkflowTests {
         fault(flow, PERMISSIONS, "a second permission for the whole workflow", f -> Json.map(f.doc().get("permissions")).put("actions", "read"));
         fault(flow, PERMISSIONS, "a tests job that may write to pull requests", f -> job(f, TESTS).put("permissions", Map.of("pull-requests", "write")));
         fault(flow, PERMISSIONS, "a tests job with write-all", f -> job(f, TESTS).put("permissions", "write-all"));
+        fault(flow, PERMISSIONS, "a report job that may write to pull requests", f -> Json.map(job(f, REPORT).get("permissions")).put("pull-requests", "write"));
         fault(flow, IMAGE, "an image named by a tag", f -> Json.map(f.doc().get("env")).put("SDLC_IMAGE", "ghcr.io/your-org/sdlc:latest"));
         fault(flow, IMAGE, "a second variable in the workflow's env", f -> Json.map(f.doc().get("env")).put("NPM_REGISTRY", "https://npm.example.com"));
         fault(flow, DEFAULTS, "a default shell that is a file of the checkout", f -> f.doc().put("defaults", Map.of("run", Map.of("shell", "./tools/sh {0}"))));
@@ -111,6 +116,19 @@ final class PrWorkflowTests {
         fault(flow, SECRET, "a secret in an if without braces", f -> step(f, TESTS, "actions/upload-artifact@").put("if", "always() && secrets.KEY != ''"));
         fault(flow, SECRET, "the token given to a step of the tests job", f -> with(step(f, TESTS, "actions/checkout@")).put("token", "${{ github.token }}"));
         fault(flow, SECRET, "secrets: inherit on the tests job", f -> job(f, TESTS).put("secrets", "inherit"));
+        fault(flow, SECRET, "the token in the env of a step of the tests job", f -> runStep(f).put("env", Map.of("GH_TOKEN", "${{ github.token }}")));
+        fault(flow, SECRET, "the token in the env of a later step of the report job", f -> env(step(f, REPORT, null)).put("GH_TOKEN", "${{ github.token }}"));
+        fault(flow, SECRET, "the token in the env of the report job", f -> job(f, REPORT).put("env", Map.of("GH_TOKEN", "${{ github.token }}")));
+        fault(flow, SECRET, "the token passed on to the container", f -> replaceInRun(f, "-e GITHUB_BASE_REF", "-e GH_TOKEN -e GITHUB_BASE_REF"));
+        fault(flow, SECRET, "the fetch step after the checkout", f -> {
+            List<Object> steps = Json.list(job(f, REPORT).get("steps"));
+            steps.add(1, steps.remove(0));
+        });
+        fault(flow, SECRET, "a fetch step that is an action", f -> {
+            Map<String, Object> fetch = steps(f, REPORT).get(0);
+            fetch.remove("run");
+            fetch.put("uses", "actions/github-script@" + "a".repeat(40));
+        });
         fault(flow, CHECKOUT, "a checkout of the tests job that keeps its credential", f -> with(step(f, TESTS, "actions/checkout@")).remove("persist-credentials"));
         fault(flow, UPLOAD, "an upload of the reports only when the tests pass", f -> step(f, TESTS, "actions/upload-artifact@").put("if", "${{ " + GATE + " }}"));
         fault(flow, GATED, "tests that run before the image is set", f -> runStep(f).remove("if"));
@@ -121,12 +139,15 @@ final class PrWorkflowTests {
         fault(flow, PINS, "a pin with no version in its comment", f -> f.raw().replaceAll(l -> USES_LINE.matcher(l).matches() ? l.replaceAll("\\s#.*", "") : l));
         fault(flow, BODY, "the pull request's text in a run script of the tests job", f -> runStep(f).put("run", "echo \"${{ github.event.pull_request.body }}\""));
         fault(flow, BODY, "the pull request's text given to an action", f -> with(step(f, TESTS, "actions/upload-artifact@")).put("name", "${{ github.event.pull_request.title }}"));
+        fault(flow, BODY, "the pull request's number spliced into the fetch script", f -> replaceInFetch(f, "\"$SDLC_PR\"", "${{ github.event.pull_request.number }}"));
+        fault(flow, BODY, "the repository spliced into the fetch script", f -> replaceInFetch(f, "\"repos/$SDLC_REPO/pulls/", "\"repos/${{ github.repository }}/pulls/"));
         fault(flow, SHAPE, "a checkout mounted writable", f -> replaceInRun(f, ":/repo:ro", ":/repo"));
         fault(flow, SHAPE, "a second, writable mount of the checkout", f -> replaceInRun(f, "-v \"$GITHUB_WORKSPACE:/repo:ro\"", "-v \"$GITHUB_WORKSPACE:/repo:ro\" -v \"$GITHUB_WORKSPACE:/w\""));
         fault(flow, SHAPE, "a container with the network", f -> replaceInRun(f, "--network none ", ""));
         fault(flow, SHAPE, "a report job that runs a build of the checkout", f -> Json.list(job(f, REPORT).get("steps")).add(1, Map.of("run", "cargo test")));
         fault(flow, SHAPE, "an image set again by the report job", f -> job(f, REPORT).put("env", Map.of("SDLC_IMAGE", "ghcr.io/your-org/sdlc:latest")));
         fault(flow, SHAPE, "a shallow checkout in the report job", f -> with(step(f, REPORT, "actions/checkout@")).remove("fetch-depth"));
+        fault(flow, SHAPE, "a checkout of one commit in the report job (fetch-depth: 1)", f -> with(step(f, REPORT, "actions/checkout@")).put("fetch-depth", "1"));
         fault(flow, SHAPE, "a report job that fails when there are no reports", f -> step(f, REPORT, "actions/download-artifact@").remove("continue-on-error"));
         fault(flow, SHAPE, "a report job that is skipped when the tests fail", f -> job(f, REPORT).remove("if"));
     }
@@ -176,6 +197,13 @@ final class PrWorkflowTests {
         s.put("run", run.replace(from, to));
     }
 
+    private static void replaceInFetch(Flow f, String from, String to) {
+        Map<String, Object> s = steps(f, REPORT).get(0);
+        String run = String.valueOf(s.get("run"));
+        if (!run.contains(from)) throw new IllegalStateException("not in the script: " + from);
+        s.put("run", run.replace(from, to));
+    }
+
     private static boolean onPullRequestOnly(Flow f) {
         Object on = f.doc().get("on");
         if (on instanceof String s) return s.equals("pull_request");
@@ -199,12 +227,39 @@ final class PrWorkflowTests {
 
     private static boolean noSecrets(Flow f) {
         for (Object j : jobs(f).values()) if (Json.map(j).containsKey("secrets")) return false;
+        boolean fetch = fetchFirst(f);
         List<String[]> strings = new ArrayList<>();
         strings(f.doc(), "", strings);
         for (String[] kv : strings) {
-            for (String e : expressions(kv[0], kv[1])) if (SECRETS.matcher(e).find() || TOKEN.matcher(e).find()) return false;
+            for (String e : expressions(kv[0], kv[1])) {
+                if (fetch && kv[0].equals(FETCH_TOKEN) && e.strip().equals("github.token")) continue;
+                if (SECRETS.matcher(e).find() || TOKEN.matcher(e).find()) return false;
+            }
         }
         return true;
+    }
+
+    // The report job reads the reviews from the host with the token, so its first step may hold it as GH_TOKEN: only where that step is a script
+    // that runs before the checkout, so that nothing of the pull request is on disk while the token is, and nothing else of the job names a token.
+    private static boolean fetchFirst(Flow f) {
+        List<Map<String, Object>> steps = steps(f, REPORT);
+        if (steps.isEmpty() || !steps.get(0).containsKey("run") || steps.get(0).containsKey("uses")) return false;
+        boolean checkout = false;
+        for (int i = 1; i < steps.size(); i++) checkout |= String.valueOf(steps.get(i).getOrDefault("uses", "")).startsWith("actions/checkout@");
+        if (!checkout) return false;
+        Map<String, Object> rest = Json.map(copy(job(f, REPORT)));
+        Map<String, Object> first = Json.map(Json.list(rest.get("steps")).get(0));
+        if (first.get("env") instanceof Map<?, ?> env) Json.map(env).remove("GH_TOKEN");
+        return !namesToken(rest);
+    }
+
+    private static boolean namesToken(Object node) {
+        if (node instanceof Map<?, ?> m) {
+            for (Map.Entry<?, ?> e : m.entrySet()) if (namesToken(String.valueOf(e.getKey())) || namesToken(e.getValue())) return true;
+            return false;
+        }
+        if (node instanceof List<?> l) return l.stream().anyMatch(PrWorkflowTests::namesToken);
+        return node != null && (TOKEN_NAME.matcher(String.valueOf(node)).find() || TOKEN.matcher(String.valueOf(node)).find());
     }
 
     // The expressions of a value: each ${{ }} in it, or the whole of an if written without one.
@@ -353,6 +408,12 @@ final class PrWorkflowTests {
         Object w = step.get("with");
         if (!(w instanceof Map<?, ?>)) throw new IllegalStateException("the step has no with");
         return Json.map(w);
+    }
+
+    private static Map<String, Object> env(Map<String, Object> step) {
+        Object e = step.get("env");
+        if (!(e instanceof Map<?, ?>)) throw new IllegalStateException("the step has no env");
+        return Json.map(e);
     }
 
     private static Object copy(Object o) {

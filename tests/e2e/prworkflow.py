@@ -1,21 +1,26 @@
 """The report job of .github/workflows/sdlc-pr-report.yml, its own script run as GitHub Actions runs it: in a checkout made the way
 actions/checkout makes one with fetch-depth 0 for a pull request (the heads of the base repository as origin/*, the merge commit checked out),
 with the test reports in RUNNER_TEMP, and with a stand-in for docker that runs the tool's classes with only the mounts and the variables the
-script gives the container. Run by flow.py in its namespace; by hand: python3 -I tests/e2e/prworkflow.py TEMPLATE BUILD WORKDIR, with BUILD a
-copy of a self-test copy's .agent/.build outside any .agent folder."""
+script gives the container. Its first step fetches the host's record of the pull request with the fake gh, which the mock answers. Run by
+flow.py in its namespace, with flow.py's mock; by hand: python3 -I tests/e2e/prworkflow.py TEMPLATE BUILD WORKDIR, with BUILD a copy of a
+self-test copy's .agent/.build outside any .agent folder, and a mock of its own."""
+import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import textwrap
+import time
+import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     # flow.py runs this file inside its own namespace (exec), so these names are flow.py's. They are
     # named here, one by one, so that the lint knows them and still reports any other undefined name.
-    from flow import PROJ, WORK  # noqa: F401
+    from flow import PORT, PROJ, WORK  # noqa: F401
 
 if "RESULTS" not in globals():
     RESULTS = []
@@ -27,6 +32,8 @@ if "RESULTS" not in globals():
 WF_ADVISORY = "> **ADVISORY.** This report does not block a merge, and no saving in review effort is claimed from it."
 WF_DIGEST = "ghcr.io/acme/sdlc@sha256:" + "ab" * 32
 WF_PASSED = '<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="%s"><testcase classname="%s" name="%s"/></testsuite>\n'
+WF_FETCH = "Fetch the reviews from the host"
+WF_COUNTS = "- approval: **unknown**: a review counts by the rule, and this version of the report does not act on it yet: review 101 by `lead` on commit "
 
 # docker run as the script calls it: the image must be SDLC_IMAGE; the tool runs in the folder mounted at /repo, with the mounted folders for the
 # container's paths, and with no variable of the job but those named with -e.
@@ -92,9 +99,68 @@ def _wf_step_run(text, name):
     raise AssertionError("no run in the step " + name)
 
 
+# What the runner puts for the expressions of the fetch step's env, with the number of the pull request the mock holds. Any other expression there fails the run.
+WF_EVENT = {"github.token": "fake-token-of-the-run", "github.repository": "acme/shop"}
+
+
+def _wf_step_env(text, name, event):
+    """The env of the step with this name, each ${{ }} replaced as the runner replaces it from the event."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "- name: " + name)
+    step_indent = len(lines[start]) - len(lines[start].lstrip())
+    out = {}
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        indent = len(line) - len(line.lstrip())
+        if line.strip() and indent <= step_indent:
+            break
+        if line.strip() != "env:":
+            continue
+        for more in lines[i + 1:]:
+            if more.strip() and len(more) - len(more.lstrip()) <= indent:
+                break
+            m = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", more)
+            if m:
+                out[m.group(1)] = re.sub(r"\$\{\{\s*(.*?)\s*}}", lambda e: event[e.group(1)], m.group(2))
+        break
+    return out
+
+
+def _wf_mock(work):
+    """The port of the mock that stands in for the host: flow.py's, or one of this file's own when it runs by hand."""
+    if "PORT" in globals():
+        return str(PORT), None
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    log = open(work / "mock.log", "w")
+    proc = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve().parent / "mock.py"), str(port)], stdout=log, stderr=log)
+    for _ in range(100):
+        try:
+            urllib.request.urlopen("http://127.0.0.1:%d/__admin/state" % port).read()
+            return str(port), proc
+        except OSError:
+            time.sleep(0.1)
+    proc.kill()
+    raise AssertionError("the mock did not start")
+
+
 def _pr_workflow_checks(workflow, build, work):
+    port, mock = _wf_mock(work)
+    try:
+        _pr_workflow_run(workflow, build, work, port)
+    finally:
+        if mock:
+            mock.kill()
+
+
+def _pr_workflow_run(workflow, build, work, port):
+    # nothing of the caller's shell that names a token for gh, a base or a text of a pull request, or a repository for git
     env = {k: v for k, v in os.environ.items()
-           if k not in ("SDLC_BASE_BRANCH", "GITHUB_BASE_REF", "CHANGE_TARGET", "SDLC_PR_BODY") and not k.upper().startswith("GIT_")}
+           if k not in ("SDLC_BASE_BRANCH", "GITHUB_BASE_REF", "CHANGE_TARGET", "SDLC_PR_BODY") and not k.upper().startswith(("GIT_", "GH_"))
+           and k.upper() not in ("GITHUB_TOKEN", "GITHUB_REPOSITORY")}
+    env["MOCK_PORT"] = port
     text = workflow.read_text()
     origin, seed, ws, temp, bin_, marks = (work / n for n in ("origin.git", "seed", "workspace", "runner-temp", "bin", "marks"))
     for d in (seed, ws, temp, bin_, marks):
@@ -173,23 +239,35 @@ def _pr_workflow_checks(workflow, build, work):
     docker = bin_ / "docker"
     docker.write_text("#!" + sys.executable + "\n" + WF_DOCKER)
     os.chmod(docker, 0o755)
+    # the fake gh, first on the PATH, so that no call reaches a real gh
+    shutil.copy(Path(__file__).resolve().parent / "bin" / "gh", bin_ / "gh")
+    os.chmod(bin_ / "gh", 0o755)
     log = work / "docker.log"
     summary = work / "summary.md"
     body = ("Fixes the empty cart.\n\nMandate: empty-cart\n\n$(touch %s) `touch %s` \"; touch %s; \"\n"
             % (marks / "dollar", marks / "tick", marks / "quote"))
     image = re.search(r"^\s*SDLC_IMAGE:\s*(\S+)", text, re.M).group(1)
 
-    def job(image, base="main", workspace=ws):
+    def job(image, base="main", workspace=ws, text_of_pr=body, host=None):
+        """The report job's run steps in order. With host, the mock holds that record of the pull request and the fetch step runs first."""
         for f in (summary, log):
             if f.exists():
                 f.unlink()
         shutil.rmtree(temp)
         temp.mkdir()
         e = dict(env, PATH=str(bin_) + os.pathsep + env["PATH"], GITHUB_WORKSPACE=str(workspace), RUNNER_TEMP=str(temp),
-                 GITHUB_STEP_SUMMARY=str(summary), GITHUB_BASE_REF=base, SDLC_PR_BODY=body, SDLC_IMAGE=image,
+                 GITHUB_STEP_SUMMARY=str(summary), GITHUB_BASE_REF=base, SDLC_PR_BODY=text_of_pr, SDLC_IMAGE=image,
                  FAKE_DOCKER_LOG=str(log), FAKE_DOCKER_IMAGE=image, FAKE_DOCKER_BUILD=str(build), FAKE_DOCKER_HOME=str(work))
         codes = []
-        for step in ("Make the folders outside the checkout", "Write the report"):
+        steps = ["Make the folders outside the checkout", "Write the report"]
+        if host is not None:
+            req = urllib.request.Request("http://127.0.0.1:%s/__gh/host" % port, method="POST", data=json.dumps(host).encode(),
+                                         headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req).read()
+            steps.insert(0, WF_FETCH)
+        for step in steps:
+            # the env of a step is its own: only the fetch step gets the token, the repository and the number, as the workflow names them
+            step_env = dict(e, **_wf_step_env(text, step, dict(WF_EVENT, **{"github.event.pull_request.number": str(host["number"])}))) if step == WF_FETCH else e
             if step == "Write the report":
                 # what download-artifact leaves: the reports with their folders below the common one
                 d = temp / "sdlc-reports" / "target" / "surefire-reports"
@@ -198,7 +276,7 @@ def _pr_workflow_checks(workflow, build, work):
             script = work / "step.sh"
             script.write_text(_wf_step_run(text, step))
             # the runner's default shell for a run step on Linux
-            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=workspace, env=e, capture_output=True, text=True, timeout=300)
+            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=workspace, env=step_env, capture_output=True, text=True, timeout=300)
             codes.append((r.returncode, r.stdout + r.stderr))
         calls = log.read_text().splitlines() if log.exists() else []
         return codes, summary.read_bytes().decode("utf-8", "replace") if summary.exists() else "", calls
@@ -243,6 +321,141 @@ def _pr_workflow_checks(workflow, build, work):
     codes, out, calls = job(WF_DIGEST, base="release")
     check("pr workflow: when the tool fails, the summary says so with its exit code, and the job still ends well",
           all(c == 0 for c, _ in codes) and len(calls) == 1 and "The tool ended with exit code 3" in out and WF_ADVISORY not in out, out + str(codes))
+
+    # --- the host's files. A repository of its own: on main the code and a test; pull request 9 brings its mandate, which locks that test, in a
+    # first commit of its own, which the lead approves on the host, then the work by its author; pull request 10 the same with 101 commits of work.
+    horigin, hseed = work / "host-origin.git", work / "host-seed"
+    hseed.mkdir()
+    git("init", "-q", "--bare", "-b", "main", str(horigin), cwd=work)
+    git("init", "-q", "-b", "main", cwd=hseed)
+
+    def hwrite(rel, content):
+        p = hseed / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content)
+
+    hwrite(".agent/sdlc.yml", "delivery:\n  baseBranch: main\n")
+    hwrite("pom.xml", "<project/>\n")
+    hwrite("src/main/java/shop/Cart.java", "package shop;\npublic class Cart { public int total() { return 0; } }\n")
+    hwrite("src/test/java/shop/CartTest.java", "package shop;\npublic class CartTest {}\n")
+    git("add", "-A", cwd=hseed)
+    git("commit", "-qm", "base", cwd=hseed)
+    git("remote", "add", "origin", str(horigin), cwd=hseed)
+    git("push", "-q", "origin", "main", cwd=hseed)
+    keep = git("hash-object", "src/test/java/shop/CartTest.java", cwd=hseed).strip()
+
+    def pull_request(number, works):
+        """The mandate's own commit, then works commits of work, pushed as refs/pull/N/head, merged as refs/pull/N/merge, checked out as
+        actions/checkout checks it out. The commits of the pull request, the head and the workspace."""
+        git("switch", "-q", "-f", "-c", "cart-%d" % number, "main", cwd=hseed)
+        hwrite("docs/mandates/empty-cart.json", """{
+  "mandate": "v0",
+  "id": "empty-cart",
+  "intent": "An empty cart totals zero, not an error",
+  "scope": { "paths": ["src/**"] },
+  "oracle": { "scenarios": ["src/test/java/shop/CartTest.java"], "locked": { "src/test/java/shop/CartTest.java": "%s" } }
+}
+""" % keep)
+        git("add", "-A", cwd=hseed)
+        git("commit", "-qm", "the mandate", cwd=hseed)
+        commits = [git("rev-parse", "HEAD", cwd=hseed).strip()]
+        for i in range(works):
+            hwrite("src/main/java/shop/Cart.java", "package shop;\npublic class Cart { public int total() { return %s0; } }\n" % ("0 + " * (i + 1)))
+            git("commit", "-qam", "the work, part %d" % (i + 1), cwd=hseed)
+            commits.append(git("rev-parse", "HEAD", cwd=hseed).strip())
+        git("push", "-q", "origin", "HEAD:refs/pull/%d/head" % number, cwd=hseed)
+        git("switch", "-q", "--detach", "main", cwd=hseed)
+        git("merge", "-q", "--no-ff", "-m", "Merge pull request %d into main" % number, "cart-%d" % number, cwd=hseed)
+        merge = git("rev-parse", "HEAD", cwd=hseed).strip()
+        git("push", "-q", "origin", "HEAD:refs/pull/%d/merge" % number, cwd=hseed)
+        hws = work / ("host-workspace-%d" % number)
+        hws.mkdir()
+        git("init", "-q", cwd=hws)
+        git("remote", "add", "origin", str(horigin), cwd=hws)
+        git("fetch", "-q", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/*:refs/remotes/origin/*",
+            "+%s:refs/remotes/pull/%d/merge" % (merge, number), cwd=hws)
+        git("checkout", "-q", "--force", "refs/remotes/pull/%d/merge" % number, cwd=hws)
+        return commits, commits[-1], hws
+
+    author, lead = {"id": 1, "login": "author", "type": "User"}, {"id": 2, "login": "lead", "type": "User"}
+
+    def actor(account):
+        return {"email": account["login"] + "@example.com", "user": {"login": account["login"], "databaseId": account["id"]}}
+
+    def record(number, commits, head, comments=0, labels=1, fail=None):
+        """The host's record of the pull request as the mock serves it: the lead's approval of the mandate's own commit, comments by others."""
+        url = "https://api.github.com/repos/acme/shop/pulls/%d" % number
+        approval = {"id": 101, "node_id": "PRR_101", "user": lead, "body": "", "state": "APPROVED", "commit_id": commits[0], "pull_request_url": url,
+                    "submitted_at": "2026-12-08T10:00:00Z"}
+        others = [dict(approval, id=200 + i, node_id="PRR_%d" % (200 + i), state="COMMENTED", commit_id=head,
+                       user={"id": 1000 + i, "login": "reader-%d" % i, "type": "User"}) for i in range(comments)]
+        return {"repo": "acme/shop", "number": number, "fail": fail or {},
+                "pull": {"url": url, "number": number, "head": {"sha": head, "ref": "cart-%d" % number}, "base": {"ref": "main"}, "user": author},
+                "reviews": [approval] + others,
+                "events": [{"id": 5000 + i, "event": "labeled", "actor": author} for i in range(labels)],
+                "commits": [{"oid": c, "authors": {"totalCount": 1, "nodes": [actor(author)]}, "committer": actor(author)} for c in commits]}
+
+    def host_state():
+        return json.loads(urllib.request.urlopen("http://127.0.0.1:%s/__admin/state" % port).read())
+
+    def fetched():
+        return sorted(p.name for p in (temp / "sdlc-host").iterdir()) if (temp / "sdlc-host").is_dir() else []
+
+    honest = "Fixes the empty cart.\n\nMandate: empty-cart\n"
+    commits9, head9, ws9 = pull_request(9, 1)
+    before = git("status", "--porcelain", "--ignored", cwd=ws9) + git("rev-parse", "HEAD", cwd=ws9)
+    codes, out, calls = job(WF_DIGEST, workspace=ws9, text_of_pr=honest, host=record(9, commits9, head9))
+    host = str(temp / "sdlc-host")
+    check("pr workflow: the fetch step asks the host for the pull request, its reviews and its events in pages of 100, and its commits, with the "
+          "repository and the number of the event, and ends well",
+          codes[0][0] == 0 and "::warning::" not in codes[0][1]
+          and host_state()["host_calls"] == [["pull", 1, 30], ["reviews", 1, 100], ["events", 1, 100], ["commits", 1, 100]], str(codes) + str(host_state()["host_calls"]))
+    check("pr workflow: it writes the four files whole, in RUNNER_TEMP, and leaves nothing else there",
+          fetched() == ["commits.json", "events.json", "pull.json", "reviews.json"]
+          and json.loads((temp / "sdlc-host" / "reviews.json").read_text()) == [record(9, commits9, head9)["reviews"]]
+          and [c["oid"] for c in json.loads((temp / "sdlc-host" / "commits.json").read_text())] == commits9, str(fetched()))
+    check("pr workflow: the report step mounts them read-only and passes the four, and gives the container no token",
+          len(calls) == 1 and ('"-v", "%s:/host:ro"' % host) in calls[0] and "GH_TOKEN" not in calls[0] and "fake-token" not in calls[0]
+          and calls[0].endswith('"--pull", "/host/pull.json", "--reviews", "/host/reviews.json", "--events", "/host/events.json", '
+                                '"--commits", "/host/commits.json"]'), "\n".join(calls))
+    check("pr workflow: an honest pull request with the host's files: the lead's approval of the mandate's own commit counts by the rule, and the "
+          "report does not act on it yet", all(c == 0 for c, _ in codes) and out.startswith(WF_ADVISORY) and WF_COUNTS + commits9[0][:12] in out, out + str(codes))
+    check("pr workflow: the fetch step leaves the checkout as it found it", git("status", "--porcelain", "--ignored", cwd=ws9) + git("rev-parse", "HEAD", cwd=ws9) == before)
+
+    codes, out, calls = job(WF_DIGEST, workspace=ws9, text_of_pr=honest, host=record(9, commits9, head9, fail={"reviews": 1}))
+    check("pr workflow: a failing call for the reviews leaves no reviews file, says so as a warning, and the step ends well",
+          codes[0][0] == 0 and "::warning::sdlc pr report: reviews.json could not be fetched from the host" in codes[0][1]
+          and fetched() == ["commits.json", "events.json", "pull.json"], str(codes[0]) + str(fetched()))
+    check("pr workflow: the report is still written, with none of the host's files, as the pull request and its reviews go together: approval not checked",
+          len(calls) == 1 and ":/host:ro" not in calls[0] and "/host/" not in calls[0] and all(c == 0 for c, _ in codes) and out.startswith(WF_ADVISORY)
+          and "- approval: not checked in this report" in out, "\n".join(calls) + out)
+
+    commits10, head10, ws10 = pull_request(10, 101)
+    big = record(10, commits10, head10, comments=149, labels=120)
+    codes, out, calls = job(WF_DIGEST, workspace=ws10, text_of_pr=honest, host=big)
+    reviews = json.loads((temp / "sdlc-host" / "reviews.json").read_text()) if "reviews.json" in fetched() else []
+    events = json.loads((temp / "sdlc-host" / "events.json").read_text()) if "events.json" in fetched() else []
+    commits = json.loads((temp / "sdlc-host" / "commits.json").read_text()) if "commits.json" in fetched() else []
+    check("pr workflow: lists of more than one page: 150 reviews in pages of 100 and 50, 120 events in 100 and 20, 102 commits from two pages of GraphQL",
+          [len(p) for p in reviews] == [100, 50] and [len(p) for p in events] == [100, 20] and [c["oid"] for c in commits] == commits10
+          and [c for c in host_state()["host_calls"] if c[0] != "pull"] == [["reviews", 1, 100], ["reviews", 2, 100], ["events", 1, 100], ["events", 2, 100],
+                                                                             ["commits", 1, 100], ["commits", 2, 100]], str(host_state()["host_calls"]))
+    check("pr workflow: and the report reads every page: the approval counts by the rule, the 149 comments are counted",
+          all(c == 0 for c, _ in codes) and WF_COUNTS + commits10[0][:12] in out
+          and "\n  - reviews that only comment or are pending, counted and not judged: 149\n" in out, out + str(codes))
+
+    big["fail"] = {"events": 2}
+    codes, out, calls = job(WF_DIGEST, workspace=ws10, text_of_pr=honest, host=big)
+    check("pr workflow: a call that fails on its second page, after writing the first, leaves no events file, and the report is made without it",
+          codes[0][0] == 0 and "::warning::sdlc pr report: events.json could not be fetched from the host" in codes[0][1]
+          and fetched() == ["commits.json", "pull.json", "reviews.json"] and len(calls) == 1 and "--events" not in calls[0] and '"--commits"' in calls[0]
+          and WF_COUNTS + commits10[0][:12] in out, str(codes[0]) + str(fetched()) + "\n".join(calls) + out)
+    big["fail"] = {"commits": 2}
+    codes, out, calls = job(WF_DIGEST, workspace=ws10, text_of_pr=honest, host=big)
+    check("pr workflow: a GraphQL call for the commits that fails on its second page leaves no commits file, and the approval is unknown by the rule",
+          codes[0][0] == 0 and "::warning::sdlc pr report: commits.json could not be fetched from the host" in codes[0][1]
+          and fetched() == ["events.json", "pull.json", "reviews.json"] and len(calls) == 1 and "--commits" not in calls[0]
+          and "- approval: **unknown**: " in out and "no commits file was given" in out and WF_COUNTS not in out, str(codes[0]) + str(fetched()) + out)
 
 
 def _main_in_flow():
