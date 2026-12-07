@@ -142,7 +142,9 @@ final class VitestStartTests {
     // A path outside the repository and outside any node_modules folder that is absolute here: Windows reads /sdlc-nowhere as a path on the drive of
     // the folder it is read from, which is no absolute path, so there it is one on the drive of the temporary folder.
     static String nowhere(String rel) {
-        return Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().getRoot().resolve("sdlc-nowhere").resolve(rel).toString();
+        Path tmp = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath();
+        Path root = tmp.getRoot();
+        return (root == null ? tmp : root).resolve("sdlc-nowhere").resolve(rel).toString();
     }
 
     static String ran(Path repo, Step step) throws IOException {
