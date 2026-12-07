@@ -681,7 +681,10 @@ does not touch (Vitest then gives no account of what it reads after it); where a
 file of the working folder that git does not track or that it ignores; where a path leads to a file
 of the working folder outside `node_modules` that the change does not touch (the verifier does not
 know what else Vitest read there); where a path is outside the repository and outside any
-`node_modules` folder; where a key that the verifier reads as a path is not resolved to one; and
+`node_modules` folder; where a key that the verifier reads as a path is not resolved to one;
+where a path names a file that the verifier cannot name as a file (under `LANG=C`, Java names
+files in ASCII, so not `packages/café/tsconfig.json`: the line names the path, as far as it
+prints, and says to run the verifier under a UTF-8 locale); and
 where the `node_modules` of the start cannot be made or need more than 1000 folders. Where Vitest
 fails because a file is missing in the copy (the entry of a package of the repository that is
 built and not committed, say), the line names that file; where it fails otherwise, the line gives

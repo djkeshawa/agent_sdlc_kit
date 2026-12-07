@@ -716,6 +716,28 @@ public final class VitestStart {
         return new Found(new ArrayList<>(r.violated), new ArrayList<>(r.unknown));
     }
 
+    // A name of a file that Java cannot make a path of (under LANG=C, Java names files in ASCII, so not packages/café): the check cannot place the file,
+    // so it is named, as far as it prints, and the line is unknown.
+    static String unnamed(java.nio.file.InvalidPathException e, Path pure, String what) {
+        String name = e.getInput();
+        for (Path at : List.of(Reading.real(pure.toString()), pure, Reading.real(Ctx.root.toString()))) {
+            if (name.startsWith(at + "/")) {
+                name = name.substring(at.toString().length() + 1);
+                break;
+            }
+        }
+        String charset = System.getProperty("sun.jnu.encoding", "");
+        boolean locale;
+        try {
+            locale = !java.nio.charset.Charset.forName(charset).newEncoder().canEncode(e.getInput());
+        } catch (RuntimeException x) {
+            locale = false;
+        }
+        return shown(name, 300) + " (" + what + ", and the check cannot name it as a file in Java (" + e.getReason() + ")"
+                + (locale ? ": Java names files in the character set of the locale, here " + charset + ", which has no sign for this name; run the check under a "
+                        + "UTF-8 locale, such as LANG=C.UTF-8" : "") + ")";
+    }
+
     // Why the start cannot keep the change's code out, or null: an option of Node that it does not let through, or a copy that lies in the working folder.
     private static String unsafe(Path pure) {
         String options = nodeOptions(inherited.apply("NODE_OPTIONS"));
@@ -784,6 +806,8 @@ public final class VitestStart {
             if (no != null) r.unknown.add(where + " (Vitest, started there on the code before the change, gave no account of the files it reads: " + no + ")");
         } catch (IOException e) {
             r.unknown.add(where + " (Vitest could not be started there on the code before the change: " + e.getMessage() + ")");
+        } catch (java.nio.file.InvalidPathException e) {
+            r.unknown.add(unnamed(e, pure, "Vitest, started in " + where + " on the code before the change, reports this file"));
         } finally {
             if (tmp != null) Runners.deleteTree(tmp);
             if (temp != null) Runners.deleteTree(temp);

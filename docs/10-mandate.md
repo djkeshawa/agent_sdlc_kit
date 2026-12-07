@@ -408,7 +408,11 @@ names them. The check reads two kinds, in the files as they are before the chang
   `--experimental-vm-modules`. Anything else in it (another option, a quote, a backslash, a tab)
   makes the line `unknown` without a start. VS Code's debug terminal, for one, sets a quoted
   `--require`: run the check in a plain terminal, or with `NODE_OPTIONS` unset. The line is also
-  `unknown`, without a start, when your temporary folder lies inside the repository. The start only raises
+  `unknown`, without a start, when your temporary folder lies inside the repository. Under
+  `LANG=C` (a container with no locale set, say), Java names files in ASCII: a file the start
+  reports with another sign in its name, such as `packages/café/tsconfig.json`, makes the line
+  `unknown`, naming it as `packages/caf?/tsconfig.json`; run the check under a UTF-8 locale
+  (`LANG=C.UTF-8`) to have it read. The start only raises
   the line: it never turns `violated` or `unknown` into `satisfied`.
 
   What it promises: in the start, neither Node nor Vitest's own loader loads a file that git tracks

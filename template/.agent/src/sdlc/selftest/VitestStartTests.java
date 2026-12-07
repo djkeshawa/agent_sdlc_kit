@@ -863,6 +863,11 @@ final class VitestStartTests {
                 line(ran(repo, r -> write(r, "src/env.js", "x\n"))).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (the configuration read it while Vitest started, "
                         + BY + ")\n"));
         check("vitest start: and one the change leaves alone leaves obligation 2 as it was", line(ran(repo, r -> {})).startsWith("satisfied"));
+        // A name Java cannot make a path of: under LANG=C one with é; here, in any locale, one with a NUL sign.
+        vitestSays(c -> setup(c), c -> HEADER + "S \"ts\"\nF " + Json.quote(c.resolve("packages/caf\u0000/tsconfig.json").toString()) + "\nE \"ts\"\n");
+        check("vitest start: a file the start reports whose name Java cannot make a path of leaves obligation 2 unknown, naming it, and the check ends",
+                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\npackages/caf?/tsconfig.json (Vitest, started in the top folder on the code before the "
+                        + "change, reports this file, and the check cannot name it as a file in Java (Nul character not allowed))\n"));
         Start s = starts.isEmpty() ? null : starts.get(0);
         check("vitest start: the plugin and the hook answer a file of the working folder that the copy holds at the same place with the copy's file, and refuse "
                 + "one the copy does not hold", s != null && quoted(s.script(), "copy") != null && s.checkout().equals(Path.of(quoted(s.script(), "copy")))
