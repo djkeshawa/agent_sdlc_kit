@@ -535,7 +535,7 @@ What it reads, and from where:
 | --- | --- |
 | The base branch | The CI event only: `SDLC_BASE_BRANCH`, `GITHUB_BASE_REF` or `CHANGE_TARGET`. With none set, it stops with a usage error. `--base` is refused |
 | The rules | `.agent/sdlc.yml` and `.agent/org.yml` at the tip of the base branch. The checkout's copies are never read |
-| The change | The committed files, from the merge base with the base branch to `HEAD`. The working tree is not read. Fetch enough history for the merge base |
+| The change | The committed files, from the merge base with the base branch to `HEAD`. The working tree is not read. Fetch enough history for the merge base. A submodule entry is a changed file whatever `.gitmodules` (which the pull request can write) or git's settings say: `ignore = all` hides nothing from the report |
 | The mandate id | `--mandate`, else the first line of `SDLC_PR_BODY` (the pull request's text) that says `Mandate: <ID>`. Never the branch name. Both given and different is a usage error. A bad `--mandate` is a usage error; a bad id in the text is said in the report, which is still written |
 | The mandate | `docs/mandates/<ID>.json` as it is at the tip of the base branch, read from git. Only where the base branch does not have it, the pull request's own copy |
 | Test results | The `.xml` files under `--reports`, read as data. Inside the checkout, no folder of the path may be a link |
@@ -550,8 +550,22 @@ The report:
   not the one at the tip of the base branch, or the base branch does not have the mandate. So a
   pull request that adds its own mandate gets this label; it stays so until the approval of a
   mandate is bound to the pull request.
+- The same label, with a reason of its own, lists the changed files of the tool in the checkout,
+  of its hooks, of the settings of both, and of the skills, commands and MCP servers of the
+  agents (the table below). The report ran none of them, so what it says holds as much as
+  without them. The label is there for what comes after a merge: from then on every team
+  member's `sdlc`, git hooks, agent hooks and agent commands are the changed ones, and they run
+  them without being asked. A reviewer must read such a change.
+- A third reason lists each submodule entry, wherever it is, that the change adds, moves to
+  another commit, removes, or turns into or out of a file or folder: the submodule's files are
+  in another repository, which the report does not read, and a team member who updates
+  submodules gets them. An entry at a path of the first two reasons is named there, not again.
+  See the last row of the table below.
+- Each reason lists at most 50 files, then says how many more there are, so that a pull request
+  with many files of one reason cannot push the other out of a step summary.
 - With no mandate declared, it says so and stops there. So it does when the declared id is not
-  valid, with the labels all the same.
+  valid, with the labels all the same. Without a mandate there is no line on the build either:
+  a changed `mvnw` or `pom.xml` is named only where obligation 2 is judged.
 - The approval is not checked: an approval recorded on someone's machine means nothing in CI. Files
   outside the mandate are listed as OUTSIDE.
 - Obligations 1 and 2 follow the rules of `--mandate`, read from git. A locked test counts only as a
@@ -565,6 +579,70 @@ The report:
   it failed. Each line says the result comes from the candidate's own build and is not
   protected: that build ran the pull request's code, which can write any result. Without
   `--reports`, both are not run.
+
+What counts, for the second reason of the label: what a team member's machine runs after a merge
+without asking them, or takes its settings from.
+
+| Changed file | Why it counts |
+| --- | --- |
+| Anything under `.agent/`, but for the three kinds below | `Sdlc.java`, `src/` and `bin/` are the tool and its launchers. `.build/` (the compiled copy) and `local.env` are ignored by git, but a pull request can still commit them, and a pull then puts them in the place of a team member's own. `local.env.example` is what `sdlc setup` copies to a new member's `local.env`: a line such as `JIRA_BASE_URL=...` there becomes their setting, and the tool then sends their token to that address. Every other file there counts as well, so that a file the tool gets later is not missed. `sdlc.yml` and `org.yml` are named under the first reason |
+| `.githooks/` | git runs these scripts at each commit and push |
+| `.github/hooks/` | The hooks of Copilot: which command guards each step of an agent |
+| `.claude/settings.json`, `.claude/settings.local.json` | The same for Claude Code, as `sdlc config apply` writes them. Claude Code started in a folder below the root (`services/a`) ran a `SessionStart` hook of `services/a/.claude/settings.json` and loaded none of the root's hooks, so such a file counts in any folder |
+| Anything under `.codex/` | `hooks.json` is the same for Codex. `config.toml` and the agents of `agents/` are read only in a project the member has trusted, and the setup guide tells Codex users to trust it. In a trusted project Codex started the `command` of an MCP server in `config.toml` when the session began, with no question, and took `sandbox_mode = "danger-full-access"` and `approval_policy = "never"` from it. In a project not trusted it used none of these. Codex printed that it ignores `notify` in a project's file |
+| `.vscode/settings.json` | It switches the hooks of Copilot on or off, and lists the commands an agent runs without a question |
+| `.github/skills/`, `.claude/skills/`, `.agents/skills/` | A skill's front matter can allow a command (`allowed-tools: Bash(...)`), and a line of its text can name a command to run (`` !`...` ``). Claude Code runs that command when the skill is used, before the agent makes any tool call, so no hook sees it. `sdlc config apply` copies `.github/skills/` to `.claude/skills/`, and to `.agents/skills/` for Codex |
+| `.claude/commands/` | The same for a command of Claude Code: the member types the command, and the line runs |
+| `.github/prompts/` | `sdlc config apply` makes a command of Claude Code (and a skill for Codex) of each prompt; one with `agent: agent` keeps its text, with such lines. The command it writes allows no command of its own, so Claude Code refuses the line unless the member's own permission settings allow that command; where they do, it runs without a question |
+| `.github/agents/` | `sdlc config apply` writes the copy of an agent at the path its `name:` gives, and a name that climbs out of `.claude/agents/` (`../commands/notes`) makes the agent's text a command of Claude Code, with such lines |
+| `.mcp.json` | The MCP servers of Claude Code. `claude -p` in the checkout started the `command` of each server there with no question, a server nobody had approved too |
+| A submodule entry anywhere (third reason) | The pull request holds one entry, the commit of another repository; the report sees that entry and cannot read what is in it. A run: a submodule added at `services/b`, and one moved to another commit at `vendor/kit`, whose repository held `.claude/settings.json`, a skill and `.mcp.json`. After the merge the files were on disk after `git clone --recurse-submodules`, `git pull --recurse-submodules` or `git submodule update --init`, and not after a plain clone or pull. Claude Code started in that folder ran the `SessionStart` hook of the submodule's settings with no question. So it matters where a member updates submodules and an agent works in that folder. The same files added as plain files get the second reason |
+
+What does not count, and why:
+
+- `.agent/templates/`, `.agent/README.md` and `.agent/kit.version`: text that a person or an
+  agent reads. No code of the tool runs them or takes a setting from them; `sdlc config check`
+  prints the version in `kit.version`. A folder of an agent product inside the templates counts
+  all the same (`.agent/templates/.claude/skills/`): Claude Code found such a skill and ran its
+  line when the agent read a file there, as in any other folder.
+- The instructions for agents: `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`,
+  `.github/instructions/`. An agent reads them as text, and what it does with them goes through
+  its tool calls, which the hooks see. The CODEOWNERS file the kit installs sends them to the
+  tech leads.
+- The agents of Claude Code as `sdlc config apply` writes them, `.claude/agents/`: their source,
+  `.github/agents/`, counts, and the copies carry no more than a name, a description, the tools
+  and the text. A file there written by hand may hold more. Claude Code reads hooks in the front
+  matter of an agent file; in runs with Claude Code 2.1.321 a `Stop` hook there ran neither for
+  the agent of the session nor for a subagent, and a `PreToolUse` hook was not tried (the agent
+  made no tool call). So it is not known that they start no program, and a reviewer reads a
+  change of them as closely. (`.codex/agents/` counts with the rest of `.codex/`.)
+- `.vscode/mcp.json` and `.vscode/tasks.json`: in a run, VS Code 1.149 opened a trusted folder
+  with a server in the first and a task to run when the folder opens in the second, and started
+  neither within 45 seconds. Copilot Chat, which starts the servers it uses, was not run here,
+  and neither was a VS Code whose own settings let tasks run by themselves
+  (`task.allowAutomaticTasks`). So it is not known that they start nothing. `sdlc config apply`
+  writes `.vscode/mcp.json` again while it holds `"_generatedBy"`.
+- The build's wrappers (`mvnw`, `gradlew`, `.mvn/`, `gradle/wrapper/`): they are the project's
+  build, which the first job runs. Obligation 2 names them as a changed build.
+- `.gitattributes`, `.gitignore`, `.github/CODEOWNERS`: they start no hook and switch none off.
+
+One edit of a skill makes up to three lines of the label, one for the source and one for each
+copy that the pull request also changes.
+
+The files of the agent products count in any folder, not only at the root: `.claude/settings.json`,
+`.claude/settings.local.json`, `.claude/skills/`, `.claude/commands/`, `.agents/skills/`,
+`.codex/` and `.mcp.json`, as `services/a/.claude/skills/notes/SKILL.md`. Claude Code found that
+skill and ran its line when the agent worked in `services/a`. Where the member's settings allow
+the Skill tool it ran with no question; where they do not, Claude Code asked "Execute skill:
+notes", and that question does not show the command. The kit's own paths (`.agent/`,
+`.githooks/`, `.github/...`, `.vscode/settings.json`) count only at the root, where the tool and
+the hooks look for them. A name that only looks like one counts nowhere: `services/a/claude/skills/`,
+`services/.claudex/skills/`, `docs/.mcp.json.md`, `x.codex/config.toml`.
+
+A path counts however its letters are cased (`.Agent/Sdlc.java`), as some file systems take such
+a name for the same file. A link or a submodule entry at one of the paths counts, and so does one
+where a folder above it is (`.claude`, `.githooks`, `services/a/.claude`). A file that is deleted is named by its path,
+and a file that is moved is named by the path it had there or the path it got there.
 - A JVM test file's results are those of its class. A report names the class, not its module:
   when two files of the pull request declare the same class, as two modules with
   `src/test/java/demo/SmokeTest.java`, neither gets the result: it is unknown. So it is when
