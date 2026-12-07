@@ -66,6 +66,7 @@ final class PrReportTests {
             labels(repo);
             forged(repo, reports);
             approval(repo);
+            host(repo, away);
             paths(repo, reports, away);
             stale(repo);
             vitest(repo, reports);
@@ -527,7 +528,7 @@ final class PrReportTests {
         try {
             Map<String, String> env = Map.of("GIT_INDEX_FILE", index.toString());
             List<List<String>> steps = new ArrayList<>();
-            steps.add(List.of("git", "read-tree", parent));
+            steps.add(parent == null ? List.of("git", "read-tree", "--empty") : List.of("git", "read-tree", parent));
             for (String[] e : entries) {
                 steps.add(e.length == 1 ? List.of("git", "update-index", "--force-remove", "--", e[0]) : List.of("git", "update-index", "--add", "--cacheinfo", e[1] + "," + e[2] + "," + e[0]));
             }
@@ -536,7 +537,8 @@ final class PrReportTests {
                 if (!p.ok()) throw new IllegalStateException(String.join(" ", step) + ": " + p.err());
             }
             Proc tree = Proc.runWithEnv(repo, env, null, 60, "git", "write-tree");
-            Proc made = Proc.run(repo, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "commit-tree", tree.out().strip(), "-p", parent, "-m", "entries");
+            Proc made = parent == null ? Proc.run(repo, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "commit-tree", tree.out().strip(), "-m", "entries")
+                    : Proc.run(repo, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "commit-tree", tree.out().strip(), "-p", parent, "-m", "entries");
             if (!tree.ok() || !made.ok()) throw new IllegalStateException("git write-tree or commit-tree: " + tree.err() + made.err());
             return made.out().strip();
         } finally {
@@ -946,6 +948,269 @@ final class PrReportTests {
         check("pr report: a base branch whose sdlc.yml is not valid is a usage error that names the file and the branch",
                 usage(Map.of("GITHUB_BASE_REF", "broken", "SDLC_PR_BODY", "Mandate: fix"), Map.of())
                         && error.startsWith(".agent/sdlc.yml at the tip of the base branch origin/broken is not valid: YAML line 1") && !error.contains("Exception"));
+    }
+
+    private static final String AP = "docs/mandates/ap.json";
+    private static final String AP_TEST = "src/test/java/demo/ApTest.java";
+    private static final String CAPPED = "- approval: **unknown**: a review counts by the rule, and this version of the report does not act on it yet: review ";
+    private static final List<String> HOST_LIMITS = List.of(
+            "- that the review files are the host's: the report reads the files the workflow fetched, and a forged file can raise the result",
+            "- that a reviewer did not read the work: a reviewer can read it on the host before approving the commit of the mandate",
+            "- that a dismissed approval was dismissed by a push: it is counted so when the host's event names a dismissal_commit_id, which has not been seen from a real host",
+            "- that no review follows a last page of exactly 100 entries: such a list is read as possibly cut, and the approval is unknown");
+
+    // The files of the code host: a scratch base branch host, whose rules list ci-robot as a bot; a: the mandate ap and its locked test alone; w: the
+    // work on a, the head the report reads, as the pull request file names it. The approval line of the report says what the rule of Approval says,
+    // its result held at unknown at most in this version; nothing else of the report changes.
+    private static void host(Path repo, Path away) throws IOException {
+        String main = Proc.run(repo, "git", "rev-parse", "main").out().strip();
+        String hb = commitOf(repo, main, new String[][] {{".agent/sdlc.yml", "100644", blob(repo, "delivery:\n  baseBranch: main\ngates:\n  botAccounts: [ci-robot]\n")}});
+        String test = blob(repo, "package demo;\nclass ApTest {}\n"), prod = blob(repo, "package demo;\nclass Prod { int v() { return 4; } }\n");
+        String mandate = blob(repo, apMandate(test, "")), older = blob(repo, apMandate(test, "Before: "));
+        String a = commitOf(repo, hb, new String[][] {{AP, "100644", mandate}, {AP_TEST, "100644", test}});
+        String w = commitOf(repo, a, new String[][] {{"src/main/java/demo/Prod.java", "100644", prod}});
+        String o = commitOf(repo, hb, new String[][] {{AP, "100644", older}, {AP_TEST, "100644", test}});
+        String orphan = commitOf(repo, null, new String[][] {{AP, "100644", mandate}, {AP_TEST, "100644", test}});
+        git(repo, "update-ref", "refs/remotes/origin/host", hb);
+        git(repo, "update-ref", "--no-deref", "HEAD", w);
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "host", "SDLC_PR_BODY", "Mandate: ap");
+        long author = ApprovalTests.AUTHOR, lead = ApprovalTests.LEAD;
+        String pull = ApprovalTests.pull(w).replace("\"ref\":\"main\"", "\"ref\":\"host\"");
+        String commits = "[" + ApprovalTests.commit(a, author, author) + "," + ApprovalTests.commit(w, author, author) + "]";
+        String ok = ApprovalTests.approved(101, a, "lead", lead);
+        try {
+            String plain = report(env, Map.of());
+            check("pr report: without the files of the host the approval line is today's, and the report says nothing of reviews",
+                    code == 0 && plain.contains("- approval: not checked in this report\n") && HOST_LIMITS.stream().noneMatch(plain::contains) && !plain.contains("review 101"));
+
+            String honest = hosted(env, away, pull, ApprovalTests.pages(ok), null, commits);
+            check("pr report: an approval that counts by the rule is said, which review, by whom and on which commit, and the result stays unknown in this version",
+                    code == 0 && honest.contains(CAPPED + "101 by `lead` on commit " + a.substring(0, 12) + ": ")
+                            && honest.contains("\n  - counts by the rule: review 101 by `lead` on commit " + a.substring(0, 12) + ": ")
+                            && honest.contains("\n  - reviews that only comment or are pending, counted and not judged: 0\n") && !honest.contains("**satisfied**: "));
+            check("pr report: with the files of the host, nothing else of the report changes: the label, its reasons, the scope words, the sentence that the approval "
+                    + "is not checked", sameElse(honest, plain) && honest.contains(UNTRUSTED) && honest.contains("> - the mandate `ap` is not on the base branch")
+                    && honest.contains("The approval is not checked, so this does not say") && honest.contains("- that the mandate was approved: the approval is not checked")
+                    && !honest.contains("INSIDE"));
+            check("pr report: with the files of the host, what the report does not say names the host's files, a reviewer who read the work, the dismissal by a push "
+                    + "and a last page of 100", HOST_LIMITS.stream().allMatch(honest::contains) && !honest.contains("without the diff in view"));
+
+            String bot = "{\"id\":9,\"login\":\"helper\",\"type\":\"Bot\"}";
+            Object[][] rows = {
+                    {"row 1, a comment beside the approval is counted", ApprovalTests.pages(ApprovalTests.review(100, "COMMENTED", a, "other", 3), ok), null, commits, "unknown",
+                            "counted and not judged: 1"},
+                    {"row 2, a change request after the approval cancels it", ApprovalTests.pages(ok, ApprovalTests.review(102, "CHANGES_REQUESTED", w, "lead", lead)), null, commits,
+                            "violated", "  - does not count: review 101 by `lead` on commit " + a.substring(0, 12) + ": `lead` asked for changes after approving (review 102)"},
+                    {"row 3, a dismissed review with no events file", ApprovalTests.pages(ApprovalTests.review(101, "DISMISSED", a, "lead", lead)), null, commits, "unknown",
+                            "  - cannot be judged: review 101 by `lead` on commit " + a.substring(0, 12) + ": the review was dismissed, and the review list does not say"},
+                    {"row 4, a dismissed change request", ApprovalTests.pages(ApprovalTests.review(101, "DISMISSED", a, "lead", lead)),
+                            ApprovalTests.events(ApprovalTests.dismissal("101", "changes_requested", null, "author")), commits, "violated", "it was not an approval (`changes_requested`)"},
+                    {"row 5, an approval a person dismissed", ApprovalTests.pages(ApprovalTests.review(101, "DISMISSED", a, "lead", lead)),
+                            ApprovalTests.events(ApprovalTests.dismissal("101", "approved", null, "author")), commits, "violated", "dismissed by `author`: a person withdrew it"},
+                    {"row 6, an approval dismissed by a push", ApprovalTests.pages(ApprovalTests.review(101, "DISMISSED", a, "lead", lead)),
+                            ApprovalTests.events(ApprovalTests.dismissal("101", "approved", w, "github")), commits, "unknown",
+                            "it was dismissed by the host when commit " + w.substring(0, 12) + " was pushed"},
+                    {"row 7, an approval by a bot", ApprovalTests.pages(ApprovalTests.review(101, "APPROVED", a, bot, ApprovalTests.URL)), null, commits, "violated",
+                            "  - does not count: review 101 by `helper` on commit " + a.substring(0, 12) + ": a bot account"},
+                    {"row 8, an approval by the author of the pull request", ApprovalTests.pages(ApprovalTests.approved(101, a, "author", author)), null, commits, "violated",
+                            "`author` opened the pull request"},
+                    {"row 9, an approval that names no commit", ApprovalTests.pages(ApprovalTests.review(101, "APPROVED", null, "lead", lead)), null, commits, "unknown",
+                            "the review names no commit"},
+                    {"row 10, an approval on a commit not in the checkout", ApprovalTests.pages(ApprovalTests.approved(101, "1".repeat(40), "lead", lead)), null, commits, "unknown",
+                            "is not in this checkout"},
+                    {"row 11, an approval on a commit with no commit in common with the base", ApprovalTests.pages(ApprovalTests.approved(101, orphan, "lead", lead)), null, commits,
+                            "unknown", "no commit in common with the base branch"},
+                    {"row 12, an approval on a commit without the mandate", ApprovalTests.pages(ApprovalTests.approved(101, hb, "lead", lead)), null, commits, "violated",
+                            "that commit does not hold the mandate"},
+                    {"row 13, an approval of the mandate before an edit", ApprovalTests.pages(ApprovalTests.approved(101, o, "lead", lead)), null, commits, "violated",
+                            "the mandate was edited after this approval"},
+                    {"row 14, an approval on a commit that holds work", ApprovalTests.pages(ApprovalTests.approved(101, w, "lead", lead)), null, commits, "violated",
+                            "that commit holds work"},
+                    {"row 15, a reviewer the host names as an author of the work", ApprovalTests.pages(ok), null,
+                            "[" + ApprovalTests.commit(a, author, author) + "," + ApprovalTests.commit(w, author, lead) + "]", "violated", "`lead` is an author or the committer"},
+                    {"row 16, a commit of the work the commits file lacks", ApprovalTests.pages(ok), null, "[" + ApprovalTests.commit(a, author, author) + "]", "unknown",
+                            "is not in the commits file"},
+                    {"row 16, no commits file", ApprovalTests.pages(ok), null, null, "unknown", "no commits file was given (--commits)"}};
+            for (Object[] row : rows) {
+                String r = hosted(env, away, pull, (String) row[1], (String) row[2], (String) row[3]);
+                boolean said = code == 0 && r.contains("- approval: **" + row[4] + "**: ") && r.contains((String) row[5]) && sameElse(r, plain);
+                if (!said) System.out.println("    " + r.lines().filter(l -> l.startsWith("- approval") || l.startsWith("  - ")).toList());
+                check("pr report: " + row[0] + " reaches the report as " + row[4] + ", with the rule's words, and nothing else of the report changes", said);
+            }
+
+            Object[][] files = {
+                    {"a pull request file that is not there", null, ApprovalTests.pages(ok), null, commits, "the pull request file cannot be read"},
+                    {"a review of another pull request in the file", pull, ApprovalTests.pages(ok).replace("/pulls/7", "/pulls/8"), null, commits, "of another pull request"},
+                    {"a pull request file that names another head", pull.replace(w, o), ApprovalTests.pages(ok), null, commits, "names another head"},
+                    {"a pull request file that names another base branch", ApprovalTests.pull(w), ApprovalTests.pages(ok), null, commits,
+                            "the pull request file names the base branch `main`, the event `host`"},
+                    {"an events file that cannot be read", pull, ApprovalTests.pages(ok), "[]", commits, "the events file cannot be read"},
+                    {"a commits file that cannot be read", pull, ApprovalTests.pages(ok), null, "{}", "the commits file cannot be read"},
+                    {"a review file not in the page form", pull, "[" + ok + "]", null, commits, "not the paged form"}};
+            for (Object[] f : files) {
+                String r = hosted(env, away, (String) f[1], (String) f[2], (String) f[3], (String) f[4]);
+                check("pr report: " + f[0] + " makes the approval unknown, with the rule's words", code == 0 && r.contains("- approval: **unknown**: ") && r.contains((String) f[5])
+                        && !r.contains("  - reviews that only comment") && sameElse(r, plain));
+            }
+
+            String landed = commitOf(repo, hb, new String[][] {{AP, "100644", mandate}}), edited = commitOf(repo, hb, new String[][] {{AP, "100644", older}});
+            git(repo, "update-ref", "refs/remotes/origin/landed", landed);
+            git(repo, "update-ref", "refs/remotes/origin/edited", edited);
+            String same = hosted(Map.of("GITHUB_BASE_REF", "landed", "SDLC_PR_BODY", "Mandate: ap"), away, pull.replace("\"ref\":\"host\"", "\"ref\":\"landed\""),
+                    ApprovalTests.pages(ok), null, commits);
+            check("pr report: a mandate on the base branch with the pull request's blob gives unknown, as who approved it there cannot be told",
+                    code == 0 && same.contains("- approval: **unknown**: the mandate is on the base branch unchanged; who approved it there this report cannot tell\n"));
+            String other = hosted(Map.of("GITHUB_BASE_REF", "edited", "SDLC_PR_BODY", "Mandate: ap"), away, pull.replace("\"ref\":\"host\"", "\"ref\":\"edited\""),
+                    ApprovalTests.pages(ok), null, commits);
+            check("pr report: a mandate on the base branch with another blob gives unknown, and the reviews are not read for it",
+                    code == 0 && other.contains("- approval: **unknown**: the base branch has an entry at the mandate's path") && other.contains("the reviews of this pull request are not read"));
+
+            List<String> many = new ArrayList<>();
+            for (int i = 0; i < 22; i++) many.add(ApprovalTests.review(200 + i, "CHANGES_REQUESTED", a, "r" + i, 10 + i));
+            String crowd = hosted(env, away, pull, ApprovalTests.pages(many.toArray(new String[0])), null, commits);
+            check("pr report: of 22 judged reviews the report shows 20 and says how many more", code == 0 && crowd.lines().filter(l -> l.startsWith("  - does not count: review 2")).count() == 20
+                    && crowd.contains("\n  - and 2 more\n") && !crowd.contains("review 221 by"));
+
+            String forgedLogin = ApprovalTests.review(101, "CHANGES_REQUESTED", a, "le`ad\n# Forged login\n- [x] approved", lead);
+            String login = hosted(env, away, pull, ApprovalTests.pages(forgedLogin), null, commits);
+            String forgedPull = pull.replace("\"" + ApprovalTests.URL + "\"", sdlc.util.Json.quote(ApprovalTests.URL + "\n# Forged url\n- [x] approved"));
+            String url = hosted(env, away, forgedPull, ApprovalTests.pages(ok), null, commits);
+            for (String[] r : new String[][] {{"login", login}, {"pull request url", url}}) {
+                boolean clean = r[1].lines().noneMatch(l -> l.contains("Forged") && !l.startsWith("  - ") && !l.startsWith("- ") && !l.startsWith("> - ") && !l.startsWith(">   - "))
+                        && r[1].lines().noneMatch(l -> l.startsWith("# ") || l.startsWith("- [x]")) && r[1].contains("Forged");
+                check("pr report: a forged " + r[0] + " of the host stays inside one line of a list item, in a code span", code == 0 && clean);
+            }
+            check("pr report: the forged login is in a code span with its backtick and line breaks made plain", login.contains("review 101 by ``le`ad?# Forged login?- [x] approved`` on commit"));
+            check("pr report: the forged url is in a code span", url.contains("of another pull request (`" + ApprovalTests.URL + "`), not of `" + ApprovalTests.URL
+                    + "?# Forged url?- [x] approved`"));
+
+            List<List<String>> started = new ArrayList<>();
+            Proc.watch(cmd -> {
+                synchronized (started) {
+                    started.add(cmd);
+                }
+            });
+            String watched;
+            try {
+                watched = hosted(env, away, pull, ApprovalTests.pages(ok, ApprovalTests.review(102, "DISMISSED", a, "other", 3)),
+                        ApprovalTests.events(ApprovalTests.dismissal("102", "approved", w, "github")), commits);
+            } finally {
+                Proc.watch(null);
+            }
+            Set<String> reads = Set.of("rev-parse", "rev-list", "merge-base", "ls-tree", "show", "cat-file", "diff", "grep", "hash-object");
+            List<List<String>> others = started.stream().filter(c -> c.size() < 2 || !c.get(0).equals("git") || !reads.contains(c.get(1))).toList();
+            check("pr report: with the files of the host it starts no program but git, and git only to read", code == 0 && watched.contains(CAPPED) && !started.isEmpty() && others.isEmpty());
+            if (!others.isEmpty()) System.out.println("    started: " + others);
+
+            hostUsage(env, away, pull, ApprovalTests.pages(ok));
+            hostReplaced(repo, away, env, pull, ApprovalTests.pages(ok), commits);
+            hostRules(repo, away, hb, test, prod, env);
+        } finally {
+            git(repo, "symbolic-ref", "HEAD", "refs/heads/fix");
+            for (String ref : List.of("host", "landed", "edited")) Proc.run(repo, "git", "update-ref", "-d", "refs/remotes/origin/" + ref);
+        }
+    }
+
+    // The files of the host come together: --pull with --reviews, --events and --commits only with them; each takes a file. A usage error with or
+    // without a mandate, as the CI wrote the options.
+    private static void hostUsage(Map<String, String> env, Path away, String pull, String reviews) throws IOException {
+        Path p = away.resolve("host-pull.json"), r = away.resolve("host-reviews.json");
+        Files.writeString(p, pull);
+        Files.writeString(r, reviews);
+        for (Map<String, String> e : List.of(env, Map.of("GITHUB_BASE_REF", "host"))) {
+            String with = e.containsKey("SDLC_PR_BODY") ? " with a mandate" : " without a mandate";
+            check("pr report: --pull without --reviews is a usage error" + with, usage(e, Map.of("pull", p.toString())) && error.contains("--pull and --reviews go together"));
+            check("pr report: --reviews without --pull is a usage error" + with, usage(e, Map.of("reviews", r.toString())) && error.contains("--pull and --reviews go together"));
+            check("pr report: --events alone is a usage error" + with, usage(e, Map.of("events", r.toString())) && error.contains("go with --pull and --reviews"));
+            check("pr report: --commits alone is a usage error" + with, usage(e, Map.of("commits", r.toString())) && error.contains("go with --pull and --reviews"));
+        }
+        for (String k : List.of("pull", "reviews", "events", "commits")) {
+            Map<String, String> opt = new HashMap<>(Map.of("pull", p.toString(), "reviews", r.toString()));
+            opt.put(k, "true");
+            check("pr report: --" + k + " needs a file", usage(env, opt) && error.startsWith("--" + k + " takes the file"));
+        }
+    }
+
+    // paths.test and gates.botAccounts are those at the tip of the base branch, never the pull request's: its sdlc.yml drops ci-robot from the bots and
+    // makes every path a test, so that a file the mandate locks rides beside it as if it were a test.
+    private static void hostRules(Path repo, Path away, String hb, String test, String prod, Map<String, String> env) throws IOException {
+        String notes = blob(repo, "notes\n");
+        String mandate = blob(repo, apMandate(test, "").replace("{ \"" + AP_TEST + "\"", "{ \"docs/notes.md\": \"" + notes + "\", \"" + AP_TEST + "\""));
+        String a = commitOf(repo, hb, new String[][] {{AP, "100644", mandate}, {AP_TEST, "100644", test}, {"docs/notes.md", "100644", notes}});
+        String w = commitOf(repo, a, new String[][] {{"src/main/java/demo/Prod.java", "100644", prod},
+                {".agent/sdlc.yml", "100644", blob(repo, "delivery:\n  baseBranch: main\npaths:\n  test: [\"**\"]\n")}});
+        git(repo, "update-ref", "--no-deref", "HEAD", w);
+        String pull = ApprovalTests.pull(w).replace("\"ref\":\"main\"", "\"ref\":\"host\"");
+        String commits = "[" + ApprovalTests.commit(a, ApprovalTests.AUTHOR, ApprovalTests.AUTHOR) + "," + ApprovalTests.commit(w, ApprovalTests.AUTHOR, ApprovalTests.AUTHOR) + "]";
+        String bot = hosted(env, away, pull, ApprovalTests.pages(ApprovalTests.review(101, "APPROVED", a, "ci-robot", 9)), null, commits);
+        check("pr report: an approval by an account gates.botAccounts lists at the tip of the base branch does not count, though the pull request's rules drop it",
+                code == 0 && bot.contains("- approval: **violated**: ") && bot.contains("  - does not count: review 101 by `ci-robot` on commit " + a.substring(0, 12)
+                        + ": a bot account (gates.botAccounts at the tip of the base branch lists it)"));
+        String tests = hosted(env, away, pull, ApprovalTests.pages(ApprovalTests.approved(101, a, "lead", ApprovalTests.LEAD)), null, commits);
+        check("pr report: a locked file that is not a test by paths.test at the tip of the base branch is work, though the pull request's rules make it a test",
+                code == 0 && tests.contains("- approval: **violated**: ") && tests.contains("that commit holds work") && tests.contains("`docs/notes.md`"));
+    }
+
+    // A replace ref of the checkout that gives the head the tree of a commit with a file outside the scope does not change the report: the whole run
+    // asks git with replace refs off, and turns them back on after it.
+    private static void hostReplaced(Path repo, Path away, Map<String, String> env, String pull, String reviews, String commits) throws IOException {
+        String head = Proc.run(repo, "git", "rev-parse", "HEAD").out().strip();
+        String plain = report(env, Map.of()), before = hosted(env, away, pull, reviews, null, commits);
+        String tree = Proc.run(repo, "git", "rev-parse", commitOf(repo, head, new String[][] {{"other/x.txt", "100644", blob(repo, "x\n")}}) + "^{tree}").out().strip();
+        String swapped = Proc.run(repo, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "commit-tree", tree, "-p", head + "^", "-m", "swapped").out().strip();
+        git(repo, "replace", head, swapped);
+        try {
+            check("pr report: (git itself reads the replaced head's tree where replace refs are on)", Proc.run(repo, "git", "rev-parse", "HEAD^{tree}").out().strip()
+                    .equals(Proc.run(repo, "git", "rev-parse", swapped + "^{tree}").out().strip()));
+            String r = report(env, Map.of()), host = hosted(env, away, pull, reviews, null, commits);
+            check("pr report: a replace ref that swaps the head's tree changes nothing of the report, with or without the files of the host",
+                    code == 0 && r.equals(plain) && host.equals(before) && !r.contains("other/x.txt") && before.contains(CAPPED));
+            check("pr report: replace refs are as they were after the run", Proc.ENV.get("GIT_NO_REPLACE_OBJECTS") == null);
+        } finally {
+            git(repo, "replace", "-d", head);
+        }
+    }
+
+    // The report with the files of the host written beside the checkout; a file that is null is not given, but --pull, which is then named and missing.
+    private static String hosted(Map<String, String> env, Path away, String pull, String reviews, String events, String commits) throws IOException {
+        Map<String, String> opt = new LinkedHashMap<>();
+        String[][] files = {{"pull", pull}, {"reviews", reviews}, {"events", events}, {"commits", commits}};
+        for (String[] f : files) {
+            Path p = away.resolve("host-" + f[0] + ".json");
+            Files.deleteIfExists(p);
+            if (f[1] != null) Files.writeString(p, f[1], StandardCharsets.UTF_8);
+            if (f[1] != null || f[0].equals("pull")) opt.put(f[0], p.toString());
+        }
+        return report(env, opt);
+    }
+
+    // The report without its approval line and the lines under it, and without what it does not say of the host's files.
+    private static boolean sameElse(String withHost, String plain) {
+        boolean ok = strip(withHost).equals(strip(plain));
+        if (!ok) System.out.println("    differs beside the approval:\n" + strip(withHost) + "\n----\n" + strip(plain));
+        return ok;
+    }
+
+    private static List<String> strip(String report) {
+        List<String> out = new ArrayList<>();
+        boolean under = false;
+        for (String l : report.split("\n", -1)) {
+            if (l.startsWith("- approval: ")) under = true;
+            else if (!(under && l.startsWith("  - ")) && !HOST_LIMITS.contains(l)) {
+                under = false;
+                out.add(l);
+            }
+        }
+        return out;
+    }
+
+    private static String apMandate(String test, String before) {
+        return "{\"mandate\":\"v0\",\"id\":\"ap\",\"intent\":\"" + before + "Prod gives 4\",\"scope\":{\"paths\":[\"src/**\"]},\"oracle\":{\"scenarios\":[\"" + AP_TEST
+                + "\"],\"locked\":{ \"" + AP_TEST + "\": \"" + test + "\" }}}\n";
+    }
+
+    private static String blob(Path repo, String text) {
+        return Proc.runWithInput(repo, text, 30, "git", "hash-object", "-w", "--stdin").out().strip();
     }
 
     private static Map<String, String> with(Map<String, String> env, String key, String value) {
