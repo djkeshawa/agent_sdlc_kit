@@ -1,0 +1,9 @@
+{
+  "extends": [
+    "./config/recommended.json",
+    "./config/node20.json"
+  ],
+  "compilerOptions": {
+    "target": "ES2022"
+  }
+}

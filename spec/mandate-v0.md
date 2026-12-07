@@ -566,6 +566,36 @@ above. The start gives Vite's real path. Each chain it read, broken or not, is t
 - Where every root reads each chain as the code before the change does, obligation 2 stays as it
   was. A chain that fails everywhere alike with `PARSE_FILE`, `EXTENDS_RESOLVE` or
   `EXTENDS_CIRCULAR` fails in the test runs before and after the change alike.
+- A file whose `extends` is a list is measured once more where the code before the change reaches
+  it more than once. tsconfck turns round the list of a file it keeps each time a chain reaches the
+  file through an `extends`, so it reads the list in one order and then in the other, and which
+  folder gets which order depends on which folder Vite compiles first. From what the probe recorded
+  of the code before the change, a file is measured where its resolutions gave at least two files
+  and it is reached at least twice: once for each resolution that gave it, in any folder of the
+  project, and once more where it is a folder's own `tsconfig.json`. Where there is no such file,
+  nothing more runs. Else a process of its own, with the probe's hook, refusals, empty folder,
+  temporary folder and timeout, and with esbuild's `transform` seen as Vite finds it (the hook
+  appends a few lines to esbuild's own module, which hand the check the options Vite gives it),
+  writes for each file two roots in its temporary folder, each a `tsconfig.json` that extends the
+  file by its path, and transforms an empty stand-in in each, one after the other, with a tsconfck
+  cache of the file's own: the first and the second time Vite reaches the file. Of each it keeps a
+  hash of the options Vite hands esbuild, without the stand-in's path, and a hash of each compiler
+  option among them; never a value. The same both times: obligation 2 stays as it was. Else
+  `unknown`, naming the file and those of the options Vite takes from a `tsconfig.json`
+  (`alwaysStrict`, `experimentalDecorators`, `importsNotUsedAsValues`, `jsx`, `jsxFactory`,
+  `jsxFragmentFactory`, `jsxImportSource`, `preserveValueImports`, `target`,
+  `useDefineForClassFields`, `verbatimModuleSyntax`) that differ, by name, or `another option`:
+  `tsconfig.base.json (tsconfck, which Vite bundles, turns round the list of files this file
+  extends each time a chain reaches it, so that it reads the list in one order and then in the
+  other, and the code before the change reaches it 2 times: the two orders give Vite other compile
+  options (target), so the options of a folder depend on which folder Vite compiles first, and the
+  check cannot say which the tests ran with)`. Where the process did not end in time, ended
+  otherwise, loaded or started what its hook refused, wrote what the check cannot read, or Vite
+  failed on a stand-in or did not hand it to esbuild's `transform`: `unknown`, with why: `...
+  reaches it 2 times, and the check could not measure whether the two orders give Vite other
+  compile options: the measure ended with exit 3)`. This measure never makes obligation 2
+  `violated`. A file that sets an option itself wins over what it extends, in either order: set it
+  there, and both reaches agree.
 
 The measure has its limits. It is made before the test runs: a test that writes into its tree can
 still change a chain there. It models Vite's esbuild transform only: a plugin that reads a
@@ -574,13 +604,23 @@ are not compared (an installed package is not part of a change). The working fol
 stands when the probe runs, whether or not a link of a tree's `node_modules` leads into it: where
 only it reads a chain and the change touches what that chain reads, obligation 2 is `unknown` also
 where no test reaches the folder. A broken chain under a configuration file is always `unknown`. The
-second pass holds only the `node_modules` on the way of the chain. It runs on every check of a
+second pass holds only the `node_modules` on the way of the chain. The measure of the lists covers
+the options Vite hands esbuild, not `include`, `exclude` or `files`; a plugin that carries a
+tsconfck of its own is outside it; and Vite's dependency optimiser, which Vitest leaves off by
+default, reads through another cache. The check does not know in which folders the tests compile
+TypeScript, so a list file that is reached twice and whose two orders give other options is
+`unknown` even where no TypeScript is compiled. It counts the reaches, not whether their order can
+change: where one chain reaches a list file twice (two files it extends both extend it), or a
+`tsconfig.json` with `references` reaches it once for each reference, each folder gets the same
+options in every run, and the line is `unknown` all the same. It runs on every check of a
 Vitest project where the start read at least one chain: one probe process for all roots and folders
 (a start of Node, Vite and esbuild, and one empty transform for each root and folder), measured on a
 laptop of 2026 at about an eighth of a second and 80 MB for one folder, a second and 100 MB for 200
 folders, and four seconds and 175 MB for 1000; where the working folder reads a chain otherwise (on
 every check of a workspace whose node_modules link a package of the repository), a second such
-process, for the code before the change alone, and the node_modules folders of the second pass.
+process, for the code before the change alone, and the node_modules folders of the second pass;
+where a list file is reached more than once, one more process for all such files, measured at
+about 0.14 seconds and 84 MB for one file and 0.2 seconds and 86 MB for ten.
 
 The gates. The start holds to one rule. Each way by which its main thread can reach a file of the
 working folder outside `node_modules` (Node's loader, Vite's loader, a read through `fs`) is

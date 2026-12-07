@@ -27,7 +27,8 @@ import sdlc.util.Proc;
 // of its own (outside node_modules) is compared with what the code before the change did: a tree that reads a chain otherwise makes obligation 2
 // unknown. Where the working folder reads one otherwise (node_modules of its own, files that git does not track, a link of node_modules into it),
 // the same stand-ins are read once more on the code before the change with the working folder's node_modules on the way of the chain, and the two
-// compared: the same, silent; else unknown.
+// compared: the same, silent; else unknown. A file with a list of extends that the code before the change reaches more than once is measured in
+// one more process, as tsconfck reads it the first and the second time: the same options for esbuild, silent; else unknown.
 public final class TsconfigProbe {
     private TsconfigProbe() {}
 
@@ -61,7 +62,7 @@ public final class TsconfigProbe {
             // sdlc check: the probe of the tsconfig.json chains loads only installed packages, and nothing once it reads the stand-ins
             """ + VitestStart.IMPORTS + """
             import { createHash } from 'node:crypto';
-            const to = @LOADED@, script = @SCRIPT@, trees = @TREES@;
+            const to = @LOADED@, script = @SCRIPT@, wrap = @WRAP@, trees = @TREES@;
             """ + VitestStart.REFUSALS + """
             // While the probe reads a stand-in, each resolution of a createRequire (the file it was made for, a hash of what it was asked for,
             // the file it gave or null) and each file read through fs.readFile, with a hash of what it read: paths and hashes, never what a file holds.
@@ -96,6 +97,14 @@ public final class TsconfigProbe {
               }, resolve);
               return req;
             }, createRequire);
+            // Where a list is measured: esbuild's own module, as Vite finds it, gets a tail that hands the check the options Vite gives its transform.
+            const TAIL = '\\n;{ const real = module.exports, copy = {}; for (const k of Object.keys(real)) Object.defineProperty(copy, k, { enumerable: true, '
+              + 'get: k === "transform" ? () => function (c, o) { const seen = globalThis[Symbol.for("sdlc-check.seen")]; if (typeof seen === "function") seen(o); '
+              + 'return real.transform.call(this, c, o); } : () => real[k] }); module.exports = copy; }\\n';
+            let esbuildURL = null;
+            if (wrap !== null) {
+              try { esbuildURL = toURL(real(nodeModuleObject.createRequire(wrap).resolve('esbuild'))).href; } catch {}
+            }
             const reading = (p) => {
               const record = globalThis[RECORD], file = record ? pathOf(p) : undefined;
               if (file === undefined) return undefined;
@@ -166,7 +175,8 @@ public final class TsconfigProbe {
                   throw new Error('sdlc check: the probe may not load ' + url + ' while it reads the stand-ins');
                 }
                 check(url, 'load');
-                return next(url, context);
+                const r = next(url, context);
+                return url === esbuildURL && r.source != null ? { ...r, source: String(r.source) + TAIL } : r;
               },
             });
             append(to, 'sdlc-tsconfig-probe 1\\n');
@@ -212,8 +222,72 @@ public final class TsconfigProbe {
             process.exit(0);
             """;
 
+    static final String LISTS_HEADER = "sdlc-tsconfig-lists 1";
+
+    // The measure of the lists: for each file, two roots of the probe's own, each a tsconfig.json that extends the file by its path, and an empty
+    // stand-in in each, transformed one after the other with a tsconfck cache of the file's own (a config of its own): the first and the second time
+    // Vite reaches the file. For each, a hash of the options Vite hands esbuild without the file's name, and for each compiler option a hash of its
+    // value; never a value.
+    static final String LISTS = """
+            // sdlc check: the options Vite hands esbuild for a stand-in in two roots that extend a file, the first and the second time Vite reaches it
+            import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+            import { join } from 'node:path';
+            import { pathToFileURL } from 'node:url';
+            import { createHash } from 'node:crypto';
+            const to = @LOADED@, resultTo = @RESULT@, viteAt = @VITE@, files = @FILES@, scratch = @SCRATCH@;
+            const SEEN = Symbol.for('sdlc-check.seen'), PROBING = Symbol.for('sdlc-check.probing'), quote = JSON.stringify;
+            const vite = await import(pathToFileURL(viteAt).href);
+            if (typeof vite.transformWithEsbuild !== 'function') process.exit(3);
+            try {
+              await vite.transformWithEsbuild('', join(process.cwd(), 'sdlc-check-warm-up.js'));
+            } catch {}
+            appendFileSync(to, 'S "probe"\\n');
+            globalThis[PROBING] = true;
+            const code = (e) => (e && typeof e.code === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(e.code) ? e.code : '?');
+            const hash = (v) => createHash('sha256').update(String(quote(v))).digest('hex');
+            const out = ['sdlc-tsconfig-lists 1'];
+            for (let i = 0; i < files.length; i++) {
+              const config = {};
+              for (let k = 0; k < 2; k++) {
+                const dir = join(scratch, i + '-' + k);
+                mkdirSync(dir, { recursive: true });
+                writeFileSync(join(dir, 'tsconfig.json'), quote({ extends: files[i] }));
+                let seen, said;
+                globalThis[SEEN] = (o) => { seen = o; };
+                try {
+                  await vite.transformWithEsbuild('', join(dir, 'sdlc-check-stand-in.ts'), undefined, undefined, config);
+                  if (seen === undefined || seen === null || typeof seen !== 'object') said = 'unseen';
+                  else {
+                    const { sourcefile, ...rest } = seen;
+                    const options = rest.tsconfigRaw && typeof rest.tsconfigRaw === 'object' && rest.tsconfigRaw.compilerOptions || {}, names = {};
+                    for (const name of Object.keys(options).sort()) names[name] = hash(options[name]);
+                    said = 'ok ' + hash(rest) + ' ' + quote(names);
+                  }
+                } catch (e) {
+                  said = 'fail ' + code(e);
+                }
+                globalThis[SEEN] = undefined;
+                out.push('T ' + i + ' ' + k + ' ' + said);
+              }
+            }
+            out.push('E');
+            writeFileSync(resultTo, out.join('\\n') + '\\n');
+            process.exit(0);
+            """;
+
+    static String lists(Path loaded, Path result, String vite, List<String> files, Path scratch) {
+        return filled(LISTS, Map.of("LOADED", js(loaded), "RESULT", js(result), "VITE", Json.quote(vite), "FILES", Json.write(new ArrayList<Object>(files)), "SCRATCH",
+                js(scratch)));
+    }
+
     public static String hooks(Path loaded, Path script, List<Path> trees) {
-        return filled(HOOKS, Map.of("LOADED", js(loaded), "SCRIPT", js(script), "TREES", Json.write(new ArrayList<Object>(trees.stream().map(Path::toString).toList()))));
+        return hooks(loaded, script, trees, null);
+    }
+
+    // wrap: Vite's real path, where esbuild's module as Vite finds it gets the tail; or null.
+    static String hooks(Path loaded, Path script, List<Path> trees, String wrap) {
+        return filled(HOOKS, Map.of("LOADED", js(loaded), "SCRIPT", js(script), "TREES", Json.write(new ArrayList<Object>(trees.stream().map(Path::toString).toList())),
+                "WRAP", wrap == null ? "null" : Json.quote(wrap)));
     }
 
     public static String script(Path loaded, Path result, String vite, List<Path> roots, List<String> folders) {
@@ -292,6 +366,7 @@ public final class TsconfigProbe {
                 if (differs != null) unknown.add(where(f) + " (" + HOW + "; the tsconfig.json chain of this folder is not read the same in " + differs + ")");
                 else if (!canon(first, 0, j, work, work).equals(before)) otherwise.add(j);
             }
+            unknown.addAll(lists(first, old, roots.get(old), folders, vite, all, work, timeout));
             if (otherwise.isEmpty()) continue;
             Run second = base(first, folders, vite, all, work, pure, change, timeout);
             for (int j : otherwise) {
@@ -321,6 +396,131 @@ public final class TsconfigProbe {
 
     private static String where(String folder) {
         return folder.isEmpty() ? "the top folder" : sdlc.util.SafeOut.clean(folder);
+    }
+
+    // The compiler options Vite 7.3.8 takes from a tsconfig.json and hands esbuild, as the measure saw them; any other is "another option".
+    private static final List<String> OPTIONS = List.of("alwaysStrict", "experimentalDecorators", "importsNotUsedAsValues", "jsx", "jsxFactory", "jsxFragmentFactory",
+            "jsxImportSource", "preserveValueImports", "target", "useDefineForClassFields", "verbatimModuleSyntax");
+    private static final String LIST = "tsconfck, which Vite bundles, turns round the list of files this file extends each time a chain reaches it, so that it reads the list "
+            + "in one order and then in the other, and the code before the change reaches it ";
+    private static final Pattern REACH = Pattern.compile("T (\\d{1,6}) ([01]) (ok [0-9a-f]{64} \\{.*\\}|fail [A-Z_?]{1,40}|unseen)");
+
+    // A file whose extends is a list and that the code before the change reaches more than once. tsconfck reverses the list in what it keeps of
+    // the file each time it reaches it through an extends, so from the second time on it reads the list in the other order, and the options a folder
+    // gets depend on which folder Vite compiles first. A file from which resolutions in the code before the change gave at least two files, reached
+    // at least twice: once for each resolution to it, in any folder of the project, and once more where it is a folder's own tsconfig.json. Each is
+    // extended by two roots of the check's own, in a process of its own, one after the other: the same options both times, silent; else unknown.
+    private static List<String> lists(Run first, int old, Path tree, List<String> folders, String vite, List<Path> trees, Path work, int timeout) {
+        Path real = VitestStart.Reading.real(tree.toString());
+        Set<String> own = new java.util.HashSet<>();
+        for (String f : folders) for (Path t : List.of(tree, real)) own.add(t.resolve(f).resolve("tsconfig.json").normalize().toString());
+        Map<String, Integer> reached = new TreeMap<>();
+        Map<String, Set<String>> gave = new TreeMap<>();
+        for (int j = 0; j < folders.size(); j++) {
+            for (List<Object> v : first.resolves.getOrDefault(old + " " + j, List.of())) {
+                if (!(v.get(2) instanceof String to)) continue;
+                reached.merge(to, 1, Integer::sum);
+                gave.computeIfAbsent((String) v.get(0), k -> new TreeSet<>()).add(to);
+            }
+        }
+        List<String> files = new ArrayList<>();
+        List<Integer> times = new ArrayList<>();
+        for (Map.Entry<String, Set<String>> e : gave.entrySet()) {
+            int n = reached.getOrDefault(e.getKey(), 0) + (own.contains(Path.of(e.getKey()).normalize().toString()) ? 1 : 0);
+            if (e.getValue().size() >= 2 && n >= 2) {
+                files.add(e.getKey());
+                times.add(n);
+            }
+        }
+        if (files.isEmpty()) return List.of();
+        Map<Integer, String[]> said = new TreeMap<>();
+        String why = pairs(files, vite, trees, timeout, said);
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < files.size(); i++) {
+            String file = files.get(i), rel = under(file, tree, real), name = rel != null ? rel : under(file, work, work) != null ? under(file, work, work) : file;
+            String head = sdlc.util.SafeOut.clean(name) + " (" + LIST + times.get(i) + " times";
+            String[] two = said.get(i);
+            String not = why != null ? why : !two[0].startsWith("ok ") ? reach("first", two[0]) : !two[1].startsWith("ok ") ? reach("second", two[1]) : null;
+            if (not != null) {
+                out.add(head + ", and the check could not measure whether the two orders give Vite other compile options: " + not + ")");
+                continue;
+            }
+            String[] a = two[0].split(" ", 3), b = two[1].split(" ", 3);
+            if (a[1].equals(b[1])) continue;
+            out.add(head + ": the two orders give Vite other compile options (" + differ(a[2], b[2]) + "), so the options of a folder depend on which folder Vite "
+                    + "compiles first, and the check cannot say which the tests ran with)");
+        }
+        return out;
+    }
+
+    private static String reach(String which, String said) {
+        return said.equals("unseen") ? "the " + which + " time, Vite did not hand esbuild's transform the stand-in"
+                : "the " + which + " time, Vite failed on the stand-in that extends it (" + said.substring("fail ".length()) + ")";
+    }
+
+    // The names of the options whose values differ, of OPTIONS; another option where any other differs.
+    private static String differ(String a, String b) {
+        Map<String, Object> x = Json.map(Json.parseStrict(a)), y = Json.map(Json.parseStrict(b));
+        Set<String> names = new TreeSet<>(x.keySet());
+        names.addAll(y.keySet());
+        List<String> out = new ArrayList<>();
+        boolean other = false;
+        for (String n : names) {
+            if (java.util.Objects.equals(x.get(n), y.get(n))) continue;
+            if (OPTIONS.contains(n)) out.add(n);
+            else other = true;
+        }
+        if (other || out.isEmpty()) out.add("another option");
+        return String.join(", ", out);
+    }
+
+    // The measure of the lists in a process of its own, with the probe's hooks and esbuild's transform seen: why there is none, or null with the
+    // two reaches of each file in said.
+    private static String pairs(List<String> files, String vite, List<Path> trees, int timeout, Map<Integer, String[]> said) {
+        Path tmp = null, cwd = null, temp = null;
+        try {
+            tmp = Files.createTempDirectory("sdlc-tsconfig-lists").toRealPath();
+            cwd = Files.createTempDirectory("sdlc-tsconfig-cwd").toRealPath();
+            temp = Files.createTempDirectory("sdlc-tsconfig-tmp").toRealPath();
+            Path hooks = tmp.resolve("hooks.mjs"), script = tmp.resolve("lists.mjs"), loaded = tmp.resolve("loaded.txt"), result = tmp.resolve("result.txt");
+            Files.writeString(hooks, hooks(loaded, script, trees, vite));
+            Files.writeString(script, lists(loaded, result, vite, files, temp));
+            Map<String, String> env = Map.of("CI", "1", "ESBUILD_WORKER_THREADS", "0", "TMPDIR", temp.toString(), "TMP", temp.toString(), "TEMP", temp.toString());
+            Proc p = prober.probe(cwd, hooks, script, env, timeout);
+            String no = loaded(loaded);
+            if (no == null && p.code() == 124) no = "did not end within " + timeout + " seconds";
+            if (no == null && p.code() != 0) no = "ended with exit " + p.code();
+            if (no == null) no = reaches(result, files.size(), said);
+            return no == null ? null : "the measure " + no;
+        } catch (IOException | RuntimeException e) {
+            return "the measure could not be started or read (" + e.getMessage() + ")";
+        } finally {
+            for (Path d : java.util.Arrays.asList(tmp, cwd, temp)) if (d != null) Runners.deleteTree(d);
+        }
+    }
+
+    private static String reaches(Path result, int files, Map<Integer, String[]> said) throws IOException {
+        if (!Files.isRegularFile(result, LinkOption.NOFOLLOW_LINKS)) return "wrote no result";
+        if (Files.size(result) > MAX_BYTES) return "wrote a result larger than " + (MAX_BYTES >> 20) + " MB";
+        List<String> lines = Files.readAllLines(result);
+        if (lines.size() < 2 || !lines.get(0).equals(LISTS_HEADER) || !lines.get(lines.size() - 1).equals("E")) return "wrote a result that does not start and end as it writes it";
+        for (String line : lines.subList(1, lines.size() - 1)) {
+            java.util.regex.Matcher t = REACH.matcher(line);
+            int i = t.matches() ? Integer.parseInt(t.group(1)) : -1;
+            if (i < 0 || i >= files || t.group(3).startsWith("ok ") && !names(t.group(3).split(" ", 3)[2])) return "wrote a line in its result that cannot be read";
+            String[] two = said.computeIfAbsent(i, k -> new String[2]);
+            int k = Integer.parseInt(t.group(2));
+            if (two[k] != null) return "wrote a line in its result that cannot be read";
+            two[k] = t.group(3);
+        }
+        for (int i = 0; i < files; i++) if (!said.containsKey(i) || said.get(i)[0] == null || said.get(i)[1] == null) return "gave no result for a file";
+        return null;
+    }
+
+    // A map of names to hashes, as the measure writes it.
+    private static boolean names(String json) {
+        return quiet(json) instanceof Map<?, ?> m && m.entrySet().stream().allMatch(e -> e.getKey() instanceof String n && n.matches("[A-Za-z]{1,60}")
+                && e.getValue() instanceof String h && h.matches("[0-9a-f]{64}"));
     }
 
     private static boolean fails(String said) {

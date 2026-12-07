@@ -1,0 +1,6 @@
+{
+  "extends": [
+    "./config/recommended.json",
+    "./config/node20.json"
+  ]
+}

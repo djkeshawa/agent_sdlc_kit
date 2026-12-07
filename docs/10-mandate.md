@@ -341,6 +341,29 @@ names them. The check reads two kinds, in the files as they are before the chang
   folder reads a chain otherwise, as in a workspace whose `node_modules` link a package of your
   repository.
 
+  An `extends` that is a list has one more trap. tsconfck turns the list round in what it keeps of
+  the file each time a chain reaches it, so it reads the list in one order and then in the other.
+  Say `tsconfig.base.json` extends `["./config/recommended.json", "./config/node20.json"]`, which
+  set `target` to ES2016 and ES2022, and `src/tsconfig.json` and `lib/tsconfig.json` both extend
+  it: the folder Vite compiles first gets ES2022, the other ES2016, and which comes first depends
+  on the tests and how they are scheduled, which a change can alter. So where the probe's record of the code before the change shows a list
+  file reached more than once (each extends that leads to it, and once more where it is a folder's
+  own `tsconfig.json`), the check measures it in one more short process (about 0.14 seconds for
+  one file): two roots of its own extend the file one after the other, and the check compares, by
+  hashes, the options Vite hands esbuild the first and the second time. The same: nothing is said.
+  Different: the line is `unknown` and names the file and the options that differ, by name only:
+  `tsconfig.base.json (tsconfck, which Vite bundles, turns round the list of files this file
+  extends each time a chain reaches it, ...: the two orders give Vite other compile options
+  (target), ...)`. The way out: set that option in the list file itself (its own
+  `compilerOptions` win over what it extends, in either order); then both reaches agree and the
+  check is silent. The measure covers the options Vite hands esbuild, not `include`, `exclude` or
+  `files`; a plugin with a tsconfck of its own, and Vite's dependency optimiser (off in Vitest by
+  default), are outside it. The check does not know in which folders your tests compile
+  TypeScript, so such a list is `unknown` even where no TypeScript is compiled; and it counts the
+  reaches, not whether their order can change, so a chain that reaches the file twice by itself,
+  or a `tsconfig.json` whose `references` each extend it, is `unknown` too, though there each
+  folder gets the same options in every run.
+
   Two gates keep the change's code out of the start, one in each loader: a hook of the check's own
   in Node, and a plugin of the check's own in Vite, which reads files that Node does not see (a
   configuration or a package written in TypeScript). Each writes down every file it is asked for.

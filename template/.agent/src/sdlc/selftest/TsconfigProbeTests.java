@@ -54,6 +54,14 @@ final class TsconfigProbeTests {
     private static UnaryOperator<List<String>> tweak = UnaryOperator.identity();
     private static Consumer<Call> seen = c -> {};
 
+    // What the stand-in of the measure of the lists was given each time, and how it ends.
+    private record Measure(List<String> files, String hooks, Map<String, String> env, boolean emptyCwd, Path scratch) {}
+
+    private static final List<Measure> measures = new ArrayList<>();
+    private static String listsLoaded = "";
+    private static int listsExit;
+    private static UnaryOperator<List<String>> listsTweak = UnaryOperator.identity();
+
     private static final String VITE = "/sdlc-nowhere/node_modules/vite/dist/node/index.js";
     private static final String HOW = "Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs";
     private static final String OTHER = "Vite resolves or reads other files there, or files that hold other things";
@@ -83,6 +91,7 @@ final class TsconfigProbeTests {
             workingFolder(repo);
             configuration(repo);
             failures(repo);
+            lists(repo);
             TsconfigProbe.prober = real;
             node(repo, real);
         } finally {
@@ -102,6 +111,10 @@ final class TsconfigProbeTests {
         exit = 0;
         tweak = UnaryOperator.identity();
         seen = c -> {};
+        measures.clear();
+        listsLoaded = "";
+        listsExit = 0;
+        listsTweak = UnaryOperator.identity();
     }
 
     // The start's account: the chain of each folder of the copy, read ("web") or broken with tsconfck's code ("!web"), and Vite's own file.
@@ -119,6 +132,7 @@ final class TsconfigProbeTests {
 
     private static String verdict(Path repo, VitestStartTests.Step step) throws IOException {
         calls.clear();
+        measures.clear();
         synchronized (events) {
             events.clear();
         }
@@ -384,6 +398,117 @@ final class TsconfigProbeTests {
         }
     }
 
+    private static final String LIST = " (tsconfck, which Vite bundles, turns round the list of files this file extends each time a chain reaches it, so that it reads the "
+            + "list in one order and then in the other, and the code before the change reaches it ";
+    private static final String ORDERS = ", so the options of a folder depend on which folder Vite compiles first, and the check cannot say which the tests ran with)";
+
+    private static String orders(String file, int times, String names) {
+        return unknown(file + LIST + times + " times: the two orders give Vite other compile options (" + names + ")" + ORDERS);
+    }
+
+    // A file whose extends is a list, reached more than once in the code before the change: tsconfck turns the list round each time, so the folders
+    // that reach it get its members in either order. Measured by two roots of the check's own that extend it, one after the other, in a process of
+    // its own: where the two give esbuild other options, obligation 2 is unknown, naming the file and the options; else silent. A list reached once,
+    // or none, is not measured.
+    private static void lists(Path repo) throws IOException {
+        write(repo, "base.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
+        write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2016\"}}\n");
+        write(repo, "y.json", "{\"compilerOptions\":{\"target\":\"es2022\",\"strict\":true}}\n");
+        write(repo, "apps/a/tsconfig.json", "{\"extends\":\"../../base.json\"}\n");
+        write(repo, "apps/b/tsconfig.json", "{\"extends\":\"../../base.json\"}\n");
+        commit(repo, "a list that two folders reach");
+        try {
+            reset();
+            vitestSays(says(VITE, "apps/a", "apps/b"));
+            String two = verdict(repo, r -> {});
+            Measure m = measures.isEmpty() ? null : measures.get(0);
+            check("tsconfig probe lists: a list reached by two folders whose members give other targets makes obligation 2 unknown, naming the file, how often it "
+                    + "is reached and the option, and no test runs", two.equals(orders("base.json", 2, "target")) && events.stream().noneMatch(e -> e.startsWith("run ")));
+            check("tsconfig probe lists: it is measured once, after the probe, in a process of its own: an empty folder, a temporary folder of its own that holds "
+                    + "its roots, esbuild without worker threads, the probe's refusals and esbuild's transform seen as Vite finds it", measures.size() == 1 && m.emptyCwd()
+                    && m.files().size() == 1 && m.files().get(0).endsWith("/" + calls.get(0).roots().get(3).toFile().getName() + "/base.json")
+                    && m.env().get("ESBUILD_WORKER_THREADS").equals("0")
+                    && m.scratch().startsWith(Path.of(m.env().get("TMPDIR"))) && m.hooks().contains("wrap = " + Json.quote(VITE) + ",")
+                    && m.hooks().contains("registerHooks") && calls.get(0).hooks().contains("wrap = null,"));
+            vitestSays(says(VITE, "apps/a"));
+            check("tsconfig probe lists: the same list reached by one folder only is read in one order: obligation 2 stays satisfied, with no measure",
+                    verdict(repo, r -> {}).startsWith("satisfied") && measures.isEmpty());
+            vitestSays(says(VITE, "apps/a", "apps/b"));
+            write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2022\"}}\n");
+            commit(repo, "members that agree on what esbuild gets");
+            check("tsconfig probe lists: members that differ only in an option Vite does not hand esbuild give the same options in either order: obligation 2 "
+                    + "stays satisfied", verdict(repo, r -> {}).startsWith("satisfied") && measures.size() == 1);
+            listsTweak = l -> l.stream().map(x -> x.startsWith("T 0 0 ") ? "T 0 0 ok " + "0".repeat(64) + " {}" : x.startsWith("T 0 1 ") ? "T 0 1 ok " + "1".repeat(64)
+                    + " {\"sourceMap\":\"" + "2".repeat(64) + "\"}" : x).toList();
+            check("tsconfig probe lists: where an option outside those the check knows differs, the line says another option", verdict(repo, r -> {})
+                    .equals(orders("base.json", 2, "another option")));
+            listsTweak = l -> l.stream().map(x -> x.startsWith("T 0 0 ") ? "T 0 0 ok " + "0".repeat(64) + " {}" : x.startsWith("T 0 1 ") ? "T 0 1 ok " + "1".repeat(64)
+                    + " {}" : x).toList();
+            check("tsconfig probe lists: and so it does where what esbuild gets differs outside the compiler options", verdict(repo, r -> {})
+                    .equals(orders("base.json", 2, "another option")));
+            String cannot = "base.json" + LIST + "2 times, and the check could not measure whether the two orders give Vite other compile options: ";
+            Map<String, Runnable> faults = new java.util.LinkedHashMap<>();
+            faults.put("the measure ended with exit 3", () -> listsExit = 3);
+            faults.put("the measure did not end within ", () -> listsExit = 124);
+            faults.put("the measure was to load /sdlc-nowhere/x.mjs, which the check does not let it load (only an installed package, before it reads the stand-ins)",
+                    () -> listsLoaded = "X \"/sdlc-nowhere/x.mjs\"\n");
+            faults.put("the measure wrote a result that does not start and end as it writes it", () -> listsTweak = l -> l.subList(0, l.size() - 1));
+            faults.put("the measure gave no result for a file", () -> listsTweak = l -> l.stream().filter(x -> !x.startsWith("T 0 1 ")).toList());
+            faults.put("the measure wrote a line in its result that cannot be read", () -> listsTweak = l -> plus(l, "T 7 0 unseen"));
+            faults.put("the measure wrote a line in its result that cannot be read (twice)", () -> listsTweak = l -> plus(l, "T 0 0 unseen"));
+            faults.put("the measure wrote a line in its result that cannot be read (a value)", () -> listsTweak = l -> l.stream().map(x -> x.startsWith("T 0 0 ")
+                    ? "T 0 0 ok " + "0".repeat(64) + " {\"target\":\"es2022\"}" : x).toList());
+            faults.put("the first time, Vite did not hand esbuild's transform the stand-in", () -> listsTweak = l -> l.stream().map(x -> x.startsWith("T 0 0 ")
+                    ? "T 0 0 unseen" : x).toList());
+            faults.put("the second time, Vite failed on the stand-in that extends it (EXTENDS_RESOLVE)", () -> listsTweak = l -> l.stream().map(x -> x.startsWith("T 0 1 ")
+                    ? "T 0 1 fail EXTENDS_RESOLVE" : x).toList());
+            for (Map.Entry<String, Runnable> f : faults.entrySet()) {
+                reset();
+                vitestSays(says(VITE, "apps/a", "apps/b"));
+                f.getValue().run();
+                check("tsconfig probe lists: " + f.getKey() + ": obligation 2 is unknown, and says so", verdict(repo, r -> {}).startsWith(unknown(cannot + f.getKey()
+                        .replaceFirst(" \\((twice|a value)\\)$", "")).stripTrailing()));
+            }
+            reset();
+            vitestSays(says(VITE, "apps/a", "apps/b"));
+            write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2016\"}}\n");
+            write(repo, "base.json", "{\"extends\":[\"./x.json\",\"./y.json\"],\"compilerOptions\":{\"target\":\"es2022\"}}\n");
+            commit(repo, "a list file that sets the option itself");
+            check("tsconfig probe lists: a list file that sets the option itself wins over what it extends, in either order: obligation 2 stays satisfied",
+                    verdict(repo, r -> {}).startsWith("satisfied") && measures.size() == 1);
+            write(repo, "base.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
+            write(repo, "mid.json", "{\"extends\":\"./base.json\"}\n");
+            write(repo, "apps/a/tsconfig.json", "{\"extends\":\"../../mid.json\"}\n");
+            write(repo, "apps/b/tsconfig.json", "{\"extends\":\"../../mid.json\"}\n");
+            commit(repo, "a file without a list that extends one with a list");
+            check("tsconfig probe lists: where both folders reach the list through a file without one, obligation 2 is unknown, naming the file with the list",
+                    verdict(repo, r -> {}).equals(orders("base.json", 2, "target")) && measures.size() == 1 && measures.get(0).files().size() == 1);
+            git(repo, "rm", "-q", "mid.json", "apps/b/tsconfig.json");
+            write(repo, "tsconfig.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
+            write(repo, "apps/a/tsconfig.json", "{\"extends\":\"../../tsconfig.json\"}\n");
+            commit(repo, "a top tsconfig.json with a list that a folder's own extends");
+            vitestSays(says(VITE, "", "apps/a"));
+            check("tsconfig probe lists: a top tsconfig.json with a list, which Vite takes for the top folder and reaches again through a folder's own that extends "
+                    + "it, makes obligation 2 unknown, naming it", verdict(repo, r -> {}).equals(orders("tsconfig.json", 2, "target")));
+            git(repo, "rm", "-q", "tsconfig.json");
+            commit(repo, "no top tsconfig.json");
+            write(repo, "node_modules/@t/cfg/base.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
+            write(repo, "node_modules/@t/cfg/x.json", "{\"compilerOptions\":{\"jsx\":\"preserve\"}}\n");
+            write(repo, "node_modules/@t/cfg/y.json", "{\"compilerOptions\":{\"jsx\":\"react\",\"target\":\"es2022\"}}\n");
+            write(repo, "apps/a/tsconfig.json", "{\"extends\":\"@t/cfg/base.json\"}\n");
+            write(repo, "apps/b/tsconfig.json", "{\"extends\":\"@t/cfg/base.json\"}\n");
+            commit(repo, "a list in an installed package that two folders reach");
+            vitestSays(says(VITE, "apps/a", "apps/b"));
+            check("tsconfig probe lists: a list file of an installed package that two folders reach is measured as well, named in the working folder",
+                    verdict(repo, r -> {}).equals(orders("node_modules/@t/cfg/base.json", 2, "jsx")));
+        } finally {
+            reset();
+            if (Files.exists(repo.resolve("node_modules/@t"))) delete(repo.resolve("node_modules/@t"));
+            git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "mid.json", "tsconfig.json");
+            commit(repo, "no list");
+        }
+    }
+
     private static List<String> plus(List<String> lines, String more) {
         List<String> out = new ArrayList<>(lines.subList(0, lines.size() - 1));
         out.add(more);
@@ -405,6 +530,8 @@ final class TsconfigProbeTests {
             Path plain = dir.resolve("inst/node_modules/vite-plain/index.mjs");
             write(dir, "inst/node_modules/vite/index.mjs", FAKE_VITE);
             write(dir, "inst/node_modules/other/index.mjs", "export const x = 1;\n");
+            write(dir, "inst/node_modules/esbuild/package.json", "{\"name\":\"esbuild\",\"main\":\"lib/main.js\"}\n");
+            write(dir, "inst/node_modules/esbuild/lib/main.js", FAKE_ESBUILD);
             write(dir, "plain/helper.mjs", "export const y = 1;\n");
             write(dir, "inst/node_modules/vite-plain/index.mjs", "import " + Json.quote(dir.resolve("plain/helper.mjs").toUri().toString()) + ";\n" + FAKE_VITE);
             TsconfigProbe.prober = (cwd, hooks, script, env, timeout) -> {
@@ -454,6 +581,9 @@ final class TsconfigProbeTests {
             check("tsconfig probe: in Node, and so it is where the change adds a file of that very name", verdict(repo, r -> write(r, "apps/web/base", "{}\n"))
                     .equals(unknown("apps/web (" + AFTER + OTHER + ")")));
             check("tsconfig probe: in Node, a change of the code alone leaves such a chain as it was: obligation 2 stays satisfied", verdict(repo, r -> {}).startsWith("satisfied"));
+            git(repo, "rm", "-rq", "apps");
+            commit(repo, "no chain");
+            nodeLists(repo, vite, results);
         } finally {
             TsconfigProbe.prober = real;
             delete(dir);
@@ -461,6 +591,34 @@ final class TsconfigProbeTests {
                 git(repo, "rm", "-rq", "apps");
                 commit(repo, "no chain");
             }
+        }
+    }
+
+    // The measure of the lists in Node: Vite hands esbuild's transform other options the second time a chain reaches the list; only hashes leave it.
+    private static void nodeLists(Path repo, Path vite, List<String> results) throws IOException {
+        write(repo, "base.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
+        write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2016\"}}\n");
+        write(repo, "y.json", "{\"compilerOptions\":{\"target\":\"es2022\"}}\n");
+        write(repo, "apps/a/tsconfig.json", "{\"extends\":\"../../base.json\"}\n");
+        write(repo, "apps/b/tsconfig.json", "{\"extends\":\"../../base.json\"}\n");
+        commit(repo, "a list that two folders reach");
+        try {
+            vitestSays(says(vite.toString(), "apps/a", "apps/b"));
+            results.clear();
+            String v = verdict(repo, r -> {});
+            String measured = results.size() == 2 ? results.get(1) : "";
+            check("tsconfig probe lists: in Node, a list that two folders reach, whose members give other targets, makes obligation 2 unknown, naming the file and "
+                    + "the option", v.equals(orders("base.json", 2, "target")));
+            check("tsconfig probe lists: in Node, only hashes of the options leave the measure, never a value", measured.startsWith("sdlc-tsconfig-lists 1\nT 0 0 ok ")
+                    && measured.contains("\nT 0 1 ok ") && measured.endsWith("\nE\n") && !measured.contains("es20"));
+            write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2022\"}}\n");
+            commit(repo, "members that agree");
+            results.clear();
+            check("tsconfig probe lists: in Node, members that agree give the same options in either order: obligation 2 stays satisfied", verdict(repo, r -> {})
+                    .startsWith("satisfied") && results.size() == 2);
+        } finally {
+            git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json");
+            commit(repo, "no list");
         }
     }
 
@@ -480,34 +638,59 @@ final class TsconfigProbeTests {
         check("tsconfig probe: in Node, and a root whose own file holds other things reads otherwise", differ.size() == 2 && !differ.get(0).equals(differ.get(1)));
     }
 
-    // A Vite of the probe's own: transformWithEsbuild reads the tsconfig.json of the file's folder and what it extends, as tsconfck does, each file
-    // once for the process, and throws tsconfck's errors, whose message echoes what a file holds.
+    // A Vite of the probe's own: transformWithEsbuild reads the tsconfig.json of the file's folder and what it extends, as tsconfck does: each file
+    // once for a cache (the process's, or one of a config of its own), each extends resolved every time a chain reaches it, a list turned round in
+    // what the cache keeps each time an extends reaches it; tsconfck's errors, whose message echoes what a file holds; and some of the options it
+    // takes handed to esbuild's transform.
     private static final String FAKE_VITE = """
             import { promises } from 'node:fs';
             import { createRequire } from 'node:module';
             import { dirname, join } from 'node:path';
+            import { transform } from 'esbuild';
             const fail = (code, message, file) => Object.assign(new Error(message), { code, tsconfigFile: file });
-            const cache = new Map();
-            const parse = (file, seen) => {
-              if (!cache.has(file)) cache.set(file, chain(file, seen));
-              return cache.get(file);
+            const TAKEN = ['jsx', 'target', 'useDefineForClassFields'];
+            const caches = new WeakMap(), shared = { files: new Map(), roots: new Map() };
+            const cacheOf = (config) => {
+              if (config === undefined) return shared;
+              if (!caches.has(config)) caches.set(config, { files: new Map(), roots: new Map() });
+              return caches.get(config);
             };
-            const chain = async (file, seen) => {
-              let text, json;
-              try { text = await promises.readFile(file, 'utf8'); } catch { throw fail('PARSE_FILE', 'cannot read ' + file, file); }
-              try { json = JSON.parse(text); } catch { throw fail('PARSE_FILE', 'parsing ' + file + ' failed: ' + text, file); }
-              if (typeof json.load === 'string') await import(json.load);
-              if (typeof json.extends !== 'string') return;
-              let to;
-              try { to = createRequire(file).resolve(json.extends); } catch { throw fail('EXTENDS_RESOLVE', 'failed to resolve "extends":"' + json.extends + '" in ' + file, file); }
-              if (seen.includes(to)) throw fail('EXTENDS_CIRCULAR', 'circular', file);
-              await parse(to, [...seen, to]);
+            const parseFile = (file, cache) => {
+              if (!cache.files.has(file)) cache.files.set(file, (async () => {
+                let text, json;
+                try { text = await promises.readFile(file, 'utf8'); } catch { throw fail('PARSE_FILE', 'cannot read ' + file, file); }
+                try { json = JSON.parse(text); } catch { throw fail('PARSE_FILE', 'parsing ' + file + ' failed: ' + text, file); }
+                if (typeof json.load === 'string') await import(json.load);
+                return { tsconfig: json };
+              })());
+              return cache.files.get(file);
+            };
+            const chain = async (file, cache, seen, root) => {
+              const kept = (await parseFile(file, cache)).tsconfig, t = root ? JSON.parse(JSON.stringify(kept)) : kept;
+              const list = t.extends === undefined ? [] : Array.isArray(t.extends) ? t.extends.reverse() : [t.extends], out = {};
+              for (const ext of [...list].reverse()) {
+                if (typeof ext !== 'string') continue;
+                let to;
+                try { to = createRequire(file).resolve(ext); } catch { throw fail('EXTENDS_RESOLVE', 'failed to resolve "extends":"' + ext + '" in ' + file, file); }
+                if (seen.includes(to)) throw fail('EXTENDS_CIRCULAR', 'circular', file);
+                Object.assign(out, await chain(to, cache, [...seen, to], false));
+              }
+              return Object.assign(out, t.compilerOptions);
             };
             export const version = '7.3.8';
-            export async function transformWithEsbuild(code, file) {
-              if (!file.endsWith('.js')) await parse(join(dirname(file), 'tsconfig.json'), []);
-              return { code };
+            export async function transformWithEsbuild(code, file, options, inMap, config) {
+              if (file.endsWith('.js')) return { code };
+              const cache = cacheOf(config), at = join(dirname(file), 'tsconfig.json');
+              if (!cache.roots.has(at)) cache.roots.set(at, chain(at, cache, [], true));
+              const all = await cache.roots.get(at), compilerOptions = {};
+              for (const k of TAKEN) if (k in all) compilerOptions[k] = all[k];
+              return transform(code, { sourcemap: true, sourcefile: file, loader: 'ts', tsconfigRaw: { compilerOptions } });
             }
+            """;
+
+    private static final String FAKE_ESBUILD = """
+            exports.version = '0.0.0';
+            exports.transform = async function (code, options) { return { code, map: '' }; };
             """;
 
     // The stand-in of the probe: each chain read from the disk as tsconfck reads it, the nearest tsconfig.json at or above the folder in the root,
@@ -515,6 +698,7 @@ final class TsconfigProbeTests {
     // read; the list of what it loaded, and its result, as the probe writes them.
     private static Proc standIn(Path cwd, Path hooks, Path script, Map<String, String> env, int timeout) {
         String s = read(script), h = read(hooks);
+        if (s.contains("'sdlc-tsconfig-lists 1'")) return listsStandIn(cwd, hooks, script, env);
         List<Path> roots = Json.list(Json.parseStrict(after(s, "roots"))).stream().map(o -> Path.of((String) o)).toList();
         List<String> folders = Json.list(Json.parseStrict(after(s, "folders"))).stream().map(o -> (String) o).toList();
         String[] list = cwd.toFile().list();
@@ -525,12 +709,12 @@ final class TsconfigProbeTests {
         }
         seen.accept(call);
         List<String> out = new ArrayList<>(List.of("sdlc-tsconfig-probe 1"));
-        Map<Path, String> cache = new HashMap<>();
+        Map<Path, String> cache = new HashMap<>(), texts = new HashMap<>();
         for (int i = 0; i < roots.size(); i++) {
             for (int j = 0; j < folders.size(); j++) {
                 List<String> record = new ArrayList<>();
                 Path file = nearest(roots.get(i), roots.get(i).resolve(folders.get(j)));
-                out.add("O " + i + " " + j + " " + (file == null ? "ok" : parse(file, record, cache, new ArrayList<>())));
+                out.add("O " + i + " " + j + " " + (file == null ? "ok" : parse(file, record, cache, texts)));
                 String at = i + " " + j + " ";
                 for (String r : record) if (r.startsWith("V ")) out.add("V " + at + r.substring(2));
                 for (String r : record) if (r.startsWith("H ")) out.add("H " + at + r.substring(2));
@@ -551,39 +735,97 @@ final class TsconfigProbeTests {
         return null;
     }
 
-    // What tsconfck makes of the chain from this file: ok, or its code; each read and resolution written into the record, unless the file was read
-    // before in this process.
-    private static String parse(Path file, List<String> record, Map<Path, String> cache, List<Path> seen) {
+    // What tsconfck makes of the chain from this file: ok, or its code. A file it took as a folder's own is taken once for the process; each file is
+    // read once for the process, and each extends resolved every time a chain reaches it, as tsconfck does.
+    private static String parse(Path file, List<String> record, Map<Path, String> cache, Map<Path, String> texts) {
         String known = cache.get(file);
         if (known != null) return known;
-        String said = chain(file, record, cache, seen);
+        String said = chain(file, record, texts, new ArrayList<>());
         cache.put(file, said);
         return said;
     }
 
-    private static String chain(Path at, List<String> record, Map<Path, String> cache, List<Path> seen) {
-        String text;
-        try {
-            text = Files.readString(at);
-            record.add("H " + Json.write(Arrays.asList(at.toString(), sha(text))));
-        } catch (IOException e) {
-            record.add("H " + Json.write(Arrays.asList(at.toString(), "!ENOENT")));
-            return "fail PARSE_FILE";
+    private static String chain(Path at, List<String> record, Map<Path, String> texts, List<Path> seen) {
+        if (!texts.containsKey(at)) {
+            try {
+                String text = Files.readString(at);
+                record.add("H " + Json.write(Arrays.asList(at.toString(), sha(text))));
+                texts.put(at, text);
+            } catch (IOException e) {
+                record.add("H " + Json.write(Arrays.asList(at.toString(), "!ENOENT")));
+                texts.put(at, null);
+            }
         }
+        String text = texts.get(at);
+        if (text == null) return "fail PARSE_FILE";
         Object json;
         try {
             json = Json.parseStrict(text);
         } catch (RuntimeException e) {
             return "fail PARSE_FILE";
         }
-        if (!(json instanceof Map<?, ?> m) || !(m.get("extends") instanceof String ext)) return "ok";
-        Path to = resolve(ext, at.getParent());
-        record.add("V " + Json.write(Arrays.asList(at.toString(), sha(ext), to == null ? null : to.toString())));
-        if (to == null) return "fail EXTENDS_RESOLVE";
-        if (seen.contains(to)) return "fail EXTENDS_CIRCULAR";
-        List<Path> further = new ArrayList<>(seen);
-        further.add(to);
-        return parse(to, record, cache, further);
+        if (!(json instanceof Map<?, ?> m)) return "ok";
+        for (String ext : extended(m)) {
+            Path to = resolve(ext, at.getParent());
+            record.add("V " + Json.write(Arrays.asList(at.toString(), sha(ext), to == null ? null : to.toString())));
+            if (to == null) return "fail EXTENDS_RESOLVE";
+            if (seen.contains(to)) return "fail EXTENDS_CIRCULAR";
+            List<Path> further = new ArrayList<>(seen);
+            further.add(to);
+            String said = chain(to, record, texts, further);
+            if (!said.equals("ok")) return said;
+        }
+        return "ok";
+    }
+
+    private static List<String> extended(Map<?, ?> m) {
+        if (m.get("extends") instanceof String ext) return List.of(ext);
+        if (m.get("extends") instanceof List<?> l) return l.stream().filter(String.class::isInstance).map(String.class::cast).toList();
+        return List.of();
+    }
+
+    // The stand-in of the measure of the lists: for each file, the options Vite hands esbuild the first and the second time a chain reaches it, as
+    // tsconfck reads them (a list turned round each time it is reached, its first member winning the second time), of the options Vite takes.
+    private static Proc listsStandIn(Path cwd, Path hooks, Path script, Map<String, String> env) {
+        String s = read(script), h = read(hooks);
+        List<String> files = Json.list(Json.parseStrict(after(s, "files"))).stream().map(o -> (String) o).toList();
+        String[] list = cwd.toFile().list();
+        measures.add(new Measure(files, h, env, list != null && list.length == 0, Path.of(quoted(s, "scratch"))));
+        List<String> out = new ArrayList<>(List.of("sdlc-tsconfig-lists 1"));
+        for (int i = 0; i < files.size(); i++) {
+            Map<Path, Integer> reaches = new HashMap<>();
+            for (int k = 0; k < 2; k++) {
+                Map<String, Object> options = new java.util.TreeMap<>(options(Path.of(files.get(i)), reaches));
+                options.keySet().retainAll(TAKEN);
+                Map<String, Object> names = new java.util.TreeMap<>();
+                for (Map.Entry<String, Object> o : options.entrySet()) names.put(o.getKey(), sha(Json.write(o.getValue())));
+                out.add("T " + i + " " + k + " ok " + sha(Json.write(options)) + " " + Json.write(names));
+            }
+        }
+        out.add("E");
+        try {
+            Files.writeString(Path.of(quoted(s, "resultTo")), String.join("\n", listsTweak.apply(out)) + "\n");
+            Files.writeString(Path.of(quoted(h, "to")), "sdlc-tsconfig-probe 1\nS \"probe\"\n" + listsLoaded);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return new Proc(listsExit, "", "");
+    }
+
+    // Some of the options Vite takes from a tsconfig.json for esbuild.
+    private static final List<String> TAKEN = List.of("experimentalDecorators", "jsx", "target", "useDefineForClassFields");
+
+    private static Map<String, Object> options(Path at, Map<Path, Integer> reaches) {
+        Map<String, Object> out = new HashMap<>();
+        if (!(Json.parseStrict(read(at)) instanceof Map<?, ?> m)) return out;
+        List<String> members = new ArrayList<>(extended(m));
+        if (m.get("extends") instanceof List<?> && reaches.merge(at, 1, Integer::sum) % 2 == 0) java.util.Collections.reverse(members);
+        for (String ext : members) {
+            Path to = resolve(ext, at.getParent());
+            if (to != null) out.putAll(options(to, reaches));
+        }
+        if (m.get("compilerOptions") instanceof Map<?, ?> own) for (Map.Entry<?, ?> e : own.entrySet()) out.put((String) e.getKey(), e.getValue());
+        return out;
     }
 
     // As require.resolve: a relative path from the folder, a name from each node_modules from the folder up; the file, or it with .js or .json; its real path.

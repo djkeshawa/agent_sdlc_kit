@@ -1,0 +1,26 @@
+{
+  "title": "A list in extends, reached from two folders, in a file that sets target itself",
+  "shows": "The same chains, and tsconfig.base.json sets target to ES2022 itself, which wins over what it extends in either order: both orders give esbuild the same options, and the measure is silent. The change breaks the price: obligation 2 is satisfied and not unknown, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "Each chain, measured."
+  ],
+  "mandate": "vitest-start-tsconfig-list-order-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}
