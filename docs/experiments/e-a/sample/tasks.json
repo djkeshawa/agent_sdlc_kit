@@ -1,0 +1,6 @@
+{
+ "note": "The made-up task of the self-check, in the shape of docs/experiments/e-a-tasks.json.",
+ "selected": [
+  {"id": "sample_fix4_induce2", "track": "fix", "repo": "example/tally", "build": "maven", "base_commit": "c0df4965e81feae9a5270843c59ea714fece4e4b", "has_test_change": true}
+ ]
+}

@@ -1,0 +1,10 @@
+# A made-up task for the self-check of the E-A harness. Only base_commit is read.
+schema_version = "1.1"
+
+[task]
+name = "sample/sample_fix4_induce2"
+description = "SAMPLE-GROUND-TRUTH: the mean of an empty tally divides by zero."
+
+[metadata]
+repository = "example/tally"
+base_commit = "c0df4965e81feae9a5270843c59ea714fece4e4b"

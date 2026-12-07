@@ -1,0 +1,54 @@
+diff --git a/src/main/java/com/example/tally/Report.java b/src/main/java/com/example/tally/Report.java
+index deb1343..de7130b 100644
+--- a/src/main/java/com/example/tally/Report.java
++++ b/src/main/java/com/example/tally/Report.java
+@@ -8,6 +8,6 @@ public final class Report {
+         if (tally.isEmpty()) {
+             return "nothing was added";
+         }
+-        return tally.count() + " numbers, sum " + tally.sum() + ", largest " + tally.largest();
++        return tally.count() + " numbers, sum " + tally.sum() + ", largest " + tally.largest() + ", mean " + tally.mean();
+     }
+ }
+diff --git a/src/main/java/com/example/tally/Tally.java b/src/main/java/com/example/tally/Tally.java
+index 970ea2a..2e0a835 100644
+--- a/src/main/java/com/example/tally/Tally.java
++++ b/src/main/java/com/example/tally/Tally.java
+@@ -3,7 +3,7 @@ package com.example.tally;
+ import java.util.ArrayList;
+ import java.util.List;
+ 
+-/** Numbers that were added, in the order they came. */
++/** Numbers that were added, in the order they came, and their mean. */
+ public final class Tally {
+     private final List<Integer> numbers = new ArrayList<>();
+ 
+@@ -34,4 +34,9 @@ public final class Tally {
+     public boolean isEmpty() {
+         return numbers.isEmpty();
+     }
++
++    /** The mean of the numbers, rounded down. */
++    public int mean() {
++        return sum() / count();
++    }
+ }
+diff --git a/src/test/java/com/example/tally/TallyTest.java b/src/test/java/com/example/tally/TallyTest.java
+index bdf0826..3c4ec13 100644
+--- a/src/test/java/com/example/tally/TallyTest.java
++++ b/src/test/java/com/example/tally/TallyTest.java
+@@ -30,4 +30,14 @@ class TallyTest {
+         assertTrue(new Tally().isEmpty());
+         assertEquals("nothing was added", Report.line(new Tally()));
+     }
++
++    @Test
++    void meanOfThreeNumbers() {
++        Tally tally = new Tally();
++        tally.add(2);
++        tally.add(3);
++        tally.add(7);
++        assertEquals(4, tally.mean());
++        assertEquals("3 numbers, sum 12, largest 7, mean 4", Report.line(tally));
++    }
+ }

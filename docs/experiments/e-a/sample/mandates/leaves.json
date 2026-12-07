@@ -1,0 +1,7 @@
+{
+  "mandate": "v0",
+  "id": "leaves",
+  "intent": "A tally can report the mean of its numbers",
+  "scope": { "paths": ["src/main/java/com/example/tally/Tally.java"] },
+  "oracle": { "scenarios": ["src/test/java/com/example/tally/TallyTest.java#meanOfThreeNumbers"] }
+}

@@ -1,0 +1,7 @@
+{
+  "mandate": "v0",
+  "id": "stays-inside",
+  "intent": "A tally can report the mean of its numbers, and the report line shows it",
+  "scope": { "paths": ["src/main/java/com/example/tally/**", "src/test/java/com/example/tally/**"] },
+  "oracle": { "scenarios": ["src/test/java/com/example/tally/TallyTest.java#meanOfThreeNumbers"] }
+}
