@@ -1,11 +1,12 @@
 # The least number of self tests that must pass, on Linux with node on the PATH.
 # It stands against self tests that are lost without anyone seeing it: a test class that is no
 # longer called, a block that returns early. Raise it when self tests are added; lower it only
-# with the reason written here. The measured count was 2783 on 2026-12-08 on a machine with
-# node, not as root (two self tests of a rules file do not run as root, so 2781 there); the floor
-# is that count as root. Without node 2631 run (computed: 2489 before, and the 9 tests of the
-# used-up wording, the 66 of the label for an edited tool, the 62 of the names in config apply
-# and the 5 of a link to a path of Windows, which need no node), below the floor: the floor
+# with the reason written here. The measured count was 3113 on 2026-12-08 on a machine with
+# node, not as root (two self tests of a rules file do not run as root, so 3111 there); the floor
+# is that count as root. Without node 2961 run (computed: 2489 before, and the 9 tests of the
+# used-up wording, the 66 of the label for an edited tool, the 62 of the names in config apply,
+# the 5 of a link to a path of Windows, the 111 of the approval rule, the 131 of the review mode
+# and the part of a change, and the 88 of check --landed, which need no node), below the floor: the floor
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
 # tests. One line with digits only.
-2781
+3111
