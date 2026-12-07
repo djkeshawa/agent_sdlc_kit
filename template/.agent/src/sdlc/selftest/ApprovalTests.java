@@ -33,6 +33,8 @@ final class ApprovalTests {
     private static final String V1 = "{\"mandate\":\"v0\",\"id\":\"fix\",\"intent\":\"The fix is applied\",\"scope\":{\"paths\":[\"src/**\"]}}\n";
     private static final String V2 = "{\"mandate\":\"v0\",\"id\":\"fix\",\"intent\":\"The fix is applied\",\"failsIf\":\"the old total shows\",\"scope\":{\"paths\":[\"src/**\"]}}\n";
     private static final long AUTHOR = 1, LEAD = 2, OTHER = 3;
+    // paths.main, paths.protected and paths.ask of the rules at the base tip, together.
+    private static final List<String> NOT_TESTS = List.of("**/src/main/**", ".agent/**", "pom.xml");
 
     private static Path repo, files;
     // base: the merge base; tip: the base branch later; a: the mandate and its locked test; f: the lead's own commit to the mandate alone; w: the work.
@@ -59,6 +61,9 @@ final class ApprovalTests {
             work();
             authors();
             replaceRefs();
+            riding();
+            names();
+            cap();
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
@@ -76,7 +81,7 @@ final class ApprovalTests {
         git("update-ref", "refs/remotes/origin/main", tip);
         fixBlob = rev(w + ":" + FIX);
         prodBlob = rev(w + ":" + PROD);
-        ground = new Ground("refs/remotes/origin/main", "main", w, "fix", Map.of(FIX, fixBlob), List.of("**/src/test/**"), List.of("ci-robot"));
+        ground = new Ground("refs/remotes/origin/main", "main", w, "fix", Map.of(FIX, fixBlob), List.of("**/src/test/**"), NOT_TESTS, List.of("ci-robot"));
     }
 
     // The two files of the host given together, or neither: the report says the approval is not checked, word for word as before.
@@ -223,11 +228,27 @@ final class ApprovalTests {
         Outcome other = judge(pull(w), ok.replace(URL, URL.replace("/7", "/8")));
         check("approval: H5, a review of another pull request in the file makes it unknown, as the file may be stale or of another pull request",
                 unknown(other, "of another pull request") && other.reviews().isEmpty());
-        check("approval: a pull request file that names another head than the commit read, or a parent of it, is unknown",
-                unknown(judge(pull(a), ok, null, commitsFile()), "names another head"));
-        String merge = merge(rev(w + "^{tree}"), tip, w);
+        check("approval: a pull request file that names another head than the commit read is unknown", unknown(judge(pull(a), ok, null, commitsFile()), "names another head"));
+        check("approval: a pull request file that names the parent of the commit read is unknown: a commit was pushed after the file was written, and it is not judged",
+                unknown(judge(pull(f), ok, null, commitsFile()), "names another head") && judge(pull(f), ok, null, commitsFile()).reviews().isEmpty());
+        String tree = rev(w + "^{tree}"), merge = merge(tree, tip, w);
         Outcome parent = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(merge, ground.baseRef(), ground.locked()));
-        check("approval: the pull request's head as a parent of the merge commit the CI checks out is read", parent.approval().word().equals("satisfied"));
+        check("approval: the pull request's head as the second parent of the merge commit the CI checks out is read", parent.approval().word().equals("satisfied"));
+        Outcome early = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
+                at(merge(tree, base, w), ground.baseRef(), ground.locked()));
+        check("approval: the same where the merge was made on an older commit of the base branch", early.approval().word().equals("satisfied"));
+        Outcome first = Approval.of(put("pull.json", pull(tip)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(merge, ground.baseRef(), ground.locked()));
+        check("approval: a pull request file that names the merge commit's first parent, the tip of the base branch, is unknown: no commit of the work would be attributed",
+                unknown(first, "which is on the base branch already") && first.reviews().isEmpty());
+        Outcome swapped = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
+                at(merge(tree, w, tip), ground.baseRef(), ground.locked()));
+        check("approval: a merge commit whose first parent is the pull request's head, not the base branch, is not the host's merge", unknown(swapped, "names another head"));
+        Outcome side = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
+                at(merge(tree, a, w), ground.baseRef(), ground.locked()));
+        check("approval: a merge commit whose first parent is not on the base branch is not the host's merge", unknown(side, "names another head"));
+        Outcome three = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
+                at(run(Map.of(), null, "commit-tree", tree, "-p", tip, "-p", w, "-p", a, "-m", "merge"), ground.baseRef(), ground.locked()));
+        check("approval: a merge commit of three parents is not the host's merge", unknown(three, "names another head"));
         Outcome otherBase = judge(pull(w).replace("\"ref\":\"main\"", "\"ref\":\"release\""), ok);
         check("approval: a pull request file that names another base branch than the event is unknown, and names both", unknown(otherBase, "the base branch `release`, the event `main`"));
 
@@ -242,8 +263,11 @@ final class ApprovalTests {
         Outcome edited = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(w, "refs/remotes/origin/older", ground.locked()));
         check("approval: a mandate on the base branch with another blob than the pull request's is unknown, resting on nothing, and the reviews are not read",
                 unknown(edited, "the report uses the base branch's") && edited.approval().basis() == Approval.Basis.NONE);
-        Outcome gone = Approval.of(put("pull.json", pull(base)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(base, ground.baseRef(), ground.locked()));
+        String bare = commit(base, files(PROD, "package demo;\nclass Prod { int v() { return 3; } }\n"));
+        Outcome gone = Approval.of(put("pull.json", pull(bare)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(bare, ground.baseRef(), ground.locked()));
         check("approval: a pull request that does not hold the mandate is unknown", unknown(gone, "does not hold the mandate"));
+        Outcome onBase = Approval.of(put("pull.json", pull(base)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(base, ground.baseRef(), ground.locked()));
+        check("approval: a pull request whose head is a commit of the base branch is unknown", unknown(onBase, "which is on the base branch already"));
         Outcome nothing = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at("refs/heads/nosuch", ground.baseRef(), ground.locked()));
         check("approval: a head that is not in the checkout is unknown", unknown(nothing, "not in this checkout"));
     }
@@ -256,7 +280,7 @@ final class ApprovalTests {
         Outcome counts = judge(pull(w), pages(approved(101, f, "lead", LEAD)), null, commitsFile());
         check("approval: row 17, an approval on the commit that brings the mandate and its locked test alone counts, and says so", counts.approval().word().equals("satisfied")
                 && counts.approval().basis() == Approval.Basis.REVIEW && counts.approval().reason().equals("review 101 by `lead` on commit " + f.substring(0, 12)
-                        + ": that commit differs from its merge base only in the mandate and 1 locked test; its mandate is blob " + rev(w + ":" + M).substring(0, 12) + ", as here")
+                        + ": that commit differs from its merge base only in the mandate and 1 locked test (`" + FIX + "`); its mandate is blob " + rev(w + ":" + M).substring(0, 12) + ", as here")
                 && counts.reviews().size() == 1 && counts.reviews().get(0).login().equals("lead") && counts.reviews().get(0).commit().equals(f));
         Outcome changes = judge(pull(w), pages(approved(101, f, "lead", LEAD), review(102, "CHANGES_REQUESTED", w, "lead", LEAD)), null, commitsFile());
         check("approval: row 2, a change request after the approval cancels it", changes.approval().word().equals("violated")
@@ -265,6 +289,13 @@ final class ApprovalTests {
         check("approval: row 2, an approval after the change request counts", again.approval().word().equals("satisfied") && again.approval().reason().startsWith("review 102"));
         Outcome later = judge(pull(w), pages(approved(101, f, "lead", LEAD), review(102, "COMMENTED", w, "lead", LEAD)), null, commitsFile());
         check("approval: row 1, a comment after the approval does not cancel it", later.approval().word().equals("satisfied") && later.comments() == 1);
+        Outcome unordered = judge(pull(w), pages(review(102, "CHANGES_REQUESTED", w, "lead", LEAD), approved(101, f, "lead", LEAD)), null, commitsFile());
+        check("approval: row 2, the later review is the one with the larger id, wherever it stands in the file", unordered.approval().word().equals("violated")
+                && unordered.reviews().get(0).id() == 101 && unordered.reviews().get(0).reason().contains("asked for changes after approving (review 102)"));
+        Outcome commented = judge(pull(w), pages(approved(101, f, "lead", LEAD), review(102, "CHANGES_REQUESTED", w, "lead", LEAD), review(103, "COMMENTED", w, "lead", LEAD)),
+                null, commitsFile());
+        check("approval: rows 1 and 2, a comment after a change request does not bring the approval before it back", commented.approval().word().equals("violated")
+                && commented.reviews().get(0).reason().contains("asked for changes after approving (review 102)") && commented.comments() == 1);
         check("approval: row 9, an approval that names no commit is unknown", unknown(judge(pull(w), pages(review(101, "APPROVED", null, "lead", LEAD)), null, commitsFile()),
                 "the review names no commit"));
         check("approval: row 10, an approval on a commit that is not in the checkout is unknown: the branch was rewritten after it",
@@ -338,6 +369,14 @@ final class ApprovalTests {
         Outcome h2push = judge(pull(w), pages(review(100, "DISMISSED", a, "lead", LEAD), approved), events(dismissal("100", "approved", f, "github")), commitsFile());
         check("approval: an approval dismissed by a push, then a live approval of the same reviewer, lets the live one count", h2push.approval().word().equals("satisfied")
                 && h2push.approval().reason().startsWith("review 101"));
+        Outcome clash = judge(pull(w), pages(approved), events(dismissal("101", "approved", null, "author")), commitsFile());
+        check("approval: a review the list shows as an approval that stands and the events file as dismissed by a person is unknown: the two files disagree",
+                unknown(clash, "the two were not read at one moment") && clash.reviews().get(0).approval());
+        check("approval: the same where the events file says a push dismissed it", unknown(judge(pull(w), pages(approved), events(dismissal("101", "approved", w, "github")),
+                commitsFile()), "the two were not read at one moment"));
+        Outcome laterClash = judge(pull(w), pages(approved, approved(102, f, "lead", LEAD)), events(dismissal("102", "approved", null, "lead")), commitsFile());
+        check("approval: an approval, then a later one of the same reviewer that the two files disagree about, is unknown, never satisfied",
+                unknown(laterClash, "a later approval of `lead` (review 102)") && laterClash.reviews().size() == 2 && laterClash.reviews().get(1).reason().contains("the two were not read at one moment"));
         Outcome otherReviewer = judge(pull(w), pages(approved, review(102, "CHANGES_REQUESTED", w, "other", OTHER)), null, commitsFile());
         check("approval: a change request by another reviewer does not cancel this reviewer's approval: the host's rules decide that",
                 otherReviewer.approval().word().equals("satisfied"));
@@ -435,6 +474,94 @@ final class ApprovalTests {
         }
     }
 
+    // A locked file of paths.test rides beside the mandate only where it is a test and nothing else: not under a path of the code, of the
+    // protected files or of the files to ask about, unless the base branch lays its tests there already.
+    private static void riding() {
+        String back = "src/main/java/src/test/Backdoor.java", probe = ".agent/src/test/Probe.java", upper = "SRC/MAIN/java/src/test/Upper.java";
+        for (String path : List.of(back, probe, upper)) {
+            String c = commit(base, files(M, V2, FIX, "class FixTest {}\n", path, "class X {}\n"));
+            Map<String, String> locked = Map.of(FIX, fixBlob, path, rev(c + ":" + path));
+            Outcome o = Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()),
+                    at(w, ground.baseRef(), locked));
+            check("approval: a locked file under paths.test and under a path that is not for tests does not ride beside the mandate, and is named: " + path,
+                    violated(o, "that commit holds work: `" + path + "`, locked as a test, lies under a path of the code") && o.approval().reason().contains("keeps no test"));
+            Outcome plain = Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()),
+                    at(w, ground.baseRef(), locked, List.of()));
+            check("approval: (the same file rides where the rules name no such path, so the check above is of that rule) " + path, plain.approval().word().equals("satisfied")
+                    && plain.approval().reason().contains("the mandate and 2 locked tests (") && plain.approval().reason().contains("`" + path + "`"));
+        }
+        String slash = "src\\test\\Evil.java";
+        boolean made = true;
+        String evil = null;
+        try {
+            evil = commit(base, files(M, V2, slash, "class Evil {}\n"));
+        } catch (IllegalStateException e) {
+            made = false;
+            System.out.println("  (approval: this git does not take a file name with a \\, so the check of one is not made: " + e.getMessage().lines().findFirst().orElse("") + ")");
+        }
+        check("approval: a locked file whose name holds a \\, which a glob reads as a /, is no test beside the mandate", !made || violated(Approval.of(put("pull.json", pull(w)),
+                put("reviews.json", pages(approved(101, evil, "lead", LEAD))), null, put("commits.json", commitsFile()),
+                at(w, ground.baseRef(), Map.of(slash, rev(evil + ":" + slash)))), "that commit holds work, files that are not the mandate"));
+
+        Outcome among = judge2(at(w, ground.baseRef(), ground.locked(), List.of("src/**")), pages(approved(101, f, "lead", LEAD)));
+        check("approval: where the base branch keeps a test under a path of the code already (src/** and src/test), a locked test there rides",
+                among.approval().word().equals("satisfied") && among.approval().reason().contains("1 locked test (`" + FIX + "`)"));
+        git("update-ref", "refs/remotes/origin/notests", commit(tip, files("src/test/java/demo/KeepTest.java", null)));
+        Outcome none = judge2(at(w, "refs/remotes/origin/notests", ground.locked(), List.of("src/**")), pages(approved(101, f, "lead", LEAD)));
+        check("approval: where the base branch keeps no test under that path, the locked test there does not ride",
+                violated(none, "that commit holds work: `" + FIX + "`, locked as a test") && none.approval().reason().contains("approve a commit of the mandate alone"));
+        String alone = commit(base, files(M, V2));
+        Outcome mandateOnly = Approval.of(put("pull.json", pull(alone)), put("reviews.json", pages(approved(101, alone, "lead", LEAD))), null, null,
+                at(alone, "refs/remotes/origin/notests", ground.locked(), List.of("src/**")));
+        check("approval: (a commit of the mandate alone counts there)", mandateOnly.approval().word().equals("satisfied"));
+
+        Map<String, String> seven = new LinkedHashMap<>(), locks = new LinkedHashMap<>();
+        seven.put(M, V2);
+        for (int i = 1; i <= 7; i++) seven.put("src/test/java/demo/T" + i + "Test.java", "class T" + i + "Test {}\n");
+        String many = commit(base, seven);
+        for (String path : seven.keySet()) if (!path.equals(M)) locks.put(path, rev(many + ":" + path));
+        Outcome o = Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, many, "lead", LEAD))), null, put("commits.json", commitsFile()),
+                at(w, ground.baseRef(), locks));
+        check("approval: at most 5 of the locked tests that ride are named, then how many more", o.approval().word().equals("satisfied")
+                && o.approval().reason().contains("7 locked tests (`src/test/java/demo/T1Test.java`, ") && o.approval().reason().contains("`src/test/java/demo/T5Test.java` and 2 more)"));
+    }
+
+    private static Outcome judge2(Ground g, String reviews) {
+        return Approval.of(put("pull.json", pull(w)), put("reviews.json", reviews), null, put("commits.json", commitsFile()), g);
+    }
+
+    // Files in the checkout named like the commits do not change what git is asked, and a file this run may not open says so in plain words.
+    private static void names() throws IOException {
+        List<Path> made = new ArrayList<>();
+        try {
+            for (String id : List.of(w, f, a, tip, base)) made.add(Files.writeString(repo.resolve(id), "x"));
+            Outcome o = judge(pull(w), pages(approved(101, f, "lead", LEAD)), null, commitsFile());
+            check("approval: files in the checkout that are named like the commits do not change the result", o.approval().word().equals("satisfied"));
+        } finally {
+            for (Path p : made) Files.deleteIfExists(p);
+        }
+        Path locked = put("locked.json", pages(approved(101, f, "lead", LEAD)));
+        boolean shut = locked.toFile().setReadable(false, false) && !Files.isReadable(locked);
+        Outcome o = judge(pull(w), locked);
+        check("approval: a review file this run may not open is unknown, and says that in plain words, with the path once", !shut && o.approval().word().equals("satisfied")
+                || unknown(o, "this run may not open it") && o.approval().reason().split("locked.json", -1).length == 2);
+        locked.toFile().setReadable(true, false);
+    }
+
+    // More commits than the rule attributes: unknown, and not one commit is read.
+    private static void cap() {
+        StringBuilder stream = new StringBuilder();
+        for (int i = 0; i <= Approval.MAX_COMMITS; i++) {
+            stream.append("commit refs/heads/long\ncommitter selftest <selftest@example.com> ").append(1_700_000_000L + i).append(" +0000\ndata 1\nc\n")
+                    .append(i == 0 ? "from " + w + "\n" : "").append('\n');
+        }
+        run(Map.of(), stream.toString(), "fast-import", "--quiet");
+        String head = rev("refs/heads/long");
+        Outcome o = Approval.of(put("pull.json", pull(head)), put("reviews.json", pages(approved(101, f, "lead", LEAD))), null, put("commits.json", commitsFile()),
+                at(head, ground.baseRef(), ground.locked()));
+        check("approval: a pull request of more than " + Approval.MAX_COMMITS + " commits is unknown", unknown(o, "more than " + Approval.MAX_COMMITS + " commits"));
+    }
+
     private static boolean unknown(Outcome o, String says) {
         boolean ok = o.approval().word().equals("unknown") && o.approval().reason().contains(says) && !o.approval().reason().contains("\n");
         if (!ok) System.out.println("  (approval: " + o.approval().word() + ": " + o.approval().reason() + ")");
@@ -471,7 +598,11 @@ final class ApprovalTests {
     }
 
     private static Ground at(String head, String baseRef, Map<String, String> locked) {
-        return new Ground(baseRef, "main", head, "fix", locked, ground.tests(), ground.bots());
+        return at(head, baseRef, locked, ground.notTests());
+    }
+
+    private static Ground at(String head, String baseRef, Map<String, String> locked, List<String> notTests) {
+        return new Ground(baseRef, "main", head, "fix", locked, ground.tests(), notTests, ground.bots());
     }
 
     private static Path put(String name, String text) {

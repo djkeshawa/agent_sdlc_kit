@@ -30,7 +30,9 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
 
     static final String NOT_RUN = "not checked in this report";
     static final String ON_BASE = "the mandate is on the base branch unchanged; who approved it there this report cannot tell";
-    static final int MAX_SHOWN = 5, MAX_COMMITS = 1_000;
+    static final String CLASH = "the review list shows it as an approval that stands, and the events file says it was dismissed: the two were not read at one moment";
+    static final int MAX_SHOWN = 5;
+    public static final int MAX_COMMITS = 1_000;
     private static final Map<String, String> NO_REPLACE = Map.of("GIT_NO_REPLACE_OBJECTS", "1");
     private static final Set<String> COPILOT = Set.of("copilot", "copilot-pull-request-reviewer", "copilot-swe-agent", "github-copilot");
 
@@ -39,8 +41,10 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     }
 
     // What the reviews are judged against: the base branch's ref and the event's name for it, the commit the report reads, the mandate's id and its
-    // locks as the report reads them, and paths.test and gates.botAccounts at the tip of the base branch.
-    public record Ground(String baseRef, String eventBase, String head, String id, Map<String, String> locked, List<String> tests, List<String> bots) {}
+    // locks as the report reads them, and from the rules at the tip of the base branch paths.test, the paths whose files are not tests by themselves
+    // (notTests: paths.main, paths.protected and paths.ask together; see never()) and gates.botAccounts.
+    public record Ground(String baseRef, String eventBase, String head, String id, Map<String, String> locked, List<String> tests, List<String> notTests,
+            List<String> bots) {}
 
     // One review that is not a comment: it counts (satisfied), does not (violated), or cannot be judged (unknown). login and commit are the host's text,
     // kept as they came; reason has every text of the host or of the pull request in a code span already.
@@ -54,7 +58,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     // comments: the reviews that only comment, which are counted and not judged.
     public record Outcome(Approval approval, List<Judged> reviews, int comments) {}
 
-    private enum Kind { COMMENT, APPROVAL, CHANGES, DOUBT, WITHDRAWN, OTHER_WITHDRAWN }
+    private enum Kind { COMMENT, APPROVAL, CHANGES, DOUBT, CLASH, WITHDRAWN, OTHER_WITHDRAWN }
 
     private record Why(State state, String text) {}
 
@@ -92,11 +96,8 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         }
         String head = rev(g.head() + "^{commit}"), tip = rev(g.baseRef() + "^{commit}");
         if (head == null || tip == null) return alone(State.UNKNOWN, Basis.NONE, "the head or the base branch is not in this checkout");
-        Proc parents = git("rev-list", "--parents", "-n", "1", head);
-        if (!List.of(parents.out().strip().split(" ")).contains(pull.head())) {
-            return alone(State.UNKNOWN, Basis.NONE, "the pull request file names another head (" + brief(pull.head()) + ") than the commit this report reads (" + brief(head)
-                    + ") or a parent of it");
-        }
+        String not = notTheHead(pull.head(), head, tip);
+        if (not != null) return alone(State.UNKNOWN, Basis.NONE, not);
         if (!pull.base().equals(g.eventBase())) {
             return alone(State.UNKNOWN, Basis.NONE, "the pull request file names the base branch " + PrReport.code(pull.base()) + ", the event " + PrReport.code(g.eventBase()));
         }
@@ -114,6 +115,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         Map<Long, Review> latest = new HashMap<>();
         for (Review r : sorted) if (r.user() != null && kind(r, events) != Kind.COMMENT) latest.put(r.user().id(), r);
         List<Judged> out = new ArrayList<>();
+        List<String> never = never(tip, g);
         Work[] work = {null};
         int comments = 0;
         for (Review r : sorted) {
@@ -124,8 +126,9 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             }
             String who = "review " + r.id() + " by " + (r.user() == null ? "an account the host does not name" : PrReport.code(r.user().login()))
                     + (r.commit() == null ? "" : " on commit " + brief(r.commit()));
-            Why why = k == Kind.APPROVAL ? approval(r, latest, events, commits, pull, g, tip, rel, atHead.id(), work) : refusal(r, k, events);
-            out.add(new Judged(r.id(), r.user() == null ? null : r.user().login(), r.commit(), why.state(), who + ": " + why.text(), k == Kind.APPROVAL || k == Kind.WITHDRAWN));
+            Why why = k == Kind.APPROVAL ? approval(r, latest, events, commits, pull, g, tip, rel, atHead.id(), work, never) : refusal(r, k, events);
+            out.add(new Judged(r.id(), r.user() == null ? null : r.user().login(), r.commit(), why.state(), who + ": " + why.text(),
+                    k == Kind.APPROVAL || k == Kind.WITHDRAWN || k == Kind.CLASH));
         }
         Judged counts = first(out, State.SATISFIED, false);
         if (counts != null) return new Outcome(new Approval(State.SATISFIED, Basis.REVIEW, counts.reason()), out, comments);
@@ -139,6 +142,21 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         return new Outcome(new Approval(State.VIOLATED, Basis.REVIEW, refused == null ? "no review approves it yet" : "no approval counts: " + refused.reason()), out, comments);
     }
 
+    // The pull request's head as the host names it must be the commit the report reads, or the second parent of the merge the host made of it:
+    // a merge of two parents whose first is on the base branch. With any other head the commits of the work would be listed from a commit that
+    // is not what the report judges, a push during the run among them. Null where it is.
+    private static String notTheHead(String named, String head, String tip) {
+        if (git("merge-base", "--is-ancestor", named, tip).ok()) {
+            return "the pull request file names the head " + brief(named) + ", which is on the base branch already: there is no work to attribute from it, and the "
+                    + "report reads " + brief(head);
+        }
+        if (named.equals(head)) return null;
+        String[] ids = git("rev-list", "--parents", "-n", "1", head, "--").out().strip().split(" ");
+        if (ids.length == 3 && ids[2].equals(named) && git("merge-base", "--is-ancestor", ids[1], tip).ok()) return null;
+        return "the pull request file names another head (" + brief(named) + ") than the commit this report reads (" + brief(head) + "), which is not the merge of that "
+                + "head into the base branch either: the branch may have been pushed during the run";
+    }
+
     private static Judged first(List<Judged> judged, State state, boolean approval) {
         return judged.stream().filter(j -> j.state() == state && (!approval || j.approval())).findFirst().orElse(null);
     }
@@ -148,7 +166,8 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             case "COMMENTED", "PENDING":
                 return Kind.COMMENT;
             case "APPROVED":
-                return Kind.APPROVAL;
+                // The review list shows it live and the events say it was dismissed: the two files were fetched at different moments.
+                return events != null && events.containsKey(r.id()) ? Kind.CLASH : Kind.APPROVAL;
             case "CHANGES_REQUESTED":
                 return Kind.CHANGES;
             default:
@@ -165,6 +184,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             case CHANGES -> no("it asks for changes");
             case DOUBT -> doubt("the review was dismissed, and the review list does not say what it was or who dismissed it"
                     + (events == null ? " (no events file was given)" : ""));
+            case CLASH -> doubt(CLASH);
             case OTHER_WITHDRAWN -> no("it was not an approval (" + PrReport.code(events.get(r.id()).state()) + ") and was dismissed by " + actor(events.get(r.id())));
             default -> no("dismissed by " + actor(events.get(r.id())) + ": a person withdrew it");
         };
@@ -172,7 +192,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
 
     // An approval, live or dismissed by a push: whether the reviewer's latest review lets it count, then rows 7 to 17 of the table.
     private static Why approval(Review r, Map<Long, Review> latest, Map<Long, Dismissal> events, Map<String, Commit> commits, Pull pull, Ground g, String tip,
-            String rel, String blob, Work[] work) {
+            String rel, String blob, Work[] work, List<String> never) {
         Dismissal pushed = r.state().equals("DISMISSED") ? events.get(r.id()) : null;
         String note = pushed == null ? "" : "; it was dismissed by the host when commit " + brief(pushed.commit()) + " was pushed, and the host keeps the record";
         String bot = bot(r, g.bots());
@@ -184,6 +204,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             Kind k = kind(last, events);
             if (k == Kind.CHANGES) return no(login + " asked for changes after approving (review " + last.id() + ")");
             if (k == Kind.DOUBT) return doubt("a later review of " + login + " (" + last.id() + ") was dismissed, and the review list does not say what it was");
+            if (k == Kind.CLASH) return doubt("a later approval of " + login + " (review " + last.id() + "): " + CLASH);
             if (k == Kind.WITHDRAWN) return no("a later approval of " + login + " (review " + last.id() + ") was dismissed by " + actor(events.get(last.id())));
             if (k == Kind.OTHER_WITHDRAWN) return no("a later review of " + login + " (" + last.id() + "), which was not an approval, was dismissed by " + actor(events.get(last.id()))
                     + ": their latest decision is not an approval");
@@ -196,31 +217,55 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         Entry m = entry(c, rel);
         if (m == null || !m.file()) return no("that commit does not hold the mandate" + (m == null ? "" : ": it has " + m.kind() + " there"));
         if (!m.id().equals(blob)) return no("the mandate was edited after this approval (blob " + brief(m.id()) + ", now " + brief(blob) + "): an amendment, which needs a review with the change in view");
-        Proc diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", mb.out().strip(), c);
+        Proc diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", mb.out().strip(), c, "--");
         if (!diff.ok()) return doubt("the change of that commit cannot be read (git diff: " + PrReport.code(diff.err().strip()) + ")");
-        List<String> others = new ArrayList<>();
-        int tests = 0;
+        List<String> others = new ArrayList<>(), tests = new ArrayList<>(), claimed = new ArrayList<>();
         boolean mandate = false;
         String[] parts = diff.out().split("\0");
         for (int i = 0; i + 1 < parts.length; i += 2) {
             String[] meta = parts[i].substring(1).split(" ");
             String path = parts[i + 1], mode = meta[1], id = meta[3];
             if (path.equals(rel)) mandate = true;
-            else if (g.locked().containsKey(path) && (mode.equals("100644") || mode.equals("100755")) && id.equals(g.locked().get(path))
-                    && sdlc.util.Glob.any(g.tests(), path)) tests++;
+            else if (g.locked().containsKey(path) && (mode.equals("100644") || mode.equals("100755")) && id.equals(g.locked().get(path)) && path.indexOf('\\') < 0
+                    && sdlc.util.Glob.any(g.tests(), path)) (claimed(path, never) ? claimed : tests).add(path);
             else others.add(path);
         }
-        if (!others.isEmpty()) {
-            return no("that commit holds work, files that are not the mandate nor a locked test of paths.test with its locked blob: "
-                    + String.join(", ", others.stream().limit(MAX_SHOWN).map(PrReport::code).toList())
-                    + (others.size() > MAX_SHOWN ? " and " + (others.size() - MAX_SHOWN) + " more" : ""));
+        if (!others.isEmpty()) return no("that commit holds work, files that are not the mandate nor a locked test of paths.test with its locked blob: " + shown(others));
+        if (!claimed.isEmpty()) {
+            return no("that commit holds work: " + shown(claimed) + ", locked as a test, lies under a path of the code, of the protected files or of the files to ask "
+                    + "about, where the base branch keeps no test; approve a commit of the mandate alone, or of the mandate and tests that lie nowhere else");
         }
         if (!mandate) return no("that commit does not bring the mandate: it holds it as its merge base with the base branch does");
         if (work[0] == null) work[0] = work(pull.head(), tip, rel);
         Why who = author(r, work[0], commits);
         if (who != null) return who;
-        return new Why(State.SATISFIED, "that commit differs from its merge base only in the mandate and " + tests + " locked test" + (tests == 1 ? "" : "s")
-                + "; its mandate is blob " + brief(blob) + ", as here" + note);
+        return new Why(State.SATISFIED, "that commit differs from its merge base only in the mandate and " + tests.size() + " locked test" + (tests.size() == 1 ? "" : "s")
+                + (tests.isEmpty() ? "" : " (" + shown(tests) + ")") + "; its mandate is blob " + brief(blob) + ", as here" + note);
+    }
+
+    private static String shown(List<String> paths) {
+        return String.join(", ", paths.stream().limit(MAX_SHOWN).map(PrReport::code).toList()) + (paths.size() > MAX_SHOWN ? " and " + (paths.size() - MAX_SHOWN) + " more" : "");
+    }
+
+    // The globs of notTests under which the base branch keeps no test. Under such a glob a file of paths.test is not a test for this rule:
+    // src/main/java/src/test/X.java matches **/src/test/** and is code that the build compiles, and .agent/src/test/X.java is a file of the kit.
+    // Where the base branch keeps a test under the glob already (src/** beside **/*.test.ts) the repository lays its tests among its code, and
+    // the glob says nothing about one file. When the tree of the base branch cannot be listed, every glob stays.
+    private static List<String> never(String tip, Ground g) {
+        List<String> out = new ArrayList<>(g.notTests());
+        if (out.isEmpty()) return out;
+        Proc ls = git("ls-tree", "-r", "--name-only", "-z", "--full-tree", tip);
+        if (!ls.ok()) return out;
+        for (String path : ls.out().split("\0")) {
+            if (out.isEmpty()) break;
+            if (!path.isEmpty() && sdlc.util.Glob.any(g.tests(), path)) out.removeIf(n -> sdlc.util.Glob.any(List.of(n), path));
+        }
+        return out;
+    }
+
+    // Under one of those globs, whatever its letter case: on a file system that ignores case SRC/MAIN is src/main.
+    private static boolean claimed(String path, List<String> never) {
+        return sdlc.util.Glob.any(never, path) || sdlc.util.Glob.any(never.stream().map(n -> n.toLowerCase(Locale.ROOT)).toList(), path.toLowerCase(Locale.ROOT));
     }
 
     // Rows 15 and 16: a commit of the work the host attributes to the reviewer, then one the commits file does not have.
@@ -244,14 +289,14 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     // The commits of the pull request that are not on the base branch, but those that change the mandate file alone: an approver who commits to it
     // (plan 6.4) is not a committer of the work.
     private static Work work(String pullHead, String tip, String rel) {
-        Proc list = git("rev-list", "--parents", "--max-count=" + (MAX_COMMITS + 1), pullHead, "^" + tip);
+        Proc list = git("rev-list", "--parents", "--max-count=" + (MAX_COMMITS + 1), pullHead, "^" + tip, "--");
         if (!list.ok()) return new Work(null, "the commits of the work cannot be listed (git rev-list: " + PrReport.code(list.err().strip()) + ")");
         List<String> lines = list.out().lines().filter(l -> !l.isBlank()).toList();
         if (lines.size() > MAX_COMMITS) return new Work(null, "the pull request has more than " + MAX_COMMITS + " commits, more than this report attributes");
         List<String> out = new ArrayList<>();
         for (String line : lines) {
             String[] ids = line.strip().split(" ");
-            Proc diff = git("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", ids.length > 1 ? ids[1] : Change.emptyTree(), ids[0]);
+            Proc diff = git("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", ids.length > 1 ? ids[1] : Change.emptyTree(), ids[0], "--");
             if (!diff.ok()) return new Work(null, "the change of commit " + brief(ids[0]) + " cannot be read (git diff: " + PrReport.code(diff.err().strip()) + ")");
             if (!List.of(diff.out().split("\0")).equals(List.of(rel))) out.add(ids[0]);
         }

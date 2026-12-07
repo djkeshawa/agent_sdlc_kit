@@ -150,6 +150,8 @@ final class HostFiles {
         String why = "";
         try {
             return new Read<>(parse.of(json(file)), null);
+        } catch (java.nio.file.AccessDeniedException e) {
+            why = "this run may not open it";
         } catch (IOException e) {
             why = PrReport.code(String.valueOf(e.getMessage()));
         } catch (IllegalArgumentException e) {
