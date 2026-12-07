@@ -24,6 +24,14 @@ public final class Setup {
     public static int setup(java.util.function.IntSupplier selfTest) throws IOException {
         System.out.println("Setting up the agent SDLC kit in " + Ctx.root);
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException(Ctx.root + " is not a git repository");
+        // setup writes these and makes the hooks runnable: not through a link
+        for (String f : List.of(".gitignore", ".gitattributes", ".agent/local.env", ".agent/local.env.example", ".agent/bin/sdlc")) Links.target(Ctx.root.resolve(f));
+        Links.none(Ctx.root.resolve(".githooks"));
+        if (Files.isDirectory(Ctx.root.resolve(".githooks"))) {
+            try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
+                for (Path h : hooks.toList()) Links.none(h);
+            }
+        }
         Proc.run(Ctx.root, "git", "config", "core.hooksPath", ".githooks");
         System.out.println("- git hooks: core.hooksPath = .githooks");
         addLines(Ctx.root.resolve(".gitignore"), List.of("# agent SDLC kit (local only)", ".sdlc/", ".agent/local.env", ".agent/.build/"));
@@ -86,30 +94,40 @@ public final class Setup {
     }
 
     public static int configApply() throws IOException {
-        Path agents = Ctx.root.resolve(".github/agents");
-        if (Files.isDirectory(agents)) {
-            try (Stream<Path> files = Files.list(agents)) {
-                for (Path f : files.filter(p -> p.toString().endsWith(".agent.md")).toList()) {
-                    String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
-                    String model = Ctx.cfg.str("agents." + name + ".model");
-                    String text = Files.readString(f);
-                    String updated = setModel(text, model);
-                    if (!updated.equals(text)) {
-                        Files.writeString(f, updated);
-                        System.out.println("- " + name + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
-                    }
-                }
-            }
+        Map<Path, String> updates = new LinkedHashMap<>();
+        for (Path f : AgentTools.list(Ctx.root.resolve(".github/agents"), ".agent.md")) {
+            String text = Files.readString(f);
+            String updated = setModel(text, model(agentName(f)));
+            if (!updated.equals(text)) updates.put(f, updated);
         }
-        AgentTools.apply();
-        Path mcp = Ctx.root.resolve(".vscode/mcp.json");
-        if (!Files.exists(mcp) || Files.readString(mcp).contains("\"_generatedBy\"")) {
+        AgentTools.Plan plan = AgentTools.plan();
+        Path mcp = Links.target(Ctx.root.resolve(".vscode/mcp.json"));
+        boolean generate = !Files.exists(mcp) || Files.readString(mcp).contains("\"_generatedBy\"");
+        for (Map.Entry<Path, String> u : updates.entrySet()) {
+            Files.writeString(u.getKey(), u.getValue());
+            String model = model(agentName(u.getKey()));
+            System.out.println("- " + agentName(u.getKey()) + ": model " + (model.isBlank() ? "(the model picker's choice)" : model));
+        }
+        AgentTools.write(plan);
+        if (generate) {
             Store.writeText(mcp, Json.pretty(mcpConfig()) + "\n");
             System.out.println("- .vscode/mcp.json generated (Atlassian" + (Ctx.cfg.bool("mcp.servers.github", true) ? ", GitHub" : "") + (sonarMcp() ? ", SonarQube" : "") + ", all read-only)");
         } else {
             System.out.println("- .vscode/mcp.json kept (yours; delete it to regenerate)");
         }
         return 0;
+    }
+
+    private static String agentName(Path file) {
+        return sdlc.util.Fs.name(file).replace(".agent.md", "");
+    }
+
+    // The model goes into the agent's front matter: a line break in it would add a key of its own.
+    static String model(String agent) {
+        String model = Ctx.cfg.str("agents." + agent + ".model");
+        if (!AgentTools.breaksLine(model)) return model;
+        throw new UsageException(".agent/sdlc.yml: agents." + AgentTools.shown(agent) + ".model '" + AgentTools.shown(model)
+                + "' holds a line break or a control character. Nothing was written.");
     }
 
     public static String setModel(String text, String model) {
@@ -119,7 +137,8 @@ public final class Setup {
         List<String> lines = new ArrayList<>(List.of(text.substring(0, end).split("\n", -1)));
         lines.removeIf(l -> l.startsWith("model:"));
         if (!model.isBlank()) {
-            String value = model.contains(",") ? "[" + String.join(", ", Stream.of(model.split(",")).map(s -> "'" + s.trim() + "'").toList()) + "]" : "'" + model + "'";
+            String value = model.contains(",") ? "[" + String.join(", ", Stream.of(model.split(",")).map(s -> AgentTools.yamlString(s.trim())).toList()) + "]"
+                    : AgentTools.yamlString(model);
             int at = 1;
             for (int i = 0; i < lines.size(); i++) if (lines.get(i).startsWith("description:")) at = i + 1;
             lines.add(at, "model: " + value);
