@@ -129,3 +129,33 @@ behind them ran on the made-up task in `sample/`.
   path outside that copy is kept and marked.
 - **A third end of the drafting step.** "Not drafted": the model's command itself failed. Such a
   task is run again; it is not "no mandate".
+
+## 2026-12-08: the review model, changed before any review was run
+
+No review of a task of the benchmark had been run when this was made. Steps 1 to 4 had been run
+on the 30 tasks, so the counts of silence and of load were known. Nothing of them is changed
+here.
+
+- **The reviewer is Claude Fable 5.2**, effort high; tools: read, search by name, search by
+  content; with the flags of the drafter's command that keep out what belongs to the person
+  running it. The Codex models that were tried (gpt-6.1-sol, gpt-6.2-astra) are not offered to
+  the account in use. The owner decided to let Fable review. The command is `REVIEWER` in
+  `review.py`.
+- **What this costs.** The reviewer is no longer of another family than the drafter: both are
+  Claude models. A reviewer may read a mandate the way its drafter meant it more easily than an
+  outside reader would, which can favour the short view. And the judge is the same model as the
+  reviewer, in another session: it may read its own wording more kindly. The judge still does
+  not know which view a review had, so this cannot favour one view by itself; it can raise both
+  counts. Both limits are named with the results.
+- **An answer that is not the JSON asked.** One more run with the same prompt: a new call, with
+  no hint. If that answer is not the JSON asked either, the review has "no readable findings":
+  it is judged as not found and reported as its own number. Of an answer with more than five
+  findings the first five count. A reviewer command that fails (no result, an error, a time-out)
+  is "not reviewed" and is run again; it is not a review.
+- **The labels X and Y.** `review.py pack` draws a secret at random and keeps it in a key file
+  outside the folder the judge reads. For a task, X is the full view when the first byte of the
+  SHA-256 of the secret, a line feed and the task id is even; else X is the short view. The
+  judge's folder holds the SHA-256 of the key file, so that the key can be shown to be the one
+  drawn before the judging. The key file is opened only after all judgements are written down.
+- **What the judge can still see.** A finding may give its view away by its words, for example
+  by naming the mandate. The findings are passed on as they are; this is a limit, not a rule.
