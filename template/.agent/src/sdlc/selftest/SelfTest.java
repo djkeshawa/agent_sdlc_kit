@@ -54,6 +54,7 @@ public final class SelfTest {
             ApprovalTests.run();
             ReviewModeTests.run();
             ChangeHunkTests.run();
+            LandedTests.run();
             VitestStartTests.run();
             SettingsTests.run();
             ConfigApplyTests.run();
