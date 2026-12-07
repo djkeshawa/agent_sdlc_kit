@@ -86,6 +86,9 @@ final class VitestStartTests {
         write(repo, "src/keep.test.js", "import { test } from 'vitest';\ntest('keeps', () => {});\n");
         write(repo, "local/setup.js", "// ignored by git\n");
         git(repo, "init", "-q", "-b", "main");
+        // The working folder's files are written here with LF; Git for Windows, set as it comes, would check the trees out with CRLF, and every file
+        // the probe hashes would differ from the working folder's. Each tree holds the bytes the commit holds, as on Linux.
+        git(repo, "config", "core.autocrlf", "false");
         commit(repo, "base");
         Ctx.init(repo);
     }
@@ -1366,7 +1369,8 @@ final class VitestStartTests {
             String v = line(ran(repo, r -> write(r, "src/keep.test.js", "import { test } from 'vitest';\ntest('keeps', () => {});\n// changed\n")));
             Proc.watch(null);
             check("vitest start: the folders that get node_modules in the start are the folders whose node_modules the check's test runs link, no more",
-                    start.equals(List.of(List.of(""))) && !runs.isEmpty() && runs.stream().allMatch(start.get(0)::equals) && v.startsWith("satisfied"));
+                    start.equals(List.of(List.of(""))) && !runs.isEmpty() && runs.stream().allMatch(start.get(0)::equals) && v.startsWith("satisfied"),
+                    "the start " + start + ", the test runs " + runs);
         } finally {
             Proc.watch(null);
             delete(web);
@@ -1386,13 +1390,13 @@ final class VitestStartTests {
                     String name = String.valueOf(d.getFileName());
                     if (name.equals(".git")) return java.nio.file.FileVisitResult.SKIP_SUBTREE;
                     if (!name.equals("node_modules")) return java.nio.file.FileVisitResult.CONTINUE;
-                    out.add(c.relativize(d.getParent()).toString());
+                    out.add(c.relativize(d.getParent()).toString().replace('\\', '/'));
                     return java.nio.file.FileVisitResult.SKIP_SUBTREE;
                 }
 
                 @Override
                 public java.nio.file.FileVisitResult visitFile(Path f, java.nio.file.attribute.BasicFileAttributes a) {
-                    if (String.valueOf(f.getFileName()).equals("node_modules")) out.add(c.relativize(f.getParent()).toString());
+                    if (String.valueOf(f.getFileName()).equals("node_modules")) out.add(c.relativize(f.getParent()).toString().replace('\\', '/'));
                     return java.nio.file.FileVisitResult.CONTINUE;
                 }
             });
