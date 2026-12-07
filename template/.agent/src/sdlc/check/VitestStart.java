@@ -1080,21 +1080,41 @@ public final class VitestStart {
             return touching(strings(tried), folder);
         }
 
-        // The changed path that is one of these files, lies in this folder, or is a link on the way to one of them; "" where none is.
+        // The changed path that is one of these files, lies in this folder, or is a link on the way to one of them; "" where none is. Each is
+        // taken as written and as it resolves through the links of the code before the change (test/fx/shared/strict.json, where test/fx/shared
+        // leads to config, is config/strict.json too).
         private String touching(List<String> files, String folder) {
-            List<String> targets = new ArrayList<>();
-            for (String f : files) {
-                String rel = repository(f);
-                if (rel != null) targets.add(rel);
-            }
-            String inside = folder == null ? null : repository(folder);
+            List<String> targets = new ArrayList<>(), insides = new ArrayList<>();
+            for (String f : files) both(f, targets);
+            if (folder != null) both(folder, insides);
             for (String c : changed) {
-                if (targets.contains(c) || inside != null && (inside.isEmpty() || c.equals(inside) || c.startsWith(inside + "/"))) return c;
-                for (String t : inside == null ? targets : java.util.stream.Stream.concat(targets.stream(), java.util.stream.Stream.of(inside)).toList()) {
+                if (targets.contains(c)) return c;
+                for (String inside : insides) if (inside.isEmpty() || c.equals(inside) || c.startsWith(inside + "/")) return c;
+                for (String t : java.util.stream.Stream.concat(targets.stream(), insides.stream()).toList()) {
                     if (t.startsWith(c + "/")) return c;
                 }
             }
             return "";
+        }
+
+        // A path of the copy as the repository names it, as written and through the links of the copy: the real path of the longest part of it that
+        // exists, and the rest.
+        private void both(String file, List<String> into) {
+            String rel = repository(file);
+            if (rel != null && !into.contains(rel)) into.add(rel);
+            Path p = Path.of(file).normalize();
+            List<String> rest = new ArrayList<>();
+            while (p != null && !Files.exists(p)) {
+                Path name = p.getFileName();
+                if (name == null) return;
+                rest.add(0, name.toString());
+                p = p.getParent();
+            }
+            if (p == null) return;
+            Path at = real(p.toString());
+            for (String r : rest) at = at.resolve(r);
+            String through = repository(at.normalize().toString());
+            if (through != null && !into.contains(through)) into.add(through);
         }
 
         // The path of a file of the copy or of the working folder, as the repository names it; null where it lies in neither.

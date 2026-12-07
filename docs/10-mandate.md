@@ -295,7 +295,9 @@ names them. The check reads two kinds, in the files as they are before the chang
   could mend the chain. Say `test/fixtures/missing/tsconfig.json` extends `./does-not-exist.json`:
   a change elsewhere leaves the line `satisfied`, and a change that adds
   `test/fixtures/missing/does-not-exist.json` (or `does-not-exist.json.js`, or a file in a folder of
-  that name) makes it `unknown`, naming that path. The same holds for a file that is no JSON (it
+  that name) makes it `unknown`, naming that path, also where a link of your repository leads
+  there (`test/fixtures/missing/shared` leading to `config`, and the change adds the file in
+  `config`). The same holds for a file that is no JSON (it
   stays as it was; a change to the `tsconfig.json` itself makes the line `violated` by its name),
   for an `extends` that names a package no `node_modules` holds, or an installed one (it stays as it
   was), and for one that names a package of your repository whose files the change touches

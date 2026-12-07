@@ -1038,6 +1038,23 @@ final class VitestStartTests {
             check("vitest start: and so does a failure whose fields the check cannot read (" + odd.substring(odd.indexOf(",") + 1) + ")",
                     line(ran(repo, none)).startsWith("unknown   " + LINE + FROM_BOTH + "\ntest/fx (Vite reads the tsconfig.json"));
         }
+        write(repo, "config/readme.md", "# shared configuration\n");
+        Files.createDirectories(repo.resolve("test/fx"));
+        Files.createSymbolicLink(repo.resolve("test/fx/shared"), Path.of("../../config"));
+        commit(repo, "a link of the code before the change on the way to what a tsconfig.json extends");
+        try {
+            vitestSays(says.apply(c -> {
+                String at = c.resolve("test/fx/shared/strict.json").toString();
+                return "{\"why\":" + why + ",\"code\":\"EXTENDS_RESOLVE\",\"file\":" + Json.quote(c.resolve("test/fx/tsconfig.json").toString())
+                        + ",\"extends\":\"./shared/strict.json\",\"folder\":" + Json.quote(at) + ",\"tried\":" + list(List.of(at, at + ".js", at + ".json", at + ".node")) + "}";
+            }));
+            check("vitest start: a path that extends names is compared also where the links of the code before the change lead: the change adds it there, unknown",
+                    line(ran(repo, r -> write(r, "config/strict.json", "{}\n"))).equals("unknown   " + LINE + FROM_BOTH + "\n" + mend + "config/strict.json, which could mend it)\n"));
+            check("vitest start: and a file beside it there leaves obligation 2 as it was", line(ran(repo, r -> write(r, "config/other.json", "{}\n"))).startsWith("satisfied"));
+        } finally {
+            git(repo, "rm", "-rq", "config", "test/fx/shared");
+            commit(repo, "no link");
+        }
         vitestSays(says.apply(c -> "{\"code\":\"PARSE_FILE\"}"));
         check("vitest start: an account whose failure of a chain gives no reason is no account",
                 line(ran(repo, r -> {})).contains("gave no account of the files it reads: its account does not say whether Vite read the tsconfig.json of each folder)"));

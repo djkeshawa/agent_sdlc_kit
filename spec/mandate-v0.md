@@ -502,7 +502,9 @@ where it names an installed package. It is `unknown` where the change touches wh
 chain, a path tried, a file in that folder or in the folder of a package of the repository: the line
 names the folder and that path, `test/fx (... failed to resolve "extends":"./base.json" in
 test/fx/tsconfig.json; the chain is broken in the code before the change, and the change touches
-test/fx/base.json, which could mend it)`. Any other failure, or an error whose fields the start
+test/fx/base.json, which could mend it)`. Each path is compared as written and as it resolves
+through the links of the code before the change: where the base's link `test/fx/shared` leads to
+`config`, a change that adds `config/strict.json` touches `test/fx/shared/strict.json`. Any other failure, or an error whose fields the start
 cannot read, makes it `unknown` as above. A `tsconfig.json` that extends a file that git does not
 track (one that a framework generates, `.svelte-kit/tsconfig.json` or `.nuxt/tsconfig.json`, in the
 working folder only) is broken so in the copy: the check takes the chain as ending there, and what
