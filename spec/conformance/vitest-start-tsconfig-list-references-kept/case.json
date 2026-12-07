@@ -1,0 +1,26 @@
+{
+  "title": "A list in extends, read twice through references and reached by no extends",
+  "shows": "tsconfig.json and src/tsconfig.json both name tsconfig.base.json in their references, and nothing extends it. tsconfck reads a file named in references through a copy and turns its list round only where a chain reaches it through extends, so the list keeps its order however often it is read, and the count, which finds no extends that leads to the file, measures nothing more. The change breaks the price: obligation 2 is satisfied and not unknown, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "Each chain, measured."
+  ],
+  "mandate": "vitest-start-tsconfig-list-references-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

@@ -440,12 +440,14 @@ public final class TsconfigProbe {
     private static final Pattern LISTED = Pattern.compile("L (\\d{1,6}) (.+)");
 
     // A file whose extends is a list and that the code before the change reaches more than once. tsconfck turns the list round in what it keeps of
-    // the file each time it reaches it, so it reads the list in one order and then in the other, and the options a folder gets depend on how often
-    // the file was reached before it. Where the probe's record of the code before the change holds no file from which resolutions gave two files,
-    // nothing more runs. Else a process of its own counts, for each folder with a cache of its own, how often the code before the change reaches each
-    // list file: once where it is the tsconfig.json nearest to a folder (once for each such file), once for each resolution that gave it, and once
-    // where a folder reads it without either (a file named in references); and extends each list file by two roots of its own, one after the
-    // other. A file reached at least twice whose two reaches give esbuild other options: unknown; the same options, or one reach: silent.
+    // the file each time a chain reaches the file through extends, so it reads the list in one order and then in the other, and the options a folder
+    // gets depend on how often the file was reached before it. Read as a folder's own tsconfig.json or through references, the file is read through
+    // a copy and nothing is turned (shown by runs on Vite 7.3.8; a tsconfck that turned it there would not be seen). Where the probe's record of the
+    // code before the change holds no file from which resolutions gave two files, nothing more runs. Else a process of its own counts, for each
+    // folder with a cache of its own, how often the code before the change reaches each list file: once where it is the tsconfig.json nearest to a
+    // folder (once for each such file), once for each resolution that gave it, and once where a folder reads it without either (a file named in
+    // references); and extends each list file by two roots of its own, one after the other. A file that a resolution gave, reached at least twice,
+    // whose two reaches give esbuild other options: unknown; the same options, one reach, or no reach through extends: silent.
     private static List<String> lists(Run first, int old, Path tree, List<String> folders, String vite, List<Path> trees, Path work, int timeout) {
         Path real = VitestStart.Reading.real(tree.toString());
         Set<String> known = new TreeSet<>();
@@ -470,9 +472,11 @@ public final class TsconfigProbe {
             return out;
         }
         Map<String, Integer> uses = uses(m, tree, real, folders);
+        Set<String> extended = extended(m, tree, real);
         for (int i = 0; i < m.files.size(); i++) {
-            int n = uses.getOrDefault(key(m.files.get(i), tree, real), 0);
-            if (n < 2) continue;
+            String file = key(m.files.get(i), tree, real);
+            int n = uses.getOrDefault(file, 0);
+            if (n < 2 || !extended.contains(file)) continue;
             String head = named.apply(m.files.get(i)) + " (" + LIST + ", and the code before the change reaches it " + n + " times";
             String[] two = m.said.get(i);
             String not = !two[0].startsWith("ok ") ? reach("first", two[0]) : !two[1].startsWith("ok ") ? reach("second", two[1]) : null;
@@ -536,6 +540,15 @@ public final class TsconfigProbe {
             }
         }
         return uses;
+    }
+
+    // The files that a resolution of the count gave: those a chain reaches through extends, where tsconfck turns a list round.
+    private static Set<String> extended(Lists m, Path tree, Path real) {
+        Set<String> out = new java.util.HashSet<>();
+        for (List<List<Object>> record : m.resolves.values()) {
+            for (List<Object> v : record) if (v.get(2) instanceof String to) out.add(key(to, tree, real));
+        }
+        return out;
     }
 
     private static String reach(String which, String said) {

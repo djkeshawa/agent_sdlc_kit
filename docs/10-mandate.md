@@ -342,20 +342,25 @@ names them. The check reads two kinds, in the files as they are before the chang
   repository.
 
   An `extends` that is a list has one more trap. tsconfck turns the list round in what it keeps of
-  the file each time it reaches it, so it reads the list in one order and then in the other.
+  the file each time a chain reaches it through `extends`, so it reads the list in one order and
+  then in the other.
   Say `tsconfig.base.json` extends `["./config/recommended.json", "./config/node20.json"]`, which
   set `target` to ES2016 and ES2022, and `src/tsconfig.json` and `lib/tsconfig.json` both extend
   it: the folder Vite compiles first gets ES2022, the other ES2016, and which comes first depends
-  on the tests and how they are scheduled, which a change can alter. A file reached without an
-  `extends` counts too: a `tsconfig.json` whose `references` name `tsconfig.base.json` reaches it
-  as well. So where the probe's record of the code before the change shows a file that extends a
+  on the tests and how they are scheduled, which a change can alter. A file read without an
+  `extends` (as a folder's own `tsconfig.json`, or named in `references`) is read through a copy and
+  turns nothing, but it reads the list as the reaches before it left it: a `tsconfig.json` whose
+  `references` name `tsconfig.base.json`, which `src/tsconfig.json` extends, gets one order or the
+  other too. A list file that no `extends` reaches keeps its order however often it is read. The
+  check rests on this, as runs on Vite 7.3.8 show; a tsconfck that turned the list on a read would
+  not be seen. So where the probe's record of the code before the change shows a file that extends a
   list, the check runs one more short process (about a tenth of a second for a few folders, a
   second and a half for 1000). It first counts: it has Vite read the chain of each folder again,
   each with a cache of its own, and counts each list file once where it is a folder's nearest
   `tsconfig.json`, once for each `extends` that leads to it, and once where a folder's chain reads
   it otherwise (`references`). Where a folder does not read its own `tsconfig.json`, its cache is
-  not its own, the check cannot count, and the line is `unknown`, saying so. A list file used at
-  least twice is then extended by two roots of the check's own, one after the other, and the check
+  not its own, the check cannot count, and the line is `unknown`, saying so. A list file that at
+  least one `extends` leads to, and used at least twice, is then extended by two roots of the check's own, one after the other, and the check
   compares, by hashes, the options Vite hands esbuild the first and the second time. The same:
   nothing is said. Different: the line is `unknown` and names the file and the options that
   differ, by name only: `tsconfig.base.json (tsconfck, which Vite bundles, turns round the list of

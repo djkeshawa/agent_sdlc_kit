@@ -567,9 +567,13 @@ above. The start gives Vite's real path. Each chain it read, broken or not, is t
   was. A chain that fails everywhere alike with `PARSE_FILE`, `EXTENDS_RESOLVE` or
   `EXTENDS_CIRCULAR` fails in the test runs before and after the change alike.
 - A file whose `extends` is a list is measured once more where the code before the change reaches
-  it more than once. tsconfck turns round the list of a file it keeps each time it reaches the file,
-  so it reads the list in one order and then in the other, and which options a folder gets depends
-  on how often the file was reached before it. Where the probe's record of the code before the
+  it more than once. tsconfck turns round the list of a file it keeps each time a chain reaches the
+  file through `extends`, so it reads the list in one order and then in the other, and which options
+  a folder gets depends on how often the file was reached before it. A file read as the
+  `tsconfig.json` of a folder, or through `references`, is read through a copy: nothing is turned
+  there, though the read gets the list in the order that the reaches before it left. The count rests
+  on this, shown by runs on Vite 7.3.8 (tsconfck 3.1.6); it is a limit: a tsconfck that turned the
+  list on such a read would not be seen. Where the probe's record of the code before the
   change holds no file whose resolutions gave at least two files, nothing more runs. Else a process
   of its own, with the probe's hook, refusals, empty folder, temporary folder and timeout, and with
   esbuild's `transform` seen as Vite finds it (the hook appends a few lines to esbuild's own module,
@@ -583,7 +587,9 @@ above. The start gives Vite's real path. Each chain it read, broken or not, is t
   such file, as tsconfck takes it once), once for each resolution that gave it in that file's
   record, and once where that record read it without a resolution to it (a file named in the
   `references` of a `tsconfig.json`, which tsconfck finds by its path). A file from which the
-  count's resolutions gave at least two files, and used at least twice, is measured: the process
+  count's resolutions gave at least two files, that a resolution of the count gave (a chain reaches
+  it through `extends`), and used at least twice, is measured; one read many times and reached by
+  no `extends` keeps its order, and nothing is said: the process
   writes two roots in its temporary folder, each a `tsconfig.json` that extends the file by its
   path, and transforms an empty stand-in in each, one after the other, with a cache of the file's
   own: the first and the second time Vite reaches the file. Of each it keeps a hash of the options

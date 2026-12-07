@@ -545,6 +545,27 @@ final class TsconfigProbeTests {
                     + "tsconfig.json of the top folder, so the check cannot tell that the cache of each folder is its own (this Vite keeps one cache for every config, "
                     + "or the check does not see what it reads))")));
             reset();
+            write(repo, "apps/b/tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"../../base.json\"}]}\n");
+            commit(repo, "a list file named in two references and extended by none");
+            vitestSays(says(VITE, "", "apps/b"));
+            check("tsconfig probe lists: a list file read twice through references and reached by no extends keeps its order: obligation 2 stays satisfied, "
+                    + "though it is measured", verdict(repo, r -> {}).startsWith("satisfied") && measures.size() == 1);
+            git(repo, "rm", "-rq", "base.json", "apps/b/tsconfig.json");
+            write(repo, "tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"./apps/a\"}]}\n");
+            write(repo, "apps/a/tsconfig.json", "{\"extends\":[\"../../x.json\",\"../../y.json\"]}\n");
+            commit(repo, "a list in a folder's own tsconfig.json, named in references");
+            vitestSays(says(VITE, "", "apps/a"));
+            check("tsconfig probe lists: a list in a folder's own tsconfig.json that another names in its references is read twice and reached by no extends: "
+                    + "obligation 2 stays satisfied", verdict(repo, r -> {}).startsWith("satisfied") && measures.size() == 1);
+            write(repo, "apps/b/tsconfig.json", "{\"extends\":\"../a/tsconfig.json\"}\n");
+            commit(repo, "and extended once by another folder's own");
+            vitestSays(says(VITE, "apps/a", "apps/b"));
+            check("tsconfig probe lists: a list in a folder's own tsconfig.json that another extends once is reached twice: obligation 2 is unknown, naming it",
+                    verdict(repo, r -> {}).equals(orders("apps/a/tsconfig.json", 2, "target")));
+            reset();
+            git(repo, "rm", "-rq", "apps", "tsconfig.json");
+            write(repo, "tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"./base.json\"}]}\n");
+            write(repo, "apps/b/tsconfig.json", "{\"extends\":\"../../base.json\"}\n");
             write(repo, "base.json", "{\"extends\":\"./x.json\"}\n");
             commit(repo, "no list");
             vitestSays(says(VITE, "", "apps/b"));
@@ -672,6 +693,11 @@ final class TsconfigProbeTests {
             vitestSays(says(vite.toString(), "", "apps/b"));
             check("tsconfig probe lists: in Node, a list file named in references and extended by a folder's own is reached twice: obligation 2 is unknown, "
                     + "naming it", verdict(repo, r -> {}).equals(orders("base.json", 2, "target")));
+            write(repo, "apps/b/tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"../../base.json\"}]}\n");
+            commit(repo, "a list file named in two references and extended by none");
+            results.clear();
+            check("tsconfig probe lists: in Node, a list file read twice through references and reached by no extends keeps its order: obligation 2 stays "
+                    + "satisfied, though it is measured", verdict(repo, r -> {}).startsWith("satisfied") && results.size() == 2);
         } finally {
             git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "tsconfig.json");
             commit(repo, "no list");
