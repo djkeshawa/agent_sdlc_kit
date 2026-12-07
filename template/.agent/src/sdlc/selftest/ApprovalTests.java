@@ -249,6 +249,19 @@ final class ApprovalTests {
         Outcome three = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
                 at(run(Map.of(), null, "commit-tree", tree, "-p", tip, "-p", w, "-p", a, "-m", "merge"), ground.baseRef(), ground.locked()));
         check("approval: a merge commit of three parents is not the host's merge", unknown(three, "names another head"));
+        Outcome last = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
+                at(run(Map.of(), null, "commit-tree", tree, "-p", tip, "-p", a, "-p", w, "-m", "merge"), ground.baseRef(), ground.locked()));
+        check("approval: nor is one of three parents whose last is the pull request's head", unknown(last, "names another head"));
+        String own = rev(commit(w, files("src/main/java/demo/Own.java", "class Own {}\n")) + "^{tree}");
+        Outcome evil = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
+                at(merge(own, tip, w), ground.baseRef(), ground.locked()));
+        check("approval: a merge of the pull request's head that holds a file neither parent has is not the host's merge: nobody would be named as its author",
+                unknown(evil, "holds lines of its own") && evil.reviews().isEmpty());
+        String line = rev(commit(w, files(PROD, "package demo;\nclass Prod { int v() { return 9; } }\n")) + "^{tree}");
+        check("approval: nor is a merge that holds a line neither parent has", unknown(Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null,
+                put("commits.json", commitsFile()), at(merge(line, tip, w), ground.baseRef(), ground.locked())), "holds lines of its own"));
+        check("approval: a pull request file whose head is not in the checkout is unknown, and says so", unknown(judge(pull("1".repeat(40)), ok, null, commitsFile()),
+                "which is not in this checkout"));
         Outcome otherBase = judge(pull(w).replace("\"ref\":\"main\"", "\"ref\":\"release\""), ok);
         check("approval: a pull request file that names another base branch than the event is unknown, and names both", unknown(otherBase, "the base branch `release`, the event `main`"));
 
@@ -484,7 +497,7 @@ final class ApprovalTests {
             Outcome o = Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()),
                     at(w, ground.baseRef(), locked));
             check("approval: a locked file under paths.test and under a path that is not for tests does not ride beside the mandate, and is named: " + path,
-                    violated(o, "that commit holds work: `" + path + "`, locked as a test, lies under a path of the code") && o.approval().reason().contains("keeps no test"));
+                    violated(o, "that commit holds work: `" + path + "`, locked as a test, lies under a path of the code") && o.approval().reason().contains("keeps no test among them"));
             Outcome plain = Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()),
                     at(w, ground.baseRef(), locked, List.of()));
             check("approval: (the same file rides where the rules name no such path, so the check above is of that rule) " + path, plain.approval().word().equals("satisfied")
@@ -515,6 +528,20 @@ final class ApprovalTests {
                 at(alone, "refs/remotes/origin/notests", ground.locked(), List.of("src/**")));
         check("approval: (a commit of the mandate alone counts there)", mandateOnly.approval().word().equals("satisfied"));
 
+        git("update-ref", "refs/remotes/origin/fixture", commit(tip, files("src/test/resources/projects/demo/src/main/java/Sample.java", "class Sample {}\n")));
+        check("approval: a fixture project of the tests on the base branch, with a src/main of its own, does not make code under src/main a test",
+                violated(rides("refs/remotes/origin/fixture", NOT_TESTS, back), "`" + back + "`, locked as a test"));
+        git("update-ref", "refs/remotes/origin/linked", commit(tip, files("src/main/res/src/test", "link:x")));
+        check("approval: nor does a link on the base branch at a path of the code that paths.test takes",
+                violated(rides("refs/remotes/origin/linked", NOT_TESTS, back), "`" + back + "`, locked as a test"));
+        git("update-ref", "refs/remotes/origin/modules", commit(tip, files("modA/src/main/java/src/test/Old.java", "class Old {}\n")));
+        check("approval: a test the base branch keeps among the code of one module says nothing of another module's code",
+                violated(rides("refs/remotes/origin/modules", NOT_TESTS, "modB/src/main/java/src/test/New.java"), "`modB/src/main/java/src/test/New.java`, locked as a test")
+                        && rides("refs/remotes/origin/modules", NOT_TESTS, "modA/src/main/java/src/test/New.java").approval().word().equals("satisfied"));
+        git("update-ref", "refs/remotes/origin/poms", commit(tip, files("src/test/other/pom.xml", "<project/>\n")));
+        check("approval: a file that a glob names by its name (**/pom.xml) never rides, whatever the base branch keeps",
+                violated(rides("refs/remotes/origin/poms", List.of("**/pom.xml"), "src/test/fixtures/pom.xml"), "`src/test/fixtures/pom.xml`, locked as a test"));
+
         Map<String, String> seven = new LinkedHashMap<>(), locks = new LinkedHashMap<>();
         seven.put(M, V2);
         for (int i = 1; i <= 7; i++) seven.put("src/test/java/demo/T" + i + "Test.java", "class T" + i + "Test {}\n");
@@ -524,6 +551,13 @@ final class ApprovalTests {
                 at(w, ground.baseRef(), locks));
         check("approval: at most 5 of the locked tests that ride are named, then how many more", o.approval().word().equals("satisfied")
                 && o.approval().reason().contains("7 locked tests (`src/test/java/demo/T1Test.java`, ") && o.approval().reason().contains("`src/test/java/demo/T5Test.java` and 2 more)"));
+    }
+
+    // An approval on a commit of the mandate, its locked test and one more locked file, judged against a base branch and its paths that are not for tests.
+    private static Outcome rides(String baseRef, List<String> notTests, String path) {
+        String c = commit(base, files(M, V2, FIX, "class FixTest {}\n", path, "class X {}\n"));
+        return Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()),
+                at(w, baseRef, Map.of(FIX, fixBlob, path, rev(c + ":" + path)), notTests));
     }
 
     private static Outcome judge2(Ground g, String reviews) {
@@ -546,6 +580,17 @@ final class ApprovalTests {
         check("approval: a review file this run may not open is unknown, and says that in plain words, with the path once", !shut && o.approval().word().equals("satisfied")
                 || unknown(o, "this run may not open it") && o.approval().reason().split("locked.json", -1).length == 2);
         locked.toFile().setReadable(true, false);
+
+        Path shallow = repo.resolve(".git/shallow");
+        Files.writeString(shallow, a + "\n");
+        try {
+            check("approval: in a shallow checkout, where the history ends before the base branch is met, the reason names the shallow checkout",
+                    unknown(judge(pull(w), pages(approved(101, f, "lead", LEAD)), null, commitsFile()), "no commit in common with the base branch (this checkout is shallow"));
+        } finally {
+            Files.delete(shallow);
+        }
+        check("approval: (and in a whole checkout the same review counts)", judge(pull(w), pages(approved(101, f, "lead", LEAD)), null, commitsFile()).approval().word()
+                .equals("satisfied"));
     }
 
     // More commits than the rule attributes: unknown, and not one commit is read.

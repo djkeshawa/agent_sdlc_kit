@@ -31,6 +31,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     static final String NOT_RUN = "not checked in this report";
     static final String ON_BASE = "the mandate is on the base branch unchanged; who approved it there this report cannot tell";
     static final String CLASH = "the review list shows it as an approval that stands, and the events file says it was dismissed: the two were not read at one moment";
+    private static final String PROBE = "-sdlc-any-";
     static final int MAX_SHOWN = 5;
     public static final int MAX_COMMITS = 1_000;
     private static final Map<String, String> NO_REPLACE = Map.of("GIT_NO_REPLACE_OBJECTS", "1");
@@ -42,7 +43,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
 
     // What the reviews are judged against: the base branch's ref and the event's name for it, the commit the report reads, the mandate's id and its
     // locks as the report reads them, and from the rules at the tip of the base branch paths.test, the paths whose files are not tests by themselves
-    // (notTests: paths.main, paths.protected and paths.ask together; see never()) and gates.botAccounts.
+    // (notTests: paths.main, paths.protected and paths.ask together; see claimed()) and gates.botAccounts.
     public record Ground(String baseRef, String eventBase, String head, String id, Map<String, String> locked, List<String> tests, List<String> notTests,
             List<String> bots) {}
 
@@ -115,7 +116,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         Map<Long, Review> latest = new HashMap<>();
         for (Review r : sorted) if (r.user() != null && kind(r, events) != Kind.COMMENT) latest.put(r.user().id(), r);
         List<Judged> out = new ArrayList<>();
-        List<String> never = never(tip, g);
+        BaseFiles never = new BaseFiles(tip);
         Work[] work = {null};
         int comments = 0;
         for (Review r : sorted) {
@@ -146,15 +147,28 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     // a merge of two parents whose first is on the base branch. With any other head the commits of the work would be listed from a commit that
     // is not what the report judges, a push during the run among them. Null where it is.
     private static String notTheHead(String named, String head, String tip) {
+        if (rev(named + "^{commit}") == null) return "the pull request file names the head " + brief(named) + ", which is not in this checkout" + shallow();
         if (git("merge-base", "--is-ancestor", named, tip).ok()) {
             return "the pull request file names the head " + brief(named) + ", which is on the base branch already: there is no work to attribute from it, and the "
                     + "report reads " + brief(head);
         }
         if (named.equals(head)) return null;
         String[] ids = git("rev-list", "--parents", "-n", "1", head, "--").out().strip().split(" ");
-        if (ids.length == 3 && ids[2].equals(named) && git("merge-base", "--is-ancestor", ids[1], tip).ok()) return null;
+        if (ids.length == 3 && ids[2].equals(named) && git("merge-base", "--is-ancestor", ids[1], tip).ok()) {
+            // The combined diff of a merge is empty where every line of it is a line of one of its parents: the host's merge is such a one.
+            Proc own = git("diff-tree", "--cc", "-p", "--no-commit-id", "--no-ext-diff", "--no-textconv", head, "--");
+            if (own.ok() && own.out().isBlank()) return null;
+            return "the commit this report reads (" + brief(head) + ") is a merge of the pull request's head " + brief(named) + " that holds lines of its own, which neither "
+                    + "parent has: it is not the host's merge, and nobody is named as their author";
+        }
         return "the pull request file names another head (" + brief(named) + ") than the commit this report reads (" + brief(head) + "), which is not the merge of that "
-                + "head into the base branch either: the branch may have been pushed during the run";
+                + "head into the base branch either: the branch may have been pushed during the run" + shallow();
+    }
+
+    // What to add to a reason that a shallow checkout can cause: actions/checkout fetches one commit unless it is told fetch-depth 0.
+    private static String shallow() {
+        Proc p = git("rev-parse", "--is-shallow-repository");
+        return p.ok() && p.out().strip().equals("true") ? " (this checkout is shallow: its history was not fetched whole, and this rule needs it)" : "";
     }
 
     private static Judged first(List<Judged> judged, State state, boolean approval) {
@@ -192,7 +206,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
 
     // An approval, live or dismissed by a push: whether the reviewer's latest review lets it count, then rows 7 to 17 of the table.
     private static Why approval(Review r, Map<Long, Review> latest, Map<Long, Dismissal> events, Map<String, Commit> commits, Pull pull, Ground g, String tip,
-            String rel, String blob, Work[] work, List<String> never) {
+            String rel, String blob, Work[] work, BaseFiles never) {
         Dismissal pushed = r.state().equals("DISMISSED") ? events.get(r.id()) : null;
         String note = pushed == null ? "" : "; it was dismissed by the host when commit " + brief(pushed.commit()) + " was pushed, and the host keeps the record";
         String bot = bot(r, g.bots());
@@ -211,9 +225,9 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         }
         if (r.commit() == null) return doubt("the review names no commit");
         String c = r.commit();
-        if (rev(c + "^{commit}") == null) return doubt("the commit the review was given on is not in this checkout: the branch was rewritten after the review");
+        if (rev(c + "^{commit}") == null) return doubt("the commit the review was given on is not in this checkout: the branch was rewritten after the review" + shallow());
         Proc mb = git("merge-base", tip, c);
-        if (!mb.ok() || mb.out().isBlank()) return doubt("the commit the review was given on has no commit in common with the base branch");
+        if (!mb.ok() || mb.out().isBlank()) return doubt("the commit the review was given on has no commit in common with the base branch" + shallow());
         Entry m = entry(c, rel);
         if (m == null || !m.file()) return no("that commit does not hold the mandate" + (m == null ? "" : ": it has " + m.kind() + " there"));
         if (!m.id().equals(blob)) return no("the mandate was edited after this approval (blob " + brief(m.id()) + ", now " + brief(blob) + "): an amendment, which needs a review with the change in view");
@@ -227,13 +241,13 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             String path = parts[i + 1], mode = meta[1], id = meta[3];
             if (path.equals(rel)) mandate = true;
             else if (g.locked().containsKey(path) && (mode.equals("100644") || mode.equals("100755")) && id.equals(g.locked().get(path)) && path.indexOf('\\') < 0
-                    && sdlc.util.Glob.any(g.tests(), path)) (claimed(path, never) ? claimed : tests).add(path);
+                    && sdlc.util.Glob.any(g.tests(), path)) (claimed(path, g, never) ? claimed : tests).add(path);
             else others.add(path);
         }
         if (!others.isEmpty()) return no("that commit holds work, files that are not the mandate nor a locked test of paths.test with its locked blob: " + shown(others));
         if (!claimed.isEmpty()) {
             return no("that commit holds work: " + shown(claimed) + ", locked as a test, lies under a path of the code, of the protected files or of the files to ask "
-                    + "about, where the base branch keeps no test; approve a commit of the mandate alone, or of the mandate and tests that lie nowhere else");
+                    + "about, where the base branch keeps no test among them; approve a commit of the mandate alone, or of the mandate and tests that lie nowhere else");
         }
         if (!mandate) return no("that commit does not bring the mandate: it holds it as its merge base with the base branch does");
         if (work[0] == null) work[0] = work(pull.head(), tip, rel);
@@ -247,25 +261,62 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         return String.join(", ", paths.stream().limit(MAX_SHOWN).map(PrReport::code).toList()) + (paths.size() > MAX_SHOWN ? " and " + (paths.size() - MAX_SHOWN) + " more" : "");
     }
 
-    // The globs of notTests under which the base branch keeps no test. Under such a glob a file of paths.test is not a test for this rule:
-    // src/main/java/src/test/X.java matches **/src/test/** and is code that the build compiles, and .agent/src/test/X.java is a file of the kit.
-    // Where the base branch keeps a test under the glob already (src/** beside **/*.test.ts) the repository lays its tests among its code, and
-    // the glob says nothing about one file. When the tree of the base branch cannot be listed, every glob stays.
-    private static List<String> never(String tip, Ground g) {
-        List<String> out = new ArrayList<>(g.notTests());
-        if (out.isEmpty()) return out;
-        Proc ls = git("ls-tree", "-r", "--name-only", "-z", "--full-tree", tip);
-        if (!ls.ok()) return out;
-        for (String path : ls.out().split("\0")) {
-            if (out.isEmpty()) break;
-            if (!path.isEmpty() && sdlc.util.Glob.any(g.tests(), path)) out.removeIf(n -> sdlc.util.Glob.any(List.of(n), path));
+    // The regular files of the base tip, listed once when a rule first asks; none where the tree cannot be listed.
+    private static final class BaseFiles {
+        private final String tip;
+        private List<String> paths;
+
+        BaseFiles(String tip) {
+            this.tip = tip;
         }
-        return out;
+
+        List<String> paths() {
+            if (paths != null) return paths;
+            paths = new ArrayList<>();
+            Proc ls = git("ls-tree", "-r", "-z", "--full-tree", tip);
+            if (!ls.ok()) return paths;
+            for (String line : ls.out().split("\0")) {
+                int tab = line.indexOf('\t');
+                if (tab > 0 && (line.startsWith("100644 ") || line.startsWith("100755 "))) paths.add(line.substring(tab + 1));
+            }
+            return paths;
+        }
     }
 
-    // Under one of those globs, whatever its letter case: on a file system that ignores case SRC/MAIN is src/main.
-    private static boolean claimed(String path, List<String> never) {
-        return sdlc.util.Glob.any(never, path) || sdlc.util.Glob.any(never.stream().map(n -> n.toLowerCase(Locale.ROOT)).toList(), path.toLowerCase(Locale.ROOT));
+    // A locked file of paths.test that a glob of notTests takes too is not a test for this rule: src/main/java/src/test/X.java matches
+    // **/src/test/** and is code that the build compiles, and .agent/src/test/X.java is a file of the kit. It is one only where the repository
+    // lays its tests among such files already (src/** beside **/*.test.ts): where the glob takes everything below a folder, and under that very
+    // folder the base tip keeps a regular file of paths.test. A file under another folder (a fixture project of the tests such as
+    // src/it/case/src/main/App.java, another module), a link and a file the glob names by its name say nothing. A glob that takes the path
+    // only when letter case is ignored takes it for good: on a file system that ignores case SRC/MAIN is src/main.
+    private static boolean claimed(String path, Ground g, BaseFiles base) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        for (String glob : g.notTests()) {
+            List<String> one = List.of(glob);
+            if (sdlc.util.Glob.any(one, path) ? !among(one, path, g, base) : sdlc.util.Glob.any(List.of(glob.toLowerCase(Locale.ROOT)), lower)) return true;
+        }
+        return false;
+    }
+
+    private static boolean among(List<String> glob, String path, Ground g, BaseFiles base) {
+        String[] parts = path.split("/");
+        String folder = String.join("/", List.of(parts).subList(0, depth(glob, path))) + "/";
+        for (String file : base.paths()) {
+            if (file.startsWith(folder) && file.indexOf('\\') < 0 && sdlc.util.Glob.any(glob, file) && sdlc.util.Glob.any(g.tests(), file)) return true;
+        }
+        return false;
+    }
+
+    // How many leading folders of the path it takes for the globs to take everything below (a file of any name there matches); the number of
+    // the path's parts where they take the path by its own name only.
+    private static int depth(List<String> globs, String path) {
+        String[] parts = path.split("/");
+        StringBuilder folder = new StringBuilder();
+        for (int k = 1; k < parts.length; k++) {
+            folder.append(parts[k - 1]).append('/');
+            if (sdlc.util.Glob.any(globs, folder + PROBE)) return k;
+        }
+        return parts.length;
     }
 
     // Rows 15 and 16: a commit of the work the host attributes to the reviewer, then one the commits file does not have.
