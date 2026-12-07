@@ -290,22 +290,35 @@ names them. The check reads two kinds, in the files as they are before the chang
   what Node loads counts, not what a plugin reads with `fs`: Tailwind and the like scan your
   sources that way, and a change to a source is no change of the build. Where Vite fails on a
   stand-in, the line is `unknown` with the first line of why, save where the chain of a
-  `tsconfig.json` is broken in the code before the change: then each TypeScript transform under that
-  folder fails in your test runs too, and the line stays as it was, unless the change touches what
-  could mend the chain. Say `test/fixtures/missing/tsconfig.json` extends `./does-not-exist.json`:
-  a change elsewhere leaves the line `satisfied`, and a change that adds
-  `test/fixtures/missing/does-not-exist.json` (or `does-not-exist.json.js`, or a file in a folder of
-  that name) makes it `unknown`, naming that path, also where a link of your repository leads
-  there (`test/fixtures/missing/shared` leading to `config`, and the change adds the file in
-  `config`). The same holds for a file that is no JSON (it
-  stays as it was; a change to the `tsconfig.json` itself makes the line `violated` by its name),
-  for a referenced file that is a folder in the code before the change (`unknown` where the change
-  puts a file there), for an `extends` that names a package no `node_modules` holds, or an installed
-  one (it stays as it was), and for one that names a package of your repository whose files the
-  change touches, also where an installed copy that lacks the file comes first and Node goes on to
-  the repository's (`unknown`). A `tsconfig.json` that extends a file git does not track (the
-  `.svelte-kit/tsconfig.json` or `.nuxt/tsconfig.json` that a framework generates in your working
-  folder) is broken so in the copy: the check takes the chain as ending there.
+  `tsconfig.json` is broken in the code before the change (tsconfck, which Vite bundles, says so by
+  its code; the check keeps only that code and the file, never the message, which can echo what a
+  file holds). Then each TypeScript transform under that folder fails in your test runs too, unless
+  what a test run reads mends the chain, and the check measures that instead of guessing it: after
+  the start and before any test runs, a probe of its own (Node with a hook of the check's, Vite
+  from where the start found it, nothing else loaded once it reads) has Vite read the chain of that
+  folder in each tree the check will run a test in, as those test runs have it, and in your working
+  folder. Say `test/fixtures/missing/tsconfig.json` extends `./does-not-exist.json`. Where every
+  tree and your working folder fail on it, the line stays as it was. Where the change adds
+  `test/fixtures/missing/does-not-exist.json`, the code after the change reads it, and the line is
+  `unknown`: `test/fixtures/missing (Vite cannot read the tsconfig.json chain of this folder in the
+  code before the change, and in the code after the change Vite reads it without failing, so the
+  change mends it there for the test runs)`. Where only your working folder reads it (an install of
+  its own in `apps/web`, which the test runs of a project at the top reach through a link of
+  `node_modules` into your working folder, or the `.svelte-kit/tsconfig.json` a framework generated
+  there), the check measures the chain before and after the change in your working folder's own
+  install state: it reads it once more on the code before the change, with your working folder's
+  `node_modules` on the way of the chain and the generated files copied in, and compares which
+  files Vite resolved and read, and their hashes. The same: the line stays as it was. Different
+  (the change edits a file of that chain, or adds `base.js` beside the `base.json` that an
+  `extends: "./base"` named): `unknown`. The check does not ask whether a test run reaches your
+  working folder there: where the change edits `packages/typescript-config/nextjs.json`, which only
+  `apps/web/node_modules` links, the line is `unknown` even when no test imports `apps/web`. A chain under your Vitest configuration file, or under a
+  file it imports, is always `unknown`: Vite bundles those with esbuild, which reads that chain by
+  itself and only warns, so the check cannot measure it. The measure is made before the tests run
+  (a test that writes into its tree could still mend a chain), models Vite's own transform only,
+  reads your working folder as it stands then, and holds only the `node_modules` on the way of the
+  chain. It costs nothing where no chain is broken, and otherwise one short process (well under a
+  second), or two where only your working folder reads the chain.
 
   Two gates keep the change's code out of the start, one in each loader: a hook of the check's own
   in Node, and a plugin of the check's own in Vite, which reads files that Node does not see (a

@@ -1,0 +1,32 @@
+{
+  "title": "A tsconfig.json that extends a package which only its own folder's node_modules links, and the change edits that package",
+  "shows": "The same as vitest-start-tsconfig-subinstall, and the change also turns off useDefineForClassFields in packages/tsconfig/base.json. The chain of apps/web fails in the start and in every tree the tests run in, and only the working folder, whose apps/web/node_modules links the package, reads it. Read once more on the code before the change with the working folder's node_modules on the way of the chain, Vite reads packages/tsconfig/base.json there with other bytes: the chain is not the same before and after the change in the working folder, obligation 2 is unknown, and the tests do not count.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "The `node_modules` of the start.",
+    "A chain that is broken in the code before the change."
+  ],
+  "mandate": "vitest-start-tsconfig-subinstall-edited",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "nestedPackages": {
+    "apps/web": {
+      "@repo/tsconfig": "packages/tsconfig"
+    }
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}

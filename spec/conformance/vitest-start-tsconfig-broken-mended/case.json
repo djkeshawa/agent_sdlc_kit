@@ -1,6 +1,6 @@
 {
   "title": "A tsconfig.json whose extends names a file that is not there, in the code before the change, and the change adds that file",
-  "shows": "The same fixture; the change adds test/fixtures/missing/does-not-exist.json, which mends the chain, so Vite would read a file of the change when it transforms TypeScript there in the test runs, and the start could not have it read that file: obligation 2 is unknown, naming the folder and the path the change adds.",
+  "shows": "The same fixture; the change adds test/fixtures/missing/does-not-exist.json, so Vite reads the chain without failing in the code after the change, where the start could not have it read: the change mends the chain there for the test runs, and obligation 2 is unknown, naming the folder and the tree.",
   "spec": [
     "Build files and test-runner configuration are unchanged from the base",
     "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
