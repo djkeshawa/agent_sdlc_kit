@@ -3,6 +3,7 @@
 # longer called, a block that returns early. Raise it when self tests are added; lower it only
 # with the reason written here. The measured count was 2597 on 2026-12-07 on a machine with
 # node, not as root (two self tests of a rules file do not run as root, so 2595 there); the floor
-# is that count as root. Without node 2459 run, below the floor: the floor needs node. One line
-# with digits only.
+# is that count as root. Without node 2459 run, below the floor: the floor needs node, so the job
+# coverage of .github/workflows/verify.yml pins node 22 before the self tests. One line with
+# digits only.
 2595
