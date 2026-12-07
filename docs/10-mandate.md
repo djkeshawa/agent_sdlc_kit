@@ -167,8 +167,9 @@ the line names `META-INF` and `src/test/hop`. Any other changed link makes the l
 the commit does not hold for sure makes the line `unknown` for every change: an absolute target,
 however it is written (`/home/me/repo/lib`, `//home/me/repo/lib`, `/proc/self/cwd/lib`), as the
 tests run in a copy and such a link leads out of it, into your working folder or elsewhere; a
-relative target that climbs above the repository's root (`../../lib`); one with a `..` after a part
-the commit does not hold (`../node_modules/../src/lib`), as the run may put something there; and a
+target written as a path of Windows, with a drive letter or a `\` (`C:/repo/lib`, `..\lib`), which
+Windows reads in another way than git does; a relative target that climbs above the repository's
+root (`../../lib`); one with a `..` after a part the commit does not hold (`../node_modules/../src/lib`), as the run may put something there; and a
 name or target that is not UTF-8. So a repository that holds such a link always gets `unknown`:
 make the link relative and keep it inside the repository to have a verdict. A link that stays
 inside through parts the commit holds is read, and so is one that only names nothing. Where links

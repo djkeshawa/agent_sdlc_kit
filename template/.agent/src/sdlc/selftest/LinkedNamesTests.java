@@ -123,8 +123,8 @@ final class LinkedNamesTests {
                 said(repo, r -> link(r, "c4/res", "../node_modules/../kit")).contains("c4/res (a link to ../node_modules/../kit: it has a .. after node_modules, which the "
                         + "commit does not hold: a test run may put a folder or a link there (node_modules))"));
         check("link targets: B, and a target that starts with \\, a path of Windows", said(repo, r -> link(r, "c7/res", String.join("\\", "", "", "server", "kit")))
-                .contains("c7/res (a link to \\\\server\\kit: this check cannot read where it leads"));
-        check("link targets: B, and one that starts with a drive", said(repo, r -> link(r, "c8/res", String.join("/", "C:", "kit"))).contains("c8/res (a link to C:/kit: this check cannot read"));
+                .contains("c7/res (a link to \\\\server\\kit: a target written as a path of Windows, with a drive letter or a \\, which the test runs"));
+        check("link targets: B, and one that starts with a drive", said(repo, r -> link(r, "c8/res", String.join("/", "C:", "kit"))).contains("c8/res (a link to C:/kit: a target written as a path of Windows"));
         String plain = said(repo, r -> link(r, "c5/res", "../kit"));
         check("link targets: C. a link the change adds to a folder of the repository that holds no name of the list makes obligation 2 unknown, with why, "
                 + "and fails nothing", plain.startsWith("unknown") && plain.contains("links the change adds, edits, deletes or moves: c5/res (" + WHY) && code == 0);
@@ -159,6 +159,15 @@ final class LinkedNamesTests {
             check("unheld targets: an unchanged link to " + target + " leaves any change unknown, with the link, and fails nothing",
                     any.startsWith("unknown") && any.contains("abs/META-INF (a link to " + target + ": an absolute target, which the test runs read on their machine, "
                             + "not in the commit)") && code == 0);
+        }
+        // A target with a drive letter or a \ is a path of Windows, which reads it in another way than this check does: before the fix an unchanged
+        // link of that kind left a change satisfied, as it named nothing here.
+        for (String target : List.of("C:/work/repo/fixtures", "C:\\work\\repo\\fixtures", "\\\\server\\share\\fixtures", "C:fixtures", "..\\fixtures")) {
+            relink(repo, target);
+            String any = said(repo, r -> write(r, "src/app.txt", "app 2\n"));
+            check("unheld targets: an unchanged link to " + target + ", a path of Windows, leaves any change unknown, with the link, and fails nothing",
+                    any.startsWith("unknown") && any.contains("abs/META-INF (a link to " + target + ": a target written as a path of Windows, with a drive letter "
+                            + "or a \\, which the test runs read on their machine, not in the commit)") && code == 0);
         }
         String up = "../../../../../../../../../../../../../../../../../../../../../../../../../../../../../.." + repo + "/fixtures";
         relink(repo, up);
