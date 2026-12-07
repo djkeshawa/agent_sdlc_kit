@@ -37,7 +37,7 @@ final class LinkedNamesTests {
         Path savedRoot = Ctx.root;
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-linkednames").toRealPath();
-        Path mocks = Files.createTempDirectory("sdlc-mocks").toRealPath();
+        Path mocks = Files.createTempDirectory("sdlc-mocks").toRealPath(), folders = Files.createTempDirectory("sdlc-asfolders").toRealPath();
         List<Path> more = List.of(Files.createTempDirectory("sdlc-targets").toRealPath(), Files.createTempDirectory("sdlc-rootlink").toRealPath(),
                 Files.createTempDirectory("sdlc-rounds").toRealPath(), Files.createTempDirectory("sdlc-fan").toRealPath(), Files.createTempDirectory("sdlc-entries").toRealPath(),
                 Files.createTempDirectory("sdlc-unheld").toRealPath(), Files.createTempDirectory("sdlc-moved").toRealPath(),
@@ -46,6 +46,7 @@ final class LinkedNamesTests {
             Trusted.env = name -> null;
             links(repo);
             mocks(mocks);
+            asFolders(folders);
             if (linksMade(more.get(0))) {
                 targets(more.get(0));
                 rootLink(more.get(1));
@@ -63,6 +64,7 @@ final class LinkedNamesTests {
             Ctx.cfg = savedCfg;
             delete(repo);
             delete(mocks);
+            delete(folders);
             for (Path p : more) delete(p);
         }
     }
@@ -429,6 +431,51 @@ final class LinkedNamesTests {
             for (int i = 9_998; i <= 10_000; i++) write(r, String.format("big/n%05d.txt", i), "n\n");
         });
         check("linked names: a 10,001st is past the bound: unknown", past.startsWith("unknown") && past.contains("w (a link that puts more files at names below it"));
+    }
+
+    // A folder at a name that Vite or Vitest looks for as a file: tsconfck takes a folder src/tsconfig.json for the tsconfig.json of src and fails on
+    // each TypeScript file there; Vitest takes a folder vitest.workspace.ts for its workspace file and cannot load it. A change that adds or removes
+    // one, or puts one where a file of that name was, changes the build; edits inside one that both commits hold do not.
+    private static void asFolders(Path repo) throws IOException {
+        write(repo, "test/KeepTest.java", "class KeepTest {}\n");
+        write(repo, "docs/mandates/m.json", MANDATE);
+        write(repo, "old/tsconfig.json/README.md", "notes\n");
+        write(repo, "keep/tsconfig.json/README.md", "notes\n");
+        write(repo, "lib/tsconfig.json", "{}\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "base");
+        Ctx.init(repo);
+        String adds = " (the change adds a folder of this name, where Vite and Vitest look for a file of the list)";
+        for (String f : List.of("src/tsconfig.json", "vitest.workspace.ts", "web/vitest.projects.json")) {
+            String one = said(repo, r -> write(r, f + "/README.md", "notes\n"));
+            check("folders of a name of the list: a change that adds a folder " + f + " violates obligation 2, which names it", one.startsWith("violated")
+                    && one.contains("\n" + f + adds + "\n") && !one.contains("README"));
+        }
+        String gone = said(repo, r -> delete(r.resolve("old/tsconfig.json")));
+        check("folders of a name of the list: and one that removes such a folder", gone.startsWith("violated")
+                && gone.contains("\nold/tsconfig.json (the change removes a folder of this name, where Vite and Vitest look for a file of the list)\n"));
+        String toFolder = said(repo, r -> {
+            Files.delete(r.resolve("lib/tsconfig.json"));
+            write(r, "lib/tsconfig.json/README.md", "notes\n");
+        });
+        check("folders of a name of the list: and one that puts a folder where a file of that name was, naming it once", toFolder.equals("violated  build files and test "
+                + "configuration are unchanged   [read from git]\nlib/tsconfig.json (the change puts a folder of this name where a file was, where Vite and Vitest look for a "
+                + "file of the list)\n"));
+        String toFile = said(repo, r -> {
+            delete(r.resolve("keep/tsconfig.json"));
+            write(r, "keep/tsconfig.json", "{}\n");
+        });
+        check("folders of a name of the list: and one that puts a file where a folder of that name was, naming it once", toFile.equals("violated  build files and test "
+                + "configuration are unchanged   [read from git]\nkeep/tsconfig.json (the change puts a file of this name where a folder was, where Vite and Vitest look for a "
+                + "file of the list)\n"));
+        check("folders of a name of the list: edits inside such a folder that both commits hold leave obligation 2 satisfied",
+                said(repo, r -> write(r, "keep/tsconfig.json/README.md", "notes, edited\n")).startsWith("satisfied"));
+        String others = said(repo, r -> {
+            for (String f : List.of("src/tsconfig.app.json/x.md", "vitest.config.ts/x.md", "src/package.json/x.md", "browserslist/x.md", "src/tsconfig.json.bak/x.md"))
+                write(r, f, "x\n");
+        });
+        check("folders of a name of the list: a folder of another name of the list, where no run showed an effect, leaves obligation 2 satisfied",
+                others.startsWith("satisfied"));
     }
 
     private static void mocks(Path repo) throws IOException {

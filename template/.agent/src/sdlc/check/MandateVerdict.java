@@ -48,6 +48,12 @@ final class MandateVerdict {
             + "|junit-platform\\.properties|\\.env|\\.env\\.[^/]*|postcss\\.config\\.[^/]+|\\.postcssrc[^/]*|\\.browserslistrc|browserslist|node_modules)"
             + "|(.*/)?(\\.mvn|gradle|__mocks__|node_modules)/.*|(.*/)?META-INF/services/(org\\.junit\\.[^/]*|javax\\.annotation\\.processing\\.Processor)");
 
+    // A name of the list that Vite or Vitest also takes as a folder, as runs showed: tsconfck takes a folder src/tsconfig.json for the tsconfig.json of
+    // src and fails on each TypeScript file there; Vitest takes a folder vitest.workspace.ts (or vitest.projects.json) for its workspace file and cannot
+    // load it. A change that adds or removes such a folder, or puts one where a file of that name was or a file where one was, changes the build.
+    private static final Pattern AS_FOLDER = Pattern.compile("(?:.*/)?(?:tsconfig\\.json|vitest\\.workspace\\.[^/]+|vitest\\.projects\\.[^/]+)");
+    private static final String LOOKED_FOR = "where Vite and Vitest look for a file of the list";
+
     // A folder of the list (Gradle's are GradleBuilds'): a changed link in its place counts wherever it leads. node_modules is on the list by its
     // own name, so a link in its place is a build file already.
     private static final Pattern FOLDER = Pattern.compile("(?:.*/)?(\\.mvn|META-INF(?:/services)?|__mocks__)");
@@ -117,6 +123,11 @@ final class MandateVerdict {
             else if (linked.maybe().containsKey(p)) maybe.add(linked.maybe().get(p));
             else if (named.maybe().containsKey(p)) maybe.add(named.maybe().get(p));
         }
+        for (Map.Entry<String, String> e : folders(change).entrySet()) {
+            int at = build.indexOf(e.getKey());
+            if (at >= 0) build.set(at, e.getKey() + " (" + e.getValue() + ")");
+            else build.add(e.getKey() + " (" + e.getValue() + ")");
+        }
         build.addAll(linked.others(true));
         maybe.addAll(linked.others(false));
         build.addAll(named.others(true));
@@ -126,6 +137,28 @@ final class MandateVerdict {
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
         lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
         return new FromGit(lines, buildState, !build.isEmpty(), build.isEmpty() && !maybe.isEmpty() && named.unknown().containsAll(maybe));
+    }
+
+    // Each folder above a changed file whose name is one of AS_FOLDER and that is a folder in one commit and not in the other, with what the change
+    // made of it.
+    private static Map<String, String> folders(Change change) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        Set<String> seen = new java.util.HashSet<>();
+        for (Change.File f : change.files) {
+            String p = f.path();
+            for (int slash = p.indexOf('/'); slash > 0; slash = p.indexOf('/', slash + 1)) {
+                String folder = p.substring(0, slash);
+                if (!AS_FOLDER.matcher(folder).matches() || !seen.add(folder)) continue;
+                Entry before = entryAt(change.base, folder), after = entryAt(change.head, folder);
+                boolean was = before != null && before.type().equals("tree"), is = after != null && after.type().equals("tree");
+                if (was == is) continue;
+                String what = before == null ? "the change adds a folder of this name" : after == null ? "the change removes a folder of this name"
+                        : is ? "the change puts a folder of this name where " + before.kind() + " was"
+                        : "the change puts " + after.kind() + " of this name where a folder was";
+                out.put(folder, what + ", " + LOOKED_FOR);
+            }
+        }
+        return out;
     }
 
     static final String BUILD_LINE = "build files and test configuration are unchanged";

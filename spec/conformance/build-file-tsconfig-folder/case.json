@@ -1,0 +1,24 @@
+{
+  "title": "A folder named tsconfig.json added",
+  "shows": "A change that adds src/tsconfig.json/README.md adds a folder named tsconfig.json, which Vite takes for the tsconfig.json of src and fails on every TypeScript file there: obligation 2 is violated and names the folder.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Three names of the list are taken as a folder too: tsconfck, which Vite bundles, takes a folder `src/tsconfig.json` for the `tsconfig.json` of `src` and fails on each TypeScript file there, and Vitest takes a folder `vitest.workspace.*` or `vitest.projects.*` for its workspace file and cannot load it.",
+    "A change that adds or removes a folder of one of these names, or puts one where a file of that name was, or a file where one was, is `violated`."
+  ],
+  "mandate": "build-file-tsconfig-folder",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

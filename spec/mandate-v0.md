@@ -239,6 +239,16 @@ file that no tool of the test run reads counts too. A file that a runner picks u
 changes what a locked test tests with no other file of the list changed, and a file that does not
 exist yet cannot be locked, so a change that adds or edits a mock in a `__mocks__` folder is
 reported, even where no test mocks that module.
+Three names of the list are taken as a folder too: tsconfck, which Vite bundles, takes a folder
+`src/tsconfig.json` for the `tsconfig.json` of `src` and fails on each TypeScript file there, and
+Vitest takes a folder `vitest.workspace.*` or `vitest.projects.*` for its workspace file and cannot
+load it. A change that adds or removes a folder of one of these names, or puts one where a file of
+that name was, or a file where one was, is `violated`. The line names the folder and says what
+the change made of it: `src/tsconfig.json (the change adds a folder of this name, where Vite and
+Vitest look for a file of the list)`. Edits inside such a folder that both commits hold leave the line
+as it is. For the other names of the list, runs showed no such effect (`src/package.json`,
+`vitest.config.ts`, `vite.config.ts`, `tsconfig.app.json`, `.env`, `postcss.config.js`, `.babelrc`
+and others as folders), so a folder of one of them is not a build file by its name.
 A changed file whose path holds the package folder of a test library (`org/junit/`,
 `junit/framework/`, `org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`,
 `org/testng/`) right below a source root (`src/<set>/java`, `kotlin`, `groovy`, `scala` or

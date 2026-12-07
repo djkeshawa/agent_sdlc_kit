@@ -1,0 +1,24 @@
+{
+  "title": "A file edited inside a folder named tsconfig.json that both commits hold",
+  "shows": "Both commits hold the folder src/tsconfig.json; the change edits src/tsconfig.json/README.md inside it, so the folder is neither added nor removed: obligation 2 stays satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Three names of the list are taken as a folder too: tsconfck, which Vite bundles, takes a folder `src/tsconfig.json` for the `tsconfig.json` of `src` and fails on each TypeScript file there, and Vitest takes a folder `vitest.workspace.*` or `vitest.projects.*` for its workspace file and cannot load it.",
+    "Edits inside such a folder that both commits hold leave the line as it is."
+  ],
+  "mandate": "build-file-tsconfig-folder-kept",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

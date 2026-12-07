@@ -144,7 +144,13 @@ own class of that name stands before the library's class in the test run, so it 
 assertion pass. Only the path is read. So are PostCSS's configuration (`postcss.config.*`, `.postcssrc*`), which Vite reads
 and which can run code, browserslist's (`.browserslistrc`, `browserslist`), which a PostCSS plugin such
 as autoprefixer reads, and anything committed in a `node_modules` folder, or a link named
-`node_modules`: the test run loads its packages from there. Builds follow links, and so does the
+`node_modules`: the test run loads its packages from there. So is a folder named `tsconfig.json`,
+`vitest.workspace.*` or `vitest.projects.*` that the change adds or removes, or puts where a file of
+that name was (or the other way round): Vite takes a folder `src/tsconfig.json` for the
+`tsconfig.json` of `src` and fails on every TypeScript file there, and Vitest takes a folder
+`vitest.workspace.ts` for its workspace file and cannot load it. The line names the folder:
+`src/tsconfig.json (the change adds a folder of this name, ...)`. A folder of another name of the
+list (`src/package.json/`, `vitest.config.ts/`) is not reported: runs showed no effect of one. Builds follow links, and so does the
 check: when `src/test/resources/META-INF` is a link to `src/test/fixtures`, a change that adds
 `src/test/fixtures/services/org.junit...` is reported under the name the build reads,
 `META-INF/services/org.junit...`, with the link. A link that the change adds, edits or deletes
