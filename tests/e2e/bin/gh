@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Fake gh for the end-to-end test: pr create/view/checks and auth status, backed by the mock server."""
+"""Fake gh for the end-to-end test: pr create/view/checks, auth status, and the host's record of a pull request, backed by the mock server."""
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -21,7 +22,107 @@ def git(*a):
     return subprocess.run(["git", *a], capture_output=True, text=True).stdout.strip()
 
 
+HOST_PATH = re.compile(r"^repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(pulls|issues)/([1-9][0-9]*)(/reviews|/events)?(\?[^?]*)?$")
+GRAPHQL_NEEDS = ("$endCursor", "pageInfo", "hasNextPage", "endCursor", "commits(first: 100, after: $endCursor)", "oid", "authors(first: 100)",
+                 "totalCount", "committer", "email", "login", "databaseId")
+
+
+def fail(text, code=1):
+    print(text, file=sys.stderr)
+    sys.exit(code)
+
+
+def host_page(repo, number, kind, page, per_page):
+    """One page of the host's record as the mock holds it: the object of the pull request, or {"items": [...], "next": bool}."""
+    query = urllib.parse.urlencode({"repo": repo, "number": number, "kind": kind, "page": page, "per_page": per_page})
+    try:
+        return json.loads(urllib.request.urlopen(BASE + "/__gh/host?" + query).read())
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def host_api(rest):
+    """gh api for the fetch step of the report workflow: a pull request, its reviews and its events (REST, with --paginate and --slurp as gh has
+    them), and its commits by GraphQL, paged by $endCursor. A call that fails on a later page writes the pages it had, cut short, as the worst a
+    real call could leave, and fails."""
+    if not os.environ.get("GH_TOKEN") and not os.environ.get("GITHUB_TOKEN"):
+        fail("gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.", 4)
+    paginate = slurp = False
+    fields, target, i = {}, None, 0
+    while i < len(rest):
+        a = rest[i]
+        if a in ("--paginate", "--slurp"):
+            paginate, slurp = paginate or a == "--paginate", slurp or a == "--slurp"
+        elif a in ("-f", "--raw-field", "-F", "--field") and i + 1 < len(rest) and "=" in rest[i + 1]:
+            k, v = rest[i + 1].split("=", 1)
+            fields[k] = int(v) if a in ("-F", "--field") and re.fullmatch(r"-?[0-9]+", v) else v
+            i += 1
+        elif a.startswith("-") or target is not None:
+            fail("fake gh: unsupported " + " ".join(rest))
+        else:
+            target = a
+        i += 1
+    if slurp and not paginate:
+        fail("the `--slurp` option is only supported with `--paginate`")
+    pages = []
+
+    def out(cut):
+        if not paginate:
+            print(json.dumps(pages[0]))
+        elif slurp:
+            text = json.dumps(pages)
+            print(text[:-1] if cut else text)
+        else:
+            print("".join(json.dumps(p) for p in pages))
+
+    if target == "graphql":
+        query = fields.get("query", "")
+        if not all(n in query for n in GRAPHQL_NEEDS) or not paginate:
+            fail("fake gh: this graphql call is not the commits query, paged: " + " ".join(rest))
+        if not isinstance(fields.get("owner"), str) or not isinstance(fields.get("name"), str) or not isinstance(fields.get("number"), int):
+            fail("gh: Variable $number of type Int! was provided invalid value, or $owner or $name is not a String")
+        repo, page = "%s/%s" % (fields["owner"], fields["name"]), 1
+        while True:
+            got = host_page(repo, fields["number"], "commits", page, 100)
+            if not isinstance(got, dict):
+                if pages:
+                    out(True)
+                fail("gh: Could not resolve to a PullRequest with the number of %s. (HTTP %s)" % (fields["number"], got))
+            pages.append({"data": {"repository": {"pullRequest": {"commits": {
+                "pageInfo": {"hasNextPage": got["next"], "endCursor": "Y3Vyc29yOnYyOpHO%d" % page},
+                "nodes": [{"commit": c} for c in got["items"]]}}}}})
+            if not got["next"]:
+                break
+            page += 1
+        out(False)
+        sys.exit(0)
+    m = HOST_PATH.match(target or "")
+    if not m or (m.group(2) == "issues") != (m.group(4) == "/events"):
+        fail("fake gh: unsupported " + " ".join(rest))
+    repo, number = m.group(1), int(m.group(3))
+    kind = (m.group(4) or "/pull")[1:]
+    per_page = int(urllib.parse.parse_qs((m.group(5) or "?")[1:]).get("per_page", ["30"])[0])
+    page = 1
+    while True:
+        got = host_page(repo, number, kind, page, per_page)
+        if not isinstance(got, dict):
+            if pages:
+                out(True)
+            fail("gh: %s (HTTP %s)" % ("Not Found" if got == 404 else "Server Error", got))
+        if kind == "pull":
+            pages.append(got)
+            break
+        pages.append(got["items"])
+        if not (paginate and got["next"]):
+            break
+        page += 1
+    out(False)
+    sys.exit(0)
+
+
 args = sys.argv[1:]
+if args[:1] == ["api"] and ("graphql" in args[1:] or any(HOST_PATH.match(a) for a in args[1:])):
+    host_api(args[1:])
 branch = git("rev-parse", "--abbrev-ref", "HEAD")
 if args[:2] == ["auth", "status"]:
     print("github.test: logged in as dev")

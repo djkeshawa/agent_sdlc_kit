@@ -200,7 +200,7 @@ report, delete the file.
 | Job | What it does | What it may not do |
 | --- | --- | --- |
 | `tests` | Checks out the pull request, runs your test command, and keeps the JUnit XML reports as an artifact of the run, also when tests fail | It gets no secret, a token that can only read, and no credential is left in the checkout |
-| `report` | Runs after `tests`, also when that failed. Checks out the whole history, fetches the reports into a folder outside the checkout, and runs the tool from the image named in `SDLC_IMAGE`, pinned by digest. The checkout is mounted read-only, the container has no network, and the tool gets only the base branch (`GITHUB_BASE_REF`) and the pull request's text (`SDLC_PR_BODY`). The report goes to a file outside the checkout and then into the summary | It runs nothing of the repository: no build, no test, no script, no action of the checkout, and no image built from it |
+| `report` | Runs after `tests`, also when that failed. First fetches the host's record of the pull request: the pull request, its reviews, its events and who wrote each commit (below). Then checks out the whole history, fetches the reports into a folder outside the checkout, and runs the tool from the image named in `SDLC_IMAGE`, pinned by digest. The checkout is mounted read-only, the container has no network, and the tool gets only the base branch (`GITHUB_BASE_REF`), the pull request's text (`SDLC_PR_BODY`) and the host's files, mounted read-only. The report goes to a file outside the checkout and then into the summary | It runs nothing of the repository: no build, no test, no script, no action of the checkout, and no image built from it. Its token can read the code and the pull requests, and only its first step holds it |
 
 Why two jobs: the first job runs the pull request's own code. That code can write any test
 result and read anything the job holds, so the job holds nothing worth taking. The second job
@@ -212,6 +212,60 @@ them.
 
 When the tool fails (for example the base branch is not in the checkout), the summary says
 `no report`, with the tool's exit code, and the log of the step "Write the report" says why.
+
+### What the report job fetches from the host
+
+The report says whether a review on GitHub approved the mandate
+([docs/09](09-check.md#reviews-from-the-code-host) has the rule). For that it needs GitHub's own
+record of the pull request. The first step of `report`, "Fetch the reviews from the host", asks
+for four files with `gh api` and writes them to `$RUNNER_TEMP/sdlc-host`:
+
+| File | The call | Passed as |
+| --- | --- | --- |
+| `pull.json` | `gh api repos/{repo}/pulls/{n}` | `--pull` |
+| `reviews.json` | `gh api --paginate --slurp "repos/{repo}/pulls/{n}/reviews?per_page=100"` | `--reviews` |
+| `events.json` | `gh api --paginate --slurp "repos/{repo}/issues/{n}/events?per_page=100"` | `--events` |
+| `commits.json` | one GraphQL query, `gh api graphql --paginate --slurp`, of the pull request's commits, 100 a page, each with its `oid`, its `authors(first: 100)` (author and co-authors) and its `committer`; `jq` makes one list of the pages | `--commits` |
+
+`{repo}` and `{n}` are the repository and the number of the pull request from the event. They
+reach the step through `env:`, never as text in the script. The step "Write the report" mounts the
+folder read-only in the container and passes the files it finds.
+
+**The permission.** The job asks for `contents: read` and `pull-requests: read`. A job's own
+`permissions:` replaces the workflow's, so the job names both. Nothing can be written with it.
+
+**Why the token is in one step only.** The fetch step is the first step of the job. It runs before
+`actions/checkout`, in `$RUNNER_TEMP`, so nothing of the pull request is on disk while the token
+is in its environment. The token is in that step's `env:` as `GH_TOKEN`, and a step's `env:` is
+its own: no later step has it, and the container never gets it. `sdlc selftest` checks this order:
+the token may be named there and nowhere else, and only while no other part of the job names a
+token.
+
+**When a call fails.** The step writes each file whole or not at all: a call writes to a `.part`
+file, which is moved to its name only when the call ends well. A call that fails, also one that
+wrote some pages first, leaves no file. The step says which file is missing as a warning and ends
+well, and the report is still made. Without `pull.json` or `reviews.json`, none of the four is
+passed (the two go together) and the approval reads "not checked in this report". Without
+`events.json` or `commits.json` the rule judges without that file, and gives unknown where it
+needs it.
+
+**Take the new report job by hand.** `sdlc upgrade` does not overwrite this file (see above). An
+installed copy keeps its old report job, and `sdlc selftest` fails the rule "the report job is as
+the kit ships it" until that job is replaced by the kit's. The old job gives no host files, so
+its report says the approval is not checked.
+
+Not confirmed on a real host yet:
+
+- The shapes of the four files. They come from GitHub's documentation; no file has been fetched
+  from GitHub yet. The fake `gh` of the end-to-end test answers in these shapes.
+- That a self-hosted runner has a `gh` new enough for `--slurp`, and `jq`. Without them those
+  calls fail, and the report is made without their files, as above.
+- That `issues/{n}/events` answers with `pull-requests: read` and no `issues: read`.
+- How many commits the GraphQL list gives for a pull request. GitHub's REST list stops at 250. If
+  this list stops too, a commit of the work is missing from the file, and the approval is unknown.
+- A pull request from a fork. Its token is read-only in any case; whether it can read the reviews
+  and the events of a private repository is not known.
+- GitHub Enterprise Server, where `gh` needs `GH_HOST` to reach the server. The step does not set it.
 
 ### Set it up
 
@@ -262,7 +316,10 @@ gives the same result). For the rest of the file it checks:
 - the token is `contents: read` and nothing more, and no job asks for more than read;
 - the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
 - no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case) or
-  `github.token`, and no job has `secrets: inherit`;
+  `github.token`, and no job has `secrets: inherit`. One exception: `GH_TOKEN: ${{ github.token }}`
+  in the `env:` of the report job's first step, only while that step is a script, the job's
+  checkout comes after it, and no other part of the report job names a token (`GH_TOKEN`,
+  `GITHUB_TOKEN`, `github.token`);
 - the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
   step of `tests` that runs a command waits for `SDLC_IMAGE`;
 - every action is pinned by a full commit id, with its version in a comment (`# v6`,
@@ -325,7 +382,10 @@ The rest of the report is described in [docs/09](09-check.md#report-on-a-pull-re
 ### What it does not do
 
 - It does not comment on the pull request or set a required status: its token can only read.
-- It does not run on `merge_group`, and it does not check the approval of the mandate.
+- It does not run on `merge_group`.
+- It reads the reviews, and this version acts on none of them: where a review counts by the rule,
+  the approval stays unknown and the report says which review it is. A review given after the
+  last push shows in the report of the next push, or of a run started again by hand.
 - On a shared, long-lived self-hosted runner, the two jobs are not separated: the first job's
   code can leave something behind for the second. Use runners that start clean for each job.
 - On GitHub Enterprise Server, check that the server has these actions at these versions, and
@@ -338,3 +398,11 @@ is a separate Jenkins job, defined outside the repository, that takes the JUnit 
 request's build archived and runs the same image with `CHANGE_TARGET` (the base branch, which
 the multibranch pull request build sets) and the pull request's text in `SDLC_PR_BODY`, on a
 clone fetched with the base branch as `origin/<base>`. The kit ships no such job.
+
+For the approval, that job (or one of another CI) fetches the same four files from GitHub, with
+the calls of the table [above](#what-the-report-job-fetches-from-the-host): the pull request, its
+reviews and its events, every page of 100, and the commits with their authors, co-authors and
+committer. It does so before it checks out anything, into a folder outside the workspace, with a
+token that can only read, held by that step alone. It writes each file whole or not at all, and
+passes those it has: `--pull` and `--reviews` together, `--events` and `--commits` only with them.
+The clone must hold the whole history. This has not been tried with Jenkins.
