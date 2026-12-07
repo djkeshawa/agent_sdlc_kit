@@ -91,19 +91,22 @@ final class SelfTestRunner implements Runner {
     }
 
     // A single run: only the lines of the file whose class and method the filter names. "alone takes N" in the file: each single run takes N s
-    // of the stand-in clock (2 s if not said); one that reaches its bound takes the bound.
+    // of the stand-in clock (2 s if not said); one that reaches its bound takes the bound. "alone needs N": each takes N s, and with a bound
+    // of less it is stopped at the bound, as a build is.
     @Override
     public FileRun runAlone(Path checkout, String file, String filter, int timeoutSeconds) {
         aloneRuns.add((String.valueOf(checkout.getFileName()).contains("-before-") ? "before " : "after ") + filter + " " + timeoutSeconds);
         int took = 2;
+        boolean stops = false;
         try {
             for (String line : Files.readAllLines(checkout.resolve(file))) {
-                if (line.startsWith("alone takes ")) took = Integer.parseInt(line.substring("alone takes ".length()).trim());
+                stops |= line.startsWith("alone needs ");
+                if (line.startsWith("alone takes ") || line.startsWith("alone needs ")) took = Integer.parseInt(line.substring("alone takes ".length()).trim());
                 if (line.contains(": alone-throws") && filter.endsWith("#" + method(line.substring(0, line.indexOf(": "))))) throw new IllegalStateException("a stand-in failure");
             }
         } catch (IOException e) {
         }
-        FileRun r = run(checkout, List.of(file), timeoutSeconds, filter).get(file);
+        FileRun r = stops && took > timeoutSeconds ? FileRun.timedOut(timeoutSeconds) : run(checkout, List.of(file), timeoutSeconds, filter).get(file);
         pass(r.timedOut() > 0 ? timeoutSeconds : took);
         return r;
     }
