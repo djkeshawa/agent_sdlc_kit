@@ -44,6 +44,7 @@ final class VitestStartTests {
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
         try {
+            windowsPaths();
             Trusted.env = name -> null;
             VitestStart.inherited = name -> null;
             base(repo);
@@ -68,6 +69,54 @@ final class VitestStartTests {
     }
 
     private static final VitestStart.Starter defaultStarter = VitestStart.starter;
+
+    // The copy's paths as Windows writes them, in the lines of a run on Windows: natively (Node, tsconfck) and with / (Vite). Here, on any system.
+    private static void windowsPaths() {
+        String copy = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\sdlc-check-before-10944046365049155044", slashed = copy.replace('\\', '/');
+        Map<String, String> lines = new java.util.LinkedHashMap<>();
+        lines.put("Vite failed on a stand-in TypeScript file: failed to resolve \"extends\":\"@repo/ts\" in " + copy + "\\web\\tsconfig.json",
+                "Vite failed on a stand-in TypeScript file: failed to resolve \"extends\":\"@repo/ts\" in web/tsconfig.json");
+        lines.put(copy + "\\web", "web");
+        lines.put(copy + "\\test\\fx", "test/fx");
+        lines.put("Failed to resolve entry for package \"@repo/s\". The package may have incorrect main/module/exports specified in its package.json: " + slashed
+                + "/packages/s/package.json", "Failed to resolve entry for package \"@repo/s\". The package may have incorrect main/module/exports specified in its "
+                + "package.json: packages/s/package.json");
+        lines.put("its package.json: " + copy + "\\packages\\s\\package.json", "its package.json: packages/s/package.json");
+        lines.put(copy + "\\vitest.config.js", "vitest.config.js");
+        lines.put(copy + "\\apps\\web", "apps/web");
+        lines.put(copy + "\\apps\\web\\shared.js", "apps/web/shared.js");
+        lines.put("Vitest ran in " + copy + " and in " + slashed + ".", "Vitest ran in the copy and in the copy.");
+        lines.put("Cannot find module '" + copy + "\\x.js' from " + slashed + "/a b.js", "Cannot find module 'x.js' from a b.js");
+        lines.put(copy + "2\\x and C:\\sdlc-nowhere\\fx", "the copy2\\x and C:\\sdlc-nowhere\\fx");
+        for (Map.Entry<String, String> e : lines.entrySet()) {
+            String got = VitestStart.asRepository(e.getKey(), copy, '\\');
+            check("vitest start: on Windows, the copy's paths are the repository's, written with /: " + e.getValue(), got.equals(e.getValue()), got);
+        }
+        String posix = "/tmp/sdlc-check-before-1";
+        for (String line : List.of(posix + "/web/tsconfig.json", "in " + posix, posix + "2/x", posix + "/a" + posix, posix + "//x", "a\\b " + posix + "/c\\d", "none")) {
+            String got = VitestStart.asRepository(line, posix, '/');
+            check("vitest start: on Linux and macOS, the copy's paths are the repository's as before: " + line, got.equals(line.replace(posix + "/", "")
+                    .replace(posix, "the copy")), got);
+        }
+        String node = "Cannot find module '" + copy + "\\packages\\s\\dist\\index.js'. Please verify that the package.json has a valid \"main\" entry";
+        Map<String, List<String>> windows = new java.util.LinkedHashMap<>();
+        windows.put(node, List.of(copy + "\\packages\\s\\dist\\index.js"));
+        windows.put("Cannot find module '" + slashed + "/node_modules/@repo/s/dist/index.js'", List.of(slashed + "/node_modules/@repo/s/dist/index.js"));
+        windows.put("Cannot find module '\\\\server\\share\\x.js'", List.of("\\\\server\\share\\x.js"));
+        windows.put("Cannot find module 'x' or '/x' or 'C:x' or '\\x'", List.of());
+        for (Map.Entry<String, List<String>> e : windows.entrySet()) {
+            List<String> got = VitestStart.quotedPaths(e.getKey(), true);
+            check("vitest start: on Windows, the absolute paths Node quotes are found by their shape: " + e.getKey(), got.equals(e.getValue()), got.toString());
+        }
+        Map<String, List<String>> unix = new java.util.LinkedHashMap<>();
+        unix.put("Cannot find module '/tmp/c/packages/s/dist/index.js'. Please verify", List.of("/tmp/c/packages/s/dist/index.js"));
+        unix.put(node, List.of());
+        unix.put("Cannot find module 'x' or 'C:/x' or '/'", List.of());
+        for (Map.Entry<String, List<String>> e : unix.entrySet()) {
+            List<String> got = VitestStart.quotedPaths(e.getKey(), false);
+            check("vitest start: on Linux and macOS, the absolute paths Node quotes are found by their shape: " + e.getKey(), got.equals(e.getValue()), got.toString());
+        }
+    }
 
     private static void base(Path repo) throws IOException {
         write(repo, ".gitignore", "/local/\nnode_modules/\n");
