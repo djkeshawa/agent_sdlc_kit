@@ -761,10 +761,7 @@ public final class VitestStart {
         String where = project.isEmpty() ? "the top folder" : project;
         Path tmp = null, temp = null;
         try (View view = new View(pure)) {
-            // The project's folders, and each folder that gets a stand-in TypeScript file: its tsconfig.json may extend a package that only a
-            // node_modules of that folder or one above it holds.
             String cannot = view.build(project);
-            for (String folder : tsconfigs) if (cannot == null) cannot = view.build(folder);
             if (cannot != null) {
                 r.unknown.add(where + " (Vitest was not started there on the code before the change: " + cannot + ")");
                 return;
@@ -805,9 +802,8 @@ public final class VitestStart {
     // The most node_modules folders the start builds for one project; the self tests set it lower.
     public static volatile int maxViews = 1000;
 
-    // The start's own node_modules: where the working folder has node_modules (in the project, in each folder that gets a stand-in TypeScript file,
-    // and in the folders above them), the copy gets a real folder
-    // whose entries link to the working folder's entries, except a package of the repository (an entry whose real path lies in the working folder
+    // The start's own node_modules: where the working folder has node_modules in a folder whose node_modules the test runs link (the project's
+    // folder and the folders above it, no other), the copy gets a real folder whose entries link to the working folder's entries, except a package of the repository (an entry whose real path lies in the working folder
     // outside node_modules), which links to the same folder in the copy, and gets a folder of its own in turn. Taken away again after the start:
     // the copy is used again for test runs, which link the working folder's node_modules whole.
     private static final class View implements AutoCloseable {
@@ -823,14 +819,12 @@ public final class VitestStart {
         // null once the folders stand, or why they cannot.
         String build(String project) {
             try {
-                String dir = project;
-                while (true) {
+                for (String dir : Runners.Vitest.folders(project)) {
                     Path work = Ctx.root.resolve(dir).resolve("node_modules");
                     String no = Files.isDirectory(work) ? folder(work, copy.resolve(dir).resolve("node_modules")) : null;
                     if (no != null) return no;
-                    if (dir.isEmpty()) return null;
-                    dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "";
                 }
+                return null;
             } catch (IOException | RuntimeException e) {
                 return "its node_modules cannot be built in the copy (" + e.getMessage() + ")";
             }

@@ -1,4 +1,4 @@
-import { rate } from '../apps/web/src/db';
+import { rate } from './db';
 
 export function price(n) {
   return n * rate();

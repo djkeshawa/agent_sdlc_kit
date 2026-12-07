@@ -1,6 +1,6 @@
 {
   "mandate": "v0",
-  "id": "vitest-start-tsconfig-subinstall-kept",
+  "id": "vitest-start-tsconfig-subinstall-shadow",
   "intent": "Halving a number gives its half, rounded down",
   "mustStayTrue": [
     {

@@ -316,10 +316,11 @@ names them. The check reads two kinds, in the files as they are before the chang
   also gets `node_modules` folders of its own: they link the packages you installed (`.pnpm` is
   linked whole), but a package of the repository that `node_modules` links into your working
   folder (`@repo/test-config` leading to `packages/test-config`) is linked to the same folder of
-  the copy. It gets them in your project's folder, in each folder that gets a stand-in TypeScript
-  file, and in the folders above them, where your working folder has them: a `tsconfig.json` in
-  `apps/web` may extend `@repo/typescript-config/nextjs.json`, which only `apps/web/node_modules`
-  links. Where that would take more than 1000 such folders, the line is `unknown`. Say
+  the copy. It gets them where the check's test runs get them, in your project's folder and the
+  folders above it, and nowhere else, so what the start reads of a `tsconfig.json` chain is what the
+  test runs read: an install of its own in `apps/web`, which the test runs of a project at the top
+  do not link, the start does not use either. Where that would take more than 1000 such folders,
+  the line is `unknown`. Say
   `vitest.config.js` imports `@repo/test-config` and the change edits
   `packages/test-config/index.js`: Vitest, started on the copy, loads that package as it was before
   the change, and the line is `violated`: `packages/test-config/index.js (Node loaded it while

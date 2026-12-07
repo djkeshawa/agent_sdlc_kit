@@ -578,12 +578,12 @@ module) keeps the code it compiled in `node-jiti` in the temporary folder, and r
 again where its name and the hash of the source it ends with match, read through `fs` from outside
 the copy, so no gate would see code planted there.
 
-The `node_modules` of the start. In the copy, the start makes `node_modules` folders of its own, in
-the project's folder, in each folder that gets a stand-in TypeScript file (above), and in each folder
-above them up to the copy's top, where the working folder has one: a `tsconfig.json` may extend a
-package that only the `node_modules` of its own folder holds
-(`apps/web/node_modules/@repo/typescript-config` in a workspace, a docs site with an install of its
-own). Each entry in them links to the same entry of the working folder (`.pnpm` and `.bin` too, each
+The `node_modules` of the start. The start is given the `node_modules` that the check's test runs
+are given, and no others, so what it reads, of a `tsconfig.json` chain too, is what they read. In
+the copy, it makes `node_modules` folders of its own in the folders whose `node_modules` the test
+runs link: the project's folder and each folder above it up to the copy's top, where the working
+folder has one. An install of its own in a folder below the project (`apps/web/node_modules` where
+the project is the top folder) is in neither. Each entry in them links to the same entry of the working folder (`.pnpm` and `.bin` too, each
 linked whole; other entries whose name starts with `.` are left out), save a package of the
 repository: an entry whose real path is a folder of the working folder outside `node_modules`
 (`node_modules/@repo/test-config` leading to `packages/test-config`) links to the same folder of

@@ -1147,8 +1147,7 @@ public final class Runners {
 
         static Path dependencies(Path checkout, String project) {
             Path entry = null;
-            String dir = project;
-            while (true) {
+            for (String dir : folders(project)) {
                 Path real = Ctx.root.resolve(dir).resolve("node_modules");
                 Path link = checkout.resolve(dir).resolve("node_modules");
                 if (Files.isDirectory(real)) {
@@ -1160,10 +1159,17 @@ public final class Runners {
                     Path candidate = real.resolve("vitest/vitest.mjs");
                     if (entry == null && Files.isRegularFile(candidate)) entry = link.resolve("vitest/vitest.mjs");
                 }
-                if (dir.isEmpty()) break;
-                dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "";
             }
             return entry;
+        }
+
+        // The folders whose node_modules a test run of the project links, and only these: the project's folder and each folder above it.
+        static List<String> folders(String project) {
+            List<String> out = new ArrayList<>();
+            for (String dir = project; ; dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "") {
+                out.add(dir);
+                if (dir.isEmpty()) return out;
+            }
         }
     }
 }

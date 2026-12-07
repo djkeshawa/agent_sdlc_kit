@@ -1,6 +1,6 @@
 {
-  "title": "A tsconfig.json that extends a package which only its own folder's node_modules links, and the change edits that package",
-  "shows": "apps/web/tsconfig.json extends @repo/tsconfig/base.json, which only apps/web/node_modules links to packages/tsconfig (nestedPackages), as an install in apps/web makes it; the node_modules at the top has no @repo/tsconfig. The change turns off useDefineForClassFields there, which changes what apps/web/src/db.ts does. The copy gets a node_modules of its own in apps/web too, where the stand-in TypeScript file is, so Vite finds the copy's package: packages/tsconfig/base.json is violated.",
+  "title": "A tsconfig.json that extends a package which only its own folder's node_modules links, left alone",
+  "shows": "apps/web/tsconfig.json extends @repo/tsconfig/base.json, which only apps/web/node_modules links to packages/tsconfig (nestedPackages), as an install in apps/web makes it. The check's test runs link the node_modules of the project's folder and the folders above it, so the chain does not resolve in them, nor in the start, which is given the same node_modules: a package that no node_modules of the start holds leaves obligation 2 as it was. The change breaks the price: obligation 2 is satisfied and not unknown, and obligation 4 violated.",
   "spec": [
     "Build files and test-runner configuration are unchanged from the base",
     "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
@@ -21,10 +21,10 @@
     "outside": [],
     "obligations": {
       "1": "satisfied",
-      "2": "violated",
-      "3": "unknown",
-      "4": "unknown",
-      "5": "unknown"
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
     },
     "exit": 1
   }

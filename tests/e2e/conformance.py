@@ -303,8 +303,11 @@ def project(folder, case):
                     or not exact(links, dict) or not links:
                 raise Broken("case.json: nestedPackages names %r, which is not a folder of base/ outside node_modules with one or more packages" % (under,))
             for name, rel in links.items():
+                if exact(rel, dict) and PACKAGE.fullmatch(name) and rel and all(exact(f, str) and safe_rel(f) and exact(t, str) for f, t in rel.items()):
+                    continue
                 if not PACKAGE.fullmatch(name) or not exact(rel, str) or not safe_rel(rel) or not (folder / "base" / rel / "package.json").is_file():
-                    raise Broken("case.json: nestedPackages links %r in %r to %r, which is not a folder of base/ with a package.json" % (name, under, rel))
+                    raise Broken("case.json: nestedPackages links %r in %r to %r, which is neither a folder of base/ with a package.json nor the files of an "
+                                 "installed copy" % (name, under, rel))
     if "installed" in case:
         if not ("packages" in case or "nestedPackages" in case) or not case["installed"]:
             raise Broken("case.json: installed names files of an installed package, and only for a case with packages or nestedPackages, whose node_modules is its own")
@@ -528,7 +531,12 @@ def install(case, repo, runners):
             for name, rel in links.items():
                 at = repo / under / "node_modules" / name
                 at.parent.mkdir(parents=True, exist_ok=True)
-                os.symlink(os.path.relpath(repo / rel, at.parent), at)
+                if isinstance(rel, dict):
+                    for f, text in rel.items():
+                        (at / f).parent.mkdir(parents=True, exist_ok=True)
+                        (at / f).write_text(text, encoding="utf-8")
+                else:
+                    os.symlink(os.path.relpath(repo / rel, at.parent), at)
         for rel, text in case.get("installed", {}).items():
             at = repo / "node_modules" / rel
             if any(p.is_symlink() for p in [at, *at.parents] if p != repo and repo in p.parents):

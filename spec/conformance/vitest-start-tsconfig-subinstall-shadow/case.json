@@ -1,0 +1,37 @@
+{
+  "title": "A tsconfig.json whose package an install of its own folder shadows, while the test runs take the repository's, and the change edits the repository's",
+  "shows": "apps/web/node_modules holds an installed copy of @repo/tsconfig, and the node_modules at the top links @repo/tsconfig to packages/tsconfig (packages). The check's test runs link only the top's, so apps/web/tsconfig.json extends packages/tsconfig/base.json in them; the change turns off useDefineForClassFields there, which changes what apps/web/src/db.ts, which src/price.js imports, does. The start is given the same node_modules, so Vite reads the copy's packages/tsconfig/base.json for the stand-in in apps/web: violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "The `node_modules` of the start."
+  ],
+  "mandate": "vitest-start-tsconfig-subinstall-shadow",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/tsconfig": "packages/tsconfig"
+  },
+  "nestedPackages": {
+    "apps/web": {
+      "@repo/tsconfig": {
+        "package.json": "{ \"name\": \"@repo/tsconfig\", \"version\": \"1.0.0\" }\n",
+        "base.json": "{\n  \"compilerOptions\": { \"target\": \"ES2022\", \"useDefineForClassFields\": true }\n}\n"
+      }
+    }
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

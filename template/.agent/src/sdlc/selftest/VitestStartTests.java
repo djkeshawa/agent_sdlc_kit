@@ -1325,7 +1325,7 @@ final class VitestStartTests {
             VitestStart.maxViews = 1000;
             check("vitest start: where the copy would need more folders of node_modules than the check builds, Vitest is not started and obligation 2 is unknown",
                     many.contains("the top folder (Vitest was not started there on the code before the change: it needs more than 1 folders of node_modules)") && starts.isEmpty());
-            standIns(repo, nm);
+            sameNodeModules(repo, nm);
         } finally {
             Proc.watch(null);
             VitestStart.maxViews = 1000;
@@ -1334,9 +1334,11 @@ final class VitestStartTests {
         }
     }
 
-    // A folder that gets a stand-in TypeScript file, and the folders above it, get node_modules of their own too, where the working folder has one:
-    // a tsconfig.json there may extend a package that only that node_modules holds (a workspace's app, a docs site with an install of its own).
-    private static void standIns(Path repo, Path nm) throws IOException {
+    // The measure of the start's node_modules is what the check's own test runs are given: the folders that get node_modules in the start are the
+    // folders whose node_modules the test runs link, no more, even where a folder below holds a tsconfig.json and node_modules of its own (an app of a
+    // workspace with an install of its own). A package of the repository's own node_modules (packages/s) is reached through the link to it, in the
+    // start as in the test runs.
+    private static void sameNodeModules(Path repo, Path nm) throws IOException {
         write(repo, "apps/web/tsconfig.json", "{ \"extends\": \"@repo/cfg/base.json\" }\n");
         write(repo, "packages/cfg/base.json", "{}\n");
         write(repo, "site/readme.md", "# site\n");
@@ -1344,39 +1346,57 @@ final class VitestStartTests {
         Path web = repo.resolve("apps/web/node_modules"), site = repo.resolve("site/node_modules");
         Files.createDirectories(web.resolve("@repo"));
         Files.createSymbolicLink(web.resolve("@repo/cfg"), repo.resolve("packages/cfg"));
-        Files.createSymbolicLink(web.resolve("next"), nm.resolve("vitest"));
         Files.createDirectories(site);
         Files.createSymbolicLink(site.resolve("x"), nm.resolve("vitest"));
-        List<String> seen = new ArrayList<>();
+        List<List<String>> start = new ArrayList<>(), runs = new ArrayList<>();
+        Path[] copy = new Path[1];
         try {
             vitestSays(c -> {
-                Path in = c.resolve("apps/web/node_modules");
-                try {
-                    seen.add(Files.isDirectory(in, java.nio.file.LinkOption.NOFOLLOW_LINKS) + " " + Files.readSymbolicLink(in.resolve("@repo/cfg")).equals(c.resolve("packages/cfg"))
-                            + " " + Files.readSymbolicLink(in.resolve("next")).equals(web.resolve("next")) + " " + Files.exists(c.resolve("apps/node_modules"),
-                            java.nio.file.LinkOption.NOFOLLOW_LINKS) + " " + Files.exists(c.resolve("site/node_modules"), java.nio.file.LinkOption.NOFOLLOW_LINKS));
-                } catch (IOException e) {
-                    seen.add(e.toString());
-                }
+                copy[0] = c;
+                start.add(nodeModulesIn(c).stream().filter(d -> !d.equals("packages/s")).toList());
                 return setup(c);
             });
-            String v = line(ran(repo, r -> {}));
-            check("vitest start: a folder whose tsconfig.json gets a stand-in has node_modules of its own in the copy, as the working folder has: a package of "
-                    + "the repository from the copy, an installed one from the working folder; a folder with no tsconfig.json gets none",
-                    seen.equals(List.of("true true true false false")) && v.startsWith("satisfied"));
-            vitestSays(c -> setup(c));
-            VitestStart.maxViews = 2;
-            String many = line(ran(repo, r -> {}));
-            VitestStart.maxViews = 1000;
-            check("vitest start: where the folders of the stand-ins would need more folders of node_modules than the check builds, obligation 2 is unknown, not "
-                    + "satisfied", many.contains("(Vitest was not started there on the code before the change: it needs more than 2 folders of node_modules)") && starts.isEmpty());
+            Proc.watch(cmd -> {
+                if (copy[0] != null && cmd.size() > 1 && cmd.get(1).startsWith(copy[0].toString()) && cmd.contains("--reporter=junit")) runs.add(nodeModulesIn(copy[0]));
+            });
+            String v = line(ran(repo, r -> write(r, "src/keep.test.js", "import { test } from 'vitest';\ntest('keeps', () => {});\n// changed\n")));
+            Proc.watch(null);
+            check("vitest start: the folders that get node_modules in the start are the folders whose node_modules the check's test runs link, no more",
+                    start.equals(List.of(List.of(""))) && !runs.isEmpty() && runs.stream().allMatch(start.get(0)::equals) && v.startsWith("satisfied"));
         } finally {
-            VitestStart.maxViews = 1000;
+            Proc.watch(null);
             delete(web);
             delete(site);
             git(repo, "rm", "-rq", "apps", "packages/cfg", "site");
             commit(repo, "no app");
         }
+    }
+
+    // The folders of a copy that hold node_modules (a folder of its own or a link), not looking inside node_modules or .git.
+    private static List<String> nodeModulesIn(Path c) {
+        List<String> out = new ArrayList<>();
+        try {
+            Files.walkFileTree(c, new java.nio.file.SimpleFileVisitor<>() {
+                @Override
+                public java.nio.file.FileVisitResult preVisitDirectory(Path d, java.nio.file.attribute.BasicFileAttributes a) {
+                    String name = String.valueOf(d.getFileName());
+                    if (name.equals(".git")) return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                    if (!name.equals("node_modules")) return java.nio.file.FileVisitResult.CONTINUE;
+                    out.add(c.relativize(d.getParent()).toString());
+                    return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFile(Path f, java.nio.file.attribute.BasicFileAttributes a) {
+                    if (String.valueOf(f.getFileName()).equals("node_modules")) out.add(c.relativize(f.getParent()).toString());
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            out.add(e.toString());
+        }
+        out.sort(null);
+        return out;
     }
 
     private static String layout(Path c, Path repo) {
