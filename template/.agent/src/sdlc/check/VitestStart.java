@@ -710,8 +710,8 @@ public final class VitestStart {
         else {
             List<String> tsconfigs = tsconfigFolders(change.base);
             for (Map.Entry<String, Map<String, List<String>>> e : projects.entrySet()) start(pure.dir, e.getKey(), e.getValue(), tsconfigs, timeout, r);
-            // Where nothing else stops the tests, a chain that is broken before the change is measured in each tree they run in, before they run.
-            if (!r.broken.isEmpty() && r.violated.isEmpty() && r.unknown.isEmpty()) r.unknown.addAll(TsconfigProbe.measure(r.broken, m, change, runners, sides, timeout));
+            // Where nothing else stops the tests, each chain the start read is measured in each tree they run in, before they run.
+            if (!r.tsconfigs.isEmpty() && r.violated.isEmpty() && r.unknown.isEmpty()) r.unknown.addAll(TsconfigProbe.measure(r.tsconfigs, m, change, runners, sides, timeout));
         }
         return new Found(new ArrayList<>(r.violated), new ArrayList<>(r.unknown));
     }
@@ -915,8 +915,8 @@ public final class VitestStart {
         final Set<String> changed;
         final Set<String> violated = new LinkedHashSet<>(), unknown = new LinkedHashSet<>();
         final List<String> missing = new ArrayList<>();
-        // The folders whose tsconfig.json chain tsconfck could not read in the start, to be measured before the tests run.
-        final List<TsconfigProbe.Broken> broken = new ArrayList<>();
+        // The folders whose tsconfig.json chain the start read, to be measured before the tests run.
+        final List<TsconfigProbe.Folder> tsconfigs = new ArrayList<>();
         // The start's own folder (its script and its hook), whose files are not the repository's.
         Path own;
 
@@ -1085,20 +1085,20 @@ public final class VitestStart {
             }
             String vite = top.get("vite") instanceof String v ? v : null;
             for (Map.Entry<String, Object> e : tsconfigs.entrySet()) {
-                if (e.getValue() == null) continue;
                 Path at = Path.of(e.getKey()).normalize();
+                if (e.getValue() == null && !at.startsWith(pure)) continue;
                 String folder = real(e.getKey()).equals(pure) ? "the top folder" : sdlc.util.SafeOut.clean(ours(e.getKey()));
                 String how = "Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs";
                 if (e.getValue() instanceof String why) {
                     unknown.add(folder + " (" + how + ", and the check could not have it read them while Vitest started: " + shown(ours(why), 300) + ")");
                 } else if (!at.startsWith(pure)) {
                     unknown.add(folder + " (" + how + ", and it lies outside the copy of the code before the change: this check cannot place it)");
-                } else if (bundled.containsKey(nearest(at))) {
+                } else if (e.getValue() != null && bundled.containsKey(nearest(at))) {
                     unknown.add(folder + " (" + how + "; Vite cannot read the chain in the code before the change (" + sdlc.util.Json.map(e.getValue()).get("code") + "), and "
                             + sdlc.util.SafeOut.clean(ours(bundled.get(nearest(at)))) + ", which Vite bundles as Vitest's configuration, lies under it, where esbuild reads the "
                             + "chain by itself and only warns: this check cannot measure what it reads there)");
                 } else {
-                    broken.add(new TsconfigProbe.Broken(project, pure.relativize(at).toString().replace('\\', '/'), vite));
+                    this.tsconfigs.add(new TsconfigProbe.Folder(project, pure.relativize(at).toString().replace('\\', '/'), vite));
                 }
             }
             return null;

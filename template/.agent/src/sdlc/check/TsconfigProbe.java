@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
@@ -18,19 +19,20 @@ import sdlc.mandate.Mandate;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 
-// A tsconfig.json chain that tsconfck could not read in the code before the change, as the start found it: each transform of TypeScript under it
-// fails in the test runs too, unless the tree a test runs in reads it, or the working folder that its node_modules lead to does. After the start
-// and before any test runs, the check measures it, with Vite's own transformWithEsbuild on an empty stand-in in each such folder, in a process of
-// its own: in every tree the check runs a test in, as the test runs have it, and in the working folder. A tree that reads the chain makes
-// obligation 2 unknown; where every tree and the working folder fail on it, it is silent. Where only the working folder reads it (an install of
-// its own in a folder below the project, which no tree gets), the same stand-ins are read once more on the code before the change with the working
-// folder's node_modules on the way of the chain, and what each pass resolved and read is compared: the same, silent; else unknown. Only ok or
-// tsconfck's code leaves the process, and for the root it records, paths and hashes of what it read, never what a file holds.
+// The tsconfig.json chain of each folder the start read one for: which file tsconfck takes and what it extends is decided when Vite transforms a
+// TypeScript file in the test runs, by what each tree holds then (an extends of "./base" takes base.js before base.json, the change may add either).
+// After the start and before any test runs, the check measures each chain, with Vite's own transformWithEsbuild on an empty stand-in in each folder,
+// in a process of its own: in the working folder and in every tree the check runs a test in, as the test runs have it. For each root and folder
+// the process gives ok or tsconfck's code, and what it resolved and read: paths and hashes, never what a file holds. What a root resolved and read
+// of its own (outside node_modules) is compared with what the code before the change did: a tree that reads a chain otherwise makes obligation 2
+// unknown. Where the working folder reads one otherwise (node_modules of its own, files that git does not track, a link of node_modules into it),
+// the same stand-ins are read once more on the code before the change with the working folder's node_modules on the way of the chain, and the two
+// compared: the same, silent; else unknown.
 public final class TsconfigProbe {
     private TsconfigProbe() {}
 
-    // A folder of the copy whose chain tsconfck could not read in the start, the project it was found in, and Vite's real path there.
-    record Broken(String project, String folder, String vite) {}
+    // A folder of the copy whose chain the start read, the project it was read in, and Vite's real path there.
+    record Folder(String project, String folder, String vite) {}
 
     // How the check runs the probe; the self tests put a stand-in here.
     public interface Prober {
@@ -47,6 +49,8 @@ public final class TsconfigProbe {
 
     private static final Pattern RESULT = Pattern.compile("O (\\d+) (\\d+) (ok|fail [A-Z_?]{1,40})");
 
+    private static final Pattern RECORD = Pattern.compile("([VH]) (\\d{1,6}) (\\d{1,6}) (.+)");
+
     private static final Pattern HASH = Pattern.compile("[0-9a-f]{64}|![A-Z_]{0,40}|\\?");
 
     private static final long MAX_BYTES = 10L * 1024 * 1024;
@@ -54,12 +58,12 @@ public final class TsconfigProbe {
     // Node runs this before the probe (--import): the start's refusals, every module it loads written down and refused but for the probe itself
     // and a file of an installed package outside the check's trees, and none at all once the stand-ins are read; and the record.
     static final String HOOKS = """
-            // sdlc check: the probe of a broken tsconfig.json chain loads only installed packages, and nothing once it reads the stand-ins
+            // sdlc check: the probe of the tsconfig.json chains loads only installed packages, and nothing once it reads the stand-ins
             """ + VitestStart.IMPORTS + """
             import { createHash } from 'node:crypto';
             const to = @LOADED@, script = @SCRIPT@, trees = @TREES@;
             """ + VitestStart.REFUSALS + """
-            // While the probe reads the root it records, each resolution of a createRequire (the file it was made for, a hash of what it was asked for,
+            // While the probe reads a stand-in, each resolution of a createRequire (the file it was made for, a hash of what it was asked for,
             // the file it gave or null) and each file read through fs.readFile, with a hash of what it read: paths and hashes, never what a file holds.
             const RECORD = Symbol.for('sdlc-check.record'), PROBING = Symbol.for('sdlc-check.probing');
             let resolving = 0;
@@ -170,13 +174,13 @@ public final class TsconfigProbe {
 
     // The probe: Vite as the start found it, one transform of a .js file of its own folder first (esbuild's service starts; no tsconfig.json is
     // read for it), then an empty stand-in in each folder of each root, one after the other, in the same order each time; for each only ok or
-    // tsconfck's code, and for the root it records, what it resolved and read.
+    // tsconfck's code, and what it resolved and read. tsconfck keeps what it read once for the process: a file that two roots reach is read once.
     static final String SCRIPT = """
-            // sdlc check: Vite's transformWithEsbuild on an empty stand-in in each folder of a broken tsconfig.json chain, in each root
+            // sdlc check: Vite's transformWithEsbuild on an empty stand-in in each folder of a tsconfig.json chain, in each root
             import { appendFileSync, writeFileSync } from 'node:fs';
             import { join } from 'node:path';
             import { pathToFileURL } from 'node:url';
-            const to = @LOADED@, resultTo = @RESULT@, viteAt = @VITE@, roots = @ROOTS@, recorded = @RECORDED@, folders = @FOLDERS@;
+            const to = @LOADED@, resultTo = @RESULT@, viteAt = @VITE@, roots = @ROOTS@, folders = @FOLDERS@;
             const RECORD = Symbol.for('sdlc-check.record'), PROBING = Symbol.for('sdlc-check.probing'), quote = JSON.stringify;
             const vite = await import(pathToFileURL(viteAt).href);
             if (typeof vite.transformWithEsbuild !== 'function') process.exit(3);
@@ -188,21 +192,19 @@ public final class TsconfigProbe {
             const code = (e) => (e && typeof e.code === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(e.code) ? e.code : '?');
             const out = ['sdlc-tsconfig-probe 1'];
             for (let i = 0; i < roots.length; i++) {
-              const record = i === recorded ? { resolves: [], reads: [] } : undefined;
-              globalThis[RECORD] = record;
               for (let j = 0; j < folders.length; j++) {
+                const record = { resolves: [], reads: [] };
+                globalThis[RECORD] = record;
                 let said = 'ok';
                 try {
                   await vite.transformWithEsbuild('', join(roots[i], folders[j], 'sdlc-check-stand-in.ts'));
                 } catch (e) {
                   said = 'fail ' + code(e);
                 }
+                globalThis[RECORD] = undefined;
                 out.push('O ' + i + ' ' + j + ' ' + said);
-              }
-              globalThis[RECORD] = undefined;
-              if (record) {
-                for (const r of record.resolves) out.push('V ' + quote(r));
-                for (const r of record.reads) out.push('H ' + quote(r));
+                for (const r of record.resolves) out.push('V ' + i + ' ' + j + ' ' + quote(r));
+                for (const r of record.reads) out.push('H ' + i + ' ' + j + ' ' + quote(r));
               }
             }
             out.push('E');
@@ -214,9 +216,9 @@ public final class TsconfigProbe {
         return filled(HOOKS, Map.of("LOADED", js(loaded), "SCRIPT", js(script), "TREES", Json.write(new ArrayList<Object>(trees.stream().map(Path::toString).toList()))));
     }
 
-    public static String script(Path loaded, Path result, String vite, List<Path> roots, int recorded, List<String> folders) {
+    public static String script(Path loaded, Path result, String vite, List<Path> roots, List<String> folders) {
         return filled(SCRIPT, Map.of("LOADED", js(loaded), "RESULT", js(result), "VITE", Json.quote(vite), "ROOTS", Json.write(new ArrayList<Object>(roots.stream()
-                .map(Path::toString).toList())), "RECORDED", String.valueOf(recorded), "FOLDERS", Json.write(new ArrayList<Object>(folders))));
+                .map(Path::toString).toList())), "FOLDERS", Json.write(new ArrayList<Object>(folders))));
     }
 
     private static String js(Path p) {
@@ -241,18 +243,22 @@ public final class TsconfigProbe {
         return trees;
     }
 
-    // What makes obligation 2 unknown, one line for each folder; none where every chain fails alike everywhere or reads alike before and after.
-    static List<String> measure(List<Broken> broken, Mandate m, Change change, List<Runner> runners, Sides sides, int timeout) {
+    private static final String OLD = "the code before the change";
+    private static final String HOW = "Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs";
+
+    // What makes obligation 2 unknown, one line for each folder; none where every root reads each chain as the code before the change does.
+    static List<String> measure(List<Folder> found, Mandate m, Change change, List<Runner> runners, Sides sides, int timeout) {
         List<String> unknown = new ArrayList<>();
         Map<String, Path> trees = trees(m, runners, sides);
         List<Path> all = new ArrayList<>(trees.values());
         List<String> labels = new ArrayList<>(trees.keySet());
+        int old = 1 + labels.indexOf(OLD);
         Path work = VitestStart.Reading.real(Ctx.root.toString()), pure = sides.old().dir;
-        Map<String, List<Broken>> byProject = new TreeMap<>();
-        for (Broken b : broken) byProject.computeIfAbsent(b.project(), k -> new ArrayList<>()).add(b);
-        for (Map.Entry<String, List<Broken>> e : byProject.entrySet()) {
+        Map<String, List<Folder>> byProject = new TreeMap<>();
+        for (Folder f : found) byProject.computeIfAbsent(f.project(), k -> new ArrayList<>()).add(f);
+        for (Map.Entry<String, List<Folder>> e : byProject.entrySet()) {
             String project = e.getKey(), vite = e.getValue().get(0).vite();
-            List<String> folders = new ArrayList<>(new TreeSet<>(e.getValue().stream().map(Broken::folder).toList()));
+            List<String> folders = new ArrayList<>(new TreeSet<>(e.getValue().stream().map(Folder::folder).toList()));
             String cannot = null;
             if (vite == null || !Path.of(vite).isAbsolute() || !VitestStart.Reading.installed(Path.of(vite))) cannot = "Vite's own file is not one of an installed package";
             List<Path> roots = new ArrayList<>(List.of(work));
@@ -263,33 +269,55 @@ public final class TsconfigProbe {
             Run first = cannot != null ? null : run(roots, folders, vite, all, timeout);
             if (first != null && first.why != null) cannot = first.why;
             if (cannot != null) {
-                for (String f : folders) unknown.add(where(f) + " (" + BROKEN + ", and the check could not measure whether the test runs read it so: " + cannot + ")");
+                for (String f : folders) unknown.add(cannot(f, cannot));
                 continue;
             }
-            List<String> same = new ArrayList<>();
+            List<Integer> otherwise = new ArrayList<>();
             for (int j = 0; j < folders.size(); j++) {
-                String f = folders.get(j), there = first.results.get(0 + " " + j), read = null, odd = null;
-                for (int i = 1; i < roots.size() && read == null; i++) {
+                String f = folders.get(j), odd = null, differs = null;
+                for (int i = 0; i < roots.size() && odd == null; i++) {
                     String s = first.results.get(i + " " + j);
-                    if (s.equals("ok")) read = labels.get(i - 1);
-                    else if (!fails(s) && odd == null) odd = "in " + labels.get(i - 1) + " Vite failed on it in another way (" + s.substring("fail ".length()) + ")";
+                    if (!s.equals("ok") && !fails(s)) odd = "in " + (i == 0 ? "the working folder" : labels.get(i - 1)) + " Vite failed on it in another way ("
+                            + s.substring("fail ".length()) + ")";
                 }
-                if (odd == null && !there.equals("ok") && !fails(there)) odd = "in the working folder Vite failed on it in another way (" + there.substring("fail ".length()) + ")";
-                if (read != null) unknown.add(where(f) + " (" + BROKEN + ", and in " + read + " Vite reads it without failing, so the change mends it there for the test runs)");
-                else if (odd != null) unknown.add(where(f) + " (" + BROKEN + ", and the check could not measure whether the test runs read it so: " + odd + ")");
-                else if (there.equals("ok")) same.add(f);
+                if (odd != null) {
+                    unknown.add(cannot(f, odd));
+                    continue;
+                }
+                List<String> before = canon(first, old, j, roots.get(old), work);
+                for (int i = 1; i < roots.size() && differs == null; i++) {
+                    if (i != old && !canon(first, i, j, roots.get(i), work).equals(before)) differs = labels.get(i - 1) + " as in the code before the change: "
+                            + how(first.results.get(i + " " + j), first.results.get(old + " " + j));
+                }
+                if (differs != null) unknown.add(where(f) + " (" + HOW + "; the tsconfig.json chain of this folder is not read the same in " + differs + ")");
+                else if (!canon(first, 0, j, work, work).equals(before)) otherwise.add(j);
             }
-            if (same.isEmpty()) continue;
-            String differs = compare(first, roots, folders, vite, all, work, pure, change, timeout);
-            if (differs == null) continue;
-            for (String f : same) unknown.add(where(f) + " (" + BROKEN + "; in the working folder, which a test run reaches where a link of node_modules leads into it, Vite reads "
-                    + "it, with what only the working folder has (node_modules of its own, or files that git does not track), and the chain is not the same before and "
-                    + "after the change there: " + differs + ")");
+            if (otherwise.isEmpty()) continue;
+            Run second = base(first, folders, vite, all, work, pure, change, timeout);
+            for (int j : otherwise) {
+                String f = folders.get(j);
+                if (second.why != null) unknown.add(cannot(f, second.why));
+                else if (!canon(second, 0, j, pure, work).equals(canon(first, 0, j, work, work))) unknown.add(where(f) + " (" + HOW + "; the tsconfig.json chain of this "
+                        + "folder is not read the same in the working folder, which a test run reaches where a link of node_modules leads into it, as in the code before the "
+                        + "change with the working folder's node_modules and its files that git does not track: " + how(first.results.get("0 " + j), second.results.get("0 " + j))
+                        + ")");
+            }
         }
         return unknown;
     }
 
-    private static final String BROKEN = "Vite cannot read the tsconfig.json chain of this folder in the code before the change";
+    private static String cannot(String folder, String why) {
+        return where(folder) + " (" + HOW + ", and the check could not measure how the test runs read it: " + why + ")";
+    }
+
+    // How a root reads a chain otherwise than the code before the change: with another result, or the same with other files.
+    private static String how(String there, String before) {
+        return there.equals(before) ? "Vite resolves or reads other files there, or files that hold other things" : "there " + said(there) + ", before the change " + said(before);
+    }
+
+    private static String said(String result) {
+        return result.equals("ok") ? "Vite reads it without failing" : "Vite fails on it (" + result.substring("fail ".length()) + ")";
+    }
 
     private static String where(String folder) {
         return folder.isEmpty() ? "the top folder" : sdlc.util.SafeOut.clean(folder);
@@ -302,35 +330,47 @@ public final class TsconfigProbe {
     // The base view: the code before the change (the tree the start ran in), with the working folder's node_modules in each folder at or above a
     // file that the working folder's pass resolved from, made as the start makes its own, and with each file that pass read and git tracks neither
     // before nor after the change (a generated one) copied in; read with the same stand-ins in the same order, then taken down, so the tree is as it
-    // was. Why the two passes differ, or null where they do not.
-    private static String compare(Run first, List<Path> roots, List<String> folders, String vite, List<Path> trees, Path work, Path pure, Change change, int timeout) {
+    // was. The pass, or why there is none.
+    private static Run base(Run first, List<String> folders, String vite, List<Path> trees, Path work, Path pure, Change change, int timeout) {
         Set<String> dirs = new TreeSet<>();
-        for (List<Object> r : first.resolves) {
-            String rel = inWork(work, (String) r.get(0));
-            if (rel == null) continue;
-            List<String> parts = new ArrayList<>(List.of(rel.split("/")));
-            int nm = parts.indexOf("node_modules");
-            parts = nm >= 0 ? parts.subList(0, nm) : parts.subList(0, parts.size() - 1);
-            for (int n = parts.size(); n >= 0; n--) dirs.add(String.join("/", parts.subList(0, n)));
-        }
         List<String> copies = new ArrayList<>();
-        for (List<Object> r : first.reads) {
-            String rel = inWork(work, (String) r.get(0));
-            if (rel != null && !VitestStart.Reading.installed(Path.of(rel)) && !copies.contains(rel) && MandateVerdict.blobAt(change.base, rel) == null
-                    && MandateVerdict.blobAt(change.head, rel) == null && Files.isRegularFile(work.resolve(rel), LinkOption.NOFOLLOW_LINKS)) copies.add(rel);
+        for (Map.Entry<String, List<List<Object>>> e : first.resolves.entrySet()) {
+            if (!e.getKey().startsWith("0 ")) continue;
+            for (List<Object> r : e.getValue()) {
+                String rel = inWork(work, (String) r.get(0));
+                if (rel == null) continue;
+                List<String> parts = new ArrayList<>(List.of(rel.split("/")));
+                int nm = parts.indexOf("node_modules");
+                parts = nm >= 0 ? parts.subList(0, nm) : parts.subList(0, parts.size() - 1);
+                for (int n = parts.size(); n >= 0; n--) dirs.add(String.join("/", parts.subList(0, n)));
+            }
         }
+        for (Map.Entry<String, List<List<Object>>> e : first.reads.entrySet()) {
+            if (!e.getKey().startsWith("0 ")) continue;
+            for (List<Object> r : e.getValue()) {
+                String rel = inWork(work, (String) r.get(0));
+                if (rel != null && !VitestStart.Reading.installed(Path.of(rel)) && !copies.contains(rel) && MandateVerdict.blobAt(change.base, rel) == null
+                        && MandateVerdict.blobAt(change.head, rel) == null && Files.isRegularFile(work.resolve(rel), LinkOption.NOFOLLOW_LINKS)) copies.add(rel);
+            }
+        }
+        Run none = new Run();
         List<Path> placed = new ArrayList<>();
         try (VitestStart.View view = new VitestStart.View(pure)) {
             String no = view.at(dirs);
-            if (no != null) return "the code before the change could not be given the working folder's node_modules (" + no + ")";
+            if (no != null) {
+                none.why = "the code before the change could not be given the working folder's node_modules (" + no + ")";
+                return none;
+            }
             for (String rel : copies) {
                 Path to = pure.resolve(rel).normalize();
                 if (!to.startsWith(pure) || Files.exists(to, LinkOption.NOFOLLOW_LINKS)) continue;
                 List<Path> made = new ArrayList<>();
                 for (Path d = to.getParent(); d != null && !Files.exists(d, LinkOption.NOFOLLOW_LINKS); d = d.getParent()) made.add(0, d);
                 Path at = made.isEmpty() ? to.getParent() : made.get(0).getParent();
-                if (at == null || !VitestStart.Reading.real(at.toString()).equals(at)) return "a file the working folder read, which git does not track, would be put in the code "
-                        + "before the change through a link: " + rel;
+                if (at == null || !VitestStart.Reading.real(at.toString()).equals(at)) {
+                    none.why = "a file the working folder read, which git does not track, would be put in the code before the change through a link: " + rel;
+                    return none;
+                }
                 for (Path d : made) {
                     Files.createDirectory(d);
                     placed.add(d);
@@ -339,12 +379,11 @@ public final class TsconfigProbe {
                 placed.add(to);
             }
             Run second = run(List.of(pure), folders, vite, trees, timeout);
-            if (second.why != null) return "on the code before the change " + second.why;
-            List<String> after = canon(first, work, work, folders.size()), before = canon(second, pure, work, folders.size());
-            return after.equals(before) ? null : "on the code before the change with the working folder's node_modules, Vite resolves or reads other files, or files that hold other "
-                    + "things, or gives another result";
+            if (second.why != null) second.why = "on the code before the change with the working folder's node_modules " + second.why;
+            return second;
         } catch (IOException | RuntimeException e) {
-            return "the code before the change could not be read with the working folder's node_modules (" + e.getMessage() + ")";
+            none.why = "the code before the change could not be read with the working folder's node_modules (" + e.getMessage() + ")";
+            return none;
         } finally {
             for (int i = placed.size() - 1; i >= 0; i--) {
                 try {
@@ -362,29 +401,65 @@ public final class TsconfigProbe {
         return p.isAbsolute() && p.startsWith(work) && !p.equals(work) ? work.relativize(p).toString().replace('\\', '/') : null;
     }
 
-    // A pass of the root it recorded, as it can be compared: a path of the root, or of an installed package of the working folder, by its place
-    // there; a path of the working folder outside node_modules in a pass of another root is one that pass should not have reached.
-    private static List<String> canon(Run r, Path own, Path work, int folders) {
-        java.util.function.Function<Object, String> at = o -> {
-            if (!(o instanceof String s)) return "-";
-            Path p = Path.of(s).normalize();
-            if (p.startsWith(own)) return "@" + own.relativize(p);
-            if (p.startsWith(work)) return VitestStart.Reading.installed(work.relativize(p)) ? "@" + work.relativize(p) : "!" + p;
-            return p.toString();
+    // What a root read of a folder's chain, as it can be compared with what another root read: its result, and each resolution from a file of its
+    // own and each read of a file of its own, outside node_modules, by its place in the root. A file outside the root, or of an installed package,
+    // is the same file for every root of a pass, and tsconfck reads it once for the pass, for whichever root reaches it first: it is left out. The
+    // file a resolution gave: of the root, or of an installed package of the working folder, by its place there; one of the working folder outside
+    // node_modules marked as such; any other as it is.
+    static List<String> canon(Run r, int root, int folder, Path own, Path work) {
+        Path real = VitestStart.Reading.real(own.toString());
+        Function<Object, String> mine = o -> {
+            String rel = o instanceof String s ? under(s, own, real) : null;
+            return rel == null || VitestStart.Reading.installed(Path.of(rel)) ? null : "@" + rel;
         };
+        Function<Object, String> at = o -> {
+            if (!(o instanceof String s)) return "-";
+            String rel = under(s, own, real);
+            if (rel != null) return "@" + rel;
+            rel = under(s, work, work);
+            if (rel != null) return VitestStart.Reading.installed(Path.of(rel)) ? "@" + rel : "!" + rel;
+            return Path.of(s).normalize().toString();
+        };
+        String key = root + " " + folder;
         List<String> out = new ArrayList<>();
-        for (int j = 0; j < folders; j++) out.add("O " + j + " " + r.results.get("0 " + j));
-        for (List<Object> v : r.resolves) out.add("V " + at.apply(v.get(0)) + " " + v.get(1) + " " + at.apply(v.get(2)));
-        for (List<Object> h : r.reads) out.add("H " + at.apply(h.get(0)) + " " + h.get(1));
+        for (List<Object> v : r.resolves.getOrDefault(key, List.of())) {
+            String from = mine.apply(v.get(0));
+            if (from != null) out.add("V " + from + " " + v.get(1) + " " + at.apply(v.get(2)));
+        }
+        for (List<Object> h : r.reads.getOrDefault(key, List.of())) {
+            String file = mine.apply(h.get(0));
+            if (file != null) out.add("H " + file + " " + h.get(1));
+        }
         out.sort(null);
+        out.add(0, "O " + r.results.get(key));
         return out;
     }
 
-    // A pass: the result of each root and folder, and for the root it recorded what it resolved and read; or why there is none.
+    // What each root reads of the chains of these folders, as the check compares it, the working folder being work (for the self tests).
+    public static List<List<String>> records(List<Path> roots, List<String> folders, String vite, Path work, int timeout) {
+        Run r = run(roots, folders, vite, roots, timeout);
+        if (r.why != null) throw new IllegalStateException(r.why);
+        List<List<String>> out = new ArrayList<>();
+        for (int i = 0; i < roots.size(); i++) {
+            List<String> root = new ArrayList<>();
+            for (int j = 0; j < folders.size(); j++) root.addAll(canon(r, i, j, roots.get(i), work));
+            out.add(root);
+        }
+        return out;
+    }
+
+    // A path under a root (as given, or its real path), as the root names it; or null.
+    private static String under(String file, Path root, Path real) {
+        Path p = Path.of(file).normalize();
+        Path from = p.startsWith(root) ? root : p.startsWith(real) ? real : null;
+        return from == null ? null : from.relativize(p).toString().replace('\\', '/');
+    }
+
+    // A pass: for each root and folder ("root folder"), the result, and what it resolved and read; or why there is none.
     static final class Run {
         String why;
         final Map<String, String> results = new LinkedHashMap<>();
-        final List<List<Object>> resolves = new ArrayList<>(), reads = new ArrayList<>();
+        final Map<String, List<List<Object>>> resolves = new LinkedHashMap<>(), reads = new LinkedHashMap<>();
     }
 
     private static Run run(List<Path> roots, List<String> folders, String vite, List<Path> trees, int timeout) {
@@ -396,7 +471,7 @@ public final class TsconfigProbe {
             temp = Files.createTempDirectory("sdlc-tsconfig-tmp").toRealPath();
             Path hooks = tmp.resolve("hooks.mjs"), script = tmp.resolve("probe.mjs"), loaded = tmp.resolve("loaded.txt"), result = tmp.resolve("result.txt");
             Files.writeString(hooks, hooks(loaded, script, trees));
-            Files.writeString(script, script(loaded, result, vite, roots, 0, folders));
+            Files.writeString(script, script(loaded, result, vite, roots, folders));
             Map<String, String> env = Map.of("CI", "1", "ESBUILD_WORKER_THREADS", "0", "TMPDIR", temp.toString(), "TMP", temp.toString(), "TEMP", temp.toString());
             Proc p = prober.probe(cwd, hooks, script, env, timeout);
             String no = loaded(loaded);
@@ -462,9 +537,10 @@ public final class TsconfigProbe {
                 run.results.put(o.group(1) + " " + o.group(2), o.group(3));
                 continue;
             }
-            Object said = line.length() > 2 && line.charAt(1) == ' ' && (line.charAt(0) == 'V' || line.charAt(0) == 'H') ? quiet(line.substring(2)) : null;
+            java.util.regex.Matcher r = RECORD.matcher(line);
+            Object said = r.matches() && Integer.parseInt(r.group(2)) < roots && Integer.parseInt(r.group(3)) < folders ? quiet(r.group(4)) : null;
             if (!(said instanceof List<?> list) || !entry(line.charAt(0), list)) return "wrote a line in its result that cannot be read";
-            (line.charAt(0) == 'V' ? run.resolves : run.reads).add(new ArrayList<>(list));
+            (line.charAt(0) == 'V' ? run.resolves : run.reads).computeIfAbsent(r.group(2) + " " + r.group(3), k -> new ArrayList<>()).add(new ArrayList<>(list));
         }
         for (int i = 0; i < roots; i++) for (int j = 0; j < folders; j++) if (!run.results.containsKey(i + " " + j)) return "gave no result for a stand-in";
         if (run.results.size() != roots * folders) return "gave a result for a stand-in it was not given";
