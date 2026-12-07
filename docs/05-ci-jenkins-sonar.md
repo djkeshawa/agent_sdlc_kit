@@ -321,11 +321,18 @@ reads this file where it is installed and fails when any other part of that job 
 the kit's (it compares a digest of the job, with line ends made the same, so a Windows checkout
 gives the same result). For the rest of the file it checks:
 
+- GitHub reads the file as the check reads it: outside a `|` or `>` block, no line holds a
+  backslash after a double quote, as in `"${{ github.\x74oken }}"` (the check does not decode
+  such escapes, GitHub does: write the value in a `|` block, in single quotes, or without the
+  escape); no line ends with a carriage return alone or another line break than `\n`; and no
+  line `---` or `...` starts a second document;
 - it runs on `pull_request` only, never on `pull_request_target`;
 - the token is `contents: read` and nothing more, and no job asks for more than read;
 - the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
-- no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case) or
-  `github.token`, and no job has `secrets: inherit`. One exception: `GH_TOKEN: ${{ github.token }}`
+- no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case),
+  `github.token`, or the whole `github` context, which holds the token (`toJSON(github)`,
+  `github.*`, `github[...]`); an expression is read to its end as GitHub reads it, also past a
+  `}}` inside a 'string'. No job has `secrets: inherit`. One exception: `GH_TOKEN: ${{ github.token }}`
   in the `env:` of the report job's first step, only while that step is a script, the job's
   checkout comes after it, and no other part of the report job but its `runs-on` names a token
   (`GH_TOKEN`, `GITHUB_TOKEN`, `github.token`);
@@ -342,6 +349,9 @@ gives the same result). For the rest of the file it checks:
 What it cannot check: it reads the file, it does not run GitHub. Whether the pinned commits
 exist, whether the runner and the image are what the file names, what your own test command
 does, and anything set outside the file (repository settings, rulesets) are not seen by it.
+An action of the tests job can get the token without the file naming it: `actions/github-script`,
+for example, takes `github.token` as the default of its input `github-token`. What bounds that
+token is the job's read-only permissions, the rule above on `contents: read`.
 `sdlc upgrade` does not overwrite the file, as it holds your edits: take a newer version from
 the kit by hand, and build a new image for a new version of the tool.
 
