@@ -176,6 +176,12 @@ python3 $R tally --work ~/e-a/work --pack ~/e-a/judge --judgements judgements.js
 - **Exit codes of `review`:** 0 reviewed; 2 no readable findings; 3 a wrong input, or not
   reviewed.
 
+#### The result of the first 30 tasks
+
+[e-a/results-phase-a.md](e-a/results-phase-a.md): the review with the full view found the known
+bug in 19 of the 30 tasks, the review with the short view in 8. That meets the condition of the
+plan's stop rule on this half; the rule is decided on the 60.
+
 ## Ledger simulation
 
 `ledger/simulate.py` simulates the ledger of section 6.6 and checks each number the section
