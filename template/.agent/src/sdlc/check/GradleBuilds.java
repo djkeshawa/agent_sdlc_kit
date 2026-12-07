@@ -299,17 +299,24 @@ final class GradleBuilds {
     }
 
     // Where a target is read from, and its parts put before those still to be read: from the folder. False where it cannot be placed, with why
-    // for an absolute target or one that is not UTF-8.
+    // for an absolute target, one written as a path of Windows, or one that is not UTF-8. A target with a drive letter or a \ is read in one way
+    // by Windows (C:/repo/lib is absolute there, and ..\lib goes up) and in another by this check, which reads / as git does: with no reason it
+    // would name nothing here, and an unchanged link of that kind would leave the line satisfied, as a run showed.
     private static boolean enter(String text, String from, List<String> at, Deque<String> parts, String[] why) {
+        boolean windows = text != null && (text.indexOf('\\') >= 0 || text.matches("(?s)[A-Za-z]:.*"));
         if (text != null && text.startsWith("/")) why[0] = "an absolute target, which the test runs read on their machine, not in the commit";
+        else if (windows) why[0] = WINDOWS;
         if (text != null && text.indexOf(NOT_UTF8) >= 0) why[0] = "a target that is not UTF-8";
-        if (text == null || text.isEmpty() || text.indexOf(NOT_UTF8) >= 0 || text.startsWith("/") || text.startsWith("\\") || text.matches("[A-Za-z]:.*")) return false;
+        if (text == null || text.isEmpty() || text.indexOf(NOT_UTF8) >= 0 || text.startsWith("/") || windows) return false;
         at.clear();
         if (!from.isEmpty()) at.addAll(List.of(from.split("/")));
         String[] mine = text.split("/", -1);
         for (int i = mine.length - 1; i >= 0; i--) parts.push(mine[i]);
         return true;
     }
+
+    private static final String WINDOWS = "a target written as a path of Windows, with a drive letter or a \\, which the test runs read on their machine, "
+            + "not in the commit";
 
     private static boolean file(String mode) {
         return mode.equals("100644") || mode.equals("100755");

@@ -269,9 +269,10 @@ the change changes makes obligation 2 `unknown`, not `satisfied`, with the links
 a link to its real path and through folders that the run itself puts in place (`node_modules`),
 which the verifier does not read. A link of the tree before or after the change whose target the
 commit does not hold for sure makes obligation 2 `unknown` whatever the change, with the link: an
-absolute target, however it is written; a relative target that climbs above the repository's root at
-any step; a target with a `..` after a part that the tree does not hold; and a name or target that
-is not UTF-8, as two such names can read the same once git's bytes are read as text. A repository
+absolute target, however it is written; a target written as a path of Windows, with a drive letter
+or a `\`; a relative target that climbs above the repository's root at any step; a target with a
+`..` after a part that the tree does not hold; and a name or target that is not UTF-8, as two such
+names can read the same once git's bytes are read as text. A repository
 that holds such a link always gets `unknown` for obligation 2. A link whose target stays inside the
 tree through parts the tree holds is read, and so is one that names nothing (a missing part with no
 `..` after it, or a `..` after a file). Where links give a changed file more names than the verifier
