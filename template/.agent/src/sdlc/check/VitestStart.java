@@ -539,12 +539,14 @@ public final class VitestStart {
             const TSCONFIGS = @TSCONFIGS@;
             // A chain that is broken in the code before the change fails each transform in the test runs too; what the change would have to touch
             // to mend it, from tsconfck's error (Vite 7 bundles tsconfck 3): its code, the tsconfig file it names, and for an extends it could not
-            // resolve, the paths require.resolve tries for a path, or the folder Node finds for a package's name, through the start's node_modules.
+            // resolve, the paths require.resolve tries for a path, or each folder Node looks in for a package's name, through the start's
+            // node_modules: where the first lacks the file, Node goes on to the node_modules of the folders above. A file that could not be read (it
+            // is missing, or a folder) is one the change could put in place; a file that is no JSON is not.
             const broken = (e) => {
               const why = 'Vite failed on a stand-in TypeScript file: ' + String(firstLine(e)).split('\\n')[0];
               if (!e || typeof e.code !== 'string' || typeof e.tsconfigFile !== 'string' || !isAbsolute(e.tsconfigFile)) return why;
               const out = { why, code: e.code, file: e.tsconfigFile };
-              if (e.code === 'PARSE_FILE') out.missing = !!(e.cause && (e.cause.code === 'ENOENT' || e.cause.code === 'ENOTDIR'));
+              if (e.code === 'PARSE_FILE') out.missing = !!(e.cause && typeof e.cause.code === 'string');
               if (e.code !== 'EXTENDS_RESOLVE') return out;
               const head = 'failed to resolve "extends":"', tail = '" in ' + e.tsconfigFile, m = String(e.message);
               if (!m.startsWith(head) || !m.endsWith(tail) || m.length < head.length + tail.length + 1) return why;
@@ -556,14 +558,14 @@ public final class VitestStart {
                 out.tried = ['', ...Object.keys(createRequire(e.tsconfigFile).extensions)].map((x) => at + x);
                 return out;
               }
-              let folder = null;
+              const folders = [];
               for (let at = dirname(e.tsconfigFile); ; at = dirname(at)) {
                 if (!at.endsWith(sep + 'node_modules')) {
-                  try { if (statSync(join(at, 'node_modules', nameOf(named))).isDirectory()) folder = real(join(at, 'node_modules', nameOf(named))); } catch {}
+                  try { if (statSync(join(at, 'node_modules', nameOf(named))).isDirectory()) folders.push(real(join(at, 'node_modules', nameOf(named)))); } catch {}
                 }
-                if (folder !== null || dirname(at) === at) break;
+                if (dirname(at) === at) break;
               }
-              out.package = { name: nameOf(named), folder };
+              out.package = { name: nameOf(named), folders };
               return out;
             };
             const tsconfigOf = async (vite, configs) => {
@@ -1070,11 +1072,12 @@ public final class VitestStart {
             }
             if (!code.equals("EXTENDS_RESOLVE")) return null;
             if (b.get("package") instanceof Map<?, ?> pkg) {
-                if (!pkg.containsKey("folder")) return null;
-                if (pkg.get("folder") == null) return "";
-                if (!(pkg.get("folder") instanceof String folder)) return null;
-                String rel = repository(folder);
-                return rel == null || installed(Path.of(rel)) ? "" : touching(List.of(), folder);
+                if (!(pkg.get("folders") instanceof List<?> folders) || !folders.stream().allMatch(String.class::isInstance)) return null;
+                for (String folder : strings(folders)) {
+                    String rel = repository(folder), mend = rel == null || installed(Path.of(rel)) ? "" : touching(List.of(), folder);
+                    if (!mend.isEmpty()) return mend;
+                }
+                return "";
             }
             if (!(b.get("folder") instanceof String folder) || !(b.get("tried") instanceof List<?> tried) || !tried.stream().allMatch(String.class::isInstance)) return null;
             return touching(strings(tried), folder);

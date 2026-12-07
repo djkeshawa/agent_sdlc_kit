@@ -492,14 +492,16 @@ gives, beside the first line of the error, what the error of tsconfck (the libra
 it) says: its code, the file it names, and for an `extends` it could not resolve, the paths that
 Node's `require.resolve` tries for it (the path itself, then the path with each extension that this
 Node's `require` takes, `.js`, `.json` and `.node`; and the folder of that path) where it names a
-path, or the folder that Node finds for the package where it names one, looked up from the folder
-of the file upwards through the start's `node_modules`. Obligation 2 then stays as it was where a
-file of the chain is no JSON, where a file that the chain names is missing and the change does not
-add or touch that path, where a path that `extends` names leads to nothing the change touches (none
+path, or each folder that Node looks in for the package where it names one, from the folder of the
+file upwards through the start's `node_modules` (where one lacks the file, Node goes on to the next
+above). Obligation 2 then stays as it was where a
+file of the chain is no JSON, where a file that the chain names cannot be read (it is missing, or a
+folder) and the change does not add or touch that path, where a path that `extends` names leads to nothing the change touches (none
 of the paths tried, no file in that folder, no link on the way), where no `node_modules` holds the
 package that `extends` names (only an install, of build files by their names, could bring it), and
-where it names an installed package. It is `unknown` where the change touches what could mend the
-chain, a path tried, a file in that folder or in the folder of a package of the repository: the line
+where each folder that holds it is an installed package. It is `unknown` where the change touches
+what could mend the chain, a path tried, a file in that folder or in the folder of a package of the
+repository on the way up: the line
 names the folder and that path, `test/fx (... failed to resolve "extends":"./base.json" in
 test/fx/tsconfig.json; the chain is broken in the code before the change, and the change touches
 test/fx/base.json, which could mend it)`. Each path is compared as written and as it resolves

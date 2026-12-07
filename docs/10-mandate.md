@@ -299,9 +299,11 @@ names them. The check reads two kinds, in the files as they are before the chang
   there (`test/fixtures/missing/shared` leading to `config`, and the change adds the file in
   `config`). The same holds for a file that is no JSON (it
   stays as it was; a change to the `tsconfig.json` itself makes the line `violated` by its name),
-  for an `extends` that names a package no `node_modules` holds, or an installed one (it stays as it
-  was), and for one that names a package of your repository whose files the change touches
-  (`unknown`). A `tsconfig.json` that extends a file git does not track (the
+  for a referenced file that is a folder in the code before the change (`unknown` where the change
+  puts a file there), for an `extends` that names a package no `node_modules` holds, or an installed
+  one (it stays as it was), and for one that names a package of your repository whose files the
+  change touches, also where an installed copy that lacks the file comes first and Node goes on to
+  the repository's (`unknown`). A `tsconfig.json` that extends a file git does not track (the
   `.svelte-kit/tsconfig.json` or `.nuxt/tsconfig.json` that a framework generates in your working
   folder) is broken so in the copy: the check takes the chain as ending there.
 

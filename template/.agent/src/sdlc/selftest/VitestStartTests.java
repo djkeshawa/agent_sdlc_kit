@@ -1015,19 +1015,23 @@ final class VitestStartTests {
             check("vitest start: and makes it unknown, naming the path, where the change adds one of them or a file in the folder it names (" + added + ")",
                     got.equals("unknown   " + LINE + FROM_BOTH + "\n" + mend + added + ", which could mend it)\n"));
         }
-        Function<String, Function<Path, String>> pkg = folder -> c -> "{\"why\":" + why + ",\"code\":\"EXTENDS_RESOLVE\",\"file\":" + Json.quote(c.resolve("test/fx/tsconfig.json")
-                .toString()) + ",\"extends\":\"@repo/cfg/base.json\",\"package\":{\"name\":\"@repo/cfg\",\"folder\":" + (folder == null ? "null" : Json.quote(folder.startsWith("/")
-                ? folder : c.resolve(folder).toString())) + "}}";
-        vitestSays(says.apply(pkg.apply(null)));
+        Function<List<String>, Function<Path, String>> pkg = folders -> c -> "{\"why\":" + why + ",\"code\":\"EXTENDS_RESOLVE\",\"file\":" + Json.quote(c.resolve(
+                "test/fx/tsconfig.json").toString()) + ",\"extends\":\"@repo/cfg/base.json\",\"package\":{\"name\":\"@repo/cfg\",\"folders\":" + list(folders.stream()
+                .map(f -> f.startsWith("/") ? f : c.resolve(f).toString()).toList()) + "}}";
+        vitestSays(says.apply(pkg.apply(List.of())));
         check("vitest start: an extends of a package that no node_modules holds leaves obligation 2 as it was, whatever the change touches",
                 line(ran(repo, r -> write(r, "packages/cfg/base.json", "{}\n"))).startsWith("satisfied"));
-        vitestSays(says.apply(pkg.apply("packages/cfg")));
+        vitestSays(says.apply(pkg.apply(List.of("packages/cfg"))));
         check("vitest start: an extends of a package of the repository leaves obligation 2 as it was where the change does not touch its folder",
                 line(ran(repo, none)).startsWith("satisfied"));
         check("vitest start: and makes it unknown, naming the file, where it does", line(ran(repo, r -> write(r, "packages/cfg/base.json", "{}\n")))
                 .equals("unknown   " + LINE + FROM_BOTH + "\n" + mend + "packages/cfg/base.json, which could mend it)\n"));
-        vitestSays(says.apply(pkg.apply("/sdlc-nowhere/node_modules/@repo/cfg")));
+        vitestSays(says.apply(pkg.apply(List.of("/sdlc-nowhere/node_modules/@repo/cfg"))));
         check("vitest start: an extends of an installed package leaves obligation 2 as it was", line(ran(repo, r -> write(r, "packages/cfg/base.json", "{}\n"))).startsWith("satisfied"));
+        vitestSays(says.apply(pkg.apply(List.of("/sdlc-nowhere/node_modules/@repo/cfg", "packages/cfg"))));
+        check("vitest start: where an installed package comes first and a package of the repository holds the name further up, Node goes on to it when the "
+                + "first lacks the file: a change in its folder makes obligation 2 unknown", line(ran(repo, r -> write(r, "packages/cfg/base.json", "{}\n")))
+                .equals("unknown   " + LINE + FROM_BOTH + "\n" + mend + "packages/cfg/base.json, which could mend it)\n"));
         vitestSays(says.apply(c -> "{\"why\":" + why + ",\"code\":\"EXTENDS_CIRCULAR\",\"file\":" + Json.quote(c.resolve("test/fx/tsconfig.json").toString()) + "}"));
         check("vitest start: any other failure of the chain makes obligation 2 unknown, as before", line(ran(repo, none)).equals("unknown   " + LINE + FROM_BOTH + "\ntest/fx (Vite "
                 + "reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs, and the check could not have it read them "
@@ -1071,16 +1075,17 @@ final class VitestStartTests {
             Path own = dir.resolve("own"), list = own.resolve("loaded.txt"), copy = dir.resolve("c");
             Files.createDirectories(own);
             Files.createDirectories(copy.resolve("node_modules/@repo/cfg"));
-            Files.createDirectories(copy.resolve("pkg/node_modules"));
+            Files.createDirectories(copy.resolve("pkg/node_modules/@repo/cfg"));
             Files.writeString(list, "");
             String script = VitestStart.script(list, dir.resolve("work"), copy, own.resolve("failed.txt"), own.resolve("start.json"), Map.of(),
-                    List.of("json", "ref", "rel", "pkg/a", "nopkg", "circ", "odd", "plain"));
+                    List.of("json", "ref", "dir", "rel", "pkg/a", "nopkg", "circ", "odd", "plain"));
             Files.writeString(own.resolve("broken.mjs"), script.substring(0, script.indexOf("let ctx, report")) + """
                     const fail = (code, message, tsconfigFile, cause) => Object.assign(new Error(message), { code, tsconfigFile, cause });
                     const C = @C@;
                     const errors = {
                       json: fail('PARSE_FILE', 'parsing ' + C + '/json/tsconfig.json failed: SyntaxError: x', C + '/json/tsconfig.json', new SyntaxError('x')),
                       ref: fail('PARSE_FILE', 'parsing ' + C + '/ref/app.json failed: Error: ENOENT', C + '/ref/app.json', Object.assign(new Error('no'), { code: 'ENOENT' })),
+                      dir: fail('PARSE_FILE', 'parsing ' + C + '/dir/app.json failed: Error: EISDIR', C + '/dir/app.json', Object.assign(new Error('no'), { code: 'EISDIR' })),
                       rel: fail('EXTENDS_RESOLVE', 'failed to resolve "extends":"./none.json" in ' + C + '/rel/tsconfig.json', C + '/rel/tsconfig.json'),
                       'pkg/a': fail('EXTENDS_RESOLVE', 'failed to resolve "extends":"@repo/cfg/base.json" in ' + C + '/pkg/a/tsconfig.json', C + '/pkg/a/tsconfig.json'),
                       nopkg: fail('EXTENDS_RESOLVE', 'failed to resolve "extends":"nowhere" in ' + C + '/nopkg/tsconfig.json', C + '/nopkg/tsconfig.json'),
@@ -1103,14 +1108,15 @@ final class VitestStartTests {
                     + "the error is not tsconfck's or its message is not the one tsconfck writes",
                     Json.map(said.get(c + "/json")).equals(Map.of("why", why + "parsing " + c + "/json/tsconfig.json failed: SyntaxError: x", "code", "PARSE_FILE", "file",
                             c + "/json/tsconfig.json", "missing", false)) && Json.map(said.get(c + "/ref")).get("missing").equals(true)
+                    && Json.map(said.get(c + "/dir")).get("missing").equals(true)
                     && Json.map(said.get(c + "/circ")).equals(Map.of("why", why + "Circular dependency in \"extends\"", "code", "EXTENDS_CIRCULAR", "file", c + "/circ/tsconfig.json"))
                     && said.get(c + "/odd").equals(why + "something else") && said.get(c + "/plain").equals(why + "not tsconfck's"));
             check("vitest start: for an extends that names a path, the paths that Node's require.resolve tries, as Node of this version tries them",
                     rel.get("extends").equals("./none.json") && rel.get("folder").equals(c + "/rel/none.json")
                     && rel.get("tried").equals(List.of(c + "/rel/none.json", c + "/rel/none.json.js", c + "/rel/none.json.json", c + "/rel/none.json.node")));
-            check("vitest start: for an extends that names a package, the folder Node finds for its name from the tsconfig file's folder up, or null",
-                    Json.map(said.get(c + "/pkg/a")).get("package").equals(Map.of("name", "@repo/cfg", "folder", c + "/node_modules/@repo/cfg"))
-                    && "nowhere".equals(none.get("name")) && none.containsKey("folder") && none.get("folder") == null);
+            check("vitest start: for an extends that names a package, each folder Node looks in for its name from the tsconfig file's folder up, or none",
+                    Json.map(said.get(c + "/pkg/a")).get("package").equals(Map.of("name", "@repo/cfg", "folders", List.of(c + "/pkg/node_modules/@repo/cfg",
+                            c + "/node_modules/@repo/cfg"))) && none.equals(Map.of("name", "nowhere", "folders", List.of())));
         } finally {
             delete(dir);
         }
