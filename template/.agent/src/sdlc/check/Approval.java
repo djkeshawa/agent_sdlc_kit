@@ -37,6 +37,9 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     static final int MAX_SHOWN = 5;
     public static final int MAX_COMMITS = 1_000;
     private static final Map<String, String> NO_REPLACE = Map.of("GIT_NO_REPLACE_OBJECTS", "1");
+    // The tree of no file, which git knows without storing it, in a SHA-1 and in a SHA-256 repository: attributes read from it are none.
+    private static final String NO_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    private static final String NO_TREE_256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
     private static final Set<String> COPILOT = Set.of("copilot", "copilot-pull-request-reviewer", "copilot-swe-agent", "github-copilot");
 
     public String word() {
@@ -163,42 +166,58 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
                 + "head into the base branch either: the branch may have been pushed during the run";
     }
 
-    // The host's merge is the merge git makes of the two parents, with no line of anybody's own. Git redoes it (merge-tree --write-tree, git
-    // 2.38 and newer) and the two trees must be one. A git that cannot redo it reads the combined diff, which is empty where every line is a line of a parent. That diff is not empty for some merges git
-    // makes by itself (two changes a line apart), so there the reason says that this git cannot tell, and blames nobody. Null where it is.
+    // The host's merge is the merge git makes of the two parents, with no line of anybody's own. Git redoes it (merge-tree --write-tree)
+    // and the two trees must be one. The redo never reads the .gitattributes of the checkout, which are the pull request's: merge=union
+    // there would make a merge of what git refuses to merge. A host may read the base branch's .gitattributes or none, so the merge may be
+    // either of those two. A git that cannot redo it (--attr-source is of git 2.41) reads the combined diff, which is empty where every
+    // line is a line of a parent. That diff is not empty for some merges git makes by itself (two changes a line apart), so there the
+    // reason says that this git cannot tell, and blames nobody. Null where it is the host's merge.
     private static String notTheMerge(String head, String first, String named) {
         String merge = "the commit this report reads (" + brief(head) + ") is a merge of the pull request's head " + brief(named);
-        Proc redo = redo(first, named);
-        if (redo.code() == 1) {
-            return merge + " where git itself meets a conflict: it was made by hand and holds lines of its own, so it is not the host's merge, and nobody is named as "
-                    + "their author";
+        String tree = rev(head + "^{tree}"), none = first.length() == 64 ? NO_TREE_256 : NO_TREE;
+        Proc redo = null;
+        boolean clean = false;
+        for (String attributes : List.of(none, first)) {
+            redo = redo(first, named, attributes);
+            // git answers 1 for a conflict and for commits it cannot read: only a conflict comes with a tree
+            String made = redo.code() == 0 || redo.code() == 1 ? redo.out().lines().findFirst().orElse("").strip() : "";
+            if (!made.matches("[0-9a-f]{40}([0-9a-f]{24})?")) {
+                // 129 is git's answer to an option it does not know: an older git, which reads the combined diff
+                if (redo.code() == 129) {
+                    Proc own = git("diff-tree", "--cc", "-p", "--no-commit-id", "--no-ext-diff", "--no-textconv", head, "--");
+                    if (own.ok() && own.out().isBlank()) return null;
+                }
+                return merge + ", and this git could not redo the merge to tell whether it holds lines of its own (git --attr-source merge-tree --write-tree, of git 2.41 "
+                        + "and newer: " + PrReport.code(redo.err().lines().findFirst().orElse("").strip()) + ")";
+            }
+            if (redo.code() == 0 && made.equals(tree)) return null;
+            clean |= redo.code() == 0;
         }
-        if (redo.code() == 0) {
-            String made = redo.out().lines().findFirst().orElse("").strip();
-            if (!made.isEmpty() && made.equals(rev(head + "^{tree}"))) return null;
+        if (clean) {
             return merge + " that is not the merge git makes of the two: it holds lines of its own, or lacks some of theirs, or the host merged them in another way "
                     + "than this git does; nobody is named as the author of the difference";
         }
-        Proc own = git("diff-tree", "--cc", "-p", "--no-commit-id", "--no-ext-diff", "--no-textconv", head, "--");
-        if (own.ok() && own.out().isBlank()) return null;
-        return merge + ", and this git cannot redo the merge to tell whether it holds lines of its own (git merge-tree --write-tree, which git 2.38 and newer have: "
-                + PrReport.code(redo.err().lines().findFirst().orElse("").strip()) + ")";
+        return merge + " where git itself meets a conflict: it was made by hand, or the host merges in another way than this git does; nobody is named as the "
+                + "author of its lines";
     }
 
-    // The merge git makes of the two commits, by merge-tree --write-tree: code 0 and the tree's id, code 1 where the two conflict, another code
-    // where this git cannot do it. Git writes the merged tree into a folder of its own, which is thrown away: the checkout's object store
-    // is read (as an alternate), not written.
-    private static Proc redo(String first, String named) {
+    // The merge git makes of the two commits, by merge-tree --write-tree: code 0 and the tree's id, code 1 and a tree's id where the two
+    // conflict, another answer where this git cannot do it. The attributes of the merge are read from the given tree alone. Git writes the
+    // merged tree into a folder of its own, which is thrown away; the checkout's object store is that folder's alternate, where git writes
+    // no object.
+    private static Proc redo(String first, String named, String attributes) {
         Proc store = git("rev-parse", "--path-format=absolute", "--git-path", "objects");
         if (!store.ok() || store.out().isBlank()) return new Proc(2, "", store.err());
         Path tmp = null;
         try {
             tmp = Files.createTempDirectory("sdlc-merge");
+            // a line of the alternates file, in git's quotes: a path may hold a : or a ;, which would end it in GIT_ALTERNATE_OBJECT_DIRECTORIES
+            String line = '"' + store.out().strip().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + '"';
+            Files.createDirectories(tmp.resolve("info"));
+            Files.writeString(tmp.resolve("info").resolve("alternates"), line + "\n");
             Map<String, String> env = new HashMap<>(NO_REPLACE);
-            String more = Proc.ENV.getOrDefault("GIT_ALTERNATE_OBJECT_DIRECTORIES", System.getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES"));
             env.put("GIT_OBJECT_DIRECTORY", tmp.toString());
-            env.put("GIT_ALTERNATE_OBJECT_DIRECTORIES", store.out().strip() + (more == null || more.isBlank() ? "" : java.io.File.pathSeparator + more));
-            return Proc.runWithEnv(Ctx.root, env, null, 120, "git", "merge-tree", "--write-tree", "--no-messages", first, named);
+            return Proc.runWithEnv(Ctx.root, env, null, 120, "git", "--attr-source=" + attributes, "merge-tree", "--write-tree", "--no-messages", first, named);
         } catch (IOException e) {
             return new Proc(2, "", String.valueOf(e.getMessage()));
         } finally {
@@ -354,12 +373,18 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         return true;
     }
 
+    // Letters as a file system that ignores letter case reads them: to upper case and back, so that the long s (U+017F) and the dotless i (U+0131),
+    // which have no lower-case form of their own, are the s and the i they become there.
+    private static String fold(String text) {
+        return text.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+    }
+
     // A locked file of paths.test under a path of the protected files or of the files to ask about (.agent/src/test/X.java is a file of the
     // kit, .claude/skills/__tests__/SKILL.md an agent skill) is never a test for this rule, in any letter case, whatever the base branch keeps.
     private static boolean kept(String path, Ground g) {
-        String lower = path.toLowerCase(Locale.ROOT);
+        String folded = fold(path);
         for (String glob : g.kept()) {
-            if (sdlc.util.Glob.any(List.of(glob), path) || sdlc.util.Glob.any(List.of(glob.toLowerCase(Locale.ROOT)), lower)) return true;
+            if (sdlc.util.Glob.any(List.of(glob), path) || sdlc.util.Glob.any(List.of(fold(glob)), folded)) return true;
         }
         return false;
     }
@@ -371,10 +396,10 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     // link and a file the glob names by its name say nothing. A glob that takes the path only when letter case is ignored takes it for
     // good: on a file system that ignores case SRC/MAIN is src/main.
     private static boolean claimed(String path, Ground g, BaseFiles base) {
-        String lower = path.toLowerCase(Locale.ROOT);
+        String folded = fold(path);
         for (String glob : g.code()) {
             List<String> one = List.of(glob);
-            if (sdlc.util.Glob.any(one, path) ? !among(one, path, g, base) : sdlc.util.Glob.any(List.of(glob.toLowerCase(Locale.ROOT)), lower)) return true;
+            if (sdlc.util.Glob.any(one, path) ? !among(one, path, g, base) : sdlc.util.Glob.any(List.of(fold(glob)), folded)) return true;
         }
         return false;
     }
