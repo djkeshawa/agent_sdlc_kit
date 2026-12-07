@@ -33,12 +33,14 @@ final class ApprovalTests {
     private static final String V1 = "{\"mandate\":\"v0\",\"id\":\"fix\",\"intent\":\"The fix is applied\",\"scope\":{\"paths\":[\"src/**\"]}}\n";
     private static final String V2 = "{\"mandate\":\"v0\",\"id\":\"fix\",\"intent\":\"The fix is applied\",\"failsIf\":\"the old total shows\",\"scope\":{\"paths\":[\"src/**\"]}}\n";
     private static final long AUTHOR = 1, LEAD = 2, OTHER = 3;
-    // paths.main, paths.protected and paths.ask of the rules at the base tip, together.
-    private static final List<String> NOT_TESTS = List.of("**/src/main/**", ".agent/**", "pom.xml");
+    // paths.main of the rules at the base tip, and paths.protected and paths.ask together.
+    private static final List<String> CODE = List.of("**/src/main/**"), KEPT = List.of(".agent/**", "pom.xml");
 
     private static Path repo, files;
     // base: the merge base; tip: the base branch later; a: the mandate and its locked test; f: the lead's own commit to the mandate alone; w: the work.
     private static String base, tip, a, f, w, fixBlob, prodBlob;
+    // Whether this git can redo a merge (merge-tree --write-tree, git 2.38 and newer): the rule compares trees there, and reads the combined diff elsewhere.
+    private static boolean redo;
     private static Ground ground;
 
     static void run() throws IOException {
@@ -81,7 +83,10 @@ final class ApprovalTests {
         git("update-ref", "refs/remotes/origin/main", tip);
         fixBlob = rev(w + ":" + FIX);
         prodBlob = rev(w + ":" + PROD);
-        ground = new Ground("refs/remotes/origin/main", "main", w, "fix", Map.of(FIX, fixBlob), List.of("**/src/test/**"), NOT_TESTS, List.of("ci-robot"));
+        ground = new Ground("refs/remotes/origin/main", "main", w, "fix", Map.of(FIX, fixBlob), List.of("**/src/test/**"), CODE, KEPT, List.of("ci-robot"));
+        int code = sdlc.util.Proc.run(repo, "git", "merge-tree", "--write-tree", "--no-messages", tip, w).code();
+        redo = code == 0 || code == 1;
+        if (!redo) System.out.println("  (approval: this git cannot redo a merge, so the checks of a merge are those of the combined diff)");
     }
 
     // The two files of the host given together, or neither: the report says the approval is not checked, word for word as before.
@@ -231,7 +236,9 @@ final class ApprovalTests {
         check("approval: a pull request file that names another head than the commit read is unknown", unknown(judge(pull(a), ok, null, commitsFile()), "names another head"));
         check("approval: a pull request file that names the parent of the commit read is unknown: a commit was pushed after the file was written, and it is not judged",
                 unknown(judge(pull(f), ok, null, commitsFile()), "names another head") && judge(pull(f), ok, null, commitsFile()).reviews().isEmpty());
-        String tree = rev(w + "^{tree}"), merge = merge(tree, tip, w);
+        // The merge git makes of the base tip and the work: the work's files and the file the base branch added since.
+        String tree = rev(w + "^{tree}"), merged = rev(commit(w, files("src/main/java/demo/Later.java", "class Later {}\n")) + "^{tree}"), merge = merge(merged, tip, w);
+        String ownLines = redo ? "holds lines of its own" : "this git cannot redo the merge";
         Outcome parent = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(merge, ground.baseRef(), ground.locked()));
         check("approval: the pull request's head as the second parent of the merge commit the CI checks out is read", parent.approval().word().equals("satisfied"));
         Outcome early = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
@@ -256,10 +263,14 @@ final class ApprovalTests {
         Outcome evil = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
                 at(merge(own, tip, w), ground.baseRef(), ground.locked()));
         check("approval: a merge of the pull request's head that holds a file neither parent has is not the host's merge: nobody would be named as its author",
-                unknown(evil, "holds lines of its own") && evil.reviews().isEmpty());
+                unknown(evil, ownLines) && evil.reviews().isEmpty());
         String line = rev(commit(w, files(PROD, "package demo;\nclass Prod { int v() { return 9; } }\n")) + "^{tree}");
         check("approval: nor is a merge that holds a line neither parent has", unknown(Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null,
-                put("commits.json", commitsFile()), at(merge(line, tip, w), ground.baseRef(), ground.locked())), "holds lines of its own"));
+                put("commits.json", commitsFile()), at(merge(line, tip, w), ground.baseRef(), ground.locked())), ownLines));
+        Outcome dropped = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(merge(tree, tip, w), ground.baseRef(), ground.locked()));
+        check("approval: a merge that leaves out a file the base branch has is not the merge git makes of the two (where this git can redo the merge)",
+                redo ? unknown(dropped, "is not the merge git makes of the two") && dropped.reviews().isEmpty() : dropped.approval().word().equals("satisfied"));
+        near();
         check("approval: a pull request file whose head is not in the checkout is unknown, and says so", unknown(judge(pull("1".repeat(40)), ok, null, commitsFile()),
                 "which is not in this checkout"));
         Outcome otherBase = judge(pull(w).replace("\"ref\":\"main\"", "\"ref\":\"release\""), ok);
@@ -497,9 +508,10 @@ final class ApprovalTests {
             Outcome o = Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()),
                     at(w, ground.baseRef(), locked));
             check("approval: a locked file under paths.test and under a path that is not for tests does not ride beside the mandate, and is named: " + path,
-                    violated(o, "that commit holds work: `" + path + "`, locked as a test, lies under a path of the code") && o.approval().reason().contains("keeps no test among them"));
+                    violated(o, "that commit holds work: `" + path + "`, locked as a test, lies under a path of the " + (path.equals(probe) ? "protected files" : "code"))
+                            && o.approval().reason().contains(path.equals(probe) ? "never a test beside the mandate" : "keeps no test among them"));
             Outcome plain = Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()),
-                    at(w, ground.baseRef(), locked, List.of()));
+                    at(w, ground.baseRef(), locked, List.of(), List.of()));
             check("approval: (the same file rides where the rules name no such path, so the check above is of that rule) " + path, plain.approval().word().equals("satisfied")
                     && plain.approval().reason().contains("the mandate and 2 locked tests (") && plain.approval().reason().contains("`" + path + "`"));
         }
@@ -530,17 +542,52 @@ final class ApprovalTests {
 
         git("update-ref", "refs/remotes/origin/fixture", commit(tip, files("src/test/resources/projects/demo/src/main/java/Sample.java", "class Sample {}\n")));
         check("approval: a fixture project of the tests on the base branch, with a src/main of its own, does not make code under src/main a test",
-                violated(rides("refs/remotes/origin/fixture", NOT_TESTS, back), "`" + back + "`, locked as a test"));
+                violated(rides("refs/remotes/origin/fixture", CODE, back), "`" + back + "`, locked as a test"));
         git("update-ref", "refs/remotes/origin/linked", commit(tip, files("src/main/res/src/test", "link:x")));
         check("approval: nor does a link on the base branch at a path of the code that paths.test takes",
-                violated(rides("refs/remotes/origin/linked", NOT_TESTS, back), "`" + back + "`, locked as a test"));
+                violated(rides("refs/remotes/origin/linked", CODE, back), "`" + back + "`, locked as a test"));
         git("update-ref", "refs/remotes/origin/modules", commit(tip, files("modA/src/main/java/src/test/Old.java", "class Old {}\n")));
         check("approval: a test the base branch keeps among the code of one module says nothing of another module's code",
-                violated(rides("refs/remotes/origin/modules", NOT_TESTS, "modB/src/main/java/src/test/New.java"), "`modB/src/main/java/src/test/New.java`, locked as a test")
-                        && rides("refs/remotes/origin/modules", NOT_TESTS, "modA/src/main/java/src/test/New.java").approval().word().equals("satisfied"));
+                violated(rides("refs/remotes/origin/modules", CODE, "modB/src/main/java/src/test/New.java"), "`modB/src/main/java/src/test/New.java`, locked as a test")
+                        && rides("refs/remotes/origin/modules", CODE, "modA/src/main/java/src/test/New.java").approval().word().equals("satisfied"));
         git("update-ref", "refs/remotes/origin/poms", commit(tip, files("src/test/other/pom.xml", "<project/>\n")));
         check("approval: a file that a glob names by its name (**/pom.xml) never rides, whatever the base branch keeps",
                 violated(rides("refs/remotes/origin/poms", List.of("**/pom.xml"), "src/test/fixtures/pom.xml"), "`src/test/fixtures/pom.xml`, locked as a test"));
+
+        git("update-ref", "refs/remotes/origin/kit", commit(tip, files(".agent/src/test/Old.java", "class Old {}\n")));
+        String kit = ".agent/src/test/Probe.java";
+        check("approval: a locked file under a path of the protected files never rides, also where the base branch keeps a test there",
+                violated(rides("refs/remotes/origin/kit", CODE, KEPT, kit), "`" + kit + "`, locked as a test, lies under a path of the protected files")
+                        && violated(rides("refs/remotes/origin/kit", CODE, KEPT, ".AGENT/src/test/Probe.java"), "lies under a path of the protected files"));
+        check("approval: (were the same path one of the code, the test the base branch keeps there would let it ride, so the check above is of that rule)",
+                rides("refs/remotes/origin/kit", List.of(".agent/**"), List.of(), kit).approval().word().equals("satisfied"));
+
+        // Tests among the code, as a Node repository lays them: src/** is code, **/*.test.ts are tests.
+        git("update-ref", "refs/remotes/origin/node", commit(tip, files("src/a.test.ts", "test\n")));
+        check("approval: where the base branch keeps a test in the folder of the code (src/a.test.ts under src/**), a locked test in a folder below rides",
+                node("refs/remotes/origin/node", "src/feature/b.test.ts").approval().word().equals("satisfied"));
+        check("approval: (and with no test there on the base branch it does not)",
+                violated(node(ground.baseRef(), "src/feature/b.test.ts"), "`src/feature/b.test.ts`, locked as a test, lies under a path of the code"));
+        for (String name : List.of("src/evil\nx.test.ts", "src/evil\u2028x.test.ts", "src/evil\u0085x.test.ts")) {
+            boolean taken = true;
+            Outcome broken = null;
+            try {
+                broken = node(ground.baseRef(), name);
+            } catch (IllegalStateException e) {
+                taken = false;
+                System.out.println("  (approval: this git does not take a file name with a line break, so the check of one is not made)");
+            }
+            check("approval: a locked file with a line break in its name, which ends what ** takes and so slips past src/**, is no test beside the mandate (U+"
+                    + String.format("%04X", (int) name.charAt(8)) + ")", !taken || violated(broken, "that commit holds work, files that are not the mandate"));
+        }
+        boolean took = true;
+        try {
+            git("update-ref", "refs/remotes/origin/odd", commit(tip, files("src/a\\b.test.ts", "test\n")));
+        } catch (IllegalStateException e) {
+            took = false;
+        }
+        check("approval: a file of the base branch whose name holds a \\ is no test kept among the code",
+                !took || violated(node("refs/remotes/origin/odd", "src/feature/b.test.ts"), "`src/feature/b.test.ts`, locked as a test, lies under a path of the code"));
 
         Map<String, String> seven = new LinkedHashMap<>(), locks = new LinkedHashMap<>();
         seven.put(M, V2);
@@ -554,10 +601,21 @@ final class ApprovalTests {
     }
 
     // An approval on a commit of the mandate, its locked test and one more locked file, judged against a base branch and its paths that are not for tests.
-    private static Outcome rides(String baseRef, List<String> notTests, String path) {
+    private static Outcome rides(String baseRef, List<String> code, String path) {
+        return rides(baseRef, code, List.of(), path);
+    }
+
+    private static Outcome rides(String baseRef, List<String> code, List<String> kept, String path) {
         String c = commit(base, files(M, V2, FIX, "class FixTest {}\n", path, "class X {}\n"));
         return Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()),
-                at(w, baseRef, Map.of(FIX, fixBlob, path, rev(c + ":" + path)), notTests));
+                at(w, baseRef, Map.of(FIX, fixBlob, path, rev(c + ":" + path)), code, kept));
+    }
+
+    // An approval on a commit of the mandate and one locked file, in a repository whose code is src/** and whose tests are **/*.test.ts.
+    private static Outcome node(String baseRef, String path) {
+        String c = commit(base, files(M, V2, path, "test\n"));
+        Ground g = new Ground(baseRef, "main", w, "fix", Map.of(path, rev(c + "^{tree}:" + path)), List.of("**/*.test.ts"), List.of("src/**"), List.of(), ground.bots());
+        return Approval.of(put("pull.json", pull(w)), put("reviews.json", pages(approved(101, c, "lead", LEAD))), null, put("commits.json", commitsFile()), g);
     }
 
     private static Outcome judge2(Ground g, String reviews) {
@@ -584,8 +642,9 @@ final class ApprovalTests {
         Path shallow = repo.resolve(".git/shallow");
         Files.writeString(shallow, a + "\n");
         try {
-            check("approval: in a shallow checkout, where the history ends before the base branch is met, the reason names the shallow checkout",
-                    unknown(judge(pull(w), pages(approved(101, f, "lead", LEAD)), null, commitsFile()), "no commit in common with the base branch (this checkout is shallow"));
+            Outcome cut = judge(pull(w), pages(approved(101, f, "lead", LEAD)), null, commitsFile());
+            check("approval: in a shallow checkout, where a commit the reviewer wrote may lie beyond the fetched history, nothing is judged, and the reason says why",
+                    unknown(cut, "this checkout is shallow: its history was not fetched whole") && cut.reviews().isEmpty());
         } finally {
             Files.delete(shallow);
         }
@@ -605,6 +664,33 @@ final class ApprovalTests {
         Outcome o = Approval.of(put("pull.json", pull(head)), put("reviews.json", pages(approved(101, f, "lead", LEAD))), null, put("commits.json", commitsFile()),
                 at(head, ground.baseRef(), ground.locked()));
         check("approval: a pull request of more than " + Approval.MAX_COMMITS + " commits is unknown", unknown(o, "more than " + Approval.MAX_COMMITS + " commits"));
+    }
+
+    // A base branch and a pull request that change lines of one file two lines apart: git merges them by itself, and the combined diff of that
+    // merge is not empty. Then the same with one line changed in both, which git cannot merge.
+    private static void near() {
+        String file = "src/main/java/demo/Near.java";
+        StringBuilder text = new StringBuilder();
+        for (int i = 1; i <= 20; i++) text.append("line ").append(i).append('\n');
+        String start = text.toString(), eleven = start.replace("line 11\n", "eleven\n"), thirteen = start.replace("line 13\n", "thirteen\n");
+        String both = eleven.replace("line 13\n", "thirteen\n"), other = start.replace("line 11\n", "ELEVEN\n");
+        String nb = commit(base, files(file, start)), ntip = commit(nb, files(file, eleven));
+        git("update-ref", "refs/remotes/origin/near", ntip);
+        String na = commit(nb, files(M, V2, FIX, "class FixTest {}\n")), nw = commit(na, files(file, thirteen)), nc = commit(na, files(file, other));
+        String reviews = pages(approved(101, na, "lead", LEAD));
+        String made = merge(rev(commit(ntip, files(M, V2, FIX, "class FixTest {}\n", file, both)) + "^{tree}"), ntip, nw);
+        Outcome o = Approval.of(put("pull.json", pull(nw)), put("reviews.json", reviews), null,
+                put("commits.json", "[" + commit(na, AUTHOR, AUTHOR) + "," + commit(nw, AUTHOR, AUTHOR) + "]"), at(made, "refs/remotes/origin/near", ground.locked()));
+        check("approval: the merge git makes of two changes a line apart is the host's merge (where this git can redo the merge; where not, it says that it cannot tell)",
+                redo ? o.approval().word().equals("satisfied") : unknown(o, "this git cannot redo the merge to tell whether it holds lines of its own") && o.reviews().isEmpty());
+        String hand = merge(rev(commit(ntip, files(M, V2, FIX, "class FixTest {}\n", file, other)) + "^{tree}"), ntip, nc);
+        String before = run(Map.of(), null, "count-objects", "-v");
+        Outcome c = Approval.of(put("pull.json", pull(nc)), put("reviews.json", reviews), null,
+                put("commits.json", "[" + commit(na, AUTHOR, AUTHOR) + "," + commit(nc, AUTHOR, AUTHOR) + "]"), at(hand, "refs/remotes/origin/near", ground.locked()));
+        check("approval: redoing a merge writes no object into the checkout's store (git writes the file with the conflict into a folder that is thrown away)",
+                run(Map.of(), null, "count-objects", "-v").equals(before));
+        check("approval: a merge of two changes of one line, which git cannot make by itself, was made by hand (where this git can redo the merge)",
+                redo ? unknown(c, "where git itself meets a conflict") && c.reviews().isEmpty() : c.approval().word().equals("satisfied"));
     }
 
     private static boolean unknown(Outcome o, String says) {
@@ -643,11 +729,15 @@ final class ApprovalTests {
     }
 
     private static Ground at(String head, String baseRef, Map<String, String> locked) {
-        return at(head, baseRef, locked, ground.notTests());
+        return at(head, baseRef, locked, ground.code(), ground.kept());
     }
 
-    private static Ground at(String head, String baseRef, Map<String, String> locked, List<String> notTests) {
-        return new Ground(baseRef, "main", head, "fix", locked, ground.tests(), notTests, ground.bots());
+    private static Ground at(String head, String baseRef, Map<String, String> locked, List<String> code) {
+        return at(head, baseRef, locked, code, List.of());
+    }
+
+    private static Ground at(String head, String baseRef, Map<String, String> locked, List<String> code, List<String> kept) {
+        return new Ground(baseRef, "main", head, "fix", locked, ground.tests(), code, kept, ground.bots());
     }
 
     private static Path put(String name, String text) {
