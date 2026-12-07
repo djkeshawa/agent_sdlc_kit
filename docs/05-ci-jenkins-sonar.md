@@ -239,20 +239,29 @@ folder read-only in the container and passes the files it finds.
 is in its environment. The token is in that step's `env:` as `GH_TOKEN`, and a step's `env:` is
 its own: no later step has it, and the container never gets it. `sdlc selftest` checks this order:
 the token may be named there and nowhere else, and only while no other part of the job names a
-token.
+token. The job's `runs-on` is not counted as such a part: it holds names of runners, which are
+yours to choose (an expression in it is still read like any other).
 
 **When a call fails.** The step writes each file whole or not at all: a call writes to a `.part`
-file, which is moved to its name only when the call ends well. A call that fails, also one that
-wrote some pages first, leaves no file. The step says which file is missing as a warning and ends
-well, and the report is still made. Without `pull.json` or `reviews.json`, none of the four is
-passed (the two go together) and the approval reads "not checked in this report". Without
-`events.json` or `commits.json` the rule judges without that file, and gives unknown where it
-needs it.
+file, which is moved to its name only when the call ends well and wrote something. A call that
+fails, also one that wrote some pages first, and one that ends well with an empty answer, leave no
+file. The step empties the folder first, so a file left there by an earlier job is never read. It
+says which file is missing as a warning and ends well, and the report is still made. Without
+`pull.json` or `reviews.json`, none of the four is passed (the two go together) and the approval
+reads "not checked in this report". Without `events.json` or `commits.json` the rule judges
+without that file, and gives unknown where it needs it. A repository or a number from the event
+that is not `owner/name` or 1 to 10 digits, each value read whole, fetches nothing, with a
+warning.
 
 **Take the new report job by hand.** `sdlc upgrade` does not overwrite this file (see above). An
-installed copy keeps its old report job, and `sdlc selftest` fails the rule "the report job is as
-the kit ships it" until that job is replaced by the kit's. The old job gives no host files, so
-its report says the approval is not checked.
+installed copy keeps its old report job, and `sdlc selftest` prints FAIL lines for it: the rule
+"the report job is as the kit ships it", the rule "the report job may read pull requests, and its
+first step may fail without failing the job", and a dozen checks of faults planted in the report
+job, such as "the fetch step after the checkout is caught". The old job has no fetch step, so
+these faults cannot be planted in it as in the kit's job. These lines do not mean that the checks
+are broken: they mean "take the new report job", and they pass once that job is replaced by the
+kit's. Until then the old job gives no host files, so its report says the approval is not
+checked.
 
 Not confirmed on a real host yet:
 
@@ -318,8 +327,11 @@ gives the same result). For the rest of the file it checks:
 - no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case) or
   `github.token`, and no job has `secrets: inherit`. One exception: `GH_TOKEN: ${{ github.token }}`
   in the `env:` of the report job's first step, only while that step is a script, the job's
-  checkout comes after it, and no other part of the report job names a token (`GH_TOKEN`,
-  `GITHUB_TOKEN`, `github.token`);
+  checkout comes after it, and no other part of the report job but its `runs-on` names a token
+  (`GH_TOKEN`, `GITHUB_TOKEN`, `github.token`);
+- the report job asks for `pull-requests: read`, and its first step has `continue-on-error: true`,
+  so that a host that does not answer leaves the report without the host's files and does not
+  fail the job;
 - the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
   step of `tests` that runs a command waits for `SDLC_IMAGE`;
 - every action is pinned by a full commit id, with its version in a comment (`# v6`,

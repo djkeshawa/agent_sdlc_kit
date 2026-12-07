@@ -74,7 +74,17 @@ jobs:
           rm -rf "$host"
           mkdir -p "$host"
           cd "$host"
-          if ! printf '%s\n' "$SDLC_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || ! printf '%s\n' "$SDLC_PR" | grep -Eq '^[1-9][0-9]{0,9}$'; then
+          # Each value is read whole: owner/name of letters, digits, _ . and -, neither of them . or .., and a number of 1 to 10 digits.
+          ok=1
+          case $SDLC_REPO in
+            */*/* | *[!A-Za-z0-9_./-]* | /* | */ | ./* | ../* | */. | */..) ok= ;;
+            */*) ;;
+            *) ok= ;;
+          esac
+          case $SDLC_PR in
+            '' | 0* | *[!0-9]* | ???????????*) ok= ;;
+          esac
+          if [ -z "$ok" ]; then
             echo "::warning::sdlc pr report: the event names no repository or pull request number, so nothing was fetched from the host"
             exit 0
           fi

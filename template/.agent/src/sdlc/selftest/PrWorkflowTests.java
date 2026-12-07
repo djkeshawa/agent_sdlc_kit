@@ -32,7 +32,7 @@ final class PrWorkflowTests {
     static final String FILE = ".github/workflows/sdlc-pr-report.yml";
     static final String TESTS = "tests", REPORT = "report";
     // The report job as the kit ships it, but for runs-on: the SHA-256 of its canonical form (see canonical). A change of that job in the kit sets it anew.
-    static final String REPORT_DIGEST = "c6a5d03d2e58d576195c53386dd492c572e5caebd80fbac49eaf171e2cc47b59";
+    static final String REPORT_DIGEST = "d1c539f57731b42fab8dfd5196e62b27b4731327b38590ded66f1a23ad9cd1bb";
     static final String GATE = "!endsWith(env.SDLC_IMAGE,format('@sha256:{0}{0}{0}{0}','0000000000000000'))";
     private static final Set<String> READ = Set.of("read", "none");
     private static final Pattern PINNED = Pattern.compile("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@\\s]+)?@[0-9a-f]{40}");
@@ -61,8 +61,9 @@ final class PrWorkflowTests {
     static final Rule GATED = new Rule("in the tests job, every step that runs a command, and the upload, waits for SDLC_IMAGE to be set", PrWorkflowTests::gated);
     static final Rule PINS = new Rule("every action is pinned by a full commit id, with its version in a comment", PrWorkflowTests::pinnedActions);
     static final Rule BODY = new Rule("no run script holds an expression, and the pull request's text reaches a step only through env", PrWorkflowTests::bodyThroughEnv);
+    static final Rule HOST = new Rule("the report job may read pull requests, and its first step may fail without failing the job", PrWorkflowTests::hostFetch);
     static final Rule SHAPE = new Rule("the report job is as the kit ships it, but for runs-on", f -> reportDigest(f).equals(REPORT_DIGEST));
-    static final List<Rule> RULES = List.of(TRIGGER, PERMISSIONS, IMAGE, DEFAULTS, SECRET, CHECKOUT, UPLOAD, GATED, PINS, BODY, SHAPE);
+    static final List<Rule> RULES = List.of(TRIGGER, PERMISSIONS, IMAGE, DEFAULTS, SECRET, CHECKOUT, UPLOAD, GATED, PINS, BODY, HOST, SHAPE);
 
     // The tool on its own (the packaged sdlc) carries no workflow; the kit's run counts these checks (verify/selftest-count.txt).
     static void run(Path kit) throws IOException {
@@ -124,11 +125,18 @@ final class PrWorkflowTests {
             List<Object> steps = Json.list(job(f, REPORT).get("steps"));
             steps.add(1, steps.remove(0));
         });
+        fault(flow, SECRET, "a report job with the fetch step and no checkout", f -> Json.list(job(f, REPORT).get("steps")).remove(step(f, REPORT, "actions/checkout@")));
+        fault(flow, SECRET, "the token in GH_TOKEN of the fetch step through a function", f -> env(steps(f, REPORT).get(0)).put("GH_TOKEN", "${{ format('{0}', github.token) }}"));
+        fault(flow, SECRET, "the token passed on to the container as GITHUB_TOKEN", f -> replaceInRun(f, "-e GITHUB_BASE_REF", "-e GITHUB_TOKEN -e GITHUB_BASE_REF"));
+        fault(flow, SECRET, "GITHUB_TOKEN as a name in the env of the report job", f -> job(f, REPORT).put("env", Map.of("GITHUB_TOKEN", "x")));
+        fault(flow, SECRET, "the token as the runner of the report job", f -> job(f, REPORT).put("runs-on", "${{ github.token }}"));
         fault(flow, SECRET, "a fetch step that is an action", f -> {
             Map<String, Object> fetch = steps(f, REPORT).get(0);
             fetch.remove("run");
             fetch.put("uses", "actions/github-script@" + "a".repeat(40));
         });
+        fault(flow, HOST, "a report job that may not read pull requests", f -> Json.map(job(f, REPORT).get("permissions")).remove("pull-requests"));
+        fault(flow, HOST, "a fetch step that fails the job when the host does not answer", f -> steps(f, REPORT).get(0).remove("continue-on-error"));
         fault(flow, CHECKOUT, "a checkout of the tests job that keeps its credential", f -> with(step(f, TESTS, "actions/checkout@")).remove("persist-credentials"));
         fault(flow, UPLOAD, "an upload of the reports only when the tests pass", f -> step(f, TESTS, "actions/upload-artifact@").put("if", "${{ " + GATE + " }}"));
         fault(flow, GATED, "tests that run before the image is set", f -> runStep(f).remove("if"));
@@ -155,6 +163,7 @@ final class PrWorkflowTests {
     // Each change the guide allows, made in a copy of the file, keeps its rule.
     private static void allowed(Flow flow) {
         keeps(flow, SHAPE, "another runner for the report job", f -> job(f, REPORT).put("runs-on", List.of("self-hosted", "linux")));
+        keeps(flow, SECRET, "a runner of the report job whose label holds gh_token", f -> job(f, REPORT).put("runs-on", List.of("self-hosted", "gh_token")));
         keeps(flow, IMAGE, "a real digest in SDLC_IMAGE", f -> Json.map(f.doc().get("env")).put("SDLC_IMAGE", "ghcr.io/acme/sdlc@sha256:" + "ab".repeat(32)));
         keeps(flow, GATED, "a team step with its own condition joined by &&", f -> Json.list(job(f, TESTS).get("steps")).add(2,
                 new LinkedHashMap<>(Map.of("if", "${{ github.event.pull_request.draft == false && " + GATE + " }}", "run", "./gradlew compileJava"))));
@@ -241,6 +250,7 @@ final class PrWorkflowTests {
 
     // The report job reads the reviews from the host with the token, so its first step may hold it as GH_TOKEN: only where that step is a script
     // that runs before the checkout, so that nothing of the pull request is on disk while the token is, and nothing else of the job names a token.
+    // Its runs-on is left out here: it is the team's, and its labels are names of runners; an expression in it is still read by noSecrets.
     private static boolean fetchFirst(Flow f) {
         List<Map<String, Object>> steps = steps(f, REPORT);
         if (steps.isEmpty() || !steps.get(0).containsKey("run") || steps.get(0).containsKey("uses")) return false;
@@ -248,6 +258,7 @@ final class PrWorkflowTests {
         for (int i = 1; i < steps.size(); i++) checkout |= String.valueOf(steps.get(i).getOrDefault("uses", "")).startsWith("actions/checkout@");
         if (!checkout) return false;
         Map<String, Object> rest = Json.map(copy(job(f, REPORT)));
+        rest.remove("runs-on");
         Map<String, Object> first = Json.map(Json.list(rest.get("steps")).get(0));
         if (first.get("env") instanceof Map<?, ?> env) Json.map(env).remove("GH_TOKEN");
         return !namesToken(rest);
@@ -269,6 +280,12 @@ final class PrWorkflowTests {
         while (m.find()) out.add(m.group(1));
         if (out.isEmpty() && key.endsWith("/if")) out.add(value);
         return out;
+    }
+
+    private static boolean hostFetch(Flow f) {
+        List<Map<String, Object>> steps = steps(f, REPORT);
+        return !steps.isEmpty() && "true".equals(steps.get(0).get("continue-on-error"))
+                && job(f, REPORT).get("permissions") instanceof Map<?, ?> p && "read".equals(p.get("pull-requests"));
     }
 
     private static boolean testsCheckout(Flow f) {
