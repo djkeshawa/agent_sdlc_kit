@@ -133,6 +133,49 @@ python3 $D self-check
 `claude -p --output-format stream-json --verbose` prints. The self-check uses this with stub
 drafters on the made-up task. It never approves, and it writes no approval record.
 
+#### The reviewer and the judge's folder: `e-a/review.py`
+
+`e-a/review.py` is steps 5 and 6 of [the protocol](e-a/protocol.md). It runs after `views`. The
+reviewer is Claude Fable 5.2 (see the section of 2026-12-08 in the protocol). It imports
+`harness.py` and `draft.py`, so it needs Python 3.11 too.
+
+| Command | What it does |
+| --- | --- |
+| `review` | One review of one task with one view, `full` or `short`. The view is what `views` wrote for `draft/mandate.json` of the task (`--mandate` names another). The reviewer runs as the drafter does: in a fresh copy of `drafter/checkout`, in a temporary folder of its own. Results go to `review/<view>/` |
+| `pack` | Makes the judge's folder. For each task with both reviews, one file with the two lists of findings under the labels `X` and `Y`. A secret drawn at random decides the labels. It goes to a key file outside that folder. `pack.json` holds the SHA-256 of the key file and the tasks left out, with the reason |
+| `tally` | Reads the judge's words, checks the key file against `pack.json`, opens the labels, and prints the counts: per view, and paired, for all tasks, for those in exception review, and per track |
+| `self-check` | Runs all of it on the made-up task with stub reviewers, and `pack` and `tally` on made-up reviews. Exit code 1 on a difference |
+
+```bash
+R=docs/experiments/e-a/review.py
+python3 $R review --prepared ~/e-a/work/netty_comment10919 --view full
+python3 $R review --prepared ~/e-a/work/netty_comment10919 --view short
+python3 $R pack --work ~/e-a/work --out ~/e-a/judge --key ~/e-a/key.json
+# the judge writes judgements.json: {"<task id>": {"X": "found", "Y": "not found"}, ...}
+python3 $R tally --work ~/e-a/work --pack ~/e-a/judge --judgements judgements.json --key ~/e-a/key.json
+```
+
+- **The prompts.** The full view fills `prompts/reviewer-full.md` with `task/pr.md` and
+  `task/change.diff`. These are the two parts `full.txt` is made of, and `review` checks that
+  `full.txt` is still exactly them. The short view fills `prompts/reviewer-short.md` with
+  `short.txt`.
+- **The two runs share nothing.** Each run gets its own new copy of the files at the base. It
+  holds no diff, no card, no view and no other review.
+- **The answer.** It must be `{"findings": [...]}` and nothing else. Each finding needs `file`,
+  `line` (text or a whole number) and `what`. Only these three are kept. When the answer is not
+  that, the same prompt is sent once more, with no hint. A second bad answer gives "no readable
+  findings". Of more than five findings the first five count. A command that fails gives "not
+  reviewed": run it again.
+- **What is saved** under `review/<view>/`: for each attempt, the prompt, what the reviewer
+  printed and its answer. Also `review.json`: the outcome, the findings that count, the model,
+  turns, cost and seconds, the command, and every path a tool call named outside the run folder.
+- **The judge's folder holds findings only.** No task file names its view. The judge does not
+  open the key file. `tally` refuses a key file whose SHA-256 is not the one in `pack.json`. It
+  also refuses a word other than `found`, `not found` or `unclear`, a task missing or one too
+  many, and reviews that changed after the pack.
+- **Exit codes of `review`:** 0 reviewed; 2 no readable findings; 3 a wrong input, or not
+  reviewed.
+
 ## Ledger simulation
 
 `ledger/simulate.py` simulates the ledger of section 6.6 and checks each number the section
