@@ -55,11 +55,12 @@ final class TsconfigProbeTests {
     private static Consumer<Call> seen = c -> {};
 
     // What the stand-in of the measure of the lists was given each time, and how it ends.
-    private record Measure(List<String> files, String hooks, Map<String, String> env, boolean emptyCwd, Path scratch) {}
+    private record Measure(Path root, List<String> folders, String hooks, Map<String, String> env, boolean emptyCwd, Path scratch) {}
 
     private static final List<Measure> measures = new ArrayList<>();
     private static String listsLoaded = "";
     private static int listsExit;
+    private static boolean listsShared;
     private static UnaryOperator<List<String>> listsTweak = UnaryOperator.identity();
 
     private static final String VITE = "/sdlc-nowhere/node_modules/vite/dist/node/index.js";
@@ -92,6 +93,7 @@ final class TsconfigProbeTests {
             configuration(repo);
             failures(repo);
             lists(repo);
+            references(repo);
             TsconfigProbe.prober = real;
             node(repo, real);
         } finally {
@@ -114,6 +116,7 @@ final class TsconfigProbeTests {
         measures.clear();
         listsLoaded = "";
         listsExit = 0;
+        listsShared = false;
         listsTweak = UnaryOperator.identity();
     }
 
@@ -398,9 +401,13 @@ final class TsconfigProbeTests {
         }
     }
 
-    private static final String LIST = " (tsconfck, which Vite bundles, turns round the list of files this file extends each time a chain reaches it, so that it reads the "
-            + "list in one order and then in the other, and the code before the change reaches it ";
-    private static final String ORDERS = ", so the options of a folder depend on which folder Vite compiles first, and the check cannot say which the tests ran with)";
+    private static final String HEAD = " (tsconfck, which Vite bundles, turns round the list of files this file extends each time it reaches the file, so that it reads "
+            + "the list in one order and then in the other";
+    private static final String LIST = HEAD + ", and the code before the change reaches it ";
+    private static final String ORDERS = ", so which options a folder gets depends on how often Vite reached the file before it, and the check cannot say which the tests "
+            + "ran with)";
+    private static final String UNCOUNTED = HEAD + ", and the check could not count how often the code before the change reaches it nor measure whether the two orders "
+            + "give Vite other compile options: ";
 
     private static String orders(String file, int times, String names) {
         return unknown(file + LIST + times + " times: the two orders give Vite other compile options (" + names + ")" + ORDERS);
@@ -426,13 +433,13 @@ final class TsconfigProbeTests {
                     + "is reached and the option, and no test runs", two.equals(orders("base.json", 2, "target")) && events.stream().noneMatch(e -> e.startsWith("run ")));
             check("tsconfig probe lists: it is measured once, after the probe, in a process of its own: an empty folder, a temporary folder of its own that holds "
                     + "its roots, esbuild without worker threads, the probe's refusals and esbuild's transform seen as Vite finds it", measures.size() == 1 && m.emptyCwd()
-                    && m.files().size() == 1 && m.files().get(0).endsWith("/" + calls.get(0).roots().get(3).toFile().getName() + "/base.json")
+                    && m.root().equals(calls.get(0).roots().get(3)) && m.folders().equals(List.of("apps/a", "apps/b"))
                     && m.env().get("ESBUILD_WORKER_THREADS").equals("0")
                     && m.scratch().startsWith(Path.of(m.env().get("TMPDIR"))) && m.hooks().contains("wrap = " + Json.quote(VITE) + ",")
                     && m.hooks().contains("registerHooks") && calls.get(0).hooks().contains("wrap = null,"));
             vitestSays(says(VITE, "apps/a"));
-            check("tsconfig probe lists: the same list reached by one folder only is read in one order: obligation 2 stays satisfied, with no measure",
-                    verdict(repo, r -> {}).startsWith("satisfied") && measures.isEmpty());
+            check("tsconfig probe lists: the same list reached by one folder only is read in one order: the count finds one use, and obligation 2 stays satisfied",
+                    verdict(repo, r -> {}).startsWith("satisfied") && measures.size() == 1);
             vitestSays(says(VITE, "apps/a", "apps/b"));
             write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2022\"}}\n");
             commit(repo, "members that agree on what esbuild gets");
@@ -446,7 +453,6 @@ final class TsconfigProbeTests {
                     + " {}" : x).toList();
             check("tsconfig probe lists: and so it does where what esbuild gets differs outside the compiler options", verdict(repo, r -> {})
                     .equals(orders("base.json", 2, "another option")));
-            String cannot = "base.json" + LIST + "2 times, and the check could not measure whether the two orders give Vite other compile options: ";
             Map<String, Runnable> faults = new java.util.LinkedHashMap<>();
             faults.put("the measure ended with exit 3", () -> listsExit = 3);
             faults.put("the measure did not end within ", () -> listsExit = 124);
@@ -458,6 +464,10 @@ final class TsconfigProbeTests {
             faults.put("the measure wrote a line in its result that cannot be read (twice)", () -> listsTweak = l -> plus(l, "T 0 0 unseen"));
             faults.put("the measure wrote a line in its result that cannot be read (a value)", () -> listsTweak = l -> l.stream().map(x -> x.startsWith("T 0 0 ")
                     ? "T 0 0 ok " + "0".repeat(64) + " {\"target\":\"es2022\"}" : x).toList());
+            faults.put("the measure wrote a line in its result that cannot be read (a folder)", () -> listsTweak = l -> plus(l, "H 9 [\"/x\",\"?\"]"));
+            faults.put("the measure gave no count for a folder", () -> listsTweak = l -> l.stream().filter(x -> !x.startsWith("C 1 ")).toList());
+            faults.put("the measure measured other files than the lists its count gives", () -> listsTweak = l -> l.stream().filter(x -> !x.startsWith("L 0 ")
+                    && !x.startsWith("T 0 ")).toList());
             faults.put("the first time, Vite did not hand esbuild's transform the stand-in", () -> listsTweak = l -> l.stream().map(x -> x.startsWith("T 0 0 ")
                     ? "T 0 0 unseen" : x).toList());
             faults.put("the second time, Vite failed on the stand-in that extends it (EXTENDS_RESOLVE)", () -> listsTweak = l -> l.stream().map(x -> x.startsWith("T 0 1 ")
@@ -466,8 +476,10 @@ final class TsconfigProbeTests {
                 reset();
                 vitestSays(says(VITE, "apps/a", "apps/b"));
                 f.getValue().run();
-                check("tsconfig probe lists: " + f.getKey() + ": obligation 2 is unknown, and says so", verdict(repo, r -> {}).startsWith(unknown(cannot + f.getKey()
-                        .replaceFirst(" \\((twice|a value)\\)$", "")).stripTrailing()));
+                String why = f.getKey().replaceFirst(" \\((twice|a value|a folder)\\)$", "");
+                check("tsconfig probe lists: " + f.getKey() + ": obligation 2 is unknown, and says so", verdict(repo, r -> {}).startsWith(unknown("base.json" + (why
+                        .startsWith("the measure ") ? UNCOUNTED : LIST + "2 times, and the check could not measure whether the two orders give Vite other compile options: ")
+                        + why).stripTrailing()));
             }
             reset();
             vitestSays(says(VITE, "apps/a", "apps/b"));
@@ -482,7 +494,7 @@ final class TsconfigProbeTests {
             write(repo, "apps/b/tsconfig.json", "{\"extends\":\"../../mid.json\"}\n");
             commit(repo, "a file without a list that extends one with a list");
             check("tsconfig probe lists: where both folders reach the list through a file without one, obligation 2 is unknown, naming the file with the list",
-                    verdict(repo, r -> {}).equals(orders("base.json", 2, "target")) && measures.size() == 1 && measures.get(0).files().size() == 1);
+                    verdict(repo, r -> {}).equals(orders("base.json", 2, "target")) && measures.size() == 1);
             git(repo, "rm", "-q", "mid.json", "apps/b/tsconfig.json");
             write(repo, "tsconfig.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
             write(repo, "apps/a/tsconfig.json", "{\"extends\":\"../../tsconfig.json\"}\n");
@@ -505,6 +517,42 @@ final class TsconfigProbeTests {
             reset();
             if (Files.exists(repo.resolve("node_modules/@t"))) delete(repo.resolve("node_modules/@t"));
             git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "mid.json", "tsconfig.json");
+            commit(repo, "no list");
+        }
+    }
+
+    // A list file reached without an extends: named in the references of a tsconfig.json, which tsconfck reads as it is, with no resolution. The
+    // count reads each folder with a cache of its own, and counts a file a folder read without resolving it.
+    private static void references(Path repo) throws IOException {
+        write(repo, "base.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
+        write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2016\"}}\n");
+        write(repo, "y.json", "{\"compilerOptions\":{\"target\":\"es2022\"}}\n");
+        write(repo, "tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"./base.json\"}]}\n");
+        write(repo, "apps/b/tsconfig.json", "{\"extends\":\"../../base.json\"}\n");
+        commit(repo, "a list file named in references and extended by a folder's own");
+        try {
+            reset();
+            vitestSays(says(VITE, "", "apps/b"));
+            check("tsconfig probe lists: a list file named in the references of the top tsconfig.json and extended by a folder's own is reached twice: obligation "
+                    + "2 is unknown, naming it", verdict(repo, r -> {}).equals(orders("base.json", 2, "target")));
+            vitestSays(says(VITE, ""));
+            check("tsconfig probe lists: named in the references of one tsconfig.json alone, it is reached once: obligation 2 stays satisfied, though it is measured",
+                    verdict(repo, r -> {}).startsWith("satisfied") && measures.size() == 1);
+            vitestSays(says(VITE, "", "apps/b"));
+            listsShared = true;
+            check("tsconfig probe lists: where the count does not read a folder's own tsconfig.json with its own cache, it cannot count: obligation 2 is unknown, "
+                    + "naming each list file and why", verdict(repo, r -> {}).equals(unknown("base.json" + UNCOUNTED + "with a cache of its own, Vite did not read the "
+                    + "tsconfig.json of the top folder, so the check cannot tell that the cache of each folder is its own (this Vite keeps one cache for every config, "
+                    + "or the check does not see what it reads))")));
+            reset();
+            write(repo, "base.json", "{\"extends\":\"./x.json\"}\n");
+            commit(repo, "no list");
+            vitestSays(says(VITE, "", "apps/b"));
+            check("tsconfig probe lists: where no file of the record extends a list, nothing more runs", verdict(repo, r -> {}).startsWith("satisfied")
+                    && measures.isEmpty() && calls.size() == 1);
+        } finally {
+            reset();
+            git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "tsconfig.json");
             commit(repo, "no list");
         }
     }
@@ -609,15 +657,23 @@ final class TsconfigProbeTests {
             String measured = results.size() == 2 ? results.get(1) : "";
             check("tsconfig probe lists: in Node, a list that two folders reach, whose members give other targets, makes obligation 2 unknown, naming the file and "
                     + "the option", v.equals(orders("base.json", 2, "target")));
-            check("tsconfig probe lists: in Node, only hashes of the options leave the measure, never a value", measured.startsWith("sdlc-tsconfig-lists 1\nT 0 0 ok ")
-                    && measured.contains("\nT 0 1 ok ") && measured.endsWith("\nE\n") && !measured.contains("es20"));
+            check("tsconfig probe lists: in Node, the count reads each folder with a cache of its own, and only hashes of the options leave the measure, never a "
+                    + "value", measured.startsWith("sdlc-tsconfig-lists 1\nC 0 ok\n") && measured.contains("\nC 1 ok\n") && measured.contains("\nT 0 0 ok ")
+                    && measured.contains("\nT 0 1 ok ") && measured.endsWith("\nE\n") && !measured.contains("es20") && measured.split("\nH 1 ", -1).length > 3);
             write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2022\"}}\n");
             commit(repo, "members that agree");
             results.clear();
             check("tsconfig probe lists: in Node, members that agree give the same options in either order: obligation 2 stays satisfied", verdict(repo, r -> {})
                     .startsWith("satisfied") && results.size() == 2);
+            write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2016\"}}\n");
+            write(repo, "tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"./base.json\"}]}\n");
+            git(repo, "rm", "-q", "apps/a/tsconfig.json");
+            commit(repo, "a list file named in references and extended by a folder's own");
+            vitestSays(says(vite.toString(), "", "apps/b"));
+            check("tsconfig probe lists: in Node, a list file named in references and extended by a folder's own is reached twice: obligation 2 is unknown, "
+                    + "naming it", verdict(repo, r -> {}).equals(orders("base.json", 2, "target")));
         } finally {
-            git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json");
+            git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "tsconfig.json");
             commit(repo, "no list");
         }
     }
@@ -674,6 +730,13 @@ final class TsconfigProbeTests {
                 try { to = createRequire(file).resolve(ext); } catch { throw fail('EXTENDS_RESOLVE', 'failed to resolve "extends":"' + ext + '" in ' + file, file); }
                 if (seen.includes(to)) throw fail('EXTENDS_CIRCULAR', 'circular', file);
                 Object.assign(out, await chain(to, cache, [...seen, to], false));
+              }
+              if (root && Array.isArray(t.references)) {
+                for (const ref of t.references) {
+                  if (!ref || typeof ref.path !== 'string') continue;
+                  const named = join(dirname(file), ref.path);
+                  await chain(named.endsWith('.json') ? named : join(named, 'tsconfig.json'), cache, [], false);
+                }
               }
               return Object.assign(out, t.compilerOptions);
             };
@@ -741,8 +804,27 @@ final class TsconfigProbeTests {
         String known = cache.get(file);
         if (known != null) return known;
         String said = chain(file, record, texts, new ArrayList<>());
+        for (Path ref : referenced(file, texts)) chain(ref, record, texts, new ArrayList<>());
         cache.put(file, said);
         return said;
+    }
+
+    // The files a tsconfig.json names in references, as tsconfck finds them: the path joined to its folder, a folder's tsconfig.json.
+    private static List<Path> referenced(Path file, Map<Path, String> texts) {
+        List<Path> out = new ArrayList<>();
+        Object json;
+        try {
+            json = texts.get(file) == null ? null : Json.parseStrict(texts.get(file));
+        } catch (RuntimeException e) {
+            return out;
+        }
+        if (!(json instanceof Map<?, ?> m) || !(m.get("references") instanceof List<?> refs)) return out;
+        for (Object r : refs) {
+            if (!(r instanceof Map<?, ?> ref) || !(ref.get("path") instanceof String named)) continue;
+            Path to = file.resolveSibling(named).normalize();
+            out.add(to.toString().endsWith(".json") ? to : to.resolve("tsconfig.json"));
+        }
+        return out;
     }
 
     private static String chain(Path at, List<String> record, Map<Path, String> texts, List<Path> seen) {
@@ -784,15 +866,38 @@ final class TsconfigProbeTests {
         return List.of();
     }
 
-    // The stand-in of the measure of the lists: for each file, the options Vite hands esbuild the first and the second time a chain reaches it, as
-    // tsconfck reads them (a list turned round each time it is reached, its first member winning the second time), of the options Vite takes.
+    // The stand-in of the measure of the lists: for each folder of the root, what it resolves and reads with a cache of its own (its nearest
+    // tsconfig.json, what that extends, and what its references name); for each file from which those resolutions gave two files, the options Vite
+    // hands esbuild the first and the second time a chain reaches it, as tsconfck reads them (a list turned round each time it is reached, its first
+    // member winning the second time), of the options Vite takes.
     private static Proc listsStandIn(Path cwd, Path hooks, Path script, Map<String, String> env) {
         String s = read(script), h = read(hooks);
-        List<String> files = Json.list(Json.parseStrict(after(s, "files"))).stream().map(o -> (String) o).toList();
+        Path root = Path.of(quoted(s, "root"));
+        List<String> folders = Json.list(Json.parseStrict(after(s, "folders"))).stream().map(o -> (String) o).toList();
         String[] list = cwd.toFile().list();
-        measures.add(new Measure(files, h, env, list != null && list.length == 0, Path.of(quoted(s, "scratch"))));
+        measures.add(new Measure(root, folders, h, env, list != null && list.length == 0, Path.of(quoted(s, "scratch"))));
         List<String> out = new ArrayList<>(List.of("sdlc-tsconfig-lists 1"));
+        Map<String, java.util.Set<String>> gave = new java.util.TreeMap<>();
+        for (int j = 0; j < folders.size(); j++) {
+            List<String> record = new ArrayList<>();
+            Path near = nearest(root, root.resolve(folders.get(j)));
+            if (near != null && !listsShared) {
+                Map<Path, String> own = new HashMap<>();
+                chain(near, record, own, new ArrayList<>());
+                for (Path ref : referenced(near, own)) chain(ref, record, own, new ArrayList<>());
+            }
+            out.add("C " + j + " ok");
+            for (String r : record) {
+                if (!r.startsWith("V ")) continue;
+                out.add("V " + j + " " + r.substring(2));
+                List<Object> v = Json.list(Json.parseStrict(r.substring(2)));
+                if (v.get(2) instanceof String to) gave.computeIfAbsent((String) v.get(0), k -> new java.util.TreeSet<>()).add(to);
+            }
+            for (String r : record) if (r.startsWith("H ")) out.add("H " + j + " " + r.substring(2));
+        }
+        List<String> files = gave.entrySet().stream().filter(e -> e.getValue().size() >= 2).map(Map.Entry::getKey).toList();
         for (int i = 0; i < files.size(); i++) {
+            out.add("L " + i + " " + Json.quote(files.get(i)));
             Map<Path, Integer> reaches = new HashMap<>();
             for (int k = 0; k < 2; k++) {
                 Map<String, Object> options = new java.util.TreeMap<>(options(Path.of(files.get(i)), reaches));

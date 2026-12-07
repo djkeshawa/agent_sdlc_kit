@@ -1,0 +1,26 @@
+{
+  "title": "A list in extends, reached once through references and once through an extends",
+  "shows": "tsconfig.json names tsconfig.base.json in its references, which tsconfck finds by its path, with no resolution, and src/tsconfig.json extends it; tsconfig.base.json extends [\"./config/recommended.json\", \"./config/node20.json\"], which set target to ES2016 and ES2022. The count reads each folder with a cache of its own and counts the file twice: once read through references, once resolved by an extends. The two orders give esbuild another target: obligation 2 is unknown, naming tsconfig.base.json and the option target, and no test runs.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "Each chain, measured."
+  ],
+  "mandate": "vitest-start-tsconfig-list-references",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}
