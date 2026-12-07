@@ -5,7 +5,7 @@
     "Build files and test-runner configuration are unchanged from the base",
     "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
     "What Vite reads only when it transforms a file.",
-    "A chain that is broken in the code before the change."
+    "Each chain, measured."
   ],
   "mandate": "vitest-start-tsconfig-broken-config",
   "approval": "as-it-is",

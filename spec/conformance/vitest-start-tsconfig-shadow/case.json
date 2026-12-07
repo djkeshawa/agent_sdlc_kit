@@ -1,0 +1,26 @@
+{
+  "title": "A tsconfig.json whose extends names a file without its extension, and the change adds a file that Node takes first",
+  "shows": "tsconfig.json extends ./config/tsbase, and config/tsbase.json is the file the code before the change has. The change adds config/tsbase.js, which Node's lookup takes before config/tsbase.json, so every test run after the change reads it, and it turns off useDefineForClassFields. The start read the chain of the code before the change and names config/tsbase.json, which the change leaves alone. Measured before the tests run, the code after the change resolves the extends to another file: obligation 2 is unknown, naming the top folder and the code after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "Each chain, measured."
+  ],
+  "mandate": "vitest-start-tsconfig-shadow",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}

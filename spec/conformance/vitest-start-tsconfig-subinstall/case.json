@@ -6,7 +6,7 @@
     "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
     "What Vite reads only when it transforms a file.",
     "The `node_modules` of the start.",
-    "A chain that is broken in the code before the change."
+    "Each chain, measured."
   ],
   "mandate": "vitest-start-tsconfig-subinstall",
   "approval": "as-it-is",

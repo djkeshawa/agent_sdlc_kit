@@ -484,80 +484,93 @@ started: Vite failed on a stand-in CSS file: ...)`, `packages/web (Vite reads th
 this folder, and what it extends, only when it transforms TypeScript in the test runs, and the
 check could not have it read them while Vitest started: ...)`.
 
-A chain that is broken in the code before the change. Where Vite fails on a stand-in TypeScript file
-because the chain of its folder is broken in the code before the change, each transform under that
-folder fails in the test runs too, unless what a test run reads mends it; what Vite read of the
-chain before the break is in the hook's list already, and a `tsconfig.json` is a build file by its
-name. The start gives of the error of tsconfck (the library Vite bundles for it) only its code and
-the file it names, never its message, which can echo what a file holds; and it gives Vite's real
-path. Any other failure, or an error whose code or file the start cannot read, makes obligation 2
-`unknown` as above. Whether the test runs read such a chain is measured, not foretold:
+Each chain, measured. Which files a `tsconfig.json` chain reads is decided when Vite transforms a
+TypeScript file in the test runs, by what the tree holds then: an `extends` of `./config/tsbase`
+takes `config/tsbase`, then `config/tsbase.js`, before `config/tsbase.json`, so a file that the
+change adds can stand in front of the one the start read, and the start's names cannot say which
+file wins. Where Vite fails on a stand-in because the chain of its folder is broken in the code
+before the change, the start gives of the error of tsconfck (the library Vite bundles for it) only
+its code and the file it names, never its message, which can echo what a file holds; any other
+failure, or an error whose code or file the start cannot read, makes obligation 2 `unknown` as
+above. The start gives Vite's real path. Each chain it read, broken or not, is then measured:
 
-- A folder whose nearest `tsconfig.json` is also the nearest one at or above a configuration file,
-  or a file that the configuration imports, is `unknown`, always, and is not measured. Vite bundles
-  those files with esbuild, which reads that chain by itself and only warns where it is broken:
-  `the top folder (...; Vite cannot read the chain in the code before the change
-  (EXTENDS_RESOLVE), and vitest.config.ts, which Vite bundles as Vitest's configuration, lies under
-  it, where esbuild reads the chain by itself and only warns: this check cannot measure what it
-  reads there)`.
-- Every other such folder is measured after the start and before any test runs, in each tree the
-  verifier will run a test in (the code after the change; before it with the change's support
-  files; before it; before it with the tests that must stay true as the change has them; after it
-  with its tests as they were before it), each with the `node_modules` that its test runs are given,
-  and in the working folder, which a test run reaches where a link of `node_modules` leads into it.
-  Each tree is made before the measure, so no test runs in a tree that was not measured. The probe
-  is a process of its own: `node --import <hook> <probe>`, in an empty folder of its own, with a
-  temporary folder of its own and `ESBUILD_WORKER_THREADS=0`, with `HOME` and `NODE_PATH` as the
-  test runs have them, the start's timeout, and only where `NODE_OPTIONS` passes as it must for the
-  start. It imports Vite from the real path the start gave, which must be a file of an installed
-  package, and calls `transformWithEsbuild` with no text on `<tree>/<folder>/sdlc-check-stand-in.ts`,
-  the working folder first, each folder in the same order each time. Its hook holds the start's
-  refusals (no process but esbuild's, no thread, no binding, no inspector), lets a module load only
-  before the stand-ins are read, and then only the probe itself or a file of an installed package
-  outside every tree, and refuses every load once they are read. For each tree and folder the probe
-  writes `ok` or `fail` with tsconfck's code, and nothing else of the error.
-- Where a tree reads the chain, the change mends it there for the test runs: `unknown`, naming the
-  folder and the tree: `apps/web (Vite cannot read the tsconfig.json chain of this folder in the
-  code before the change, and in the code after the change Vite reads it without failing, so the
-  change mends it there for the test runs)`.
-- Where every tree and the working folder fail on it with `PARSE_FILE`, `EXTENDS_RESOLVE` or
-  `EXTENDS_CIRCULAR`, the test runs fail on it before and after the change alike: obligation 2
-  stays as it was.
+- A folder whose chain is broken in the code before the change, and whose nearest `tsconfig.json`
+  is also the nearest one at or above a configuration file, or a file that the configuration
+  imports, is `unknown`, always, and is not measured. Vite bundles those files with esbuild, which
+  reads that chain by itself and only warns where it is broken: `the top folder (...; Vite cannot
+  read the chain in the code before the change (EXTENDS_RESOLVE), and vitest.config.ts, which Vite
+  bundles as Vitest's configuration, lies under it, where esbuild reads the chain by itself and
+  only warns: this check cannot measure what it reads there)`. A sound chain there is measured as
+  any other.
+- Every other folder of the copy that the start read a chain for is measured after the start and
+  before any test runs, in the working folder and in each tree the verifier will run a test in
+  (the code after the change; before it with the change's support files; before it; before it with
+  the tests that must stay true as the change has them; after it with its tests as they were before
+  it), each with the `node_modules` that its test runs are given. Each tree is made before the
+  measure, so no test runs in a tree that was not measured. The probe is a process of its own:
+  `node --import <hook> <probe>`, in an empty folder of its own, with a temporary folder of its own
+  and `ESBUILD_WORKER_THREADS=0`, with `HOME` and `NODE_PATH` as the test runs have them, the
+  start's timeout, and only where `NODE_OPTIONS` passes as it must for the start. It imports Vite
+  from the real path the start gave, which must be a file of an installed package, and calls
+  `transformWithEsbuild` with no text on `<root>/<folder>/sdlc-check-stand-in.ts`, the working
+  folder first, each folder in the same order each time. Its hook holds the start's refusals (no
+  process but esbuild's, no thread, no binding, no inspector), lets a module load only before the
+  stand-ins are read, and then only the probe itself or a file of an installed package outside
+  every tree, and refuses every load once they are read. For each root and folder the probe writes
+  `ok` or `fail` with tsconfck's code, and nothing else of the error; each resolution that a
+  `createRequire` gives (the file it was made for, a hash of what it was asked, the file it gave,
+  or none); and each file read, with a hash of what it held: paths and hashes, never what a file
+  holds.
+- What a root reads of a folder's chain is its result, each resolution from a file of the root
+  outside `node_modules`, and each read of such a file, by its place in the root. The file a
+  resolution gave is named by its place in the root, by its place in the working folder's
+  `node_modules`, as a file of the working folder outside `node_modules`, or as it is. A file
+  outside the root, or of an installed package, is left out: it is the same file for every root of
+  the probe, and tsconfck reads it once for the process, for whichever root reaches it first.
+- Where a tree reads a chain otherwise than the code before the change: `unknown`, naming the
+  folder and the tree: `the top folder (...; the tsconfig.json chain of this folder is not read the
+  same in the code after the change as in the code before the change: Vite resolves or reads other
+  files there, or files that hold other things)`; where the results differ, it says them: `there
+  Vite reads it without failing, before the change Vite fails on it (EXTENDS_RESOLVE)`.
 - Where the probe did not end in time, ended otherwise, did not give one result for each stand-in,
-  loaded or started what its hook refused, or gave another code: `unknown`, with why: `apps/web
-  (... and the check could not measure whether the test runs read it so: the probe was to load
-  ..., which the check does not let it load (only an installed package, before it reads the
-  stand-ins))`.
-- Where only the working folder reads it (with an install of its own in a folder below the project,
-  which no tree gets, or a file that git does not track, generated there), the chain is measured
-  before and after the change in the working folder's own install state. The working folder's pass
-  records each resolution that a `createRequire` gives (the file it was made for, a hash of what it
-  was asked, the file it gave, or none) and each file read, with a hash of what it held: paths and
-  hashes, never what a file holds. A second pass reads the same stand-ins, in the same order, on the
-  code before the change, with the working folder's `node_modules` in each folder at or above a file
-  that a resolution came from (made as the start makes its own), and with each file that the first
-  pass read and git tracks neither before nor after the change copied in (a file that the change
-  adds is not); then all of it is taken away, a link named `node_modules` that it stood in place of
-  is put back, and the tree is as it was for its test runs. The two records are compared: a path
-  under the pass's own root by its place there, a file of an installed package of the working folder
-  by its place, any other path as it is; a path of the working folder outside `node_modules` in the
-  second pass is a difference. The same records: obligation 2 stays as it was. Else `unknown`:
-  `apps/web (Vite cannot read the tsconfig.json chain of this folder in the code before the change;
-  in the working folder, which a test run reaches where a link of node_modules leads into it, Vite
-  reads it, with what only the working folder has (node_modules of its own, or files that git does
-  not track), and the chain is not the same before and after the change there: ...)`.
+  loaded or started what its hook refused, or gave a code other than `PARSE_FILE`,
+  `EXTENDS_RESOLVE` and `EXTENDS_CIRCULAR`: `unknown`, with why: `apps/web (..., and the check could
+  not measure how the test runs read it: the probe was to load ..., which the check does not let it
+  load (only an installed package, before it reads the stand-ins))`.
+- Where the working folder reads a chain otherwise than the code before the change (with an install
+  of its own in a folder below the project, which no tree gets; a file that git does not track,
+  generated there; a link of `node_modules` to a package of the repository, which every tree reads
+  through the same link, the code before the change too), a second pass reads the same stand-ins,
+  in the same order, on the code before the change, with the working folder's `node_modules` in each
+  folder at or above a file that a resolution of the working folder came from (made as the start
+  makes its own, so a link to a package of the repository leads to that package of the code before
+  the change), and with each file that the working folder read and git tracks neither before nor
+  after the change copied in (a file that the change adds is not); then all of it is taken away, a
+  link named `node_modules` that it stood in place of is put back, and the tree is as it was for its
+  test runs. What the second pass reads is compared with what the working folder reads, as above; a
+  file of the working folder outside `node_modules` in the second pass is a difference. The same:
+  obligation 2 stays as it was. Else `unknown`: `apps/web (...; the tsconfig.json chain of this
+  folder is not read the same in the working folder, which a test run reaches where a link of
+  node_modules leads into it, as in the code before the change with the working folder's
+  node_modules and its files that git does not track: ...)`.
+- Where every root reads each chain as the code before the change does, obligation 2 stays as it
+  was. A chain that fails everywhere alike with `PARSE_FILE`, `EXTENDS_RESOLVE` or
+  `EXTENDS_CIRCULAR` fails in the test runs before and after the change alike.
 
 The measure has its limits. It is made before the test runs: a test that writes into its tree can
-still mend a chain there. It models Vite's esbuild transform only: a plugin that reads a
-`tsconfig.json` by itself is not measured. The working folder is read as it stands when the probe
-runs, whether or not a link of a tree's `node_modules` leads into it: where only it reads a chain
-and the change touches what that chain reads, obligation 2 is `unknown` also where no test reaches
-the folder. A configuration folder is always `unknown`. The second pass holds only the
-`node_modules` on the way of the chain. It costs nothing where no chain is broken; where one is, one probe process
-for every tree and folder (a start of Node, Vite and esbuild and one empty transform for each tree
-and folder: about a fifth to two thirds of a second and some 80 MB on a laptop of 2026), and where
-only the working folder reads a chain, a second such process and the `node_modules` folders of the
-second pass.
+still change a chain there. It models Vite's esbuild transform only: a plugin that reads a
+`tsconfig.json` by itself is not measured. A file outside a root and a file of an installed package
+are not compared (an installed package is not part of a change). The working folder is read as it
+stands when the probe runs, whether or not a link of a tree's `node_modules` leads into it: where
+only it reads a chain and the change touches what that chain reads, obligation 2 is `unknown` also
+where no test reaches the folder. A broken chain under a configuration file is always `unknown`. The
+second pass holds only the `node_modules` on the way of the chain. It runs on every check of a
+Vitest project where the start read at least one chain: one probe process for all roots and folders
+(a start of Node, Vite and esbuild, and one empty transform for each root and folder), measured on a
+laptop of 2026 at about an eighth of a second and 80 MB for one folder, a second and 100 MB for 200
+folders, and four seconds and 175 MB for 1000; where the working folder reads a chain otherwise (on
+every check of a workspace whose node_modules link a package of the repository), a second such
+process, for the code before the change alone, and the node_modules folders of the second pass.
 
 The gates. The start holds to one rule. Each way by which its main thread can reach a file of the
 working folder outside `node_modules` (Node's loader, Vite's loader, a read through `fs`) is
