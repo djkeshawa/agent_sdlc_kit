@@ -535,6 +535,19 @@ code, out = sdlc("selftest")
 check("selftest in the project", code == 0 and "SELFTEST PASSED" in out, out[-400:])
 SELFTEST_OUT = out
 
+RULES = (PROJ / ".agent/sdlc.yml").read_text()
+write(".agent/sdlc.yml", "this: [is\n  not: valid\n:::\n")
+SAID = ".agent/sdlc.yml is not valid: YAML line 1: expected , or ] in a list: this: [is"
+for cmd in (("check",), ("status",), ("mandate", "draft", "X-1"), ("config", "check")):
+    code, out = sdlc(*cmd)
+    check("an sdlc.yml that is not valid: %s names the file and the line, and exits 3" % " ".join(cmd),
+          code == 3 and "error: " + SAID + "\n" in out and "java.lang" not in out and "Exception" not in out, out)
+code, out = run("sh", ".agent/bin/sdlc", "hook", "pre-tool-use", inp=json.dumps({"tool_name": "run_in_terminal", "tool_input": {"command": "ls"}}))
+check("an sdlc.yml that is not valid: the guard refuses with exit 2, and names the file and the line",
+      code == 2 and '"permissionDecision":"deny"' in out and "the guard failed (" + SAID + ")" in out and "java.lang" not in out, out)
+write(".agent/sdlc.yml", RULES)
+check("the valid sdlc.yml put back: status runs again", sdlc("status")[0] == 0)
+
 exec((HERE / "vitest.py").read_text())
 
 exec((HERE / "multi.py").read_text())
