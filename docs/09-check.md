@@ -682,8 +682,10 @@ its locked tests and nothing else, and that holds the mandate as the pull reques
 locked test counts as one only by the rules at the tip of the base branch. It must be under
 `paths.test`. It must not be under `paths.protected` or `paths.ask`. Under `paths.main` it counts
 only in a folder of the code where the base branch already keeps a test (`src/a.test.ts` under
-`src/**`). A name with a `\` or a line break in it never counts. Where a locked test does not
-count, approve a commit of the mandate alone.
+`src/**`). A name with a `\` or a line break in it never counts. The paths of the code and of the
+protected files are also read without regard to letter case, as a file system that ignores case
+reads them (`SRC/main` and a name with the long s, `ſrc/main`, are `src/main`). Where a locked
+test does not count, approve a commit of the mandate alone.
 Approvals by bots, by the author of the pull request, and by anyone the host names as a writer of
 the work do not count. A later change request by the same reviewer cancels their approval. Every
 doubt gives unknown.
@@ -693,8 +695,11 @@ doubt gives unknown.
   shallow checkout the commits of the work cannot all be listed, so the result is unknown.
 - The commit the report reads must be the pull request's head, or the merge the host made of it
   into the base branch. The report has git redo that merge and compares the two (this needs git
-  2.38 or newer, and writes nothing into the checkout). A merge made by hand gives unknown. An
-  older git can only tell for some merges; for the others it says that it cannot tell.
+  2.41 or newer, and writes nothing into the checkout). The redo never reads the pull request's
+  own `.gitattributes`: it reads none, and then the base branch's, and the merge may be either
+  result. A merge made by hand gives unknown. So does a merge the host made in a way this git
+  does not make it, and one that git could not redo. An older git can only tell for some merges;
+  for the others it says that it cannot tell.
 - A review dismissed by a push still counts, when `--events` names the commit that dismissed it.
 - A list of reviews whose last page holds exactly 100 may be cut short, so it gives unknown.
 - In this version the result is at most unknown. When a review counts by the rule, the report says

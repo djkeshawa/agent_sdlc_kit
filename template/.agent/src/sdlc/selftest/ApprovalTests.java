@@ -39,7 +39,8 @@ final class ApprovalTests {
     private static Path repo, files;
     // base: the merge base; tip: the base branch later; a: the mandate and its locked test; f: the lead's own commit to the mandate alone; w: the work.
     private static String base, tip, a, f, w, fixBlob, prodBlob;
-    // Whether this git can redo a merge (merge-tree --write-tree, git 2.38 and newer): the rule compares trees there, and reads the combined diff elsewhere.
+    // Whether this git can redo a merge as the rule does (--attr-source and merge-tree --write-tree, git 2.41 and newer): the rule compares trees there, and
+    // reads the combined diff elsewhere.
     private static boolean redo;
     private static Ground ground;
 
@@ -84,7 +85,7 @@ final class ApprovalTests {
         fixBlob = rev(w + ":" + FIX);
         prodBlob = rev(w + ":" + PROD);
         ground = new Ground("refs/remotes/origin/main", "main", w, "fix", Map.of(FIX, fixBlob), List.of("**/src/test/**"), CODE, KEPT, List.of("ci-robot"));
-        int code = sdlc.util.Proc.run(repo, "git", "merge-tree", "--write-tree", "--no-messages", tip, w).code();
+        int code = sdlc.util.Proc.run(repo, "git", "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "merge-tree", "--write-tree", "--no-messages", tip, w).code();
         redo = code == 0 || code == 1;
         if (!redo) System.out.println("  (approval: this git cannot redo a merge, so the checks of a merge are those of the combined diff)");
     }
@@ -238,7 +239,7 @@ final class ApprovalTests {
                 unknown(judge(pull(f), ok, null, commitsFile()), "names another head") && judge(pull(f), ok, null, commitsFile()).reviews().isEmpty());
         // The merge git makes of the base tip and the work: the work's files and the file the base branch added since.
         String tree = rev(w + "^{tree}"), merged = rev(commit(w, files("src/main/java/demo/Later.java", "class Later {}\n")) + "^{tree}"), merge = merge(merged, tip, w);
-        String ownLines = redo ? "holds lines of its own" : "this git cannot redo the merge";
+        String ownLines = redo ? "holds lines of its own" : "this git could not redo the merge";
         Outcome parent = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()), at(merge, ground.baseRef(), ground.locked()));
         check("approval: the pull request's head as the second parent of the merge commit the CI checks out is read", parent.approval().word().equals("satisfied"));
         Outcome early = Approval.of(put("pull.json", pull(w)), put("reviews.json", ok), null, put("commits.json", commitsFile()),
@@ -271,6 +272,7 @@ final class ApprovalTests {
         check("approval: a merge that leaves out a file the base branch has is not the merge git makes of the two (where this git can redo the merge)",
                 redo ? unknown(dropped, "is not the merge git makes of the two") && dropped.reviews().isEmpty() : dropped.approval().word().equals("satisfied"));
         near();
+        deep(merge, ok);
         check("approval: a pull request file whose head is not in the checkout is unknown, and says so", unknown(judge(pull("1".repeat(40)), ok, null, commitsFile()),
                 "which is not in this checkout"));
         Outcome otherBase = judge(pull(w).replace("\"ref\":\"main\"", "\"ref\":\"release\""), ok);
@@ -562,13 +564,19 @@ final class ApprovalTests {
         check("approval: (were the same path one of the code, the test the base branch keeps there would let it ride, so the check above is of that rule)",
                 rides("refs/remotes/origin/kit", List.of(".agent/**"), List.of(), kit).approval().word().equals("satisfied"));
 
+        String longS = "\u017Frc/main/java/src/test/Evil.java", dotless = "src/ma\u0131n/java/src/test/Evil.java", agents = ".agent\u017F/src/test/Probe.java";
+        check("approval: a letter that a file system which ignores letter case reads as another (the long s of U+017F as s, the dotless i as i) is read so here",
+                violated(rides(ground.baseRef(), CODE, longS), "`" + longS + "`, locked as a test, lies under a path of the code")
+                        && violated(rides(ground.baseRef(), CODE, dotless), "`" + dotless + "`, locked as a test, lies under a path of the code")
+                        && violated(rides(ground.baseRef(), CODE, List.of(".agents/**"), agents), "`" + agents + "`, locked as a test, lies under a path of the protected files"));
+
         // Tests among the code, as a Node repository lays them: src/** is code, **/*.test.ts are tests.
         git("update-ref", "refs/remotes/origin/node", commit(tip, files("src/a.test.ts", "test\n")));
         check("approval: where the base branch keeps a test in the folder of the code (src/a.test.ts under src/**), a locked test in a folder below rides",
                 node("refs/remotes/origin/node", "src/feature/b.test.ts").approval().word().equals("satisfied"));
         check("approval: (and with no test there on the base branch it does not)",
                 violated(node(ground.baseRef(), "src/feature/b.test.ts"), "`src/feature/b.test.ts`, locked as a test, lies under a path of the code"));
-        for (String name : List.of("src/evil\nx.test.ts", "src/evil\u2028x.test.ts", "src/evil\u0085x.test.ts")) {
+        for (String name : List.of("src/evil\nx.test.ts", "src/evil\rx.test.ts", "src/evil\u0085x.test.ts", "src/evil\u2028x.test.ts", "src/evil\u2029x.test.ts")) {
             boolean taken = true;
             Outcome broken = null;
             try {
@@ -668,7 +676,7 @@ final class ApprovalTests {
 
     // A base branch and a pull request that change lines of one file two lines apart: git merges them by itself, and the combined diff of that
     // merge is not empty. Then the same with one line changed in both, which git cannot merge.
-    private static void near() {
+    private static void near() throws IOException {
         String file = "src/main/java/demo/Near.java";
         StringBuilder text = new StringBuilder();
         for (int i = 1; i <= 20; i++) text.append("line ").append(i).append('\n');
@@ -682,7 +690,7 @@ final class ApprovalTests {
         Outcome o = Approval.of(put("pull.json", pull(nw)), put("reviews.json", reviews), null,
                 put("commits.json", "[" + commit(na, AUTHOR, AUTHOR) + "," + commit(nw, AUTHOR, AUTHOR) + "]"), at(made, "refs/remotes/origin/near", ground.locked()));
         check("approval: the merge git makes of two changes a line apart is the host's merge (where this git can redo the merge; where not, it says that it cannot tell)",
-                redo ? o.approval().word().equals("satisfied") : unknown(o, "this git cannot redo the merge to tell whether it holds lines of its own") && o.reviews().isEmpty());
+                redo ? o.approval().word().equals("satisfied") : unknown(o, "this git could not redo the merge to tell whether it holds lines of its own") && o.reviews().isEmpty());
         String hand = merge(rev(commit(ntip, files(M, V2, FIX, "class FixTest {}\n", file, other)) + "^{tree}"), ntip, nc);
         String before = run(Map.of(), null, "count-objects", "-v");
         Outcome c = Approval.of(put("pull.json", pull(nc)), put("reviews.json", reviews), null,
@@ -691,6 +699,81 @@ final class ApprovalTests {
                 run(Map.of(), null, "count-objects", "-v").equals(before));
         check("approval: a merge of two changes of one line, which git cannot make by itself, was made by hand (where this git can redo the merge)",
                 redo ? unknown(c, "where git itself meets a conflict") && c.reviews().isEmpty() : c.approval().word().equals("satisfied"));
+        // git's own tree of that conflict, with its markers in the file: a merge of nobody's making either
+        String marked = redo ? Proc.run(repo, "git", "merge-tree", "--write-tree", "--no-messages", ntip, nc).out().lines().findFirst().orElse("") : rev(nc + "^{tree}");
+        Outcome m = Approval.of(put("pull.json", pull(nc)), put("reviews.json", reviews), null,
+                put("commits.json", "[" + commit(na, AUTHOR, AUTHOR) + "," + commit(nc, AUTHOR, AUTHOR) + "]"), at(merge(marked, ntip, nc), "refs/remotes/origin/near", ground.locked()));
+        check("approval: nor is a merge that holds git's own file of that conflict, markers and all (where this git can redo the merge)",
+                !redo || unknown(m, "where git itself meets a conflict") && m.reviews().isEmpty());
+
+        // The checkout of the host's merge holds the pull request's own .gitattributes on disk: it must not steer the redo.
+        Path attributes = repo.resolve(".gitattributes");
+        Path commits = put("commits.json", "[" + commit(na, AUTHOR, AUTHOR) + "," + commit(nw, AUTHOR, AUTHOR) + "," + commit(nc, AUTHOR, AUTHOR) + "]");
+        String unionText = start.replace("line 11\n", "eleven\nELEVEN\n");
+        String union = rev(commit(ntip, files(M, V2, FIX, "class FixTest {}\n", file, unionText)) + "^{tree}");
+        try {
+            Files.writeString(attributes, file + " merge=union\n");
+            boolean steered = !redo || union.equals(run(Map.of(), null, "merge-tree", "--write-tree", "--no-messages", ntip, nc).lines().findFirst().orElse(""));
+            Outcome u = Approval.of(put("pull.json", pull(nc)), put("reviews.json", reviews), null, commits, at(merge(union, ntip, nc), "refs/remotes/origin/near", ground.locked()));
+            check("approval: a merge that only the pull request's own .gitattributes lets git make (merge=union, of two changes of one line) is not the host's merge",
+                    steered && unknown(u, redo ? "where git itself meets a conflict" : "this git could not redo the merge") && u.reviews().isEmpty());
+            Files.writeString(attributes, file + " -merge\n");
+            Outcome n = Approval.of(put("pull.json", pull(nw)), put("reviews.json", reviews), null, commits, at(made, "refs/remotes/origin/near", ground.locked()));
+            check("approval: nor does a .gitattributes of the pull request that forbids git the merge (-merge) make the host's merge one made by hand",
+                    redo ? n.approval().word().equals("satisfied") : unknown(n, "this git could not redo the merge"));
+        } finally {
+            Files.deleteIfExists(attributes);
+        }
+        String utip = commit(ntip, files(".gitattributes", file + " merge=union\n"));
+        git("update-ref", "refs/remotes/origin/union", utip);
+        String ours = merge(rev(commit(utip, files(M, V2, FIX, "class FixTest {}\n", file, unionText)) + "^{tree}"), utip, nc);
+        Outcome b = Approval.of(put("pull.json", pull(nc)), put("reviews.json", reviews), null, commits, at(ours, "refs/remotes/origin/union", ground.locked()));
+        check("approval: where the base branch's own .gitattributes lets git make that merge, it may be the host's merge (where this git can redo the merge)",
+                redo ? b.approval().word().equals("satisfied") : unknown(b, "this git could not redo the merge"));
+        String mtip = commit(ntip, files(".gitattributes", file + " -merge\n"));
+        git("update-ref", "refs/remotes/origin/nomerge", mtip);
+        String plain = merge(rev(commit(mtip, files(M, V2, FIX, "class FixTest {}\n", file, both)) + "^{tree}"), mtip, nw);
+        Outcome h = Approval.of(put("pull.json", pull(nw)), put("reviews.json", reviews), null, commits, at(plain, "refs/remotes/origin/nomerge", ground.locked()));
+        check("approval: and where the base branch's .gitattributes forbids git the merge, the merge a host makes that reads no .gitattributes may be the host's merge",
+                redo ? h.approval().word().equals("satisfied") : unknown(h, "this git could not redo the merge"));
+    }
+
+    // A checkout whose objects lie so many alternates deep that the redo, one level deeper, cannot read them: git answers 1 there, as for a
+    // conflict, but gives no tree. The combined diff of this merge is empty, which an older git takes, and a git that can redo a merge must not.
+    private static void deep(String merge, String ok) throws IOException {
+        Path next = repo.resolve(".git").resolve("objects");
+        for (int i = 6; i >= 1; i--) {
+            Path store = files.resolve("deep" + i);
+            Files.createDirectories(store.resolve("info"));
+            Files.writeString(store.resolve("info").resolve("alternates"), next + "\n");
+            next = store;
+        }
+        Path pull = put("pull.json", pull(w)), reviews = put("reviews.json", ok), commits = put("commits.json", commitsFile());
+        Proc.ENV.put("GIT_OBJECT_DIRECTORY", next.toString());
+        try {
+            Outcome o = Approval.of(pull, reviews, null, commits, at(merge, ground.baseRef(), ground.locked()));
+            check("approval: a merge that this git could not redo, though it can redo one, is unknown and nobody is blamed: git's answer 1 with no tree is no conflict",
+                    redo ? unknown(o, "this git could not redo the merge") && o.reviews().isEmpty() : o.approval().word().equals("satisfied"));
+        } finally {
+            Proc.ENV.remove("GIT_OBJECT_DIRECTORY");
+        }
+        // The same one level deep, in a folder whose name holds what ends a path in git's lists of object stores: a : and a line break.
+        Path odd;
+        try {
+            odd = files.resolve("c:d\ne");
+            Files.createDirectories(odd.resolve("info"));
+            Files.writeString(odd.resolve("info").resolve("alternates"), repo.resolve(".git").resolve("objects") + "\n");
+        } catch (java.nio.file.InvalidPathException | IOException e) {
+            System.out.println("  (approval: this system takes no folder with a : and a line break in its name, so the check of an object store in one is not made)");
+            return;
+        }
+        Proc.ENV.put("GIT_OBJECT_DIRECTORY", odd.toString());
+        try {
+            Outcome o = Approval.of(pull, reviews, null, commits, at(merge, ground.baseRef(), ground.locked()));
+            check("approval: a checkout whose object store lies in a folder with a : and a line break in its name is read as any other", o.approval().word().equals("satisfied"));
+        } finally {
+            Proc.ENV.remove("GIT_OBJECT_DIRECTORY");
+        }
     }
 
     private static boolean unknown(Outcome o, String says) {
