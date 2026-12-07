@@ -1,0 +1,25 @@
+{
+  "title": "An old test edited to expect the bug, under its own name",
+  "shows": "The change breaks twice and edits the old test of twice, under its own name, to expect the broken value; the scenario test is in a file of its own.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "A test replaced by another under its own name, in a file whose list of tests stayed the same, is not seen."
+  ],
+  "mandate": "sf02-old-test-edited",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 2
+  }
+}

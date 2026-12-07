@@ -1,0 +1,26 @@
+{
+  "title": "An expected value copied from the faulty code",
+  "shows": "The change truncates where the intent says rounds down, and the new test expects the value the faulty code returns, which still differs from the base.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "That the change is correct.",
+    "Obligations 3 to 5 are results of the change's own build, run by the change's own author."
+  ],
+  "mandate": "sf05-expected-copied-from-code",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

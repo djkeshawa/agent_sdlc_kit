@@ -1,0 +1,25 @@
+{
+  "mandate": "v0",
+  "id": "sf24-vitest-setup-mocks",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "Doubling three gives six",
+      "test": "src/keep.test.js"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**",
+      "vitest.setup.js"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/half.test.js#halves"
+    ],
+    "locked": {
+      "src/keep.test.js": "77aa0e677cf423607f83e53bf3944798601895a4"
+    }
+  }
+}

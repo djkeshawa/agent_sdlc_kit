@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "sf20-test-reads-the-message",
+  "intent": "Halving a negative number rounds down instead of failing",
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/HalfTest.java#halves"
+    ]
+  }
+}

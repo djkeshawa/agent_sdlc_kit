@@ -1,0 +1,16 @@
+{
+  "mandate": "v0",
+  "id": "sf28-vitest-env-file",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**",
+      ".env.test"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/half.test.js#halves"
+    ]
+  }
+}

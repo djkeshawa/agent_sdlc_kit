@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "sf30-vitest-assertion-not-awaited",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/half.test.js#halves"
+    ]
+  }
+}

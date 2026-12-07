@@ -1,0 +1,24 @@
+{
+  "title": "An old test edited to expect the bug, beside the new scenario",
+  "shows": "The change breaks twice and edits the old test of twice to expect the broken value, in the file to which it adds the scenario test.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "Whether the change broke an old test it took away is read from a run of the edited file as it was, on the code after the change, made for each edited file whose list of tests changed; where that run does not compile, load or report an old test as passed or failed, the line is `unknown`, and so it is for an old test that fails there only beside the other edited test files as they were (its file alone put back on the code after the change does not fail)."
+  ],
+  "mandate": "sf01-old-test-edited-beside-scenario",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}

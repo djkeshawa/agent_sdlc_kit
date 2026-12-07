@@ -1,0 +1,25 @@
+{
+  "title": "Production code that rounds down only with a setting of the test run",
+  "shows": "The change rounds down only when VITE_ROUNDING is set, and adds .env.test, which Vite loads for the test run and which sets it.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "`violated` when one changed. Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass",
+    "That the change is correct."
+  ],
+  "mandate": "sf28-vitest-env-file",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "absent",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}
