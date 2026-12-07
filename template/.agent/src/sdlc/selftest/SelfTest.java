@@ -51,6 +51,8 @@ public final class SelfTest {
             BuildLogicTests.run();
             LinkedNamesTests.run();
             PrReportTests.run();
+            ReviewModeTests.run();
+            ChangeHunkTests.run();
             VitestStartTests.run();
             SettingsTests.run();
             ConfigApplyTests.run();
