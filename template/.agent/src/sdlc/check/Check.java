@@ -15,6 +15,7 @@ public final class Check {
 
     public static int run(Map<String, String> opt) {
         if (opt.containsKey("pr-report")) return PrReport.run(opt);
+        if (opt.containsKey("landed")) return Landed.run(opt);
         int runs = number(opt, "runs", 3);
         int timeout = number(opt, "timeout", 900);
         if (sdlc.core.Trusted.inCi()) {
@@ -114,6 +115,11 @@ public final class Check {
     // false: --pr-report reads a report file that its size says is over the bound, as it does a file that grew after the folder was looked at.
     public static void reportSizeHints(boolean use) {
         PrReport.sizeHints = use;
+    }
+
+    // The self tests' view of a record of a verdict: read strictly, then written again as --landed reads it; IllegalArgumentException says why not.
+    public static String recordAgain(String text) {
+        return TreeRecord.read(text).json();
     }
 
     public static void mute(java.util.Set<String> rules) {

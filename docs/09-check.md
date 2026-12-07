@@ -415,12 +415,13 @@ uncommitted changes are checked, and the report says so.
 | `--mandate ID` | With `--pr-report`: the mandate to report on. Without it, the report reads the id from the pull request's text |
 | `--reports DIR` | With `--pr-report`: the folder of JUnit XML reports that the pull request's own build wrote |
 | `--out FILE` | With `--pr-report`: write the report to this file, not to standard output. A link is not written through, and inside the checkout no folder of the path may be a link |
+| `--landed` | In CI: a coverage report of the commits that landed on the base branch, against the records of verdicts. It runs nothing; see [What landed on the base branch](#what-landed-on-the-base-branch). It takes `--records DIR`, `--since COMMIT`, `--max N` (default 200) and `--out FILE`; any other option is a usage error |
 
 Exit code: 0 when nothing is wrong, 1 when a changed test fails, a new test passes on both sides,
 tests that ran before the change do not run now, a test the change broke was taken out of the way,
 or the integrity scan finds a problem, 3 on a usage error. "Could not be
-judged" and notes never fail. With `--pr-report`: 0 whenever the report is written, also when an
-obligation is violated, and 3 on a usage error.
+judged" and notes never fail. With `--pr-report` or `--landed`: 0 whenever the report is written,
+also when an obligation is violated or a commit is not covered, and 3 on a usage error.
 
 ## Which tests it can run
 
@@ -652,6 +653,65 @@ and a file that is moved is named by the path it had there or the path it got th
   pull request end with the name a report gives, as in two packages with `src/index.test.ts`,
   neither gets the result: it is unknown.
 - Obligation 5, the witness, is not run: it needs runs before and after the change.
+
+## What landed on the base branch
+
+`sdlc check --landed` looks at the commits that landed on the base branch, and asks of each one:
+is there a record of a verdict on exactly this tree? It is the same kind of job as
+`--pr-report`: the base branch comes from the environment (`SDLC_BASE_BRANCH` first), the rules
+from its tip, and it runs nothing of the checkout. It reads git objects, and the records folder as
+data. It never writes there.
+
+```bash
+SDLC_BASE_BRANCH=main \
+  java -cp /opt/sdlc sdlc.Main check --landed --records records/ --since "$LAST_TIP" --out landed.md
+```
+
+It walks the base branch with `git rev-list --first-parent`, from `--since` (the tip an earlier
+run printed) to the tip, at most `--max` commits. For each commit it works out from git:
+
+- the tree, and the change against the first parent;
+- which mandates the commit brings (`docs/mandates/<ID>.json` added);
+- with one mandate: the scope (which changed files are outside it), and obligations 1 and 2
+  (locked tests, build files), as `--pr-report` does.
+
+Then it looks for `<tree>.json` in `--records`. A record is one JSON object; its field `"record"`
+must say `"draft"`, and the format may still change. The record must name this tree, and the blob
+of its mandate must be the one in this tree. Its scope must match what git shows.
+
+A commit is covered only when all of that holds, and the record says the approval is satisfied,
+no obligation is violated, and the scope is INSIDE. Every other commit is an exception, with its
+reasons:
+
+- no record for this tree, or the record cannot be read (a link, larger than 5 MB, not strict
+  JSON, a wrong type, an id that is not 40 or 64 hexadecimal digits, `"record"` not `"draft"`);
+- the record does not describe this tree, or names another mandate or another blob of it;
+- the record says OUTSIDE (or another scope than INSIDE), a violated obligation, or an approval
+  that is not satisfied;
+- git shows a file outside the mandate, or a violated obligation 1 or 2;
+- the commit brings no mandate, or several, or edits a mandate that was there before;
+- `--since` is no longer in the branch's history: the branch was rewritten. Then the commits
+  after the point where the two histories part are walked.
+
+A rebase merge lands several commits. Only the last one has the tree that was judged, so only it
+can be covered; it is judged by the mandate that the record names, which an earlier commit
+brought. The earlier commits are exceptions: no record for their trees.
+
+The report says how many commits it walked, how many have a record, and how many are fully
+covered, then lists the exceptions and the covered commits. File names, subjects and logins are
+printed in code spans, as in the report on a pull request.
+
+What it does not say:
+
+- that the approval and the test results are true: they are taken from the record, not worked
+  out again;
+- that a record is true: a record is only as trustworthy as the workflow that wrote it;
+- who merged or pushed a commit, or whether a rule of the code host was bypassed: git does not
+  know.
+
+Records come from nowhere yet. No workflow writes them and none keeps them between runs. Without
+records, every commit is an exception, and the report is still a scope audit of the base branch
+from git alone.
 
 The reports are untrusted. No link is followed. At most 10,000 report files are opened, read or
 not, each at most 50 MB, and at most 500 MB together; at most 100,000 entries of the folder are
