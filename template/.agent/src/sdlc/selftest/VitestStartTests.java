@@ -1,7 +1,5 @@
 package sdlc.selftest;
 
-import static sdlc.selftest.Asserts.check;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -107,7 +105,44 @@ final class VitestStartTests {
             git(repo, "reset", "-q", "--hard");
             git(repo, "clean", "-fdq");
         }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        String all = sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        heard(all);
+        return all;
+    }
+
+    // What the check printed since the checks before (its exit code, the first line of each obligation and the details of obligation 2), shown
+    // under a check that fails, so that a run on another system shows it.
+    private static final List<String> HEARD = new ArrayList<>();
+    private static boolean checked;
+
+    private static void heard(String all) {
+        if (checked) HEARD.clear();
+        checked = false;
+        StringBuilder kept = new StringBuilder("exit " + code + "\n");
+        String two = line(all);
+        for (String l : all.split("\n")) if (l.matches("(satisfied|violated|unknown|not run)\\s.*") && !two.startsWith(l.strip())) kept.append(l.strip()).append('\n');
+        HEARD.add(kept + (two.isEmpty() ? "(no line of build files and test configuration)" : two));
+    }
+
+    static void check(String name, boolean ok) {
+        check(name, ok, null);
+    }
+
+    // And what else the check rests on, where it fails.
+    static void check(String name, boolean ok, String more) {
+        int failed = Asserts.failed;
+        Asserts.check(name, ok);
+        if (Asserts.failed > failed) {
+            for (String s : HEARD) System.out.println("     said: " + s.strip().replace("\n", "\n           "));
+            if (more != null) System.out.println("     also: " + more);
+        }
+        checked = true;
+    }
+
+    // A path outside the repository and outside any node_modules folder that is absolute here: Windows reads /sdlc-nowhere as a path on the drive of
+    // the folder it is read from, which is no absolute path, so there it is one on the drive of the temporary folder.
+    static String nowhere(String rel) {
+        return Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath().getRoot().resolve("sdlc-nowhere").resolve(rel).toString();
     }
 
     static String ran(Path repo, Step step) throws IOException {
@@ -496,10 +531,10 @@ final class VitestStartTests {
         vitestSays(c -> setup(c, repo.resolve("local/setup.js").toString()));
         check("vitest start: a path into the working folder at a file git ignores is unknown",
                 line(ran(repo, r -> {})).contains("local/setup.js (Vitest loads it with setupFiles, " + BY + ", from the working folder, where git does not track it)"));
-        vitestSays(c -> setup(c, "/sdlc-nowhere/setup.js"));
+        vitestSays(c -> setup(c, nowhere("setup.js")));
         check("vitest start: a path outside the repository and outside any node_modules folder is unknown",
-                line(ran(repo, r -> {})).contains("/sdlc-nowhere/setup.js (Vitest loads it with setupFiles, " + BY + ", and it is outside the repository and outside any node_modules"));
-        vitestSays(c -> setup(c, "/sdlc-nowhere/node_modules/pkg/setup.js"));
+                line(ran(repo, r -> {})).contains(nowhere("setup.js") + " (Vitest loads it with setupFiles, " + BY + ", and it is outside the repository and outside any node_modules"));
+        vitestSays(c -> setup(c, nowhere("node_modules/pkg/setup.js")));
         check("vitest start: a path in an installed package is not counted", line(ran(repo, r -> {})).startsWith("satisfied"));
         vitestSays(c -> setup(c).replace("\"setupFiles\":[]", "\"setupFiles\":[\"./src/setup.js\"]"));
         check("vitest start: a value of setupFiles that Vitest did not resolve to a path is unknown",
@@ -865,9 +900,13 @@ final class VitestStartTests {
         check("vitest start: and one the change leaves alone leaves obligation 2 as it was", line(ran(repo, r -> {})).startsWith("satisfied"));
         // A name Java cannot make a path of: under LANG=C one with é; here, in any locale, one with a NUL sign.
         vitestSays(c -> setup(c), c -> HEADER + "S \"ts\"\nF " + Json.quote(c.resolve("packages/caf\u0000/tsconfig.json").toString()) + "\nE \"ts\"\n");
+        String unnamed = line(ran(repo, r -> {})), named = "unknown   " + LINE + FROM_BOTH + "\npackages/caf?/tsconfig.json (Vitest, started in the top folder on the code "
+                + "before the change, reports this file, and the check cannot name it as a file in Java (";
+        if (Proc.WINDOWS) System.out.println("(the self test of a name Java cannot make a path of did not check Java's own words for why: on Windows they are not "
+                + "\"Nul character not allowed\")");
         check("vitest start: a file the start reports whose name Java cannot make a path of leaves obligation 2 unknown, naming it, and the check ends",
-                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\npackages/caf?/tsconfig.json (Vitest, started in the top folder on the code before the "
-                        + "change, reports this file, and the check cannot name it as a file in Java (Nul character not allowed))\n"));
+                Proc.WINDOWS ? unnamed.startsWith(named) && unnamed.endsWith(")\n") && unnamed.indexOf('\n', named.length()) == unnamed.length() - 1
+                        : unnamed.equals(named + "Nul character not allowed))\n"));
         Start s = starts.isEmpty() ? null : starts.get(0);
         check("vitest start: the plugin and the hook answer a file of the working folder that the copy holds at the same place with the copy's file, and refuse "
                 + "one the copy does not hold", s != null && quoted(s.script(), "copy") != null && s.checkout().equals(Path.of(quoted(s.script(), "copy")))
@@ -993,7 +1032,7 @@ final class VitestStartTests {
     // before the tests run (TsconfigProbeTests); an account of it that the check cannot read is no account.
     private static void brokenChains(Path repo) throws IOException {
         Function<String, Function<Path, String>> says = b -> c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{" + Json.quote(c.resolve("test/fx").toString()) + ":"
-                + b.replace("@C@", c.toString()) + "}");
+                + b.replace("@C@", Json.quote(c.toString()).substring(1, Json.quote(c.toString()).length() - 1)) + "}");
         String why = Json.quote("Vite failed on a stand-in TypeScript file: x");
         vitestSays(says.apply(why));
         check("vitest start: a failure of the chain that is not tsconfck's makes obligation 2 unknown, as before", line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH
@@ -1009,9 +1048,10 @@ final class VitestStartTests {
         vitestSays(c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{},\"vite\":1"));
         check("vitest start: an account whose Vite is no path is no account",
                 line(ran(repo, r -> {})).contains("gave no account of the files it reads: its account does not say whether Vite read the tsconfig.json of each folder)"));
-        vitestSays(c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{\"/sdlc-nowhere/fx\":{\"code\":\"PARSE_FILE\",\"file\":\"/sdlc-nowhere/fx/tsconfig.json\"}}"));
+        vitestSays(c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{" + Json.quote(nowhere("fx")) + ":{\"code\":\"PARSE_FILE\",\"file\":"
+                + Json.quote(nowhere("fx/tsconfig.json")) + "}}"));
         check("vitest start: a broken chain of a folder outside the copy makes obligation 2 unknown: the check cannot place it", line(ran(repo, r -> {})).equals("unknown   "
-                + LINE + FROM_BOTH + "\n/sdlc-nowhere/fx (Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs, "
+                + LINE + FROM_BOTH + "\n" + nowhere("fx") + " (Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs, "
                 + "and it lies outside the copy of the code before the change: this check cannot place it)\n"));
     }
 

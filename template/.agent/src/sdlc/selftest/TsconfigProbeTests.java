@@ -1,6 +1,5 @@
 package sdlc.selftest;
 
-import static sdlc.selftest.Asserts.check;
 import static sdlc.selftest.VitestStartTests.FROM_BOTH;
 import static sdlc.selftest.VitestStartTests.LINE;
 import static sdlc.selftest.VitestStartTests.account;
@@ -63,7 +62,7 @@ final class TsconfigProbeTests {
     private static boolean listsShared;
     private static UnaryOperator<List<String>> listsTweak = UnaryOperator.identity();
 
-    private static final String VITE = "/sdlc-nowhere/node_modules/vite/dist/node/index.js";
+    private static final String VITE = VitestStartTests.nowhere("node_modules/vite/dist/node/index.js");
     private static final String HOW = "Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs";
     private static final String OTHER = "Vite resolves or reads other files there, or files that hold other things";
     private static final String AFTER = HOW + "; the tsconfig.json chain of this folder is not read the same in the code after the change as in the code before the change: ";
@@ -74,9 +73,10 @@ final class TsconfigProbeTests {
     static void run(Path repo) throws IOException {
         TsconfigProbe.Prober real = TsconfigProbe.prober;
         write(repo, "node_modules/vitest/vitest.mjs", "// does nothing\n");
+        String entry = String.join(java.io.File.separator, "", "node_modules", "vitest", "vitest.mjs");
         Proc.watch(cmd -> {
-            if (cmd.size() > 1 && cmd.contains("--reporter=junit") && cmd.get(1).endsWith("/node_modules/vitest/vitest.mjs")) {
-                Path tree = Path.of(cmd.get(1).substring(0, cmd.get(1).length() - "/node_modules/vitest/vitest.mjs".length()));
+            if (cmd.size() > 1 && cmd.contains("--reporter=junit") && cmd.get(1).endsWith(entry)) {
+                Path tree = Path.of(cmd.get(1).substring(0, cmd.get(1).length() - entry.length()));
                 Path pure = calls.isEmpty() || calls.get(0).roots().size() < 4 ? null : calls.get(0).roots().get(3);
                 synchronized (events) {
                     events.add("run " + tree + " " + held(tree) + (pure == null ? "" : " | the code before the change: " + held(pure)));
@@ -102,6 +102,15 @@ final class TsconfigProbeTests {
             reset();
             delete(repo.resolve("node_modules"));
         }
+    }
+
+    // Where a check fails: what the check said, and what the stand-ins were given and saw run.
+    private static void check(String name, boolean ok) {
+        String shown;
+        synchronized (events) {
+            shown = "probes " + calls.stream().map(c -> c.roots().size() + " roots " + c.folders()).toList() + ", measures " + measures.size() + ", events " + events;
+        }
+        VitestStartTests.check(name, ok, shown.length() > 2000 ? shown.substring(0, 2000) + "..." : shown);
     }
 
     private static void reset() {
