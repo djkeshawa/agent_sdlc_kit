@@ -330,7 +330,7 @@ gives the same result). For the rest of the file it checks:
   closing on its own line: GitHub reads such a value on over the next lines, also a line that
   starts with `#`, which the check's reader takes as a comment. Write such a value as a `|`
   block. No anchor, alias or tag (`&name`, `*name`, `!tag`, `!!str`) where a value or a key
-  starts, also in `[ ]` and `{ }`: GitHub resolves them, so that `run: *r` runs a value anchored
+  starts, also in `[ ]`: GitHub resolves them, so that `run: *r` runs a value anchored
   elsewhere and `&c uses:` is the key `uses`, while the check's reader takes them as text. Write
   the value out where it is used; put a value that starts with `&`, `*` or `!` in quotes, and a
   condition such as `!cancelled()` in `${{ }}`. A `*` or `&` inside a value, as in
@@ -338,7 +338,14 @@ gives the same result). For the rest of the file it checks:
   `- 'uses': x` (the check's reader reads the item as one text), and no key in single quotes with
   `''` in it. No `#` after a quote in plain text, as in `- name: Run the team's tests # a note`:
   GitHub starts a comment at the `#`, while the check's reader takes the `'` as opening a quote
-  and reads the note as part of the name; put the note on a line of its own. No line break but
+  and reads the note as part of the name; put the note on a line of its own. No map in braces
+  `{ }` at all: in `- {name, uses: x}` GitHub reads a key `name` with no value and the step
+  `uses: x`, while the check's reader reads one key `name, uses` and checks no step there. Write
+  a map as lines of `key: value`. A list in brackets `[ ]` only as the value of a key outside the
+  `steps:` of a job, with no list, map or key in it, as in `branches: [main]`,
+  `types: [opened, synchronize]`, `runs-on: [self-hosted, linux]` or a matrix
+  `java: ['17', '21']`; write steps, and anything inside them, as lines of `-` and
+  `key: value`. No line break but
   `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And no line `---` or `...`,
   also not inside a block: the check's reader drops such a line, where GitHub ends the document
   (at the start of a line) or keeps it as a line of the block's text;
@@ -349,14 +356,16 @@ gives the same result). For the rest of the file it checks:
   the reader reads as the `env:` of the report job's first step; `GH_TOKEN` and `GITHUB_TOKEN`
   in no comment, and in the report job only on that line, as its key, and in its `runs-on`; the
   pull request's text or title (`pull_request.body`, `pull_request.title`, in any case) only as
-  the value of a variable of the `env:` of the workflow, of a job or of a step (not an `env:`
-  under a `with:`, a container or a service); and the event read only as the last rule below
+  the value of a variable of the `env:` of a job or of a step (not the workflow's `env:`, which
+  the report job gets too, and not an `env:` under a `with:`, a container or a service); and the event read only as the last rule below
   allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
   GitHub is refused, with its line: reword the comment. The word GitHub in a comment is not such
   a name;
 - it runs on `pull_request` only, never on `pull_request_target`;
 - the token is `contents: read` and nothing more, and no job asks for more than read;
-- the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
+- the workflow's `env:` holds `SDLC_IMAGE` only, written out (no `${{ }}`: the report job puts
+  the name into its summary) and pinned by a `sha256` digest; no job or step sets `SDLC_IMAGE`
+  again (in any case); and no `defaults:`;
 - no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case),
   `github.token`, or the whole `github` context, which holds the token (`toJSON(github)`,
   `github.*`, `github[...]`); an expression is read to its end as GitHub reads it, also past a
@@ -369,10 +378,10 @@ gives the same result). For the rest of the file it checks:
   fail the job;
 - the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
   step of `tests` that runs a command waits for `SDLC_IMAGE`;
-- every action is pinned by a full commit id, with its version in a comment (`# v6`,
-  `# v6.3` or `# v6.3.0`);
+- every job and each of its steps is a map, and every action is pinned by a full commit id, with
+  its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`);
 - no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
-  step only as the value of a variable of the `env:` of the workflow, a job or a step. Anywhere
+  step only as the value of a variable of the `env:` of a job or a step. Anywhere
   else (a `with:`, an `if:`, a name) an expression reads of the event only
   `github.event.action`, `github.event.number`, and of `github.event.pull_request` only
   `number`, `draft`, `head.sha`, `base.sha`, `base.ref` and `labels.*.name`, by these names:

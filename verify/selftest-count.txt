@@ -21,6 +21,10 @@
 # root, on 2026-12-08): anchors, aliases and tags, keys in quotes, a # after a quote, the event
 # read by an index or whole, env places, faults after the report job, a rule that cannot read the
 # file, the line that says where, and every allowed change once more in the file with the report
-# job first and its runs-on a list (these need no node: computed, 3204 run without it). One line
-# with digits only.
-3354
+# job first and its runs-on a list (these need no node: computed, 3204 run without it). Then 21
+# more of that lint (3379 to 3400, not as root, on 2026-12-08): maps in braces, lists in brackets
+# in steps, in another list or as an item, a job or a step that is not a map, SDLC_IMAGE built
+# from an expression or set again by a job, the pull request's text in the workflow's env, the
+# event in capitals, the title named outside an expression, and short lists of a trigger and a
+# matrix kept (these need no node: 3225 run without it). One line with digits only.
+3375
