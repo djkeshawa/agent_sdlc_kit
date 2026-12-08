@@ -2698,9 +2698,9 @@ final class CheckTests {
         } finally {
             git(h, "reset", "-q", "--hard", "HEAD~1");
         }
-        check("abstract: and so with --since: no test of a file that extends it is counted for the commit, and the abstract file's line says why",
+        check("abstract: and so with --since: no test of a file that extends it is counted for the commit, whose abstract file could not be judged, as on main",
                 !chooseHistory.contains("test of a file that extends an abstract test file of its commit fails before it") && !chooseHistory.contains("abs/one.t")
-                && chooseHistory.contains("the build may choose its test classes itself (the stand-in file says so)"));
+                && chooseHistory.contains("a test added to an abstract file whose build chooses its test classes, with the fix\n    tests: 1 could not be judged\n"));
         String thrice = heirsReport(h, "3", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
         check("abstract: and in three runs", code == 0 && thrice.contains("  2 fail before the change and pass after it, in 3 of 3 runs\n"));
 

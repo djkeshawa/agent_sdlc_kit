@@ -729,8 +729,8 @@ final class MandateFlowTests {
         write(repo, "tests/ab/base.t", "abstract\nchooses\nzero: pass\nhalves: needs grown\n");
         String chosen = report(Map.of("mandate", "heir", "selftest-runner", "true", "runs", "1"));
         check("mandate: where the build may choose its test classes itself, the file that extends the abstract file is not judged, so nothing of it is graded, and "
-                + "the abstract file's line says why under the change's own tests", !chosen.contains("halves") && !chosen.contains("tests/ab/one.t  ")
-                && chosen.contains("the build may choose its test classes itself (the stand-in file says so), so the classes that extend it are not judged"));
+                + "the abstract file is counted among the change's tests that could not be judged, as on main", !chosen.contains("halves") && !chosen.contains("tests/ab/one.t")
+                && chosen.contains("the change's own tests: 0 fail before it and pass after it") && chosen.contains("1 of the change's tests could not be judged"));
         git(repo, "reset", "-q", "--hard");
         git(repo, "clean", "-qfd");
     }
