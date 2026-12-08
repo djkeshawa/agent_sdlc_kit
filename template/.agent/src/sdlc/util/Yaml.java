@@ -23,7 +23,8 @@ public final class Yaml {
     // A key as text, what YAML takes it for (a key that YAML takes for the same number or boolean is the same key), and the rest of the line.
     private record Entry(String key, String id, String value) {}
 
-    // Where a comment starts on a line (-1 for none), whether a value in quotes stays open at its end, whether a tab stands outside quotes.
+    // Where a comment starts on a line (-1 for none), whether a value in quotes stays open at its end, whether a tab stands outside quotes with
+    // more of the line after it: a tab at the end of the line or before its comment is a blank there, as in YAML.
     private record Scan(int comment, boolean open, boolean tab) {}
 
     private static final String INDICATORS = ",[]{}#&*!|>'\"%@`";
@@ -60,6 +61,26 @@ public final class Yaml {
         }
     }
 
+    // The documents of a file that holds more than one, each to parse alone: one starts at a line --- (alone, or a blank and a comment after it)
+    // and one ends after a line ...; a --- that is indented, as in a | block, is text. A marker line stays with its document.
+    public static List<String> documents(String text) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (String line : text.replace("\r\n", "\n").split("\n", -1)) {
+            if (line.startsWith("---") && marker(line) && !cur.isEmpty()) {
+                out.add(cur.toString());
+                cur.setLength(0);
+            }
+            cur.append(line).append('\n');
+            if (line.startsWith("...") && marker(line)) {
+                out.add(cur.toString());
+                cur.setLength(0);
+            }
+        }
+        out.add(cur.toString());
+        return out;
+    }
+
     public static Object parse(String text) {
         Yaml y = new Yaml(text);
         y.skipBlank();
@@ -91,7 +112,7 @@ public final class Yaml {
                 return "a line break " + String.format("U+%04X", c) + " (a carriage return alone, NEL, LS or PS), where some YAML readers end the line "
                         + "and others do not: end every line with LF or CR LF";
             }
-            if (c < 0x20 || c >= 0x7F && c <= 0x9F || c == 0xFEFF || c == 0xFFFE || c == 0xFFFF || Character.isSurrogate((char) c)) {
+            if (c < 0x20 || c >= 0x7F && c <= 0x9F || c == 0xFEFF || c == 0xFFFE || c == 0xFFFF || c >= 0xD800 && c <= 0xDFFF) {
                 return "a character " + String.format("U+%04X", c) + " that YAML does not allow in a file";
             }
         }
@@ -119,16 +140,18 @@ public final class Yaml {
     // after : in brackets where a key in quotes or brackets ends. Only there does a quote open a value in quotes.
     private static Scan scan(String s) {
         int n = s.length(), flow = 0;
-        boolean start = true, json = false, tab = false;
+        boolean start = true, json = false, tab = false, trailing = false;
         for (int i = 0; i < n; ) {
             char c = s.charAt(i);
             if (c == ' ' || c == '\t') {
-                tab |= c == '\t';
+                trailing |= c == '\t';
                 i++;
                 continue;
             }
             boolean blankNext = i + 1 == n || blank(s.charAt(i + 1));
             if (c == '#' && (i == 0 || blank(s.charAt(i - 1)))) return new Scan(i, false, tab);
+            tab |= trailing;
+            trailing = false;
             if (start && (c == '"' || c == '\'')) {
                 int j = close(s, i);
                 if (j < 0) return new Scan(-1, true, tab);

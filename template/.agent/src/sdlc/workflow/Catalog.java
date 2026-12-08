@@ -73,7 +73,7 @@ public final class Catalog {
 
     @SuppressWarnings("unchecked")
     void add(String text, String repo, boolean self, Path apiBase) {
-        for (String doc : documents(text)) {
+        for (String doc : Yaml.documents(text)) {
             Object root;
             try {
                 root = Yaml.parse(doc);
@@ -104,21 +104,6 @@ public final class Catalog {
                 if (a != null && a.component().isBlank()) apis.put(api, new Api(a.name(), a.type(), comp.name(), a.definition(), a.localCopy()));
             }
         }
-    }
-
-    static List<String> documents(String text) {
-        List<String> out = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        for (String line : text.replace("\r\n", "\n").split("\n", -1)) {
-            if (line.strip().equals("---")) {
-                out.add(cur.toString());
-                cur.setLength(0);
-            } else {
-                cur.append(line).append('\n');
-            }
-        }
-        out.add(cur.toString());
-        return out;
     }
 
     private static String definition(Object def) {

@@ -175,6 +175,10 @@ final class MultiRepoTests {
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);
         Store.writeText(tmp.resolve("api/events.yaml"), ASYNCAPI);
         check("catalog: complete file has no problems", Catalog.checkProblems().isEmpty());
+        Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replaceFirst("\n---\n", "\n--- # the API\n")
+                .replace("  name: payments-service\n", "  name: payments-service\n  description: |\n    Takes payments.\n    ---\n    Refunds too.\n"));
+        check("catalog: a --- with a comment parts the entities, and a --- inside a | block does not", Catalog.checkProblems().isEmpty() && Catalog.load().apis.size() == 2);
+        Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);
         Catalog c = Catalog.load();
         check("catalog: this repo's component with owner, owns and invariants", c.self() != null && c.self().name().equals("payments-service") && c.self().owner().equals("team-payments")
                 && c.self().owns().equals(List.of("payment", "refund")) && c.self().invariants().size() == 2);

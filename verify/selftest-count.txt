@@ -25,5 +25,9 @@
 # cases). The floor was 3781, that count as root. Its second round measured 3826: 43 more, 40 of the
 # YAML reader (16 signs Java takes for blanks in 22 places, number keys, empty keys in quotes, a
 # key's length as written, a directive, nesting past 1000) and 3 of the names (a copy entry, U+FFFD).
-# The floor is 3824, that count as root.
-3824
+# The floor was 3824, that count as root. Its third round measured 3858: 32 more, 27 of the YAML
+# reader (signs past U+FFFF, the signs Java takes for blanks in | and > blocks, number and padded
+# keys, tabs at a line's end, the documents of a file), 4 of the names (a rename in the work tree,
+# the names in pre-commit's and review record's messages) and 1 of the catalog's documents.
+# The floor is 3856, that count as root.
+3856

@@ -83,6 +83,10 @@ hold what a scan cannot know:
 The `kind: API` entries name the contract files (`spec.definition.$text`). Those files are the
 component's **contract files**: lanes and (phase 2) the PR checks watch them.
 
+The entities are parted as YAML parts documents: at a line `---` (a comment may follow it, as in
+`--- # the API`) and after a line `...`. A `---` that is indented, as in a `description: |`
+block, is text of the block.
+
 ```bash
 java .agent/Sdlc.java catalog check          # this repository's file is complete; its API files exist
 java .agent/Sdlc.java catalog sync           # copies github.relatedRepos' (and catalog.repos') catalog files and API specs into .sdlc/catalog/

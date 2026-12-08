@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -18,8 +19,10 @@ import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Trusted;
+import sdlc.core.Work;
 import sdlc.util.GitQuote;
 import sdlc.util.Proc;
+import sdlc.workflow.Loops;
 
 // The git hooks, the stop hook and analyse read their name lists from git without -z: git quoted a name that is not plain ASCII
 // ("Gr\303\266\303\237e.java"), so no rule matched it, and a locked test or a credential file named Größe passed the pre-commit hook.
@@ -51,7 +54,9 @@ final class GitNameTests {
             preCommit(repo);
             dirty(repo);
             copy(repo);
+            unstagedRename(repo);
             branch(repo);
+            review(repo);
             analyse(repo);
         } finally {
             Trusted.env = System::getenv;
@@ -88,6 +93,20 @@ final class GitNameTests {
         check("git names: pre-commit refuses local state named " + GROSSE, said.contains("BLOCKED Local state staged: .sdlc/" + GROSSE + " (add .sdlc/ to .gitignore)"));
         reset(repo);
 
+        if (!Ctx.WINDOWS) {
+            String locked = "src/test/java/demo/L\tX.java";
+            LineBreakNameTests.write(repo, "secrets/k\te.txt", "x\n");
+            LineBreakNameTests.write(repo, ".sdlc/s\tt", "x\n");
+            LineBreakNameTests.write(repo, locked, "class L {}\n");
+            LineBreakNameTests.write(repo, "docs/test-locks/PROJ-8.json", "{\"story\": \"PROJ-8\", \"files\": {\"src/test/java/demo/L\\tX.java\": \"" + "0".repeat(64) + "\"}}\n");
+            LineBreakNameTests.git(repo, "add", "-f", "--", "secrets/k\te.txt", ".sdlc/s\tt", locked, "docs/test-locks/PROJ-8.json");
+            said = hook(repo);
+            check("git names: pre-commit names a credential file, local state and a locked test with a tab in their name as one line, the tab as ?", code == 1
+                    && said.contains("BLOCKED Credential file staged: secrets/k?e.txt\n") && said.contains("BLOCKED Local state staged: .sdlc/s?t (add")
+                    && said.contains("BLOCKED Locked acceptance test src/test/java/demo/L?X.java (PROJ-8): changed.") && printable(said));
+            reset(repo);
+        }
+
         List<String> made = odd(repo);
         LineBreakNameTests.git(repo, "add", "-A");
         check("git names: the hook lists each staged name as git holds it (" + made.size() + " names)", sorted(GitHooks.staged("ACMR")).equals(sorted(made)));
@@ -100,7 +119,7 @@ final class GitNameTests {
             check("git names: pre-commit " + (bad ? "refuses" : "takes") + " the name " + sdlc.util.SafeOut.oneLine(n), blocked == bad);
         }
         check("git names: pre-commit says each refusal on one line of printable signs", code == (refused.isEmpty() ? 0 : 1)
-                && said.lines().allMatch(l -> l.startsWith("[sdlc pre-commit] ") && l.codePoints().allMatch(c -> c >= 0x20 && c != 0x7f && (c < 0x80 || c > 0x9f))));
+                && said.lines().allMatch(l -> l.startsWith("[sdlc pre-commit] ")) && printable(said));
         reset(repo);
     }
 
@@ -129,6 +148,46 @@ final class GitNameTests {
             LineBreakNameTests.git(repo, "config", "--unset", "status.renames");
             reset(repo);
         }
+    }
+
+    // A rename in the work tree of a file added with -N is " R", the new name and then the old, in the second column.
+    private static void unstagedRename(Path repo) throws IOException {
+        String a = "src/main/java/demo/A.java", b = "src/main/java/demo/" + GROSSE + ".java";
+        Files.move(repo.resolve(a), repo.resolve(b));
+        LineBreakNameTests.git(repo, "add", "-N", "--", b);
+        check("git names: git lists a rename in the work tree as R in the second column, with both names", Git.names("status", "--porcelain", "-z").equals(List.of(" R " + b, a)));
+        check("git names: the uncommitted files list a rename in the work tree by its new name only", Git.dirtyFiles().equals(List.of(b)));
+        reset(repo);
+    }
+
+    // review record refuses a dirty work tree and names its files: a name with a line break is shown on one line.
+    private static void review(Path repo) throws IOException {
+        if (!LineBreakNameTests.make(repo, "docs/a\nb.md")) return;
+        Work.setCurrent("PROJ-1", "PROJ-2");
+        Map<String, Object> state = Work.state("PROJ-1");
+        state.put("tasks", new LinkedHashMap<>(Map.of("PROJ-2", new LinkedHashMap<String, Object>())));
+        Work.save("PROJ-1", state);
+        Path report = Ctx.work("review.md");
+        Files.writeString(report, "VERDICT: APPROVE\nREVIEWED_COMMIT: " + Git.head() + "\n");
+        PrintStream so = System.out, se = System.err;
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        PrintStream both = new PrintStream(o, true, StandardCharsets.UTF_8);
+        System.setOut(both);
+        System.setErr(both);
+        int got;
+        try {
+            got = Loops.recordReview("PROJ-2", report);
+        } finally {
+            System.setOut(so);
+            System.setErr(se);
+        }
+        String said = o.toString(StandardCharsets.UTF_8);
+        check("git names: review record names an uncommitted file with a line break on one line, as ?", got == 1 && said.contains("uncommitted changes [docs/a?b.md]") && printable(said));
+        reset(repo);
+    }
+
+    private static boolean printable(String said) {
+        return said.lines().allMatch(l -> l.codePoints().allMatch(c -> c >= 0x20 && c != 0x7f && (c < 0x80 || c > 0x9f)));
     }
 
     private static void branch(Path repo) throws IOException {

@@ -27,6 +27,7 @@ final class YamlTests {
         flows();
         signs();
         wideBlanks();
+        farSigns();
         limits();
         check("yaml: a refusal is the rules file's one-line error, with the line",
                 refusal(() -> Config.parse("a: &x 1\n")).equals("YAML line 1: an anchor (&name), an alias (*name) or a tag (!tag), which the kit does not read: a: &x 1"));
@@ -140,6 +141,10 @@ final class YamlTests {
         refuses(".inf and +.INF", ".inf: a\n+.INF: b\n", "YAML line 2: the key '+.INF' " + twice);
         refuses("-.inf and -.Inf in brackets", "a: {-.inf: x, -.Inf: y}\n", "YAML line 1: the key '-.Inf' " + twice);
         refuses("0 and -0", "0: a\n-0: b\n", "YAML line 2: the key '-0' " + twice);
+        refuses(".nan and .NaN, which readers take for one key, for two, or for one each time", ".nan: a\n.NaN: b\n", "YAML line 2: the key '.NaN' " + twice);
+        refuses("-1e-400 and 0", "-1e-400: a\n0: b\n", "YAML line 2: the key '0' " + twice);
+        refuses("a key with blanks before its colon over 1024 signs as written", "k".repeat(1020) + "     : v\n", "YAML line 1: a key longer than 1024 signs");
+        reads("a key with blanks before its colon of 1024 signs as written", "k".repeat(1020) + "    : v\n", map("k".repeat(1020), "v"));
         refuses("two numbers a reader of doubles takes for one", "9007199254740993: a\n9007199254740992: b\n", "YAML line 2: the key '9007199254740992' " + twice);
         refuses("a key that is empty, in quotes", "\"\": v\n", "YAML line 1: a key that is empty");
         refuses("a key that is empty, in quotes in brackets", "a: {'': v}\n", "YAML line 1: a key that is empty");
@@ -214,6 +219,18 @@ final class YamlTests {
             {"a line of the sign alone in a | block", "a: |\n  x\n  W\n  y\n", map("a", "x\nW\ny\n")},
             {"the sign first in a | block", "a: |\n  Wx\n", map("a", "Wx\n")},
             {"the sign before #", "a: b W# c\n", map("a", "b W# c")},
+            {"a line of the sign alone, not indented, in a | block", "a: |\nW\n  x\n", "YAML line 2: expected 'key: value'"},
+            {"a line of the sign alone, not indented, in a > block", "a: >\nW\n  x\n", "YAML line 2: expected 'key: value'"},
+            {"a line of the sign alone, not indented, between the lines of a | block", "a: |\n  x\nW\n  y\n", "YAML line 3: expected 'key: value'"},
+            {"a line of the sign alone, not indented, after a |+ block", "a: |+\n  x\nW\n", "YAML line 3: expected 'key: value'"},
+            {"a line of the sign alone, not indented, after a |- block", "a: |-\n  x\nW\n", "YAML line 3: expected 'key: value'"},
+            {"a line of the sign alone, less indented, after a |+ block", "a: |+\n  x\n W\n", "YAML line 3: bad indentation"},
+            {"a line of the sign alone, less indented, in a nested | block", "b:\n  a: |\n W\n    x\n", "YAML line 3: bad indentation"},
+            {"a first line of the sign alone in a | block", "a: |\n  W\n  x\n", map("a", "W\nx\n")},
+            {"a first line of the sign alone, less indented, in a | block", "a: |\n W\n  x\n", map("a", "W\n x\n")},
+            {"a first line of the sign alone in a | block in a list", "- |\n W\n  x\n", List.of("W\n x\n")},
+            {"a last line of the sign alone in a |+ block", "a: |+\n  x\n  W\n", map("a", "x\nW\n")},
+            {"a line of the sign alone in a > block", "a: >\n  x\n  W\n  y\n", map("a", "x W y\n")},
         };
         for (Object[] row : table) {
             String bad = null;
@@ -243,8 +260,43 @@ final class YamlTests {
         return m;
     }
 
+    // A sign past U+FFFF is text, also where its second half is D800 to DFFF as a char of its own (U+1D800, U+2D84A); U+FFFE and U+FFFF are not.
+    private static void farSigns() {
+        int[] signs = {0x1D800, 0x1DAAF, 0x1DF00, 0x1DFFF, 0x2D800, 0x2D84A, 0x2DFFF, 0x3DC00, 0x10FC00, 0x1F600, 0x10000, 0x10FFFD};
+        String bad = null;
+        for (int c : signs) {
+            String s = Character.toString(c);
+            Object want = map("k" + s, "v " + s, "q", "x" + s, "f", List.of(s, map(s, s)), "b", s + "\n");
+            Object got;
+            try {
+                got = Yaml.parse("k" + s + ": v " + s + "  # " + s + "\nq: \"x" + s + "\"\nf: [" + s + ", {" + s + ": " + s + "}]\nb: |\n  " + s + "\n# " + s + "\n");
+            } catch (IllegalArgumentException e) {
+                got = "refused: " + e.getMessage();
+            }
+            if (!want.equals(got)) {
+                bad = String.format("U+%04X: %s", c, got);
+                break;
+            }
+        }
+        check("yaml: a sign past U+FFFF is read in a key, a value, quotes, brackets, a block and a comment" + (bad == null ? "" : " (" + bad + ")"), bad == null);
+        reads("a comment with U+2D84A in the rules file", "projectKeys: [PROJ]   # owner: \uD876\uDC4A team\n", map("projectKeys", List.of("PROJ")));
+        refuses("U+FFFE", "k: a\uFFFEb\n", "YAML line 1: a character U+FFFE that YAML does not allow in a file");
+        refuses("U+FFFF in a comment", "k: v # \uFFFF\n", "YAML line 1: a character U+FFFF that YAML does not allow in a file");
+        refuses("half a sign", "k: a\uD800b\n", "YAML line 1: a character U+D800 that YAML does not allow in a file");
+    }
+
     // A directive is named as one; lists and maps nested past 1000 are refused with the line, not with a full stack.
     private static void limits() {
+        check("yaml: a file splits into documents at a line --- or after a line ..., not at an indented ---", Yaml.documents("a: 1\n--- # c\nb: |\n  x\n  ---\n  y\n...\nc: 3\n")
+                .equals(List.of("a: 1\n", "--- # c\nb: |\n  x\n  ---\n  y\n...\n", "c: 3\n\n")));
+        Object docs;
+        try {
+            docs = Yaml.documents("---\r\na: 1\r\n--- # c\r\nb: |\r\n  ---\r\n---x: 2\r\n").stream().map(Yaml::parse).toList();
+        } catch (IllegalArgumentException e) {
+            docs = "refused: " + e.getMessage();
+        }
+        check("yaml: each document of a file reads alone" + (docs instanceof String ? " (" + docs + ")" : ""), docs.equals(List.of(map("a", "1"), map("b", "---\n", "---x", "2"))));
+        refuses("a value after the --- of a document", Yaml.documents("a: 1\n--- b\n").get(1), "YAML line 1: a document marker with a value on its line");
         refuses("a directive", "%YAML 1.2\n---\na: b\n", "YAML line 1: a directive (%YAML, %TAG), which the kit does not read");
         refuses("brackets nested 20000 deep", "k: " + "[".repeat(20000) + "]".repeat(20000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
         refuses("maps in brackets nested 2000 deep", "k: " + "{a: ".repeat(2000) + "b" + "}".repeat(2000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
@@ -261,10 +313,13 @@ final class YamlTests {
         return o;
     }
 
-    // A tab outside quotes and blocks, a line break other than \n and \r\n, and a sign that YAML does not allow are refused; a BOM first is dropped.
+    // A tab outside quotes and blocks with more of its line after it, a line break other than \n and \r\n, and a sign that YAML does not allow are refused; a BOM first is dropped.
     private static void signs() {
         refuses("a tab between a key and its value", "a:\tb\n", "YAML line 1: a tab outside a value in quotes or a | or > block");
         refuses("a tab as indentation", "a:\n\tb: 1\n", "YAML line 2: a tab in the indentation");
+        refuses("a tab inside a plain value", "a: b\tc\n", "YAML line 1: a tab outside a value in quotes or a | or > block");
+        refuses("a tab after a comma in brackets", "a: [b,\tc]\n", "YAML line 1: a tab outside a value in quotes or a | or > block");
+        reads("a tab at the end of a line and before a comment", "a: b\t\nc: \"d\"\t \t# e\nf: [g]\t\nh: |\t\n  i\n", map("a", "b", "c", "d", "f", List.of("g"), "h", "i\n"));
         reads("a tab in quotes and in a comment", "a: \"b\tc\" # x\ty\nb: 'd\te'\n", map("a", "b\tc", "b", "d\te"));
         String br = "a line break U+%04X (a carriage return alone, NEL, LS or PS), where some YAML readers end the line and others do not";
         for (char c : new char[] {'\r', '\u0085', '\u2028', '\u2029'}) {
