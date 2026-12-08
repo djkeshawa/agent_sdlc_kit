@@ -25,6 +25,33 @@ Globs: `*` matches inside one folder, `**` across folders; `{a,b}` alternatives.
 Agents cannot edit this file (the hook refuses it) and CODEOWNERS makes a tech lead review
 human changes. Secrets never go here: they go in `.agent/local.env` ([docs/02 step 4](02-setup.md#step-4-tokens-in-agentlocalenv)).
 
+### The YAML the kit reads
+
+The kit reads `sdlc.yml`, `org.yml` and the other YAML it is given (the LLD's task block,
+contracts, the catalog) with a reader of its own. For every file it either reads the same values
+a YAML 1.2 reader reads, or it refuses the file with its line: `.agent/sdlc.yml is not valid: YAML
+line N: ...`. It never reads a different value. Every value is text; `~`, `null` and an empty
+value are null.
+
+It reads:
+
+- `key: value` maps and `- item` lists by indentation, a list or a map right after `- `
+  (`- name: x`), and keys in quotes (`"on": x`);
+- plain values, `'single'` (`''` is a quote) and `"double"` quotes with every YAML escape
+  (`\n`, `\t`, `\"`, `\\`, `\x41`, `é`, `\U0001F600`, `\ `, `\/`, `\N`, `\_`, `\L`, `\P`, ...);
+- `[a, b]` and `{k: v}` on one line, nested; a key alone in a map (`{name, uses: x}`) has no value;
+- blocks `|`, `|-`, `|+`, `>`, `>-`, `>+` (folded the YAML way);
+- `# comments` after a blank, a leading `---`, and `...` at the end.
+
+It refuses, naming the line: anchors (`&a`), aliases (`*a`) and tags (`!t`, `!!str`); a value in
+quotes, a `[list]` or a `{map}` that goes on over more than one line; a plain value continued on
+the next line; a tab in the indentation or outside a value; a carriage return alone, NEL, LS, PS
+and other control characters; a second document or text after `...`; a key twice in one map
+(`1` and `0x1`, `true` and `True` count as the same key); an empty key, a key that reads as null,
+`<<`, `? ` keys and keys that are a list or a map; an unknown escape (`\q`) or one that is no
+character; a block with an indent number (`|2`); and a value that starts with a sign YAML keeps
+for itself (`@`, `` ` ``, `%`).
+
 ## Stack and project
 
 | Key | Default | Meaning |

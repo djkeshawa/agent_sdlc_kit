@@ -45,7 +45,7 @@ public final class Loops {
         String commit = match(COMMIT, text);
         if (!verdict.equals("APPROVE") && !verdict.equals("CHANGES_REQUESTED")) return refuse("the report has no 'VERDICT: APPROVE' or 'VERDICT: CHANGES_REQUESTED' line");
         if (commit.isEmpty() || !Git.head().startsWith(commit.toLowerCase(Locale.ROOT))) return refuse("REVIEWED_COMMIT (" + commit + ") is not the current HEAD (" + Git.shortHead() + "). Review the current commit.");
-        List<String> dirty = Git.dirtyFiles().stream().filter(f -> !f.startsWith(".sdlc/")).toList();
+        List<String> dirty = Git.dirtyFiles().stream().filter(f -> !f.startsWith(".sdlc/")).map(sdlc.util.SafeOut::oneLine).toList();
         if (!dirty.isEmpty()) return refuse("the working tree has uncommitted changes " + dirty + ". A review covers committed code only (and the reviewer never edits code).");
         List<String[]> blocking = new ArrayList<>();
         Matcher f = FINDING.matcher(text);

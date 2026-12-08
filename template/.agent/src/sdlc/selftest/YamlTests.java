@@ -1,0 +1,220 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import sdlc.core.Config;
+import sdlc.util.Yaml;
+
+// The kit's YAML reader reads a file as a YAML 1.2 reader does (npm yaml 2.9 read each of these the same, or refused it), or refuses it with the line.
+final class YamlTests {
+    private YamlTests() {}
+
+    static void run() {
+        escapes();
+        comments();
+        markers();
+        quotesOverLines();
+        nodes();
+        blocks();
+        keys();
+        values();
+        flows();
+        signs();
+        check("yaml: a refusal is the rules file's one-line error, with the line",
+                refusal(() -> Config.parse("a: &x 1\n")).equals("YAML line 1: an anchor (&name), an alias (*name) or a tag (!tag), which the kit does not read: a: &x 1"));
+    }
+
+    // A double-quoted value is decoded as YAML decodes it, so that \x74 is t to the kit as to GitHub; an escape YAML does not know is refused.
+    private static void escapes() {
+        reads("an escape \\x", "T: \"${{ github.\\x74oken }}\"\n", map("T", "${{ github.token }}"));
+        reads("an escape \\u", "T: \"${{ toJSON(\\u0073ecrets) }}\"\n", map("T", "${{ toJSON(secrets) }}"));
+        reads("an escape \\U", "T: \"\\U0001F600 x\"\n", map("T", "\uD83D\uDE00 x"));
+        reads("every escape of one sign", "T: \"\\0\\a\\b\\t\\n\\v\\f\\r\\e\\ \\\"\\/\\\\\\N\\_\\L\\P\"\n",
+                map("T", "\0\u0007\b\t\n\u000B\f\r\u001B \"/\\\u0085\u00A0\u2028\u2029"));
+        reads("a backslash and a tab", "T: \"a\\\tb\"\n", map("T", "a\tb"));
+        reads("an escape in a key and in brackets", "\"k\\x41\": [\"\\x42\", {\"\\u0043\": \"\\x44\"}]\n", map("kA", List.of("B", map("C", "D"))));
+        reads("no escape in single quotes, and '' for '", "T: 'a\\x41 it''s'\n", map("T", "a\\x41 it's"));
+        refuses("an escape YAML does not know", "T: \"a\\qb\"\n", "YAML line 1: an escape \\q that YAML does not know");
+        refuses("an escape \\x with one digit", "T: \"a\\x7\"\n", "YAML line 1: an escape \\x that is not a character");
+        refuses("an escape \\u of half a sign", "T: \"\\ud800\"\n", "YAML line 1: an escape \\u that is not a character");
+    }
+
+    // A # starts a comment after a blank, outside a value in quotes; a quote opens a value only where a value or a key starts.
+    private static void comments() {
+        reads("a # after an escaped quote", "GH_TOKEN: \"a\\\" # ${{ github.token }}\"\n", map("GH_TOKEN", "a\" # ${{ github.token }}"));
+        reads("a comment after a value that ends in a backslash", "A: \"x\\\\\" # c\n", map("A", "x\\"));
+        reads("a quote inside a plain value, and a comment after it", "name: Run the team's tests # GH_TOKEN is not needed\n", map("name", "Run the team's tests"));
+        reads("a double quote inside a plain value", "name: say \"hi # there\" now\n", map("name", "say \"hi"));
+        reads("a # with no blank before it", "a: b#c\n", map("a", "b#c"));
+        check("yaml: the comment of a line as YAML reads it", Yaml.commentStart("  A: \"x\\\" # y\" # c") == 15 && Yaml.commentStart("- name: it's # c") == 13
+                && Yaml.commentStart("a: [x, \"y # z\"]") == -1 && Yaml.commentStart("T: \"x") == -1 && Yaml.commentStart("# c") == 0);
+    }
+
+    // A line --- or ... inside a block is text; at the start of a line elsewhere it is a document marker, and a second document is refused.
+    private static void markers() {
+        reads("--- and ... inside a | block", "run: |\n  echo a\n  ---\n  ...\n  echo b\n", map("run", "echo a\n---\n...\necho b\n"));
+        reads("a --- first and a ... last", "--- # c\na: 1\n... # end\n# more\n", map("a", "1"));
+        refuses("a second document", "a: 1\n---\nb: 2\n", "YAML line 2: a second document, which the kit does not read");
+        refuses("text after the end of the document", "a: 1\n...\nb: 2\n", "YAML line 3: text after the end of the document (...)");
+        refuses("a --- with a value on its line", "--- a: 1\n", "YAML line 1: a document marker with a value on its line");
+        refuses("a --- in a map, which YAML reads as the text ---", "a:\n  ---\n", "YAML line 2: expected 'key: value'");
+    }
+
+    // A value in quotes runs on over lines in YAML, also over a line that starts with #: the kit refuses it.
+    private static void quotesOverLines() {
+        String open = "YAML line 1: a value in quotes that does not close on its line";
+        refuses("a double-quoted value over two lines, the second a # line", "T: \"x\n  # ${{ github.token }}\"\n", open);
+        refuses("a single-quoted value over two lines", "T: 'x\n  # y'\n", open);
+        refuses("a single-quoted value that '' leaves open", "T: 'x''\n  # y'\n", open);
+        refuses("a value in quotes after a key in quotes", "'T': \"x\n  # y\"\n", open);
+        refuses("a value in quotes in a list in a list", "- - \"x\n  # y\"\n", open);
+        refuses("a value in quotes with a line break escaped", "T: \"a\\\n  b\"\n", open);
+        refuses("a plain value over two lines", "T: a\n  b\n", "YAML line 2: bad indentation");
+        reads("a quote left open inside a | block", "run: |\n  echo \"x\n  y\n", map("run", "echo \"x\ny\n"));
+    }
+
+    // Anchors, aliases and tags are refused; a key in quotes is read as a key, also after - and with '' in it.
+    private static void nodes() {
+        String anchor = "an anchor (&name), an alias (*name) or a tag (!tag), which the kit does not read";
+        refuses("an anchor and an alias", "a: &x 1\nb: *x\n", "YAML line 1: " + anchor);
+        refuses("an anchor on a key", "&k a: 1\n", "YAML line 1: " + anchor);
+        refuses("an alias in brackets", "a: [x, *r]\n", "YAML line 1: " + anchor);
+        refuses("a tag on a key after -", "- !!str run: x\n", "YAML line 1: " + anchor);
+        refuses("a tag as a condition", "- if: !cancelled()\n", "YAML line 1: " + anchor);
+        reads("&, * and ! inside a value", "a: x&y\nb: a*b\nc: x!y\n", map("a", "x&y", "b", "a*b", "c", "x!y"));
+        reads("a key in single quotes with '' in it", "'A'': |': x\n", map("A': |", "x"));
+        reads("a key in quotes after -", "- 'uses': x\n- \"run\": y\n  env: z\n", List.of(map("uses", "x"), map("run", "y", "env", "z")));
+        reads("a value in quotes after - with a colon in it", "- 'uses x'\n- \"a: b\"\n", List.of("uses x", "a: b"));
+        reads("a list in a list", "- - a\n  - b\n- c\n", List.of(List.of("a", "b"), "c"));
+        refuses("a value after a key in quotes with no blank", "\"a\":b\n", "YAML line 1: expected 'key: value'");
+        refuses("text after a value in quotes", "a: \"b\" c\n", "YAML line 1: text after a value in quotes");
+    }
+
+    // |, |-, |+, > and the rest, as YAML reads them: the last line break kept, dropped or kept with the empty lines after it; > folds lines.
+    private static void blocks() {
+        reads("| keeps one line break", "a: |\n  x\n  y\n\n\nb: 1\n", map("a", "x\ny\n", "b", "1"));
+        reads("|- keeps none", "a: |-\n  x\n\nb: 1\n", map("a", "x", "b", "1"));
+        reads("|+ keeps every one", "a: |+\n  x\n\n\nb: 1\n", map("a", "x\n\n\n", "b", "1"));
+        reads("| at the end of the file without a line break", "a: |\n  x", map("a", "x\n"));
+        reads("an empty |", "a: |\nb: 1\n", map("a", "", "b", "1"));
+        reads("a | in a list, and a comment after |", "- | # c\n  x\n- y\n", List.of("x\n", "y"));
+        reads("a more indented line and a blank line of a |", "a: |\n  x\n    y\n      \n  z\n", map("a", "x\n  y\n    \nz\n"));
+        reads("a tab after the indent of a |", "a: |\n  \tx\n", map("a", "\tx\n"));
+        reads("a comment less indented after a |", "a: |\n    x\n  # c\nb: 1\n", map("a", "x\n", "b", "1"));
+        reads("> folds lines", "a: >\n  x\n  y\n\n  z\n", map("a", "x y\nz\n"));
+        reads(">- folds and keeps no line break", "a: >-\n  x\n  y\n", map("a", "x y"));
+        reads("> keeps the lines that start with a blank", "a: >\n  x\n\n    y\n\n  z\n", map("a", "x\n\n  y\n\nz\n"));
+        reads("> keeps two blanks inside a line", "a: >\n  x  y\n  z\n", map("a", "x  y z\n"));
+        refuses("a | with its indent given", "a: |2\n   x\n", "YAML line 1: a | or > block with 2 after it");
+        refuses("a line less indented than the first of a |", "a: |\n    x\n  y\n", "YAML line 3: bad indentation");
+        refuses("first empty lines of a | with more blanks than its text", "a: |\n      \n  x\n", "YAML line 3: a | or > block whose first empty lines hold more blanks");
+        refuses("a tab in the indent of a |", "a: |\n  x\n\t\n  y\n", "YAML line 3: a tab in the indentation of a | or > block");
+    }
+
+    // A key twice is refused, also when YAML takes two keys for the same number or boolean; so are a null key, << and a key over 1024 signs.
+    private static void keys() {
+        String twice = "a second time in the same map";
+        refuses("a key twice", "a: 1\na: 2\n", "YAML line 2: the key 'a' " + twice);
+        refuses("a key twice, once in quotes", "a: 1\n\"a\": 2\n", "YAML line 2: the key 'a' " + twice);
+        refuses("a key twice in brackets", "a: {x: 1, x: 2}\n", "YAML line 1: the key 'x' " + twice);
+        refuses("true and True", "true: 1\nTrue: 2\n", "YAML line 2: the key 'True' " + twice);
+        refuses("1 and 01", "1: a\n01: b\n", "YAML line 2: the key '01' " + twice);
+        refuses("0x1 and 1", "0x1: a\n1: b\n", "YAML line 2: the key '1' " + twice);
+        refuses("1 and 1.0 in brackets", "a: {1: x, 1.0: y}\n", "YAML line 1: the key '1.0' " + twice);
+        refuses("a null key", "~: 1\n", "YAML line 1: a key that YAML reads as null");
+        refuses("an empty key", ": x\n", "YAML line 1: a key that is empty");
+        refuses("the key <<", "<<: {a: 1}\n", "YAML line 1: the key <<");
+        refuses("a key over 1024 signs", "k".repeat(1025) + ": 1\n", "YAML line 1: a key longer than 1024 signs");
+        reads("keys true and True in quotes, a key of 1024 signs", "\"true\": a\n\"True\": b\n" + "k".repeat(1024) + ": c\n",
+                map("true", "a", "True", "b", "k".repeat(1024), "c"));
+        reads("keys as YAML reads them", "a#b: 1\na\"b: 2\n-a: 3\n:a: 4\nprotected+: [x]\ngröße: 5\n",
+                map("a#b", "1", "a\"b", "2", "-a", "3", ":a", "4", "protected+", List.of("x"), "größe", "5"));
+    }
+
+    // A plain value is text as written; null in any of its forms is null; a value that YAML reads as a key or does not read as text is refused.
+    private static void values() {
+        reads("nulls", "a: ~\nb: null\nc: Null\nd: NULL\ne:\nf: nULL\ng: \"null\"\n", map("a", null, "b", null, "c", null, "d", null, "e", null, "f", "nULL", "g", "null"));
+        reads("numbers and booleans as written", "a: 1.0\nb: 0x10\nc: True\nd: yes\n", map("a", "1.0", "b", "0x10", "c", "True", "d", "yes"));
+        reads("a colon and brackets inside a value", "a: http://x.y/z?q=1#f\nb: x[0]{1}, y\nc: b:c\nd: -1\n",
+                map("a", "http://x.y/z?q=1#f", "b", "x[0]{1}, y", "c", "b:c", "d", "-1"));
+        refuses("a value with ': ' in it", "a: b: c\n", "YAML line 1: a value with ': ' in it");
+        refuses("a value - x", "a: - x\n", "YAML line 1: a value or a key that starts with -");
+        refuses("a value that starts with @", "a: @x\n", "YAML line 1: a value or a key that starts with @");
+        refuses("a value |x", "a: |x\n", "YAML line 1: a | or > block with x after it");
+        refuses("a value on the line after its key", "a:\n  value\n", "YAML line 2: expected 'key: value'");
+        refuses("a list that is not under a key", "a: 1\n- b\n", "YAML line 2: unexpected indentation");
+    }
+
+    // A [list] or {map} on one line, read as YAML reads it, or refused.
+    private static void flows() {
+        reads("a list and a map in brackets", "a: [p, 'q r', {k: v}, [x, y,], {}]\nb: {\"k\":\"v\", m: , n:}\n",
+                map("a", List.of("p", "q r", map("k", "v"), List.of("x", "y"), map()), "b", map("k", "v", "m", null, "n", null)));
+        reads("brackets with a comment and a url", "a: [http://x, \"y # z\", a b, c :d] # c\n", map("a", List.of("http://x", "y # z", "a b", "c :d")));
+        reads("brackets as an item of a list", "- [a, ~]\n- {a: b}\n", List.of(Arrays.asList("a", null), map("a", "b")));
+        refuses("a key: value in a [list]", "a: [k: v]\n", "YAML line 1: a key: value in a [list]");
+        refuses("a key with a colon inside in a {map}", "a: {k:v}\n", "YAML line 1: expected ':' in a {map}");
+        reads("a key with no value in a {map}, not one key with the comma in it", "steps:\n  - {name, uses: actions/checkout@v4}\n",
+                map("steps", List.of(map("name", null, "uses", "actions/checkout@v4"))));
+        reads("keys with no value, last and alone, in quotes and in a [list]", "a: {x: 1, name}\nb: {name ,uses: x}\nc: [n, {k}, {\"q\"}]\n",
+                map("a", map("x", "1", "name", null), "b", map("name", null, "uses", "x"), "c", List.of("n", map("k", null), map("q", null))));
+        refuses("a key with no value that YAML reads as null", "a: {~}\n", "YAML line 1: a key that YAML reads as null");
+        refuses("a key with no value twice", "a: {k, k: 1}\n", "YAML line 1: the key 'k' a second time in the same map");
+        refuses("an empty entry", "a: [x,,y]\n", "YAML line 1: an empty entry in a [list]");
+        refuses("text after brackets", "a: [x] y\n", "YAML line 1: unexpected text after a [list] or {map}");
+        refuses("brackets over lines", "a: [x,\n  y]\n", "YAML line 1: a [list] or {map} must close on the line it opens on");
+        refuses("a comment inside brackets", "a: [x, y # c]\n", "YAML line 1: expected , or ] in a list");
+        refuses("brackets as a key", "[a]: 1\n", "YAML line 1: expected 'key: value'");
+    }
+
+    // A tab outside quotes and blocks, a line break other than \n and \r\n, and a sign that YAML does not allow are refused; a BOM first is dropped.
+    private static void signs() {
+        refuses("a tab between a key and its value", "a:\tb\n", "YAML line 1: a tab outside a value in quotes or a | or > block");
+        refuses("a tab as indentation", "a:\n\tb: 1\n", "YAML line 2: a tab in the indentation");
+        reads("a tab in quotes and in a comment", "a: \"b\tc\" # x\ty\nb: 'd\te'\n", map("a", "b\tc", "b", "d\te"));
+        String br = "a line break U+%04X (a carriage return alone, NEL, LS or PS), where some YAML readers end the line and others do not";
+        for (char c : new char[] {'\r', '\u0085', '\u2028', '\u2029'}) {
+            refuses("a line break U+" + Integer.toHexString(c), "a: x #" + c + "  b: y\n", "YAML line 1: " + String.format(br, (int) c));
+        }
+        refuses("a bell", "a: x\u0007y\n", "YAML line 1: a character U+0007 that YAML does not allow in a file");
+        refuses("a character in a comment", "a: x # \u0001\n", "YAML line 1: a character U+0001 that YAML does not allow in a file");
+        refuses("a BOM inside", "a: \uFEFFx\n", "YAML line 1: a character U+FEFF that YAML does not allow in a file");
+        reads("a BOM first, CR LF line ends", "\uFEFFa: 1\r\nb: |\r\n  x\r\n  y\r\n", map("a", "1", "b", "x\ny\n"));
+    }
+
+    private static void reads(String what, String yaml, Object expected) {
+        Object got;
+        try {
+            got = Yaml.parse(yaml);
+        } catch (IllegalArgumentException e) {
+            got = "refused: " + e.getMessage();
+        }
+        boolean ok = Objects.equals(got, expected);
+        check("yaml: " + what + " is read as YAML reads it" + (ok ? "" : " (read " + got + ")"), ok);
+    }
+
+    private static void refuses(String what, String yaml, String start) {
+        String said = refusal(() -> Yaml.parse(yaml));
+        check("yaml: " + what + " is refused" + (said.startsWith(start) ? "" : " (said " + said + ")"), said.startsWith(start));
+    }
+
+    private static String refusal(Runnable r) {
+        try {
+            r.run();
+            return "read";
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+    }
+
+    private static Map<String, Object> map(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);
+        return m;
+    }
+}

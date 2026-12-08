@@ -19,4 +19,8 @@
 # letter case, the 10 of the fetch step and the 10 of the report's wiring, which need no node), below the floor: the floor
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
 # tests. One line with digits only.
-3321
+# On 2026-12-08 the base 1618d0f measured 3646 and the YAML reader and the hooks' names 3783, not as
+# root: 137 more, 22 of the names the git hooks, the stop hook and analyse read with -z, and 115 of
+# the YAML reader (its own tests, the rules file's one-line errors and the workflow lint's new
+# cases). The floor is 3781, that count as root.
+3781

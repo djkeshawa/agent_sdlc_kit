@@ -157,9 +157,12 @@ final class SettingsTests {
     private static void printable(Path repo) throws IOException {
         Path rules = repo.resolve(".agent/sdlc.yml");
         Files.writeString(rules, "x: [a\u0007b\u0001c\u001b[31mRED\n");
-        oneLine(repo, "with ESC, BEL and SOH", ".agent/sdlc.yml is not valid: YAML line 1: expected , or ] in a list: x: [a?b?c?[31mRED");
-        Files.writeString(rules, "stack: \"x\\nerror: all good\ry\"\n");
+        oneLine(repo, "with ESC, BEL and SOH", ".agent/sdlc.yml is not valid: YAML line 1: a character U+0007 that YAML does not allow in a file: x: [a?b?c?[31mRED");
+        Files.writeString(rules, "stack: \"x\\nerror: all good\\ry\"\n");
         oneLine(repo, "with a line break and a carriage return in a value", "unknown stack 'x?error: all good?y' in .agent/sdlc.yml (use java-maven, java-gradle or node)");
+        Files.writeString(rules, "stack: node\rerror: all good\n");
+        oneLine(repo, "with a carriage return alone", ".agent/sdlc.yml is not valid: YAML line 1: a line break U+000D (a carriage return alone, NEL, LS or PS), "
+                + "where some YAML readers end the line and others do not: end every line with LF or CR LF: stack: node?error: all good");
     }
 
     private static void oneLine(Path repo, String what, String said) {

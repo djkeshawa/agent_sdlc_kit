@@ -2,6 +2,9 @@ package sdlc.util;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 // A file name as git writes it in a patch or in output without -z: "..." with C escapes, and octal for each byte that is not printable ASCII.
 public final class GitQuote {
@@ -52,6 +55,18 @@ public final class GitQuote {
             }
         }
         return out.toString();
+    }
+
+    // The names of git output with -z, each read as name() reads it: git ends each with NUL and quotes none.
+    public static List<String> names(byte[] out) {
+        List<String> names = new ArrayList<>();
+        int from = 0;
+        for (int i = 0; i <= out.length; i++) {
+            if (i < out.length && out[i] != 0) continue;
+            if (i > from) names.add(name(Arrays.copyOfRange(out, from, i)));
+            from = i + 1;
+        }
+        return names;
     }
 
     // A name as one line that git reads back byte for byte (git hash-object --stdin-paths): quoted only where a plain line would

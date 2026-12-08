@@ -95,7 +95,8 @@ final class PrWorkflowTests {
     static final Rule SHAPE = new Rule("the report job is as the kit ships it, but for runs-on", f -> reportDigest(f).equals(REPORT_DIGEST));
     static final Rule PLAIN = new Rule("the file holds none of the text that the check's YAML reader reads otherwise than GitHub: outside a | or > block no backslash "
             + "after a double quote, no value in quotes that runs over lines, no anchor, alias or tag (&a, *a, !t) where a value or a key starts, no key in quotes "
-            + "after - or with '' in it, and no # after a quote in plain text; no line break but \\n or \\r\\n; and no line --- or ...", f -> plainFault(f) == null);
+            + "after - or with '' in it, and no # that the check's reader takes for a comment where GitHub does not; no line break but \\n or \\r\\n; no line --- or ...; "
+            + "and nothing that the check's reader refuses", f -> plainFault(f) == null);
     static final Rule TEXT = new Rule("in the file's text as written, comments too, no secret and no whole github context is named; the token only on the line "
             + TOKEN_LINE + " that is the env of the report job's first step; GH_TOKEN and GITHUB_TOKEN in no comment, and in the report job only there and in its "
             + "runs-on; the pull request's text or title only in a value of an env of the workflow, a job or a step; and the event read only as BODY allows",
@@ -244,7 +245,10 @@ final class PrWorkflowTests {
         fault(flow, PLAIN, "a step that is a key in quotes after -, an action by a tag that the check reads as text", f -> tests(f,
                 "- 'uses': some-org/some-action@main"));
         fault(flow, PLAIN, "a key in single quotes with '' in it", f -> tests(f, "- run: make", "  env:", "    'A'': |': x"));
-        fault(flow, PLAIN, "a # after a quote in a plain value, a comment that the check's reader reads as the value", f -> tests(f,
+        fault(flow, PLAIN, "a key twice in one map, which the check's reader refuses", f -> tests(f, "- run: make", "  env:", "    A: x", "    A: y"));
+        fault(flow, PLAIN, "a # that the check's reader and GitHub's put apart, after a colon and a quote in brackets", f -> tests(f,
+                "- run: make", "  env: {A: x:\"y # z\"}"));
+        fault(flow, TEXT, "GH_TOKEN in a comment after a quote in a plain value, which the check's reader reads as a comment as GitHub does", f -> tests(f,
                 "- name: Run the team's tests # GH_TOKEN is not needed", "  run: make"));
         fault(flow, TEXT, "the token in a double-quoted value over two lines, the second a # line to the check's reader", f -> tests(f,
                 "- run: ./mvnw -B -ntp verify", "  env:", "    T: \"x", "      # ${{ github.token }}\""));
@@ -388,6 +392,8 @@ final class PrWorkflowTests {
                 "- run: |", "    printf '%s\\n' \"a\\\\b\""));
         keeps(flow, in,PLAIN, "a comment with a backslash after a double quote, and one that opens a quote", f -> tests(f,
                 "# printf \"a\\\\b\"", "# T: \"x"));
+        keeps(flow, in,PLAIN, "a # after a quote in a plain value, a comment to the check's reader as to GitHub", f -> tests(f,
+                "- name: Run the team's tests # and \"more\"", "  run: make"));
         keeps(flow, in,PLAIN, "quoted values that close on their line, one with '' in it", f -> tests(f,
                 "- run: ./mvnw -B -ntp verify", "  env:", "    A: 'it''s # here'", "    B: \"x # y\"", "    'C': \"\""));
         keeps(flow, in,PLAIN, "&, * and ! inside values, and a name with an apostrophe and no comment", f -> tests(f,
@@ -545,12 +551,18 @@ final class PrWorkflowTests {
         return step(f, TESTS, "actions/upload-artifact@");
     }
 
+    // A copy read again. One that the check's reader refuses keeps its lines and has no document: PLAIN says why, and the rules that read the
+    // document are broken.
     private static void reread(Flow f) {
-        Flow read = parse(String.join("\n", f.raw()));
+        String text = String.join("\n", f.raw());
         f.doc().clear();
-        f.doc().putAll(read.doc());
+        try {
+            f.doc().putAll(parse(text).doc());
+        } catch (IllegalArgumentException e) {
+            f.doc().clear();
+        }
         f.raw().clear();
-        f.raw().addAll(read.raw());
+        f.raw().addAll(List.of(text.split("\r?\n")));
     }
 
     private static int indent(String line) {
@@ -587,9 +599,9 @@ final class PrWorkflowTests {
         return env.keySet().equals(Set.of("SDLC_IMAGE")) && DIGEST.matcher(String.valueOf(env.get("SDLC_IMAGE"))).matches();
     }
 
-    // The kit's YAML reader turns \n and \t of a double-quoted value into characters and drops the backslash of any other escape, ends a line only
-    // at \n, drops every line --- or ..., and reads a value in quotes on its own line only: GitHub reads such text otherwise, so the file may not
-    // hold it. Read from the lines as written, outside the bodies of | and > blocks, which hold text as it is. The first fault, or null.
+    // Text that YAML readers read in more than one way, or that hides a name from the rules that read the file as written (an escape in a
+    // double-quoted value), may not be in the file; nor may anything that the check's YAML reader refuses. Read from the lines as written, outside
+    // the bodies of | and > blocks, which hold text as it is. The first fault, or null.
     static String plainFault(Flow f) {
         int block = -1;
         List<String> raw = f.raw();
@@ -597,36 +609,42 @@ final class PrWorkflowTests {
             String line = raw.get(n).replace('\t', ' '), at = "line " + (n + 1);
             Matcher br = BREAK.matcher(line);
             if (br.find()) {
-                return at + " holds a line break " + String.format("U+%04X", (int) br.group().charAt(0)) + " (a carriage return alone, NEL, LS or PS), where GitHub's "
-                        + "YAML reader may end the line and the check's reader does not: end every line with \\n or \\r\\n";
+                return at + " holds a line break " + String.format("U+%04X", (int) br.group().charAt(0)) + " (a carriage return alone, NEL, LS or PS), where some "
+                        + "YAML readers end the line and others do not, and which the check's reader refuses: end every line with \\n or \\r\\n";
             }
             boolean inBlock = block >= 0 && (line.isBlank() || indent(line) > block);
             String marker = line.strip();
             if (marker.equals("---") || marker.equals("...")) {
-                return at + " is " + marker + (indent(line) == 0 ? ", where GitHub's YAML reader ends the document; the check's reader drops the line and reads on: take it out"
-                        : inBlock ? ", which the check's reader drops also inside a | or > block, where GitHub keeps it as a line of the text: write that line "
+                return at + " is " + marker + (indent(line) == 0 ? ", where GitHub's YAML reader ends the document and the check's reader refuses what follows: take it out"
+                        : inBlock ? ", which YAML readers have dropped also inside a | or > block, where GitHub keeps it as a line of the text: write that line "
                                 + "otherwise, as printf '%s\\n' '" + marker + "'"
-                        : ", which the check's reader drops and GitHub does not: take it out");
+                        : ", which YAML readers have read in more than one way: take it out");
             }
             if (inBlock) continue;
             block = -1;
             if (marker.startsWith("#")) continue;
             int quote = line.indexOf('"');
             if (quote >= 0 && line.indexOf('\\', quote) > quote) {
-                return at + " holds a backslash after a double quote, outside a | or > block. In a double-quoted value GitHub decodes escapes (\\x74 is t); the "
-                        + "check's reader turns \\n and \\t into characters and drops the backslash of any other, and the check does not tell such a value from "
-                        + "other text of the line, also a value in single quotes or a comment: write the value in a | block, or the line without a backslash";
+                return at + " holds a backslash after a double quote, outside a | or > block. In a double-quoted value GitHub and the check's reader decode escapes "
+                        + "(\\x74 is t), but the rules that read the file as written do not see a name through an escape, and the check does not tell such a "
+                        + "value from other text of the line, also a value in single quotes or a comment: write the value in a | block, or the line without a "
+                        + "backslash";
             }
             String node = nodeFault(line);
             if (node != null) return at + node;
             Matcher m = BLOCK.matcher(line);
             if (m.matches()) block = m.start("key");
         }
+        try {
+            Yaml.parse(String.join("\n", raw));
+        } catch (IllegalArgumentException e) {
+            return "the check's YAML reader refuses the file (" + e.getMessage() + ")";
+        }
         return null;
     }
 
     // A line outside a block read as GitHub's YAML reader reads it, from node to node: where a value or a key starts (after the indent, -, ?, a key's
-    // colon, [, { or ,), the first text that the check's reader reads otherwise, said as the rest of a sentence. Or null.
+    // colon, [, { or ,), the first text that YAML readers read in more than one way, said as the rest of a sentence. Or null.
     static String nodeFault(String line) {
         int n = line.length(), i = 0, flow = 0;
         boolean start = true, item = false;
@@ -643,7 +661,7 @@ final class PrWorkflowTests {
             } else if (start && (c == '&' || c == '*' || c == '!')) {
                 return " holds " + c + " where a value or a key starts: an anchor (&name), an alias (*name) or a tag (!tag or !!tag). GitHub's YAML reader "
                         + "resolves it, so that an alias stands for the value anchored elsewhere and a key with an anchor is the key alone; the check's reader "
-                        + "takes it as text and reads a key or a value that GitHub does not. Write the value out where it is used, and put a value that starts "
+                        + "refuses it. Write the value out where it is used, and put a value that starts "
                         + "with &, * or ! in quotes, or a condition in ${{ }}";
             } else if (start && (c == '"' || c == '\'')) {
                 int j = i + 1;
@@ -655,17 +673,17 @@ final class PrWorkflowTests {
                 }
                 if (j >= n) {
                     return " opens a value in quotes that does not close on that line. GitHub reads such a value on over the next lines, also a line that "
-                            + "starts with #, which the check's reader takes as a comment: keep a value in quotes on one line, or write it as a | block";
+                            + "starts with #, and the check's reader refuses it: keep a value in quotes on one line, or write it as a | block";
                 }
                 int k = j + 1;
                 while (k < n && line.charAt(k) == ' ') k++;
                 boolean key = flow == 0 && k < n && line.charAt(k) == ':' && (k + 1 == n || line.charAt(k + 1) == ' ');
                 if (key && item) {
-                    return " holds a key in quotes after -. GitHub reads the item as a map of that key; the check's reader reads it as one text and "
-                            + "checks nothing of it: write the key without quotes";
+                    return " holds a key in quotes after -. GitHub reads the item as a map of that key, and so does the check's reader; YAML "
+                            + "readers have read it as one text, so the check keeps it out: write the key without quotes";
                 }
                 if (key && c == '\'' && line.substring(i + 1, j).contains("''")) {
-                    return " holds a key in single quotes with '' in it, which the check's reader ends at the first quote and GitHub does not: write the "
+                    return " holds a key in single quotes with '' in it, which YAML readers have ended at the first quote and GitHub does not: write the "
                             + "key without ''";
                 }
                 i = j + 1;
@@ -686,30 +704,12 @@ final class PrWorkflowTests {
                 i++;
             }
         }
-        int kit = kitComment(line), comment = i < n ? i : -1;
+        int kit = Yaml.commentStart(line), comment = i < n ? i : -1;
         if (kit != comment) {
-            return " holds a quote in plain text before a #. GitHub's YAML reader takes the quote as text and the # as the start of a comment; the "
-                    + "check's reader takes the quote as opening a value in quotes and reads the comment as part of the value: drop the quote, or put the "
-                    + "comment on a line of its own";
+            return " holds a # that the check's YAML reader takes for the start of a comment at column " + (kit + 1) + " and GitHub's at column "
+                    + (comment + 1) + " (0 for none): drop the quote or the #, or put the comment on a line of its own";
         }
         return null;
-    }
-
-    // Where the check's YAML reader takes a comment to start on the line, or -1: at a # at the start or after a blank, outside of the quotes that it
-    // takes every ' and " to open and close (see stripComment of sdlc.util.Yaml).
-    private static int kitComment(String line) {
-        char q = 0;
-        for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
-            if (q != 0) {
-                if (c == q) q = 0;
-            } else if (c == '"' || c == '\'') {
-                q = c;
-            } else if (c == '#' && (i == 0 || line.charAt(i - 1) == ' ')) {
-                return i;
-            }
-        }
-        return -1;
     }
 
     // The file's text as written, comments too, against the kit's reading of it: each place in the text that names a secret, the whole github context,
