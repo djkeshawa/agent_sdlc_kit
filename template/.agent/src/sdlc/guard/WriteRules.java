@@ -141,10 +141,11 @@ final class WriteRules {
     }
 
     // Where cp, mv, ln and install put each file: in the -t folder, in the last word when it is a folder (or ends in /, or more
-    // than one file goes), else at the last word. A folder copied with -r, or moved, puts each file below it there too.
+    // than one file goes), else at the last word. A folder copied with -r, or moved, puts each file below it there too. With -b,
+    // --backup or -S, a file that is replaced is kept under its name and a suffix (~, the -S word, SIMPLE_BACKUP_SUFFIX, .~1~).
     private Decision landing(String name, List<String> args, List<String> targets) {
-        String dir = null;
-        boolean noDir = false, tree = name.equals("mv"), makeDirs = false, ended = false;
+        String dir = null, suffix = null;
+        boolean noDir = false, tree = name.equals("mv"), makeDirs = false, ended = false, backup = false;
         String valued = name.equals("install") ? "mogS" : "S";
         List<String> ops = new ArrayList<>();
         for (int k = 0; k < args.size(); k++) {
@@ -164,7 +165,11 @@ final class WriteRules {
                 else if (flag.length() > 5 && "--no-target-directory".startsWith(flag)) noDir = true;
                 else if (flag.length() > 4 && ("--recursive".startsWith(flag) || "--archive".startsWith(flag))) tree |= name.equals("cp");
                 else if (flag.equals("--directory")) makeDirs = name.equals("install");
-                else if (value == null && Set.of("--suffix", "--mode", "--owner", "--group", "--strip-program").contains(flag)) k++;
+                else if (GitRules.abbrev(flag, "--backup", 3)) backup = value == null || !value.equals("none") && !value.equals("off");
+                else if (GitRules.abbrev(flag, "--suffix", 4)) {
+                    suffix = value != null ? value : k + 1 < args.size() ? args.get(++k) : "";
+                    backup = true;
+                } else if (value == null && Set.of("--mode", "--owner", "--group", "--strip-program").contains(flag)) k++;
                 continue;
             }
             for (int p = 1; p < a.length(); p++) {
@@ -176,8 +181,13 @@ final class WriteRules {
                 if (o == 'T') noDir = true;
                 if ("rRa".indexOf(o) >= 0) tree |= name.equals("cp");
                 if (o == 'd') makeDirs |= name.equals("install");
+                if (o == 'b') backup = true;
                 if (valued.indexOf(o) >= 0) {
-                    if (p + 1 == a.length()) k++;
+                    String value = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                    if (o == 'S') {
+                        suffix = value;
+                        backup = true;
+                    }
                     break;
                 }
             }
@@ -189,6 +199,22 @@ final class WriteRules {
         if (dir == null && ops.size() < 2) return null;
         String dest = dir != null ? dir : ops.get(ops.size() - 1);
         List<String> sources = dir != null ? ops : ops.subList(0, ops.size() - 1);
+        int first = targets.size();
+        Decision d = landing(name, dest, dir != null, noDir, tree, sources, targets);
+        if (d != null || !backup) return d;
+        for (String t : new ArrayList<>(targets.subList(first, targets.size()))) {
+            targets.add(t + ".~1~");
+            if (suffix != null) {
+                targets.add(t + suffix);
+            } else if (!isFolder(t) && nearGuardrail(t)) {
+                return Decision.deny("`" + name + " -b` keeps the replaced `" + SafeOut.oneLine(t) + "` under a suffix the guard cannot see (SIMPLE_BACKUP_SUFFIX), "
+                        + "and a guardrail file's name starts with it. Give the suffix with -S, or copy without -b.");
+            }
+        }
+        return null;
+    }
+
+    private Decision landing(String name, String dest, boolean dir, boolean noDir, boolean tree, List<String> sources, List<String> targets) {
         targets.add(dest);
         List<String> files = new ArrayList<>();
         for (String s : sources) {
@@ -202,7 +228,7 @@ final class WriteRules {
                 hits.forEach(h -> files.add(h.toString()));
             }
         }
-        boolean into = dir != null || !noDir && (files.size() > 1 || dest.endsWith("/") || isFolder(dest));
+        boolean into = dir || !noDir && (files.size() > 1 || dest.endsWith("/") || isFolder(dest));
         for (String s : files) {
             String land = into ? dest.replaceAll("/+$", "") + "/" + baseName(s) : dest;
             targets.add(land);
@@ -211,6 +237,22 @@ final class WriteRules {
             if (d != null) return d;
         }
         return null;
+    }
+
+    // A name that a guardrail file's name, or a guardrail folder's, starts with: a suffix added to it may name that file.
+    private boolean nearGuardrail(String t) {
+        List<String> names = new ArrayList<>(g.files.writeTargets(t));
+        names.addAll(g.files.otherReadings(t));
+        for (String rel : names) {
+            if (rel.startsWith("..")) continue;
+            for (String glob : g.cfg.list("paths.protected")) {
+                String p = Glob.normalize(glob);
+                int wild = p.length();
+                for (char ch : new char[] {'*', '?', '[', '{'}) if (p.indexOf(ch) >= 0) wild = Math.min(wild, p.indexOf(ch));
+                if (wild == 0 || p.substring(0, wild).startsWith(rel)) return true;
+            }
+        }
+        return false;
     }
 
     // The files below a folder that is copied or moved, where they land; a folder the guard cannot list yet (made earlier in the
@@ -291,6 +333,10 @@ final class WriteRules {
         }
         source |= sub.equals("checkout") && !ended && paths.size() > 1;
         paths.stream().filter(p -> !p.startsWith(":")).forEach(targets::add);
+        // git takes pathspecs that only leave files out as the whole folder less those files
+        if (!paths.isEmpty() && paths.stream().allMatch(p -> p.startsWith(":") && magic(p) == null)) {
+            return Decision.deny("`git " + sub + " " + SafeOut.oneLine(String.join(" ", paths)) + "` only leaves files out, so git takes every other file, guardrail files too. Name the files you mean.");
+        }
         for (String p : paths) {
             String path = p;
             if (p.startsWith(":")) {
@@ -330,9 +376,10 @@ final class WriteRules {
         if (spec.startsWith(":(")) {
             int close = spec.indexOf(')');
             if (close < 0) return "";
-            for (String m : spec.substring(2, close).split(",")) {
-                String word = m.strip().toLowerCase(Locale.ROOT);
-                if (word.equals("exclude")) return null;
+            List<String> words = new ArrayList<>();
+            for (String m : spec.substring(2, close).split(",")) words.add(m.strip().toLowerCase(Locale.ROOT));
+            if (words.contains("exclude")) return null;
+            for (String word : words) {
                 if (word.equals("top")) top = true;
                 else if (!word.equals("literal")) return "";
             }

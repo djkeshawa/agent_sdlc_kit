@@ -107,6 +107,17 @@ final class ShellHoleTests {
         Decision unread = shell("git -C \"$WHERE\" rm -q x");
         check("shell hole: git -C with a folder the guard cannot read is refused", unread.denied() && unread.reason().contains("git -C"));
         hole(repo, "a redirection of git -C is still read from here", "git -C src status > AGENTS.md", "AGENTS.md");
+        for (String cmd : List.of("git rm -rq ':!src'", "git rm -rq ':^README.md'", "git rm -rq ':(exclude)src'", "git rm -rq ':(exclude,icase)src'",
+                "git rm -rq -- ':^src'", "git rm -rq ':/!src'", "git -C src rm -rq ':!main'", "git rm -rq ':!src' ':^docs'")) {
+            hole(repo, "`" + cmd + "` (excludes alone take every other file)", cmd, "AGENTS.md");
+        }
+        for (String cmd : List.of("git restore ':!src'", "git checkout -- ':!src'", "git restore --source=HEAD -- ':(exclude)src'")) {
+            LineBreakNameTests.write(repo, "AGENTS.md", "# agents, a person's change not yet committed\n");
+            hole(repo, "`" + cmd + "` (excludes alone take every other file)", cmd, "AGENTS.md");
+        }
+        hole(repo, "an exclude does not make a guardrail folder plain", "git rm -rq .agent ':!.agent/sdlc.yml'", "AGENTS.md");
+        check("shell hole: an exclude beside a pathspec only narrows it", shell("git rm -q --cached docs/notes.md ':!docs/x.md'").kind() == Decision.Kind.ALLOW
+                && shell("git rm -q --cached docs/notes.md ':(icase,exclude)docs/x.md'").kind() == Decision.Kind.ALLOW);
     }
 
     private static void writeForms(Path repo) throws IOException {
@@ -123,6 +134,18 @@ final class ShellHoleTests {
         hole(repo, "cp -r of a folder's content into a guardrail folder", "cp -r gh/. .github/", ".github/workflows/evil.yml");
         LineBreakNameTests.write(repo, "gh/workflows/evil.yml", "on: push\n");
         hole(repo, "cp -rT of a folder onto a guardrail folder", "cp -rT gh .github", ".github/workflows/evil.yml");
+        for (String cmd : List.of("cp README.md AGENTS; cp -b -S .md docs/notes.md AGENTS", "cp README.md AGENTS; cp --suffix=.md -b docs/notes.md AGENTS",
+                "cp README.md AGENTS; cp --backup=simple -S.md docs/notes.md AGENTS", "cp README.md AGENTS; cp -S .md docs/notes.md AGENTS",
+                "cp README.md AGENTS; cp --suff .md --backup=existing docs/notes.md AGENTS", "cp README.md AGENTS; mv -b -S .md docs/notes.md AGENTS",
+                "cp README.md AGENTS; ln -f -b -S .md docs/notes.md AGENTS", "cp README.md AGENTS; SIMPLE_BACKUP_SUFFIX=.md cp -b docs/notes.md AGENTS",
+                "cp README.md AGENTS; export SIMPLE_BACKUP_SUFFIX=.md; cp --backup docs/notes.md AGENTS")) {
+            hole(repo, "`" + cmd + "` (the backup of a replaced file)", cmd, "AGENTS.md");
+        }
+        hole(repo, "`install -b -S .md` (the backup of a replaced file)", "cp README.md CLAUDE; install -b -S .md docs/notes.md CLAUDE", "CLAUDE.md");
+        for (String cmd : List.of("cp -b README.md docs/notes.md", "cp --backup=numbered README.md docs/notes.md", "cp -b -S .bak README.md docs/notes.md",
+                "mv -b README.md docs/")) {
+            check("shell hole: the honest `" + cmd + "` is allowed", shell(cmd).kind() == Decision.Kind.ALLOW);
+        }
     }
 
     private static void find(Path repo) throws IOException {

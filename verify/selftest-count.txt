@@ -22,5 +22,7 @@
 # On 2026-12-08 the self tests at 1618d0f measured 3646 (with node, not as root); the shell holes
 # (ShellHoleTests: comments and here-documents, git -C and git's own options, cp -t, install, find,
 # xargs, mkdir, the options and names of patch, git apply and git am, mvn -P across lines) add 167,
-# 3813 measured; the floor is that count as root.
-3811
+# 3813 measured; the second round (git pathspecs that only leave files out, and the backups of cp,
+# mv, ln and install with -b, --backup and -S) adds 49 more, 3862 measured; the floor is that count
+# as root.
+3860
