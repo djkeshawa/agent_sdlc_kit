@@ -80,6 +80,164 @@ final class SelfTestRunner implements Runner {
         Runners.deleteTree(checkout.resolve(".built"));
     }
 
+    // A file with a line "abstract" runs no test of its own; one with "extends: path" runs the tests of that file too, but those it names itself.
+    // "shadow name: how" declares a method that is no test of its own, and is run as the test of that name a file above it declares (JUnit 4).
+    // "hide name" keeps a test of that name of a file above from running here, and declares no name (JUnit 5, an override that is no test, whose
+    // method name is not the name the report gives). A case "path$Inner::name" of a file above is one of that file's nested classes: as Surefire
+    // does, it is given to that file where it is run in the call, and is not reported otherwise.
+    private static List<String> lines(Path checkout, String f) throws IOException {
+        List<String> out = new ArrayList<>();
+        java.util.Set<String> below = new java.util.HashSet<>();
+        Map<String, String> shadows = new java.util.HashMap<>();
+        String at = f;
+        for (int depth = 0; at != null && depth < 20; depth++) {
+            String next = null;
+            java.util.Set<String> here = new java.util.HashSet<>();
+            for (String line : Files.readAllLines(checkout.resolve(at))) {
+                if (line.startsWith("extends: ")) {
+                    next = line.substring("extends: ".length()).strip();
+                    continue;
+                }
+                if (line.startsWith("hide ")) {
+                    here.add(line.substring("hide ".length()).strip());
+                    continue;
+                }
+                if (line.startsWith("shadow ") && line.contains(": ")) {
+                    shadows.putIfAbsent(line.substring("shadow ".length(), line.indexOf(": ")), line.substring(line.indexOf(": ") + 2));
+                    continue;
+                }
+                if (depth > 0 && (line.equals("abstract") || PACKAGE.matcher(line.strip()).matches())) continue;
+                if (line.contains(": ")) {
+                    String name = line.substring(0, line.indexOf(": "));
+                    if (below.contains(name)) continue;
+                    here.add(name);
+                    if (depth > 0 && shadows.containsKey(name)) line = name + ": " + shadows.get(name);
+                }
+                out.add(line);
+            }
+            below.addAll(here);
+            at = next;
+        }
+        return out;
+    }
+
+    private static List<String> above(Path checkout, String f) throws IOException {
+        List<String> out = new ArrayList<>();
+        for (String at = extendsOf(checkout, f); at != null && out.size() < 20 && !out.contains(at); at = extendsOf(checkout, at)) out.add(at);
+        return out;
+    }
+
+    private static java.util.Set<String> declared(List<String> lines) {
+        java.util.Set<String> out = new java.util.TreeSet<>();
+        for (String line : lines) {
+            if (line.startsWith("extends: ") || !line.contains(": ")) continue;
+            String name = line.substring(0, line.indexOf(": "));
+            out.add(name.startsWith("shadow ") ? name.substring("shadow ".length()) : name);
+        }
+        return out;
+    }
+
+    private static String extendsOf(Path checkout, String f) throws IOException {
+        if (!Files.isRegularFile(checkout.resolve(f))) return null;
+        for (String line : Files.readAllLines(checkout.resolve(f))) if (line.startsWith("extends: ")) return line.substring("extends: ".length()).strip();
+        return null;
+    }
+
+    private static boolean isAbstract(Path checkout, String file) {
+        try {
+            return Files.isRegularFile(checkout.resolve(file)) && Files.readAllLines(checkout.resolve(file)).contains("abstract");
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean mayBeAbstract(Path checkout, String file) {
+        return isAbstract(checkout, file);
+    }
+
+    // A file with a line "forgets" stands for one whose class file the look removed: whether its class is abstract can no longer be told.
+    @Override
+    public boolean knownAbstract(Path checkout, String file) {
+        try {
+            return isAbstract(checkout, file) && !Files.readAllLines(checkout.resolve(file)).contains("forgets");
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    // A file with a line "unbuilt" does not build; one that extends the file with a line "unread" stands for a class file that cannot be read, and one
+    // with a line "unjudged" for a class that extends it and is not judged. As the
+    // Maven runner, it makes two builds of each folder of the files (as of a module), each a start of a process (Proc.start).
+    @Override
+    public Map<String, Heirs> abstracts(Path checkout, List<String> files, java.util.Set<String> apart, int timeoutSeconds) {
+        Map<String, Heirs> out = new LinkedHashMap<>();
+        for (String folder : new java.util.TreeSet<>(files.stream().map(SelfTestRunner::top).toList())) {
+            if (sdlc.util.Proc.start(timeoutSeconds) < 1 || sdlc.util.Proc.start(timeoutSeconds) < 1) {
+                for (String file : files) out.put(file, Heirs.unknown("the test files that extend it, if it is abstract, were not looked for: no time was left for the build"));
+                return out;
+            }
+        }
+        forgetBuilt(checkout, files);
+        try {
+            for (String file : files) {
+                if (!Files.isRegularFile(checkout.resolve(file)) || !Files.readAllLines(checkout.resolve(file)).contains("unbuilt")) continue;
+                for (String f : files) out.put(f, Heirs.unknown("the test files that extend it, if it is abstract, were not looked for: the build of the stand-in runner failed"));
+                return out;
+            }
+            for (String file : files) {
+                if (!isAbstract(checkout, file)) continue;
+                Map<String, Heir> found = new java.util.TreeMap<>();
+                List<String> unjudged = new ArrayList<>();
+                boolean any = false, unread = false;
+                try (java.util.stream.Stream<Path> s = Files.walk(checkout)) {
+                    for (Path p : s.filter(Files::isRegularFile).toList()) {
+                        String rel = checkout.relativize(p).toString().replace('\\', '/');
+                        if (rel.startsWith(".built/") || rel.startsWith(".git/") || rel.equals(file) || !support(rel)) continue;
+                        List<String> own = Files.readAllLines(p);
+                        if (own.contains("abstract")) continue;
+                        List<String> chain = above(checkout, rel);
+                        if (!chain.contains(file)) continue;
+                        any = true;
+                        if (apart.contains(rel)) continue;
+                        if (own.contains("unjudged")) {
+                            unjudged.add(rel);
+                            continue;
+                        }
+                        unread |= own.contains("unread");
+                        Map<String, java.util.Set<String>> methods = new LinkedHashMap<>(Map.of(rel, declared(own)));
+                        for (String c : chain) methods.put(c, declared(Files.readAllLines(checkout.resolve(c))));
+                        found.put(rel, new Heir(suite(rel, own), List.copyOf(chain), Map.copyOf(methods)));
+                    }
+                }
+                List<String> notes = unjudged.isEmpty() ? List.of() : List.of(String.join(", ", unjudged) + ": not judged, as the stand-in runner judges no file with a line unjudged");
+                out.put(file, !any ? Heirs.none("no file extends it") : unread ? Heirs.none("a compiled class of a file that extends it cannot be read")
+                        : found.size() > 3 ? Heirs.none("more than the 3 files the stand-in runner runs for one file extend it")
+                        : found.isEmpty() && !unjudged.isEmpty() ? new Heirs(Map.of(), "no file that extends it is judged", notes)
+                        : new Heirs(found, null, notes, true, unjudged.isEmpty() ? null : String.join(", ", unjudged)));
+            }
+        } catch (IOException e) {
+            for (String f : files) out.put(f, Heirs.unknown("the test files that extend it, if it is abstract, were not looked for: a file of the stand-in runner cannot be read"));
+        }
+        return out;
+    }
+
+    // A line "locks": the run leaves a folder in the checkout that no one may list, enter or change, as a test of rights may.
+    private static void locked(Path checkout) throws IOException {
+        Path dir = checkout.resolve("locked");
+        if (Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        Files.createDirectories(dir.resolve("inner"));
+        Files.writeString(dir.resolve("inner/file.txt"), "x");
+        if (Files.getFileAttributeView(dir, java.nio.file.attribute.PosixFileAttributeView.class) == null) return;
+        Files.setPosixFilePermissions(dir.resolve("inner"), java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"));
+        Files.setPosixFilePermissions(dir, java.util.Set.of());
+    }
+
+    // The top folder of a file: the stand-in runner's module, for the time each call is given.
+    private static String top(String file) {
+        return file.contains("/") ? file.substring(0, file.indexOf('/')) : "";
+    }
+
     @Override
     public boolean runsAlone() {
         return true;
@@ -106,7 +264,7 @@ final class SelfTestRunner implements Runner {
             }
         } catch (IOException e) {
         }
-        FileRun r = stops && took > timeoutSeconds ? FileRun.timedOut(timeoutSeconds) : run(checkout, List.of(file), timeoutSeconds, filter).get(file);
+        FileRun r = stops && took > timeoutSeconds ? FileRun.timedOut(timeoutSeconds) : run(checkout, List.of(file), List.of(), timeoutSeconds, filter).get(file);
         pass(r.timedOut() > 0 ? timeoutSeconds : took);
         return r;
     }
@@ -124,15 +282,58 @@ final class SelfTestRunner implements Runner {
 
     @Override
     public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
-        return run(checkout, files, timeoutSeconds, null);
+        return run(checkout, files, List.of(), timeoutSeconds, null);
+    }
+
+    @Override
+    public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds) {
+        return run(checkout, files, beside, timeoutSeconds, null);
     }
 
     private static final java.util.Set<String> HANGS = java.util.Set.of("hang-unless", "hang-once-unless", "hang-later-unless");
 
-    private Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds, String filter) {
+    private Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds, String filter) {
+        Map<String, FileRun> out = ran(checkout, files, timeoutSeconds, filter);
+        Map<String, List<JUnitXml.Case>> given = new LinkedHashMap<>();
+        for (String f : files) {
+            FileRun r = out.get(f);
+            if (r == null || r.problem() != null) continue;
+            try {
+                Map<String, String> nests = new LinkedHashMap<>();
+                for (String a : above(checkout, f)) nests.put(suite(a, Files.readAllLines(checkout.resolve(a))) + "$", a);
+                if (nests.isEmpty()) continue;
+                List<JUnitXml.Case> own = new ArrayList<>();
+                for (JUnitXml.Case c : r.cases()) {
+                    String to = nests.entrySet().stream().filter(e -> c.suite().startsWith(e.getKey())).map(Map.Entry::getValue).findFirst().orElse(null);
+                    if (to == null) own.add(c);
+                    else if (files.contains(to) || beside.contains(to)) given.computeIfAbsent(to, k -> new ArrayList<>()).add(c);
+                }
+                out.put(f, new FileRun(own, null, false, r.retriesUnknown()));
+            } catch (IOException e) {
+                out.put(f, FileRun.failed("cannot be read"));
+            }
+        }
+        for (Map.Entry<String, List<JUnitXml.Case>> e : given.entrySet()) {
+            FileRun r = out.get(e.getKey());
+            List<JUnitXml.Case> all = new ArrayList<>(r == null ? List.of() : r.cases());
+            all.addAll(e.getValue());
+            if (r == null || r.problem() == null) out.put(e.getKey(), new FileRun(all, null, false, r == null ? null : r.retriesUnknown()));
+        }
+        return out;
+    }
+
+    // As the Maven runner, one call (a start of a process, Proc.start) for each folder of the files, as of a module.
+    private Map<String, FileRun> ran(Path checkout, List<String> asked, int timeoutSeconds, String filter) {
         int call = filter == null ? calls.merge(checkout, 1, Integer::sum) : calls.getOrDefault(checkout, 1);
         int single = filter == null ? 0 : singles.merge(checkout + "\n" + filter, 1, Integer::sum);
         Map<String, FileRun> out = new LinkedHashMap<>();
+        Map<String, Integer> given = new java.util.HashMap<>();
+        for (String folder : new java.util.TreeSet<>(asked.stream().map(SelfTestRunner::top).toList())) given.put(folder, sdlc.util.Proc.start(timeoutSeconds));
+        List<String> files = new ArrayList<>();
+        for (String f : asked) {
+            if (given.get(top(f)) > 0) files.add(f);
+            else out.put(f, FileRun.failed("was not started: too little time was left"));
+        }
         String prod;
         try {
             prod = Files.isRegularFile(checkout.resolve("prod.txt")) ? Files.readString(checkout.resolve("prod.txt")) : "";
@@ -141,7 +342,7 @@ final class SelfTestRunner implements Runner {
         }
         for (String f : files) {
             try {
-                for (String line : Files.readAllLines(checkout.resolve(f))) {
+                for (String line : lines(checkout, f)) {
                     String[] how = line.contains(": ") ? line.substring(line.indexOf(": ") + 2).trim().split(" ") : new String[0];
                     boolean later = how.length > 1 && how[0].equals("compile-later") && prod.contains(how[1]) && call > 1;
                     if (later || how.length > 1 && how[0].equals("compile-needs") && !prod.contains(how[1])) {
@@ -159,19 +360,27 @@ final class SelfTestRunner implements Runner {
                 sdlc.util.Fs.makeParent(built);
                 Files.writeString(built, "");
                 final String words = prod;
-                boolean late = call > 1 && Files.readAllLines(checkout.resolve(f)).stream().anyMatch(line -> line.matches(".*: (timeout|cut)-later \\S+") && words.contains(line.substring(line.lastIndexOf(' ') + 1)));
-                boolean once = call == 1 && Files.readAllLines(checkout.resolve(f)).stream().anyMatch(line -> line.matches(".*: cut-once \\S+") && words.contains(line.substring(line.lastIndexOf(' ') + 1)));
-                if (late || once || Files.readAllLines(checkout.resolve(f)).stream().anyMatch(line -> line.endsWith(": timeout"))) {
-                    out.put(f, FileRun.failed("timed out after " + timeoutSeconds + " s"));
+                List<String> all = lines(checkout, f);
+                if (all.contains("locks")) locked(checkout);
+                boolean late = call > 1 && all.stream().anyMatch(line -> line.matches(".*: (timeout|cut)-later \\S+") && words.contains(line.substring(line.lastIndexOf(' ') + 1)));
+                boolean once = call == 1 && all.stream().anyMatch(line -> line.matches(".*: cut-once \\S+") && words.contains(line.substring(line.lastIndexOf(' ') + 1)));
+                int time = given.get(top(f));
+                if (late || once || all.stream().anyMatch(line -> line.endsWith(": timeout"))) {
+                    sdlc.util.Proc.ranOut(time, timeoutSeconds);
+                    out.put(f, FileRun.failed("timed out after " + time + " s"));
                     continue;
                 }
-                String absent = Files.readAllLines(checkout.resolve(f)).stream().filter(line -> line.matches(".*: (timeout|unstarted)-unless \\S+")
+                String absent = all.stream().filter(line -> line.matches(".*: (timeout|unstarted)-unless \\S+")
                         && !words.contains(line.substring(line.lastIndexOf(' ') + 1))).findFirst().orElse(null);
                 if (absent != null) {
-                    out.put(f, FileRun.failed(absent.contains(": timeout-") ? "timed out after " + timeoutSeconds + " s" : "Maven could not be started (mvn: not found)"));
+                    if (absent.contains(": timeout-")) sdlc.util.Proc.ranOut(time, timeoutSeconds);
+                    out.put(f, FileRun.failed(absent.contains(": timeout-") ? "timed out after " + time + " s" : "Maven could not be started (mvn: not found)"));
                     continue;
                 }
-                List<String> all = Files.readAllLines(checkout.resolve(f));
+                if (Files.readAllLines(checkout.resolve(f)).contains("abstract")) {
+                    out.put(f, new FileRun(List.of(), null));
+                    continue;
+                }
                 String sees = words(prod, all), fileSuite = suite(f, all);
                 suites.put(f, fileSuite);
                 java.util.function.Predicate<String> picked = line -> {

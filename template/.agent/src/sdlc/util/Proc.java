@@ -46,9 +46,97 @@ public record Proc(int code, String out, String err) {
         started = watcher == null ? cmd -> {} : watcher;
     }
 
-    public static Proc exec(Path dir, java.util.Map<String, String> env, String stdin, int timeoutSeconds, int head, int tail,
+    // A time by which every process started must have ended, where one is set (pass B of the check as a Stop hook): see start.
+    public static final class Budget {
+        private final long deadline;
+        private final int least;
+        private final java.util.function.LongSupplier clock;
+        private volatile boolean cut;
+
+        // deadline: on the clock, in nanoseconds; least: the fewest seconds a process is started with.
+        public Budget(long deadline, int least, java.util.function.LongSupplier clock) {
+            this.deadline = deadline;
+            this.least = least;
+            this.clock = clock;
+        }
+
+        // Whether a start was refused, a process ran out of the time it was given where that was less than its own, or work found the time gone.
+        public boolean cut() {
+            return cut;
+        }
+
+        // For work that starts no process (a walk of a folder): whether the time is gone; then the budget is cut.
+        public boolean spent() {
+            if (clock.getAsLong() < deadline) return false;
+            cut = true;
+            return true;
+        }
+
+        long left() {
+            return (deadline - clock.getAsLong()) / 1_000_000_000L;
+        }
+    }
+
+    // A seam of the self tests: told of each start of a process (or of a stand-in for one), with the budget it was started under (null: none), the
+    // seconds left then, the seconds asked and the seconds given (0: not started); and when a budget is put in force and taken off.
+    public interface Watcher {
+        void started(Budget budget, long left, int asked, int given);
+
+        void window(boolean open);
+    }
+
+    private static volatile Budget budget;
+    private static volatile Watcher watcher;
+
+    public static void watchStarts(Watcher w) {
+        watcher = w;
+    }
+
+    public static Budget budget() {
+        return budget;
+    }
+
+    // Runs the work with the budget in force (none where it is null), and the one before it after.
+    public static <T> T within(Budget b, java.util.function.Supplier<T> work) {
+        Budget was = budget;
+        budget = b;
+        Watcher w = watcher;
+        if (w != null && b != null) w.window(true);
+        try {
+            return work.get();
+        } finally {
+            budget = was;
+            if (w != null && b != null) w.window(false);
+        }
+    }
+
+    // The one place where the time of a process is decided, for every process and for the stand-in runner of the self tests: where no budget is in
+    // force, the seconds asked; else the less of those and the seconds left, and 0 (not started, and the budget cut) where fewer than its least are left.
+    public static int start(int timeoutSeconds) {
+        Budget b = budget;
+        int given = timeoutSeconds;
+        long left = Long.MAX_VALUE;
+        if (b != null) {
+            left = b.left();
+            given = left < b.least ? 0 : (int) Math.min(timeoutSeconds, left);
+            if (given < 1) b.cut = true;
+        }
+        Watcher w = watcher;
+        if (w != null) w.started(b, left, timeoutSeconds, given);
+        return given;
+    }
+
+    // A process that ran out of the time it was given: where that was less than the time asked, the budget ran out.
+    public static void ranOut(int given, int asked) {
+        Budget b = budget;
+        if (b != null && given < asked) b.cut = true;
+    }
+
+    public static Proc exec(Path dir, java.util.Map<String, String> env, String stdin, int asked, int head, int tail,
             Lines outLines, Lines errLines, String... cmd) {
         started.accept(java.util.Collections.unmodifiableList(java.util.Arrays.asList(cmd.clone())));
+        int timeoutSeconds = start(asked);
+        if (timeoutSeconds < 1) return new Proc(124, "", "not started: too little time was left");
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
             pb.environment().putAll(ENV);
@@ -74,6 +162,7 @@ public record Proc(int code, String out, String err) {
             if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 p.descendants().forEach(ProcessHandle::destroyForcibly);
                 p.destroyForcibly();
+                ranOut(timeoutSeconds, asked);
                 return new Proc(124, out.text(), "timeout after " + timeoutSeconds + " s");
             }
             readOut.join(5000);

@@ -324,7 +324,8 @@ final class MandateVerdict {
 
             long byError = w.count(Kind.SENSITIVE_BY_ERROR), sensitive = w.count(Kind.SENSITIVE) + byError, both = w.count(Kind.PASSES_ON_BOTH), failing = w.count(Kind.FAILS_AFTER);
             long notRun = w.count(Kind.NOT_RUN_NOW), takenAway = w.count(Kind.OLD_FAILS_AFTER);
-            long preApproved = w.verdicts().stream().filter(v -> Witness.sensitive(v.kind()) && m.locked().containsKey(v.file())).count();
+            // a verdict said of a file that extends an abstract test file of the change is of a test written in a file of the change: never approved
+            long preApproved = w.verdicts().stream().filter(v -> Witness.sensitive(v.kind()) && m.locked().containsKey(v.file()) && !w.via().containsKey(v.file())).count();
             detail = new ArrayList<>();
             for (Witness.Verdict v : w.verdicts()) {
                 boolean whole = v.name().isEmpty();
@@ -335,7 +336,7 @@ final class MandateVerdict {
                 else if (v.kind() == Kind.MOVED) detail.add(v.file() + ": " + v.detail());
             }
             for (Witness.Verdict v : w.verdicts()) {
-                String grade = m.locked().containsKey(v.file()) ? "a test approved with the mandate" : "a test written with the change";
+                String grade = m.locked().containsKey(v.file()) && !w.via().containsKey(v.file()) ? "a test approved with the mandate" : "a test written with the change";
                 String ran = Check.alone(List.of(v), "; ");
                 if (v.kind() == Kind.SENSITIVE) detail.add(v.file() + "  " + v.name() + ": fails before, passes after (" + grade + ran + ")");
                 else if (v.kind() == Kind.SENSITIVE_BY_ERROR) detail.add(v.file() + "  " + v.name() + ": fails before by an exception, not by a check (" + v.bare() + "), passes after ("
@@ -343,6 +344,7 @@ final class MandateVerdict {
             }
             long undecided = w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE) + w.count(Kind.SKIPPED);
             if (undecided > 0) detail.add(undecided + " of the change's tests could not be judged, gave different results or were skipped");
+            detail.addAll(w.notJudged());
             for (String f : w.unsupported()) detail.add(f + ": no runner for it in this version");
             List<String> wrong = new ArrayList<>();
             count(wrong, w, Kind.FAILS_AFTER, " fails after it", " fail after it");

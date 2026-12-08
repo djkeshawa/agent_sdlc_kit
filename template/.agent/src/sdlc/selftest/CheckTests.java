@@ -28,18 +28,31 @@ final class CheckTests {
         Path repo = Files.createTempDirectory("sdlc-checktest").toRealPath();
         try {
             Trusted.env = name -> null;
+            // no removal of these tests makes 100000 deletes: one that would has gone down a folder again, and stops there
+            sdlc.util.Fs.deletesAtMost(100_000);
+            long over = sdlc.util.Fs.overCap();
             output(repo);
             reports(repo);
             adapters(repo);
             reactor(repo);
             scenarios(repo);
             alone(repo.resolveSibling(repo.getFileName() + "-alone"));
+            classFiles();
+            removal(repo.resolve("removal"));
+            budgets(repo.resolve("budgets"));
+            mavenHeirs(repo.resolve("heirs-module"));
+            mavenBuild(repo.resolve("heirs-build"), repo.resolve("heirs-build-fixture"));
+            abstractFiles(repo.resolve("heirs"));
+            mavenAbstract(repo.resolve("heirs-maven"), repo.resolve("heirs-fixture"));
+            check("removal: no removal of the self tests of the check made more than 100000 deletes, as a walk that goes down a folder again would", sdlc.util.Fs.overCap() == over);
         } finally {
+            sdlc.util.Fs.deletesAtMost(Long.MAX_VALUE);
             Check.standInTime(false);
             Check.aloneRuns();
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
+            Check.removeLeft();
             try (Stream<Path> s = Files.walk(repo)) {
                 for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
                     p.toFile().setWritable(true);
@@ -827,6 +840,1835 @@ final class CheckTests {
     }
 
     private static final String NEW_CODE = "      A test of code that did not exist before the change cannot fail there for the right reason, so it is not counted either way.\n";
+
+    private static final int PLAIN_CLASS = 0x0021, ABSTRACT_CLASS = 0x0421, INTERFACE = 0x0601;
+
+    // A class file as javac writes its head: the name, the superclass, the access flags and the methods it declares ("()V", no code), with no field
+    // or attribute.
+    private static byte[] classBytes(String name, String sup, int flags, String... methods) throws IOException {
+        String simple = name.substring(name.lastIndexOf('/') + 1);
+        return classFrom(name, sup, flags, (simple.contains("$") ? simple.substring(0, simple.indexOf('$')) : simple) + ".java", methods);
+    }
+
+    // A class file whose SourceFile attribute names source (none where it is null).
+    private static byte[] classFrom(String name, String sup, int flags, String source, String... methods) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        java.io.DataOutputStream d = new java.io.DataOutputStream(b);
+        d.writeInt(0xCAFEBABE);
+        d.writeShort(0);
+        d.writeShort(65);
+        d.writeShort(8 + methods.length);
+        d.writeByte(1);
+        d.writeUTF(name);
+        d.writeByte(7);
+        d.writeShort(1);
+        d.writeByte(1);
+        d.writeUTF(sup);
+        d.writeByte(7);
+        d.writeShort(3);
+        d.writeByte(1);
+        d.writeUTF("()V");
+        for (String m : methods) {
+            d.writeByte(1);
+            d.writeUTF(m);
+        }
+        d.writeByte(1);
+        d.writeUTF("SourceFile");
+        d.writeByte(1);
+        d.writeUTF(source == null ? "" : source);
+        d.writeShort(flags);
+        d.writeShort(2);
+        d.writeShort(4);
+        d.writeShort(0);
+        d.writeShort(0);
+        d.writeShort(methods.length);
+        for (int i = 0; i < methods.length; i++) {
+            d.writeShort(0x0001);
+            d.writeShort(6 + i);
+            d.writeShort(5);
+            d.writeShort(0);
+        }
+        if (source == null) d.writeShort(0);
+        else {
+            d.writeShort(1);
+            d.writeShort(6 + methods.length);
+            d.writeInt(2);
+            d.writeShort(7 + methods.length);
+        }
+        return b.toByteArray();
+    }
+
+    // A class file with two attributes of two bytes: SourceFile, then Signature (as javac writes for a generic class), or the other way round.
+    private static byte[] classSigned(String name, String source, String signature, boolean signatureFirst) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        java.io.DataOutputStream d = new java.io.DataOutputStream(b);
+        d.writeInt(0xCAFEBABE);
+        d.writeShort(0);
+        d.writeShort(65);
+        d.writeShort(9);
+        d.writeByte(1);
+        d.writeUTF(name);
+        d.writeByte(7);
+        d.writeShort(1);
+        d.writeByte(1);
+        d.writeUTF("java/lang/Object");
+        d.writeByte(7);
+        d.writeShort(3);
+        for (String text : new String[] {"SourceFile", source, "Signature", signature}) {
+            d.writeByte(1);
+            d.writeUTF(text);
+        }
+        d.writeShort(PLAIN_CLASS);
+        d.writeShort(2);
+        d.writeShort(4);
+        d.writeShort(0);
+        d.writeShort(0);
+        d.writeShort(0);
+        d.writeShort(2);
+        for (int at : signatureFirst ? new int[] {7, 5} : new int[] {5, 7}) {
+            d.writeShort(at);
+            d.writeInt(2);
+            d.writeShort(at + 1);
+        }
+        return b.toByteArray();
+    }
+
+    private static byte[] resource(Class<?> next, String name) throws IOException {
+        try (java.io.InputStream in = next.getResourceAsStream(name)) {
+            if (in == null) throw new IOException("no " + name + " beside " + next.getName());
+            return in.readAllBytes();
+        }
+    }
+
+    private static void classFiles() throws IOException {
+        String check = sdlc.check.Runners.classFile(resource(Check.class, "Check.class"));
+        check("class files: one javac wrote is read, constants of every kind it uses passed over: its name and superclass", check.startsWith("sdlc/check/Check < java/lang/Object ["));
+        check("class files: an abstract class of the JDK is abstract, with its superclass",
+                sdlc.check.Runners.classFile(resource(java.util.AbstractList.class, "AbstractList.class")).startsWith("java/util/AbstractList < java/util/AbstractCollection abstract ["));
+        check("class files: an interface is told from an abstract class",
+                sdlc.check.Runners.classFile(resource(java.util.List.class, "List.class")).startsWith("java/util/List < java/lang/Object abstract interface ["));
+        byte[] whole = resource(Check.class, "Check.class");
+        boolean refused = true;
+        for (int n = 0; n < whole.length; n++) refused &= sdlc.check.Runners.classFile(java.util.Arrays.copyOf(whole, n)).startsWith("refused: ");
+        check("class files: a class file cut short at any byte is refused, never read in part", refused);
+        check("class files: one with bytes after its end is refused too", sdlc.check.Runners.classFile(java.util.Arrays.copyOf(whole, whole.length + 1)).equals("refused: it goes on after its end"));
+        boolean calm = true;
+        for (int i = 0; i < whole.length; i++) {
+            byte[] bent = whole.clone();
+            bent[i] = (byte) 0xFF;
+            String said = sdlc.check.Runners.classFile(bent);
+            calm &= said != null && !said.isEmpty();
+        }
+        check("class files: a class file with any byte bent is read or refused, without a crash", calm);
+        check("class files: a file that is not a class file is refused by its first bytes",
+                sdlc.check.Runners.classFile("not a class file at all".getBytes(StandardCharsets.UTF_8)).equals("refused: it is not a class file"));
+        check("class files: one larger than 16 MB is refused", sdlc.check.Runners.classFile(java.util.Arrays.copyOf(whole, (16 << 20) + 1)).equals("refused: it is larger than 16 MB"));
+        check("class files: the file a SourceFile attribute names is read, and only from that attribute: not from another attribute of two bytes (a Signature), "
+                + "before or after it; a class file with none has none", sdlc.check.Runners.sourceFile(classSigned("demo/G", "G.java", "Ljava/lang/Object;", false)).equals("G.java")
+                && sdlc.check.Runners.sourceFile(classSigned("demo/G", "G.java", "Ljava/lang/Object;", true)).equals("G.java")
+                && sdlc.check.Runners.sourceFile(classFrom("demo/A", "demo/B", PLAIN_CLASS, null)).equals("none"));
+        check("class files: the head the self tests write is read as javac's", sdlc.check.Runners.classFile(classBytes("demo/A", "demo/B", ABSTRACT_CLASS)).equals("demo/A < demo/B abstract"));
+        check("class files: the names of the methods a class declares are read, not its constructor", sdlc.check.Runners.classFile(classBytes("demo/A", "demo/B", PLAIN_CLASS,
+                "<init>", "check", "zero")).equals("demo/A < demo/B [check, zero]") && sdlc.check.Runners.classFile(whole).contains(" [") && sdlc.check.Runners.classFile(whole).contains(" run,"));
+    }
+
+    // The one removal of a tree: it never throws, opens a folder it cannot enter, never follows a link, stays in the tree, and says whether all is gone.
+    private static void removal(Path r) throws IOException {
+        if (Proc.WINDOWS) return;
+        Path chain = r.resolve("chain"), bottom = chain;
+        for (int i = 0; i < 40; i++) bottom = bottom.resolve("d");
+        write(bottom, "f.txt", "x");
+        long entries = 42, cap = 3 * entries;
+        long[] deletes = {0};
+        sdlc.util.Fs.deleting(p -> {
+            if (++deletes[0] > cap) throw new IllegalStateException("more deletes than three for each entry: a folder was gone down again");
+            return !sdlc.util.Fs.name(p).equals("f.txt");
+        });
+        boolean chained;
+        long started = System.nanoTime();
+        try {
+            chained = sdlc.util.Fs.removeTree(chain);
+        } finally {
+            sdlc.util.Fs.deleting(null);
+        }
+        check("removal: each entry is deleted at most three times and no folder is gone down again: where the file at the bottom of a chain of 40 folders cannot be "
+                + "deleted, the removal ends at once, says the tree is not gone, and leaves the chain (" + deletes[0] + " deletes)", !chained && deletes[0] > 0
+                && deletes[0] <= cap && Files.isRegularFile(bottom.resolve("f.txt")) && System.nanoTime() - started < 10_000_000_000L);
+        Runners_deleteTree(chain);
+        Path tree = r.resolve("tree"), out = r.resolve("outside");
+        write(tree, "a/b/c/deep.txt", "x");
+        write(tree, "ro/file.txt", "x");
+        write(tree, "readable/in/file.txt", "x");
+        write(out, "kept.txt", "x");
+        Files.createSymbolicLink(tree.resolve("a/out"), out);
+        Files.createSymbolicLink(tree.resolve("a/b/outfile"), out.resolve("kept.txt"));
+        rights(tree.resolve("ro/file.txt"), "r--r--r--");
+        rights(tree.resolve("ro"), "r-xr-xr-x");
+        for (String d : new String[] {"a/b/c", "a/b"}) rights(tree.resolve(d), "---------");
+        rights(tree.resolve("readable"), "r--r--r--");
+        rights(out, "r-xr-xr-x");
+        boolean gone = sdlc.util.Fs.removeTree(tree);
+        boolean outLeft = Files.isRegularFile(out.resolve("kept.txt"))
+                && java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(out)).equals("r-xr-xr-x");
+        rights(out, "rwxr-xr-x");
+        check("removal: a tree with folders of no rights, nested, a folder that can be listed and not entered, a read-only folder and file, and links out of it is "
+                + "removed whole; what the links point to "
+                + "is neither removed nor changed", gone && Files.notExists(tree, java.nio.file.LinkOption.NOFOLLOW_LINKS) && outLeft);
+        check("removal: a path that is not there is gone", sdlc.util.Fs.removeTree(r.resolve("never")));
+        Files.createSymbolicLink(r.resolve("link"), out);
+        check("removal: a link given as the tree is removed, never followed", sdlc.util.Fs.removeTree(r.resolve("link")) && Files.isRegularFile(out.resolve("kept.txt")));
+        Path shut = r.resolve("shut"), inside = shut.resolve("tree");
+        write(inside, "x/y.txt", "x");
+        rights(shut, "r-xr-xr-x");
+        boolean said, bound = !Files.isWritable(shut);
+        try {
+            said = sdlc.util.Fs.removeTree(inside);
+        } finally {
+            rights(shut, "rwxr-xr-x");
+        }
+        if (bound) check("removal: where the tree itself cannot be removed (its folder's parent, outside the tree, may not be changed), what it holds is removed, the parent is "
+                + "left as it was, nothing is thrown, and it says so", !said && Files.isDirectory(inside) && Files.notExists(inside.resolve("x")));
+        else check("removal: where the rights of a folder do not bind this process (as root), a tree in a folder without write rights is removed whole and it says so",
+                said && Files.notExists(inside));
+        write(r, "err/x.txt", "x");
+        sdlc.util.Fs.deleting(p -> {
+            throw new StackOverflowError("planted");
+        });
+        boolean threw = false, erred = true;
+        try {
+            erred = sdlc.util.Fs.removeTree(r.resolve("err"));
+        } catch (Throwable e) {
+            threw = true;
+        } finally {
+            sdlc.util.Fs.deleting(null);
+        }
+        check("removal: what the file system throws, an error too, does not leave it: it says the tree is not gone", !threw && !erred && Files.isRegularFile(r.resolve("err/x.txt")));
+        check("removal: past its deadline it stops, leaves the rest and says so", !sdlc.util.Fs.removeTree(r.resolve("err"), 0, () -> 1)
+                && Files.isRegularFile(r.resolve("err/x.txt")));
+        Runners_deleteTree(r);
+    }
+
+    // A real process held to a budget: cut short by it, it marks the budget cut; a process that runs out of its own time does not.
+    private static void budgets(Path r) throws IOException {
+        if (Proc.WINDOWS) return;
+        Files.createDirectories(r);
+        if (Proc.run(r, "sleep", "0").code() == 127) {
+            System.out.println("(the budget of a real process was not tested: sleep is not on the PATH)");
+            return;
+        }
+        Proc.Budget tight = new Proc.Budget(System.nanoTime() + 2_000_000_000L, 1, System::nanoTime);
+        Proc slept = Proc.within(tight, () -> Proc.runWithEnv(r, Map.of(), null, 60, "sleep", "30"));
+        Proc.Budget loose = new Proc.Budget(System.nanoTime() + 600_000_000_000L, 1, System::nanoTime);
+        Proc own = Proc.within(loose, () -> Proc.runWithEnv(r, Map.of(), null, 1, "sleep", "30"));
+        check("budget: a real process given less than its own time by the budget, and cut by it, marks the budget cut; one cut by its own time does not",
+                slept.code() == 124 && tight.cut() && own.code() == 124 && !loose.cut());
+        Runners_deleteTree(r);
+    }
+
+    private static final String HEIRS = "a/src/test/java/demo/";
+    private static final String LOOK = "why: the test files that extend it, if its class is abstract, were not looked for: ";
+
+    private static void classes(Path m) throws IOException {
+        Path t = m.resolve("a/target/test-classes/demo");
+        Files.createDirectories(t);
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", ABSTRACT_CLASS));
+        Files.write(t.resolve("ACalcTest.class"), classBytes("demo/ACalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("MidCalcTest.class"), classBytes("demo/MidCalcTest", "demo/AbstractCalcTest", ABSTRACT_CLASS));
+        Files.write(t.resolve("BCalcTest.class"), classBytes("demo/BCalcTest", "demo/MidCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("Helper.class"), classBytes("demo/Helper", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("Outer$ImplTest.class"), classBytes("demo/Outer$ImplTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("README.class"), "not a class file\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String heirsOf(Path m, String file) {
+        return sdlc.check.Runners.mavenHeirs(m, file, java.util.Set.of());
+    }
+
+    // The lookup of the files that extend an abstract file, in what is compiled in a checkout: the rules of what counts, and every refusal.
+    private static void mavenHeirs(Path m) throws IOException {
+        if (Proc.WINDOWS) return;
+        write(m, "pom.xml", "<project><modules><module>a</module><module>b</module></modules></project>\n");
+        write(m, "a/pom.xml", "<project/>\n");
+        write(m, "b/pom.xml", "<project/>\n");
+        for (String s : new String[] {"AbstractCalcTest", "ACalcTest", "MidCalcTest", "BCalcTest", "Helper", "Outer"}) write(m, HEIRS + s + ".java", "package demo;\n");
+        write(m, "b/src/test/java/demo/ACalcTest.java", "package demo;\n");
+        Files.createDirectories(m.resolve("b/target/test-classes/demo"));
+        Files.write(m.resolve("b/target/test-classes/demo/ACalcTest.class"), classBytes("demo/ACalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        classes(m);
+        Path t = m.resolve("a/target/test-classes/demo");
+        String file = HEIRS + "AbstractCalcTest.java", why = "why: it declares an abstract class, whose tests run only in the classes that extend it, and ";
+        String every = HEIRS + "ACalcTest.java demo.ACalcTest [" + HEIRS + "AbstractCalcTest.java]; " + HEIRS + "BCalcTest.java demo.BCalcTest [" + HEIRS + "MidCalcTest.java, " + HEIRS
+                + "AbstractCalcTest.java]";
+        check("abstract heirs: the test files of its module whose top-level class is not abstract and extends it, directly or through another class, with the files between; "
+                + "not a nested class, a class whose file is not named as a test, a class file without a source, a file that is not a class file, nor a class of another module",
+                heirsOf(m, file).equals(every));
+        check("abstract heirs: a file of the change among them is set apart: not run for it, and the others are",
+                sdlc.check.Runners.mavenHeirs(m, file, java.util.Set.of(HEIRS + "ACalcTest.java")).equals(HEIRS + "BCalcTest.java demo.BCalcTest [" + HEIRS + "MidCalcTest.java, "
+                        + HEIRS + "AbstractCalcTest.java]"));
+        check("abstract heirs: where every one of them is a file of the change, none is run and no reason is given, for they extend it",
+                sdlc.check.Runners.mavenHeirs(m, file, java.util.Set.of(HEIRS + "ACalcTest.java", HEIRS + "BCalcTest.java")).equals("apart"));
+        Files.write(t.resolve("ACalcTest.class"), classBytes("demo/ACalcTest", "demo/Helper", PLAIN_CLASS));
+        Files.write(t.resolve("Helper.class"), classBytes("demo/Helper", "demo/AbstractCalcTest", ABSTRACT_CLASS));
+        check("abstract heirs: through a class whose file is not named as a test too", heirsOf(m, file).equals(HEIRS + "ACalcTest.java demo.ACalcTest [" + HEIRS
+                + "Helper.java, " + HEIRS + "AbstractCalcTest.java]; " + HEIRS + "BCalcTest.java demo.BCalcTest [" + HEIRS + "MidCalcTest.java, " + HEIRS + "AbstractCalcTest.java]"));
+        Files.write(t.resolve("BCalcTest.class"), classBytes("demo/BCalcTest", "demo/MidCalcTest", PLAIN_CLASS, "<init>", "check"));
+        check("abstract heirs: with the names of the methods each class of the chain declares", heirsOf(m, file).contains("BCalcTest.java=[check], "));
+        classes(m);
+        check("abstract heirs: a file whose class is abstract but extended by none of them is not a file they run", heirsOf(m, HEIRS + "MidCalcTest.java")
+                .equals(HEIRS + "BCalcTest.java demo.BCalcTest [" + HEIRS + "MidCalcTest.java, " + HEIRS + "AbstractCalcTest.java]"));
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", PLAIN_CLASS));
+        boolean concrete = heirsOf(m, file).equals("concrete");
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", INTERFACE));
+        boolean face = heirsOf(m, file).equals("concrete");
+        Files.write(t.resolve("AbstractCalcTest.class"), java.util.Arrays.copyOf(classBytes("demo/AbstractCalcTest", "java/lang/Object", ABSTRACT_CLASS), 30));
+        String cutOwn = heirsOf(m, file);
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/Other", "java/lang/Object", ABSTRACT_CLASS));
+        String misnamedOwn = heirsOf(m, file);
+        Files.delete(t.resolve("AbstractCalcTest.class"));
+        String absent = heirsOf(m, file);
+        check("abstract heirs: a class that is not abstract, or an interface, is not followed and needs no reason", concrete && face);
+        check("abstract heirs: a file not compiled under its name, or whose own class file cannot be read or names another class, is not followed, and the line says why",
+                cutOwn.equals(LOOK + "its class file cannot be read (demo/AbstractCalcTest.class: it ends early)")
+                && misnamedOwn.equals(LOOK + "its class file cannot be read (demo/AbstractCalcTest.class: it names itself as another class)")
+                && absent.equals(LOOK + "the check's build wrote no class file for it under target/test-classes (the build may write its classes elsewhere, such as a "
+                        + "testOutputDirectory of the pom)"));
+        classes(m);
+        Files.delete(t.resolve("ACalcTest.class"));
+        Files.delete(t.resolve("BCalcTest.class"));
+        check("abstract heirs: where only a class Surefire does not run by its name (a nested class of a file not named as a test, a class not named as one) or a "
+                + "class of another module extends it, nothing runs it, and why", heirsOf(m, file).equals(why + "no test class of its module extends it (a class of another "
+                        + "module is not looked for)"));
+        classes(m);
+        for (int i = 0; i < 18; i++) {
+            write(m, HEIRS + "S" + i + "Test.java", "package demo;\n");
+            Files.write(t.resolve("S" + i + "Test.class"), classBytes("demo/S" + i + "Test", "demo/AbstractCalcTest", PLAIN_CLASS));
+        }
+        boolean twenty = heirsOf(m, file).split("; ").length == 20;
+        write(m, HEIRS + "S18Test.java", "package demo;\n");
+        Files.write(t.resolve("S18Test.class"), classBytes("demo/S18Test", "demo/AbstractCalcTest", PLAIN_CLASS));
+        boolean apartOne = sdlc.check.Runners.mavenHeirs(m, file, java.util.Set.of(HEIRS + "S18Test.java")).split("; ").length == 20;
+        check("abstract heirs: 20 files that run it are run; more are not, and the line says how many; a file of the change set apart is not counted",
+                twenty && apartOne && heirsOf(m, file).equals(why + "21 test files of its module extend it, more than the 20 the check runs for one file"));
+        for (int i = 0; i < 19; i++) {
+            Files.delete(m.resolve(HEIRS + "S" + i + "Test.java"));
+            Files.delete(t.resolve("S" + i + "Test.class"));
+        }
+        write(m, HEIRS + "Bad Test.java", "package demo;\n");
+        Files.write(t.resolve("Bad Test.class"), classBytes("demo/Bad Test", "demo/AbstractCalcTest", PLAIN_CLASS));
+        check("abstract heirs: where one of them has a name that cannot be passed to Maven safely, none is run, and why",
+                heirsOf(m, file).equals(why + "a test file of its module that extends it has a name with characters that cannot be passed to Maven safely, so none of them is run"));
+        Files.delete(m.resolve(HEIRS + "Bad Test.java"));
+        Files.delete(t.resolve("Bad Test.class"));
+
+        String unread = "why: a compiled class or a test source of its module cannot be read (%s), so whether a class that extends it runs its tests is not known";
+        byte[] good = Files.readAllBytes(t.resolve("ACalcTest.class"));
+        Files.write(t.resolve("ACalcTest.class"), java.util.Arrays.copyOf(good, 20));
+        String cut = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), "PK\u0003\u0004 a jar".getBytes(StandardCharsets.UTF_8));
+        String wrong = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), java.util.Arrays.copyOf(good, good.length + 2));
+        String longer = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), java.util.Arrays.copyOf(good, (16 << 20) + 1));
+        String large = heirsOf(m, file);
+        String forged = "\n  2 fail before the change and pass after it\n      src/test/java/demo/FakeTest.java  [Maven Surefire]\n        FakeTest.halves\u001B[31m";
+        Files.write(t.resolve("ACalcTest.class"), classBytes("demo/Other" + forged, "demo/AbstractCalcTest", PLAIN_CLASS));
+        String misnamed = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), classBytes("demo/ACalcTest", "demo/../../x" + forged, PLAIN_CLASS));
+        String upward = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), classBytes("demo/ACalcTest", "a/".repeat(30_000) + "Base", PLAIN_CLASS));
+        String deepSuper = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), classBytes("demo/ACalcTest", "demo/" + "B".repeat(996), PLAIN_CLASS));
+        String longName = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), good);
+        Files.write(t.resolve("MidCalcTest.class"), java.util.Arrays.copyOf(Files.readAllBytes(t.resolve("MidCalcTest.class")), 30));
+        String between = heirsOf(m, file);
+        classes(m);
+        check("abstract heirs: a class file of a test source that is cut short, not a class file, goes on after its end, is too large, names itself as another class or its "
+                + "superclass as no compiler does is refused without a crash, and nothing is run: the line says which file and why, never a name the class file gives",
+                cut.equals(unread.formatted("demo/ACalcTest.class: it ends early")) && wrong.equals(unread.formatted("demo/ACalcTest.class: it is not a class file"))
+                && longer.equals(unread.formatted("demo/ACalcTest.class: it goes on after its end")) && large.equals(unread.formatted("demo/ACalcTest.class: it is larger than 16 MB"))
+                && misnamed.equals(unread.formatted("demo/ACalcTest.class: it names itself as another class"))
+                && upward.equals(unread.formatted("demo/ACalcTest.class: it names its superclass in a way no compiler writes"))
+                && between.equals(unread.formatted("demo/MidCalcTest.class: it ends early")));
+        check("abstract heirs: a superclass named in 30000 parts, or longer than 1000 characters, is refused as no compiler's name, by a loop that costs no more than its "
+                + "length, without a crash", deepSuper.equals(unread.formatted("demo/ACalcTest.class: it names its superclass in a way no compiler writes"))
+                && longName.equals(unread.formatted("demo/ACalcTest.class: it names its superclass in a way no compiler writes")));
+        Files.write(t.resolve("BCalcTest.class"), classFrom("demo/BCalcTest", "demo/MidCalcTest", PLAIN_CLASS, "Other.java"));
+        String other = heirsOf(m, file);
+        Files.write(t.resolve("BCalcTest.class"), classFrom("demo/BCalcTest", "demo/MidCalcTest", PLAIN_CLASS, null));
+        String noSource = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), classFrom("demo/ACalcTest", "demo/AbstractCalcTest", PLAIN_CLASS, "Other.java"));
+        String noneLeft = heirsOf(m, file);
+        Files.write(t.resolve("ACalcTest.class"), classFrom("demo/ACalcTest", "demo/AbstractCalcTest", PLAIN_CLASS, null));
+        String nameless = heirsOf(m, file);
+        classes(m);
+        String passed = "notes [the class file demo/BCalcTest.class of the module of " + file + ": not judged, as its SourceFile attribute does not name the test file of its "
+                + "name: the class was compiled from another source]; ";
+        check("abstract heirs: a class whose class file says it was compiled from another source is not judged under the file of its name: Not checked says so, and "
+                + "the others are judged", other.equals(passed + "unjudged demo/BCalcTest.class; " + HEIRS + "ACalcTest.java demo.ACalcTest [" + HEIRS + "AbstractCalcTest.java]"));
+        check("abstract heirs: a class whose class file names no source is not judged either, and Not checked says that the check cannot tell which file it was "
+                + "compiled from", noSource.equals("notes [the class file demo/BCalcTest.class of the module of " + file + ": not judged, as it does not name its source (the "
+                        + "tests are compiled without source names), so the check cannot tell which file it was compiled from]; unjudged demo/BCalcTest.class; " + HEIRS
+                        + "ACalcTest.java demo.ACalcTest [" + HEIRS + "AbstractCalcTest.java]"));
+        Files.write(t.resolve("ZCalcTest.class"), classBytes("demo/ZCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        String sourceless = heirsOf(m, file);
+        Files.delete(t.resolve("ZCalcTest.class"));
+        Files.createDirectories(t.resolveSibling("other"));
+        Files.write(t.resolveSibling("other").resolve("BCalcTest.class"), classFrom("other/BCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS, "BCalcTest.java"));
+        String astray = heirsOf(m, file);
+        Runners_deleteTree(t.resolveSibling("other"));
+        Files.write(t.resolve("ACalcTest$Inner.class"), classBytes("demo/ACalcTest$Inner", "demo/AbstractCalcTest", PLAIN_CLASS));
+        String inner = heirsOf(m, file);
+        String innerApart = sdlc.check.Runners.mavenHeirs(m, file, java.util.Set.of(HEIRS + "ACalcTest.java"));
+        Files.delete(t.resolve("ACalcTest$Inner.class"));
+        String of = "notes [the class file %s of the module of " + file + ": not judged, as %s]; unjudged %s; ";
+        check("abstract heirs: every class file of the module whose class extends it is found, in any package folder: one with no test file of its name in the folder of "
+                + "its package is not judged, and Not checked names it, with the file its SourceFile names where there is one",
+                sourceless.equals(of.formatted("demo/ZCalcTest.class", "no test file of its name is in the folder of its package (a source that declares another package "
+                        + "than its folder is compiled there)", "demo/ZCalcTest.class") + every)
+                && astray.equals(of.formatted("other/BCalcTest.class (its SourceFile names BCalcTest.java, the name of " + HEIRS + "BCalcTest.java)", "no test file of its name "
+                        + "is in the folder of its package (a source that declares another package than its folder is compiled there)", "other/BCalcTest.class") + every));
+        check("abstract heirs: a nested class that extends it is not judged, and Not checked names it; one in a file of the change is run by its file",
+                inner.equals(of.formatted("demo/ACalcTest$Inner.class", "it is a nested class: the check judges the top-level class of a test file only",
+                        "demo/ACalcTest$Inner.class") + every)
+                && innerApart.equals(HEIRS + "BCalcTest.java demo.BCalcTest [" + HEIRS + "MidCalcTest.java, " + HEIRS + "AbstractCalcTest.java]"));
+        check("abstract heirs: and where no class that extends it names its source, the line says so", nameless.equals("why: it declares an abstract class, whose tests run "
+                + "only in the classes that extend it, and the class files of the classes that extend it do not name their source (the tests are compiled without source "
+                + "names), so the check cannot tell which file each was compiled from, and none is judged"));
+        Proc.Budget gone = new Proc.Budget(0, 10, () -> 1);
+        check("abstract heirs: the walk of the test sources looks at the clock: where the time is gone, it stops, says why, and the budget is cut",
+                sdlc.check.Runners.mavenHeirs(m, file, gone).equals("why: a compiled class or a test source of its module cannot be read (the time ran out while they were "
+                        + "read), so whether a class that extends it runs its tests is not known") && gone.cut());
+        check("abstract heirs: where no other extends it, the line says why", noneLeft.equals("why: it declares an abstract class, whose tests run only in the classes that "
+                + "extend it, and the class that extends it in a test file of its module was compiled from another source, so it is not judged under that file"));
+        String oddName = "X\u001B[31m‮Test";
+        Path odd;
+        try {
+            odd = m.resolve(HEIRS + oddName + ".java");
+        } catch (java.nio.file.InvalidPathException e) { // no locale: file names are ASCII
+            oddName = "X\u001B[31mTest";
+            odd = m.resolve(HEIRS + oddName + ".java");
+        }
+        Path oddClass = t.resolve(oddName + ".class");
+        Files.writeString(odd, "package demo;\n");
+        Files.write(oddClass, "junk".getBytes(StandardCharsets.UTF_8));
+        String byPath = heirsOf(m, file);
+        Files.delete(odd);
+        Files.delete(oddClass);
+        check("abstract heirs: a path is shown on one line, without control or format characters",
+                byPath.startsWith("why: a compiled class or a test source of its module cannot be read (demo/X?[31m") && byPath.contains("Test.class: it is not a class file)")
+                && byPath.chars().noneMatch(c -> Character.isISOControl(c) || Character.getType(c) == Character.FORMAT));
+        Files.createSymbolicLink(m.resolve(HEIRS + "LinkCalcTest.java"), m.resolve(HEIRS + "ACalcTest.java"));
+        Files.write(t.resolve("LinkCalcTest.class"), classBytes("demo/LinkCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        check("abstract heirs: a test source that is a link is no source: its class is not run, and Not checked names it", heirsOf(m, file).equals("notes [the class file "
+                + "demo/LinkCalcTest.class of the module of " + file + ": not judged, as its test file is a link, which the check does not read through]; unjudged "
+                + "demo/LinkCalcTest.class; " + every));
+        Files.delete(m.resolve(HEIRS + "LinkCalcTest.java"));
+        Files.delete(t.resolve("LinkCalcTest.class"));
+        Path midSource = m.resolve(HEIRS + "MidCalcTest.java"), kept = m.resolve("MidCalcTest.kept");
+        Files.move(midSource, kept);
+        Files.createSymbolicLink(midSource, kept);
+        check("abstract heirs: a class between whose source is a link is not followed: what extends the file through it is not run, and Not checked names it",
+                heirsOf(m, file).equals("notes [the class file demo/BCalcTest.class of the module of " + file + ": not judged, as a class between it and the class of that "
+                        + "file has no test file of its name that is not a link]; unjudged demo/BCalcTest.class; " + HEIRS + "ACalcTest.java demo.ACalcTest [" + HEIRS
+                        + "AbstractCalcTest.java]"));
+        Files.delete(midSource);
+        Files.move(kept, midSource);
+        Path deep = m.resolve("deep");
+        Files.move(t, deep);
+        Files.createSymbolicLink(t, deep);
+        String deeper = heirsOf(m, file);
+        Files.delete(t);
+        Files.move(deep, t);
+        check("abstract heirs: a class file reached through a link deeper in the compiled classes is not read, and the line says why",
+                deeper.equals(LOOK + "its class file cannot be read (demo/AbstractCalcTest.class: it is reached through a link)"));
+        Path compiled = m.resolve("a/target/test-classes"), elsewhere = m.resolve("elsewhere");
+        Files.move(compiled, elsewhere);
+        Files.createSymbolicLink(compiled, elsewhere);
+        String behind = LOOK + "there are no compiled tests under target/test-classes of its module, or they are behind a link";
+        boolean linkedClasses = heirsOf(m, file).equals(behind);
+        Files.delete(compiled);
+        Files.createDirectories(m.resolve("a/target2"));
+        Files.move(elsewhere, m.resolve("a/target2/test-classes"));
+        Files.move(m.resolve("a/target"), m.resolve("a/target-old"));
+        Files.createSymbolicLink(m.resolve("a/target"), m.resolve("a/target2"));
+        boolean linkedTarget = heirsOf(m, file).equals(behind);
+        check("abstract heirs: compiled classes behind a link are not read, and the line says why", linkedClasses && linkedTarget);
+        try (Stream<Path> s = Files.walk(m)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+        }
+    }
+
+    // Each case is "name:how" (pass, fail or skip) of a Surefire report of one class, or "Class::name:how" for a case of another class in it.
+    private static String surefire(String cls, String... cases) {
+        StringBuilder out = new StringBuilder("<testsuite name=\"" + cls + "\">\n");
+        for (String c : cases) {
+            String in = c.contains("::") ? c.substring(0, c.indexOf("::")) : cls, rest = c.contains("::") ? c.substring(c.indexOf("::") + 2) : c;
+            String name = rest.substring(0, rest.lastIndexOf(':')), how = rest.substring(rest.lastIndexOf(':') + 1);
+            out.append("  <testcase name=\"").append(name).append("\" classname=\"").append(in).append("\">")
+                    .append(how.equals("fail") ? "<failure message=\"expected: &lt;2&gt; but was: &lt;1&gt;\" type=\"org.opentest4j.AssertionFailedError\">x</failure>"
+                            : how.equals("skip") ? "<skipped/>" : "")
+                    .append("</testcase>\n");
+        }
+        return out.append("</testsuite>\n").toString();
+    }
+
+    private static final String INNER = "demo.AbstractCalcTest$InnerTest::";
+
+    // A stand-in for Maven made of sh and git alone: it logs each call, and puts in place the classes it "compiled", kept in a repository of fixtures
+    // (under out/ where the build is relocated), as the ref named by the abstract file as the side has it; for test, it puts the report kept for each
+    // class it is asked to run, by the code and the abstract file as the side has them.
+    private static final String MVNW = """
+            #!/bin/sh
+            fix='%s'
+            code=none
+            if [ -f src/main/code.txt ]; then read -r code < src/main/code.txt; fi
+            variant=plain
+            while IFS= read -r line || [ -n "$line" ]; do case $line in '// v: '*) variant=${line#// v: } ;; esac; done < src/test/java/demo/AbstractCalcTest.java
+            tests=
+            goal=
+            for a in "$@"; do case $a in -Dtest=*) tests=${a#-Dtest=} ;; test|test-compile|process-test-resources) goal=$a ;; esac; done
+            printf '%%s %%s\\n' "$goal" "$tests" >> "$fix/calls.log"
+            if [ "$goal" = process-test-resources ]; then
+              if [ -f forged ] || [ -f only-forged ]; then git --git-dir="$fix/.git" --work-tree=. checkout -q -f forged -- target/test-classes || exit 1; fi
+              if [ -f early-junk ]; then git --git-dir="$fix/.git" --work-tree=. checkout -q -f junk -- target/test-classes || exit 1; fi
+              if [ -f early-own ]; then git --git-dir="$fix/.git" --work-tree=. checkout -q -f main -- target/test-classes || exit 1; fi
+              exit 0
+            fi
+            if [ -f unbuildable ] || { [ -f src/test/java/demo/NewThingTest.java ] && [ "$code" != fixed ]; }; then echo "[ERROR] COMPILATION ERROR"; exit 1; fi
+            ref=main
+            case $variant in c-*) ref=concrete ;; esac
+            if [ -f only-forged ]; then ref=alone; fi
+            to=.
+            if [ -f relocated ]; then to=out; fi
+            git --git-dir="$fix/.git" --work-tree=. checkout -q -f main -- target/surefire-reports || exit 1
+            git --git-dir="$fix/.git" --work-tree="$to" checkout -q -f "$ref" -- target/test-classes || exit 1
+            [ "$goal" = test ] || exit 0
+            status=0
+            IFS=,
+            for t in $tests; do
+              r="HEAD:reports/$code-$variant/$t.xml"
+              git --git-dir="$fix/.git" cat-file -e "$r" 2>/dev/null || continue
+              git --git-dir="$fix/.git" cat-file blob "$r" > "target/surefire-reports/TEST-$t.xml"
+              while IFS= read -r line || [ -n "$line" ]; do case $line in *'<failure'*) status=1 ;; esac; done < "target/surefire-reports/TEST-$t.xml"
+            done
+            [ "$status" = 0 ] || echo "[ERROR] There are test failures."
+            exit "$status"
+            """;
+
+    private static void fixtures(Path fix, Map<String, String[][]> reports) throws IOException {
+        Path t = fix.resolve("target/test-classes/demo");
+        Files.createDirectories(t);
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", ABSTRACT_CLASS));
+        Files.write(t.resolve("ACalcTest.class"), classBytes("demo/ACalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("BCalcTest.class"), classBytes("demo/BCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("DCalcTest.class"), classBytes("demo/DCalcTest", "demo/MidCalcTest", PLAIN_CLASS));
+        write(fix, "target/surefire-reports/.kept", "");
+        for (Map.Entry<String, String[][]> e : reports.entrySet()) {
+            write(fix, "reports/" + e.getKey() + "/demo.ACalcTest.xml", surefire("demo.ACalcTest", e.getValue()[0]));
+            write(fix, "reports/" + e.getKey() + "/demo.BCalcTest.xml", surefire("demo.BCalcTest", e.getValue()[1]));
+        }
+        git(fix, "init", "-q", "-b", "main");
+        commit(fix, "fixtures");
+        git(fix, "checkout", "-q", "-b", "concrete");
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", PLAIN_CLASS));
+        commit(fix, "the class concrete");
+        // a class file kept among the test resources, copied before the compiler runs: a class whose source declares another
+        git(fix, "checkout", "-q", "main");
+        git(fix, "checkout", "-q", "-b", "forged");
+        for (String c : new String[] {"AbstractCalcTest", "ACalcTest", "BCalcTest", "DCalcTest"}) Files.delete(t.resolve(c + ".class"));
+        Files.write(t.resolve("CCalcTest.class"), classBytes("demo/CCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("MidCalcTest.class"), classBytes("demo/MidCalcTest", "demo/AbstractCalcTest", ABSTRACT_CLASS));
+        commit(fix, "class files among the test resources");
+        git(fix, "checkout", "-q", "main");
+        git(fix, "checkout", "-q", "-b", "alone");
+        for (String c : new String[] {"ACalcTest", "BCalcTest", "DCalcTest"}) Files.delete(t.resolve(c + ".class"));
+        commit(fix, "only the abstract class compiled");
+        // a file the compiler writes over, put there before it ran: junk where the class file of a test source will be
+        git(fix, "checkout", "-q", "main");
+        git(fix, "checkout", "-q", "-b", "junk");
+        for (String c : new String[] {"AbstractCalcTest", "BCalcTest", "DCalcTest"}) Files.delete(t.resolve(c + ".class"));
+        Files.write(t.resolve("ACalcTest.class"), "junk".getBytes(StandardCharsets.UTF_8));
+        commit(fix, "junk where a class file will be");
+        git(fix, "checkout", "-q", "main");
+    }
+
+    // The build pass B makes, through the real Maven runner and the stand-in for Maven: what it reads, and what it never reads.
+    private static void mavenBuild(Path m, Path fix) throws IOException {
+        if (Proc.WINDOWS) return;
+        fixtures(fix, Map.of());
+        Path log = fix.resolve("calls.log");
+        write(m, "mvnw", MVNW.formatted(fix.toString()));
+        write(m, "pom.xml", "<project/>\n");
+        write(m, "out/.kept", "");
+        String file = "src/test/java/demo/AbstractCalcTest.java";
+        write(m, file, "package demo;\n\nabstract class AbstractCalcTest {}\n// v: plain\n");
+        for (String c : new String[] {"ACalcTest", "BCalcTest", "CCalcTest"}) write(m, "src/test/java/demo/" + c + ".java", "package demo;\n\nclass " + c + " extends AbstractCalcTest {}\n");
+        Path t = m.resolve("target/test-classes/demo");
+        Files.createDirectories(t);
+        Files.write(t.resolve("CCalcTest.class"), classBytes("demo/CCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        String both = "src/test/java/demo/ACalcTest.java demo.ACalcTest [" + file + "]; src/test/java/demo/BCalcTest.java demo.BCalcTest [" + file + "]";
+        check("abstract build: before reading, the test classes are removed and built again by one Maven call that compiles the tests and runs none: a class file "
+                + "an earlier build left (CCalcTest) is not read", sdlc.check.Runners.mavenAbstracts(m, file).equals("maybe; " + both)
+                && Files.readString(log).equals("process-test-resources \ntest-compile \n") && Files.notExists(t.resolve("CCalcTest.class")));
+        write(m, "forged", "");
+        String forged = sdlc.check.Runners.mavenAbstracts(m, file);
+        Files.delete(m.resolve("forged"));
+        check("abstract build: a class file the build put there before the compiler ran (a test resource), here of a test source that declares another class, is not "
+                + "read: it is not taken for a file that extends the abstract file, and the others are; it is named as not read, and as not judged",
+                forged.startsWith("maybe; notes [the class file demo/CCalcTest.class of the module of " + file + ": not read, as it was under target/test-classes before the "
+                        + "tests were compiled, and the compiler did not write it: whether its test file runs the tests of that file is not known")
+                && forged.contains("; unjudged demo/CCalcTest.class") && forged.endsWith("; " + both));
+        write(m, "early-junk", "");
+        String junk = sdlc.check.Runners.mavenAbstracts(m, file);
+        Files.delete(m.resolve("early-junk"));
+        check("abstract build: a file put there before the compiler ran, whose bytes the compiler then changed, was written by the compiler: it is read, and its class "
+                + "is judged", junk.equals("maybe; " + both));
+        Files.delete(log);
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong();
+        java.util.List<String> given = new java.util.ArrayList<>();
+        Proc.watchStarts(advancing(now, 95, given));
+        String short_;
+        try {
+            short_ = Proc.within(new Proc.Budget(100_000_000_000L, 10, now::get), () -> sdlc.check.Runners.mavenAbstracts(m, file));
+        } finally {
+            Proc.watchStarts(null);
+        }
+        check("abstract build: under a time to end by, each Maven call is given the time left at its start, and none starts with less than 10 s left: the line says "
+                + "why " + given, short_.equals("maybe; " + LOOK + "the check's build of its module (test-compile) was not made in the time it had")
+                && given.equals(java.util.List.of("100 of 100 left", "0 of 5 left")) && Files.readString(log).equals("process-test-resources \n"));
+        now.set(0);
+        given.clear();
+        Proc.watchStarts(advancing(now, 100, given));
+        String spent;
+        write(m, "forged", "");
+        try {
+            spent = Proc.within(new Proc.Budget(100_000_000_000L, 10, now::get), () -> sdlc.check.Runners.mavenAbstracts(m, file));
+        } finally {
+            Proc.watchStarts(null);
+            Files.delete(m.resolve("forged"));
+        }
+        check("abstract build: the reading of the compiled tests looks at the clock too: where the time is gone, it stops, and the line says why",
+                spent.equals("maybe; " + LOOK + "the time ran out while its compiled tests were read") && given.equals(java.util.List.of("100 of 100 left")));
+        write(m, "early-own", "");
+        String own = sdlc.check.Runners.mavenAbstracts(m, file);
+        Files.delete(m.resolve("early-own"));
+        check("abstract build: where the abstract file's own class file was put there before the compiler ran, with the bytes the compiler writes, it is not read, and the "
+                + "line says why", own.equals("maybe; " + LOOK + "its class file cannot be read (demo/AbstractCalcTest.class: it was there before the tests were compiled (a test "
+                        + "resource, or a step of the build before the compiler, put it there), so the compiler did not write it)"));
+        sdlc.check.Runners.hashCaps(2, 512L << 20);
+        String many = sdlc.check.Runners.mavenAbstracts(m, file);
+        sdlc.check.Runners.hashCaps(100_000, 10);
+        String large = sdlc.check.Runners.mavenAbstracts(m, file);
+        sdlc.check.Runners.hashCaps(100_000, 512L << 20);
+        Path hashed = m.resolve("hashed");
+        for (int i = 0; i < 3; i++) write(hashed, "empty" + i + ".class", "");
+        String walked = sdlc.check.Runners.hashing(m, hashed, new Proc.Budget(0, 10, () -> 1));
+        Runners_deleteTree(hashed);
+        Files.createDirectories(hashed);
+        Files.write(hashed.resolve("big.class"), new byte[200_000]);
+        java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        String read = sdlc.check.Runners.hashing(m, hashed, new Proc.Budget(10, 10, () -> reads.getAndIncrement() < 2 ? 0 : 10));
+        String free = sdlc.check.Runners.hashing(m, hashed, null);
+        Runners_deleteTree(hashed);
+        check("abstract build: the hashing of the compiled tests looks at the clock for each file (here only empty files, none read) and while a file is read (here "
+                + "one file, the time gone after its first block)", walked.equals("the time ran out while its compiled tests were read")
+                && read.equals("the time ran out while its compiled tests were read") && free.equals("hashed 1"));
+        check("abstract build: compiled tests of more files or bytes than the check hashes are not read, and the line says why",
+                many.equals("maybe; " + LOOK + "its compiled tests are more than 2 files") && large.equals("maybe; " + LOOK + "its compiled tests are more than 10 bytes"));
+        write(m, "we ird/pom.xml", "<project/>\n");
+        write(m, "we ird/" + file, "package demo;\n\nabstract class AbstractCalcTest {}\n");
+        String weird = sdlc.check.Runners.mavenAbstracts(m, "we ird/" + file);
+        Runners_deleteTree(m.resolve("we ird"));
+        check("abstract build: a module whose folder cannot be passed to Maven safely is not built, and the line says why",
+                weird.equals("maybe; " + LOOK + "its module folder has characters that cannot be passed to Maven safely"));
+        write(m, "test/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n");
+        String outside = sdlc.check.Runners.mavenAbstracts(m, "test/demo/AbstractCalcTest.java");
+        Runners_deleteTree(m.resolve("test"));
+        check("abstract build: a file not under src/test/java of a module (as a file moved by the change, or of a module whose pom.xml the change adds, was before "
+                + "it) is not built, and the line says why, not that its class is not abstract",
+                outside.equals("no; " + LOOK + "it is not under src/test/java/ of a module with a pom.xml"));
+        write(m, "src/test/java/demo/MidCalcTest.java", "package demo;\n\nabstract class MidCalcTest extends AbstractCalcTest {}\n");
+        write(m, "src/test/java/demo/DCalcTest.java", "package demo;\n\nclass DCalcTest extends MidCalcTest {}\n");
+        write(m, "forged", "");
+        String between = sdlc.check.Runners.mavenAbstracts(m, file);
+        Files.delete(m.resolve("forged"));
+        Files.delete(m.resolve("src/test/java/demo/MidCalcTest.java"));
+        Files.delete(m.resolve("src/test/java/demo/DCalcTest.java"));
+        check("abstract build: such a class file between a class and the abstract file makes nothing be run for the abstract file, and the line says why",
+                between.equals("maybe; why: a compiled class or a test source of its module cannot be read (demo/MidCalcTest.class: it was there before the tests were compiled "
+                        + "(a test resource, or a step of the build before the compiler, put it there), so the compiler did not write it), so whether a class that extends it "
+                        + "runs its tests is not known"));
+        write(m, "only-forged", "");
+        String alone = sdlc.check.Runners.mavenAbstracts(m, file);
+        Files.delete(m.resolve("only-forged"));
+        check("abstract build: and where such a class file is the only file that seems to extend it, nothing is run, and the line says why", alone.equals("maybe; why: it declares "
+                + "an abstract class, whose tests run only in the classes that extend it, and the class file of a test source of its module (demo/CCalcTest.class) was there before "
+                + "the tests were compiled (a test resource, or a step of the build before the compiler, put it there), so the compiler did not write it, and it is not read"));
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", PLAIN_CLASS));
+        check("abstract build: whether to build is asked of what is compiled now, which only keeps the check from building where a class file says the class is "
+                + "not abstract; what the build wrote decides", sdlc.check.Runners.mavenAbstracts(m, file).equals("no; " + both));
+        Files.delete(log);
+        Runners_deleteTree(m.resolve("target"));
+        Files.createDirectories(t);
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", ABSTRACT_CLASS));
+        Files.write(t.resolve("CCalcTest.class"), classBytes("demo/CCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        write(m, "relocated", "");
+        check("abstract build: where the build writes its classes elsewhere (a relocated testOutputDirectory), class files under target/test-classes, as a repository "
+                + "may hold them, are removed before it and never read; the line says why", sdlc.check.Runners.mavenAbstracts(m, file).equals("maybe; " + LOOK + "there are no "
+                + "compiled tests under target/test-classes of its module, or they are behind a link")
+                && Files.notExists(t.resolve("CCalcTest.class")) && Files.isRegularFile(m.resolve("out/target/test-classes/demo/ACalcTest.class")));
+        Files.delete(m.resolve("relocated"));
+        write(m, "unbuildable", "");
+        check("abstract build: where the build fails, the line says why", sdlc.check.Runners.mavenAbstracts(m, file).equals("maybe; " + LOOK + "the check's build of its "
+                + "module (test-compile) failed"));
+        Files.delete(m.resolve("unbuildable"));
+        Files.createDirectories(t);
+        Files.write(t.resolve("CCalcTest.class"), classBytes("demo/CCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        rights(t, "-w-------");
+        String opened = sdlc.check.Runners.mavenAbstracts(m, file);
+        check("abstract build: a folder of compiled classes that no one may list or enter is opened and removed, and built again", opened.equals("maybe; " + both));
+        Files.createDirectories(t);
+        Files.write(t.resolve("CCalcTest.class"), classBytes("demo/CCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Path target = m.resolve("target");
+        rights(target, "r-xr-xr-x");
+        try {
+            if (!Files.isWritable(target)) {
+                check("abstract build: a folder of compiled classes that cannot be removed (its folder target may not be changed) is not built over, and the line says why",
+                        sdlc.check.Runners.mavenAbstracts(m, file).equals("maybe; " + LOOK + "the compiled tests of its module could not be removed before the check's build"));
+            }
+        } finally {
+            rights(target, "rwxr-xr-x");
+        }
+        Runners_deleteTree(m.resolve("target"));
+        Path away = Files.createTempDirectory("sdlc-away");
+        try {
+            Files.createDirectories(away.resolve("test-classes/demo"));
+            Files.write(away.resolve("test-classes/demo/CCalcTest.class"), classBytes("demo/CCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+            Files.createSymbolicLink(m.resolve("target"), away);
+            check("abstract build: a target folder that is a link out of the checkout is neither removed nor read, and the line says why",
+                    sdlc.check.Runners.mavenAbstracts(m, file).equals("maybe; " + LOOK + "the compiled tests of its module could not be removed before the check's build")
+                    && Files.isRegularFile(away.resolve("test-classes/demo/CCalcTest.class")));
+            Files.delete(m.resolve("target"));
+        } finally {
+            Runners_deleteTree(away);
+        }
+        Runners_deleteTree(m);
+        Runners_deleteTree(fix);
+    }
+
+    // A watcher of the starts of processes that moves the clock on by the given seconds at each start (as if the process took them), and keeps what
+    // each start was given, of how many seconds left.
+    private static Proc.Watcher advancing(java.util.concurrent.atomic.AtomicLong now, long seconds, java.util.List<String> given) {
+        return new Proc.Watcher() {
+            @Override
+            public void started(Proc.Budget budget, long left, int asked, int got) {
+                if (budget == null) return;
+                given.add(got + " of " + left + " left");
+                now.addAndGet(seconds * 1_000_000_000L);
+            }
+
+            @Override
+            public void window(boolean open) {
+            }
+        };
+    }
+
+    private static void Runners_deleteTree(Path dir) throws IOException {
+        if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        try (Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.deleteIfExists(p);
+            }
+        }
+    }
+
+    private static String offReport() {
+        boolean was = Check.heirs(false);
+        try {
+            return report(Map.of("runs", "1"));
+        } finally {
+            Check.heirs(was);
+        }
+    }
+
+    // The real Maven runner on a change, through pass A and pass B, with the stand-in for Maven.
+    private static void mavenAbstract(Path g, Path fix) throws IOException {
+        if (Proc.WINDOWS) return;
+        // per code and abstract file as a side has them, the cases of ACalcTest, then of BCalcTest
+        Map<String, String[][]> reports = new java.util.LinkedHashMap<>();
+        for (String code : new String[] {"broken", "fixed"}) {
+            boolean fixed = code.equals("fixed");
+            reports.put(code + "-plain", new String[][] {{"zero:pass", "own:pass"}, {"zero:pass", "mid:pass"}});
+            reports.put(code + "-halves", new String[][] {{"zero:pass", "own:pass", "halves:" + (fixed ? "pass" : "fail")}, {"zero:pass", "mid:pass", "halves:" + (fixed ? "pass" : "fail")}});
+            reports.put(code + "-contract", new String[][] {{"zero:pass", "own:pass", "halves:" + (fixed ? "pass" : "fail")}, {"zero:pass", "mid:pass", "halves:pass"}});
+            reports.put(code + "-idle", new String[][] {{"zero:pass", "own:pass", "idle:pass"}, {"zero:pass", "mid:pass", "idle:pass"}});
+            reports.put(code + "-nested", new String[][] {{"zero:pass", "own:pass", INNER + "inner:pass"}, {"zero:pass", "mid:pass", INNER + "inner:pass"}});
+            reports.put(code + "-nested-idle", new String[][] {{"zero:pass", "own:pass", INNER + "inner:pass", INNER + "idle:pass"},
+                    {"zero:pass", "mid:pass", INNER + "inner:pass", INNER + "idle:pass"}});
+            reports.put(code + "-nested-bad", new String[][] {{"zero:pass", "own:pass", "halves:" + (fixed ? "pass" : "fail"), INNER + "inner:pass", INNER + "bad:fail"},
+                    {"zero:pass", "mid:pass", "halves:" + (fixed ? "pass" : "fail"), INNER + "inner:pass", INNER + "bad:fail"}});
+            reports.put(code + "-c-plain", new String[][] {{"zero:pass", "own:pass"}, {"zero:pass", "mid:pass"}});
+            reports.put(code + "-c-idle", new String[][] {{"zero:pass", "own:pass", "idle:pass"}, {"zero:pass", "mid:pass", "idle:pass"}});
+        }
+        fixtures(fix, reports);
+        write(g, "mvnw", MVNW.formatted(fix.toString()));
+        write(g, "pom.xml", "<project/>\n");
+        write(g, "out/.kept", "");
+        write(g, "src/main/code.txt", "broken\n");
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: plain\n");
+        for (String c : new String[] {"ACalcTest", "BCalcTest"}) write(g, "src/test/java/demo/" + c + ".java", "package demo;\n\nclass " + c + " extends AbstractCalcTest {}\n");
+        Files.createDirectories(g.resolve("target/test-classes/demo"));
+        Files.write(g.resolve("target/test-classes/demo/README.class"), "not a class\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(g.resolve("target/test-classes/demo/ZCalcTest.class"), classBytes("demo/ZCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        git(g, "init", "-q", "-b", "main");
+        commit(g, "base");
+        Ctx.init(g);
+        Path log = fix.resolve("calls.log");
+        String file = "      src/test/java/demo/%s.java  [Maven Surefire]  (runs the tests of AbstractCalcTest.java)\n";
+        String abs = "      src/test/java/demo/AbstractCalcTest.java  [Maven Surefire]\n";
+        String runsIn = abs + "        its tests run in src/test/java/demo/ACalcTest.java, src/test/java/demo/BCalcTest.java";
+
+        write(g, "src/main/code.txt", "fixed\n");
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: halves\n");
+        String fixedRun = report(Map.of("runs", "1"));
+        check("abstract, Maven: a test added to an abstract class is judged in each class of its module that extends it, from the classes a build of the check "
+                + "compiled, and fails before and passes after in each", code == 0 && fixedRun.contains("  2 fail before the change and pass after it\n" + file.formatted("ACalcTest")
+                        + "        halves\n" + file.formatted("BCalcTest") + "        halves\n")
+                && fixedRun.contains("  1 test file declares an abstract class, whose tests are judged in the test files that extend it (not counted)\n" + runsIn + "\n")
+                && !fixedRun.contains("could not be judged"));
+        check("abstract, Maven: the abstract file is run as on main, alone, after the change, before it and as it was; then one build after the change and one as it was "
+                + "learn that its class is abstract on both sides; then the classes that extend it run in calls that name only them, on each side and in the fourth run, "
+                + "and a class file in the tree without a source, or that is not a class file, is not run",
+                Files.readString(log).equals("test demo.AbstractCalcTest\n".repeat(3) + "process-test-resources \ntest-compile \n".repeat(2) + "test demo.ACalcTest,demo.BCalcTest\n".repeat(4)));
+        Files.delete(log);
+        write(g, "src/test/java/demo/CCalcTest.java", "package demo;\n\nclass CCalcTest extends AbstractCalcTest {}\n");
+        git(g, "add", "src/test/java/demo/CCalcTest.java");
+        git(g, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m",
+                "a test source whose class file a step of the build before the compiler writes", "--", "src/test/java/demo/CCalcTest.java");
+        write(g, "forged", "");
+        String forgedRun = report(Map.of("runs", "1"));
+        Files.delete(g.resolve("forged"));
+        git(g, "reset", "-q", "--soft", "HEAD~1");
+        git(g, "rm", "-q", "--cached", "src/test/java/demo/CCalcTest.java");
+        Files.delete(g.resolve("src/test/java/demo/CCalcTest.java"));
+        check("abstract, Maven: a class file put there before the compiler ran, and left as it was by it, is not read, and Not checked names it, though the other classes "
+                + "that extend the abstract class are judged", forgedRun.contains("  2 fail before the change and pass after it\n" + file.formatted("ACalcTest"))
+                && forgedRun.contains("  - the class file demo/CCalcTest.class of the module of src/test/java/demo/AbstractCalcTest.java: not read, as it was under target/test-classes "
+                        + "before the tests were compiled, and the compiler did not write it: whether its test file runs the tests of that file is not known\n")
+                && !forgedRun.contains("CCalcTest.java"));
+        Files.delete(log);
+        Check.clock(() -> 100_000_000_000L);
+        java.util.List<String> mavenLate;
+        try {
+            mavenLate = Check.verdicts(null, 1, 0, true);
+        } finally {
+            Check.clock(System::nanoTime);
+        }
+        check("abstract, Maven: where no time is left for the look, the abstract file's line says why, though the class files the look would read are gone",
+                mavenLate.contains("src/test/java/demo/AbstractCalcTest.java | UNKNOWN |  | 1 | the file ran after the change and reports no tests: the files that extend it "
+                        + "were not run: the time the self test gives ran out first"));
+        java.util.Map<String, String> held = new java.util.LinkedHashMap<>();
+        for (int hook : new int[] {65, 75, 500, 2000, 100_000}) {
+            java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong();
+            java.util.List<String> bad = new java.util.ArrayList<>();
+            int[] starts = {0};
+            Proc.watchStarts(holding(now, (hook - 60) * 1_000_000_000L, bad, starts));
+            Check.clock(now::get);
+            Check.age(() -> 0);
+            Check.stopHookSeconds(hook);
+            PrintStream kept = System.err;
+            System.setErr(new PrintStream(new java.io.ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+            int exit;
+            try {
+                exit = Check.run(Map.of("stop-hook", "true", "runs", "3"));
+            } finally {
+                System.setErr(kept);
+                Check.stopHookSeconds(600);
+                Check.clock(System::nanoTime);
+                Proc.watchStarts(null);
+            }
+            held.put(hook + " s", (bad.isEmpty() ? "held" : new java.util.TreeSet<>(bad).toString()) + ", " + starts[0] + " starts, exit " + exit);
+        }
+        check("abstract, Maven: as a Stop hook, three runs: every process of pass B (the builds after the change and as it was, each Maven call of each run, git) "
+                + "gets no more than the time left at its start and none less than 10 s, and, each taking all it is given, the last ends by the hook's time: " + held,
+                held.values().stream().allMatch(v -> v.startsWith("held, ")) && held.get("65 s").startsWith("held, 0 starts") && !held.get("2000 s").equals(held.get("100000 s")));
+        Files.delete(log);
+        String off = offReport();
+        check("abstract, Maven: with pass B off, the check is main's: the abstract file reports no tests, and the classes that extend it are not run",
+                code == 0 && off.contains(abs + "        the file ran after the change and reports no tests\n") && !off.contains("ACalcTest")
+                && Files.readString(log).equals("test demo.AbstractCalcTest\n".repeat(3)));
+        Files.delete(log);
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: contract\n");
+        String contract = report(Map.of("runs", "1"));
+        check("abstract, Maven: a test that fails before the change in one class and passes before and after in another notices the change: the other says so, by the class",
+                code == 0 && contract.contains(file.formatted("BCalcTest") + "        halves: passes before and after here; fails before the change and passes after it in ACalcTest\n"));
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: idle\n");
+        String idle = report(Map.of("runs", "1"));
+        check("abstract, Maven: one that passes before and after in each class does not test the change, and the check fails",
+                code == 1 && idle.contains("  at least 2 new tests pass before and after, so they do not test the change\n" + file.formatted("ACalcTest")));
+        git(g, "reset", "-q", "--hard");
+
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: nested\n");
+        commit(g, "a nested test class in the abstract class");
+        write(g, "src/main/code.txt", "fixed\n");
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: nested-idle\n");
+        String nested = report(Map.of("runs", "1"));
+        check("abstract, Maven: the cases of a nested class of the abstract class, which each class that extends it runs under the nested class's name, are given to no "
+                + "file in pass B: the abstract file's line names them as not judged", code == 0
+                && nested.contains(runsIn + ". Tests of a nested class of it ran in those files and are not judged: AbstractCalcTest$InnerTest.idle, AbstractCalcTest$InnerTest.inner\n")
+                && !nested.contains("so it does not test the change") && !nested.contains("more than one test"));
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: nested-bad\n");
+        write(g, "src/test/java/demo/ACalcTest.java", "package demo;\n\nclass ACalcTest extends AbstractCalcTest {}\n// touched\n");
+        String bad = report(Map.of("runs", "1"));
+        check("abstract, Maven: with a class that extends it in the change, pass A judges the nested cases that class runs as main does, as the abstract file's, and a "
+                + "failing one fails the check; as the check fails already, the other class is not run, and Not checked says so",
+                code == 1 && bad.contains("  1 fails after the change\n" + abs + "        bad: fails: expected: <2> but was: <1>\n") && !bad.contains("its tests run in")
+                && bad.contains("  1 fails before the change and passes after it\n      src/test/java/demo/ACalcTest.java  [Maven Surefire]\n        halves\n")
+                && !bad.contains("BCalcTest") && bad.contains("  - the test files that extend the abstract class of src/test/java/demo/AbstractCalcTest.java: not run, as the check already fails on the files of the change\n"));
+        git(g, "reset", "-q", "--hard");
+        git(g, "reset", "-q", "--hard", "HEAD~1");
+
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nclass AbstractCalcTest {}\n// v: c-plain\n");
+        commit(g, "the class was concrete, and classes extend it");
+        write(g, "src/main/code.txt", "fixed\n");
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: idle\n");
+        String made = report(Map.of("runs", "1"));
+        String madeOff = offReport();
+        check("abstract, Maven: a class the change makes abstract, as the build of the check shows it was not, is judged as main judges it: the same lines, the classes "
+                + "that extend it not run, but the abstract file's line says why", made.equals(madeOff.replace("reports no tests\n", "reports no tests: its class was not "
+                + "abstract before the change, so the test files that extend it are not judged in addition\n")) && !made.contains("ACalcTest") && !made.contains("its tests run in"));
+        git(g, "reset", "-q", "--hard", "HEAD~1");
+
+        write(g, "relocated", "");
+        write(g, "target/test-classes/demo/AbstractCalcTest.class", "");
+        Files.write(g.resolve("target/test-classes/demo/AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", ABSTRACT_CLASS));
+        Files.write(g.resolve("target/test-classes/demo/ACalcTest.class"), classBytes("demo/ACalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        commit(g, "the build writes its classes to out/, and class files under target/test-classes are in the repository");
+        write(g, "src/main/code.txt", "fixed\n");
+        write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: halves\n");
+        String moved = report(Map.of("runs", "1"));
+        String movedOff = offReport();
+        String elsewhere = "reports no tests: the test files that extend it, if its class is abstract, were not looked for: there are no compiled tests under "
+                + "target/test-classes of its module, or they are behind a link\n";
+        check("abstract, Maven: where the build writes its classes elsewhere, the class files the repository holds under target/test-classes are never read: the check "
+                + "is main's, but for the abstract file's line, which says why", moved.equals(movedOff.replace("reports no tests\n", elsewhere))
+                && moved.contains(abs + "        the file ran after the change and " + elsewhere) && !moved.contains("ACalcTest"));
+        for (Path dir : new Path[] {g, fix}) Runners_deleteTree(dir);
+    }
+
+    // An abstract test file of the stand-in runner has a line "abstract"; a file runs another's tests with "extends: path". A file runs its own tests
+    // over those of a file above it of the same name.
+    private static final Map<String, String> FAMILIES = Map.ofEntries(Map.entry("prod.txt", "v1\n"),
+            Map.entry("abs/base.t", "abstract\nzero: pass\n"), Map.entry("abs/one.t", "extends: abs/base.t\nimport one;\nown: pass\n"), Map.entry("abs/two.t", "extends: abs/base.t\n"),
+            Map.entry("con/base.t", "abstract\nzero: pass\n"), Map.entry("con/broken.t", "extends: con/base.t\n"), Map.entry("con/mid.t", "abstract\nextends: con/base.t\n"),
+            Map.entry("con/sound.t", "extends: con/mid.t\nimport fixed;\n"),
+            Map.entry("pt/base.t", "abstract\nzero: pass\n"), Map.entry("pt/x.t", "extends: pt/base.t\nimport fixed;\nimport one;\n"), Map.entry("pt/y.t", "extends: pt/base.t\n"),
+            Map.entry("sh/base.t", "abstract\nzero: pass\n"), Map.entry("sh/a.t", "extends: sh/base.t\n"), Map.entry("sh/b.t", "extends: sh/base.t\nshadow check: needs fixed\n"),
+            Map.entry("sh/c.t", "extends: sh/base.t\nshadow check: pass\n"),
+            Map.entry("sm/top.t", "abstract\nzero: pass\n"), Map.entry("sm/a.t", "extends: sm/top.t\n"), Map.entry("sm/mid.t", "abstract\nextends: sm/top.t\nshadow check: needs fixed\n"),
+            Map.entry("sm/d.t", "extends: sm/mid.t\n"),
+            Map.entry("ac/a.t", "abstract\nzero: pass\n"), Map.entry("ac/a1.t", "extends: ac/a.t\n"), Map.entry("ac/a2.t", "extends: ac/a.t\n"),
+            Map.entry("ac/a3.t", "extends: ac/a.t\n"), Map.entry("ac/b.t", "abstract\nzero: pass\n"), Map.entry("ac/b1.t", "extends: ac/b.t\n"),
+            Map.entry("ac/b2.t", "extends: ac/b.t\n"), Map.entry("ac/b3.t", "extends: ac/b.t\n"), Map.entry("ac/c.t", "zero: pass\n"),
+            Map.entry("dn/base.t", "abstract\nzero: pass\n"), Map.entry("dn/one.t", "extends: dn/base.t\nhide halves\ndn/one.t::halves: needs fixed\n"),
+            Map.entry("dn/two.t", "extends: dn/base.t\n"),
+            Map.entry("ns/base.t", "abstract\nzero: pass\n"), Map.entry("ns/x.t", "extends: ns/base.t\n"), Map.entry("ns/y.t", "extends: ns/base.t\n"),
+            Map.entry("mh/base.t", "zero: pass\nkeep: pass\n"), Map.entry("mh/x.t", "extends: mh/base.t\n"),
+            Map.entry("ch/top.t", "abstract\nzero: pass\n"), Map.entry("ch/mid.t", "abstract\nextends: ch/top.t\n"), Map.entry("ch/leaf.t", "extends: ch/mid.t\nown: pass\n"),
+            Map.entry("ch/side.t", "extends: ch/top.t\n"),
+            Map.entry("rm/base.t", "abstract\nzero: pass\nhalves: pass\nrow %i: pass\n"), Map.entry("rm/one.t", "extends: rm/base.t\n"),
+            Map.entry("rm/two.t", "extends: rm/base.t\nmid: needs fixed\n"), Map.entry("rm/plain.t", "zero: pass\nhalves: pass\nrow %i: pass\n"),
+            Map.entry("tk/base.t", "abstract\nzero: pass\nkeep: fails-with fixed\n"), Map.entry("tk/one.t", "extends: tk/base.t\n"), Map.entry("tk/two.t", "extends: tk/base.t\n"),
+            Map.entry("mk/calc.t", "zero: pass\nold: fails-with fixed\n"),
+            Map.entry("sb/base.t", "abstract\nzero: pass\nkeep: pass\n"), Map.entry("sb/one.t", "extends: sb/base.t\n"),
+            Map.entry("wv/base.t", "abstract\nzero: pass\n"), Map.entry("wv/mid.t", "abstract\nextends: wv/base.t\n"), Map.entry("wv/deep.t", "extends: wv/mid.t\n"),
+            Map.entry("wv/flat.t", "extends: wv/base.t\n"),
+            Map.entry("ex/base.t", "abstract\nzero: pass\n"), Map.entry("ex/one.t", "extends: ex/base.t\nhalves: needs fixed\n"), Map.entry("ex/two.t", "extends: ex/base.t\n"),
+            Map.entry("lone/base.t", "abstract\nzero: pass\n"), Map.entry("many/base.t", "abstract\nzero: pass\n"), Map.entry("many/a.t", "extends: many/base.t\n"),
+            Map.entry("many/b.t", "extends: many/base.t\n"), Map.entry("many/c.t", "extends: many/base.t\n"), Map.entry("many/d.t", "extends: many/base.t\n"),
+            Map.entry("nb/base.t", "abstract\nzero: pass\nnb/base.t$Inner::inner: pass\n"), Map.entry("nb/one.t", "extends: nb/base.t\n"), Map.entry("nb/two.t", "extends: nb/base.t\n"),
+            Map.entry("ur/base.t", "abstract\nzero: pass\n"), Map.entry("ur/one.t", "extends: ur/base.t\nunread\n"),
+            Map.entry("so/base.t", "abstract\nzero: pass\n"), Map.entry("so/x.t", "extends: so/base.t\nuses: compile-needs feature\n"), Map.entry("so/y.t", "extends: so/base.t\n"),
+            Map.entry("mv/base.test.t", "abstract\nzero: pass\n"), Map.entry("mv/one.t", "extends: mv2/base.test.t\n"),
+            Map.entry("fb/base.t", "abstract\nzero: pass\n"), Map.entry("fb/one.t", "extends: fb/base.t\n"), Map.entry("fb/plain.t", "zero: pass\n"),
+            Map.entry("gone/OldTest.java", "class OldTest {}\n"),
+            Map.entry("sn/base.t", "abstract\nzero: pass\n"), Map.entry("sn/a/one.t", "extends: sn/base.t\nimport fixed;\n"), Map.entry("sn/b/one.t", "extends: sn/base.t\n"),
+            Map.entry("du/x/base.t", "abstract\nzero: pass\n"), Map.entry("du/y/base.t", "abstract\nzero: pass\n"), Map.entry("du/x/one.t", "extends: du/x/base.t\n"),
+            Map.entry("du/y/two.t", "extends: du/y/base.t\n"), Map.entry("du/z/base.t", "abstract\nzero: pass\n"),
+            Map.entry("to/base.t", "abstract\nzero: pass\n"), Map.entry("ub/base.t", "abstract\nunbuilt\nzero: pass\n"), Map.entry("ub/one.t", "extends: ub/base.t\n"),
+            Map.entry("lk/base.t", "abstract\nzero: pass\n"), Map.entry("lk/one.t", "extends: lk/base.t\nlocks\n"), Map.entry("uj/base.t", "abstract\nzero: pass\n"),
+            Map.entry("uj/a.t", "extends: uj/base.t\n"), Map.entry("uj/u.t", "extends: uj/base.t\nunjudged\n"), Map.entry("mk.t/inner.txt", "a folder named as a test file\n"), Map.entry("lm/base.test.t", "abstract\nzero: pass\n"), Map.entry("to/one.t", "extends: to/base.t\nslow: timeout\n"),
+            Map.entry("empty.t", "# no test\n"));
+
+    private static int compared, replaced, widened;
+    private static java.util.List<String> lastOn = java.util.List.of();
+    private static final java.util.List<String> differed = new java.util.ArrayList<>();
+
+    private static String heirsReport(Path h, String runs, String... edits) throws IOException {
+        java.util.Set<String> touched = new java.util.TreeSet<>();
+        for (int i = 0; i + 1 < edits.length; i += 2) {
+            touched.add(edits[i]);
+            if (edits[i + 1] == null) Files.delete(h.resolve(edits[i]));
+            else write(h, edits[i], edits[i + 1]);
+        }
+        try {
+            String said = report(Map.of("selftest-runner", "true", "runs", runs));
+            int was = code;
+            onAndOff(touched, Integer.parseInt(runs));
+            code = was;
+            return said;
+        } finally {
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+    }
+
+    // The property pass B must keep: the verdicts of the files of the change are the same with it on and off, but for the one line it may put in place of
+    // "reports no tests" (a line that names the files that run the abstract file's tests, or the same line with why none does).
+    private static void onAndOff(java.util.Set<String> touched, int runs) {
+        java.util.List<String> off, on;
+        boolean was = Check.heirs(false);
+        try {
+            off = Check.verdicts(null, runs);
+        } finally {
+            Check.heirs(was);
+        }
+        on = Check.verdicts(null, runs);
+        lastOn = on;
+        java.util.function.Predicate<String> ours = line -> touched.contains(line.substring(0, line.indexOf(" | ")));
+        String none = " | UNKNOWN |  | 1 | the file ran after the change and reports no tests";
+        java.util.List<String> a = off.stream().filter(ours).toList(), b = new java.util.ArrayList<>();
+        for (String line : on.stream().filter(ours).toList()) {
+            String f = line.substring(0, line.indexOf(" | "));
+            if (line.startsWith(f + " | ABSTRACT |  | 1 | its tests run in ")) {
+                replaced++;
+                b.add(f + none);
+            } else if (line.startsWith(f + none + ": ")) {
+                replaced++;
+                b.add(f + none);
+            } else b.add(line);
+        }
+        compared++;
+        if (on.stream().anyMatch(line -> !line.startsWith("via ") && !ours.test(line))) widened++;
+        if (!a.equals(b)) differed.add(String.join(", ", touched) + ":\n  off: " + a + "\n  on:  " + b);
+    }
+
+    // What the report says of a file, in every section: the lines under each of its headings.
+    private static String of(String report, String file) {
+        StringBuilder out = new StringBuilder();
+        boolean in = false;
+        for (String line : report.split("\n")) {
+            if (line.startsWith("      " + file + "  [")) {
+                in = true;
+                continue;
+            }
+            if (in && line.startsWith("        ")) out.append(line.strip()).append('\n');
+            else in = false;
+        }
+        return out.toString();
+    }
+
+    private static long times(String text, String part) {
+        long n = 0;
+        for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) n++;
+        return n;
+    }
+
+    // A clock of the check that goes on by a second each time it is read.
+    private static java.util.function.LongSupplier ticking() {
+        java.util.concurrent.atomic.AtomicLong at = new java.util.concurrent.atomic.AtomicLong();
+        return () -> at.getAndIncrement() * 1_000_000_000L;
+    }
+
+    private static java.util.List<String> verdictsWith(Path h, long deadline, java.util.function.LongSupplier clock, String... edits) throws IOException {
+        for (int i = 0; i + 1 < edits.length; i += 2) {
+            if (edits[i + 1] == null) Files.delete(h.resolve(edits[i]));
+            else write(h, edits[i], edits[i + 1]);
+        }
+        Check.clock(clock);
+        try {
+            return Check.verdicts(null, 1, deadline);
+        } finally {
+            Check.clock(System::nanoTime);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+    }
+
+    private static void abstractMore(Path h, String fixed, String via) throws IOException {
+        String beside = heirsReport(h, "1", "prod.txt", fixed, "fb/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "fb/plain.t", "zero: pass\nidle: pass\n");
+        check("abstract: where the files of the change fail the check already (an idle new test), the files that extend an abstract file are not run: the check ends as "
+                + "main's, and Not checked says so", code == 1 && beside.contains("so it does not test the change\n      fb/plain.t  [self test]\n") && !beside.contains("fb/one.t")
+                && beside.contains("      fb/base.t  [self test]\n        the file ran after the change and reports no tests\n")
+                && beside.contains("  - the test files that extend the abstract class of fb/base.t: not run, as the check already fails on the files of the change\n"));
+        write(h, "prod.txt", fixed);
+        write(h, "fb/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        write(h, "fb/plain.t", "zero: pass\nidle: pass\n");
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        PrintStream savedErr = System.err;
+        System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+        int hook;
+        try {
+            hook = Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            System.setErr(savedErr);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+        String said = err.toString(StandardCharsets.UTF_8);
+        check("abstract: and so as a Stop hook: it blocks as main does, for the idle test, and says in a line that the files that extend the abstract file were not judged",
+                hook == 2 && said.contains("fb/plain.t") && !said.contains("fb/one.t") && said.contains("Not judged: the test files that extend the abstract class of fb/base.t: not run, as the check already fails on the files of the change\n"));
+        String problem = heirsReport(h, "1", "prod.txt", fixed, "fb/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "gone/OldTest.java", null);
+        check("abstract: and so where the check fails already for a problem of the integrity scan (a test file deleted)", code == 1
+                && problem.contains("PROBLEM  test file deleted: gone/OldTest.java") && !problem.contains("fb/one.t") && problem.contains("  - the test files that extend the abstract class of fb/base.t: not run, as the check already fails on the files of the change\n"));
+
+        String moved = heirsReport(h, "1", "mv/base.test.t", null, "mv2/base.test.t", "abstract\nzero: pass\n");
+        check("abstract: an abstract file moved, whose file of pass A has two lines (moved, and reports no tests): both stay, though files that extend it are judged",
+                of(moved, "mv2/base.test.t").contains("moved from mv/base.test.t") && of(moved, "mv2/base.test.t").contains("the file ran after the change and reports no tests\n")
+                && !moved.contains("its tests run in") && moved.contains("      mv/one.t  [self test]  (runs the tests of base.test.t)\n"));
+
+        String same = heirsReport(h, "1", "prod.txt", fixed, "sn/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: the note names the other class so that no other class of pass B has that name: two files of one name in two folders are named by their paths",
+                code == 0 && same.contains("      sn/a/one.t" + via + "        halves: passes before and after here; fails before the change and passes after it in sn/b/one.t\n"));
+        String two = heirsReport(h, "1", "prod.txt", fixed, "du/x/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "du/y/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: and the abstract files on the line of a file of pass B, where two of them have one name",
+                code == 0 && two.contains("      du/x/one.t  [self test]  (runs the tests of du/x/base.t)\n") && two.contains("      du/y/two.t  [self test]  (runs the tests of du/y/base.t)\n"));
+
+        write(h, "prod.txt", fixed);
+        write(h, "con/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        commit(h, "a test added to an abstract file, with the fix");
+        String history;
+        try {
+            history = report(Map.of("since", "1d", "selftest-runner", "true", "runs", "1"));
+        } finally {
+            git(h, "reset", "-q", "--hard", "HEAD~1");
+        }
+        check("abstract: --since counts a test of a file that extends an abstract file of a commit apart, not as a new or edited test of the commit",
+                history.contains("\n  0 new or edited tests fail before their commit and pass after it\n")
+                && history.contains("\n  1 test of a file that extends an abstract test file of its commit fails before it and passes after it\n"));
+        String one = heirsReport(h, "1", "prod.txt", fixed, "du/x/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "du/z/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: but by its name where the other abstract file of that name is not named on any such line (no file extends it)",
+                one.contains("      du/x/one.t  [self test]  (runs the tests of base.t)\n"));
+        java.util.List<String> late = verdictsWith(h, 0, () -> 100_000_000_000L, "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: where no time is left when pass B would start, the files that extend the abstract file are not run, and its line says why",
+                late.contains("abs/base.t | UNKNOWN |  | 1 | the file ran after the change and reports no tests: the files that extend it were not run: the time the self "
+                        + "test gives ran out first") && late.stream().noneMatch(l -> l.startsWith("abs/one.t") || l.startsWith("abs/two.t") || l.startsWith("via "))
+                && late.contains("not judged | the test files that extend the abstract class of abs/base.t: not run, as the time the self test gives ran out first"));
+        java.util.List<String> forgot = verdictsWith(h, 0, () -> 100_000_000_000L, "prod.txt", fixed, "fg/base.t", "abstract\nforgets\nzero: timeout-unless never\n");
+        check("abstract: where no time is left, a file that may be abstract, whose class the look can no longer tell and whose own line is not that it reports no tests, "
+                + "gets a line under Not checked", forgot.contains("not judged | fg/base.t: the test files that extend it, if its class is abstract, were not looked for, as "
+                        + "the time the self test gives ran out first"));
+        java.util.function.LongSupplier tick = ticking();
+        long start = tick.getAsLong();
+        java.util.List<String> cut = verdictsWith(h, start + 17_000_000_000L, tick, "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        java.util.List<String> heirLines = cut.stream().filter(l -> l.startsWith("abs/one.t") || l.startsWith("abs/two.t")).toList();
+        check("abstract: where the time runs out while pass B runs, every file of pass B could not be judged and says why, and no verdict comes from a part of its runs",
+                heirLines.size() == 2 && heirLines.stream().allMatch(l -> l.endsWith(" | UNKNOWN |  | 1 | the file was not judged: the time the self test gives ran out before every run "
+                        + "of it was made")) && cut.contains("abs/base.t | UNKNOWN |  | 1 | the file ran after the change and reports no tests: the files that extend it were not "
+                        + "judged: the time the self test gives ran out before every run of them was made") && cut.stream().noneMatch(l -> l.contains("| ABSTRACT |")));
+        java.util.List<String> intime = verdictsWith(h, 1_000_000_000_000L, ticking(), "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        check("abstract: with time enough, the same change is judged in full", intime.stream().anyMatch(l -> l.startsWith("abs/one.t | PASSES_ON_BOTH |")));
+
+        write(h, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        int stopped;
+        Check.stopHookSeconds(1_000_000);
+        Check.clock(new java.util.function.LongSupplier() {
+            private int calls;
+
+            @Override
+            public long getAsLong() {
+                return calls++ == 0 ? 0 : Long.MAX_VALUE / 2;
+            }
+        });
+        PrintStream saved = System.err;
+        System.setErr(new PrintStream(new java.io.ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        try {
+            stopped = Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            System.setErr(saved);
+            Check.clock(System::nanoTime);
+            Check.stopHookSeconds(600);
+        }
+        int inTime;
+        System.setErr(new PrintStream(new java.io.ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        Check.stopHookSeconds(1_000_000); // this process may have run for minutes: the self test is not stopped by a hook
+        try {
+            inTime = Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            Check.stopHookSeconds(600);
+            System.setErr(saved);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+        check("abstract: as a Stop hook whose time runs out before pass B, the hook ends with main's answer (here it lets the agent go), not with a block from part of the runs; "
+                + "in time it blocks for the idle test of the files that extend it", stopped == 0 && inTime == 2);
+    }
+
+    // The verdicts, and the exit of the report and of the Stop hook, with pass B's step "step" throwing (as the reader of a class file once did on a
+    // name too deep for a regular expression): they must be those of pass B off, with one line that pass B gave none. "late": with no time left.
+    private static String thrownAt(Path h, String step, boolean late, String... edits) throws IOException {
+        for (int i = 0; i + 1 < edits.length; i += 2) write(h, edits[i], edits[i + 1]);
+        long deadline = late ? 0 : Long.MAX_VALUE;
+        java.util.List<String> off, on;
+        String offExit, onExit;
+        java.io.ByteArrayOutputStream said = new java.io.ByteArrayOutputStream();
+        if (late) Check.age(() -> 1_000_000_000_000L);
+        Check.clock(() -> 100_000_000_000L);
+        try {
+            boolean was = Check.heirs(false);
+            try {
+                off = Check.verdicts(null, 1, deadline);
+                offExit = exits(late, new java.io.ByteArrayOutputStream());
+            } finally {
+                Check.heirs(was);
+            }
+            Check.throwAt(step);
+            try {
+                on = Check.verdicts(null, 1, deadline);
+                onExit = exits(late, said);
+            } finally {
+                Check.throwAt(null);
+            }
+        } finally {
+            Check.clock(System::nanoTime);
+            Check.age(() -> 0);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+        String line = "the test files that extend an abstract test file of the change: not judged, as looking for them failed ("
+                + (step.startsWith("runtime:") ? "IllegalStateException" : "StackOverflowError") + ")";
+        java.util.List<String> expected = new java.util.ArrayList<>(off);
+        expected.add("not judged | " + line);
+        if (!on.equals(expected) || !onExit.equals(offExit)) return "differs: " + on + " / " + expected + " / " + onExit + " / " + offExit;
+        String hook = said.toString(StandardCharsets.UTF_8);
+        return onExit + (onExit.endsWith("2") && !hook.contains("Not judged: " + line + "\n") ? " without the line" : "");
+    }
+
+    // The exit of the report (but where no time is left, which the report never meets) and of the Stop hook, whose message goes to "err".
+    private static String exits(boolean late, java.io.ByteArrayOutputStream err) {
+        String out = "";
+        if (!late) {
+            report(Map.of("selftest-runner", "true", "runs", "1"));
+            out = code + " ";
+        }
+        PrintStream saved = System.err;
+        System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+        Check.stopHookSeconds(1_000_000);
+        try {
+            return out + Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            Check.stopHookSeconds(600);
+            System.setErr(saved);
+        }
+    }
+
+    // The Stop hook on a change whose files that extend an abstract file hold an idle test (so pass B, if it runs, blocks), with the process this old.
+    private static int hookAged(Path h, String fixed, long ageSeconds) throws IOException {
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        Check.age(() -> ageSeconds * 1_000_000_000L);
+        PrintStream saved = System.err;
+        System.setErr(new PrintStream(new java.io.ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        try {
+            return Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            System.setErr(saved);
+            Check.age(() -> 0);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+    }
+
+    // With a clock that goes on, at each start of a process under the budget, by all the seconds it is given (as if it ran to its end): whether every
+    // start of pass B was under the budget, got no more than the time left and not less than 10 s, and the last ended by the deadline; and whether the
+    // files of pass B are either all judged or all not judged.
+    private static String timeHeld(Path h, long seconds, String runs, String... edits) throws IOException {
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong();
+        long deadline = seconds * 1_000_000_000L + 500_000_000L;
+        java.util.List<String> bad = new java.util.ArrayList<>();
+        int[] starts = {0};
+        Proc.watchStarts(holding(now, deadline, bad, starts));
+        java.util.List<String> v;
+        for (int i = 0; i + 1 < edits.length; i += 2) write(h, edits[i], edits[i + 1]);
+        Check.clock(now::get);
+        try {
+            v = Check.verdicts(null, Integer.parseInt(runs), deadline);
+        } finally {
+            Check.clock(System::nanoTime);
+            Proc.watchStarts(null);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+        java.util.List<String> heirs = v.stream().filter(l -> l.startsWith("via ")).map(l -> l.substring(4, l.indexOf(" | "))).toList();
+        long unjudged = v.stream().filter(l -> heirs.contains(l.substring(0, l.indexOf(" | "))) && l.contains("the file was not judged: ")).count();
+        long judged = v.stream().filter(l -> heirs.contains(l.substring(0, l.indexOf(" | "))) && !l.contains("the file was not judged: ")).count();
+        if (unjudged > 0 && judged > 0) bad.add("a verdict from a part of the runs");
+        return (bad.isEmpty() ? "held " : String.join(", ", new java.util.TreeSet<>(bad)) + " ") + starts[0] + " starts, " + (judged > 0 ? "judged" : unjudged > 0 ? "cut" : "not run");
+    }
+
+    // A watcher of the starts of processes, for a clock that goes on by all the seconds each start under the budget is given: what breaks the rules
+    // of the one place goes to bad (a start outside the budget while one is in force, more than the time left, less than 10 s, past the deadline).
+    private static Proc.Watcher holding(java.util.concurrent.atomic.AtomicLong now, long deadline, java.util.List<String> bad, int[] starts) {
+        boolean[] open = {false};
+        return new Proc.Watcher() {
+            @Override
+            public void started(Proc.Budget budget, long left, int asked, int given) {
+                if (open[0] && budget == null) bad.add("a start outside the budget");
+                if (budget == null) return;
+                if (given > 0) starts[0]++;
+                double real = (deadline - now.get()) / 1e9;
+                if (given > real || given > left || given > asked || given > 0 && real < 10) bad.add(given + " given of " + left + " left");
+                now.addAndGet(given * 1_000_000_000L);
+                if (now.get() > deadline) bad.add("past the deadline");
+            }
+
+            @Override
+            public void window(boolean o) {
+                open[0] = o;
+            }
+        };
+    }
+
+    // Each way pass B adds no verdict of a file that extends an abstract file of the change: some line says why (the abstract file's line, a line of
+    // Not checked, or, where every such file is in the change, their own lines).
+    private static String said(Path h, String file, long deadline, java.util.function.LongSupplier clock, String... edits) throws IOException {
+        java.util.List<String> v = verdictsWith(h, deadline, clock, edits);
+        if (v.stream().anyMatch(l -> l.startsWith("via "))) return "judged";
+        String line = v.stream().filter(l -> l.startsWith(file + " | ") && l.contains(" | the file ran after the change and reports no tests: ")).findFirst().orElse(null);
+        if (line != null) return "line: " + line.substring(line.indexOf("reports no tests: ") + 18);
+        String not = v.stream().filter(l -> l.startsWith("not judged | ") && l.contains(file)).findFirst().orElse(null);
+        return not != null ? "not checked: " + not.substring(13) : "silent: " + v;
+    }
+
+    // The report with pass B off for a change, and the exit it gave in code.
+    private static String offReportOf(String... edits) throws IOException {
+        for (int i = 0; i + 1 < edits.length; i += 2) write(sdlc.core.Ctx.root, edits[i], edits[i + 1]);
+        try {
+            return offReport();
+        } finally {
+            git(sdlc.core.Ctx.root, "reset", "-q", "--hard");
+            git(sdlc.core.Ctx.root, "clean", "-qfd");
+        }
+    }
+
+    private static void abstractGuard(Path h, String fixed) throws IOException {
+        String[] runs = {"prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n"};
+        String[] idle = {"prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nidle: pass\n"};
+        String[] fails = {"prod.txt", fixed, "fb/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "fb/plain.t", "zero: pass\nidle: pass\n"};
+        java.util.Map<String, String> got = new java.util.LinkedHashMap<>();
+        got.put("skip", thrownAt(h, "skip", false, fails));
+        for (String step : new String[] {"pre-filter", "discovery", "beside", "merge"}) {
+            got.put(step, thrownAt(h, step, false, runs));
+            got.put(step + " idle", thrownAt(h, step, false, idle));
+        }
+        got.put("late", thrownAt(h, "late", true, runs));
+        got.put("runtime beside", thrownAt(h, "runtime:beside", false, runs));
+        check("abstract: where a step of pass B throws (the pre-filter, the naming of the skip path, discovery, the runs, the merge of lines, the late path), the "
+                + "verdicts and the exit of the report and of the Stop hook are those of pass B off, with one line that pass B gave none: " + got,
+                got.get("skip").equals("1 2") && got.get("late").equals("0") && got.entrySet().stream().filter(e -> !e.getKey().equals("skip") && !e.getKey().equals("late"))
+                        .allMatch(e -> e.getValue().equals("0 0")) && got.size() == 11);
+
+        java.util.List<String> oldUnknown = verdictsWith(h, Long.MAX_VALUE, System::nanoTime, "prod.txt", fixed, "ub/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: where whether the file's class was abstract before the change cannot be told (its build as it was fails), the files that extend it are not "
+                + "judged, and the line says why", oldUnknown.contains("ub/base.t | UNKNOWN |  | 1 | the file ran after the change and reports no tests: as the file was "
+                + "before the change, the test files that extend it, if it is abstract, were not looked for: the build of the stand-in runner failed")
+                && oldUnknown.stream().noneMatch(l -> l.startsWith("via ")));
+        java.util.concurrent.atomic.AtomicLong slowNow = new java.util.concurrent.atomic.AtomicLong();
+        java.util.List<String> slowBad = new java.util.ArrayList<>();
+        Proc.watchStarts(holding(slowNow, 1_805_500_000_000L, slowBad, new int[1]));
+        java.util.List<String> oldCut;
+        try {
+            oldCut = verdictsWith(h, 1_805_500_000_000L, slowNow::get, "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        } finally {
+            Proc.watchStarts(null);
+        }
+        check("abstract: where the time runs out at the look as the file was (after the look after the change), no file of pass B is run, and the line says the time ran "
+                + "out " + oldCut, slowBad.isEmpty() && oldCut.contains("abs/base.t | UNKNOWN |  | 1 | the file ran after the change and reports no tests: the files that extend it "
+                + "were not run: the time the self test gives ran out first") && oldCut.stream().noneMatch(l -> l.startsWith("via ")));
+
+        Check.copiesStillThere(true);
+        String locked = heirsReport(h, "1", "lk/base.t", "abstract\nzero: pass\n# a note\n");
+        int lockedCode = code;
+        java.util.List<Path> stillThere = Check.copiesStillThere(false);
+        String lockedOff = offReportOf("lk/base.t", "abstract\nzero: pass\n# a note\n");
+        check("abstract: a run of pass B that leaves a folder no one may enter in a copy (as a test of rights may) changes nothing: the report is whole, the exit is "
+                + "main's, and every copy is removed", locked.contains("Not checked") && locked.contains("lk/one.t") && lockedCode == code && locked.contains("Integrity")
+                && stillThere.isEmpty() && !lockedOff.isEmpty());
+
+        String partial = heirsReport(h, "1", "uj/base.t", "abstract\nzero: pass\nidle: pass\n");
+        int partialCode = code;
+        String whole = heirsReport(h, "1", "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        check("abstract: where a class that extends the abstract file was not judged, no test of the file is said to pass before and after, so not to test the change, "
+                + "from the classes that were: Not checked says why in its place and names the class; where every class is judged, it is said",
+                !partial.contains("not test the change\n") && partialCode == 0 && partial.contains("  - uj/a.t: ") && partial.contains(" before and after here, but is not "
+                        + "judged as not testing the change: a class that extends uj/base.t was not run (uj/u.t), and the test may fail before there\n")
+                && partial.contains("  - uj/u.t: not judged, as the stand-in runner judges no file with a line unjudged\n") && whole.contains("pass before and after, so they do not test the change\n"));
+
+        check("abstract: the time each copy took to make is measured, as the time held back for their removal needs it", Check.madeNanos(null) > 0);
+        check("abstract: the folder of the objects written for the working tree is removed when the process ends", Check.objectsRemovedAtExit());
+
+        java.util.function.Predicate<Path> inCopies = p -> !(p.toString().contains("sdlc-check-") && sdlc.util.Fs.name(p).equals("prod.txt"));
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        String plain;
+        int plainLeft;
+        Check.removeLeft();
+        sdlc.util.Fs.deleting(inCopies);
+        try {
+            plain = together(Map.of("selftest-runner", "true", "runs", "1"));
+        } finally {
+            sdlc.util.Fs.deleting(null);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+            plainLeft = Check.removeLeft();
+        }
+        String leftSaid = "[sdlc] could not remove all of ";
+        check("abstract: what the check could not remove of its copies is said in one line on standard error, after the report (" + plainLeft + " copies)",
+                plainLeft >= 2 && plain.indexOf(leftSaid) == plain.lastIndexOf(leftSaid) && plain.indexOf(leftSaid) > plain.indexOf("\nNot checked\n")
+                && plain.endsWith("\n") && plain.substring(plain.indexOf(leftSaid)).strip().lines().count() == 1
+                && plain.contains(plainLeft + " copies the check made of the repository; what is left is in the temporary folder: "));
+        write(h, "lt/new.t", "idle: pass\n");
+        String hook;
+        int hookCode, hookLeft;
+        Check.age(() -> 590_000_000_000L);
+        try {
+            hook = together(Map.of("selftest-runner", "true", "stop-hook", "true"));
+            hookCode = code;
+        } finally {
+            Check.age(() -> 0);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+            hookLeft = Check.removeLeft();
+        }
+        check("abstract: as a Stop hook, the removal of the copies stops 30 s before the hook's timeout, also where the time held back was too small: the message and the "
+                + "exit come as without it, and the one line about what is left comes after the message (" + hookLeft + " copies)", hookCode == 2 && hookLeft >= 1
+                && hook.indexOf("sdlc check found") >= 0 && hook.indexOf(leftSaid) > hook.indexOf("sdlc check found") && hook.indexOf(leftSaid) == hook.lastIndexOf(leftSaid));
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        commit(h, "a test added to an abstract file, with the fix");
+        String since;
+        int sinceLeft;
+        sdlc.util.Fs.deleting(inCopies);
+        try {
+            since = together(Map.of("since", "1d", "selftest-runner", "true", "runs", "1"));
+        } finally {
+            sdlc.util.Fs.deleting(null);
+            git(h, "reset", "-q", "--hard", "HEAD~1");
+            sinceLeft = Check.removeLeft();
+        }
+        check("abstract: and with --since, after the summary (" + sinceLeft + " copies)", sinceLeft >= 2 && since.indexOf(leftSaid) > since.indexOf("\nSummary of ")
+                && since.indexOf(leftSaid) == since.lastIndexOf(leftSaid));
+        Files.delete(h.resolve("mk.t/inner.txt"));
+        Files.delete(h.resolve("mk.t"));
+        write(h, "mk.t", "zero: pass\n");
+        sdlc.util.Fs.deleting(p -> !(p.toString().contains("sdlc-check-before") && p.toString().contains("mk.t")));
+        String room = "";
+        try {
+            Check.verdicts(null, 1, Long.MAX_VALUE);
+        } catch (sdlc.core.UsageException e) {
+            room = e.getMessage();
+        } finally {
+            sdlc.util.Fs.deleting(null);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+            Check.removeLeft();
+        }
+        check("abstract: where a folder in the way of a file of the change cannot be removed from the copy before it, the check stops and says why", room.equals("cannot "
+                + "prepare the checkout of the base: cannot remove mk.t"));
+
+        java.util.Map<String, String> held2 = new java.util.LinkedHashMap<>();
+        long last = -1;
+        boolean grows = true;
+        for (long made : new long[] {0, 1, 10, 60, 200, 400}) {
+            long hold = Check.holdBack(made * 1_000_000_000L, made / 3 * 1_000_000_000L);
+            grows &= hold >= last && hold >= (made + made / 3) * 1_000_000_000L / 4;
+            // one more copy, as large as the largest, is held back for too: pass B may make it
+            grows &= hold >= Check.holdBack(made * 1_000_000_000L, 0) + Check.holdBack(made / 3 * 1_000_000_000L, 0);
+            last = hold;
+            for (int limit : new int[] {120, 600}) {
+                java.util.concurrent.atomic.AtomicLong hookNow = new java.util.concurrent.atomic.AtomicLong();
+                long[] firstLeft = {-1};
+                Proc.watchStarts(new Proc.Watcher() {
+                    @Override
+                    public void started(Proc.Budget budget, long left, int asked, int given) {
+                        if (budget != null && firstLeft[0] < 0) firstLeft[0] = left;
+                    }
+
+                    @Override
+                    public void window(boolean o) {
+                    }
+                });
+                Check.copiesTook(n -> made * 1_000_000_000L);
+                Check.clock(hookNow::get);
+                Check.age(() -> 0);
+                Check.stopHookSeconds(limit);
+                write(h, "prod.txt", fixed);
+                write(h, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+                PrintStream keep = System.err;
+                System.setErr(new PrintStream(new java.io.ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+                try {
+                    Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+                } finally {
+                    System.setErr(keep);
+                    Check.stopHookSeconds(600);
+                    Check.clock(System::nanoTime);
+                    Check.copiesTook(n -> n);
+                    Proc.watchStarts(null);
+                    git(h, "reset", "-q", "--hard");
+                    git(h, "clean", "-qfd");
+                }
+                // the copies of the stand-in: after the change, before it, as it was (three)
+                long kept = Check.holdBack(3 * made * 1_000_000_000L, made * 1_000_000_000L) / 1_000_000_000L;
+                held2.put(made + " s " + limit, firstLeft[0] + " left");
+                grows &= firstLeft[0] + kept + 60 <= limit;
+            }
+        }
+        check("abstract: as a Stop hook, pass B ends earlier by the time held back for the removal of the copies, which grows with the time they took to make: the "
+                + "time pass B is given, that time and the margin never pass the hook's limit; where too little is left, pass B does not start " + held2,
+                grows && held2.get("0 s 600").equals("540 left") && Long.parseLong(held2.get("200 s 600").split(" ")[0]) < 540
+                && Long.parseLong(held2.get("400 s 600").split(" ")[0]) < 10);
+
+        String[] wide = {"prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "pt/base.t", "abstract\nzero: pass\nhalves: needs fixed\n",
+            "sh/base.t", "abstract\nzero: pass\nhalves: needs fixed\nidle: pass\n", "ch/top.t", "abstract\nzero: pass\nhalves: needs fixed\n"};
+        java.util.Map<String, String> held = new java.util.LinkedHashMap<>();
+        for (long d : new long[] {5, 15, 950, 9000, 20_000, 30_000, 45_000, 1_000_000}) held.put(d + " s", timeHeld(h, d, "3", wide));
+        check("abstract: under a time to end by, every process pass B starts (each build of each folder, after the change and as it was, each run of each side, the "
+                + "fourth run, three runs) goes through the one place: none gets more than the time left at its start, none starts with less than 10 s left, and, where "
+                + "each takes all it is given, the last ends by the time; no verdict of pass B comes from a part of its runs: " + held,
+                held.values().stream().allMatch(v -> v.startsWith("held ")) && held.values().stream().anyMatch(v -> v.endsWith(" cut"))
+                && held.values().stream().anyMatch(v -> v.endsWith(" not run")) && held.get("1000000 s").endsWith(" judged"));
+        java.util.Map<String, String> why = new java.util.LinkedHashMap<>();
+        long none = Long.MAX_VALUE;
+        java.util.function.LongSupplier real = System::nanoTime;
+        why.put("no file extends it", said(h, "lone/base.t", none, real, "lone/base.t", "abstract\nzero: pass\nhalves: pass\n"));
+        why.put("more than the runner runs", said(h, "many/base.t", none, real, "many/base.t", "abstract\nzero: pass\nhalves: pass\n"));
+        why.put("a class file cannot be read", said(h, "ur/base.t", none, real, "ur/base.t", "abstract\nzero: pass\nhalves: pass\n"));
+        why.put("the build fails", said(h, "abs/base.t", none, real, "abs/base.t", "abstract\nunbuilt\nzero: pass\nhalves: pass\n"));
+        why.put("made abstract", said(h, "mh/base.t", none, real, "mh/base.t", "abstract\nzero: pass\nkeep: pass\n"));
+        why.put("moved, without files that extend it", said(h, "lm2/base.test.t", none, real, "lm/base.test.t", null, "lm2/base.test.t", "abstract\nzero: pass\n"));
+        why.put("no time to start", said(h, "abs/base.t", 0, () -> 100_000_000_000L, "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n"));
+        java.util.function.LongSupplier tick2 = ticking();
+        why.put("cut", said(h, "abs/base.t", tick2.getAsLong() + 17_000_000_000L, tick2, "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nidle: pass\n"));
+        check("abstract: every way pass B ends without a verdict of a file that extends an abstract file of the change says why, on the abstract file's line or under Not "
+                + "checked: " + why, why.values().stream().noneMatch(w -> w.startsWith("silent"))
+                && why.get("moved, without files that extend it").equals("not checked: lm2/base.test.t: no file extends it"));
+        String allIn = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "abs/one.t", "extends: abs/base.t\n# touched\n",
+                "abs/two.t", "extends: abs/base.t\n# touched\n");
+        check("abstract: and where every file that extends it is a file of the change, their own lines are there, as on main", allIn.contains("      abs/one.t  [self test]\n")
+                && allIn.contains("      abs/two.t  [self test]\n") && !allIn.contains("runs the tests of"));
+
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        java.io.ByteArrayOutputStream blockErr = new java.io.ByteArrayOutputStream();
+        PrintStream keptErr = System.err;
+        System.setErr(new PrintStream(blockErr, true, StandardCharsets.UTF_8));
+        Check.stopHookSeconds(1_000_000);
+        int blocks;
+        try {
+            blocks = Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            Check.stopHookSeconds(600);
+            System.setErr(keptErr);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+        String block = blockErr.toString(StandardCharsets.UTF_8);
+        check("abstract: the Stop hook names a file of pass B, which the agent did not touch, with why it is judged: " + block, blocks == 2
+                && block.contains("so they do not test it: abs/one.t (runs the tests of base.t) (") && block.contains("so they do not test it: abs/two.t (runs the tests of base.t) ("));
+
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        Files.delete(h.resolve("gone/OldTest.java"));
+        commit(h, "an idle test in an abstract file, and a test file deleted");
+        String flawed;
+        try {
+            flawed = report(Map.of("since", "1d", "selftest-runner", "true", "runs", "1"));
+        } finally {
+            git(h, "reset", "-q", "--hard", "HEAD~1");
+        }
+        check("abstract: --since does not run the files that extend an abstract file of a commit with a problem of the integrity scan", flawed.contains("PROBLEM  test file "
+                + "deleted: gone/OldTest.java") && !flawed.contains("abs/one.t"));
+
+        java.util.List<String> spare = verdictsWith(h, 109_000_000_000L, () -> 100_000_000_000L, idle);
+        check("abstract: and less time than the least a run of pass B is started with (10 s) is no time: nothing of pass B is run",
+                spare.contains("abs/base.t | UNKNOWN |  | 1 | the file ran after the change and reports no tests: the files that extend it were not run: the time the self test "
+                        + "gives ran out first") && spare.stream().noneMatch(l -> l.startsWith("abs/one.t")));
+
+        java.util.List<String> timedOut = verdictsWith(h, 200_000_000_000L, () -> 100_000_000_000L, "prod.txt", fixed, "to/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        java.util.List<String> unhurried = verdictsWith(h, Long.MAX_VALUE, System::nanoTime, "prod.txt", fixed, "to/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: a run of pass B that times out when the time it was given was cut short by the end of the check (100 s of 900) counts as cut: no file of pass "
+                + "B is judged; with its own time limit, it is an ordinary time-out",
+                timedOut.contains("to/one.t | UNKNOWN |  | 1 | the file was not judged: the time the self test gives ran out before every run of it was made")
+                && timedOut.contains("to/base.t | UNKNOWN |  | 1 | the file ran after the change and reports no tests: the files that extend it were not judged: the time the self "
+                        + "test gives ran out before every run of them was made")
+                && unhurried.contains("to/base.t | ABSTRACT |  | 1 | its tests run in to/one.t") && unhurried.stream().anyMatch(l -> l.startsWith("to/one.t | UNKNOWN |") && l.contains("timed out")));
+
+        int young = hookAged(h, fixed, 0), aged = hookAged(h, fixed, 545), spent = hookAged(h, fixed, 535);
+        check("abstract: the Stop hook ends a minute before its 600 s, counted from the start of its process: started 545 s ago, no run of pass B is made (the hook lets "
+                + "the agent go, as main); 535 s ago, the 5 s left are less than a run is started with; just started, pass B runs and blocks for the idle test",
+                young == 2 && aged == 0 && spent == 0);
+
+        String took = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "mk/calc.t", "zero: pass\n");
+        check("abstract: a test taken out of the way (passed before, fails as it was) fails the check already: the files that extend an abstract file are not run",
+                code == 1 && took.contains("took it out of the way") && !took.contains("abs/one.t")
+                && took.contains("  - the test files that extend the abstract class of abs/base.t: not run, as the check already fails on the files of the change\n"));
+
+        write(h, "prod.txt", fixed);
+        write(h, "fb/base.t", "abstract\nzero: pass\nidle: pass\n");
+        Files.delete(h.resolve("gone/OldTest.java"));
+        java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        PrintStream savedErr = System.err;
+        System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
+        Check.stopHookSeconds(1_000_000);
+        int blocked;
+        try {
+            blocked = Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            Check.stopHookSeconds(600);
+            System.setErr(savedErr);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+        String hookSaid = err.toString(StandardCharsets.UTF_8);
+        check("abstract: as a Stop hook, a problem of the integrity scan (a test file deleted) fails the check already: the files that extend an abstract file are not run",
+                blocked == 2 && hookSaid.contains("gone/OldTest.java") && !hookSaid.contains("fb/one.t")
+                && hookSaid.contains("Not judged: the test files that extend the abstract class of fb/base.t: not run, as the check already fails on the files of the change\n"));
+
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        commit(h, "a test added to an abstract file, with the fix");
+        String history;
+        try {
+            history = report(Map.of("since", "1d", "selftest-runner", "true", "runs", "1"));
+        } finally {
+            git(h, "reset", "-q", "--hard", "HEAD~1");
+        }
+        check("abstract: --since gives the tests of the files that extend an abstract file of a commit a part of their own on the commit's line, never counted with its "
+                + "own new or edited tests", history.contains("    tests: 2 fail before and pass after in files that extend an abstract test file of the commit\n"));
+
+        write(h, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        commit(h, "an idle test added to an abstract file");
+        String idleHistory;
+        try {
+            idleHistory = report(Map.of("since", "1d", "selftest-runner", "true", "runs", "1"));
+        } finally {
+            git(h, "reset", "-q", "--hard", "HEAD~1");
+        }
+        check("abstract: --since names a file that extends an abstract file of a commit with why it is judged, as the Stop hook does",
+                idleHistory.contains("        does not test the change: abs/one.t (runs the tests of base.t)  the file reports 1 test it did not have")
+                && idleHistory.contains("        does not test the change: abs/two.t (runs the tests of base.t)  the file reports 1 test it did not have"));
+    }
+
+    private static void abstractFiles(Path h) throws IOException {
+        for (Map.Entry<String, String> e : FAMILIES.entrySet()) write(h, e.getKey(), e.getValue());
+        git(h, "init", "-q", "-b", "main");
+        commit(h, "base");
+        Ctx.init(h);
+        String fixed = "v1\nfixed\n", via = "  [self test]  (runs the tests of base.t)\n";
+
+        String both = heirsReport(h, "2", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: a test added to an abstract file with the fix is judged in each file that extends it, as a test of that file, and fails before and passes after "
+                + "in each, in every run", code == 0 && both.contains("  2 fail before the change and pass after it, in 2 of 2 runs\n      abs/one.t" + via + "        halves\n"
+                        + "      abs/two.t" + via + "        halves\n")
+                && both.contains("  3 tests that were already in the files that extend an abstract test file of the change pass before and after (not counted)\n")
+                && !both.contains("already in the edited files") && !both.contains("could not be judged")
+                && both.contains("  - any test this change did not add or edit (but for the tests of the files that extend an abstract test file of the change, above)\n"));
+        check("abstract: the abstract file's one line, that it reports no tests, is put in place by a line that names the files that run it",
+                both.contains("  1 test file declares an abstract class, whose tests are judged in the test files that extend it (not counted)\n      abs/base.t  [self test]\n"
+                        + "        its tests run in abs/one.t, abs/two.t\n") && !both.contains("reports no tests"));
+        String thrice = heirsReport(h, "3", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: and in three runs", code == 0 && thrice.contains("  2 fail before the change and pass after it, in 3 of 3 runs\n"));
+
+        String contract = heirsReport(h, "1", "prod.txt", fixed, "con/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: a test that fails before the change in one file that extends it and passes before and after in another notices the change: the other is a note "
+                + "that names the class, and the check passes", code == 0 && contract.contains("  1 fails before the change and passes after it\n      con/broken.t" + via + "        halves\n")
+                && contract.contains("  1 new test passes before and after in a file that extends an abstract class, and fails before the change and passes after it in "
+                        + "another file that extends it (not counted)\n      con/sound.t" + via + "        halves: passes before and after here; fails before the change and passes "
+                        + "after it in broken\n") && !contract.contains("so it does not test the change"));
+        String mixed = heirsReport(h, "1", "prod.txt", fixed + "other\n", "con/base.t", "abstract\nzero: pass\nhalves: needs fixed\nthirds: needs other\n");
+        check("abstract: in a file whose new tests are one that passes on both sides and one that fails before and passes after, the note names only the first; and "
+                + "the files of the change above the two files are compared, not a class of their chains the change does not touch", code == 0
+                && mixed.contains("      con/sound.t" + via + "        halves: passes before and after here; fails before the change and passes after it in broken\n")
+                && of(mixed, "con/sound.t").contains("thirds\n") && !of(mixed, "con/sound.t").contains("thirds:"));
+        String partial = heirsReport(h, "1", "prod.txt", fixed, "pt/base.t", "abstract\nzero: pass\nhalves: needs fixed\nt2: skip-unless one\n");
+        check("abstract: a line of new tests that pass before and after, of which only some notice the change in another file, stands, and the check fails",
+                code == 1 && partial.contains("so they do not test the change\n      pt/x.t" + via) && of(partial, "pt/x.t").contains("(halves, t2)")
+                && !partial.contains("in another file that extends it (not counted)"));
+        String touched = heirsReport(h, "1", "prod.txt", fixed, "con/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "con/sound.t",
+                "extends: con/mid.t\nimport fixed;\n# touched\n");
+        check("abstract: a file of the change that extends it is judged by pass A alone, as on main: its new test that passes before and after is not excused by "
+                + "another file where it notices the change", code == 1 && touched.contains("so it does not test the change\n      con/sound.t  [self test]\n")
+                && !touched.contains("in another file that extends it (not counted)") && times(touched, "      con/sound.t  [") == 1);
+        String shadow = heirsReport(h, "1", "prod.txt", fixed, "sh/base.t", "abstract\nzero: pass\ncheck: pass\n");
+        check("abstract: a test excused by its name nowhere a class below the abstract file declares a method of that name, which JUnit 4 may run under it: the file "
+                + "with the method is judged by what it ran, the other does not test the change", code == 1
+                && shadow.contains("  1 fails before the change and passes after it\n      sh/b.t" + via + "        check\n")
+                && shadow.contains("not test the change\n      sh/a.t" + via) && !shadow.contains("in another file that extends it (not counted)"));
+        String shadowMid = heirsReport(h, "1", "prod.txt", fixed, "sm/top.t", "abstract\nzero: pass\ncheck: pass\n");
+        check("abstract: nor where a class between, that the change does not touch, declares the method", code == 1
+                && shadowMid.contains("so it does not test the change\n      sm/a.t  [self test]  (runs the tests of top.t)\n")
+                && of(shadowMid, "sm/d.t").equals("check\n") && !shadowMid.contains("in another file that extends it (not counted)"));
+        String shadowHere = heirsReport(h, "1", "prod.txt", fixed, "sh/base.t", "abstract\nzero: pass\ncheck: needs fixed\n");
+        check("abstract: nor where the file whose test passes before and after declares the method itself", code == 1
+                && shadowHere.contains("so it does not test the change\n      sh/c.t" + via) && of(shadowHere, "sh/a.t").equals("check\n")
+                && !shadowHere.contains("in another file that extends it (not counted)"));
+        String oldName = heirsReport(h, "1", "prod.txt", fixed, "dn/base.t", "abstract\nzero: pass\nhalves: pass\n");
+        check("abstract: nor by an old test of the other file under the same reported name, where it declares no method of that name (a display name) and its "
+                + "class keeps the new test from running there", code == 1 && oldName.contains("so it does not test the change\n      dn/two.t" + via)
+                && of(oldName, "dn/one.t").equals("halves\n") && !oldName.contains("in another file that extends it (not counted)"));
+        String nestedName = heirsReport(h, "1", "prod.txt", fixed, "ns/base.t", "abstract\nzero: pass\nt: needs fixed\nns/x.t$Inner::t: pass\n");
+        check("abstract: nor a test reported under a nested class of the file, though the file's own test of that name notices the change elsewhere",
+                code == 1 && nestedName.contains("not test the change\n      ns/x.t" + via)
+                && !nestedName.contains("in another file that extends it (not counted)"));
+        String madeHeir = heirsReport(h, "1", "mh/base.t", "abstract\nzero: pass\nkeep: pass\n");
+        check("abstract: a concrete test file made abstract while a file still extends it is judged as main judges it: its tests do not run now, the check fails, "
+                + "and the file that extends it is not run", code == 1 && of(madeHeir, "mh/base.t").contains("at least 2 tests that ran before the change do not run now")
+                && !madeHeir.contains("its tests run in") && !madeHeir.contains("mh/x.t") && lastOn.stream().noneMatch(l -> l.startsWith("via ") || l.startsWith("mh/x.t")));
+        String cap = heirsReport(h, "1", "prod.txt", "v1\nfeature\n", "ac/a.t", "abstract\nzero: pass\nuses: compile-needs feature\n",
+                "ac/b.t", "abstract\nzero: pass\nuses: compile-needs feature\n", "ac/c.t", "zero: pass\nidle: pass\n");
+        check("abstract: the files of the change that do not compile before the change are run alone as on main: the idle test of the third file is seen, the check "
+                + "fails, and so the files that extend the abstract files are not run", code == 1
+                && cap.contains("so it does not test the change\n      ac/c.t  [self test]\n") && of(cap, "ac/c.t").contains("(idle)") && !cap.contains("ac/a1.t")
+                && cap.contains("  - the test files that extend the abstract class of ac/a.t, ac/b.t: not run, as the check already fails on the files of the change\n"));
+
+        String idle = heirsReport(h, "1", "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        check("abstract: a test that passes before and after in every file that runs it does not test the change, in each, and the check fails",
+                code == 1 && idle.contains("  at least 2 new tests pass before and after, so they do not test the change\n      abs/one.t" + via
+                        + "        the file reports 1 test it did not have: at least 1 new test passes before and after. Under names the file did not have, 1 passes before and after (idle)")
+                && of(idle, "abs/two.t").contains("(idle)") && !idle.contains("not counted)\n      abs/two.t"));
+
+        String failsOne = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\nbreaks: fails-with one\n");
+        check("abstract: a test that fails after the change in one file that runs it fails the check, said of that file",
+                code == 1 && failsOne.contains("  1 fails after the change\n      abs/one.t" + via + "        breaks: fails: expected something else\n")
+                && !of(failsOne, "abs/two.t").contains("breaks: fails"));
+
+        String chain = heirsReport(h, "1", "prod.txt", fixed, "ch/top.t", "abstract\nzero: pass\nhalves: needs fixed\n", "ch/mid.t", "abstract\nextends: ch/top.t\nthirds: needs fixed\n",
+                "abs/base.t", "abstract\nzero: pass\nquarter: needs fixed\n");
+        check("abstract: abstract files one above the other and side by side: each file that runs their tests is judged once, beside every file of the change above it, "
+                + "and no case is said twice", code == 0 && chain.contains("  5 fail before the change and pass after it\n      abs/one.t" + via + "        quarter\n      abs/two.t" + via
+                        + "        quarter\n      ch/leaf.t  [self test]  (runs the tests of mid.t and top.t)\n        halves\n        thirds\n      ch/side.t  [self test]  (runs the "
+                        + "tests of top.t)\n        halves\n")
+                && times(chain, "      ch/leaf.t  [") == 1 && chain.contains("  3 test files declare abstract classes, whose tests are judged in the test files that extend them")
+                && chain.contains("      ch/mid.t  [self test]\n        its tests run in ch/leaf.t\n") && chain.contains("      ch/top.t  [self test]\n        its tests run in ch/leaf.t, ch/side.t\n"));
+
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        String locked = Proc.run(h, "git", "hash-object", "--", "abs/base.t").out().strip();
+        write(h, "docs/mandates/m.json", ("{\n  \"mandate\": \"v0\",\n  \"id\": \"m\",\n  \"intent\": \"halves\",\n  \"scope\": { \"paths\": [\"prod.txt\", \"abs/base.t\"] },\n"
+                + "  \"oracle\": { \"scenarios\": [\"abs/base.t\"], \"locked\": { \"abs/base.t\": \"%s\" } }\n}\n").formatted(locked));
+        String mandate;
+        try {
+            mandate = report(Map.of("mandate", "m", "selftest-runner", "true", "runs", "1"));
+        } finally {
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+        check("abstract: for a mandate, a scenario in an abstract test file is not found among the tests that ran, and a test of a locked abstract file, said of the "
+                + "files that extend it, is counted as written with the change", mandate.contains("unknown   scenarios found, ran and passed: 0 of 1")
+                && mandate.contains("abs/base.t was not found among the tests that ran") && mandate.contains("abs/one.t  halves: fails before, passes after (a test written with the change)")
+                && mandate.contains("(0 approved with the mandate, 2 written with the change)"));
+        String inChange = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "abs/one.t", "extends: abs/base.t\nimport one;\nown: pass\n# touched\n");
+        check("abstract: a file that extends it and is itself in the change is judged once, by pass A, as a file of the change; the other in pass B",
+                code == 0 && inChange.contains("  2 fail before the change and pass after it\n      abs/one.t  [self test]\n        halves\n      abs/two.t" + via + "        halves\n")
+                && times(inChange, "      abs/one.t  [") == 1 && inChange.contains("      abs/base.t  [self test]\n        its tests run in abs/two.t\n"));
+
+        String lone = heirsReport(h, "1", "lone/base.t", "abstract\nzero: pass\nhalves: pass\n");
+        check("abstract: an abstract file that nothing runs could not be judged, as on main, and its line says why",
+                code == 0 && lone.contains("  1 could not be judged\n      lone/base.t  [self test]\n        the file ran after the change and reports no tests: no file extends it\n"));
+        String many = heirsReport(h, "1", "many/base.t", "abstract\nzero: pass\nhalves: pass\n");
+        check("abstract: and so where more files extend it than the runner runs for one file",
+                code == 0 && many.contains("      many/base.t  [self test]\n        the file ran after the change and reports no tests: more than the 3 files") && !many.contains("many/a.t"));
+        String unread = heirsReport(h, "1", "ur/base.t", "abstract\nzero: pass\nhalves: pass\n");
+        check("abstract: and so where a class that extends it cannot be read",
+                code == 0 && unread.contains("      ur/base.t  [self test]\n        the file ran after the change and reports no tests: a compiled class of a file that extends it "
+                        + "cannot be read\n") && !unread.contains("ur/one.t"));
+        String unbuilt = heirsReport(h, "1", "abs/base.t", "abstract\nunbuilt\nzero: pass\nidle: pass\n");
+        check("abstract: where the build of the check fails, nothing is added, and the line says why", code == 0 && unbuilt.contains("      abs/base.t  [self test]\n        the "
+                + "file ran after the change and reports no tests: the test files that extend it, if it is abstract, were not looked for: the build of the stand-in runner "
+                + "failed\n") && !unbuilt.contains("abs/one.t"));
+        String added = heirsReport(h, "1", "abs/new.t", "abstract\nhalves: pass\n", "abs/two.t", "extends: abs/new.t\nzero: pass\n");
+        check("abstract: an abstract file the change adds, extended only by a file of the change: nothing runs for it in pass B, its line stays, and the file that "
+                + "extends it is judged by pass A", code == 1 && added.contains("      abs/new.t  [self test]\n        the file ran after the change and reports no tests\n")
+                && of(added, "abs/two.t").contains("at least 1 new test passes before and after"));
+        String empty = heirsReport(h, "1", "empty.t", "# no test, still\n");
+        check("abstract: a file that reports no tests and is not abstract keeps its answer", empty.contains("      empty.t  [self test]\n        the file ran after the change and reports no tests\n"));
+
+        String[][] edits = {{"removed", "zero: pass\nrow %i: pass\n"}, {"switched off", "zero: pass\nhalves: skip\nrow %i: pass\n"}, {"renamed", "zero: pass\nhalves2: pass\nrow %i: pass\n"},
+                {"a row fewer", "zero: pass\nhalves: pass\nrow 1: pass\n"}};
+        for (String[] e : edits) {
+            String r = heirsReport(h, "1", "prod.txt", fixed, "rm/base.t", "abstract\n" + e[1]);
+            int heirCode = code;
+            String p = heirsReport(h, "1", "prod.txt", fixed, "rm/plain.t", e[1]);
+            String heir = of(r, "rm/one.t"), plain = of(p, "rm/plain.t");
+            check("abstract: a test " + e[0] + " in the abstract file is judged in a file that extends it as in a concrete file with the same edit, beside a file that extends "
+                    + "it whose own test failed as it was", !heir.isEmpty() && heir.equals(plain) && heirCode == code && (code == 1) == !e[0].equals("renamed")
+                    && of(r, "rm/two.t").contains("the file as it was reported failures"));
+        }
+        String removed = heirsReport(h, "1", "rm/base.t", "abstract\nzero: pass\nrow %i: pass\n");
+        check("abstract: a test taken out of the abstract file: in the file that extends it, a test that ran does not run now",
+                code == 1 && of(removed, "rm/one.t").equals("the file as it was passed 4 of its tests, and after the change it runs 3: at least 1 test that ran before the change does not "
+                        + "run now (no longer reported: halves)\n"));
+
+        String taken = heirsReport(h, "1", "prod.txt", fixed, "tk/base.t", "abstract\nzero: pass\n");
+        check("abstract: an old test of the abstract file that the change breaks and takes out is found in each file that extends it, run as it was, beside the abstract "
+                + "file as it was, on the code after the change (the fourth run)", code == 1 && taken.contains("  2 tests passed before the change and fail on the code after it as the test "
+                        + "was, and the change took them out of the way: removed, renamed or switched off\n      tk/one.t" + via + "        keep: passed before the change; as the test was, "
+                        + "on the code after the change keep fails: expected something else. The edited file does not report it now\n"));
+
+        String made = heirsReport(h, "1", "prod.txt", fixed, "mk/calc.t", "abstract\nzero: pass\nold: fails-with fixed\n");
+        check("abstract: a concrete test file made abstract that nothing runs: the tests that ran before do not run now, and the check fails, as it did",
+                code == 1 && made.contains("      mk/calc.t  [self test]\n        old: passed before the change; as the test was, on the code after the change old fails: expected "
+                        + "something else. The edited file does not report it now\n") && made.contains("does not run now") && !made.contains("its tests run in"));
+        String subMade = heirsReport(h, "1", "sb/base.t", "abstract\nzero: pass\n", "sb/one.t", "abstract\nextends: sb/base.t\n");
+        check("abstract: a test taken out of an abstract file whose only file that extends it is made abstract too: the tests that ran do not run now, the check fails, "
+                + "and as it fails already, nothing more is looked for", code == 1 && of(subMade, "sb/one.t").startsWith("the file as it was passed 2 of its tests, and after the change "
+                        + "it runs 0: at least 2 tests that ran before the change do not run now (no longer reported: keep, zero)")
+                && subMade.contains("      sb/base.t  [self test]\n        the file ran after the change and reports no tests\n")
+                && subMade.contains("  - the test files that extend the abstract class of sb/base.t, sb/one.t: not run, as the check already fails on the files of the change\n"));
+
+        String leans = heirsReport(h, "1", "prod.txt", fixed + "feature\n", "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "lean/x.t", "uses: compile-needs feature\n");
+        check("abstract: where the files of the change had to be run one at a time before the change, the files that extend it run in calls of their own",
+                code == 0 && leans.contains("  2 fail before the change and pass after it\n      abs/one.t" + via + "        halves\n      abs/two.t" + via + "        halves\n")
+                && leans.contains("        uses: before the change the file does not compile\n") && !leans.contains("only together"));
+
+        String solo = heirsReport(h, "1", "prod.txt", fixed + "feature\n", "so/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: the files that extend it are never run one at a time: where one of them does not compile before the change, none does, and they could not be "
+                + "judged there", code == 0 && of(solo, "so/y.t").contains("halves: before the change the file does not compile")
+                && of(solo, "so/x.t").contains("halves: before the change the file does not compile") && !solo.contains("fails before the change and passes after it"));
+        String overridden = heirsReport(h, "1", "prod.txt", fixed, "wv/base.t", "abstract\nzero: pass\nhalves: pass\n", "wv/mid.t", "abstract\nextends: wv/base.t\nhalves: needs fixed\n");
+        check("abstract: a test that passes before and after in one file is not excused by a test of its name that notices the change in a file below another file of the change",
+                code == 1 && overridden.contains("      wv/deep.t  [self test]  (runs the tests of base.t and mid.t)\n        halves\n")
+                && overridden.contains("so it does not test the change\n      wv/flat.t" + via) && !overridden.contains("in another file that extends it (not counted)"));
+        String ownTest = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: pass\n", "abs/one.t", "extends: abs/base.t\nimport one;\nown: pass\nhalves: needs fixed\n");
+        check("abstract: nor by a test of its name that a file of the change declares itself",
+                code == 1 && ownTest.contains("      abs/one.t  [self test]\n        halves\n") && ownTest.contains("so it does not test the change\n      abs/two.t" + via)
+                && !ownTest.contains("in another file that extends it (not counted)"));
+        String existing = heirsReport(h, "1", "prod.txt", fixed, "ex/base.t", "abstract\nzero: pass\nhalves: pass\n");
+        check("abstract: nor by an old test of its name that fails before the change and passes after it",
+                code == 1 && existing.contains("      ex/one.t" + via + "        halves\n") && existing.contains("so it does not test the change\n      ex/two.t" + via)
+                && !existing.contains("in another file that extends it (not counted)"));
+
+        String nestedIdle = heirsReport(h, "1", "nb/base.t", "abstract\nzero: pass\nnb/base.t$Inner::inner: pass\nnb/base.t$Inner::idle: pass\n");
+        check("abstract: the cases of a nested class of the abstract file, which each file that extends it runs under the nested class's name, are given to no file in "
+                + "pass B and not judged: the abstract file's line names them", code == 0
+                && nestedIdle.contains("      nb/base.t  [self test]\n        its tests run in nb/one.t, nb/two.t. Tests of a nested class of it ran in those files and are not judged: "
+                        + "t$Inner.idle, t$Inner.inner\n") && !nestedIdle.contains("idle:") && !nestedIdle.contains("new test"));
+        String nestedBad = heirsReport(h, "1", "prod.txt", fixed, "nb/base.t", "abstract\nzero: pass\nhalves: needs fixed\nnb/base.t$Inner::inner: pass\nnb/base.t$Inner::bad: fail\n",
+                "nb/one.t", "extends: nb/base.t\n# touched\n");
+        check("abstract: with a file that extends it in the change, the nested cases that file runs are the abstract file's in pass A, as on main, and a failing one fails "
+                + "the check; so the other file is not run", code == 1
+                && nestedBad.contains("  1 fails after the change\n      nb/base.t  [self test]\n        bad: fails: expected something else\n")
+                && !nestedBad.contains("its tests run in") && nestedBad.contains("  1 fails before the change and passes after it\n      nb/one.t  [self test]\n        halves\n")
+                && !nestedBad.contains("nb/two.t") && nestedBad.contains("  - the test files that extend the abstract class of nb/base.t: not run, as the check already fails on the files of the change\n"));
+        abstractMore(h, fixed, via);
+        abstractGuard(h, fixed);
+
+        check("abstract: in every abstract scenario of the stand-in runner, the verdicts of the files of the change are the same with pass B on and off, but for the one "
+                + "line put in place of reports no tests", differed.isEmpty() && compared >= 35 && replaced >= 25 && widened >= 25);
+        for (String d : differed) System.out.println("      on and off differ: " + d);
+    }
 
     private static void thrown(Path repo) throws IOException {
         String sensitiveOld = "  1 fails before the change and passes after it, in 3 of 3 runs\n      tests/old.t  [self test]\n        sensitive\n";
@@ -2687,6 +4529,27 @@ final class CheckTests {
 
     private static boolean lostSaid(String report) {
         return report.contains(" that ran before the change does not run now\n") || report.contains(" that ran before the change do not run now\n");
+    }
+
+    // Sets the rights of a file or folder, as ls shows them ("r-xr-xr-x"); only where the self test does not run on Windows.
+    private static void rights(Path p, String perms) throws IOException {
+        Files.setPosixFilePermissions(p, java.nio.file.attribute.PosixFilePermissions.fromString(perms));
+    }
+
+    // Standard output and standard error of a run of the check, as one text in the order they were written; the exit in code.
+    private static String together(Map<String, String> options) {
+        PrintStream out = System.out, err = System.err;
+        ByteArrayOutputStream sink = new ByteArrayOutputStream();
+        PrintStream both = new PrintStream(sink, true, StandardCharsets.UTF_8);
+        System.setOut(both);
+        System.setErr(both);
+        try {
+            code = Check.run(options);
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+        }
+        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     private static String report(Map<String, String> options) {

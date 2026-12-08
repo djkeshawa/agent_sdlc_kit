@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 import sdlc.check.Runner.FileRun;
+import sdlc.util.Proc;
 
 final class Witness {
     private Witness() {}
@@ -26,7 +27,9 @@ final class Witness {
         SKIPPED,
         EXISTING_SKIPPED,
         NOT_RUN_NOW,
-        MOVED
+        MOVED,
+        SENSITIVE_ELSEWHERE,
+        ABSTRACT
     }
 
     // alone: judged from single runs on both sides, as its file did not end before the change within these seconds (0: not); the detail says so and
@@ -109,10 +112,11 @@ final class Witness {
         }
     }
 
-    // after: every run after the change of each file the check judged, in the order they were made.
-    record Result(List<Verdict> verdicts, List<String> unsupported, int runs, Map<String, List<FileRun>> after) {
+    // after: every run after the change of each file of the change the check judged, in the order they were made (pass B adds none). via: for each
+    // file pass B judged, why. notJudged: lines for Not checked of pass B.
+    record Result(List<Verdict> verdicts, List<String> unsupported, int runs, Map<String, List<FileRun>> after, Map<String, String> via, List<String> notJudged) {
         Result(List<Verdict> verdicts, List<String> unsupported, int runs) {
-            this(verdicts, unsupported, runs, Map.of());
+            this(verdicts, unsupported, runs, Map.of(), Map.of(), List.of());
         }
 
         long count(Kind k) {
@@ -125,6 +129,17 @@ final class Witness {
     }
 
     static Set<String> muted = Set.of();
+    static boolean heirs = true;
+    static java.util.function.LongSupplier clock = System::nanoTime;
+
+    // What pass B must respect beyond the runs of the files of the change: whether the check fails already for another reason (an integrity
+    // problem), and the time by which every run of the check must have ended (on the clock; Long.MAX_VALUE: none), with what that time is.
+    record Limits(boolean failing, long deadline, String until) {
+        static final Limits NONE = new Limits(false, Long.MAX_VALUE, "");
+    }
+
+    // The verdicts that fail the check.
+    static final Set<Kind> FAILING = java.util.EnumSet.of(Kind.FAILS_AFTER, Kind.OLD_FAILS_AFTER, Kind.PASSES_ON_BOTH, Kind.NOT_RUN_NOW);
 
     static String aloneWords(int seconds) {
         return "ran alone on both sides, as before the change its file did not end within " + seconds + " s";
@@ -142,12 +157,25 @@ final class Witness {
     }
 
     static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds) {
+        return run(change, runners, runs, timeoutSeconds, Limits.NONE);
+    }
+
+    static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds, Limits limits) {
         try (Sides sides = new Sides(change, runners)) {
-            return run(change, runners, runs, timeoutSeconds, sides);
+            if (limits.deadline() != Long.MAX_VALUE) sides.removeBy(limits.deadline() + REMOVAL_PAST_DEADLINE, clock);
+            return run(change, runners, runs, timeoutSeconds, sides, limits);
         }
     }
 
+    // Where the check must end by a time, the removal of its copies stops this long after it (as a Stop hook, 30 s before the hook's timeout), even
+    // where holdBack was too small: what is left then is left and said, and the report and the exit still come in time.
+    static final long REMOVAL_PAST_DEADLINE = 30_000_000_000L;
+
     static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds, Sides sides) {
+        return run(change, runners, runs, timeoutSeconds, sides, Limits.NONE);
+    }
+
+    static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds, Sides sides, Limits limits) {
         Budget budget = new Budget(timeoutSeconds);
         List<Verdict> verdicts = new ArrayList<>();
         List<String> unsupported = new ArrayList<>();
@@ -164,10 +192,69 @@ final class Witness {
         Map<String, Integrity.Move> moved = moved(change, owned, sides);
         Map<String, List<FileRun>> after = new LinkedHashMap<>();
         for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
-            verdicts.addAll(judge(change, e.getKey(), e.getValue(), edited, moved, sides, Math.max(1, runs), timeoutSeconds, budget, after));
+            verdicts.addAll(judge(change, e.getKey(), e.getValue(), edited, moved, sides, Math.max(1, runs), timeoutSeconds, budget, after, true));
         }
-        return new Result(verdicts, unsupported, Math.max(1, runs), after);
+        Map<String, List<FileRun>> afterA = java.util.Collections.unmodifiableMap(after);
+        if (!heirs) return new Result(verdicts, unsupported, Math.max(1, runs), afterA, Map.of(), List.of());
+        // Everything below exists for pass B only. Whatever goes wrong in it (an exception, an error, the stack or the memory running out), the check gives
+        // pass A's answer, unchanged (pass B is given a copy it cannot change), and says in one line that pass B gave none. Where the check must end by a
+        // time, every process pass B starts is held to it in one place (Proc.start), and pass A never runs under it.
+        List<Verdict> passA = List.copyOf(verdicts);
+        Proc.Budget limit = limits.deadline() == Long.MAX_VALUE ? null
+                : new Proc.Budget(limits.deadline() - holdBack(sides.madeNanos(), sides.largestNanos()), MIN_CALL_SECONDS, clock);
+        try {
+            return Proc.within(limit, () -> passB(change, owned, edited, moved, sides, Math.max(1, runs), timeoutSeconds, limits, passA, unsupported, afterA));
+        } catch (RuntimeException | Error e) {
+            return new Result(passA, unsupported, Math.max(1, runs), afterA, Map.of(), List.of("the test files that extend an abstract test file of the change: not judged, as "
+                    + "looking for them failed (" + e.getClass().getSimpleName() + ")"));
+        }
     }
+
+    // Whether the time by which the check must end cut pass B short (a process not started or cut by it).
+    private static boolean cut() {
+        Proc.Budget b = Proc.budget();
+        return b != null && b.cut();
+    }
+
+    private static Result passB(Change change, Map<Runner, List<String>> owned, Set<String> edited, Map<String, Integrity.Move> moved, Sides sides, int runs, int timeoutSeconds,
+            Limits limits, List<Verdict> verdicts, List<String> unsupported, Map<String, List<FileRun>> after) {
+        Scratch head = sides.head();
+        if (limits.failing() || verdicts.stream().anyMatch(v -> FAILING.contains(v.kind()))) {
+            step("skip");
+            List<String> idle = new ArrayList<>();
+            for (Map.Entry<Runner, List<String>> e : owned.entrySet()) for (String f : e.getValue()) if (e.getKey().knownAbstract(head.dir, f)) idle.add(f);
+            return new Result(verdicts, unsupported, runs, after, Map.of(), idle.isEmpty() ? List.of() : List.of("the test files that extend the abstract class of "
+                    + shortList(idle) + ": not run, as the check already fails on the files of the change"));
+        }
+        Map<String, String> via = new LinkedHashMap<>();
+        List<String> notJudged = new ArrayList<>();
+        List<Verdict> all = verdicts;
+        for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
+            all = extended(change, e.getKey(), e.getValue(), edited, moved, sides, runs, timeoutSeconds, limits, all, via, notJudged);
+        }
+        return new Result(all, unsupported, runs, after, via, notJudged);
+    }
+
+    // A seam of the self tests: the step of pass B named here throws, as a reader of a class file did on a name too long for a regular expression;
+    // "runtime:" before the name, an exception.
+    static String throwAt;
+
+    private static void step(String name) {
+        if (name.equals(throwAt)) throw new StackOverflowError("planted at " + name);
+        if (("runtime:" + name).equals(throwAt)) throw new IllegalStateException("planted at " + name);
+    }
+
+    // The copies the check made are removed after pass B, and as a Stop hook that must end in time too: pass B ends earlier by REMOVAL times the time
+    // the copies took to make, and one more as large as the largest (pass B may make one). Measured on a repository of 300000 files, three copies
+    // made in 103 s were removed in 25 s one after another and in 18 s at once (0.25 and 0.16 of the time); 0.5 leaves room for a busy disk.
+    static final double REMOVAL = 0.5;
+
+    static long holdBack(long madeNanos, long largestNanos) {
+        return (long) Math.ceil(REMOVAL * (Math.max(0, madeNanos) + Math.max(0, largestNanos)));
+    }
+
+    // The least time a process of pass B is started with, where the check must end by a time: less, and it is not started.
+    static final int MIN_CALL_SECONDS = 10;
 
     private static Map<String, Integrity.Move> moved(Change change, Map<Runner, List<String>> owned, Sides sides) {
         Map<String, Integrity.Move> out = new LinkedHashMap<>();
@@ -213,6 +300,313 @@ final class Witness {
             }
         }
         return out;
+    }
+
+    // Pass B, after every run of the files of the change has ended. Surefire does not run an abstract class: its tests run in the classes that
+    // extend it. Those test files the change does not touch are judged in addition, as edited test files, by the rules and the code of the files of
+    // the change, in runs of their own that name only them. It adds verdicts and changes one line: where the abstract file's only line is that it
+    // reports no tests, that line names the files that run its tests, or says why none does. A class the change makes abstract is left as it was.
+    private static List<Verdict> extended(Change change, Runner runner, List<String> files, Set<String> edited, Map<String, Integrity.Move> moved, Sides sides, int runs,
+            int timeout, Limits limits, List<Verdict> verdicts, Map<String, String> via, List<String> notJudged) {
+        Scratch head = sides.head();
+        step("pre-filter");
+        List<String> maybe = files.stream().filter(f -> runner.mayBeAbstract(head.dir, f)).toList();
+        if (maybe.isEmpty()) return verdicts;
+        Set<String> apart = new LinkedHashSet<>();
+        for (Change.File f : change.files) apart.add(f.path());
+        String late = "the files that extend it were not run: " + limits.until() + " ran out first";
+        step("discovery");
+        Map<String, Runner.Heirs> found = new LinkedHashMap<>(runner.abstracts(head.dir, maybe, apart, timeout));
+        if (cut()) return late(runner, head, maybe, verdicts, late, notJudged);
+        Map<String, String> was = new LinkedHashMap<>();
+        for (Map.Entry<String, Runner.Heirs> e : found.entrySet()) {
+            String f = e.getKey();
+            if (e.getValue().why() == null && (edited.contains(f) || moved.containsKey(f))) was.put(f, moved.containsKey(f) ? moved.get(f).from() : f);
+        }
+        if (!was.isEmpty()) {
+            Map<String, Runner.Heirs> then = runner.abstracts(sides.old().dir, List.copyOf(new LinkedHashSet<>(was.values())), Set.of(), timeout);
+            if (cut()) return late(runner, head, maybe, verdicts, late, notJudged);
+            for (Map.Entry<String, String> e : was.entrySet()) {
+                Runner.Heirs old = then.get(e.getValue());
+                if (old == null) found.put(e.getKey(), Runner.Heirs.none("its class was not abstract before the change, so the test files that extend it are not judged in addition"));
+                else if (!old.known()) found.put(e.getKey(), Runner.Heirs.none("as the file was before the change, " + old.why()));
+            }
+        }
+        for (Runner.Heirs h : found.values()) notJudged.addAll(h.notes());
+        if (found.isEmpty()) return verdicts;
+        Map<String, Set<String>> chains = new java.util.TreeMap<>(), through = new java.util.TreeMap<>();
+        Map<String, String> suite = new java.util.TreeMap<>();
+        Map<String, Map<String, Set<String>>> methods = new java.util.TreeMap<>();
+        for (Map.Entry<String, Runner.Heirs> ab : found.entrySet()) {
+            for (Map.Entry<String, Runner.Heir> e : ab.getValue().files().entrySet()) {
+                chains.computeIfAbsent(e.getKey(), k -> new LinkedHashSet<>()).addAll(e.getValue().chain());
+                through.computeIfAbsent(e.getKey(), k -> new java.util.TreeSet<>()).add(ab.getKey());
+                suite.put(e.getKey(), e.getValue().suite());
+                methods.computeIfAbsent(e.getKey(), k -> new LinkedHashMap<>()).putAll(e.getValue().methods());
+            }
+        }
+        List<String> heirs = List.copyOf(chains.keySet());
+        Map<String, List<String>> with = new LinkedHashMap<>();
+        Map<String, Set<String>> below = new LinkedHashMap<>();
+        Set<String> laid = new java.util.TreeSet<>();
+        for (Map.Entry<String, Set<String>> e : chains.entrySet()) {
+            with.put(e.getKey(), e.getValue().stream().filter(apart::contains).toList());
+            laid.addAll(with.get(e.getKey()));
+            // the methods the file's class and the classes above it declare, below the topmost file of the change, that the change does not touch
+            List<String> up = new ArrayList<>(List.of(e.getKey()));
+            up.addAll(e.getValue());
+            int top = 0;
+            for (int i = 0; i < up.size(); i++) if (apart.contains(up.get(i))) top = i;
+            Set<String> names = new LinkedHashSet<>();
+            for (String c : up.subList(0, top)) if (!apart.contains(c)) names.addAll(methods.getOrDefault(e.getKey(), Map.of()).getOrDefault(c, Set.of()));
+            below.put(e.getKey(), names);
+        }
+        Beside beside = new Beside(runner, List.copyOf(found.keySet()), change, sides, List.copyOf(laid));
+        List<Verdict> mine = List.of();
+        boolean cut = false;
+        if (!heirs.isEmpty()) {
+            Map<String, String> names = unique(heirs, h -> simpleClass(suite.get(h)), suite::get);
+            List<Verdict> judged = List.of();
+            try {
+                judged = judge(change, beside, heirs, new LinkedHashSet<>(heirs), Map.of(), sides, runs, timeout, new Budget(timeout), new LinkedHashMap<>(), false);
+            } catch (RuntimeException e) {
+                if (!cut()) throw e; // a copy of the files as they were that git was not given the time to make
+            }
+            // a verdict is said only of runs that were all made: where the time ran out before one, or cut one, no file of pass B is judged
+            cut = cut();
+            if (!cut) mine = complete(elsewhere(judged, heirs, with, suite, below, beside.seen, names), through, found, notJudged);
+            else {
+                mine = new ArrayList<>();
+                for (String h : heirs) mine.add(new Verdict(h, "", Kind.UNKNOWN, "the file was not judged: " + limits.until() + " ran out before every run of it was made", runner.name(),
+                        Cover.NONE));
+            }
+            Set<String> named = new java.util.TreeSet<>();
+            for (String h : heirs) named.addAll(through.get(h));
+            Map<String, String> shown = unique(List.copyOf(named), Witness::fileName, f -> f);
+            for (String h : heirs) via.put(h, "runs the tests of " + String.join(" and ", through.get(h).stream().map(shown::get).toList()));
+        }
+        step("merge");
+        List<Verdict> out = new ArrayList<>();
+        for (Verdict v : verdicts) {
+            String f = v.file();
+            Runner.Heirs h = found.get(f);
+            boolean only = h != null && v.runner().equals(runner.name()) && v.kind() == Kind.UNKNOWN && v.name().isEmpty() && v.detail().equals(NO_TESTS)
+                    && verdicts.stream().filter(x -> x.file().equals(f)).count() == 1;
+            List<String> runIn = heirs.stream().filter(x -> through.get(x).contains(f)).toList();
+            if (only && !runIn.isEmpty() && cut) out.add(new Verdict(f, "", Kind.UNKNOWN, NO_TESTS + ": the files that extend it were not judged: " + limits.until()
+                    + " ran out before every run of them was made", v.runner(), Cover.NONE));
+            else if (only && !runIn.isEmpty()) {
+                Set<String> nested = beside.nested.getOrDefault(f, Set.of());
+                out.add(new Verdict(f, "", Kind.ABSTRACT, "its tests run in " + shortList(runIn) + (nested.isEmpty() ? "" : ". Tests of a nested class of it ran in those files "
+                        + "and are not judged: " + shortList(List.copyOf(nested))), v.runner(), Cover.NONE));
+            } else if (only && h.why() != null) out.add(new Verdict(f, "", Kind.UNKNOWN, NO_TESTS + ": " + h.why(), v.runner(), Cover.NONE));
+            else out.add(v);
+        }
+        // a reason the abstract file's line could not carry (it has other lines) is said under Not checked
+        for (Map.Entry<String, Runner.Heirs> e : found.entrySet()) {
+            String f = e.getKey();
+            boolean only = verdicts.stream().filter(x -> x.file().equals(f)).count() == 1 && verdicts.stream().anyMatch(x -> x.file().equals(f) && x.runner().equals(runner.name())
+                    && x.kind() == Kind.UNKNOWN && x.name().isEmpty() && x.detail().equals(NO_TESTS));
+            if (e.getValue().why() != null && !only) notJudged.add(f + ": " + e.getValue().why());
+        }
+        out.addAll(mine);
+        return out;
+    }
+
+    // A test of an abstract file notices the change where it fails before in at least one class that runs it. Where a class that extends the file was
+    // not judged, a verdict that a test passes before and after, said from the classes that were, is not given: Not checked says why in its place.
+    private static List<Verdict> complete(List<Verdict> mine, Map<String, Set<String>> through, Map<String, Runner.Heirs> found, List<String> notJudged) {
+        List<Verdict> out = new ArrayList<>();
+        for (Verdict v : mine) {
+            List<String> open = through.getOrDefault(v.file(), Set.of()).stream().filter(a -> found.get(a) != null && found.get(a).unjudged() != null).toList();
+            if (v.kind() != Kind.PASSES_ON_BOTH || open.isEmpty()) {
+                out.add(v);
+                continue;
+            }
+            String what = v.name().isEmpty() ? (v.tests() == 1 ? "a new test passes" : v.tests() + " new tests pass") : v.name() + " passes";
+            notJudged.add(v.file() + ": " + what + " before and after here, but is not judged as not testing the change: a class that extends " + shortList(open) + " was not run ("
+                    + String.join("; ", open.stream().map(a -> found.get(a).unjudged()).toList()) + "), and the test may fail before there");
+        }
+        return out;
+    }
+
+    // Pass B could not start in time: where an abstract file's only line is that it reports no tests, that line says so; and a line under Not checked.
+    // Every file that may be abstract gets a line: its own, where its only line is that it reports no tests, else one under Not checked. A class file
+    // that says the class is abstract names it in the line of before; discovery may have removed it (the Maven runner), so it is not needed.
+    private static List<Verdict> late(Runner runner, Scratch head, List<String> maybe, List<Verdict> verdicts, String why, List<String> notJudged) {
+        step("late");
+        String as = why.substring(why.indexOf(": ") + 2);
+        List<String> known = maybe.stream().filter(f -> runner.knownAbstract(head.dir, f)).toList();
+        if (!known.isEmpty()) notJudged.add("the test files that extend the abstract class of " + shortList(known) + ": not run, as " + as);
+        List<Verdict> out = new ArrayList<>();
+        Set<String> said = new java.util.HashSet<>(known);
+        for (Verdict v : verdicts) {
+            boolean only = maybe.contains(v.file()) && v.runner().equals(runner.name()) && v.kind() == Kind.UNKNOWN && v.name().isEmpty() && v.detail().equals(NO_TESTS)
+                    && verdicts.stream().filter(x -> x.file().equals(v.file())).count() == 1;
+            if (only) said.add(v.file());
+            out.add(only ? new Verdict(v.file(), "", Kind.UNKNOWN, NO_TESTS + ": " + why, v.runner(), Cover.NONE) : v);
+        }
+        for (String f : maybe) if (!said.contains(f)) notJudged.add(f + ": the test files that extend it, if its class is abstract, were not looked for, as " + as);
+        return out;
+    }
+
+    // A name for each key that no other key shares: its short name where no other has it, else its long name.
+    private static Map<String, String> unique(List<String> keys, java.util.function.Function<String, String> shortName, java.util.function.Function<String, String> longName) {
+        Map<String, Long> times = new LinkedHashMap<>();
+        for (String k : keys) times.merge(shortName.apply(k), 1L, Long::sum);
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String k : keys) out.put(k, times.get(shortName.apply(k)) > 1 ? longName.apply(k) : shortName.apply(k));
+        return out;
+    }
+
+    // A class by its simple name (a file of the stand-in runner by its name without its ending).
+    private static String simpleClass(String suite) {
+        String s = suite.contains("/") ? fileName(suite) : suite.substring(suite.lastIndexOf('.') + 1);
+        return suite.contains("/") && s.contains(".") ? s.substring(0, s.lastIndexOf('.')) : s;
+    }
+
+    // The runner of pass B: it runs the files that extend the abstract files with those files beside them, never named, keeps what each run gave and
+    // the names of the cases of their nested classes, and, before the first run of the files as they were on the code after the change, lays the
+    // files of the change above them as they were.
+    private static final class Beside implements Runner {
+        private final Runner runner;
+        private final List<String> abstracts, laid;
+        private final Change change;
+        private final Sides sides;
+        final Seen seen = new Seen();
+        final Map<String, Set<String>> nested = new java.util.TreeMap<>();
+        private boolean asWas;
+
+        Beside(Runner runner, List<String> abstracts, Change change, Sides sides, List<String> laid) {
+            this.runner = runner;
+            this.abstracts = abstracts;
+            this.change = change;
+            this.sides = sides;
+            this.laid = laid;
+        }
+
+        @Override
+        public String name() {
+            return runner.name();
+        }
+
+        @Override
+        public boolean runs(java.nio.file.Path checkout, String path) {
+            return runner.runs(checkout, path);
+        }
+
+        @Override
+        public boolean support(String path) {
+            return runner.support(path);
+        }
+
+        @Override
+        public String sharedBySides(Change c, java.nio.file.Path checkout, String file) {
+            return runner.sharedBySides(c, checkout, file);
+        }
+
+        @Override
+        public void forgetBuilt(java.nio.file.Path checkout, List<String> files) {
+            runner.forgetBuilt(checkout, files);
+        }
+
+        @Override
+        public Map<String, FileRun> run(java.nio.file.Path checkout, List<String> files, int timeoutSeconds) {
+            step("beside");
+            boolean mixed = sides.madeOldTests(this) && checkout.equals(sides.oldTests(this).dir);
+            Map<String, FileRun> out = new LinkedHashMap<>();
+            if (mixed && !asWas) {
+                try {
+                    asWas(change, sides.oldTests(this), laid);
+                    runner.forgetBuilt(checkout, laid);
+                    asWas = true;
+                } catch (java.io.IOException e) {
+                    for (String f : files) out.put(f, FileRun.failed("could not be set up (" + e.getMessage() + ")"));
+                    return out;
+                }
+            }
+            Map<String, FileRun> ran = runner.run(checkout, files, abstracts, timeoutSeconds);
+            for (String f : files) out.put(f, ran.get(f));
+            for (String a : abstracts) {
+                FileRun r = ran.get(a);
+                if (!gave(r)) continue;
+                for (JUnitXml.Case c : r.cases()) nested.computeIfAbsent(a, k -> new java.util.TreeSet<>()).add(Runners.Maven.oneLine(simple(c.suite()) + "." + c.name()));
+            }
+            Side side = checkout.equals(sides.head().dir) ? Side.AFTER : checkout.equals(sides.base().dir) ? Side.BEFORE : mixed ? Side.OLD_TESTS : Side.OLD;
+            seen.saw(side, files, out);
+            return out;
+        }
+
+        private static String simple(String suite) {
+            return suite.substring(suite.lastIndexOf('.') + 1);
+        }
+    }
+
+    // The files as they were before the change: a file the change added is not there.
+    private static void asWas(Change change, Scratch s, List<String> files) throws java.io.IOException {
+        List<String> had = new ArrayList<>(), added = change.paths("A");
+        for (String f : files) {
+            if (added.contains(f)) java.nio.file.Files.deleteIfExists(s.dir.resolve(f));
+            else had.add(f);
+        }
+        s.write(change.base, had);
+    }
+
+    private static String fileName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    // One test of an abstract class runs in each file that extends it. Where it passes before and after in one such file and fails before the change
+    // and passes after it in another, it noticed the change: in the first it is not a new test that proves nothing, and is said so there. Only between
+    // files of pass B, of the same files of the change above them, and only for a name new in both: such a name can come only from those. Not where a
+    // class below those files, in either chain, declares a method of the test's plain name: JUnit 4 may run that method under the name. That test of
+    // names can only withhold the excuse, so a name that matches by chance makes the check stricter, never looser.
+    private static List<Verdict> elsewhere(List<Verdict> verdicts, List<String> heirs, Map<String, List<String>> with, Map<String, String> suite, Map<String, Set<String>> below,
+            Seen seen, Map<String, String> names) {
+        List<Verdict> out = new ArrayList<>();
+        for (Verdict v : verdicts) {
+            Map<String, String> where = v.kind() == Kind.PASSES_ON_BOTH && v.name().isEmpty() && heirs.contains(v.file())
+                    ? noticed(v, verdicts, heirs, with, suite, below, seen, names) : null;
+            if (where == null) {
+                out.add(v);
+                continue;
+            }
+            List<String> said = where.entrySet().stream().map(e -> e.getKey() + ": passes before and after here; fails before the change and passes after it in " + e.getValue()).toList();
+            out.add(new Verdict(v.file(), "", Kind.SENSITIVE_ELSEWHERE, String.join("; ", said), v.runner(), where.size(), v.cover()));
+        }
+        return out;
+    }
+
+    private static Map<String, String> noticed(Verdict v, List<Verdict> verdicts, List<String> heirs, Map<String, List<String>> with, Map<String, String> suite,
+            Map<String, Set<String>> below, Seen seen, Map<String, String> names) {
+        String x = v.file(), mine = suite.get(x);
+        Set<String> above = Set.copyOf(with.getOrDefault(x, List.of()));
+        if (above.isEmpty()) return null;
+        Map<String, String> where = new java.util.TreeMap<>();
+        for (String k : v.cover().change()) {
+            boolean idle = seen.of(Side.BEFORE, x).stream().anyMatch(r -> status(r, k) == Out.PASSED) && seen.of(Side.AFTER, x).stream().anyMatch(r -> status(r, k) == Out.PASSED);
+            if (!idle) continue;
+            if (!k.startsWith(mine + "#")) return null;
+            String name = name(k), there = null;
+            if (below.getOrDefault(x, Set.of()).contains(TestNames.plain(".java", name))) return null;
+            for (String y : heirs) {
+                if (y.equals(x) || !above.equals(Set.copyOf(with.getOrDefault(y, List.of()))) || below.getOrDefault(y, Set.of()).contains(TestNames.plain(".java", name))) continue;
+                String ky = suite.get(y) + "#" + name;
+                if (!newIn(seen, y, ky)) continue;
+                if (verdicts.stream().anyMatch(w -> w.file().equals(y) && sensitive(w.kind()) && w.cover().change().contains(ky))) {
+                    there = names.get(y);
+                    break;
+                }
+            }
+            if (there == null) return null;
+            where.put(name, there);
+        }
+        return where.isEmpty() ? null : where;
+    }
+
+    private static boolean newIn(Seen seen, String f, String k) {
+        List<FileRun> olds = seen.of(Side.OLD, f);
+        return !olds.isEmpty() && olds.stream().allMatch(r -> gave(r) && r.cases().stream().noneMatch(c -> key(c).equals(k)));
     }
 
     private static String key(JUnitXml.Case c) {
@@ -293,7 +687,7 @@ final class Witness {
     }
 
     private static List<Verdict> judge(Change change, Runner runner, List<String> files, Set<String> edited, Map<String, Integrity.Move> moved, Sides sides, int runs, int timeout,
-            Budget budget, Map<String, List<FileRun>> afterRuns) {
+            Budget budget, Map<String, List<FileRun>> afterRuns, boolean lone) {
         String by = runner.name();
         Scratch head = sides.head(), base = sides.base();
         Map<String, FileRun> after = run(runner, head.dir, files, timeout);
@@ -311,7 +705,7 @@ final class Witness {
         earlier(runner, files, edited, moved, sides, timeout, seen);
         Set<String> alone = new LinkedHashSet<>();
         for (String f : files) if (before.get(f) != null && before.get(f).broken()) alone.add(f);
-        if (alone.size() < 2 || alone.size() > MAX_ALONE) alone.clear();
+        if (!lone || alone.size() < 2 || alone.size() > MAX_ALONE) alone.clear();
         for (String f : alone) before.put(f, runAlone(change, runner, files, f, base, timeout));
         Map<String, Set<String>> lonely = new LinkedHashMap<>();
         for (String f : alone) {
@@ -399,7 +793,7 @@ final class Witness {
             for (JUnitXml.Case c : seen.of(Side.OLD, e.getKey()).get(0).cases()) if (out(c) == Out.PASSED) keys.add(key(c));
             if (!keys.isEmpty()) wanted.put(e.getKey(), keys);
         }
-        Fourth fourth = fourth(change, runner, wanted, short1, sides, runs, timeout, seen);
+        Fourth fourth = fourth(change, runner, wanted, short1, sides, runs, timeout, seen, lone);
         for (String f : files) afterRuns.put(f, seen.of(Side.AFTER, f));
         if (!alone.isEmpty() && runs > 1 && !sensitive.isEmpty()) restore(change, runner, base, files);
         Set<String> blinded = new LinkedHashSet<>();
@@ -613,7 +1007,7 @@ final class Witness {
                     : o.problem()) + ", so it cannot be told whether tests that ran before the change do not run now, nor whether it has tests it did not have", by, Cover.NONE));
             else if (ed && !gave(o)) out.add(new Verdict(f, "", Kind.UNKNOWN, "run as it was before the change, the file " + (o == null ? "gave no result" : o.problem())
                     + ", so it cannot be told which of its tests are new, were switched off or were removed", by, Cover.NONE));
-            else if (a.cases().isEmpty() && (o == null || o.cases().isEmpty())) out.add(new Verdict(f, "", Kind.UNKNOWN, "the file ran after the change and reports no tests", by, Cover.NONE));
+            else if (a.cases().isEmpty() && (o == null || o.cases().isEmpty())) out.add(new Verdict(f, "", Kind.UNKNOWN, NO_TESTS, by, Cover.NONE));
         }
         Set<String> unsteady = new LinkedHashSet<>(), recounted = new LinkedHashSet<>();
         for (String f : switched) {
@@ -800,7 +1194,7 @@ final class Witness {
 
     private static final String WAVERED = "passed before the change, and as the test was, failed on the code after the change in one run and not in another";
 
-    private static Fourth fourth(Change change, Runner runner, Map<String, Set<String>> wanted, Set<String> fewer, Sides sides, int runs, int timeout, Seen seen) {
+    private static Fourth fourth(Change change, Runner runner, Map<String, Set<String>> wanted, Set<String> fewer, Sides sides, int runs, int timeout, Seen seen, boolean lone) {
         if (wanted.isEmpty()) return Fourth.NONE;
         List<String> files = new ArrayList<>(wanted.keySet());
         Map<String, FileRun> first = new LinkedHashMap<>();
@@ -830,7 +1224,7 @@ final class Witness {
             }
         }
         Map<String, Map<String, String>> clean = new LinkedHashMap<>();
-        if (files.size() > 1) {
+        if (lone && files.size() > 1) {
             for (String f : failing.keySet()) {
                 FileRun now = seen.of(Side.AFTER, f).get(0);
                 List<String> gone = failing.get(f).stream().filter(k -> !gave(now) || notRun(now, k)).toList();
@@ -889,6 +1283,7 @@ final class Witness {
     }
 
     static final String DOES_NOT_COMPILE = "does not compile";
+    static final String NO_TESTS = "the file ran after the change and reports no tests";
     private static final int MAX_ALONE = 8;
 
     private static FileRun runAlone(Change change, Runner runner, List<String> files, String file, Scratch base, int timeout) {
@@ -906,8 +1301,6 @@ final class Witness {
             return FileRun.failed("could not be set up alone (" + e.getMessage() + ")");
         }
     }
-
-    static java.util.function.LongSupplier clock = System::nanoTime;
 
     // The time all single runs of one check may take together: the time bound of one run.
     static final class Budget {

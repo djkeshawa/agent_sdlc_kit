@@ -14,6 +14,7 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -85,6 +86,15 @@ def j5(body, cls="CalcTest"):
     return J5 + "class " + cls + " {\n" + body + "}\n"
 
 
+def class_head(name, sup, flags):
+    """A class file as javac writes its head (name, superclass, access flags), with no field, method or attribute."""
+    def utf8(text):
+        b = text.encode()
+        return struct.pack(">BH", 1, len(b)) + b
+    pool = utf8(name) + struct.pack(">BH", 7, 1) + utf8(sup) + struct.pack(">BH", 7, 3)
+    return struct.pack(">IHHH", 0xCAFEBABE, 0, 61, 5) + pool + struct.pack(">HHHHHHH", flags, 2, 4, 0, 0, 0, 0)
+
+
 ZERO = "    @Test void zero() { assertEquals(0, Calc.half(0)); }\n"
 HALVES = "    @Test void halves() { assertEquals(2, Calc.half(4)); }\n"
 
@@ -108,8 +118,15 @@ def main():
                             "-c", "core.hooksPath=/dev/null", *a], cwd=d, capture_output=True, text=True, env=env)
         assert r.returncode == 0, r.stderr
 
-    def shape(name, base, change, surefire="", runs="1", pom=None, timeout=None):
-        """base and change: per file its text; None in change deletes the file. Returns None when --only names another shape."""
+    def put(d, f, t):
+        (d / f).parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(t, bytes):
+            (d / f).write_bytes(t)
+        else:
+            (d / f).write_text(t)
+
+    def shape(name, base, change, surefire="", runs="1", pom=None, timeout=None, ignore="target/\n"):
+        """base and change: per file its text (or bytes); None in change deletes the file. Returns None when --only names another shape."""
         if only and name not in only:
             return None
         d = work / name
@@ -117,10 +134,9 @@ def main():
             shutil.rmtree(d)
         d.mkdir(parents=True)
         (d / "pom.xml").write_text(pom or POM % surefire)
-        (d / ".gitignore").write_text("target/\n")
+        (d / ".gitignore").write_text(ignore)
         for f, t in base.items():
-            (d / f).parent.mkdir(parents=True, exist_ok=True)
-            (d / f).write_text(t)
+            put(d, f, t)
         git(d, "init", "-q", "-b", "main")
         git(d, "add", ".")
         git(d, "commit", "-qm", "base")
@@ -128,8 +144,7 @@ def main():
             if t is None:
                 (d / f).unlink()
                 continue
-            (d / f).parent.mkdir(parents=True, exist_ok=True)
-            (d / f).write_text(t)
+            put(d, f, t)
         r = subprocess.run(["java", "-Djava.io.tmpdir=" + str(work / "tmp"), "-cp", str(build), "sdlc.Main", "check", "--base", "main", "--runs", runs]
                            + (["--timeout", str(timeout)] if timeout else []), cwd=d, capture_output=True, text=True, env=env, timeout=3600)
         out = r.stdout + r.stderr
@@ -258,8 +273,11 @@ def main():
     base_class = J5 + "abstract class CalcContract {\n" + ZERO + "%s}\n"
     said(shape("abstract-base", {MAIN: BROKEN, "src/test/java/demo/CalcContract.java": base_class % "", TEST: J5 + "class CalcTest extends CalcContract {}\n"},
                {MAIN: FIXED, "src/test/java/demo/CalcContract.java": base_class % HALVES}),
-         "a test added to an abstract base class: Maven reports it under the subclass, so the check says it has no test it can run (it is not a pass)", 0,
+         "a test added to an abstract base class in a file not named like a test file: the check has no test of it to run, and says so (it is not a pass)", 0,
          ["Tests this change adds or edits\n  none that this version can run.\n"], ["fails before the change and passes after it", "new test passes before and after"], ran=False)
+
+    abstract_shapes(shape, said, QUIET, z4)
+    qe_shapes(shape, said)
 
     rerun = "<configuration><rerunFailingTestsCount>2</rerunFailingTestsCount></configuration>"
     flaky = "    static int calls;\n    @Test void sometimes() { assertTrue(calls++ > 0); }\n"
@@ -480,6 +498,392 @@ def hangs(shape, said, pace):
          "hang-runs-2: with --runs 2, the single runs are made again, not the run that did not end, and the tests are sensitive in 2 of 2 runs", 0,
          ["  2 fail before the change and pass after it, in 2 of 2 runs\n      src/test/java/demo/OnceTest.java  [Maven Surefire]\n        halves" + alone(t) + "        sixes" + alone(t)],
          ["could not be judged", "from run to run"], ran=False)
+
+
+HEIR = "src/test/java/demo/AbstractCalcTest.java"
+HEIR_BASE = J5 + "abstract class AbstractCalcTest {\n" + ZERO + "%s}\n"
+ABS = "test file declares an abstract class, whose tests are judged in the test files that extend it (not counted)\n"
+# A contract test: the abstract class tests what each class that extends it gives it (half); the bug is in the code one of them uses.
+BOTH_BROKEN = calc("    public static int half(int n) { return n / 3; }\n    public static int other(int n) { return n / 3; }\n")
+ONE_BROKEN = calc("    public static int half(int n) { return n / 3; }\n    public static int other(int n) { return n / 2; }\n")
+ONE_FIXED = calc("    public static int half(int n) { return n / 2; }\n    public static int other(int n) { return n / 3; }\n")
+ALL_FIXED = calc("    public static int half(int n) { return n / 2; }\n    public static int other(int n) { return n / 2; }\n")
+CONTRACT = J5 + "abstract class AbstractCalcTest {\n    abstract int half(int n);\n    @Test void zero() { assertEquals(0, half(0)); }\n%s}\n"
+C_HALVES = "    @Test void halves() { assertEquals(2, half(4)); }\n"
+PHRASED = POM % ('<configuration><statelessTestsetReporter implementation="org.apache.maven.plugin.surefire.extensions.junit5.JUnit5Xml30StatelessReporter">'
+                 '<usePhrasedTestCaseMethodName>true</usePhrasedTestCaseMethodName></statelessTestsetReporter></configuration>')
+
+
+def t(n):
+    return "src/test/java/demo/%s.java" % n
+
+
+def sub(name, body="", extends="AbstractCalcTest", abstract=False):
+    return J5 + ("abstract " if abstract else "") + "class %s extends %s {\n%s}\n" % (name, extends, body)
+
+
+def impl(cls, uses, extra=""):
+    return J5 + "class %s extends AbstractCalcTest {\n    int half(int n) { return Calc.%s(n); }\n%s}\n" % (cls, uses, extra)
+
+
+def via(name, of="AbstractCalcTest.java", root=""):
+    return "      %ssrc/test/java/demo/%s.java  [Maven Surefire]  (runs the tests of %s)\n" % (root, name, of)
+
+
+def abstract_shapes(shape, said, quiet, z4):
+    """A changed abstract test class: the files of the change are judged as without it, and each class of its module that extends it and is not
+    a file of the change is judged in addition, as a test file of its own."""
+    runs_in = "  1 " + ABS + "      " + HEIR + "  [Maven Surefire]\n        its tests run in "
+    mid = J5 + "abstract class MidCalcTest extends AbstractCalcTest {\n    @Test void mid() { assertTrue(true); }\n}\n"
+    heirs = {t("ACalcTest"): sub("ACalcTest", "    @Test void own() { assertTrue(true); }\n"), t("MidCalcTest"): mid, t("BCalcTest"): sub("BCalcTest", extends="MidCalcTest")}
+    said(shape("abstract-heirs", {MAIN: BROKEN, HEIR: HEIR_BASE % "", **heirs}, {MAIN: FIXED, HEIR: HEIR_BASE % HALVES}, runs="3"),
+         "a JUnit 5 test added to an abstract base class with the fix fails before it and passes after it, in 3 of 3 runs, in each class that extends it, directly or "
+         "through another abstract class, judged as a test file of its own", 0,
+         ["  2 fail before the change and pass after it, in 3 of 3 runs\n" + via("ACalcTest") + "        halves\n" + via("BCalcTest") + "        halves\n",
+          runs_in + t("ACalcTest") + ", " + t("BCalcTest") + "\n"], quiet + ("reports no tests",))
+
+    old_heir = "src/test/java/demo/AbstractOldTest.java"
+    old_base = "package demo;\nimport org.junit.Test;\nimport static org.junit.Assert.assertEquals;\npublic abstract class AbstractOldTest {\n%s}\n"
+    said(shape("abstract-heirs-junit4", {MAIN: BROKEN, old_heir: old_base % z4, t("FirstOldTest"): "package demo;\npublic class FirstOldTest extends AbstractOldTest {}\n",
+                                         t("SecondOldTest"): "package demo;\npublic class SecondOldTest extends AbstractOldTest {}\n"},
+               {MAIN: FIXED, old_heir: old_base % (z4 + "    @Test public void halves() { assertEquals(2, Calc.half(4)); }\n")}),
+         "a JUnit 4 test added to an abstract base class with the fix fails before it and passes after it in each class that extends it", 0,
+         ["  2 fail before the change and pass after it\n" + via("FirstOldTest", "AbstractOldTest.java") + "        halves\n"
+          + via("SecondOldTest", "AbstractOldTest.java") + "        halves\n"], quiet + ("reports no tests",))
+
+    one, two = t("OneCalcTest"), t("TwoCalcTest")
+    said(shape("contract-one-impl", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", one: impl("OneCalcTest", "half"), two: impl("TwoCalcTest", "other")},
+               {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES}),
+         "a test of an abstract base class that fails before the fix in one class that extends it and passes before and after in the other notices the fix; the other "
+         "class is named as passing on both sides, and the check passes", 0,
+         ["  1 fails before the change and passes after it\n" + via("OneCalcTest") + "        halves\n",
+          via("TwoCalcTest") + "        halves: passes before and after here; fails before the change and passes after it in OneCalcTest\n"],
+         tuple(q for q in quiet if q != "new test") + ("so it does not test the change",))
+
+    said(shape("abstract-idle", {MAIN: BROKEN, HEIR: HEIR_BASE % "", **heirs}, {MAIN: FIXED, HEIR: HEIR_BASE % "    @Test void idle() { assertTrue(true); }\n"}),
+         "a test added to an abstract base class that passes before and after in every class that extends it does not test the change, and the check fails", 1,
+         ["  at least 2 new tests pass before and after, so they do not test the change\n" + via("ACalcTest"), "(idle)"],
+         ["fails before the change and passes after it", "in another file that extends it (not counted)"])
+
+    said(shape("abstract-fails-in-one", {MAIN: BOTH_BROKEN, HEIR: CONTRACT % "", one: impl("OneCalcTest", "other", "    static int halves(int n) { return n / 2; }\n"),
+                                         two: impl("TwoCalcTest", "half")},
+               {MAIN: ONE_FIXED, HEIR: CONTRACT % C_HALVES}),
+         "a test of an abstract base class that fails after the change in one class (whose static helper has the test's name) fails the check, said of that class", 1,
+         ["  1 fails after the change\n" + via("OneCalcTest") + "        halves: fails: expected: <2> but was: <1>\n",
+          "  1 fails before the change and passes after it\n" + via("TwoCalcTest") + "        halves\n"])
+
+    ybase = J5 + "abstract class AbstractOtherTest {\n    @Test void yzero() { assertEquals(0, Calc.half(0)); }\n%s}\n"
+    said(shape("abstract-chain", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("MidCalcTest"): sub("MidCalcTest", abstract=True), t("ACalcTest"): sub("ACalcTest", extends="MidCalcTest"),
+                                  t("BCalcTest"): sub("BCalcTest"), t("AbstractOtherTest"): ybase % "", t("COtherTest"): sub("COtherTest", extends="AbstractOtherTest")},
+               {MAIN: FIXED, HEIR: HEIR_BASE % HALVES, t("MidCalcTest"): sub("MidCalcTest", "    @Test void mhalves() { assertEquals(2, Calc.half(4)); }\n", abstract=True),
+                t("AbstractOtherTest"): ybase % "    @Test void yhalves() { assertEquals(2, Calc.half(4)); }\n"}),
+         "edited abstract classes one above the other and side by side: each class that runs their tests is judged once, and no case is said twice", 0,
+         ["  4 fail before the change and pass after it\n" + via("ACalcTest", "AbstractCalcTest.java and MidCalcTest.java") + "        halves\n        mhalves\n"
+          + via("BCalcTest") + "        halves\n" + via("COtherTest", "AbstractOtherTest.java") + "        yhalves\n", "  3 test files declare abstract classes"], quiet)
+
+    keep = "    @Test void keep() { assertTrue(true); }\n"
+    lost1 = "the file as it was passed 2 of its tests, and after the change it runs 1: at least 1 test that ran before the change does not run now"
+    sibling = {t("ACalcTest"): sub("ACalcTest"), t("BCalcTest"): sub("BCalcTest", "    @Test void own() { assertEquals(2, Calc.half(4)); }\n")}
+    said(shape("abstract-removed", {MAIN: BROKEN, HEIR: HEIR_BASE % keep, **sibling}, {MAIN: FIXED, HEIR: HEIR_BASE % ""}),
+         "a test the change takes out of an abstract base class ran before and does not run now in a class that extends it, though another class that runs it has its own "
+         "test that failed as it was", 1, ["  at least 1 test that ran before the change does not run now\n" + via("ACalcTest") + "        " + lost1 + " (no longer reported: keep)\n"])
+    said(shape("abstract-disabled", {MAIN: FIXED, HEIR: HEIR_BASE % HALVES, t("ACalcTest"): sub("ACalcTest")}, {HEIR: HEIR_BASE % ("    @Disabled(\"later\")\n" + HALVES)}),
+         "a test of an abstract base class switched off: the integrity scan fails the check already, so the class that extends it is not run, as on main", 1,
+         ["      " + HEIR + "  [Maven Surefire]\n        the file ran after the change and reports no tests\n", "PROBLEM  test switched off: " + HEIR], ["runs the tests of"])
+    said(shape("abstract-assumed", {MAIN: FIXED, HEIR: HEIR_BASE % HALVES, t("ACalcTest"): sub("ACalcTest")},
+               {HEIR: HEIR_BASE % "    @Test void halves() {\n        assumeTrue(false);\n        assertEquals(2, Calc.half(4));\n    }\n"}),
+         "a test of an abstract base class switched off by an assumption that never holds (the integrity scan only notes it) is a test that ran and does not run now, "
+         "in the class that runs it", 1, [via("ACalcTest") + "        " + lost1 + " (skipped now under a name that ran before: halves)\n"])
+    said(shape("abstract-renamed", {MAIN: FIXED, HEIR: HEIR_BASE % HALVES, t("ACalcTest"): sub("ACalcTest")}, {HEIR: HEIR_BASE % HALVES.replace("halves()", "halvesRenamed()")}),
+         "a test of an abstract base class renamed: as in a concrete file, the reports cannot tell a rename from a test deleted and another written", 0,
+         [via("ACalcTest") + "        halvesRenamed: passes before and after, but it cannot be told whether it is a new test",
+          "The reports cannot tell a test renamed from a test deleted and another written"], ["not run now", "new tests pass", "new test passes"])
+
+    taken = "    @Test void keep() { assertEquals(1, Calc.half(4)); }\n"
+    said(shape("abstract-taken-out", {MAIN: BROKEN, HEIR: HEIR_BASE % taken, t("ACalcTest"): sub("ACalcTest"), t("BCalcTest"): sub("BCalcTest")}, {MAIN: FIXED, HEIR: HEIR_BASE % ""}),
+         "an old test of an abstract base class that the fix breaks and the change takes out is found in each class that extends it, run as it was beside the base class "
+         "as it was, on the code after the change", 1,
+         ["  2 tests passed before the change and fail on the code after it as the test was, and the change took them out of the way: removed, renamed or switched off\n"
+          + via("ACalcTest") + "        keep: passed before the change; as the test was, on the code after the change keep fails: expected: <1> but was: <2>. The edited file "
+          "does not report it now\n"])
+
+    said(shape("made-abstract", {MAIN: BROKEN, TEST: j5(ZERO + HALVES.replace("2", "1"))},
+               {MAIN: FIXED, TEST: J5 + "abstract class CalcTest {\n" + ZERO + HALVES.replace("2", "1") + "}\n"}),
+         "a concrete test class made abstract that nothing extends: its tests ran before and do not run now, and one the fix breaks was taken out of the way, as before", 1,
+         ["passed before the change; as the test was, on the code after the change halves fails", "does not run now"], ["its tests run in"])
+    said(shape("sub-made-abstract", {MAIN: BROKEN, HEIR: HEIR_BASE % keep, t("ACalcTest"): sub("ACalcTest")},
+               {MAIN: FIXED, HEIR: HEIR_BASE % "", t("ACalcTest"): sub("ACalcTest", abstract=True)}),
+         "a test taken out of an abstract base class whose only subclass the change makes abstract too: the tests that ran do not run now", 1,
+         ["      " + t("ACalcTest") + "  [Maven Surefire]\n        the file as it was passed 2 of its tests, and after the change it runs 0: at least 2 tests that ran before the "
+          "change do not run now (no longer reported: keep, zero)"])
+
+    own_check = "    @Test void check() { assertEquals(2, Calc.half(4)); }\n"
+    helper = "    protected void check(int n) { assertEquals(n, Calc.half(n * 2)); }\n"
+    said(shape("helper-name", {MAIN: FIXED, HEIR: HEIR_BASE % "", t("ACalcTest"): sub("ACalcTest", own_check)},
+               {MAIN: FIXED.replace("s == null", "(s == null)"), HEIR: HEIR_BASE % helper}),
+         "a helper added to an abstract base class under the name of a test of a class that extends it: that class's test is its own, already there, as in a concrete file", 0,
+         ["  2 tests that were already in the files that extend an abstract test file of the change pass before and after (not counted)", runs_in + t("ACalcTest") + "\n"], quiet)
+    said(shape("helper-name-sensitive", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("ACalcTest"): sub("ACalcTest", own_check)}, {MAIN: FIXED, HEIR: HEIR_BASE % helper}),
+         "the same, with the fix: that class's own test fails before the change and passes after it, as an old test of an edited concrete file does", 0,
+         ["  1 fails before the change and passes after it\n" + via("ACalcTest") + "        check\n"], quiet)
+    said(shape("overload-in-sub", {MAIN: BOTH_BROKEN, HEIR: CONTRACT % "", one: impl("OneCalcTest", "half", "    @Test void halves(TestInfo i) { assertTrue(true); }\n"),
+                                   two: impl("TwoCalcTest", "other")}, {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES}),
+         "a test added to an abstract base class beside a test of its name and other parameters in a class that extends it: Surefire reports them under other "
+         "names, the old one passes on both sides, and the new one fails before the change and passes after it in each class", 0,
+         ["  2 fail before the change and pass after it\n" + via("OneCalcTest") + "        halves\n" + via("TwoCalcTest") + "        halves\n",
+          "  3 tests that were already in the files that extend an abstract test file of the change pass before and after (not counted)"], quiet)
+    said(shape("two-files-helper", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("MidCalcTest"): sub("MidCalcTest", abstract=True), t("ACalcTest"): sub("ACalcTest", extends="MidCalcTest")},
+               {MAIN: FIXED, HEIR: HEIR_BASE % HALVES,
+                t("MidCalcTest"): sub("MidCalcTest", "    void halves(int n) { }\n    @Test void mzero() { assertEquals(0, Calc.half(1)); }\n", abstract=True)}),
+         "two edited abstract classes, one above the other, a helper of the lower named as a test of the upper: the class below runs both; the new test that passes before and "
+         "after does not test the change", 1,
+         ["  1 fails before the change and passes after it\n" + via("ACalcTest", "AbstractCalcTest.java and MidCalcTest.java") + "        halves\n", "(mzero)"])
+
+    named = '    @Test @DisplayName("halves a number") void halves() { assertEquals(2, half(4)); }\n'
+    said(shape("display-name-fails", {MAIN: BOTH_BROKEN, HEIR: CONTRACT % "", one: impl("OneCalcTest", "other"), two: impl("TwoCalcTest", "half")},
+               {MAIN: ONE_FIXED, HEIR: CONTRACT % named}, pom=PHRASED),
+         "a test of an abstract base class reported by its display name, failing after the change in one class, fails the check, said of that class", 1,
+         ["  1 fails after the change\n" + via("OneCalcTest") + "        halves a number: fails: expected: <2> but was: <1>\n"])
+    idle_named = '    @Test @DisplayName("idle check") void idle() { assertTrue(true); }\n'
+    said(shape("display-idle", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("ACalcTest"): sub("ACalcTest")}, {MAIN: FIXED, HEIR: HEIR_BASE % idle_named}, pom=PHRASED),
+         "a test of an abstract base class reported by its display name that passes before and after does not test the change", 1,
+         ["  at least 1 new test passes before and after, so it does not test the change\n" + via("ACalcTest"), "(idle check)"])
+    said(shape("display-removed", {MAIN: BROKEN, HEIR: HEIR_BASE % idle_named, t("ACalcTest"): sub("ACalcTest")}, {MAIN: FIXED, HEIR: HEIR_BASE % ""}, pom=PHRASED),
+         "a test of an abstract base class reported by its display name and taken out ran before and does not run now", 1,
+         [via("ACalcTest") + "        " + lost1 + " (no longer reported: idle check)\n"])
+
+    said(shape("abstract-heir-in-change", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("ACalcTest"): sub("ACalcTest"), t("BCalcTest"): sub("BCalcTest")},
+               {MAIN: FIXED, HEIR: HEIR_BASE % HALVES, t("ACalcTest"): sub("ACalcTest", "    // touched\n")}),
+         "a class that extends the abstract base class and is itself in the change is judged once, as a file of the change, as without the files that extend "
+         "it; the other class is judged in addition", 0,
+         ["  2 fail before the change and pass after it\n      " + t("ACalcTest") + "  [Maven Surefire]\n        halves\n" + via("BCalcTest") + "        halves\n",
+          runs_in + t("BCalcTest") + "\n"], quiet)
+
+    parent = ('<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>demo</groupId>'
+              '<artifactId>parent</artifactId><version>1</version><packaging>pom</packaging><modules><module>core</module><module>app</module></modules></project>\n')
+    mm0, mm1 = {}, {}
+    for m in ("core", "app"):
+        mm0.update({m + "/pom.xml": (POM % "").replace("<artifactId>demo</artifactId>", "<artifactId>%s</artifactId>" % m), m + "/" + MAIN: ONE_BROKEN,
+                    m + "/" + HEIR: CONTRACT % "", m + "/" + one: impl("OneCalcTest", "half")})
+        mm1.update({m + "/" + MAIN: ALL_FIXED, m + "/" + HEIR: CONTRACT % C_HALVES})
+    mm1["app/" + one] = impl("OneCalcTest", "half", "    // touched\n")
+    said(shape("abstract-modules", mm0, mm1, pom=parent),
+         "in a multi-module build, each module's abstract base class runs in its own module's classes; a changed class of one module does not stand for the class of "
+         "the same name in another, and where the only class that extends it is a file of the change, the abstract file keeps its line", 0,
+         [via("OneCalcTest", root="core/") + "        halves\n", "      app/" + one + "  [Maven Surefire]\n        halves\n",
+          "        its tests run in core/" + one + "\n", "      app/" + HEIR + "  [Maven Surefire]\n        the file ran after the change and reports no tests\n"],
+         tuple(q for q in quiet if q != "could not be judged") + ("its tests run in app/",))
+
+    idle = "    @Test void idle() { assertTrue(true); }\n"
+    stray = {"target/test-classes/README.class": b"not a class\n",
+             "target/test-classes/demo/ZCalcTest.class": class_head("demo/ZCalcTest", "demo/AbstractCalcTest", 0x0021)}
+    said(shape("junk-and-stray-class", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("ACalcTest"): sub("ACalcTest")}, {MAIN: FIXED, HEIR: HEIR_BASE % idle, **stray},
+               ignore="target/surefire-reports/\n"),
+         "a file under target/test-classes in the change, not a class file or a compiled class without a source, changes nothing: the new test that proves nothing is seen", 1,
+         ["  at least 1 new test passes before and after, so it does not test the change\n" + via("ACalcTest"), "(idle)", runs_in + t("ACalcTest") + "\n"],
+         ["ZCalcTest", "README", "cannot be read"])
+
+    lone = J5 + "abstract class LoneCalcTest {\n" + ZERO + "%s}\n"
+    said(shape("abstract-alone", {MAIN: BROKEN, t("LoneCalcTest"): lone % ""}, {MAIN: FIXED, t("LoneCalcTest"): lone % HALVES}),
+         "a test added to an abstract base class that nothing extends could not be judged, and the line says why", 0,
+         ["  1 could not be judged\n      " + t("LoneCalcTest") + "  [Maven Surefire]\n        the file ran after the change and reports no tests: it declares an abstract "
+          "class, whose tests run only in the classes that extend it, and no test class of its module extends it (a class of another module is not looked for)\n"], ["fails before the change and passes after it", "new test passes"])
+
+    nested_line = ". Tests of a nested class of it ran in those files and are not judged: "
+    abs_file = "      " + HEIR + "  [Maven Surefire]\n"
+    inner = J5 + "abstract class AbstractCalcTest {\n" + ZERO + "    @Nested class InnerTest {\n        @Test void inner() { assertEquals(0, Calc.half(1)); }\n%s    }\n}\n"
+    idle_in = "        @Test void idle() { assertTrue(true); }\n"
+    said(shape("abstract-nested-idle", {MAIN: BROKEN, HEIR: inner % "", t("ACalcTest"): sub("ACalcTest"), t("BCalcTest"): sub("BCalcTest")}, {MAIN: FIXED, HEIR: inner % idle_in}),
+         "a JUnit 5 @Nested class of an abstract base class runs in each class that extends it, under its own name, which does not say which class ran it: its "
+         "tests are given to no file and not judged, and the base class's line names them (a limit: the idle nested test is not seen, as on main)", 0,
+         [runs_in + t("ACalcTest") + ", " + t("BCalcTest") + nested_line + "AbstractCalcTest$InnerTest.idle, AbstractCalcTest$InnerTest.inner\n"],
+         ["could not be judged", "so it does not test the change", "more than one test"])
+    bad_in = "        @Test void bad() { assertEquals(3, Calc.half(4)); }\n"
+    said(shape("abstract-nested-fails", {MAIN: BROKEN, HEIR: inner % "", t("ACalcTest"): sub("ACalcTest")},
+               {MAIN: FIXED, HEIR: inner % bad_in, t("ACalcTest"): sub("ACalcTest", "    // touched\n")}),
+         "a @Nested test of an abstract base class that fails after the change fails the check, said of the base class", 1,
+         ["  1 fails after the change\n" + abs_file + "        bad: fails: expected: <3> but was: <2>\n"])
+    said(shape("abstract-nested-removed", {MAIN: BROKEN, HEIR: inner % "        @Test void keep() { assertTrue(true); }\n", t("ACalcTest"): sub("ACalcTest")},
+               {MAIN: FIXED, HEIR: inner % ""}),
+         "a @Nested test taken out of an abstract base class, no class that extends it in the change: not judged, as on main, and named on the base class's line", 0,
+         [runs_in + t("ACalcTest") + nested_line + "AbstractCalcTest$InnerTest.inner, AbstractCalcTest$InnerTest.keep\n"], ["not run now", "could not be judged"])
+    said(shape("abstract-nested-removed-heir-in-change", {MAIN: BROKEN, HEIR: inner % "        @Test void keep() { assertTrue(true); }\n", t("ACalcTest"): sub("ACalcTest")},
+               {MAIN: FIXED, HEIR: inner % "", t("ACalcTest"): sub("ACalcTest", "    // touched\n")}),
+         "the same with the class that extends it in the change: as on main, the nested cases it runs beside the base class are the base class's, and the fourth "
+         "run, with the base class alone as it was, reports none of them, so whether the change took one away could not be judged", 0,
+         [abs_file + "        the old tests could not all be judged on the code after the change"], ["its tests run in"])
+    mid_nested = J5 + "abstract class MidCalcTest extends AbstractCalcTest {\n    @Nested class InnerTest {\n        @Test void inner() { assertEquals(0, Calc.half(1)); }\n%s    }\n}\n"
+    said(shape("abstract-nested-mid", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("MidCalcTest"): mid_nested % "", t("ACalcTest"): sub("ACalcTest", extends="MidCalcTest")},
+               {MAIN: FIXED, HEIR: HEIR_BASE % HALVES, t("MidCalcTest"): mid_nested % bad_in, t("ACalcTest"): sub("ACalcTest", "    // touched\n", extends="MidCalcTest")}),
+         "a failing @Nested test of a changed abstract class between the base class and the class that runs it fails the check, said of that class's file", 1,
+         ["  1 fails after the change\n      " + t("MidCalcTest") + "  [Maven Surefire]\n        bad: fails: expected: <3> but was: <2>\n"], ran=False)
+    nc = (J5 + "abstract class AbstractCalcTest {\n    abstract int half(int n);\n    boolean on() { return true; }\n    @Nested class InnerTest {\n"
+          "        @Test void zero() { assertEquals(0, half(0)); }\n%s    }\n}\n")
+    skippy = "        @Test void halves() { assumeTrue(on()); assertEquals(2, half(4)); }\n"
+    said(shape("abstract-nested-copies-differ", {MAIN: BOTH_BROKEN, HEIR: nc % "", one: impl("OneCalcTest", "other"),
+                                                 two: impl("TwoCalcTest", "half", "    boolean on() { return false; }\n")},
+               {MAIN: ONE_FIXED, HEIR: nc % skippy}),
+         "a @Nested test of an abstract base class that fails after the change in one class and is skipped in the other, no such class in the change: not judged, "
+         "as on main (a limit), and named on the base class's line; the classes that extend it, with no test of their own, ran in a build that failed, so they "
+         "could not be judged", 0,
+         [runs_in + one + ", " + two + nested_line + "AbstractCalcTest$InnerTest.halves, AbstractCalcTest$InnerTest.zero\n",
+          via("OneCalcTest") + "        could not be run after the change: did not run (Maven exit 1"], ["fails after the change"], ran=False)
+    said(shape("abstract-nested-copies-differ-in-change", {MAIN: BOTH_BROKEN, HEIR: nc % "", one: impl("OneCalcTest", "other"),
+                                                           two: impl("TwoCalcTest", "half", "    boolean on() { return false; }\n")},
+               {MAIN: ONE_FIXED, HEIR: nc % skippy, one: impl("OneCalcTest", "other", "    // touched\n")}),
+         "the same with the class where it fails in the change: as on main, the nested test it runs beside the base class is the base class's, and it fails", 1,
+         ["  1 fails after the change\n" + abs_file + "        halves: fails: expected: <2> but was: <1>\n"], ran=False)
+    cn = J5 + "%sclass CalcTest {\n    @Nested class InnerTest {\n        @Test void four() { assertEquals(2, Calc.half(4)); }\n%s    }\n}\n"
+    said(shape("made-abstract-nested-idle", {MAIN: FIXED, TEST: cn % ("", ""), t("ACalcTest"): J5 + "class ACalcTest extends CalcTest {}\n"}, {TEST: cn % ("abstract ", idle_in)}),
+         "a test class with a @Nested class made abstract while a class extends it, and an idle nested test added: judged as before, the class runs nothing "
+         "after the change, so the tests it ran do not run now", 1,
+         ["the file as it was passed 1 of its tests, and after the change it runs 0: at least 1 test that ran before the change does not run now (no longer reported: four)"],
+         ["more than one test", "new test", "its tests run in"])
+    j4m = "package demo;\nimport org.junit.Test;\nimport static org.junit.Assert.*;\n"
+    j4c = j4m + "public abstract class AbstractCalcTest {\n    protected abstract int half(int n);\n    @Test public void zero() { assertEquals(0, half(0)); }\n%s}\n"
+    said(shape("junit4-mid-shadow", {MAIN: ONE_BROKEN, HEIR: j4c % "",
+                                     one: j4m + "public class OneCalcTest extends AbstractCalcTest {\n    protected int half(int n) { return Calc.other(n); }\n}\n",
+                                     t("MidCalcTest"): j4m + "public abstract class MidCalcTest extends AbstractCalcTest {\n    public void halves() { assertEquals(2, Calc.half(4)); }\n}\n",
+                                     two: j4m + "public class TwoCalcTest extends MidCalcTest {\n    protected int half(int n) { return Calc.other(n); }\n}\n"},
+               {MAIN: ALL_FIXED, HEIR: j4c % "    @Test public void halves() { }\n"}),
+         "an empty JUnit 4 test added to an abstract base class, where a class between, untouched, declares a method of its name that JUnit 4 runs in its place: "
+         "the class below it notices the change, and the other class's pass is not excused by it", 1,
+         ["  1 fails before the change and passes after it\n" + via("TwoCalcTest") + "        halves\n", "so it does not test the change\n" + via("OneCalcTest")],
+         ["in another file that extends it (not counted)"])
+    static = J5 + "abstract class AbstractCalcTest {\n" + ZERO + "    static class InnerTest {\n        @Test void inner() { assertEquals(0, Calc.half(1)); }\n%s    }\n}\n"
+    said(shape("abstract-nested-static", {MAIN: BROKEN, HEIR: static % "", t("ACalcTest"): sub("ACalcTest")}, {MAIN: FIXED, HEIR: static % idle_in}),
+         "a JUnit 5 static nested class of an abstract base class is not run by Surefire at all: nothing is said of its tests", 0,
+         [runs_in + t("ACalcTest") + "\n"], ["could not be judged", "new test", "not judged", "        idle"])
+    old_nested = ("package demo;\nimport org.junit.Test;\nimport static org.junit.Assert.*;\npublic abstract class AbstractOldTest {\n" + z4
+                  + "    public static class OldInner {\n        @Test public void inner() { assertEquals(0, Calc.half(1)); }\n%s    }\n}\n")
+    said(shape("abstract-nested-junit4", {MAIN: BROKEN, "src/test/java/demo/AbstractOldTest.java": old_nested % "",
+                                          t("FirstOldTest"): "package demo;\npublic class FirstOldTest extends AbstractOldTest {}\n"},
+               {MAIN: FIXED, "src/test/java/demo/AbstractOldTest.java": old_nested % "        @Test public void idle() { assertTrue(true); }\n"}),
+         "a JUnit 4 static nested class of an abstract base class is not run by Surefire at all: nothing is said of its tests", 0,
+         ["      src/test/java/demo/AbstractOldTest.java  [Maven Surefire]\n        its tests run in " + t("FirstOldTest") + "\n"],
+         ["could not be judged", "new test", "not judged", "        idle"])
+
+    j4 = "package demo;\nimport org.junit.Test;\nimport static org.junit.Assert.*;\n"
+    j4_abs = j4 + "public abstract class AbstractCalcTest {\n    @Test public void zero() { assertEquals(0, Calc.half(0)); }\n%s}\n"
+    said(shape("junit4-shadow", {MAIN: BROKEN, HEIR: j4_abs % "", t("ACalcTest"): j4 + "public class ACalcTest extends AbstractCalcTest {}\n",
+                                 t("BCalcTest"): j4 + "public class BCalcTest extends AbstractCalcTest {\n    public void check() { assertEquals(2, Calc.half(4)); }\n}\n"},
+               {MAIN: FIXED, HEIR: j4_abs % "    @Test public void check() { }\n"}),
+         "an empty JUnit 4 test added to an abstract base class, where one class that extends it has a method of its name that JUnit 4 runs in its place: in that class "
+         "it fails before and passes after; in the other it passes before and after, is not excused by the first, and the check fails", 1,
+         ["  1 fails before the change and passes after it\n" + via("BCalcTest") + "        check\n",
+          "  at least 1 new test passes before and after, so it does not test the change\n" + via("ACalcTest")], ["in another file that extends it (not counted)"])
+
+    body = "    @Test void zero() { assertEquals(0, Calc.half(0)); }\n    @Test void halves() { assertEquals(2, Calc.half(4)); }\n"
+    said(shape("made-abstract-heir", {MAIN: FIXED, TEST: j5(body), t("ACalcTest"): J5 + "class ACalcTest extends CalcTest {}\n"},
+               {TEST: J5 + "abstract class CalcTest {\n" + body + "}\n"}),
+         "a concrete test class made abstract while a class still extends it: judged as before, its tests do not run now, and the check fails", 1,
+         ["at least 2 tests that ran before the change do not run now"], ["its tests run in", "runs the tests of"])
+    cx = J5 + "%sclass CalcTest {\n    int n() { return 0; }\n    @Nested class InnerTest {\n        @Test void t() { assertEquals(n() / 2, Calc.half(n())); }\n    }\n}\n"
+    said(shape("made-abstract-copy-fails-old", {MAIN: BROKEN, TEST: cx % "", t("ACalcTest"): J5 + "class ACalcTest extends CalcTest {\n    int n() { return 4; }\n}\n"},
+               {MAIN: FIXED, TEST: cx % "abstract "}),
+         "a class made abstract whose nested test failed as it was in the class that extends it: judged as before, the class's own run of it does not run now", 1,
+         ["at least 1 test that ran before the change does not run now (no longer reported: t)"], ["its tests run in", "runs the tests of"])
+    two_n = (J5 + "abstract class AbstractCalcTest {\n    @Nested class AInnerTest {\n        @Test void zero() { assertEquals(0, Calc.half(0)); }\n%s    }\n"
+             "    @Nested class BInnerTest {\n        @Test void zero() { assertEquals(0, Calc.half(0)); }\n%s    }\n}\n")
+    said(shape("abstract-two-nested-same-method", {MAIN: BROKEN, HEIR: two_n % ("", ""), t("ACalcTest"): sub("ACalcTest"), t("BCalcTest"): sub("BCalcTest")},
+               {MAIN: FIXED, HEIR: two_n % ("        @Test void t() { assertEquals(2, Calc.half(4)); }\n", "        @Test void t() { assertTrue(true); }\n")}),
+         "two @Nested classes of an abstract base class each get a new test of one method name: named on the base class's line by class and name, not judged", 0,
+         [nested_line + "AbstractCalcTest$AInnerTest.t, AbstractCalcTest$AInnerTest.zero, AbstractCalcTest$BInnerTest.t, AbstractCalcTest$BInnerTest.zero\n"],
+         ["fails before the change and passes after it"])
+    twice = FIXED[:-2] + "    public static int twice(int n) { return n * 2; }\n}\n"
+    for n in (7, 20):
+        many = {t("H%dCalcTest" % i): sub("H%dCalcTest" % i) for i in range(1, n + 1)}
+        said(shape("alone-cap-%d-heirs" % n, {MAIN: FIXED, HEIR: HEIR_BASE % "", TEST: j5(ZERO), **many},
+                   {MAIN: twice, HEIR: HEIR_BASE % "    @Test void twice() { assertEquals(4, Calc.twice(2)); }\n", TEST: j5(ZERO + "    @Test void idle() { assertTrue(true); }\n")}),
+             "an abstract base class whose new test uses code that did not exist, extended by %d classes, beside a changed file with an idle new test: the files that "
+             "extend it run alone with it, as one, so the idle test is seen as on a change without them" % n, 1,
+             ["  at least 1 new test passes before and after, so it does not test the change\n      " + TEST + "  [Maven Surefire]\n", "(idle)"])
+
+    said(shape("abstract-beside-failing", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("ACalcTest"): sub("ACalcTest"), TEST: j5(ZERO)},
+               {MAIN: FIXED, HEIR: HEIR_BASE % HALVES, TEST: j5(ZERO + "    @Test void wrong() { assertEquals(3, Calc.half(4)); }\n")}),
+         "an abstract base class beside a changed test file whose new test fails: the build of that call fails, so the base class keeps main's line that it did not "
+         "run, and as the check fails already, the class that extends it is not run", 1,
+         ["  1 fails after the change\n      " + TEST + "  [Maven Surefire]\n        wrong: fails", abs_file + "        could not be run after the change: did not run (Maven exit 1"],
+         ["its tests run in", "runs the tests of"], ran=False)
+
+
+def qe_shapes(shape, said):
+    """Shapes from QE's rounds against an earlier design that put the files that extend an abstract file into the runs of the files of the change:
+    each found a change where the check passed and main's failed. Here each must end as main ends, the files of the change said as main says them."""
+    a = t("ACalcTest")
+    idle = "        @Test void idle() { assertTrue(true); }\n"
+    note = "    // a note\n"
+    heir_a = J5 + "class ACalcTest extends CalcTest {}\n"
+    below = J5 + "%sclass CalcTest extends AbstractCalcTest {\n    @Nested class InnerTest {\n        @Test void four() { assertEquals(2, Calc.half(4)); }\n%s    }\n}\n"
+    said(shape("qe-concrete-nested-under-abs", {MAIN: FIXED, HEIR: HEIR_BASE % "", TEST: below % ("", ""), a: heir_a}, {HEIR: HEIR_BASE % note, TEST: below % ("", idle)}),
+         "a concrete file of the change with an idle @Nested test added, below a changed abstract file, extended by a class the change does not touch: the idle test "
+         "fails the check, as on main, and so the class that extends it is not run", 1, ["at least 1 new test passes before and after, so it does not test the change\n" + "      " + TEST + "  [Maven Surefire]\n", "(idle)",
+                                                "      " + HEIR + "  [Maven Surefire]\n" + "        the file ran after the change and reports no tests\n"], ["runs the tests of"])
+    said(shape("qe-concrete-nested-removed-under-abs", {MAIN: FIXED, HEIR: HEIR_BASE % "", TEST: below % ("", "        @Test void keep() { assertTrue(true); }\n"), a: heir_a},
+               {HEIR: HEIR_BASE % note, TEST: below % ("", "")}),
+         "the same with a @Nested test taken out: it ran before and does not run now, as on main", 1, ["the file as it was passed 3 of its tests, and after the change it runs 2: at least 1 test that ran before the change does not run now (no longer reported: keep)"])
+    said(shape("qe-made-abstract-under-abs", {MAIN: FIXED, HEIR: HEIR_BASE % "", TEST: below % ("", ""), a: heir_a}, {HEIR: HEIR_BASE % note, TEST: below % ("abstract ", "")}),
+         "a file made abstract below a changed abstract file, still extended: judged as main judges it, its tests do not run now", 1, ["      " + TEST + "  [Maven Surefire]\n" + "        the file as it was passed 2 of its tests, and after the change it runs 0: at least 2 tests that ran before the change do not run now "
+          "(no longer reported: zero, four)\n", "      " + HEIR + "  [Maven Surefire]\n" + "        the file ran after the change and reports no tests\n"], ["runs the tests of"])
+    cn = J5 + "%sclass CalcTest {\n    @Nested class InnerTest {\n        @Test void four() { assertEquals(2, Calc.half(4)); }\n%s    }\n}\n"
+    fake = {"target/test-classes/demo/CalcTest.class": class_head("demo/CalcTest", "java/lang/Object", 0x0421),
+            "target/test-classes/demo/ACalcTest.class": class_head("demo/ACalcTest", "demo/CalcTest", 0x0020)}
+    reloc = POM.replace("<build><plugins>", "<build><testOutputDirectory>out/test-classes</testOutputDirectory><plugins>") % ""
+    ign = "out/\ntarget/classes/\ntarget/surefire-reports/\ntarget/maven-status/\ntarget/generated-test-sources/\ntarget/generated-sources/\ntarget/maven-archiver/\n"
+    said(shape("qe-reloc-made-abstract-nested", {MAIN: FIXED, TEST: cn % ("", ""), a: heir_a, **fake}, {TEST: cn % ("abstract ", "")}, pom=reloc, ignore=ign),
+         "a class made abstract, where the build writes its classes to out/ and the repository holds class files under target/test-classes that say it was abstract: "
+         "those class files are never read, and the class is judged as main judges it", 1, ["      " + TEST + "  [Maven Surefire]\n" + "        the file as it was passed 1 of its tests, and after the change it runs 0: at least 1 test that ran before the change does not run now "
+          "(no longer reported: four)\n"], ["runs the tests of"])
+    absn = J5 + "abstract class AbstractCalcTest {\n    @Nested class InnerTest {\n        @Test void zero() { assertEquals(0, Calc.half(0)); }\n%s    }\n}\n"
+    fake2 = {"target/test-classes/demo/AbstractCalcTest.class": class_head("demo/AbstractCalcTest", "java/lang/Object", 0x0420),
+             "target/test-classes/demo/ACalcTest.class": class_head("demo/ACalcTest", "demo/AbstractCalcTest", 0x0020)}
+    said(shape("qe-reloc-fake-heir", {MAIN: BROKEN, HEIR: absn % "", a: J5 + "class ACalcTest {\n    @Test void a() { assertTrue(true); }\n}\n", **fake2},
+               {MAIN: FIXED, HEIR: absn % "        @Test void bad() { assertEquals(3, Calc.half(4)); }\n"}, pom=reloc, ignore=ign),
+         "an abstract file whose only heir a committed class file claims, where the build writes its classes to out/: no file is run for it, as on main, and its line says why",
+         0, ["  1 could not be judged\n" + "      " + HEIR + "  [Maven Surefire]\n" + "        the file ran after the change and reports no tests: the test files that extend it, if its "
+             "class is abstract, were not looked for: there are no compiled tests under target/test-classes of its module, or they are behind a link\n"], ["runs the tests of", "its tests run in"])
+    cx = J5 + "%sclass CalcTest {\n    int n() { return 0; }\n%s    @Nested class InnerTest {\n        @Test void t() { assertEquals(n() / 2, Calc.half(n())); }\n%s    }\n}\n"
+    own = "    @Test void own() { assertEquals(0, Calc.half(0)); }\n"
+    said(shape("qe-made-abstract-copy-fails-old", {MAIN: BROKEN, TEST: cx % ("", own, ""), a: J5 + "class ACalcTest extends CalcTest {\n    int n() { return 4; }\n}\n"},
+               {MAIN: FIXED, TEST: cx % ("abstract ", own, "")}),
+         "a class made abstract whose class that extends it ran a copy of its nested test that failed as it was: judged as main judges it", 1, ["      " + TEST + "  [Maven Surefire]\n" + "        the file as it was passed 2 of its tests, and after the change it runs 0: at least 2 tests that ran before the change do not run now "
+          "(no longer reported: own, t)\n"], ["runs the tests of"])
+    cs = J5 + "%sclass CalcTest {\n    boolean on() { return true; }\n    @Nested class InnerTest {\n        @Test void t() { assumeTrue(on()); assertEquals(0, Calc.half(0)); }\n%s    }\n}\n"
+    said(shape("qe-made-abstract-copy-skipped-old", {MAIN: FIXED, TEST: cs % ("", ""), a: J5 + "class ACalcTest extends CalcTest {\n    boolean on() { return false; }\n}\n"},
+               {TEST: cs % ("abstract ", "")}),
+         "a class made abstract whose class that extends it skipped a copy of its nested test as it was: judged as main judges it", 1, ["      " + TEST + "  [Maven Surefire]\n" + "        the file as it was passed 1 of its tests, and after the change it runs 0: at least 1 test that ran before the change does not run now "
+          "(no longer reported: t)\n"], ["runs the tests of"])
+    said(shape("qe-made-abstract-nested-idle", {MAIN: FIXED, TEST: cn % ("", ""), a: heir_a}, {TEST: cn % ("abstract ", idle)}),
+         "a class with a @Nested class made abstract while a class extends it, an idle nested test added: judged as main judges it", 1, ["      " + TEST + "  [Maven Surefire]\n" + "        the file as it was passed 1 of its tests, and after the change it runs 0: at least 1 test that ran before the change does not run now "
+          "(no longer reported: four)\n"], ["runs the tests of"])
+    newapi = "    @Test void twice() { assertEquals(4, Calc.twice(2)); }\n"
+    twice = FIXED[:-2] + "    public static int twice(int n) { return n * 2; }\n}\n"
+    c1 = "src/test/java/demo/C1CalcTest.java"
+    said(shape("qe-abs-broken-heir-ok", {MAIN: FIXED, HEIR: HEIR_BASE % "", a: sub("ACalcTest"), c1: j5(ZERO, cls="C1CalcTest")},
+               {MAIN: twice, HEIR: HEIR_BASE % newapi, a: sub("ACalcTest", idle), c1: j5(ZERO + "    @Test void tw() { assertEquals(4, Calc.twice(2)); }\n", cls="C1CalcTest")}),
+         "an abstract file whose new test uses new code, its only heir in the change with an idle test, beside another file of new code: the files of the change are "
+         "run alone as on main, and the idle test fails the check", 1, ["at least 1 new test passes before and after, so it does not test the change\n      " + a + "  [Maven Surefire]\n", "(idle)",
+          "      " + HEIR + "  [Maven Surefire]\n" + "        the file ran after the change and reports no tests\n"], ["runs the tests of"])
+    inner = J5 + "abstract class AbstractCalcTest {\n" + ZERO + "    @Nested class InnerTest {\n        @Test void inner() { assertEquals(0, Calc.half(1)); }\n%s    }\n}\n"
+    bad = "        @Test void bad() { assertEquals(3, Calc.half(4)); }\n"
+    heir = J5 + "class ACalcTest extends AbstractCalcTest {\n%s}\n"
+    said(shape("qe-nested-fails-heir-in-change", {MAIN: BROKEN, HEIR: inner % "", a: heir % ""}, {MAIN: FIXED, HEIR: inner % bad, a: heir % "    // touched\n"}),
+         "a failing @Nested test added to an abstract file whose heir is in the change: as on main, it fails the check, said of the abstract file", 1, ["  1 fails after the change\n" + "      " + HEIR + "  [Maven Surefire]\n" + "        bad: fails: expected: <3> but was: <2>\n"])
+    mid = J5 + "abstract class MidCalcTest extends AbstractCalcTest {\n    @Nested class InnerTest {\n        @Test void inner() { assertEquals(0, Calc.half(1)); }\n%s    }\n}\n"
+    abs_pkg = ("package %s;\nimport demo.Calc;\nimport org.junit.jupiter.api.*;\nimport static org.junit.jupiter.api.Assertions.*;\n"
+               "public abstract class AbstractCalcTest {\n    @Test public void zero() { assertEquals(0, Calc.half(0)); }\n}\n")
+    wild = "package demo;\nimport demo.sub.*;\nimport org.junit.jupiter.api.*;\npublic class ACalcTest extends AbstractCalcTest {\n}\n"
+    sub_abs = "src/test/java/demo/sub/AbstractCalcTest.java"
+    said(shape("qe-moved-abs-wildcard", {MAIN: FIXED, HEIR: abs_pkg % "demo", a: wild, "src/test/java/demo/sub/Placeholder.java": "package demo.sub;\npublic class Placeholder {}\n"},
+               {HEIR: None, sub_abs: abs_pkg % "demo.sub"}),
+         "an abstract file moved to another package, whose class that extends it finds it by a wildcard import on both sides: its two lines of pass A, moved and "
+         "reports no tests, both stay, and the class that extends it is judged in addition", 0,
+         ["  1 could not be judged\n      " + sub_abs + "  [Maven Surefire]\n        the file ran after the change and reports no tests\n",
+          "moved from " + HEIR + " (its lines are the same but for its package line)",
+          "  1 test that was already in the files that extend an abstract test file of the change passes before and after (not counted)"], ["its tests run in"])
+    said(shape("qe-nested-mid", {MAIN: BROKEN, HEIR: HEIR_BASE % "", t("MidCalcTest"): mid % "", a: J5 + "class ACalcTest extends MidCalcTest {\n%s}\n" % ""},
+               {MAIN: FIXED, HEIR: HEIR_BASE % HALVES, t("MidCalcTest"): mid % bad, a: J5 + "class ACalcTest extends MidCalcTest {\n%s}\n" % "    // touched\n"}),
+         "a failing @Nested test in an abstract class between, both abstract files and the heir in the change: as on main, it fails the check", 1, ["  1 fails after the change\n      " + t("MidCalcTest") + "  [Maven Surefire]\n        bad: fails: expected: <3> but was: <2>\n"], ran=False)
 
 
 if __name__ == "__main__":
