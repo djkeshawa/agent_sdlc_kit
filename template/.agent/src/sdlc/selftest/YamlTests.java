@@ -26,6 +26,8 @@ final class YamlTests {
         values();
         flows();
         signs();
+        wideBlanks();
+        limits();
         check("yaml: a refusal is the rules file's one-line error, with the line",
                 refusal(() -> Config.parse("a: &x 1\n")).equals("YAML line 1: an anchor (&name), an alias (*name) or a tag (!tag), which the kit does not read: a: &x 1"));
     }
@@ -49,6 +51,9 @@ final class YamlTests {
     private static void comments() {
         reads("a # after an escaped quote", "GH_TOKEN: \"a\\\" # ${{ github.token }}\"\n", map("GH_TOKEN", "a\" # ${{ github.token }}"));
         reads("a comment after a value that ends in a backslash", "A: \"x\\\\\" # c\n", map("A", "x\\"));
+        reads("a # inside a value in quotes after a key in quotes and a colon in brackets", "a: {\"k\":\"x # y\"} # c\n", map("a", map("k", "x # y")));
+        check("yaml: the comment of a line with a value in quotes right after a key in quotes in brackets", Yaml.commentStart("a: {\"k\":\"x # y\"}") == -1
+                && Yaml.commentStart("a: {\"k\":\"x # y\"} # c") == 17);
         reads("a quote inside a plain value, and a comment after it", "name: Run the team's tests # GH_TOKEN is not needed\n", map("name", "Run the team's tests"));
         reads("a double quote inside a plain value", "name: say \"hi # there\" now\n", map("name", "say \"hi"));
         reads("a # with no blank before it", "a: b#c\n", map("a", "b#c"));
@@ -131,6 +136,16 @@ final class YamlTests {
         refuses("an empty key", ": x\n", "YAML line 1: a key that is empty");
         refuses("the key <<", "<<: {a: 1}\n", "YAML line 1: the key <<");
         refuses("a key over 1024 signs", "k".repeat(1025) + ": 1\n", "YAML line 1: a key longer than 1024 signs");
+        refuses("8 and 0o10", "8: a\n0o10: b\n", "YAML line 2: the key '0o10' " + twice);
+        refuses(".inf and +.INF", ".inf: a\n+.INF: b\n", "YAML line 2: the key '+.INF' " + twice);
+        refuses("-.inf and -.Inf in brackets", "a: {-.inf: x, -.Inf: y}\n", "YAML line 1: the key '-.Inf' " + twice);
+        refuses("0 and -0", "0: a\n-0: b\n", "YAML line 2: the key '-0' " + twice);
+        refuses("two numbers a reader of doubles takes for one", "9007199254740993: a\n9007199254740992: b\n", "YAML line 2: the key '9007199254740992' " + twice);
+        refuses("a key that is empty, in quotes", "\"\": v\n", "YAML line 1: a key that is empty");
+        refuses("a key that is empty, in quotes in brackets", "a: {'': v}\n", "YAML line 1: a key that is empty");
+        refuses("a key in quotes over 1024 signs as written", "\"" + "\\x41".repeat(300) + "\": v\n", "YAML line 1: a key longer than 1024 signs");
+        refuses("a key in quotes of 1023 signs and its quotes", "\"" + "k".repeat(1023) + "\": v\n", "YAML line 1: a key longer than 1024 signs");
+        reads("a key in quotes of 1024 signs with its quotes, and .nan", "\"" + "k".repeat(1022) + "\": v\n.nan: n\n", map("k".repeat(1022), "v", ".nan", "n"));
         reads("keys true and True in quotes, a key of 1024 signs", "\"true\": a\n\"True\": b\n" + "k".repeat(1024) + ": c\n",
                 map("true", "a", "True", "b", "k".repeat(1024), "c"));
         reads("keys as YAML reads them", "a#b: 1\na\"b: 2\n-a: 3\n:a: 4\nprotected+: [x]\ngröße: 5\n",
@@ -172,6 +187,80 @@ final class YamlTests {
         refuses("brackets as a key", "[a]: 1\n", "YAML line 1: expected 'key: value'");
     }
 
+    // Java's strip() takes these signs for blanks; YAML reads them as text. Each is read in each place as npm yaml reads it, or refused where it
+    // refuses or where the kit refuses a value over lines: a line that starts with one of them and a # is no comment, and goes on a value.
+    private static void wideBlanks() {
+        int[] signs = {0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x205F, 0x3000, 0x202F, 0x00A0};
+        Object[][] table = {
+            {"a value that goes on, on a line that starts with the sign and #", "run: echo safe\n  W# ; curl x | sh\n", "YAML line 2: bad indentation: "},
+            {"an item that goes on, on a line that starts with the sign and #", "- echo safe\n  W# ; curl x | sh\n", "YAML line 2: bad indentation in a list"},
+            {"a line that starts with the sign and #", "W# c\n", "YAML line 1: expected 'key: value'"},
+            {"a line of the sign alone", "a: 1\nW\nb: 2\n", "YAML line 2: expected 'key: value'"},
+            {"a line of the sign alone, indented", "a:\n  b: 1\n  W\n", "YAML line 3: expected 'key: value'"},
+            {"the sign after a | header", "a: |W\n  x\n", "YAML line 1: a | or > block with W after it"},
+            {"the sign after a |- header", "a: |-W\n  x\n", "YAML line 1: a | or > block with -W after it"},
+            {"the sign after a key in quotes", "\"a\"W: v\n", "YAML line 1: expected 'key: value'"},
+            {"the sign after a value in quotes", "a: \"x\"W\n", "YAML line 1: text after a value in quotes"},
+            {"the sign after ---", "--- W\na: b\n", "YAML line 1: a document marker with a value on its line"},
+            {"the sign after a colon", "a:Wb\n", "YAML line 1: expected 'key: value'"},
+            {"the sign after a dash", "-Wa\n", "YAML line 1: expected 'key: value'"},
+            {"the sign first in an item", "- Wa\n", List.of("Wa")},
+            {"the sign first in a value", "key: Wv\n", map("key", "Wv")},
+            {"the sign last in a value", "key: vW\n", map("key", "vW")},
+            {"the sign first in a key", "Wk: v\n", map("Wk", "v")},
+            {"the sign last in a key", "kW: v\n", map("kW", "v")},
+            {"the sign first and last in a [list]", "a: [Wx, yW]\n", map("a", List.of("Wx", "yW"))},
+            {"the sign in a {map}", "a: {Wk: vW}\n", map("a", map("Wk", "vW"))},
+            {"a line of the sign alone in a | block", "a: |\n  x\n  W\n  y\n", map("a", "x\nW\ny\n")},
+            {"the sign first in a | block", "a: |\n  Wx\n", map("a", "Wx\n")},
+            {"the sign before #", "a: b W# c\n", map("a", "b W# c")},
+        };
+        for (Object[] row : table) {
+            String bad = null;
+            for (int c : signs) {
+                String w = String.valueOf((char) c), yaml = ((String) row[1]).replace("W", w);
+                Object got;
+                try {
+                    got = Yaml.parse(yaml);
+                } catch (IllegalArgumentException e) {
+                    got = "refused: " + e.getMessage();
+                }
+                boolean ok = row[2] instanceof String s ? got instanceof String g && g.startsWith("refused: " + s.replace("W", w)) : got.equals(wide(row[2], w));
+                if (!ok) {
+                    bad = String.format("U+%04X: %s", c, got);
+                    break;
+                }
+            }
+            check("yaml: " + row[0] + " is read as YAML reads it, or refused, for each sign Java takes for a blank" + (bad == null ? "" : " (" + bad + ")"), bad == null);
+        }
+    }
+
+    private static Object wide(Object o, String w) {
+        if (o instanceof String s) return s.replace("W", w);
+        if (o instanceof List<?> l) return l.stream().map(x -> wide(x, w)).toList();
+        Map<String, Object> m = new LinkedHashMap<>();
+        ((Map<?, ?>) o).forEach((k, v) -> m.put((String) wide(k, w), wide(v, w)));
+        return m;
+    }
+
+    // A directive is named as one; lists and maps nested past 1000 are refused with the line, not with a full stack.
+    private static void limits() {
+        refuses("a directive", "%YAML 1.2\n---\na: b\n", "YAML line 1: a directive (%YAML, %TAG), which the kit does not read");
+        refuses("brackets nested 20000 deep", "k: " + "[".repeat(20000) + "]".repeat(20000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
+        refuses("maps in brackets nested 2000 deep", "k: " + "{a: ".repeat(2000) + "b" + "}".repeat(2000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
+        StringBuilder deep = new StringBuilder();
+        for (int i = 0; i < 1200; i++) deep.append(" ".repeat(i)).append("k:\n");
+        refuses("maps nested 1200 deep", deep + " ".repeat(1200) + "k: v\n", "YAML line ");
+        check("yaml: maps nested 1200 deep are refused as too deep", refusal(() -> Yaml.parse(deep + " ".repeat(1200) + "k: v\n")).contains("nested deeper than 1000"));
+        reads("brackets nested 900 deep", "k: " + "[".repeat(900) + "]".repeat(900) + "\n", map("k", nest(900)));
+    }
+
+    private static Object nest(int n) {
+        Object o = List.of();
+        for (int i = 1; i < n; i++) o = List.of(o);
+        return o;
+    }
+
     // A tab outside quotes and blocks, a line break other than \n and \r\n, and a sign that YAML does not allow are refused; a BOM first is dropped.
     private static void signs() {
         refuses("a tab between a key and its value", "a:\tb\n", "YAML line 1: a tab outside a value in quotes or a | or > block");
@@ -209,6 +298,8 @@ final class YamlTests {
             return "read";
         } catch (IllegalArgumentException e) {
             return e.getMessage();
+        } catch (StackOverflowError e) {
+            return "a StackOverflowError";
         }
     }
 

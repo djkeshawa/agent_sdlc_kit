@@ -50,6 +50,7 @@ final class GitNameTests {
             Trusted.env = Map.<String, String>of()::get;
             preCommit(repo);
             dirty(repo);
+            copy(repo);
             branch(repo);
             analyse(repo);
         } finally {
@@ -94,9 +95,9 @@ final class GitNameTests {
         List<String> refused = new ArrayList<>();
         for (String n : made) {
             boolean blocked = said.contains("BLOCKED File name with a line break or a control character (shown as ?): " + sdlc.util.SafeOut.oneLine(n) + " (give it");
+            boolean bad = n.matches("(?s).*[\n\r\t\u009f\uFFFD].*");
             if (blocked) refused.add(n);
-            check("git names: pre-commit " + (sdlc.util.SafeOut.breaksLine(n) ? "refuses" : "takes") + " the name " + sdlc.util.SafeOut.oneLine(n),
-                    blocked == sdlc.util.SafeOut.breaksLine(n));
+            check("git names: pre-commit " + (bad ? "refuses" : "takes") + " the name " + sdlc.util.SafeOut.oneLine(n), blocked == bad);
         }
         check("git names: pre-commit says each refusal on one line of printable signs", code == (refused.isEmpty() ? 0 : 1)
                 && said.lines().allMatch(l -> l.startsWith("[sdlc pre-commit] ") && l.codePoints().allMatch(c -> c >= 0x20 && c != 0x7f && (c < 0x80 || c > 0x9f))));
@@ -111,6 +112,23 @@ final class GitNameTests {
         List<String> got = Git.dirtyFiles();
         check("git names: the uncommitted files are listed as git holds their names, a rename by its new name only", sorted(got).equals(sorted(want)));
         reset(repo);
+    }
+
+    // With status.renames=copies git lists a copy as C, the new name and then the old: the old one is no entry of its own.
+    private static void copy(Path repo) throws IOException {
+        String a = "src/main/java/demo/A.java", b = "src/main/java/demo/" + GROSSE + ".java";
+        LineBreakNameTests.git(repo, "config", "status.renames", "copies");
+        try {
+            Files.copy(repo.resolve(a), repo.resolve(b));
+            LineBreakNameTests.write(repo, a, "class A {}\nclass Z {}\n");
+            LineBreakNameTests.git(repo, "add", "-A");
+            check("git names: git lists the copy as C, with both names", Git.names("status", "--porcelain", "-z").equals(List.of("M  " + a, "C  " + b, a)));
+            check("git names: the uncommitted files are listed with a copy by its new name, and not the old name as a file of its own",
+                    sorted(Git.dirtyFiles()).equals(sorted(List.of(a, b))));
+        } finally {
+            LineBreakNameTests.git(repo, "config", "--unset", "status.renames");
+            reset(repo);
+        }
     }
 
     private static void branch(Path repo) throws IOException {
@@ -145,10 +163,10 @@ final class GitNameTests {
                 || !lf && facts.contains("- Tracked files: 5\n"));
     }
 
-    // Names with LF, CR, tab, a byte that is no UTF-8, a leading quote, UTF-8 and plain ASCII; those the file system takes.
+    // Names with LF, CR, tab, U+FFFD, a byte that is no UTF-8, a leading quote, UTF-8 and plain ASCII; those the file system takes.
     private static List<String> odd(Path repo) {
         List<String> made = new ArrayList<>();
-        for (String n : List.of("docs/a\nb.md", "docs/c\rd.md", "docs/e\tf.md", "\"q.md", "docs/" + GROSSE + ".md", "docs/plain.md")) if (LineBreakNameTests.make(repo, n)) made.add(n);
+        for (String n : List.of("docs/a\nb.md", "docs/c\rd.md", "docs/e\tf.md", "docs/r\uFFFDs.md", "\"q.md", "docs/" + GROSSE + ".md", "docs/plain.md")) if (LineBreakNameTests.make(repo, n)) made.add(n);
         if (!Ctx.WINDOWS && sh(repo, "mkdir -p docs && printf 'x\\n' > \"$(printf 'docs/g\\377h.md')\"")) made.add("docs/g\u009fh.md");
         return made;
     }

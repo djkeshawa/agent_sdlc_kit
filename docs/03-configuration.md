@@ -38,19 +38,26 @@ It reads:
 - `key: value` maps and `- item` lists by indentation, a list or a map right after `- `
   (`- name: x`), and keys in quotes (`"on": x`);
 - plain values, `'single'` (`''` is a quote) and `"double"` quotes with every YAML escape
-  (`\n`, `\t`, `\"`, `\\`, `\x41`, `é`, `\U0001F600`, `\ `, `\/`, `\N`, `\_`, `\L`, `\P`, ...);
+  (`\n`, `\t`, `\"`, `\\`, `\x41`, `\u00e9`, `\U0001F600`, `\ `, `\/`, `\N`, `\_`, `\L`, `\P`, ...);
 - `[a, b]` and `{k: v}` on one line, nested; a key alone in a map (`{name, uses: x}`) has no value;
 - blocks `|`, `|-`, `|+`, `>`, `>-`, `>+` (folded the YAML way);
-- `# comments` after a blank, a leading `---`, and `...` at the end.
+- `# comments` after a blank, a leading `---`, and `...` at the end. A file that is empty or only
+  `---` reads as an empty map, where YAML reads null.
+
+Its blanks are the space and the tab, as in YAML: a sign such as U+3000 or U+00A0 is text, so a line
+that starts with one and a `#` is no comment.
 
 It refuses, naming the line: anchors (`&a`), aliases (`*a`) and tags (`!t`, `!!str`); a value in
 quotes, a `[list]` or a `{map}` that goes on over more than one line; a plain value continued on
 the next line; a tab in the indentation or outside a value; a carriage return alone, NEL, LS, PS
-and other control characters; a second document or text after `...`; a key twice in one map
-(`1` and `0x1`, `true` and `True` count as the same key); an empty key, a key that reads as null,
-`<<`, `? ` keys and keys that are a list or a map; an unknown escape (`\q`) or one that is no
-character; a block with an indent number (`|2`); and a value that starts with a sign YAML keeps
-for itself (`@`, `` ` ``, `%`).
+and other control characters; a directive (`%YAML`, `%TAG`), a second document or text after
+`...`; a key twice in one map (`1`, `0x1`, `0o1` and `1.0`, `.inf` and `+.INF`, `true` and `True`
+count as the same key, and numbers are compared as a reader of doubles compares them, so
+`9007199254740993` and `9007199254740992` are one key); an empty key, also in quotes (`"": x`), a
+key that reads as null, a key over 1024 signs (in a block map counted as written, quotes too),
+`<<`, `? ` keys and keys that are a list or a map; lists and maps nested deeper than 1000; an
+unknown escape (`\q`) or one that is no character; a block with an indent number (`|2`); and a
+value that starts with a sign YAML keeps for itself (`@`, `` ` ``, `%`).
 
 ## Stack and project
 

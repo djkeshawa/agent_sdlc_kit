@@ -31,6 +31,7 @@ public final class Yaml {
 
     private final List<Line> lines = new ArrayList<>();
     private int pos;
+    private static final int DEPTH = 1000;
 
     private Yaml(String text) {
         String t = text.startsWith("﻿") ? text.substring(1) : text;
@@ -41,8 +42,9 @@ public final class Yaml {
             String r = raw[n];
             String bad = badChar(r);
             if (bad != null) throw error(n + 1, bad, r);
+            if (r.startsWith("%") && !started && !content) throw error(n + 1, "a directive (%YAML, %TAG), which the kit does not read", r);
             if (marker(r)) {
-                String rest = r.substring(3).strip();
+                String rest = trim(r.substring(3));
                 boolean start = r.startsWith("---");
                 if (!rest.isEmpty() && !rest.startsWith("#")) throw error(n + 1, "a document marker with a value on its line", r);
                 if (start ? started || content || ended : ended) throw error(n + 1, "a second document, which the kit does not read", r);
@@ -103,14 +105,14 @@ public final class Yaml {
     private static Line line(String r, int number) {
         int indent = 0;
         while (indent < r.length() && r.charAt(indent) == ' ') indent++;
-        String rest = r.substring(indent), s = rest.strip();
+        String rest = r.substring(indent), s = trim(rest);
         if (s.isEmpty() || s.startsWith("#")) return new Line(-1, "", r, number, null);
         if (rest.charAt(0) == '\t') return new Line(indent, null, r, number, "a tab in the indentation");
         Scan sc = scan(rest);
         if (sc.open) return new Line(indent, null, r, number, "a value in quotes that does not close on its line");
         if (sc.tab) return new Line(indent, null, r, number, "a tab outside a value in quotes or a | or > block");
         String text = sc.comment >= 0 ? rest.substring(0, sc.comment) : rest;
-        return new Line(indent, text.stripTrailing(), r, number, null);
+        return new Line(indent, trimTrailing(text), r, number, null);
     }
 
     // The line from its first sign on, read from node to node: a value or a key starts after -, ? or : and a blank, at [, { and , in brackets, and
@@ -165,6 +167,27 @@ public final class Yaml {
         return c == ' ' || c == '\t';
     }
 
+    // YAML's blanks are the space and the tab only: Java's strip() and isBlank() also take U+2000, U+3000 and the like, which YAML reads as text.
+    public static String trim(String s) {
+        return trimTrailing(trimLeading(s));
+    }
+
+    public static String trimLeading(String s) {
+        int i = 0;
+        while (i < s.length() && blank(s.charAt(i))) i++;
+        return s.substring(i);
+    }
+
+    public static String trimTrailing(String s) {
+        int end = s.length();
+        while (end > 0 && blank(s.charAt(end - 1))) end--;
+        return s.substring(0, end);
+    }
+
+    public static boolean isBlank(String s) {
+        return trimLeading(s).isEmpty();
+    }
+
     // The index of the quote that closes the value in quotes opening at i, or -1.
     private static int close(String s, int i) {
         char q = s.charAt(i);
@@ -186,7 +209,18 @@ public final class Yaml {
         return l.text;
     }
 
+    private int depth;
+
     private Object node() {
+        if (++depth > DEPTH) throw error(lines.get(pos), "lists and maps nested deeper than " + DEPTH + ", which the kit does not read");
+        try {
+            return nested();
+        } finally {
+            depth--;
+        }
+    }
+
+    private Object nested() {
         skipBlank();
         Line l = lines.get(pos);
         return isSeqItem(text(l)) ? sequence(l.indent) : mapping(l.indent);
@@ -206,7 +240,7 @@ public final class Yaml {
             String t = text(l);
             if (l.indent > indent) throw error(l, "bad indentation in a list");
             if (!isSeqItem(t)) return out;
-            String rest = t.substring(1).stripLeading();
+            String rest = trimLeading(t.substring(1));
             if (rest.isEmpty()) {
                 pos++;
                 skipBlank();
@@ -260,14 +294,16 @@ public final class Yaml {
             if (j < 0) return null;
             while (k < t.length() && t.charAt(k) == ' ') k++;
             if (k >= t.length() || t.charAt(k) != ':' || k + 1 < t.length() && t.charAt(k + 1) != ' ') return null;
+            if (k > 1024) throw error(l, "a key longer than 1024 signs, which YAML does not read");
             String key = quoted(t.substring(0, j + 1), l);
-            return new Entry(key, key(key, false, l), t.substring(k + 1).strip());
+            return new Entry(key, key(key, false, l), trim(t.substring(k + 1)));
         }
         for (int i = 0; i < t.length(); i++) {
             if (t.charAt(i) != ':' || i + 1 < t.length() && t.charAt(i + 1) != ' ') continue;
-            String key = t.substring(0, i).stripTrailing();
+            String key = trimTrailing(t.substring(0, i));
             if (key.isEmpty()) throw error(l, "a key that is empty");
-            return new Entry(plain(key, l), key(key, true, l), t.substring(i + 1).strip());
+            if (i > 1024) throw error(l, "a key longer than 1024 signs, which YAML does not read");
+            return new Entry(plain(key, l), key(key, true, l), trim(t.substring(i + 1)));
         }
         return null;
     }
@@ -309,20 +345,27 @@ public final class Yaml {
     // What YAML 1.2 takes a key for: a number or a boolean by its value, other text as it is. A key that YAML takes for null, the key << and a
     // key over 1024 signs are refused.
     private static String key(String k, boolean plain, Line l) {
+        if (k.isEmpty()) throw error(l, "a key that is empty");
         if (k.length() > 1024) throw error(l, "a key longer than 1024 signs, which YAML does not read");
         if (!plain) return "s" + k;
         if (resolve(k) == null) throw error(l, "a key that YAML reads as null");
         if (k.equals("<<")) throw error(l, "the key <<, which some YAML readers take to merge a map in and others as a key");
         if (k.matches("true|True|TRUE|false|False|FALSE")) return "b" + k.toLowerCase(java.util.Locale.ROOT);
         try {
-            if (k.matches("0o[0-7]+|0x[0-9a-fA-F]+")) return "n" + new BigDecimal(new BigInteger(k.substring(2), k.charAt(1) == 'o' ? 8 : 16));
-            if (k.matches("[-+]?(\\.[0-9]+|[0-9]+(\\.[0-9]*)?)([eE][-+]?[0-9]+)?")) return "n" + new BigDecimal(k).stripTrailingZeros();
+            if (k.matches("0o[0-7]+|0x[0-9a-fA-F]+")) return number(new BigInteger(k.substring(2), k.charAt(1) == 'o' ? 8 : 16).doubleValue());
+            if (k.matches("[-+]?(\\.[0-9]+|[0-9]+(\\.[0-9]*)?)([eE][-+]?[0-9]+)?")) return number(new BigDecimal(k).doubleValue());
         } catch (NumberFormatException e) {
             return "s" + k;
         }
-        if (k.matches("[-+]?\\.(inf|Inf|INF)")) return "n" + (k.startsWith("-") ? "-" : "+") + "inf";
+        if (k.matches("[-+]?\\.(inf|Inf|INF)")) return number(k.startsWith("-") ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY);
         if (k.matches("\\.(nan|NaN|NAN)")) return "nnan";
         return "s" + k;
+    }
+
+    // A number key as a reader that holds numbers as doubles takes it: 9007199254740993 and 9007199254740992 are one key there, so the second is
+    // refused. A reader that holds them exactly sees two, and reads no other value.
+    private static String number(double d) {
+        return "n" + (d == 0 ? "0.0" : Double.toString(d));
     }
 
     private String block(String header, Line l, int indent) {
@@ -337,7 +380,7 @@ public final class Yaml {
             String r = b.raw;
             int sp = 0;
             while (sp < r.length() && r.charAt(sp) == ' ') sp++;
-            boolean empty = r.isBlank();
+            boolean empty = isBlank(r);
             if (base < 0 && !empty) {
                 if (sp <= indent) break;
                 base = sp;
@@ -353,7 +396,7 @@ public final class Yaml {
         List<String> text = new ArrayList<>();
         int last = -1;
         for (String r : body) {
-            boolean content = base >= 0 && r.length() > base && !(r.isBlank() && r.length() <= base);
+            boolean content = base >= 0 && r.length() > base && !(isBlank(r) && r.length() <= base);
             text.add(content ? r.substring(base) : "");
             if (content) last = text.size() - 1;
         }
@@ -434,7 +477,18 @@ public final class Yaml {
             this.line = line;
         }
 
+        int depth;
+
         Object value() {
+            if (++depth > DEPTH) throw error(line, "lists and maps nested deeper than " + DEPTH + ", which the kit does not read");
+            try {
+                return nested();
+            } finally {
+                depth--;
+            }
+        }
+
+        Object nested() {
             ws();
             if (i >= s.length()) throw error(line, "a [list] or {map} must close on the line it opens on");
             char c = s.charAt(i);
@@ -536,7 +590,7 @@ public final class Yaml {
                 char c = s.charAt(i);
                 if (FLOW.indexOf(c) >= 0 || c == ':' && (i + 1 == s.length() || blank(s.charAt(i + 1)) || FLOW.indexOf(s.charAt(i + 1)) >= 0)) break;
             }
-            String v = s.substring(start, i).strip();
+            String v = trim(s.substring(start, i));
             if (v.isEmpty()) {
                 if (i >= s.length()) throw error(line, "a [list] or {map} must close on the line it opens on");
                 throw error(line, "a value or a key that starts with " + s.charAt(i) + ", which YAML does not read as text: put it in quotes");

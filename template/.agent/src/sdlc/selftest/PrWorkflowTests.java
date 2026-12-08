@@ -612,8 +612,8 @@ final class PrWorkflowTests {
                 return at + " holds a line break " + String.format("U+%04X", (int) br.group().charAt(0)) + " (a carriage return alone, NEL, LS or PS), where some "
                         + "YAML readers end the line and others do not, and which the check's reader refuses: end every line with \\n or \\r\\n";
             }
-            boolean inBlock = block >= 0 && (line.isBlank() || indent(line) > block);
-            String marker = line.strip();
+            boolean inBlock = block >= 0 && (Yaml.isBlank(line) || indent(line) > block);
+            String marker = Yaml.trim(line);
             if (marker.equals("---") || marker.equals("...")) {
                 return at + " is " + marker + (indent(line) == 0 ? ", where GitHub's YAML reader ends the document and the check's reader refuses what follows: take it out"
                         : inBlock ? ", which YAML readers have dropped also inside a | or > block, where GitHub keeps it as a line of the text: write that line "
@@ -737,7 +737,7 @@ final class PrWorkflowTests {
         m = TOKEN.matcher(text);
         while (m.find()) {
             Place place = place(f, text, m.start());
-            if (!(place != null && !place.key() && place.path().equals(FETCH_TOKEN) && lineAt(text, m.start()).strip().equals(TOKEN_LINE))) {
+            if (!(place != null && !place.key() && place.path().equals(FETCH_TOKEN) && Yaml.trim(lineAt(text, m.start())).equals(TOKEN_LINE))) {
                 return line(text, m.start()) + " names the token (" + m.group().replaceAll("\\s+", " ") + ")" + read(place) + ": only the line " + TOKEN_LINE
                         + " in the env of the report job's first step may. Take it out, or reword the comment";
             }
@@ -847,8 +847,8 @@ final class PrWorkflowTests {
             Matcher m = IF_LINE.matcher(lines[n]);
             if (!m.matches()) continue;
             int end = at + lines[n].length();
-            if (m.group(1).strip().matches("[|>][-+0-9]*(\\s+#.*)?")) {
-                for (int k = n + 1; k < lines.length && (lines[k].isBlank() || indent(lines[k]) > indent(lines[n])); k++) end += lines[k].length() + 1;
+            if (Yaml.trim(m.group(1)).matches("[|>][-+0-9]*(\\s+#.*)?")) {
+                for (int k = n + 1; k < lines.length && (Yaml.isBlank(lines[k]) || indent(lines[k]) > indent(lines[n])); k++) end += lines[k].length() + 1;
             }
             out.add(new int[] {at + m.start(1), end});
         }
