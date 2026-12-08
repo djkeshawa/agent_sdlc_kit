@@ -23,6 +23,8 @@
 # (ShellHoleTests: comments and here-documents, git -C and git's own options, cp -t, install, find,
 # xargs, mkdir, the options and names of patch, git apply and git am, mvn -P across lines) add 167,
 # 3813 measured; the second round (git pathspecs that only leave files out, and the backups of cp,
-# mv, ln and install with -b, --backup and -S) adds 49 more, 3862 measured; the floor is that count
-# as root.
-3860
+# mv, ln and install with -b, --backup and -S) adds 49 more, 3862 measured; the third round (git
+# checkout and restore read with git's own options, a commit before the pathspecs and every spelling
+# of the root; names the shell fills in; sed and awk programs; the copies of sed -i, perl -i and
+# patch) adds 226 more, 4088 measured; the floor is that count as root.
+4086

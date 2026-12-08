@@ -140,10 +140,26 @@ final class RunRules {
 
     Decision inlineCode(ShellCommand c) {
         String name = c.name();
-        if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval"))) {
+        if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval")
+                || inGroup(name, a))) {
             return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.");
         }
         return null;
+    }
+
+    // One-letter options in a group (perl -ne, python3 -Bc, php -r): the letters that run code, and those whose value is the rest
+    // of the word (perl -i.bak, -Mstrict), after which no letter is an option.
+    private static final java.util.Map<String, String[]> GROUPS = java.util.Map.of("perl", new String[] {"eE", "iIMmxCdDV"}, "ruby", new String[] {"e", "IrxCEFiKTW"},
+            "python", new String[] {"c", "WXmQ"}, "python3", new String[] {"c", "WXmQ"}, "node", new String[] {"ep", "rC"}, "php", new String[] {"rRBE", "dcfzt"});
+
+    private static boolean inGroup(String name, String a) {
+        String[] letters = GROUPS.get(name);
+        if (letters == null || !a.startsWith("-") || a.startsWith("--")) return false;
+        for (int p = 1; p < a.length(); p++) {
+            if (letters[0].indexOf(a.charAt(p)) >= 0) return true;
+            if (letters[1].indexOf(a.charAt(p)) >= 0) return false;
+        }
+        return false;
     }
 
     Decision scriptFile(ShellCommand c) {

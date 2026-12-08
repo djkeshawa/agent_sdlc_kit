@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -36,6 +37,20 @@ final class WriteRules {
     }
 
     Decision targets(ShellCommand c) {
+        return targets(c, new ArrayList<>());
+    }
+
+    // What a command needs a person for beside the rules: a name the shell fills in at run time, a git option or pathspec the
+    // guard cannot read for sure, a sed or awk program that writes files or runs commands. A refusal found on the way stands.
+    Decision questions(ShellCommand c) {
+        List<Decision> asks = new ArrayList<>();
+        Decision d = targets(c, asks);
+        if (d != null && d.denied()) return d;
+        for (Decision a : asks) d = d == null ? a : d.strictest(a);
+        return d;
+    }
+
+    private Decision targets(ShellCommand c, List<Decision> asks) {
         String name = c.name();
         List<String> args = c.args(), raw = c.raw();
         List<String> targets = new ArrayList<>();
@@ -48,12 +63,24 @@ final class WriteRules {
             Decision d = landing(name, args, targets);
             if (d != null) return d;
         }
-        if ((name.equals("sed") || name.equals("perl")) && args.stream().anyMatch(a -> a.startsWith("-i") || a.equals("--in-place"))) {
-            targets.addAll(args.stream().filter(a -> !a.startsWith("-")).toList());
+        if (name.equals("sed")) sed(args, targets, asks);
+        if (name.equals("perl")) perlInPlace(args, targets);
+        if (AWKS.contains(name)) awk(args, targets, asks);
+        if (name.equals("find") && FindRules.acts(args)) {
+            args.stream().filter(ShellRules::filledIn).findFirst().ifPresent(a -> asks.add(filledIn("find", a)));
         }
         if (name.equals("git")) {
-            Decision d = gitPaths(args, targets);
+            Decision d = gitPaths(args, raw, targets, asks);
             if (d != null) return d;
+        }
+        // a name found on disk may hold a $; only a word of the command can be filled in by the shell
+        boolean fills = Stream.concat(args.stream(), raw.stream()).anyMatch(ShellRules::filledIn);
+        for (String t : targets) {
+            if (!fills || !ShellRules.filledIn(t)) continue;
+            asks.add(filledIn(name, t));
+            String bare = ShellRules.withoutExpansions(t);
+            Decision d = bare.isBlank() || bare.equals(t) ? null : path(bare);
+            if (d != null) return Decision.deny("`" + SafeOut.oneLine(t) + "` is `" + SafeOut.oneLine(bare) + "` when what the shell fills in is empty: " + d.reason());
         }
         List<String> expanded = new ArrayList<>();
         for (String t : targets) {
@@ -81,6 +108,11 @@ final class WriteRules {
             }
         }
         return null;
+    }
+
+    private static Decision filledIn(String name, String word) {
+        return Decision.ask("`" + name + "` writes, deletes or walks `" + SafeOut.oneLine(word) + "`, a name the shell fills in when it runs (a variable, $(...), `...`), "
+                + "which the guard cannot see. Approve only if it cannot name a guardrail file or code outside the task.");
     }
 
     // A file a command writes: refused when it may be a guardrail or state file, or code outside the task's scope. Null: allowed.
@@ -144,7 +176,7 @@ final class WriteRules {
     // than one file goes), else at the last word. A folder copied with -r, or moved, puts each file below it there too. With -b,
     // --backup or -S, a file that is replaced is kept under its name and a suffix (~, the -S word, SIMPLE_BACKUP_SUFFIX, .~1~).
     private Decision landing(String name, List<String> args, List<String> targets) {
-        String dir = null, suffix = null;
+        String dir = null, suffix = null, control = null;
         boolean noDir = false, tree = name.equals("mv"), makeDirs = false, ended = false, backup = false;
         String valued = name.equals("install") ? "mogS" : "S";
         List<String> ops = new ArrayList<>();
@@ -165,8 +197,10 @@ final class WriteRules {
                 else if (flag.length() > 5 && "--no-target-directory".startsWith(flag)) noDir = true;
                 else if (flag.length() > 4 && ("--recursive".startsWith(flag) || "--archive".startsWith(flag))) tree |= name.equals("cp");
                 else if (flag.equals("--directory")) makeDirs = name.equals("install");
-                else if (GitRules.abbrev(flag, "--backup", 3)) backup = value == null || !value.equals("none") && !value.equals("off");
-                else if (GitRules.abbrev(flag, "--suffix", 4)) {
+                else if (GitRules.abbrev(flag, "--backup", 3)) {
+                    backup = true;
+                    if (value != null) control = value;
+                } else if (GitRules.abbrev(flag, "--suffix", 4)) {
                     suffix = value != null ? value : k + 1 < args.size() ? args.get(++k) : "";
                     backup = true;
                 } else if (value == null && Set.of("--mode", "--owner", "--group", "--strip-program").contains(flag)) k++;
@@ -201,17 +235,30 @@ final class WriteRules {
         List<String> sources = dir != null ? ops : ops.subList(0, ops.size() - 1);
         int first = targets.size();
         Decision d = landing(name, dest, dir != null, noDir, tree, sources, targets);
-        if (d != null || !backup) return d;
+        if (d != null || !backup || "none".equals(backupKind(control))) return d;
         for (String t : new ArrayList<>(targets.subList(first, targets.size()))) {
             targets.add(t + ".~1~");
             if (suffix != null) {
                 targets.add(t + suffix);
-            } else if (!isFolder(t) && nearGuardrail(t)) {
+            } else if (!isFolder(t) && nearGuardrail(t, true)) {
                 return Decision.deny("`" + name + " -b` keeps the replaced `" + SafeOut.oneLine(t) + "` under a suffix the guard cannot see (SIMPLE_BACKUP_SUFFIX), "
-                        + "and a guardrail file's name starts with it. Give the suffix with -S, or copy without -b.");
+                        + "and a guardrail file in that folder has a name that starts with it. Give the suffix with -S, or copy without -b.");
             }
         }
         return null;
+    }
+
+    // --backup=CONTROL as coreutils reads it: a word or any start of one that names one kind (no is none). Null: cp refuses the word.
+    private static String backupKind(String control) {
+        if (control == null) return "existing";
+        Map<String, String> kinds = Map.of("none", "none", "off", "none", "simple", "simple", "never", "simple", "existing", "existing", "nil", "existing",
+                "numbered", "numbered", "t", "numbered");
+        if (kinds.containsKey(control)) return kinds.get(control);
+        Set<String> hits = new LinkedHashSet<>();
+        kinds.forEach((word, kind) -> {
+            if (!control.isEmpty() && word.startsWith(control)) hits.add(kind);
+        });
+        return hits.size() == 1 ? hits.iterator().next() : null;
     }
 
     private Decision landing(String name, String dest, boolean dir, boolean noDir, boolean tree, List<String> sources, List<String> targets) {
@@ -239,20 +286,43 @@ final class WriteRules {
         return null;
     }
 
-    // A name that a guardrail file's name, or a guardrail folder's, starts with: a suffix added to it may name that file.
-    private boolean nearGuardrail(String t) {
+    // A name that a suffix the guard cannot see may turn into a guardrail path. cp, mv, ln and install (gnulib) take no / in a
+    // suffix, so the copy stays in the folder (sameFolder): only a guardrail file there whose name starts with the name counts.
+    // patch takes any suffix: any guardrail path that starts with the name counts.
+    private boolean nearGuardrail(String t, boolean sameFolder) {
         List<String> names = new ArrayList<>(g.files.writeTargets(t));
         names.addAll(g.files.otherReadings(t));
         for (String rel : names) {
-            if (rel.startsWith("..")) continue;
+            if (rel.startsWith("..") || rel.isEmpty()) continue;
+            int cut = rel.lastIndexOf('/');
+            List<String> folders = cut < 0 ? List.of() : List.of(rel.substring(0, cut).split("/"));
             for (String glob : g.cfg.list("paths.protected")) {
                 String p = Glob.normalize(glob);
+                if (sameFolder && inFolder(List.of(p.split("/")), 0, folders, 0, rel.substring(cut + 1))) return true;
+                if (sameFolder) continue;
                 int wild = p.length();
                 for (char ch : new char[] {'*', '?', '[', '{'}) if (p.indexOf(ch) >= 0) wild = Math.min(wild, p.indexOf(ch));
                 if (wild == 0 || p.substring(0, wild).startsWith(rel)) return true;
             }
         }
         return false;
+    }
+
+    // Whether the pattern's parts from part on can take a file in the folders from folder on whose name is start and more.
+    private static boolean inFolder(List<String> glob, int part, List<String> folders, int folder, String start) {
+        if (part >= glob.size()) return false;
+        String seg = glob.get(part);
+        if (seg.equals("**")) {
+            return part == glob.size() - 1 || inFolder(glob, part + 1, folders, folder, start) || folder < folders.size() && inFolder(glob, part, folders, folder + 1, start);
+        }
+        Pattern match = seg.indexOf('{') >= 0 ? null : FindRules.fnmatch(seg, false);
+        if (folder < folders.size()) {
+            return (match == null || match.matcher(folders.get(folder)).matches()) && inFolder(glob, part + 1, folders, folder + 1, start);
+        }
+        if (part != glob.size() - 1) return false;
+        if (match == null) return true;
+        java.util.regex.Matcher m = match.matcher(start);
+        return m.matches() || m.hitEnd();
     }
 
     // The files below a folder that is copied or moved, where they land; a folder the guard cannot list yet (made earlier in the
@@ -298,46 +368,58 @@ final class WriteRules {
         return p.isEmpty() ? "" : p.substring(p.lastIndexOf('/') + 1);
     }
 
-    // The paths git rm, mv, checkout and restore change: the words after the subcommand (and after git's own options). Pathspec
-    // magic is read (:/x and :(top)x name x from the root), a pattern is matched as git matches it (* takes a / too), and a folder
-    // that holds guardrail files is refused whole, as it is when another commit's files are taken out into one.
-    private Decision gitPaths(List<String> args, List<String> targets) {
+    // The paths git rm, mv, checkout and restore change, read as git reads its words: its options from a table (a value attached
+    // or in the next word, one-letter options in a group, a start of a long name), the pathspecs after --, and for checkout a
+    // commit before them. Pathspec magic is read (:/x and :(top)x name x from the root), a pattern is matched as git matches it
+    // (* takes a / too), and a folder that holds guardrail files is refused whole when a commit's files are taken out into it, or
+    // needs a person when its uncommitted changes are thrown away. What the guard cannot read for sure needs a person too.
+    private Decision gitPaths(List<String> args, List<String> raw, List<String> targets, List<Decision> asks) {
         int at = GitRules.subcommand(args);
         if (at >= args.size() || !GIT_WRITES.contains(args.get(at))) return null;
         String sub = args.get(at);
-        List<String> rest = args.subList(at + 1, args.size());
-        List<String> paths = new ArrayList<>();
-        boolean source = false, ended = false;
-        int beforeDashes = 0;
-        for (int k = 0; k < rest.size(); k++) {
-            String a = rest.get(k);
-            if (!ended && a.equals("--")) {
-                ended = true;
-                source |= sub.equals("checkout") && beforeDashes > 0;
-                continue;
-            }
-            if (!ended && a.startsWith("-")) {
-                if (GitRules.longOption(a, "--pathspec-from-file")) {
-                    return Decision.deny("`git " + sub + " --pathspec-from-file` takes the names from a file the guard does not read. Name the files in the command.");
-                }
-                if (sub.equals("restore") && (a.startsWith("-s") || GitRules.longOption(a, "--source"))) {
-                    source = true;
-                    if (a.equals("-s") || !a.startsWith("-s") && !a.contains("=")) k++;
-                } else if (sub.equals("checkout") && Set.of("-b", "-B", "--orphan").contains(a)) {
-                    k++;
-                }
-                continue;
-            }
-            if (!ended) beforeDashes++;
-            paths.add(a);
+        if (args.subList(0, at).stream().anyMatch(a -> a.equals("--icase-pathspecs") || a.equals("--glob-pathspecs"))
+                || raw.stream().anyMatch(w -> w.startsWith("GIT_ICASE_PATHSPECS=") || w.startsWith("GIT_GLOB_PATHSPECS="))) {
+            asks.add(Decision.ask("`git " + sub + "` matches its pathspecs another way (--icase-pathspecs, --glob-pathspecs), which the guard does not follow. "
+                    + "Approve only if no guardrail file can match."));
         }
-        source |= sub.equals("checkout") && !ended && paths.size() > 1;
-        paths.stream().filter(p -> !p.startsWith(":")).forEach(targets::add);
+        GitArgs words = gitArgs(sub, args.subList(at + 1, args.size()));
+        if (words.flags().contains("pathspec-from-file")) {
+            return Decision.deny("`git " + sub + " --pathspec-from-file` takes the names from a file the guard does not read. Name the files in the command.");
+        }
+        if (words.unknown() != null) {
+            asks.add(Decision.ask("`git " + sub + " " + SafeOut.oneLine(words.unknown()) + "`: the guard does not know this option, so it cannot tell which words are files. "
+                    + "Write the option out as git documents it, or approve only if no guardrail file is named."));
+        }
+        boolean worktree = !sub.equals("restore") || words.flags().contains("worktree") || !words.flags().contains("staged");
+        List<String> all = new ArrayList<>(words.before());
+        all.addAll(words.after());
+        Decision d;
+        if (!sub.equals("checkout")) {
+            d = pathspecs(sub, all, words.source() != null, worktree, targets, asks);
+        } else if (words.dashes()) {
+            if (words.before().size() > 1) asks.add(Decision.ask("`git checkout` names more than one commit before --, which git does not take. Name one commit."));
+            d = pathspecs(sub, words.after(), !words.before().isEmpty(), true, targets, asks);
+        } else {
+            // without --, the first word is a commit when git finds one by that name, and a pathspec when not: both are read
+            d = pathspecs(sub, words.before(), false, true, targets, asks);
+            if (d == null && !words.before().isEmpty()) d = pathspecs(sub, words.before().subList(1, words.before().size()), true, true, targets, asks);
+        }
+        if (d != null) return d;
+        if (sub.equals("mv") && all.size() >= 2) {
+            List<String> moved = new ArrayList<>(List.of("--"));
+            moved.addAll(all);
+            return landing("mv", moved, targets);
+        }
+        return null;
+    }
+
+    private Decision pathspecs(String sub, List<String> specs, boolean source, boolean worktree, List<String> targets, List<Decision> asks) {
+        specs.stream().filter(p -> !p.startsWith(":")).forEach(targets::add);
         // git takes pathspecs that only leave files out as the whole folder less those files
-        if (!paths.isEmpty() && paths.stream().allMatch(p -> p.startsWith(":") && magic(p) == null)) {
-            return Decision.deny("`git " + sub + " " + SafeOut.oneLine(String.join(" ", paths)) + "` only leaves files out, so git takes every other file, guardrail files too. Name the files you mean.");
+        if (worktree && !specs.isEmpty() && specs.stream().allMatch(p -> p.startsWith(":") && magic(p) == null)) {
+            return Decision.deny("`git " + sub + " " + SafeOut.oneLine(String.join(" ", specs)) + "` only leaves files out, so git takes every other file, guardrail files too. Name the files you mean.");
         }
-        for (String p : paths) {
+        for (String p : specs) {
             String path = p;
             if (p.startsWith(":")) {
                 path = magic(p);
@@ -345,6 +427,7 @@ final class WriteRules {
                 if (path.isEmpty() && !p.matches("^:[/!^]*:?$")) {
                     return Decision.deny("`git " + sub + " " + SafeOut.oneLine(p) + "` uses pathspec magic the guard does not follow. Name the files plainly.");
                 }
+                if (path.isEmpty()) path = ".";
                 targets.add(path);
             }
             if (FileRules.isGlob(path)) {
@@ -352,20 +435,107 @@ final class WriteRules {
                 if (hits == null) return Decision.deny("`" + SafeOut.oneLine(p) + "` matches too many files to check. Name the files.");
                 targets.addAll(hits);
             }
-            if ((sub.equals("rm") || sub.equals("mv") || source) && isFolder(path)) {
-                if (g.files.holdsGuardrails(g.files.relative(path))) {
-                    return Decision.deny("`git " + sub + "` of the folder `" + SafeOut.oneLine(p) + "` takes the guardrail files below it too. Name the files you mean.");
-                }
+            if (!isFolder(path)) continue;
+            String rel = g.files.relative(path);
+            boolean guarded = g.files.holdsGuardrails(rel);
+            if (sub.equals("rm") || sub.equals("mv") || source) {
+                if (guarded) return Decision.deny("`git " + sub + "` of the folder `" + SafeOut.oneLine(p) + "` takes the guardrail files below it too. Name the files you mean.");
                 Decision d = tree("git " + sub, path, path, targets);
                 if (d != null) return d;
+            } else if (guarded && worktree) {
+                asks.add(Decision.ask("`git " + sub + " " + SafeOut.oneLine(p) + "` throws away the uncommitted changes of every file in `" + SafeOut.oneLine(rel.isEmpty() ? "." : rel)
+                        + "`, guardrail files too, which a person may have changed. Approve only if that is meant, or name the files."));
             }
         }
-        if (sub.equals("mv") && paths.size() >= 2) {
-            List<String> moved = new ArrayList<>(List.of("--"));
-            moved.addAll(paths);
-            return landing("mv", moved, targets);
-        }
         return null;
+    }
+
+    private record GitArgs(List<String> before, List<String> after, boolean dashes, Set<String> flags, String source, String unknown) {}
+
+    // The options of git rm, mv, restore and checkout (git 2.43): a name that ends in = takes a value, attached or as the next word;
+    // one that ends in ? takes one only after =. The one-letter options, which group (-qf), are read as the long name after the colon.
+    private static final Map<String, List<String>> GIT_LONG = Map.of(
+            "rm", List.of("force", "dry-run", "cached", "ignore-unmatch", "sparse", "quiet", "pathspec-from-file=", "pathspec-file-nul"),
+            "mv", List.of("force", "dry-run", "verbose", "sparse"),
+            "restore", List.of("source=", "patch", "worktree", "staged", "quiet", "progress", "no-progress", "ours", "theirs", "merge", "conflict=", "ignore-unmerged",
+                    "ignore-skip-worktree-bits", "recurse-submodules?", "no-recurse-submodules", "overlay", "no-overlay", "pathspec-from-file=", "pathspec-file-nul",
+                    "unified=", "inter-hunk-context="),
+            "checkout", List.of("quiet", "progress", "no-progress", "force", "ours", "theirs", "track?", "no-track", "guess", "no-guess", "detach", "orphan=",
+                    "ignore-skip-worktree-bits", "merge", "conflict=", "patch", "ignore-other-worktrees", "overwrite-ignore", "no-overwrite-ignore", "recurse-submodules?",
+                    "no-recurse-submodules", "overlay", "no-overlay", "pathspec-from-file=", "pathspec-file-nul", "unified=", "inter-hunk-context="));
+    private static final Map<String, String> GIT_SHORT = Map.of(
+            "rm", "f:force n:dry-run r:r q:quiet",
+            "mv", "f:force k:k n:dry-run v:verbose",
+            "restore", "s:source= p:patch W:worktree S:staged q:quiet m:merge U:unified=",
+            "checkout", "q:quiet f:force 2:ours 3:theirs b:b= B:B= t:track? l:l d:detach m:merge p:patch U:unified=");
+
+    private static GitArgs gitArgs(String sub, List<String> rest) {
+        List<String> longs = GIT_LONG.get(sub);
+        Map<Character, String> shorts = new java.util.HashMap<>();
+        for (String s : GIT_SHORT.get(sub).split(" ")) shorts.put(s.charAt(0), s.substring(2));
+        List<String> before = new ArrayList<>(), after = new ArrayList<>();
+        Set<String> flags = new LinkedHashSet<>();
+        String source = null, unknown = null;
+        boolean dashes = false;
+        for (int k = 0; k < rest.size(); k++) {
+            String a = rest.get(k);
+            if (dashes) {
+                after.add(a);
+            } else if (a.equals("--")) {
+                dashes = true;
+            } else if (!a.startsWith("-") || a.equals("-")) {
+                before.add(a);
+            } else if (a.startsWith("--")) {
+                String flag = a.contains("=") ? a.substring(2, a.indexOf('=')) : a.substring(2);
+                String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
+                String option = longName(longs, flag);
+                boolean negated = false;
+                if (option == null && flag.startsWith("no-")) {
+                    option = longName(longs, flag.substring(3));
+                    negated = option != null;
+                }
+                boolean takes = option != null && option.endsWith("=");
+                if (option == null || negated && takes || value != null && !takes && !option.endsWith("?")) {
+                    unknown = a;
+                    continue;
+                }
+                String name = option.replaceAll("[=?]$", "");
+                if (takes && value == null) value = k + 1 < rest.size() ? rest.get(++k) : "";
+                if (negated) flags.remove(name);
+                else flags.add(name);
+                if (name.equals("source")) source = value;
+            } else {
+                for (int p = 1; p < a.length(); p++) {
+                    String option = shorts.get(a.charAt(p));
+                    if (option == null) {
+                        unknown = a;
+                        break;
+                    }
+                    String name = option.replaceAll("[=?]$", ""), value = null;
+                    if (option.endsWith("=")) value = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < rest.size() ? rest.get(++k) : "";
+                    else if (option.endsWith("?") && p + 1 < a.length()) value = a.substring(p + 1);
+                    flags.add(name);
+                    if (name.equals("source")) source = value;
+                    if (value != null) break;
+                }
+            }
+        }
+        return new GitArgs(before, after, dashes, flags, source, unknown);
+    }
+
+    // A long option as git takes it: its whole name, or a start of it that fits no other. Null: unknown, or a start of more than one.
+    private static String longName(List<String> longs, String flag) {
+        String hit = null;
+        int hits = 0;
+        for (String o : longs) {
+            String name = o.replaceAll("[=?]$", "");
+            if (name.equals(flag)) return o;
+            if (!flag.isEmpty() && name.startsWith(flag)) {
+                hit = o;
+                hits++;
+            }
+        }
+        return hits == 1 ? hit : null;
     }
 
     // A pathspec with magic, as the path it names: :/x and :(top)x from the root; null for :!x and :^x, which leave x out; "" for
@@ -481,7 +651,7 @@ final class WriteRules {
         Integer strip = null;
         String dir = "", backup = null, baseBackup = null, suffix = null;
         List<String> inputs = new ArrayList<>(), outputs = new ArrayList<>(), positional = new ArrayList<>();
-        boolean ended = false, unknownStrip = false;
+        boolean ended = false, unknownStrip = false, backups = false, noMismatch = false;
         for (int k = 0; k < rest.size(); k++) {
             String a = rest.get(k);
             if (ended || !a.startsWith("-") || a.equals("-")) {
@@ -492,9 +662,12 @@ final class WriteRules {
                 ended = true;
                 continue;
             }
+            if (!git && !a.startsWith("--") && a.substring(1).matches("[^" + PATCH_VALUED + "]*b.*")) backups = true;
             if (a.startsWith("--")) {
                 String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
                 String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
+                backups |= flag.equals("--backup");
+                noMismatch |= GitRules.abbrev(flag, "--no-backup-if-mismatch", 6) || GitRules.abbrev(flag, "--posix", 4);
                 boolean takes = GitRules.abbrev(flag, "--directory", 5) || GitRules.abbrev(flag, "--strip", 4)
                         || !git && (GitRules.abbrev(flag, "--input", 4) || GitRules.abbrev(flag, "--output", 4) || GitRules.abbrev(flag, "--reject-file", 4)
                                 || GitRules.abbrev(flag, "--prefix", 4) || GitRules.abbrev(flag, "--basename-prefix", 4) || GitRules.abbrev(flag, "--suffix", 4))
@@ -582,6 +755,9 @@ final class WriteRules {
         if (!git && strip == null) new ArrayList<>(names).forEach(n -> names.add(baseName(n)));
         String prefix = dir.isEmpty() ? "" : dir.replaceAll("/+$", "") + "/";
         List<String> changed = new ArrayList<>();
+        // GNU patch keeps a copy of a file it changes with -b, and by default also when a hunk applies at an offset; the copy's
+        // suffix is .orig, -z, or SIMPLE_BACKUP_SUFFIX, which the guard cannot see and which may hold a /.
+        boolean copies = !git && (backups || !noMismatch);
         for (String n : names) {
             if (n.isEmpty()) continue;
             String t = prefix + n;
@@ -589,6 +765,12 @@ final class WriteRules {
             if (backup != null) changed.add(backup + t);
             if (baseBackup != null) changed.add(t.contains("/") ? t.substring(0, t.lastIndexOf('/') + 1) + baseBackup + baseName(t) : baseBackup + t);
             if (suffix != null) changed.add(t + suffix);
+            if (!copies) continue;
+            changed.addAll(List.of(t + ".orig", t + "~", t + ".~1~"));
+            if (suffix == null && !ShellRules.filledIn(t) && nearGuardrail(t, false)) {
+                return Decision.deny("`" + what + "` may keep a copy of `" + SafeOut.oneLine(t) + "` under a suffix the guard cannot see (SIMPLE_BACKUP_SUFFIX), and a guardrail "
+                        + "path starts with that name. Give the suffix with -z, or add --no-backup-if-mismatch without -b.");
+            }
         }
         for (String o : outputs) {
             if (o.equals("-")) continue;
@@ -599,7 +781,10 @@ final class WriteRules {
         }
         if (changed.isEmpty() && !unread) unread = true;
         Decision d = changed.isEmpty() ? Decision.allow() : g.files.checkEdit(changed);
-        if (d.denied() || !unread) return d;
+        if (d.denied()) return d;
+        String hidden = Stream.of(List.of(dir), files, outputs).flatMap(List::stream).filter(ShellRules::filledIn).findFirst().orElse(null);
+        if (hidden != null) return filledIn(what, hidden);
+        if (!unread) return d;
         return Decision.ask("`" + what + "` applies a patch the guard cannot read. Approve only if every file it changes is inside the task scope.");
     }
 
@@ -624,6 +809,326 @@ final class WriteRules {
 
     private static int hex(char c) {
         return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+    }
+
+    // sed as GNU sed reads its words (options anywhere, a start of a long name): the scripts (-e, or the first word), the files, and
+    // -i with the suffix of the copy it keeps, where each * is the file's name. A script's w, W and s///w write files; e and s///e
+    // run commands, and a script from a file (-f) or one the guard cannot read through needs a person.
+    private static final List<String> SED_LONG = List.of("expression=", "file=", "in-place?", "line-length=", "quiet", "silent", "regexp-extended", "separate",
+            "unbuffered", "null-data", "zero-terminated", "posix", "debug", "sandbox", "follow-symlinks", "binary", "help", "version");
+
+    private void sed(List<String> args, List<String> targets, List<Decision> asks) {
+        List<String> scripts = new ArrayList<>(), files = new ArrayList<>();
+        String suffix = null, unknown = null;
+        boolean inPlace = false, fromFile = false, ended = false;
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (ended || !a.startsWith("-") || a.equals("-")) {
+                files.add(a);
+            } else if (a.equals("--")) {
+                ended = true;
+            } else if (a.startsWith("--")) {
+                String flag = a.contains("=") ? a.substring(2, a.indexOf('=')) : a.substring(2);
+                String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
+                String option = longName(SED_LONG, flag);
+                if (option == null) {
+                    unknown = a;
+                    continue;
+                }
+                if (option.endsWith("=") && value == null) value = k + 1 < args.size() ? args.get(++k) : "";
+                if (option.equals("expression=")) scripts.add(value);
+                fromFile |= option.equals("file=");
+                if (option.equals("in-place?")) {
+                    inPlace = true;
+                    suffix = value;
+                }
+            } else {
+                for (int p = 1; p < a.length(); p++) {
+                    char o = a.charAt(p);
+                    if ("nrEsuzb".indexOf(o) >= 0) continue;
+                    if (o == 'i') {
+                        inPlace = true;
+                        suffix = p + 1 < a.length() ? a.substring(p + 1) : null;
+                    } else if ("efl".indexOf(o) >= 0) {
+                        String value = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                        if (o == 'e') scripts.add(value);
+                        fromFile |= o == 'f';
+                    } else {
+                        unknown = a;
+                    }
+                    break;
+                }
+            }
+        }
+        if (scripts.isEmpty() && !fromFile && !files.isEmpty()) scripts.add(files.remove(0));
+        if (unknown != null) asks.add(Decision.ask("`sed " + SafeOut.oneLine(unknown) + "`: the guard does not know this option, so it cannot tell the script from the files. Approve only if you read the command."));
+        if (fromFile) asks.add(Decision.ask("`sed -f` runs a script from a file the guard does not read; it may write files (w) or run commands (e). Approve only if you read the script."));
+        for (String script : scripts) {
+            List<String> writes = sedWrites(script);
+            if (writes == null) {
+                asks.add(Decision.ask("`sed` runs a script that writes files or runs commands (w, e, s///w, s///e), or one the guard cannot read through (`" + ShellRules.brief(script)
+                        + "`). Approve only if you read it."));
+            } else {
+                targets.addAll(writes);
+            }
+        }
+        if (!inPlace) return;
+        for (String f : files) {
+            if (f.equals("-")) continue;
+            targets.add(f);
+            if (suffix != null && !suffix.isEmpty()) targets.addAll(copies(f, suffix));
+        }
+    }
+
+    // The names a backup suffix gives a file: with a *, the * is the file's name (as given, or its last part) and the copy may be
+    // put in the file's folder or where the command runs; without one, the name and the suffix.
+    private static List<String> copies(String file, String suffix) {
+        if (!suffix.contains("*")) return List.of(file + suffix);
+        String base = baseName(file), folder = file.contains("/") ? file.substring(0, file.lastIndexOf('/') + 1) : "";
+        Set<String> out = new LinkedHashSet<>();
+        for (String name : List.of(base, file)) {
+            String copy = suffix.replace("*", name);
+            out.add(copy);
+            out.add(folder + copy);
+        }
+        return new ArrayList<>(out);
+    }
+
+    // The files a sed script writes (w, W, s///w), read command by command as GNU sed reads them. Null: the script runs commands
+    // (e, s///e), or the guard cannot read it through.
+    static List<String> sedWrites(String s) {
+        List<String> writes = new ArrayList<>();
+        int i = 0, n = s.length();
+        while (i < n) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c) || c == ';' || c == '}') {
+                i++;
+                continue;
+            }
+            if (c == '#') {
+                i = lineEnd(s, i);
+                continue;
+            }
+            i = sedAddress(s, i);
+            if (i >= 0) i = blanks(s, i);
+            if (i >= 0 && i < n && s.charAt(i) == ',') {
+                i = blanks(s, i + 1);
+                if (i < n && (s.charAt(i) == '+' || s.charAt(i) == '~')) i++;
+                i = sedAddress(s, i);
+            }
+            if (i < 0) return null;
+            while (i < n && (s.charAt(i) == '!' || s.charAt(i) == ' ' || s.charAt(i) == '\t')) i++;
+            if (i >= n) return null;
+            char cmd = s.charAt(i++);
+            switch (cmd) {
+                case '{' -> {
+                    continue;
+                }
+                case 's', 'y' -> {
+                    if (i >= n || s.charAt(i) == '\n' || s.charAt(i) == '\\') return null;
+                    char d = s.charAt(i);
+                    i = delimited(s, delimited(s, i + 1, d), d);
+                    if (i < 0) return null;
+                    while (cmd == 's' && i < n && "gpiImMe0123456789w".indexOf(s.charAt(i)) >= 0) {
+                        if (s.charAt(i) == 'e') return null;
+                        if (s.charAt(i) == 'w') {
+                            int end = lineEnd(s, i);
+                            writes.add(s.substring(i + 1, end).strip());
+                            i = end;
+                            break;
+                        }
+                        i++;
+                    }
+                }
+                case 'a', 'i', 'c', 'r', 'R' -> i = lineEnd(s, i);
+                case 'w', 'W' -> {
+                    int end = lineEnd(s, i);
+                    writes.add(s.substring(i, end).strip());
+                    i = end;
+                }
+                case ':', 'b', 't', 'T', 'v' -> {
+                    i = blanks(s, i);
+                    while (i < n && s.charAt(i) != ';' && !Character.isWhitespace(s.charAt(i))) i++;
+                }
+                case 'q', 'Q', 'l', 'L' -> {
+                    i = blanks(s, i);
+                    while (i < n && Character.isDigit(s.charAt(i))) i++;
+                }
+                case 'e' -> {
+                    return null;
+                }
+                default -> {
+                    if ("=dDgGhHnNpPxzF".indexOf(cmd) < 0) return null;
+                }
+            }
+            i = blanks(s, i);
+            if (i < n && ";\n}#".indexOf(s.charAt(i)) < 0) return null;
+        }
+        return writes;
+    }
+
+    // An address: a line number (first~step), $, /regex/ or \cregexc with I or M after it. -1: the guard cannot read it.
+    private static int sedAddress(String s, int i) {
+        int n = s.length();
+        if (i >= n) return i;
+        char c = s.charAt(i);
+        if (Character.isDigit(c)) {
+            while (i < n && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '~')) i++;
+            return i;
+        }
+        if (c == '$') return i + 1;
+        if (c != '/' && c != '\\') return i;
+        if (c == '\\' && i + 1 >= n) return -1;
+        int end = c == '/' ? delimited(s, i + 1, '/') : delimited(s, i + 2, s.charAt(i + 1));
+        while (end >= 0 && end < n && (s.charAt(end) == 'I' || s.charAt(end) == 'M')) end++;
+        return end;
+    }
+
+    // The place after the delimiter that ends the text from i on (a backslash takes the sign after it). -1: none ends it.
+    private static int delimited(String s, int i, char d) {
+        if (i < 0) return -1;
+        for (int k = i; k < s.length(); k++) {
+            char c = s.charAt(k);
+            if (c == '\\') k++;
+            else if (c == d) return k + 1;
+            else if (c == '\n') return -1;
+        }
+        return -1;
+    }
+
+    private static int lineEnd(String s, int i) {
+        int end = s.indexOf('\n', i);
+        return end < 0 ? s.length() : end;
+    }
+
+    private static int blanks(String s, int i) {
+        while (i >= 0 && i < s.length() && (s.charAt(i) == ' ' || s.charAt(i) == '\t')) i++;
+        return i;
+    }
+
+    // perl -i: the files are written, and -i.bak (or -i'old/*') keeps a copy of each under that name. The word after -e is code.
+    private void perlInPlace(List<String> args, List<String> targets) {
+        String ext = null;
+        List<String> files = new ArrayList<>();
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.startsWith("--") || !a.startsWith("-")) {
+                if (!a.startsWith("-")) files.add(a);
+                continue;
+            }
+            for (int p = 1; p < a.length(); p++) {
+                char o = a.charAt(p);
+                if (o == 'i') {
+                    ext = a.substring(p + 1);
+                    break;
+                }
+                if ((o == 'e' || o == 'E') && p + 1 == a.length()) k++;
+                if ("eEIMmxCdDV".indexOf(o) >= 0) break;
+            }
+        }
+        if (ext == null) return;
+        for (String f : files) {
+            targets.add(f);
+            if (!ext.isEmpty()) targets.addAll(copies(f, ext));
+        }
+    }
+
+    // awk, gawk, mawk: the program (-e, or the first word that is no option) may write files (print > f, -i inplace), run commands
+    // (system, |) or read them (getline); a program from a file (-f) or an option the guard does not know needs a person.
+    private static final Set<String> AWKS = Set.of("awk", "gawk", "mawk", "nawk");
+
+    private void awk(List<String> args, List<String> targets, List<Decision> asks) {
+        List<String> programs = new ArrayList<>();
+        String unknown = null;
+        boolean fromFile = false, inPlace = false;
+        int k = 0;
+        for (; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.equals("--")) {
+                k++;
+                break;
+            }
+            if (!a.startsWith("-") || a.equals("-")) break;
+            String flag = a.startsWith("--") ? (a.contains("=") ? a.substring(0, a.indexOf('=')) : a) : a.substring(0, 2);
+            String value = a.startsWith("--") ? (a.contains("=") ? a.substring(a.indexOf('=') + 1) : null) : a.length() > 2 ? a.substring(2) : null;
+            String option = switch (flag) {
+                case "-F", "--field-separator" -> "F";
+                case "-v", "--assign" -> "v";
+                case "-f", "--file", "-E", "--exec" -> "f";
+                case "-e", "--source" -> "e";
+                case "-i", "--include" -> "i";
+                default -> null;
+            };
+            if (option == null) {
+                unknown = a;
+                continue;
+            }
+            if (value == null) value = k + 1 < args.size() ? args.get(++k) : "";
+            if (option.equals("f")) fromFile = true;
+            if (option.equals("e")) programs.add(value);
+            if (option.equals("i")) {
+                if (value.equals("inplace") || value.equals("inplace.awk")) inPlace = true;
+                else unknown = a;
+            }
+        }
+        if (programs.isEmpty() && !fromFile && k < args.size()) programs.add(args.get(k++));
+        if (unknown != null) asks.add(Decision.ask("`awk " + SafeOut.oneLine(unknown) + "`: the guard does not know this option (some write files or load code). Approve only if you read the command."));
+        if (fromFile) asks.add(Decision.ask("`awk -f` runs a program from a file the guard does not read; it may write files or run commands. Approve only if you read the program."));
+        for (String program : programs) {
+            String does = awkEffects(program);
+            if (does != null) asks.add(Decision.ask("`awk` " + does + " (`" + ShellRules.brief(program) + "`), which the guard cannot check. Approve only if you read the program."));
+        }
+        if (inPlace) args.subList(k, args.size()).stream().filter(a -> !a.matches("(?s)^[A-Za-z_][A-Za-z0-9_]*=.*")).forEach(targets::add);
+    }
+
+    private static final Set<String> AWK_BEFORE_REGEX = Set.of("print", "printf", "return", "case", "in");
+
+    // What an awk program does beyond reading its input and printing: running or reading a command or file (system, getline, |),
+    // writing a file (> or >> in a print outside parentheses), loading code (@). Null when it does none of that.
+    static String awkEffects(String p) {
+        int depth = 0, printDepth = -1, n = p.length();
+        char prev = 0;
+        String word = "";
+        for (int i = 0; i < n; i++) {
+            char c = p.charAt(i);
+            if (c == '"') {
+                for (i++; i < n && p.charAt(i) != '"'; i++) if (p.charAt(i) == '\\') i++;
+                prev = '"';
+                word = "";
+            } else if (c == '#') {
+                i = lineEnd(p, i) - 1;
+            } else if (c == '/' && (prev == 0 || "(,{};\n!~&|=<>?:+-*%^".indexOf(prev) >= 0 || AWK_BEFORE_REGEX.contains(word))) {
+                for (i++; i < n && p.charAt(i) != '/'; i++) {
+                    if (p.charAt(i) == '\\') i++;
+                    else if (p.charAt(i) == '[') while (i + 1 < n && p.charAt(i + 1) != ']') i++;
+                }
+                prev = '/';
+                word = "";
+            } else if (Character.isLetter(c) || c == '_') {
+                int start = i;
+                while (i + 1 < n && (Character.isLetterOrDigit(p.charAt(i + 1)) || p.charAt(i + 1) == '_')) i++;
+                word = p.substring(start, i + 1);
+                if (word.equals("system") || word.equals("getline")) return "runs a command or reads a file (" + word + ")";
+                if (word.equals("print") || word.equals("printf")) printDepth = depth;
+                prev = 'a';
+            } else if (c == '@') {
+                return "loads code or calls a function by name (@)";
+            } else if (c == '|') {
+                if (i + 1 < n && p.charAt(i + 1) == '|') i++;
+                else return "pipes into or out of a command (|)";
+                prev = '|';
+                word = "";
+            } else if (c == '>' && depth == printDepth) {
+                return "writes to a file (print > ...)";
+            } else if (!Character.isWhitespace(c) || c == '\n') {
+                if (c == '(') depth++;
+                if (c == ')') depth--;
+                if (c == ';' || c == '\n' || c == '{' || c == '}') printDepth = -1;
+                prev = c;
+                word = "";
+            }
+        }
+        return null;
     }
 
     Decision remove(ShellCommand c) {

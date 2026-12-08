@@ -35,6 +35,11 @@ final class FindRules {
         this.write = write;
     }
 
+    // find with an action that deletes, writes or runs a command
+    static boolean acts(List<String> args) {
+        return args.stream().anyMatch(a -> a.equals("-delete") || EXEC.contains(a) || FILE_OUT.contains(a));
+    }
+
     Decision check(ShellCommand c) {
         if (!c.name().equals("find")) return null;
         List<String> args = c.args();
