@@ -104,7 +104,7 @@ public final class ShellWords {
     // $'...' as bash 5 reads it: the text ends at the first quote no backslash escapes, and its escapes give bytes. A NUL byte ends
     // the text there; a byte that is no part of UTF-8 becomes a control character (0x80 to 0x9F; \x85 stays NEL), so a name
     // with such a byte is refused as a name with a control character.
-    private static int ansiC(String line, int j, StringBuilder w) {
+    static int ansiC(String line, int j, StringBuilder w) {
         int end = j;
         while (end < line.length() && line.charAt(end) != '\'') end += line.charAt(end) == '\\' ? 2 : 1;
         end = Math.min(end, line.length());

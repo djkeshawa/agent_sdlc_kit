@@ -33,7 +33,7 @@ final class GitRules {
             if (noVerify(a)) return Decision.deny("skips the git hooks.");
             if (a.startsWith("--git-dir") || a.startsWith("--work-tree")) return Decision.deny("points git at another repository or working tree; the guard checks this one.");
             if (a.startsWith("--exec-path=")) return Decision.deny("makes git run its commands from another folder.");
-            i += (a.equals("-C") || a.equals("-c") || a.equals("--git-dir") || a.equals("--work-tree") || a.equals("--config-env") || a.equals("--namespace")) ? 2 : 1;
+            i += VALUED.contains(a) ? 2 : 1;
         }
         if (i >= args.size()) return Decision.allow();
         String sub = args.get(i);
@@ -79,6 +79,16 @@ final class GitRules {
                     : first.equals("add") ? Decision.ask("adds a second working tree. The guard's branch and scope checks look at this one only.") : Decision.allow();
             default -> alias(sub, rest, depth);
         };
+    }
+
+    // git's own options before the subcommand that take the next word as their value
+    static final Set<String> VALUED = Set.of("-C", "-c", "--git-dir", "--work-tree", "--config-env", "--namespace");
+
+    // Where the subcommand stands in the words after git: git --no-pager -C x rm ... has its options first.
+    static int subcommand(List<String> args) {
+        int i = 0;
+        while (i < args.size() && args.get(i).startsWith("-")) i += VALUED.contains(args.get(i)) ? 2 : 1;
+        return i;
     }
 
     static boolean abbrev(String arg, String full, int min) {

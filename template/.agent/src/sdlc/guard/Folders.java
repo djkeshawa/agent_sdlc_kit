@@ -11,6 +11,7 @@ public final class Folders {
     private final Path start;
     private Path cd;
     private final List<Path> visited = new ArrayList<>();
+    private final Set<Path> written = new LinkedHashSet<>();
 
     Folders(Path root, Path start) {
         this.root = root;
@@ -46,5 +47,15 @@ public final class Folders {
     void forgetLine() {
         cd = null;
         visited.clear();
+        written.clear();
+    }
+
+    // The files an earlier command of the line writes: a patch read now may not be the one that runs.
+    void wrote(Path file) {
+        written.add(file);
+    }
+
+    Set<Path> written() {
+        return written;
     }
 }

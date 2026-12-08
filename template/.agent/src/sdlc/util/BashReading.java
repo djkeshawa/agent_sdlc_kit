@@ -1,0 +1,473 @@
+package sdlc.util;
+
+import java.util.ArrayList;
+import java.util.List;
+
+// A command line read as bash reads it, beside ShellWords' reading: a # that starts a word begins a comment up to the line's end
+// (a backslash there joins nothing), the text of a here-document is no command, and $(...) and `...` inside double quotes hold
+// commands with quoting of their own. A quote in a comment or in a here-document then shifts nothing, and what $(...) runs is read.
+// Where bash itself reads a construct in a way that depends on its version, the reading says so (unsure), and the guard refuses.
+public final class BashReading {
+    public record Result(List<List<String>> commands, List<String> substitutions, String unsure) {}
+
+    private record Heredoc(String word, boolean tabs, boolean quoted) {}
+
+    private static final int MAX_DEPTH = 32;
+    private static final int MAX_STEPS = 4_000_000;
+    private final String s;
+    private final int[] steps;
+    private int i;
+    private final int depth;
+    private final List<List<String>> out;
+    private final List<String> subs;
+    private final List<Heredoc> pending = new ArrayList<>();
+    private String unsure;
+    private List<String> words = new ArrayList<>();
+    private final StringBuilder w = new StringBuilder();
+    private boolean inWord;
+
+    private BashReading(String s, int start, int depth, List<List<String>> out, List<String> subs, int[] steps) {
+        this.s = s;
+        this.steps = steps;
+        this.i = start;
+        this.depth = depth;
+        this.out = out;
+        this.subs = subs;
+    }
+
+    public static Result read(String line) {
+        BashReading r = new BashReading(line, 0, 0, new ArrayList<>(), new ArrayList<>(), new int[1]);
+        r.list(false);
+        return new Result(r.out, r.subs, r.unsure);
+    }
+
+    // Commands up to the end, or up to the ) that closes a $( when closing is set. True when that ) was met.
+    private boolean list(boolean closing) {
+        int open = 0;
+        while (i < s.length() && !spent()) {
+            char c = s.charAt(i);
+            char next = i + 1 < s.length() ? s.charAt(i + 1) : 0;
+            if (c == '\\' && next == '\n') {
+                i += 2;
+            } else if (c == '\\') {
+                w.append(next == 0 ? '\\' : next);
+                inWord = true;
+                i += next == 0 ? 1 : 2;
+            } else if (c == '#' && !inWord) {
+                while (i < s.length() && s.charAt(i) != '\n') i++;
+            } else if (c == '\'') {
+                int end = s.indexOf('\'', i + 1);
+                if (end < 0) {
+                    w.append(c);
+                    i++;
+                } else {
+                    w.append(s, i + 1, end);
+                    i = end + 1;
+                }
+                inWord = true;
+            } else if (c == '$' && next == '\'') {
+                i = Math.min(s.length(), ShellWords.ansiC(s, i + 2, w) + 1);
+                inWord = true;
+            } else if (c == '"' || c == '$' && next == '"') {
+                if (c == '$') i++;
+                quoted(false);
+            } else if (c == '`') {
+                backtick();
+            } else if (c == '$' && next == '(') {
+                dollarParen();
+            } else if (c == '$' && next == '{') {
+                brace();
+            } else if (c == '(' && next == '(' && !inWord && words.isEmpty()) {
+                int start = i;
+                i = arithmetic(i + 2);
+                if (i < 0) {
+                    i = start + 1;
+                    endCommand();
+                    open++;
+                }
+            } else if (c == '(') {
+                endCommand();
+                open++;
+                i++;
+            } else if (c == ')') {
+                endCommand();
+                i++;
+                if (closing && open == 0) return true;
+                open = Math.max(0, open - 1);
+            } else if (c == '\n') {
+                endCommand();
+                i++;
+                if (!pending.isEmpty()) bodies();
+            } else if (c == '&' && next == '>') {
+                flush();
+                words.add("&>");
+                i += 2;
+                if (i < s.length() && s.charAt(i) == '>') i++;
+            } else if (c == ';' || c == '&' || c == '|') {
+                endCommand();
+                i++;
+            } else if (c == '<' || c == '>') {
+                redirect(c, next);
+            } else if (Character.isWhitespace(c)) {
+                flush();
+                i++;
+            } else {
+                w.append(c);
+                inWord = true;
+                i++;
+            }
+        }
+        endCommand();
+        return false;
+    }
+
+    private void redirect(char c, char next) {
+        String fd = "";
+        if (inWord && !w.isEmpty() && w.chars().allMatch(d -> d >= '0' && d <= '9')) {
+            fd = w.toString();
+            w.setLength(0);
+            inWord = false;
+        }
+        flush();
+        if (next == '(') { // <(...) and >(...): the command inside runs, the word is a name
+            sub(i, i + 2);
+            return;
+        }
+        if (c == '<') {
+            if (s.startsWith("<<<", i)) {
+                i += 3;
+            } else if (next == '<') {
+                i += 2;
+                boolean tabs = i < s.length() && s.charAt(i) == '-';
+                if (tabs) i++;
+                heredoc(tabs);
+            } else if (next == '>') {
+                words.add(fd + ">");
+                i += 2;
+            } else if (next == '&') {
+                i += 2;
+                while (i < s.length() && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '-')) i++;
+            } else {
+                i++;
+            }
+            return;
+        }
+        String op = fd + ">";
+        i++;
+        if (i < s.length() && s.charAt(i) == '>') {
+            op += ">";
+            i++;
+        } else if (i < s.length() && s.charAt(i) == '|') {
+            i++;
+        }
+        if (i < s.length() && s.charAt(i) == '&') {
+            i++;
+            int j = i;
+            while (j < s.length() && (Character.isDigit(s.charAt(j)) || s.charAt(j) == '-')) j++;
+            if (j > i && (j == s.length() || " \t\n;&|<>()".indexOf(s.charAt(j)) >= 0)) {
+                i = j; // >&2, >&-: another file descriptor, no file
+                return;
+            }
+        }
+        words.add(op);
+    }
+
+    // The end word of a here-document: quotes are taken off it, and any quote in it keeps $( and ` in the text from running.
+    private void heredoc(boolean tabs) {
+        while (i < s.length() && (s.charAt(i) == ' ' || s.charAt(i) == '\t')) i++;
+        StringBuilder word = new StringBuilder();
+        boolean quoted = false;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c) || ";&|<>()".indexOf(c) >= 0) break;
+            if (c == '\\' && i + 1 < s.length()) {
+                word.append(s.charAt(i + 1));
+                quoted = true;
+                i += 2;
+            } else if (c == '\'' || c == '"') {
+                int end = s.indexOf(c, i + 1);
+                if (end < 0) break;
+                word.append(s, i + 1, end);
+                quoted = true;
+                i = end + 1;
+            } else if (c == '$' && i + 1 < s.length() && s.charAt(i + 1) == '\'') {
+                i = Math.min(s.length(), ShellWords.ansiC(s, i + 2, word) + 1);
+                quoted = true;
+            } else {
+                word.append(c);
+                i++;
+            }
+        }
+        if (word.isEmpty() || word.indexOf("\n") >= 0) {
+            unsure("a here-document (<<) has no end word the guard can read, so it cannot tell where its text ends. Put the end word right after <<, as in <<'EOF'.");
+            return;
+        }
+        pending.add(new Heredoc(word.toString(), tabs, quoted));
+    }
+
+    // The text of each here-document that waits, in order, from the start of the next line to its end line. Its lines run nothing;
+    // without a quote on the end word, $( and ` in them do. With no end line, the lines are read as commands, which is stricter.
+    private void bodies() {
+        List<Heredoc> docs = new ArrayList<>(pending);
+        pending.clear();
+        for (Heredoc h : docs) {
+            int start = i;
+            StringBuilder body = new StringBuilder();
+            boolean found = false;
+            while (i < s.length()) {
+                int e = s.indexOf('\n', i);
+                String line = s.substring(i, e < 0 ? s.length() : e);
+                while (!h.quoted && e >= 0 && trailingBackslashes(line) % 2 != 0) { // unquoted: a backslash at the line's end joins the next line
+                    int f = s.indexOf('\n', e + 1);
+                    line = line.substring(0, line.length() - 1) + s.substring(e + 1, f < 0 ? s.length() : f);
+                    e = f;
+                }
+                String bare = h.tabs ? line.replaceFirst("^\t+", "") : line;
+                i = e < 0 ? s.length() : e + 1;
+                if (bare.equals(h.word)) {
+                    found = true;
+                    break;
+                }
+                if (depth > 0 && bare.startsWith(h.word) && bare.substring(h.word.length()).strip().startsWith(")")) {
+                    unsure("a here-document inside $(...) or `...` ends on a line that holds more than its end word `" + SafeOut.oneLine(h.word)
+                            + "`; shells read that differently. End it on a line of its own.");
+                }
+                body.append(line).append('\n');
+            }
+            if (!found) {
+                i = start;
+                return;
+            }
+            if (!h.quoted) {
+                BashReading text = new BashReading(body.toString(), 0, depth + 1, out, subs, steps);
+                text.quoted(true);
+                inherit(text);
+            }
+        }
+    }
+
+    private static int trailingBackslashes(String line) {
+        int n = 0;
+        while (n < line.length() && line.charAt(line.length() - 1 - n) == '\\') n++;
+        return n;
+    }
+
+    // "...": a backslash escapes only $ ` " \ and a line break; $( ` and ${ hold their own quoting. In a here-document's text
+    // (heredoc) the text runs to its end and " is a plain sign. With no closing quote, the quote is read as a plain sign.
+    private void quoted(boolean heredoc) {
+        int open = i, length = w.length();
+        if (!heredoc) i++;
+        while (i < s.length() && !spent()) {
+            char c = s.charAt(i);
+            char next = i + 1 < s.length() ? s.charAt(i + 1) : 0;
+            if (c == '\\' && next == '\n') {
+                i += 2;
+            } else if (c == '\\' && next != 0 && "$`\"\\".indexOf(next) >= 0) {
+                w.append(next);
+                i += 2;
+            } else if (c == '$' && next == '(') {
+                dollarParen();
+            } else if (c == '$' && next == '{') {
+                brace();
+            } else if (c == '`') {
+                backtick();
+            } else if (c == '"' && !heredoc) {
+                i++;
+                inWord = true;
+                return;
+            } else {
+                w.append(c);
+                i++;
+            }
+        }
+        if (heredoc) return;
+        w.setLength(length);
+        w.append('"');
+        i = open + 1;
+        inWord = true;
+    }
+
+    // $(...) holds commands; $((...)) is arithmetic, whose $( and ` still run. The word keeps the text as written.
+    private void dollarParen() {
+        int start = i;
+        if (s.startsWith("$((", i)) {
+            int end = arithmetic(i + 3);
+            if (end >= 0) {
+                w.append(s, start, end);
+                i = end;
+                inWord = true;
+                return;
+            }
+        }
+        sub(start, i + 2);
+    }
+
+    // The commands of $(...), <(...) or >(...) that starts at start, whose text starts at content.
+    private void sub(int start, int content) {
+        if (depth >= MAX_DEPTH) {
+            unsure("the command nests $(...) more than " + MAX_DEPTH + " levels deep; the guard cannot check that. Write it in plain steps.");
+            i = s.length();
+            return;
+        }
+        BashReading inner = new BashReading(s, content, depth + 1, out, subs, steps);
+        boolean closed = inner.list(true);
+        inherit(inner);
+        if (!inner.pending.isEmpty()) {
+            unsure("a here-document starts inside $(...), and the $(...) ends before its line does; shells read what follows differently. Write the here-document over whole lines.");
+        }
+        if (!closed) { // no ) closes it: bash runs nothing from here on, and the inner reading took the rest as commands
+            w.append(s, start, s.length());
+            i = s.length();
+            inWord = true;
+            return;
+        }
+        subs.add(s.substring(content, inner.i - 1));
+        w.append(s, start, inner.i);
+        i = inner.i;
+        inWord = true;
+    }
+
+    // The index after the )) that ends arithmetic begun before from, or -1 when none does.
+    private int arithmetic(int from) {
+        int open = 0, j = from;
+        while (j < s.length() && !spent()) {
+            char c = s.charAt(j);
+            if (c == '\\') {
+                j += 2;
+            } else if (c == '\'' || c == '"') {
+                int end = s.indexOf(c, j + 1);
+                if (end < 0) return -1;
+                j = end + 1;
+            } else if (c == '$' && j + 1 < s.length() && s.charAt(j + 1) == '(' && !s.startsWith("$((", j) || c == '`') {
+                int at = i;
+                StringBuilder saved = new StringBuilder(w);
+                boolean was = inWord;
+                i = j;
+                if (c == '`') backtick();
+                else dollarParen();
+                j = i;
+                i = at;
+                w.setLength(0);
+                w.append(saved);
+                inWord = was;
+            } else if (c == '(') {
+                open++;
+                j++;
+            } else if (c == ')' && open == 0) {
+                return j + 1 < s.length() && s.charAt(j + 1) == ')' ? j + 2 : -1;
+            } else if (c == ')') {
+                open--;
+                j++;
+            } else {
+                j++;
+            }
+        }
+        return -1;
+    }
+
+    // `...`: the text runs to the first backquote no backslash escapes; inside it \` \\ \$ lose their backslash, and it is read again.
+    private void backtick() {
+        int j = i + 1;
+        while (j < s.length() && s.charAt(j) != '`') j += s.charAt(j) == '\\' ? 2 : 1;
+        if (j >= s.length()) {
+            w.append('`');
+            i++;
+            inWord = true;
+            return;
+        }
+        StringBuilder text = new StringBuilder();
+        for (int k = i + 1; k < j; k++) {
+            char c = s.charAt(k);
+            if (c == '\\' && k + 1 < j && "`\\$".indexOf(s.charAt(k + 1)) >= 0) c = s.charAt(++k);
+            text.append(c);
+        }
+        if (depth >= MAX_DEPTH) {
+            unsure("the command nests `...` more than " + MAX_DEPTH + " levels deep; the guard cannot check that. Write it in plain steps.");
+            i = s.length();
+            return;
+        }
+        BashReading inner = new BashReading(text.toString(), 0, depth + 1, out, subs, steps);
+        inner.list(false);
+        inherit(inner);
+        if (!inner.pending.isEmpty()) {
+            unsure("a here-document starts inside `...`, and the `...` ends before its line does; shells read what follows differently. Write the here-document over whole lines.");
+        }
+        subs.add(text.toString());
+        w.append(s, i, j + 1);
+        i = j + 1;
+        inWord = true;
+    }
+
+    // ${...}: up to the } that closes it, past quotes, $( and ` inside it, whose commands are read. The word keeps the text as written.
+    private void brace() {
+        int start = i, open = 0;
+        i += 2;
+        while (i < s.length() && !spent()) {
+            char c = s.charAt(i);
+            char next = i + 1 < s.length() ? s.charAt(i + 1) : 0;
+            if (c == '\\') {
+                i += 2;
+            } else if (c == '\'') {
+                int end = s.indexOf('\'', i + 1);
+                i = end < 0 ? s.length() : end + 1;
+            } else if (c == '"') {
+                int length = w.length();
+                quoted(false);
+                w.setLength(length);
+            } else if (c == '$' && (next == '(' || next == '{') || c == '`') {
+                int length = w.length();
+                if (c == '`') backtick();
+                else if (next == '(') dollarParen();
+                else open++;
+                if (c == '$' && next == '{') i += 2;
+                w.setLength(length);
+            } else if (c == '}' && open > 0) {
+                open--;
+                i++;
+            } else if (c == '}') {
+                i++;
+                w.append(s, start, i);
+                inWord = true;
+                return;
+            } else {
+                i++;
+            }
+        }
+        w.append(s.charAt(start));
+        i = start + 1;
+        inWord = true;
+    }
+
+    private boolean spent() {
+        if (++steps[0] <= MAX_STEPS) return false;
+        unsure("the command is too long or nests too deeply for the guard to read. Write it in plain steps, or put it in a script file.");
+        i = s.length();
+        return true;
+    }
+
+    private void inherit(BashReading inner) {
+        if (unsure == null) unsure = inner.unsure;
+    }
+
+    private void unsure(String why) {
+        if (unsure == null) unsure = why;
+    }
+
+    private void flush() {
+        if (inWord) {
+            String word = w.toString();
+            if (depth > 0 && words.isEmpty() && word.equals("case")) {
+                unsure("a case statement inside $(...) or `...` ends its patterns with ), which shells read in different ways. Write it in plain steps.");
+            }
+            words.add(word);
+        }
+        w.setLength(0);
+        inWord = false;
+    }
+
+    private void endCommand() {
+        flush();
+        if (!words.isEmpty()) out.add(words);
+        words = new ArrayList<>();
+    }
+}

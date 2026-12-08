@@ -161,6 +161,46 @@ public final class FileRules {
         return new ArrayList<>(out);
     }
 
+    private static final Pattern UNIFIED_PAIR = Pattern.compile("^--- (.+)\\n\\+\\+\\+ (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
+    private static final Pattern CONTEXT_PAIR = Pattern.compile("^\\*\\*\\* (.+)\\n--- (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
+
+    // Names patch and git apply may also take from a header: a name with a date after spaces instead of a tab (patch and git cut the
+    // date off), and the *** and --- names of a context diff, which patch applies too. Each word the header could end at is a name.
+    public static List<String> headerTargets(String patch, int strip) {
+        Set<String> out = new LinkedHashSet<>();
+        for (Pattern p : List.of(UNIFIED_PAIR, CONTEXT_PAIR)) {
+            Matcher m = p.matcher(patch.replace("\r\n", "\n"));
+            while (m.find()) {
+                for (int g = 1; g <= 2; g++) {
+                    String value = m.group(g);
+                    if (value.startsWith("\"")) continue;
+                    for (int at = 0, cuts = 0; at >= 0 && cuts < 8; at = value.indexOf(' ', at + 1), cuts++) {
+                        String name = (at == 0 ? value : value.substring(0, at)).split("\t", 2)[0].strip();
+                        if (!name.isEmpty()) out.addAll(diffNames(name, strip, true));
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(out);
+    }
+
+    // A folder that is a guardrail place or holds one below it (.github holds .github/workflows), or the root, which holds them all.
+    boolean holdsGuardrails(String rel) {
+        if (rel.startsWith("..")) return false;
+        if (rel.isEmpty() || rel.equals(".") || isProtected(rel)) return true;
+        return g.cfg.list("paths.protected").stream().map(Glob::normalize).anyMatch(glob -> glob.startsWith("*") || glob.startsWith(rel + "/"));
+    }
+
+    // A name that is a guardrail file whatever the settings say: what a command would do with a name the guard cannot see.
+    String guardrailProbe() {
+        for (String glob : g.cfg.list("paths.protected")) {
+            String p = Glob.normalize(glob);
+            String name = p.endsWith("/**") ? p.substring(0, p.length() - 3) + "/sdlc.yml" : p;
+            if (!isGlob(name) && isProtected(name)) return name;
+        }
+        return ".agent/sdlc.yml";
+    }
+
     private static List<String> diffNames(String raw, int strip, boolean prefixed) {
         List<String> names = new ArrayList<>();
         if (raw.startsWith("\"")) {

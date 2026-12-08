@@ -11,6 +11,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Markers;
+import sdlc.util.BashReading;
 import sdlc.util.ShellWords;
 
 public final class ShellRules {
@@ -30,6 +31,10 @@ public final class ShellRules {
     private static final Pattern PIPE_TO_SHELL = Pattern.compile("(?i)\\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\\b[^;&]*\\|\\s*(sudo\\s+)?(bash|sh|zsh|dash|ksh|python3?|node|perl|ruby|pwsh|powershell|iex|invoke-expression)\\b");
     private static final Pattern VAR_REF = Pattern.compile("\\$\\{?([A-Za-z_][A-Za-z0-9_]*)\\}?");
     private static final Set<String> SAFE_ENV = Set.of("HOME", "PWD", "USER", "TMPDIR", "TMP", "TEMP", "USERPROFILE");
+    // words of the shell's grammar that stand before a command: if rm x; then rm y; fi runs both (function f and coproc NAME take
+    // a name before the body)
+    private static final Set<String> RESERVED = Set.of("if", "then", "elif", "else", "while", "until", "do", "{", "!", "coproc");
+    private static final Set<String> LOOPS = Set.of("do", "while", "until");
     private static final Set<String> DECLARERS = Set.of("export", "declare", "local", "readonly", "typeset");
     private static final Set<String> PREDICTABLE = Set.of("date", "pwd", "whoami", "hostname", "uname", "nproc", "id", "mktemp", "basename", "dirname",
             "which", "lsof", "pgrep", "pidof", "wc", "expr", "seq", "true");
@@ -41,6 +46,7 @@ public final class ShellRules {
     private final BuildRules build;
     private final RunRules run;
     private final WriteRules write;
+    private final FindRules find;
     private final List<ShellRule> rules;
     private int depth;
     private Map<List<String>, Decision> seen;
@@ -53,6 +59,7 @@ public final class ShellRules {
         this.build = new BuildRules(g);
         this.run = new RunRules(g, this, build);
         this.write = new WriteRules(g);
+        this.find = new FindRules(g, this, write);
         ReadRules read = new ReadRules(g);
         this.rules = List.of(
                 env::powershellAssignment,
@@ -62,6 +69,7 @@ public final class ShellRules {
                 read::wholeFolder,
                 cd::check,
                 this::nested,
+                this::find,
                 this::machine,
                 env::dump,
                 write::targets,
@@ -101,12 +109,23 @@ public final class ShellRules {
                 result = result.strictest(d);
             }
         }
+        // bash skips comments and the text of here-documents, and reads the quotes of $(...) inside "..." on their own: a quote
+        // there no longer hides the lines after it. Both readings are checked, so this one only ever adds to what is refused.
+        BashReading.Result bash = BashReading.read(line);
+        if (bash.unsure() != null) return Decision.deny(bash.unsure());
+        if (!bash.commands().equals(commands)) {
+            Decision d = commands(bash.commands());
+            if (d.denied()) return d;
+            result = result.strictest(d);
+        }
         for (String nested : ShellWords.substitutions(line)) {
             Decision d = check(nested);
             if (d.denied()) return d;
             result = result.strictest(d);
         }
-        for (String sub : ShellWords.liveSubstitutions(line)) {
+        Set<String> live = new java.util.LinkedHashSet<>(ShellWords.liveSubstitutions(line));
+        bash.substitutions().forEach(s -> live.add(ShellWords.stripLiteralHeredocs(s)));
+        for (String sub : live) {
             if (!predictable(sub)) {
                 result = result.strictest(Decision.ask("the output of `" + brief(sub) + "` becomes part of the command, and the guard cannot see it. "
                         + "Approve only if it cannot name a credential or guardrail file."));
@@ -119,8 +138,12 @@ public final class ShellRules {
         Decision result = Decision.allow();
         Map<String, String> vars = assignments(commands);
         Path lineStart = g.folders.cd();
+        if (depth == 1) g.folders.written().clear();
+        // a loop runs its commands again: the second time round, a patch an earlier command wrote may be the one applied
+        List<List<String>> runs = new ArrayList<>(commands);
+        if (commands.stream().anyMatch(c -> !c.isEmpty() && LOOPS.contains(c.get(0)))) runs.addAll(commands);
         try {
-            for (List<String> raw : commands) {
+            for (List<String> raw : runs) {
                 List<String> words = raw.stream().map(w -> substitute(w, vars)).toList();
                 Decision d = command(words);
                 if (d.denied()) return d;
@@ -138,7 +161,11 @@ public final class ShellRules {
         Decision question = Decision.allow();
         while (!words.isEmpty()) {
             String w = words.get(0);
-            if (w.matches("(?s)^[A-Za-z_][A-Za-z0-9_]*=.*")) {
+            if (w.equals("function") && words.size() > 2 || w.equals("coproc") && words.size() > 2 && words.get(2).equals("{")) {
+                words.subList(0, 2).clear();
+            } else if (RESERVED.contains(w) && words.size() > 1) {
+                words.remove(0);
+            } else if (w.matches("(?s)^[A-Za-z_][A-Za-z0-9_]*=.*")) {
                 Decision variable = env.variable(w);
                 if (variable != null && variable.denied()) return variable;
                 if (variable != null) question = question.strictest(variable);
@@ -152,12 +179,81 @@ public final class ShellRules {
             }
         }
         if (words.isEmpty()) return question;
+        Decision inFolder = gitFolder(words);
+        if (inFolder != null && inFolder.denied()) return inFolder;
+        question = question.strictest(inFolder);
         ShellCommand command = new ShellCommand(raw, words);
         for (ShellRule rule : rules) {
             Decision d = rule.check(command);
             if (d != null) return d.strictest(question);
         }
         return question;
+    }
+
+    // git -C <folder> runs in that folder: its paths are read from there too (the command is also read as written, from here,
+    // for its redirections and everything else). A folder the guard cannot read is refused.
+    private Decision gitFolder(List<String> words) {
+        if (!baseName(words.get(0)).equals("git")) return null;
+        List<String> args = words.subList(1, words.size());
+        int at = Math.min(GitRules.subcommand(args), args.size());
+        List<String> plain = new ArrayList<>(List.of(words.get(0)));
+        Path to = g.folders.base();
+        boolean moved = false;
+        for (int k = 0; k < at; k++) {
+            String a = args.get(k);
+            if (!a.equals("-C")) {
+                plain.add(a);
+                if (GitRules.VALUED.contains(a) && k + 1 < at) plain.add(args.get(++k));
+                continue;
+            }
+            String dir = k + 1 < args.size() ? args.get(++k) : "";
+            if (dir.contains("$") || dir.contains("`")) return Decision.deny("`git -C " + sdlc.util.SafeOut.oneLine(dir) + "` names a folder the guard cannot read. Run git from the folder, or name it plainly.");
+            if (dir.isEmpty()) continue;
+            try {
+                Path p = Path.of(expandHome(dir).replace('\\', '/'));
+                to = (p.isAbsolute() ? p : to.resolve(p)).normalize();
+            } catch (RuntimeException e) {
+                return Decision.deny("`git -C " + sdlc.util.SafeOut.oneLine(dir) + "` names a folder the guard cannot read. Run git from the folder, or name it plainly.");
+            }
+            moved = true;
+        }
+        if (!moved) return null;
+        for (int k = at; k < args.size(); k++) {
+            if (args.get(k).matches("^[0-9]*(>>?|>\\||<|<>|<<<?|&>>?|>&|<&)$")) k++;
+            else plain.add(args.get(k));
+        }
+        Path before = g.folders.cd();
+        try {
+            g.folders.enter(to);
+            return command(plain);
+        } finally {
+            g.folders.returnTo(before);
+        }
+    }
+
+    // xargs hands the command names it reads from its input, which the guard cannot see: the command is checked once more
+    // with a guardrail file's name where the names go. When that is refused, so is the line.
+    private Decision xargsNames(List<String> from, List<String> options) {
+        String probe = g.root.resolve(g.files.guardrailProbe()).toString();
+        Set<String> marks = new java.util.LinkedHashSet<>();
+        for (String o : options) {
+            if (o.equals("-i") || o.equals("--replace")) marks.add("{}");
+            else if (o.startsWith("--replace=")) marks.add(o.substring("--replace=".length()));
+            else if (o.startsWith("-i") || o.startsWith("-I") && o.length() > 2) marks.add(o.substring(2));
+        }
+        for (int k = 0; k + 1 < options.size(); k++) if (options.get(k).equals("-I")) marks.add(options.get(k + 1));
+        List<List<String>> variants = new ArrayList<>();
+        List<String> appended = new ArrayList<>(from);
+        appended.add(probe);
+        variants.add(appended);
+        for (String m : marks) if (!m.isEmpty()) variants.add(from.stream().map(w -> w.replace(m, probe)).toList());
+        for (List<String> v : variants) {
+            if (command(v).denied()) {
+                return Decision.deny("`xargs` hands `" + brief(String.join(" ", from)) + "` file names it reads from its input, and the guard cannot see them. "
+                        + "Name the files in the command, or use find with -exec or -delete, which the guard checks file by file.");
+            }
+        }
+        return null;
     }
 
     // A wrapper takes options and values of its own before the command it runs (timeout -s KILL 60 git ...), and the guard does
@@ -181,6 +277,10 @@ public final class ShellRules {
                 }
                 if (d.denied()) return d;
                 result = result.strictest(d);
+                if (wrapper.equals("xargs")) {
+                    Decision named = xargsNames(from, rest.subList(0, k));
+                    if (named != null) return named;
+                }
             }
             return result;
         } finally {
@@ -214,6 +314,11 @@ public final class ShellRules {
     // The shell redirects the output of the outer command itself, whatever command that one carries: script -c '...' > file
     private Decision nested(ShellCommand c) {
         Decision d = run.nested(c);
+        return d == null ? null : d.strictest(write.targets(c));
+    }
+
+    private Decision find(ShellCommand c) {
+        Decision d = find.check(c);
         return d == null ? null : d.strictest(write.targets(c));
     }
 

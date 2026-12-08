@@ -19,4 +19,8 @@
 # letter case, the 10 of the fetch step and the 10 of the report's wiring, which need no node), below the floor: the floor
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
 # tests. One line with digits only.
-3321
+# On 2026-12-08 the self tests at 1618d0f measured 3646 (with node, not as root); the shell holes
+# (ShellHoleTests: comments and here-documents, git -C and git's own options, cp -t, install, find,
+# xargs, mkdir, the options and names of patch, git apply and git am, mvn -P across lines) add 167,
+# 3813 measured; the floor is that count as root.
+3811

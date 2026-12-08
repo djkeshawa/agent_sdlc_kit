@@ -14,13 +14,17 @@ layer-1 and layer-2 rules (532 checks, with the multi-component ones).
 | No reading or writing secrets (`.agent/local.env`, `.env`, `~/.m2/settings.xml`, keystores, ssh keys, ...) by tools or shell words | deny | credential files can't be committed | - | - |
 | No reading secrets through globs (`cat .agent/*`, `.agent/local.en?`) or whole-folder readers (`grep -r`, `rg -uu`, `tar`, `zip`, `cp -r`, `find -exec`) over a folder that holds one; use `git grep` or name the code folder | deny | - | - | - |
 | The tool itself refuses credential files as `--file` input, and `docs publish` attaches only image files inside the draft's folder | tool | - | - | - |
-| No edits of guardrail and state files (`.agent/`, `.githooks/`, `.github/` agents, prompts, skills, hooks, instructions, workflows, CODEOWNERS, `AGENTS.md`, `.vscode/`, `.git/config`, `.git/hooks/`, `.sdlc/` except drafts and inbox) by tools **or shell writes** (`>`, `tee`, `sed -i`, `cp`, `mv`, `rm`, `Set-Content`, `git checkout --`, ...) | deny | warn | warn (check-pr) | CODEOWNERS review |
+| No edits of guardrail and state files (`.agent/`, `.githooks/`, `.github/` agents, prompts, skills, hooks, instructions, workflows, CODEOWNERS, `AGENTS.md`, `.vscode/`, `.git/config`, `.git/hooks/`, `.sdlc/` except drafts and inbox) by tools **or shell writes** (`>`, `>|`, `>&file`, `tee`, `sed -i`, `cp`, `mv`, `install`, `rm`, `mkdir`, `Set-Content`, `git checkout --`, ...) | deny | warn | warn (check-pr) | CODEOWNERS review |
+| Where a shell write lands is read as the command reads it: `cp`/`mv`/`ln`/`install` with `-t DIR`, `-tDIR` or `--target-directory=DIR`, a last word that is a folder or ends in `/`, a folder copied with `-r` or moved (each file below it, where it lands), and `install -d`; `mkdir` in a guardrail folder; `git rm`/`mv`/`checkout`/`restore` after git's own options (`git --no-pager rm`, `git -c k=v rm`), with pathspec magic (`:/x` and `:(top)x` from the root; other magic, and `--pathspec-from-file`, are refused) and patterns as git matches them (`'*sdlc.yml'` takes `.agent/sdlc.yml`); a folder that holds guardrail files is refused whole (`git rm -r .`, `git checkout <ref> -- .github`) | deny | - | - | - |
+| `git -C <folder>`: the command's paths are read from that folder too (and, for its redirections and everything else, from where the shell is); a folder the guard cannot read (`git -C "$X"`) is refused | deny | - | - | - |
+| `find` with `-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint`, `-fls`: the guard walks the folders as find would (`-name`, `-iname`, `-type f`/`d`, `-mindepth`, `-maxdepth`; any other test, an "or" or a "not" takes every file) and checks the action on every guardrail file and every file outside the task it could reach; more than 50,000 files is refused | deny | - | - | - |
+| `xargs` with a command that writes, deletes or moves the names it reads from its input (`... \| xargs rm`, `xargs sed -i`, `xargs -I{} cp x {}`): the guard cannot see those names, so the line is refused; name the files, or use `find -delete` / `find -exec`, which the guard checks file by file | deny | - | - | - |
 | Code edits only after `task start`, only inside the task's scope, by tools **or shell writes** | deny | pre-push: changed code outside the tasks' paths | - | - |
 | Relative paths are read from the folder the shell is in: the hook's `cwd`, a tool call's `workdir`, and every `cd` / `pushd` / `Set-Location` in the line (`cd src/main/java && echo x > A.java` is a code edit). For secrets and guardrail files the same words are also read from the repository root and from every folder the line names, so a subshell or a function cannot hide a `cd`; a path that climbs with `../` is also read as if it came back inside | deny | - | - | - |
 | `cd` into a guardrail folder (`.agent`, `.github`, `.githooks`, `.git`, `.vscode`, `.claude`, `.codex`, `.sdlc` except drafts and inbox) | deny | - | - | - |
 | Symbolic links are followed: a link in a folder agents may write to (`.sdlc/*/drafts`) that leads to code, a guardrail file or a secret is treated as that file, for edits, shell writes and reads | deny | - | - | - |
 | A file name with a line break or another control character (LF, CR, tab, NEL, U+2028, U+2029) is refused: agents never write, create, move or delete such a file, by tools or shell writes, whatever the task, and running such a script needs approval. The name is read as the shell and git read it: `$'a\cJb'`, `$'\x{2e}'` and the other `$'...'` escapes as bash decodes them, a backslash at a line end joins the two lines, and a name git quotes in a patch (`"b/docs/a\nb.md"`, `\163` for `s`) is decoded first. A name whose bytes are not UTF-8 (`$'\xff'`, `"\377"` in a patch, a file named so on disk) counts as one with a control character, and so does a name holding U+FFFD, the sign Java reads such bytes as; `Café.java` in UTF-8 is a plain name. A link to such a name is refused as well. `config apply` and `tests lock` refuse such a file too, and change nothing. check-pr fails only a name the change leaves behind, so a pull request may rename or delete one. A message shows the character as `?` | deny | - | check-pr: FAIL | - |
-| Patches (`git apply`, `git am`, `patch`): every file the patch names is checked like an edit, as git reads the patch: the `diff --git` line, `---`/`+++`, `rename`/`copy` lines, names in quotes, and `-p`; a patch the guard cannot read needs approval. `--check` / `--stat` are free | deny / ask | pre-push: changed code outside the tasks' paths | - | - |
+| Patches (`git apply`, `git am`, `patch`): every file the patch names is checked like an edit, as git and patch read it: the `diff --git` line, `---`/`+++` (also with a date after spaces), `***`/`---` of a context diff, `rename`/`copy` lines, names in quotes, a quoted-printable mail for `git am` (`=2E` is `.`), `-p` in every spelling (`-Np2`, `--strip=2`), `-d`/`--directory`, and for `patch` without `-p` the last part of each name. `patch FILE PATCH`, `-o`, `-r` and the backup options (`-B`, `-Y`, `-z`) write files of their own, which are checked too. A patch the guard cannot read (missing, too big, from the input, base64 mail) needs approval; a patch file an earlier command of the same line writes, or a later command of the same loop, is refused. `--check` / `--stat` are free | deny / ask | pre-push: changed code outside the tasks' paths | - | - |
 | Archives unpacked into the repository (`tar -x`, `unzip`, `7z x`, `jar x`, `cpio -i`), except into build output or the drafts folder | ask | pre-push: changed code outside the tasks' paths | - | - |
 | Build, dependency and schema files (`pom.xml`, `.mvn/`, migrations, lint configs) | ask | - | - | review |
 | No edits on a protected branch | deny | commit refused | - | - |
@@ -79,6 +83,13 @@ Shell commands are split and checked part by part, through `bash -c`, `sh -c`, `
 `socat EXEC:`, `watch`, `flock`, `tmux`, `$( )` and backticks. A program of that kind takes options of its
 own, so each word the command behind it can start at is checked. A line with backslashes is read
 both ways, as sh/bash (`\n` is `n`) and as cmd/PowerShell (a path separator), and the stricter answer wins.
+Every line is also read as bash reads it: a `#` comment ends at the line's end (a quote in it hides
+nothing), the text of a here-document (`<<EOF`, `<<-EOF`, `<<'EOF'`, several on one line) is skipped
+up to its end word and only its `$(...)` runs, `$(...)` inside `"..."` reads its quotes on its own,
+and a command after `if`, `then`, `else`, `do`, `while`, `until`, `{` or `!` is checked as a command.
+A loop's commands are read twice, as the loop runs them again. Where shells differ (a here-document
+whose `$(...)` ends on the end word's line, a `case` inside `$(...)`, a here-document without an end
+word) the line is refused with a plain reason. Both readings are checked, so this one only adds refusals.
 
 ## External systems (MCP)
 
@@ -117,7 +128,8 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 
 - **The guard is not a lock.** It reads the text of a command, and the shell decides afterwards
   what runs. An agent that sets out to get around it can: with a pattern the shell fills in
-  (`Sdlc.jav?`), an alias or a function, a program that puts the words together (`xargs`), a small
+  (`Sdlc.jav?`), an alias or a function, a program that puts the words together (`xargs` with a
+  command that only reads, `parallel`), a small
   program piped into an interpreter, or a copy of a script under a build folder. So a command the
   table marks `deny` is refused in its plain forms and behind the usual wrappers, not in every form.
   This holds for the tool's own commands for a person too (`mandate approve`, `tests lock`,
