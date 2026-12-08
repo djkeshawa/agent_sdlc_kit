@@ -9,6 +9,7 @@ import java.util.regex.Pattern;
 
 import sdlc.core.Work;
 import sdlc.util.Glob;
+import sdlc.util.SafeOut;
 
 final class RunRules {
     private static final Set<String> SHELLS = Set.of("bash", "sh", "zsh", "dash", "ksh");
@@ -189,6 +190,8 @@ final class RunRules {
         String why;
         if (rel.startsWith("..")) {
             why = "is outside the repository";
+        } else if (SafeOut.breaksLine(rel)) {
+            why = "has a line break or a control character in its name (shown as ?)";
         } else {
             if (Files.isDirectory(g.root.resolve(rel)) || ShellRules.BUILD_OUTPUT.matcher(rel).matches() && !rel.startsWith(".sdlc/")) return Decision.allow();
             Work.Task task = g.task();
@@ -197,7 +200,7 @@ final class RunRules {
             else if (g.repo.changedSinceHead(rel) && (task == null || !Glob.any(task.scope(), rel))) why = "was changed outside the task scope";
             else return Decision.allow();
         }
-        return Decision.ask("`" + word + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.");
+        return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.");
     }
 
     Decision packageRunner(ShellCommand c) {

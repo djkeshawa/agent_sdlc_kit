@@ -14,12 +14,13 @@ import java.util.regex.Pattern;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.util.Glob;
+import sdlc.util.SafeOut;
 import sdlc.util.ShellWords;
 
 public final class FileRules {
     private static final Set<String> PATH_KEYS = Set.of("filePath", "file_path", "path", "filename", "file", "target_file", "targetFile", "uri", "dirPath", "directory", "notebook_path", "notebookPath");
-    private static final Pattern PATCH_FILE = Pattern.compile("^\\*\\*\\* (?:Update|Add|Delete) File: (.+)$", Pattern.MULTILINE);
-    private static final Pattern MOVE_FILE = Pattern.compile("^\\*\\*\\* Move to: (.+)$", Pattern.MULTILINE);
+    private static final Pattern PATCH_FILE = Pattern.compile("^\\*\\*\\* (?:Update|Add|Delete) File: (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
+    private static final Pattern MOVE_FILE = Pattern.compile("^\\*\\*\\* Move to: (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
 
     private final Guard g;
 
@@ -59,7 +60,7 @@ public final class FileRules {
         if (node instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> e : map.entrySet()) {
                 Object v = e.getValue();
-                if (PATH_KEYS.contains(String.valueOf(e.getKey())) && v instanceof String s && !s.isBlank()) out.add(s.startsWith("file://") ? s.substring(7) : s);
+                if (PATH_KEYS.contains(String.valueOf(e.getKey())) && v instanceof String s && (!s.isBlank() || SafeOut.breaksLine(s))) out.add(s.startsWith("file://") ? s.substring(7) : s);
                 else if (v instanceof String s && s.contains("*** ")) patchPaths(s, out);
                 else collect(v, out);
             }
@@ -126,7 +127,7 @@ public final class FileRules {
     }
 
     private static final Pattern DIFF_PAIR = Pattern.compile("^--- ([^\\t\\n]+)[^\\n]*\\n\\+\\+\\+ ([^\\t\\n]+)", Pattern.MULTILINE);
-    private static final Pattern DIFF_RENAME = Pattern.compile("^(?:rename|copy) (?:from|to) (.+)$", Pattern.MULTILINE);
+    private static final Pattern DIFF_RENAME = Pattern.compile("^(?:rename|copy) (?:from|to) (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
 
     public static List<String> diffTargets(String patch, int strip) {
         Set<String> out = new LinkedHashSet<>();
@@ -335,9 +336,19 @@ public final class FileRules {
         return out;
     }
 
+    // A name with a line break or a control character is refused before any rule reads it: git output read by lines, a message and
+    // a list of names cut it in two, so no rule could be sure which file it names.
+    Decision oddName(String path) {
+        String root = g.root.toString();
+        String own = path.startsWith(root) ? path.substring(root.length()) : path;
+        if (!SafeOut.breaksLine(own) && writeTargets(path).stream().noneMatch(SafeOut::breaksLine)) return null;
+        return Decision.deny("`" + SafeOut.oneLine(path) + "` has a line break or a control character in its name (shown as ?). Agents never write, move or delete "
+                + "such a file: give it a name of printable characters.");
+    }
+
     public Decision checkRead(List<String> paths) {
         for (String path : paths) {
-            if (isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret)) return Decision.deny("`" + path + "` holds credentials or hidden test data. Agents never read it.");
+            if (isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret)) return Decision.deny("`" + SafeOut.oneLine(path) + "` holds credentials or hidden test data. Agents never read it.");
         }
         return Decision.allow();
     }
@@ -345,6 +356,10 @@ public final class FileRules {
     public Decision checkEdit(List<String> paths) {
         Decision result = Decision.allow();
         String branch = g.branch();
+        for (String path : paths) {
+            Decision odd = oddName(path);
+            if (odd != null) return odd;
+        }
         for (String path : paths) {
             for (String alt : otherReadings(path)) {
                 if (isProtected(alt)) return Decision.deny("`" + path + "` may name `" + alt + "`, a guardrail or state file. Use a path from the repository root.");

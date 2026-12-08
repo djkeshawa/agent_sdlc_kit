@@ -220,6 +220,7 @@ public final class AgentTools {
         if (!Files.isDirectory(from, LinkOption.NOFOLLOW_LINKS)) return out;
         try (Stream<Path> s = Files.walk(from)) {
             for (Path f : s.toList()) {
+                oddName(f);
                 Links.none(f);
                 if (Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)) out.put(from.relativize(f).toString(), f);
             }
@@ -233,14 +234,23 @@ public final class AgentTools {
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return List.of();
         List<Path> out;
         try (Stream<Path> s = Files.list(dir)) {
-            out = s.filter(p -> sdlc.util.Fs.name(p).endsWith(suffix)).sorted().toList();
+            out = s.toList();
         }
+        for (Path f : out) oddName(f);
+        out = out.stream().filter(p -> sdlc.util.Fs.name(p).endsWith(suffix)).sorted().toList();
         for (Path f : out) {
             Links.none(f);
             if (!Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS))
                 throw new UsageException(shown(Links.rel(f)) + " is not a file (a folder?): an agent or a prompt is one file. Rename or move it; config apply wrote nothing.");
         }
         return out;
+    }
+
+    // The guard and check-pr refuse a name with a line break or a control character; config apply does not turn one into a file of an agent.
+    private static void oddName(Path f) {
+        String rel = Links.rel(f);
+        if (SafeOut.breaksLine(rel))
+            throw new UsageException(shown(rel) + " has a line break or a control character in its name (shown as ?). Rename or remove it; config apply wrote nothing.");
     }
 
     public static String[] frontMatter(String text) {
