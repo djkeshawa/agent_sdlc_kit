@@ -29,6 +29,28 @@ public final class Runners {
         return heirs(Maven.heirs(checkout, file, apart));
     }
 
+    // Whether the build of a module runs the classes Surefire runs by default: "default", or why not. From Maven's effective model, or from a checkout
+    // (only where .mvn or the environment says so already: Maven is not started), with env as the environment.
+    public static String mavenChosen(String effectivePom) {
+        String why = Maven.chosen(effectivePom);
+        return why == null ? "default" : why;
+    }
+
+    public static String mavenChooses(Path checkout, String module, java.util.function.UnaryOperator<String> env) {
+        java.util.function.UnaryOperator<String> was = Maven.getenv;
+        Maven.getenv = env;
+        try {
+            String why = Maven.chooses(checkout, module, 120);
+            return why == null ? "default" : why;
+        } finally {
+            Maven.getenv = was;
+        }
+    }
+
+    public static String filterArg(String text) {
+        return Maven.filterArg(text);
+    }
+
     public static String mavenAbstracts(Path checkout, String file) {
         boolean maybe = new Maven().mayBeAbstract(checkout, file);
         return (maybe ? "maybe; " : "no; ") + heirs(new Maven().abstracts(checkout, List.of(file), Set.of(), 120).get(file));
@@ -420,7 +442,9 @@ public final class Runners {
         }
 
         static final int MAX_HEIRS = 20;
-        private static final int MAX_SOURCES = 100_000, MAX_DEPTH = 64;
+        private static final int MAX_SOURCES = 100_000;
+        // the most classes above a class the check follows: a seam of the self tests
+        static int maxDepth = 64;
         // the longest name of a class the check reads, and the most bytes of class files it hashes in one folder
         static final int MAX_NAME = 1000;
         private static final long MAX_HASHED = 512L << 20;
@@ -488,15 +512,198 @@ public final class Runners {
                 }
                 Set<String> early = new java.util.HashSet<>();
                 for (Map.Entry<String, String> e : before.hashes().entrySet()) if (e.getValue().equals(after.hashes().get(e.getKey()))) early.add(e.getKey());
+                String chosen = null;
+                boolean asked = false;
                 for (String f : m.getValue()) {
                     Heirs h = heirs(checkout, f, apart, early, after.hashes().keySet());
-                    if (h != Heirs.CONCRETE) out.put(f, h);
+                    if (h == Heirs.CONCRETE) continue;
+                    // a file whose class is abstract: its heirs are judged only where the build runs the classes Surefire runs by default
+                    if (h.known()) {
+                        if (!asked) chosen = chooses(checkout, m.getKey(), timeoutSeconds);
+                        asked = true;
+                        if (chosen != null) h = Heirs.none(ABSTRACT + chosen + ", so the classes that extend it are not judged");
+                    }
+                    out.put(f, h);
                 }
             }
             return out;
         }
 
         private static final String LOOK = "the test files that extend it, if its class is abstract, were not looked for: ";
+
+        // Pass B judges the classes that extend an abstract file as the ones Surefire runs by default: the top-level classes named Test*, *Test, *Tests
+        // or *TestCase. Where the build may choose other classes (or none), it does not guess: it judges none, and the abstract file keeps main's answer.
+        // The settings are read from Maven itself (help:effective-pom: the parents, the profiles, the settings files and .mvn/maven.config applied),
+        // and the user properties Maven is given, which that model does not show, from .mvn and the environment. null: the defaults hold for sure; else
+        // why not, as the end of a sentence that begins "it declares an abstract class, whose tests run only in the classes that extend it, and".
+        static String chooses(Path checkout, String module, int timeoutSeconds) {
+            String root = reactorRoot(checkout, module);
+            for (Path dir = checkout.resolve(module); dir != null && dir.startsWith(checkout); dir = dir.getParent()) {
+                Path mvn = dir.resolve(".mvn");
+                if (!Files.exists(mvn, NOFOLLOW)) continue;
+                String at = oneLine(checkout.relativize(mvn).toString().replace('\\', '/'));
+                if (Files.exists(mvn.resolve("extensions.xml"), NOFOLLOW)) return CHOOSES + "it may load core extensions (" + at + "/extensions.xml), which can choose the tests)";
+                for (String f : List.of("maven.config", "jvm.config")) {
+                    Path config = mvn.resolve(f);
+                    if (!Files.exists(config, NOFOLLOW)) continue;
+                    try {
+                        if (!Files.isRegularFile(config, NOFOLLOW) || Files.size(config) > 1 << 20) return UNREAD + at + "/" + f + " is not a plain file of at most 1 MB)";
+                        String key = filterArg(Files.readString(config, java.nio.charset.StandardCharsets.UTF_8));
+                        if (key != null) return CHOOSES + at + "/" + f + " sets " + oneLine(key) + ")";
+                    } catch (IOException | java.io.UncheckedIOException e) {
+                        return UNREAD + at + "/" + f + " cannot be read)";
+                    }
+                }
+            }
+            for (String v : List.of("MAVEN_OPTS", "MAVEN_ARGS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")) {
+                String key = filterArg(Proc.ENV.containsKey(v) ? Proc.ENV.get(v) : getenv.apply(v));
+                if (key != null) return CHOOSES + "the environment variable " + v + " sets " + oneLine(key) + ")";
+            }
+            String home = getenv.apply("HOME");
+            for (Path rc : home == null ? List.of(Path.of("/etc/mavenrc")) : List.of(Path.of("/etc/mavenrc"), Path.of(home, ".mavenrc"))) {
+                try {
+                    String key = Files.isRegularFile(rc) && Files.size(rc) <= 1 << 20 ? filterArg(Files.readString(rc, java.nio.charset.StandardCharsets.UTF_8)) : null;
+                    if (key != null) return CHOOSES + rc + " sets " + oneLine(key) + ")";
+                } catch (IOException | java.io.UncheckedIOException e) {
+                    return UNREAD + rc + " cannot be read)";
+                }
+            }
+            if (!module.isEmpty() && !PLAIN.matcher(module).matches()) return UNREAD + "its module folder has characters that cannot be passed to Maven safely)";
+            String within = root.isEmpty() ? module : module.equals(root) ? "" : module.substring(root.length() + 1);
+            List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v");
+            if (launcher == null) return UNREAD + "Maven is not available)";
+            Path out = null;
+            try {
+                out = Files.createTempFile("sdlc-effective-pom", ".xml");
+                List<String> cmd = new ArrayList<>(launcher);
+                cmd.addAll(List.of("-B", "-q", "-ntp"));
+                if (!within.isEmpty()) cmd.addAll(List.of("-pl", within));
+                cmd.addAll(List.of(EFFECTIVE_POM, "-Doutput=" + out));
+                Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, null, null, cmd.toArray(new String[0]));
+                if (p.code() != 0) return UNREAD + (p.code() == 124 ? "Maven did not give them in the time it had)" : "Maven's help:effective-pom failed)");
+                if (Files.size(out) > 64L << 20) return UNREAD + "Maven's effective model of it is larger than 64 MB)";
+                return chosen(Files.readString(out, java.nio.charset.StandardCharsets.UTF_8));
+            } catch (IOException | java.io.UncheckedIOException e) {
+                return UNREAD + "Maven's effective model of it cannot be read)";
+            } finally {
+                if (out != null) sdlc.util.Fs.removeTree(out);
+            }
+        }
+
+        static final String ABSTRACT = "it declares an abstract class, whose tests run only in the classes that extend it, and ";
+        static final String EFFECTIVE_POM = "org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom";
+        static final String CHOOSES = "the build may choose its test classes itself (";
+        static final String UNREAD = "the build's settings of its tests could not be read for sure (";
+        // a seam of the self tests: the environment the check reads
+        static java.util.function.UnaryOperator<String> getenv = System::getenv;
+
+        // A property that chooses the tests Surefire runs, or turns them off, or that JUnit reads as a setting.
+        static boolean filterKey(String key) {
+            if (key.endsWith(".version") || key.endsWith("Version")) return false;
+            return Set.of("test", "it.test", "groups", "excludedGroups", "skipTests", "skip", "skipExec", "maven.test.skip", "maven.test.skip.exec", "dependenciesToScan",
+                    "includes", "excludes").contains(key) || key.startsWith("surefire.") || key.startsWith("maven.surefire.") || key.startsWith("junit.");
+        }
+
+        // The first property of such a key set in a text of arguments (-Dkey, -Dkey=value, -D key, --define key=value, -Dkey in quotes), or null.
+        static String filterArg(String text) {
+            if (text == null) return null;
+            java.util.regex.Matcher m = Pattern.compile("(?:-D|--define)\\s*[=\"']?\\s*([^\\s=\"']+)").matcher(text);
+            while (m.find()) if (filterKey(m.group(1))) return m.group(1);
+            return null;
+        }
+
+        // From Maven's effective model of one module: null where its Surefire runs the classes of its default names and no other, for sure; else why
+        // not, as chooses says it.
+        static String chosen(String xml) {
+            org.w3c.dom.Document d;
+            try {
+                d = SafeXml.parse(xml);
+            } catch (Exception e) {
+                return UNREAD + "Maven's effective model of it is not XML that can be read)";
+            }
+            org.w3c.dom.Element project = d.getDocumentElement();
+            if (project == null || !project.getTagName().equals("project")) return UNREAD + "Maven's effective model of it is not one project)";
+            org.w3c.dom.Element props = child(project, "properties");
+            if (props != null) for (org.w3c.dom.Element e : children(props, null)) if (filterKey(e.getTagName())) return CHOOSES + "its properties set " + oneLine(e.getTagName()) + ")";
+            org.w3c.dom.Element build = child(project, "build");
+            org.w3c.dom.Element plugins = build == null ? null : child(build, "plugins");
+            if (build != null && child(build, "extensions") != null && !children(child(build, "extensions"), "extension").isEmpty())
+                return CHOOSES + "it loads build extensions, which can choose the tests)";
+            org.w3c.dom.Element surefire = null;
+            for (org.w3c.dom.Element pl : plugins == null ? List.<org.w3c.dom.Element>of() : children(plugins, "plugin")) {
+                String a = text(child(pl, "artifactId"));
+                if (a.equals("maven-surefire-plugin")) {
+                    if (surefire != null) return CHOOSES + "it names Surefire twice)";
+                    surefire = pl;
+                }
+                if (a.equals("maven-jar-plugin")) {
+                    for (org.w3c.dom.Element ex : executions(pl))
+                        for (org.w3c.dom.Element g : children(child(ex, "goals"), "goal")) if (text(g).equals("test-jar"))
+                            return CHOOSES + "its test classes are packaged for other modules (test-jar), whose classes may extend the abstract class)";
+                }
+            }
+            if (surefire == null) return CHOOSES + "Surefire is not among the plugins of its build)";
+            String g = text(child(surefire, "groupId"));
+            if (!g.isEmpty() && !g.equals("org.apache.maven.plugins")) return CHOOSES + "its Surefire is not Apache's)";
+            String version = text(child(surefire, "version"));
+            if (!atLeast(version, 2, 22)) return CHOOSES + "its Surefire " + (version.isEmpty() ? "has no version" : oneLine(version) + " may run other names by default") + ")";
+            String set = setting(child(surefire, "configuration"));
+            if (set != null) return CHOOSES + "its Surefire configuration sets " + set + ")";
+            List<org.w3c.dom.Element> runs = executions(surefire);
+            if (runs.isEmpty()) return CHOOSES + "its Surefire is bound to no phase of it)";
+            if (runs.size() != 1 || !text(child(runs.get(0), "id")).equals("default-test")) return CHOOSES + "Surefire runs in another execution than default-test)";
+            org.w3c.dom.Element run = runs.get(0);
+            if (!text(child(run, "phase")).equals("test") || children(child(run, "goals"), "goal").size() != 1 || !text(children(child(run, "goals"), "goal").get(0)).equals("test"))
+                return CHOOSES + "its Surefire execution default-test is bound otherwise than to the goal test in the phase test)";
+            set = setting(child(run, "configuration"));
+            if (set != null) return CHOOSES + "its Surefire configuration sets " + set + ")";
+            return null;
+        }
+
+        // The name of a setting of a Surefire configuration that chooses the test classes, filters the tests, turns them off or sets JUnit, or null.
+        private static String setting(org.w3c.dom.Element config) {
+            if (config == null) return null;
+            Set<String> choosing = Set.of("includes", "excludes", "includesFile", "excludesFile", "test", "groups", "excludedGroups", "dependenciesToScan",
+                    "testSourceDirectory", "testClassesDirectory", "skip", "skipTests", "skipExec", "includeJUnit5Engines", "excludeJUnit5Engines", "suiteXmlFiles",
+                    "properties", "testNGArtifactName", "junitArtifactName");
+            for (org.w3c.dom.Element e : children(config, null)) {
+                if (choosing.contains(e.getTagName())) return oneLine(e.getTagName());
+                if (e.getTagName().equals("systemPropertyVariables") || e.getTagName().equals("systemProperties")) {
+                    for (org.w3c.dom.Element v : children(e, null)) if (filterKey(v.getTagName())) return oneLine(e.getTagName() + " " + v.getTagName());
+                    if (filterArg(e.getTextContent()) != null || e.getTextContent().contains("junit.")) return oneLine(e.getTagName());
+                }
+                if (e.getTagName().equals("argLine") && filterArg(e.getTextContent()) != null) return "argLine " + oneLine(filterArg(e.getTextContent()));
+            }
+            return null;
+        }
+
+        private static List<org.w3c.dom.Element> executions(org.w3c.dom.Element plugin) {
+            return children(child(plugin, "executions"), "execution");
+        }
+
+        private static boolean atLeast(String version, int major, int minor) {
+            java.util.regex.Matcher m = Pattern.compile("(\\d{1,6})\\.(\\d{1,6})(?:[.-].*)?").matcher(version);
+            if (!m.matches()) return false;
+            int a = Integer.parseInt(m.group(1)), b = Integer.parseInt(m.group(2));
+            return a > major || a == major && b >= minor;
+        }
+
+        private static org.w3c.dom.Element child(org.w3c.dom.Element e, String name) {
+            List<org.w3c.dom.Element> all = children(e, name);
+            return all.isEmpty() ? null : all.get(0);
+        }
+
+        private static List<org.w3c.dom.Element> children(org.w3c.dom.Element e, String name) {
+            List<org.w3c.dom.Element> out = new ArrayList<>();
+            if (e == null) return out;
+            for (org.w3c.dom.Node n = e.getFirstChild(); n != null; n = n.getNextSibling())
+                if (n instanceof org.w3c.dom.Element x && (name == null || x.getTagName().equals(name))) out.add(x);
+            return out;
+        }
+
+        private static String text(org.w3c.dom.Element e) {
+            return e == null ? "" : e.getTextContent().strip();
+        }
 
         // The first of the two calls, after the compiled tests are removed; why it was not made or failed, or null.
         private static String built(Path checkout, String module, List<String> files, int timeoutSeconds) {
@@ -602,21 +809,25 @@ public final class Runners {
                 boolean any = false, unsafe = false;
                 String doubtful = null;
                 List<String> unread = new ArrayList<>(), kept = new ArrayList<>(), elsewhere = new ArrayList<>(), nameless = new ArrayList<>(), nested = new ArrayList<>(),
-                        astray = new ArrayList<>(), linked = new ArrayList<>(), hidden = new ArrayList<>(), closed = new ArrayList<>();
+                        astray = new ArrayList<>(), linked = new ArrayList<>(), hidden = new ArrayList<>(), closed = new ArrayList<>(), unnamed = new ArrayList<>(),
+                        foreign = new ArrayList<>(), second = new ArrayList<>(), deep = new ArrayList<>();
                 Proc.Budget budget = Proc.budget();
                 if (written == null) {
                     Hashed h = Proc.within(null, () -> hashes(checkout, compiled));
                     if (h.why() != null) throw new IOException(h.why());
                     written = h.hashes().keySet();
                 }
-                Map<String, List<String>> named = new java.util.HashMap<>();
-                for (String rel : sources(checkout, root)) named.computeIfAbsent(sdlc.util.Fs.name(Path.of(rel)), k -> new ArrayList<>()).add(root + rel);
+                Map<String, List<String>> bySource = new java.util.HashMap<>();
+                for (String rel : sources(checkout, root)) bySource.computeIfAbsent(sdlc.util.Fs.name(Path.of(rel)), k -> new ArrayList<>()).add(root + rel);
                 List<String> classes = written.stream().filter(r -> r.endsWith(".class")).map(r -> r.substring(0, r.length() - ".class".length())).sorted().toList();
                 for (String name : classes) {
                     if (budget != null && budget.spent()) throw new IOException("the time ran out while they were read");
                     String top = name.contains("$") ? name.substring(0, name.indexOf('$')) : name, path = root + top + ".java";
-                    if (path.equals(file) || !JVM_TEST_CLASS.matcher(sdlc.util.Fs.name(Path.of(path))).matches()) continue;
-                    boolean source = Files.isRegularFile(checkout.resolve(path), NOFOLLOW), strict = source && !name.contains("$");
+                    // Surefire runs, by default, the top-level classes of these names; a class of another name that extends the file may be run by the
+                    // build otherwise (Failsafe runs *IT), so it is never passed over: it is named, and then nothing is said from the others alone
+                    boolean named = JVM_TEST_CLASS.matcher(sdlc.util.Fs.name(Path.of(path))).matches();
+                    if (path.equals(file) || anonymous(name)) continue;
+                    boolean source = Files.isRegularFile(checkout.resolve(path), NOFOLLOW), strict = named && source && !name.contains("$");
                     if (source && !module.equals(nearest(checkout, path, d -> Files.isRegularFile(d.resolve("pom.xml"))))) continue;
                     if (early.contains(name + ".class")) {
                         if (name.contains("$")) continue;
@@ -629,15 +840,20 @@ public final class Runners {
                         c = read(compiled, name, read, early);
                     } catch (IOException e) {
                         if (strict) throw e;
-                        closed.add(oneLine(name + ".class"));
+                        // a file that is no class file at all (a resource named so) extends nothing; one of a test file's name was refused above
+                        if (named || !String.valueOf(e.getMessage()).endsWith(": it is not a class file")) closed.add(oneLine(name + ".class"));
                         continue;
                     }
                     if (c.isAbstract() || c.isInterface()) continue;
                     // the classes above it, to the first that is not compiled in the module; the sources of those above it as long as each has one
                     List<String> passed = new ArrayList<>(), chain = new ArrayList<>();
                     Map<String, Set<String>> methods = new LinkedHashMap<>(Map.of(path, c.methods()));
-                    boolean heir = false, sourceless = false, broken = false;
-                    for (String up = c.superName(); up != null && passed.size() < MAX_DEPTH && !passed.contains(up) && Files.exists(compiled.resolve(up + ".class"), NOFOLLOW); ) {
+                    boolean heir = false, sourceless = false, broken = false, capped = false;
+                    for (String up = c.superName(); up != null && !passed.contains(up) && Files.exists(compiled.resolve(up + ".class"), NOFOLLOW); ) {
+                        if (passed.size() >= maxDepth) {
+                            capped = !heir;
+                            break;
+                        }
                         passed.add(up);
                         String above = root + up + ".java";
                         boolean has = !up.contains("$") && Files.isRegularFile(checkout.resolve(above), NOFOLLOW) && chain.size() == passed.size() - 1;
@@ -657,6 +873,7 @@ public final class Runners {
                     }
                     if (!heir) {
                         if (broken) closed.add(oneLine(name + ".class"));
+                        else if (capped) deep.add(oneLine(name + ".class"));
                         continue;
                     }
                     any = true;
@@ -665,12 +882,25 @@ public final class Runners {
                         nested.add(oneLine(name + ".class"));
                         continue;
                     }
+                    if (!named) {
+                        unnamed.add(oneLine(name + ".class"));
+                        continue;
+                    }
+                    if (c.sourceFile() != null && !c.sourceFile().endsWith(".java")) {
+                        foreign.add(oneLine(name + ".class") + " (from " + oneLine(c.sourceFile()) + ")");
+                        continue;
+                    }
                     if (!source && Files.isSymbolicLink(checkout.resolve(path))) {
                         linked.add(oneLine(name + ".class"));
                         continue;
                     }
+                    String host = c.sourceFile() == null ? null : root + (name.contains("/") ? name.substring(0, name.lastIndexOf('/') + 1) : "") + c.sourceFile();
+                    if (!source && host != null && !host.equals(path) && Files.isRegularFile(checkout.resolve(host), NOFOLLOW)) {
+                        second.add(oneLine(name + ".class") + " (in " + oneLine(host) + ")");
+                        continue;
+                    }
                     if (!source) {
-                        List<String> there = named.getOrDefault(String.valueOf(c.sourceFile()), List.of());
+                        List<String> there = bySource.getOrDefault(String.valueOf(c.sourceFile()), List.of());
                         astray.add(oneLine(name + ".class") + (there.isEmpty() ? "" : " (its SourceFile names " + oneLine(c.sourceFile()) + ", the name of "
                                 + oneLine(String.join(", ", there.subList(0, Math.min(3, there.size())))) + (there.size() > 3 ? " and others" : "") + ")"));
                         continue;
@@ -711,10 +941,19 @@ public final class Runners {
                         + ", which the check does not read through");
                 if (!hidden.isEmpty()) notes.add(classes(hidden) + of + "not judged, as a class between " + (hidden.size() == 1 ? "it" : "each") + " and the class of that file "
                         + "has no test file of its name that is not a link");
+                if (!unnamed.isEmpty()) notes.add(classes(unnamed) + of + "not judged, as the name of " + (unnamed.size() == 1 ? "its file is" : "their files are")
+                        + " not one Surefire runs by default (Test*, *Test, *Tests, *TestCase): whether the build runs " + (unnamed.size() == 1 ? "it" : "them")
+                        + " another way (Failsafe runs *IT, say) is not known");
+                if (!foreign.isEmpty()) notes.add(classes(foreign) + of + "not judged, as " + (foreign.size() == 1 ? "it was" : "they were") + " not compiled from a Java "
+                        + "test file: the check judges Java test files only");
+                if (!second.isEmpty()) notes.add(classes(second) + of + "not judged, as " + (second.size() == 1 ? "it is a further top-level class" : "they are further top-level "
+                        + "classes") + " of a source of another name: the check judges the class of a test file's own name only");
+                if (!deep.isEmpty()) notes.add(classes(deep) + of + "not judged, as more than " + maxDepth + " classes are above " + (deep.size() == 1 ? "it" : "each")
+                        + " in the compiled tests: whether " + (deep.size() == 1 ? "it extends" : "they extend") + " the class of that file is not known");
                 if (!closed.isEmpty()) notes.add(classes(closed) + of + "not judged, as " + (closed.size() == 1 ? "it" : "each") + ", or a class above " + (closed.size() == 1 ? "it" : "each")
                         + ", cannot be read: whether " + (closed.size() == 1 ? "it extends" : "they extend") + " the class of that file is not known");
                 List<String> unjudged = new ArrayList<>();
-                for (List<String> l : List.of(unread, kept, elsewhere, nameless, nested, astray, linked, hidden, closed)) for (String x : l) unjudged.add(x.contains(" (") ? x.substring(0, x.indexOf(" (")) : x);
+                for (List<String> l : List.of(unread, kept, elsewhere, nameless, nested, astray, linked, hidden, closed, unnamed, foreign, second, deep)) for (String x : l) unjudged.add(x.contains(" (") ? x.substring(0, x.indexOf(" (")) : x);
                 String which = "it declares an abstract class, whose tests run only in the classes that extend it, and ";
                 if (found.isEmpty() && doubtful != null) return new Heirs(Map.of(), which + "the class file of a test source of its module (" + oneLine(doubtful) + ") was "
                         + "there before the tests were compiled (a test resource, or a step of the build before the compiler, put it there), so the compiler did not write it, "
@@ -736,6 +975,12 @@ public final class Runners {
                 return Heirs.none("a compiled class or a test source of its module cannot be read (" + oneLine(e.getMessage()) + "), so whether a class that extends it "
                         + "runs its tests is not known");
             }
+        }
+
+        // An anonymous or local class (a part of its name after a $ starts with a digit): no test tool runs one as a test class.
+        static boolean anonymous(String name) {
+            for (int i = name.indexOf('$'); i >= 0 && i + 1 < name.length(); i = name.indexOf('$', i + 1)) if (Character.isDigit(name.charAt(i + 1))) return true;
+            return false;
         }
 
         private static String classes(List<String> names) {
@@ -791,8 +1036,10 @@ public final class Runners {
             Path dir = checkout.resolve(root);
             if (!Files.isDirectory(dir, NOFOLLOW) || !inside(checkout, dir)) return List.of();
             List<String> out = new ArrayList<>();
+            Proc.Budget budget = Proc.budget();
             try (Stream<Path> s = Files.walk(dir)) {
                 for (java.util.Iterator<Path> it = s.iterator(); it.hasNext(); ) {
+                    if (budget != null && budget.spent()) throw new IOException("the time ran out while its test sources were read");
                     Path p = it.next();
                     if (!sdlc.util.Fs.name(p).endsWith(".java") || !Files.isRegularFile(p, NOFOLLOW)) continue;
                     if (out.size() >= MAX_SOURCES) throw new IOException("there are more than " + MAX_SOURCES + " test sources");

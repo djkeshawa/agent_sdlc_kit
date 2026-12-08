@@ -726,6 +726,11 @@ final class MandateFlowTests {
         }
         check("mandate: a line that pass B judged nothing is shown under the change's own tests",
                 failed.contains("the test files that extend an abstract test file of the change: not judged, as looking for them failed (StackOverflowError)") && !failed.contains("halves"));
+        write(repo, "tests/ab/base.t", "abstract\nchooses\nzero: pass\nhalves: needs grown\n");
+        String chosen = report(Map.of("mandate", "heir", "selftest-runner", "true", "runs", "1"));
+        check("mandate: where the build may choose its test classes itself, the file that extends the abstract file is not judged, so nothing of it is graded, and "
+                + "the abstract file's line says why under the change's own tests", !chosen.contains("halves") && !chosen.contains("tests/ab/one.t  ")
+                && chosen.contains("the build may choose its test classes itself (the stand-in file says so), so the classes that extend it are not judged"));
         git(repo, "reset", "-q", "--hard");
         git(repo, "clean", "-qfd");
     }

@@ -925,3 +925,116 @@ shape("qa5-mixed-sourcefile-contract", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", t
       {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES}, pom=MIXED_POM)
 shape("qa5-mixed-sourcefile-control", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", t("OneCalcTest"): impl("OneCalcTest", "half"), t("TwoCalcTest"): impl("TwoCalcTest", "other")},
       {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES})
+
+
+# --- QE add-only round 6 (commit f4875ab), and this chunk: the build's own settings choose the test classes. Exits seen with f4875ab (main /
+# build): r6-includes-check 0/1 (CheckCalc runs the test and is dropped; ACalcTest "does not test the change"), r6-excludes-failing 0/1 (a failure
+# in BCalcTest, which the project never runs). Pass B now judges no class where Maven's effective model, .mvn or the environment may choose the
+# classes, and a class of another name that extends the file is never passed over: both give main's exit, 0.
+CHECK = t("CalcCheck")
+INCLUDES = POM % "<configuration><includes><include>**/*Check.java</include></includes></configuration>"
+CONTRACT_BASE = {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "other"), CHECK: impl("CalcCheck", "half")}
+CONTRACT_CHANGE = {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES}
+shape("r6-includes-check", CONTRACT_BASE, CONTRACT_CHANGE, pom=INCLUDES)
+shape("r6-includes-both", CONTRACT_BASE, CONTRACT_CHANGE,
+      pom=POM % "<configuration><includes><include>**/*Check.java</include><include>**/*Test.java</include></includes></configuration>")
+shape("r6-default-unnamed-check", CONTRACT_BASE, CONTRACT_CHANGE)
+# a heir the project excludes fails after the change; the one it runs fails before and passes after
+FAILING_BASE = {MAIN: BOTH_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "half"), B: impl("BCalcTest", "other")}
+FAILING_CHANGE = {MAIN: ONE_FIXED, HEIR: CONTRACT % C_HALVES}
+shape("r6-excludes-failing", FAILING_BASE, FAILING_CHANGE, pom=POM % "<configuration><excludes><exclude>**/BCalcTest.java</exclude></excludes></configuration>")
+shape("r6-excludes-execution", FAILING_BASE, FAILING_CHANGE,
+      pom=POM % "<executions><execution><id>default-test</id><configuration><excludes><exclude>**/BCalcTest.java</exclude></excludes></configuration></execution></executions>")
+TAGGED = {MAIN: BOTH_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "half").replace("class ACalcTest", "@Tag(\"fast\") class ACalcTest"),
+          B: impl("BCalcTest", "other").replace("class BCalcTest", "@Tag(\"slow\") class BCalcTest")}
+shape("r6-groups", TAGGED, FAILING_CHANGE, pom=POM % "<configuration><groups>fast</groups></configuration>")
+shape("r6-excluded-groups", TAGGED, FAILING_CHANGE, pom=POM % "<configuration><excludedGroups>slow</excludedGroups></configuration>")
+shape("r6-groups-property", TAGGED, FAILING_CHANGE, pom=POM.replace("<properties>", "<properties><groups>fast</groups>") % "")
+# JUnit Platform filters: a tag expression and a configuration parameter set in Surefire's configuration make pass B stand down; the same parameter
+# in junit-platform.properties applies to every run of the check as to the build's, so nothing is guessed there: BCalcTest, run by the build by
+# default, really fails after the change, and the build's check says so (main does not look at it)
+DISABLED = {MAIN: BOTH_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "half"), B: impl("BCalcTest", "other").replace("class BCalcTest", "@Disabled class BCalcTest")}
+DEACTIVATE = "junit.jupiter.conditions.deactivate=org.junit.*DisabledCondition"
+shape("r6-platform-tags", TAGGED, FAILING_CHANGE, pom=POM % "<configuration><properties><includeTags>fast</includeTags></properties></configuration>")
+shape("r6-platform-parameters", DISABLED, FAILING_CHANGE,
+      pom=POM % ("<configuration><properties><configurationParameters>%s</configurationParameters></properties></configuration>" % DEACTIVATE))
+shape("r6-platform-file", dict(DISABLED, **{"src/test/resources/junit-platform.properties": DEACTIVATE + "\n"}), FAILING_CHANGE)
+shape("r6-platform-system-property", DISABLED, FAILING_CHANGE,
+      pom=POM % ("<configuration><systemPropertyVariables><junit.jupiter.conditions.deactivate>org.junit.*DisabledCondition"
+                 "</junit.jupiter.conditions.deactivate></systemPropertyVariables></configuration>"))
+# .mvn/maven.config and .mvn/jvm.config give Maven user properties its effective model does not show
+shape("r6-mvn-config-test", dict(FAILING_BASE, **{".mvn/maven.config": "-Dtest=ACalcTest\n"}), FAILING_CHANGE)
+shape("r6-mvn-config-groups", dict(TAGGED, **{".mvn/maven.config": "-B\n-Dgroups=fast\n"}), FAILING_CHANGE)
+shape("r6-mvn-config-plain", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "half"), B: impl("BCalcTest", "other"), ".mvn/maven.config": "-B -ntp\n"},
+      CONTRACT_CHANGE)
+shape("r6-mvn-jvm-config", dict(FAILING_BASE, **{".mvn/jvm.config": "-Xmx1g -Dsurefire.excludesFile=skip.txt\n", "skip.txt": "**/BCalcTest.java\n"}),
+      FAILING_CHANGE)
+shape("r6-mvn-extensions", dict(FAILING_BASE, **{".mvn/extensions.xml": "<extensions/>\n"}), FAILING_CHANGE)
+# a parent outside the repository, from the local Maven repository: its pluginManagement sets includes (read through Maven), or nothing
+PARENT = """<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>gate.outside</groupId><artifactId>%s</artifactId><version>1</version><packaging>pom</packaging>
+  <build><pluginManagement><plugins>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version>%s</plugin>
+  </plugins></pluginManagement></build>
+</project>
+"""
+_INSTALLED = set()
+_LOCK = __import__("threading").Lock()
+
+
+def installed(name, surefire):
+    """A pre that installs the parent gate.outside:NAME:1 into the local Maven repository once, from a folder outside every shape."""
+    def pre(d):
+        with _LOCK:
+            if name in _INSTALLED:
+                return
+            where = os.path.join(QA, "parent-" + name)
+            os.makedirs(where, exist_ok=True)
+            with open(os.path.join(where, "pom.xml"), "w") as f:
+                f.write(PARENT % (name, surefire))
+            r = __import__("subprocess").run(["mvn", "-B", "-q", "-ntp", "install"], cwd=where, capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError("the parent %s could not be installed: %s" % (name, r.stdout[-500:] + r.stderr[-500:]))
+            _INSTALLED.add(name)
+    return pre
+
+
+def child_pom(parent):
+    return POM.replace("<modelVersion>4.0.0</modelVersion>", "<modelVersion>4.0.0</modelVersion>\n  <parent><groupId>gate.outside</groupId><artifactId>%s</artifactId>"
+                       "<version>1</version><relativePath/></parent>" % parent).replace(
+        "<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version>%s</plugin>", "")
+
+
+shape("r6-parent-outside-includes", CONTRACT_BASE, CONTRACT_CHANGE, pom=child_pom("checks"),
+      pre=installed("checks", "<configuration><includes><include>**/*Check.java</include></includes></configuration>"))
+shape("r6-parent-outside-default", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "half"), B: impl("BCalcTest", "other")}, CONTRACT_CHANGE,
+      pom=child_pom("plain"), pre=installed("plain", ""))
+# Failsafe runs CalcIT, which extends the file; Surefire runs ACalcTest
+FAILSAFE_POM = POM.replace("</plugins></build>", "    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-failsafe-plugin</artifactId><version>3.5.2</version>"
+                           "<executions><execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution></executions></plugin>\n  </plugins></build>") % ""
+shape("r6-failsafe-heir", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "other"), t("CalcIT"): impl("CalcIT", "half")}, CONTRACT_CHANGE, pom=FAILSAFE_POM)
+# an anonymous class that extends the file is never run as a test class: ACalcTest is the only class that runs the test, and the test passes
+# before and after there, so it does not test the change (stricter than main, and true)
+ANON = impl("ACalcTest", "other", "    Object spare = new AbstractCalcTest() { int half(int n) { return Calc.half(n); } };\n")
+shape("r6-anonymous-heir", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: ANON}, CONTRACT_CHANGE)
+shape("r6-anonymous-heir-control", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: ANON, B: impl("BCalcTest", "half")}, CONTRACT_CHANGE)
+# a second top-level class in a helper file, which Surefire runs by its own name
+HELPERS = "package demo;\nclass Helpers {}\nclass ZCalcTest extends AbstractCalcTest {\n    int half(int n) { return Calc.half(n); }\n}\n"
+shape("r6-helpers-second-class", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "other"), t("Helpers"): HELPERS}, CONTRACT_CHANGE)
+# 66 abstract classes between the file and the class that runs its test: the walk stops at 64 and says so
+DEEP_CHAIN = {t("Deep%d" % i): J5 + "abstract class Deep%d extends %s {}\n" % (i, "AbstractCalcTest" if i == 0 else "Deep%d" % (i - 1)) for i in range(66)}
+shape("r6-deep-chain", dict(DEEP_CHAIN, **{MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "other"),
+                                          t("DeepCalcTest"): J5 + "class DeepCalcTest extends Deep65 {\n    int half(int n) { return Calc.half(n); }\n}\n"}),
+      CONTRACT_CHANGE)
+# test classes packaged for other modules; an old Surefire whose default names were fewer; a second execution of Surefire
+TEST_JAR_POM = POM.replace("</plugins></build>", "    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-jar-plugin</artifactId><version>3.4.2</version>"
+                           "<executions><execution><goals><goal>test-jar</goal></goals></execution></executions></plugin>\n  </plugins></build>") % ""
+shape("r6-test-jar", FAILING_BASE, FAILING_CHANGE, pom=TEST_JAR_POM)
+shape("r6-surefire-old", FAILING_BASE, FAILING_CHANGE, pom=POM.replace("<version>3.5.2</version>%s", "<version>2.12.4</version>%s") % "")
+shape("r6-second-execution", FAILING_BASE, FAILING_CHANGE,
+      pom=POM % "<executions><execution><id>slow</id><goals><goal>test</goal></goals><configuration><includes><include>**/*Check.java</include></includes></configuration></execution></executions>")
+shape("r6-skiptests-property", FAILING_BASE, FAILING_CHANGE, pom=POM.replace("<properties>", "<properties><skipTests>true</skipTests>") % "")
+# the control: the default build, a contract test that fails before in ACalcTest and after in BCalcTest, which the build runs: the build's check
+# fails, and is right to (main does not look at BCalcTest)
+shape("r6-default-failing", FAILING_BASE, FAILING_CHANGE)

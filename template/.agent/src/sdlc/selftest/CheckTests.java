@@ -40,6 +40,7 @@ final class CheckTests {
             classFiles();
             removal(repo.resolve("removal"));
             budgets(repo.resolve("budgets"));
+            effective(repo.resolve("effective"));
             mavenHeirs(repo.resolve("heirs-module"));
             mavenBuild(repo.resolve("heirs-build"), repo.resolve("heirs-build-fixture"));
             abstractFiles(repo.resolve("heirs"));
@@ -1065,6 +1066,117 @@ final class CheckTests {
         Runners_deleteTree(r);
     }
 
+    // An effective model of Maven, as help:effective-pom writes it, with these lines in the Surefire plugin and these after its build.
+    private static String model(String surefire, String more) {
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- comment -->\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n"
+                + "  <properties><junit.version>5.11.4</junit.version><surefire.version>3.5.2</surefire.version><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>"
+                + "</properties>\n  <build>\n    <plugins>\n      <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>\n"
+                + "      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n" + surefire + "      </plugin>\n" + more + "    </plugins>\n  </build>\n</project>\n";
+    }
+
+    private static final String RUN = "<executions><execution><id>default-test</id><phase>test</phase><goals><goal>test</goal></goals></execution></executions>\n";
+
+    // Where the build runs the classes Surefire runs by default, pass B judges the classes that extend an abstract file; anything that may choose other
+    // classes makes it judge none. Read from Maven's effective model, and from .mvn and the environment, which that model does not show.
+    private static void effective(Path r) throws IOException {
+        String plain = "<version>3.5.2</version>\n" + RUN;
+        String c = "the build may choose its test classes itself (", u = "the build's settings of its tests could not be read for sure (";
+        check("effective model: Surefire 3.5.2 or 2.22 in the one execution default-test, with settings that choose nothing (an argLine, a reporter, properties of "
+                + "versions), runs the classes of the default names", sdlc.check.Runners.mavenChosen(model(plain, "")).equals("default")
+                && sdlc.check.Runners.mavenChosen(model("<version>2.22.2</version>\n<configuration><argLine>-Xmx1g -Dfile.encoding=UTF-8</argLine><statelessTestsetReporter/>"
+                        + "<redirectTestOutputToFile>true</redirectTestOutputToFile></configuration>\n" + RUN, "")).equals("default"));
+        String[][] settings = {
+            {"<configuration><includes><include>**/*Check.java</include></includes></configuration>", "its Surefire configuration sets includes)"},
+            {"<configuration><excludes><exclude>**/BCalcTest.java</exclude></excludes></configuration>", "its Surefire configuration sets excludes)"},
+            {"<configuration><groups>fast</groups></configuration>", "its Surefire configuration sets groups)"},
+            {"<configuration><excludedGroups>slow</excludedGroups></configuration>", "its Surefire configuration sets excludedGroups)"},
+            {"<configuration><test>CalcCheck</test></configuration>", "its Surefire configuration sets test)"},
+            {"<configuration><includesFile>tests.txt</includesFile></configuration>", "its Surefire configuration sets includesFile)"},
+            {"<configuration><properties><configurationParameters>junit.jupiter.conditions.deactivate=*</configurationParameters></properties></configuration>",
+                "its Surefire configuration sets properties)"},
+            {"<configuration><skipTests>true</skipTests></configuration>", "its Surefire configuration sets skipTests)"},
+            {"<configuration><testClassesDirectory>out</testClassesDirectory></configuration>", "its Surefire configuration sets testClassesDirectory)"},
+            {"<configuration><dependenciesToScan><dependency>a:b</dependency></dependenciesToScan></configuration>", "its Surefire configuration sets dependenciesToScan)"},
+            {"<configuration><systemPropertyVariables><junit.jupiter.conditions.deactivate>*</junit.jupiter.conditions.deactivate></systemPropertyVariables></configuration>",
+                "its Surefire configuration sets systemPropertyVariables junit.jupiter.conditions.deactivate)"},
+            {"<configuration><argLine>-Dgroups=fast</argLine></configuration>", "its Surefire configuration sets argLine groups)"},
+        };
+        boolean every = true;
+        String missed = "";
+        for (String[] e : settings) {
+            String atPlugin = sdlc.check.Runners.mavenChosen(model("<version>3.5.2</version>\n" + e[0] + "\n" + RUN, ""));
+            String atRun = sdlc.check.Runners.mavenChosen(model("<version>3.5.2</version>\n" + RUN.replace("</goals>", "</goals>" + e[0]), ""));
+            if (!atPlugin.equals(c + e[1]) || !atRun.equals(c + e[1])) {
+                every = false;
+                missed += " " + atPlugin + " | " + atRun;
+            }
+        }
+        check("effective model: includes, excludes, groups, excludedGroups, test, includesFile, the JUnit Platform's properties, skipTests, another folder of the "
+                + "classes, dependencies scanned, a JUnit setting as a system property or in the argLine: in the plugin's configuration or in its execution's, each is "
+                + "named, and nothing is judged" + missed, every);
+        check("effective model: a property of the project that Surefire or JUnit reads (groups, test, skipTests, surefire.excludesFile, junit.jupiter.*) is named; one of "
+                + "a version is not", sdlc.check.Runners.mavenChosen(model(plain, "").replace("<properties>", "<properties><groups>fast</groups>"))
+                        .equals(c + "its properties set groups)")
+                && sdlc.check.Runners.mavenChosen(model(plain, "").replace("<properties>", "<properties><surefire.excludesFile>x</surefire.excludesFile>"))
+                        .equals(c + "its properties set surefire.excludesFile)")
+                && sdlc.check.Runners.mavenChosen(model(plain, "").replace("<properties>", "<properties><junit.jupiter.execution.parallel.enabled>true"
+                        + "</junit.jupiter.execution.parallel.enabled>")).equals(c + "its properties set junit.jupiter.execution.parallel.enabled)"));
+        check("effective model: an old Surefire, whose default names were fewer, a Surefire of no version, none at all (a module of packaging pom), one of another "
+                + "group, or named twice, makes nothing be judged, and says which",
+                sdlc.check.Runners.mavenChosen(model("<version>2.12.4</version>\n" + RUN, "")).equals(c + "its Surefire 2.12.4 may run other names by default)")
+                && sdlc.check.Runners.mavenChosen(model(RUN, "")).equals(c + "its Surefire has no version)")
+                && sdlc.check.Runners.mavenChosen(model(plain, "").replace("maven-surefire-plugin", "maven-failsafe-plugin"))
+                        .equals(c + "Surefire is not among the plugins of its build)")
+                && sdlc.check.Runners.mavenChosen(model("<groupId>org.example</groupId>" + plain, "")).equals(c + "its Surefire is not Apache's)")
+                && sdlc.check.Runners.mavenChosen(model(plain, "      <plugin><artifactId>maven-surefire-plugin</artifactId>" + plain + "</plugin>\n"))
+                        .equals(c + "it names Surefire twice)"));
+        check("effective model: a second execution of Surefire, or default-test bound elsewhere or off, makes nothing be judged",
+                sdlc.check.Runners.mavenChosen(model("<version>3.5.2</version>\n" + RUN.replace("</executions>", "<execution><id>slow</id><phase>test</phase><goals>"
+                        + "<goal>test</goal></goals></execution></executions>"), "")).equals(c + "Surefire runs in another execution than default-test)")
+                && sdlc.check.Runners.mavenChosen(model("<version>3.5.2</version>\n" + RUN.replace("<phase>test</phase>", "<phase>none</phase>"), ""))
+                        .equals(c + "its Surefire execution default-test is bound otherwise than to the goal test in the phase test)")
+                && sdlc.check.Runners.mavenChosen(model("<version>3.5.2</version>\n", "")).equals(c + "its Surefire is bound to no phase of it)"));
+        check("effective model: test classes packaged for other modules (a test-jar), or build extensions, make nothing be judged",
+                sdlc.check.Runners.mavenChosen(model(plain, "      <plugin><artifactId>maven-jar-plugin</artifactId><executions><execution><id>t</id><goals><goal>test-jar"
+                        + "</goal></goals></execution></executions></plugin>\n")).equals(c + "its test classes are packaged for other modules (test-jar), whose classes may "
+                        + "extend the abstract class)")
+                && sdlc.check.Runners.mavenChosen(model(plain, "").replace("  </build>", "  <extensions><extension><groupId>x</groupId></extension></extensions>\n  </build>"))
+                        .equals(c + "it loads build extensions, which can choose the tests)"));
+        check("effective model: what is not one project (projects, not XML, a DOCTYPE) is not read, and says so",
+                sdlc.check.Runners.mavenChosen("<projects>" + model(plain, "").substring(model(plain, "").indexOf("<project ")) + "</projects>")
+                        .equals(u + "Maven's effective model of it is not one project)")
+                && sdlc.check.Runners.mavenChosen("not xml").equals(u + "Maven's effective model of it is not XML that can be read)")
+                && sdlc.check.Runners.mavenChosen("<!DOCTYPE project [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><project>&x;</project>")
+                        .equals(u + "Maven's effective model of it is not XML that can be read)"));
+        check("arguments: -Dtest, --define groups=, -D surefire.x, -Djunit.jupiter.x and one in quotes are found; others (-Dstyle.color, a version, -B) are not",
+                "test".equals(sdlc.check.Runners.filterArg("-B -Dtest=CalcCheck")) && "groups".equals(sdlc.check.Runners.filterArg("--define groups=fast"))
+                && "surefire.excludesFile".equals(sdlc.check.Runners.filterArg("-D surefire.excludesFile=x.txt"))
+                && "junit.jupiter.conditions.deactivate".equals(sdlc.check.Runners.filterArg("\"-Djunit.jupiter.conditions.deactivate=*\""))
+                && "excludedGroups".equals(sdlc.check.Runners.filterArg("-Dstyle.color=always\n-DexcludedGroups=slow"))
+                && sdlc.check.Runners.filterArg("-Dstyle.color=always -Djunit.version=5 -Dsurefire.version=3 -B -T 4") == null
+                && sdlc.check.Runners.filterArg(null) == null);
+        write(r, "pom.xml", "<project/>\n");
+        write(r, "m/pom.xml", "<project/>\n");
+        write(r, ".mvn/maven.config", "-B\n-Dtest=CalcCheck\n");
+        java.util.function.UnaryOperator<String> none = k -> null;
+        String config = sdlc.check.Runners.mavenChooses(r, "m", none);
+        Files.writeString(r.resolve(".mvn/maven.config"), "-B -Dstyle.color=always\n");
+        write(r, ".mvn/jvm.config", "-Xmx2g -Dsurefire.excludesFile=skip.txt\n");
+        String jvm = sdlc.check.Runners.mavenChooses(r, "m", none);
+        Files.delete(r.resolve(".mvn/jvm.config"));
+        write(r, "m/.mvn/extensions.xml", "<extensions/>\n");
+        String extensions = sdlc.check.Runners.mavenChooses(r, "m", none);
+        Files.delete(r.resolve("m/.mvn/extensions.xml"));
+        String opts = sdlc.check.Runners.mavenChooses(r, "m", k -> k.equals("MAVEN_OPTS") ? "-Xmx1g -Dgroups=fast" : null);
+        String args = sdlc.check.Runners.mavenChooses(r, "m", k -> k.equals("MAVEN_ARGS") ? "-DskipTests" : null);
+        check("settings: .mvn/maven.config or .mvn/jvm.config that set a property Surefire or JUnit reads, core extensions in a .mvn of the module or above it, and "
+                + "MAVEN_OPTS or MAVEN_ARGS that set one, make nothing be judged, and say which",
+                config.equals(c + ".mvn/maven.config sets test)") && jvm.equals(c + ".mvn/jvm.config sets surefire.excludesFile)")
+                && extensions.equals(c + "it may load core extensions (m/.mvn/extensions.xml), which can choose the tests)")
+                && opts.equals(c + "the environment variable MAVEN_OPTS sets groups)") && args.equals(c + "the environment variable MAVEN_ARGS sets skipTests)"));
+        Runners_deleteTree(r);
+    }
+
     private static final String HEIRS = "a/src/test/java/demo/";
     private static final String LOOK = "why: the test files that extend it, if its class is abstract, were not looked for: ";
 
@@ -1075,8 +1187,8 @@ final class CheckTests {
         Files.write(t.resolve("ACalcTest.class"), classBytes("demo/ACalcTest", "demo/AbstractCalcTest", PLAIN_CLASS));
         Files.write(t.resolve("MidCalcTest.class"), classBytes("demo/MidCalcTest", "demo/AbstractCalcTest", ABSTRACT_CLASS));
         Files.write(t.resolve("BCalcTest.class"), classBytes("demo/BCalcTest", "demo/MidCalcTest", PLAIN_CLASS));
-        Files.write(t.resolve("Helper.class"), classBytes("demo/Helper", "demo/AbstractCalcTest", PLAIN_CLASS));
-        Files.write(t.resolve("Outer$ImplTest.class"), classBytes("demo/Outer$ImplTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("Helper.class"), classBytes("demo/Helper", "java/lang/Object", PLAIN_CLASS));
+        Files.write(t.resolve("Outer$ImplTest.class"), classBytes("demo/Outer$ImplTest", "java/lang/Object", PLAIN_CLASS));
         Files.write(t.resolve("README.class"), "not a class file\n".getBytes(StandardCharsets.UTF_8));
     }
 
@@ -1160,6 +1272,62 @@ final class CheckTests {
         Files.delete(m.resolve(HEIRS + "Bad Test.java"));
         Files.delete(t.resolve("Bad Test.class"));
 
+        String ofIt = " of the module of " + file + ": ";
+        write(m, HEIRS + "HelperCheck.java", "package demo;\n");
+        Files.write(t.resolve("HelperCheck.class"), classBytes("demo/HelperCheck", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("Outer$ImplTest.class"), classBytes("demo/Outer$ImplTest", "demo/AbstractCalcTest", PLAIN_CLASS));
+        String unnamed = heirsOf(m, file);
+        check("abstract heirs: a class that extends it whose file is not named as Surefire runs by default (a class the project's own includes or Failsafe may run) is "
+                + "never passed over: it is named under Not checked, with why, and makes the classes judged not all that run it; so is a nested class of such a file",
+                unnamed.equals("notes [the class file demo/Outer$ImplTest.class" + ofIt + "not judged, as it is a nested class: the check judges the top-level class of a test "
+                        + "file only, the class file demo/HelperCheck.class" + ofIt + "not judged, as the name of its file is not one Surefire runs by default (Test*, *Test, "
+                        + "*Tests, *TestCase): whether the build runs it another way (Failsafe runs *IT, say) is not known]; unjudged demo/Outer$ImplTest.class, "
+                        + "demo/HelperCheck.class; " + every));
+        Files.delete(m.resolve(HEIRS + "HelperCheck.java"));
+        Files.delete(t.resolve("HelperCheck.class"));
+        classes(m);
+        Files.write(t.resolve("ACalcTest$1.class"), classBytes("demo/ACalcTest$1", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("ACalcTest$1Local.class"), classBytes("demo/ACalcTest$1Local", "demo/AbstractCalcTest", PLAIN_CLASS));
+        Files.write(t.resolve("ACalcTest$Inner$2.class"), classBytes("demo/ACalcTest$Inner$2", "demo/AbstractCalcTest", PLAIN_CLASS));
+        check("abstract heirs: an anonymous or local class that extends it is not a test class any tool runs: it is passed over without a line, and the classes judged "
+                + "are all that run it", heirsOf(m, file).equals(every));
+        for (String a : new String[] {"ACalcTest$1", "ACalcTest$1Local", "ACalcTest$Inner$2"}) Files.delete(t.resolve(a + ".class"));
+        Files.write(t.resolve("KCalcTest.class"), classFrom("demo/KCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS, "KCalcTest.kt"));
+        Files.write(t.resolve("GCalcTest.class"), classFrom("demo/GCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS, "GCalcTest.groovy"));
+        check("abstract heirs: a class compiled from Kotlin or Groovy that extends it is named under Not checked as not compiled from a Java test file, and makes the "
+                + "classes judged not all that run it", heirsOf(m, file).equals("notes [the class files demo/GCalcTest.class (from GCalcTest.groovy), demo/KCalcTest.class "
+                        + "(from KCalcTest.kt)" + ofIt + "not judged, as they were not compiled from a Java test file: the check judges Java test files only]; unjudged "
+                        + "demo/GCalcTest.class, demo/KCalcTest.class; " + every));
+        Files.delete(t.resolve("KCalcTest.class"));
+        Files.delete(t.resolve("GCalcTest.class"));
+        Files.write(t.resolve("ZCalcTest.class"), classFrom("demo/ZCalcTest", "demo/AbstractCalcTest", PLAIN_CLASS, "Helper.java"));
+        check("abstract heirs: a further top-level class of a source of another name (ZCalcTest in Helper.java) is named as such, not as a class of another package",
+                heirsOf(m, file).equals("notes [the class file demo/ZCalcTest.class (in " + HEIRS + "Helper.java)" + ofIt + "not judged, as it is a further top-level class of a "
+                        + "source of another name: the check judges the class of a test file's own name only]; unjudged demo/ZCalcTest.class; " + every));
+        Files.delete(t.resolve("ZCalcTest.class"));
+        String up = "demo/AbstractCalcTest";
+        for (int i = 0; i < 65; i++) {
+            Files.write(t.resolve("Deep" + i + ".class"), classBytes("demo/Deep" + i, up, ABSTRACT_CLASS));
+            write(m, HEIRS + "Deep" + i + ".java", "package demo;\n");
+            up = "demo/Deep" + i;
+        }
+        write(m, HEIRS + "DeepTest.java", "package demo;\n");
+        Files.write(t.resolve("DeepTest.class"), classBytes("demo/DeepTest", up, PLAIN_CLASS));
+        String tooDeep = heirsOf(m, file);
+        Files.write(t.resolve("DeepTest.class"), classBytes("demo/DeepTest", "demo/Deep62", PLAIN_CLASS));
+        String shallow = heirsOf(m, file);
+        check("abstract heirs: more than 64 classes above a class are not followed: it is named under Not checked, with why, and makes the classes judged not all that "
+                + "run it; at 64 it is followed", tooDeep.equals("notes [the class file demo/DeepTest.class" + ofIt + "not judged, as more than 64 classes are above it in the "
+                        + "compiled tests: whether it extends the class of that file is not known]; unjudged demo/DeepTest.class; " + every)
+                && shallow.contains(HEIRS + "DeepTest.java demo.DeepTest [" + HEIRS + "Deep62.java, ") && !shallow.contains("more than 64"));
+        for (int i = 0; i < 65; i++) {
+            Files.delete(t.resolve("Deep" + i + ".class"));
+            Files.delete(m.resolve(HEIRS + "Deep" + i + ".java"));
+        }
+        Files.delete(t.resolve("DeepTest.class"));
+        Files.delete(m.resolve(HEIRS + "DeepTest.java"));
+        classes(m);
+
         String unread = "why: a compiled class or a test source of its module cannot be read (%s), so whether a class that extends it runs its tests is not known";
         byte[] good = Files.readAllBytes(t.resolve("ACalcTest.class"));
         Files.write(t.resolve("ACalcTest.class"), java.util.Arrays.copyOf(good, 20));
@@ -1237,8 +1405,8 @@ final class CheckTests {
                 + "names), so the check cannot tell which file each was compiled from, and none is judged"));
         Proc.Budget gone = new Proc.Budget(0, 10, () -> 1);
         check("abstract heirs: the walk of the test sources looks at the clock: where the time is gone, it stops, says why, and the budget is cut",
-                sdlc.check.Runners.mavenHeirs(m, file, gone).equals("why: a compiled class or a test source of its module cannot be read (the time ran out while they were "
-                        + "read), so whether a class that extends it runs its tests is not known") && gone.cut());
+                sdlc.check.Runners.mavenHeirs(m, file, gone).equals("why: a compiled class or a test source of its module cannot be read (the time ran out while its test "
+                        + "sources were read), so whether a class that extends it runs its tests is not known") && gone.cut());
         check("abstract heirs: where no other extends it, the line says why", noneLeft.equals("why: it declares an abstract class, whose tests run only in the classes that "
                 + "extend it, and the class that extends it in a test file of its module was compiled from another source, so it is not judged under that file"));
         String oddName = "X\u001B[31m‮Test";
@@ -1327,7 +1495,15 @@ final class CheckTests {
             while IFS= read -r line || [ -n "$line" ]; do case $line in '// v: '*) variant=${line#// v: } ;; esac; done < src/test/java/demo/AbstractCalcTest.java
             tests=
             goal=
-            for a in "$@"; do case $a in -Dtest=*) tests=${a#-Dtest=} ;; test|test-compile|process-test-resources) goal=$a ;; esac; done
+            eff=
+            for a in "$@"; do case $a in -Dtest=*) tests=${a#-Dtest=} ;; test|test-compile|process-test-resources) goal=$a ;; *:effective-pom) eff=1 ;; -Doutput=*) out=${a#-Doutput=} ;; esac; done
+            if [ -n "$eff" ]; then
+              inc=
+              if [ -f chooses ]; then inc='<configuration><includes><include>**/*Check.java</include></includes></configuration>'; fi
+              printf '<project><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version>%%s<executions><execution><id>default-test</id><phase>test</phase><goals><goal>test</goal></goals></execution></executions></plugin></plugins></build></project>\n' "$inc" > "$out"
+              echo effective-pom >> "$fix/effective.log"
+              exit 0
+            fi
             printf '%%s %%s\\n' "$goal" "$tests" >> "$fix/calls.log"
             if [ "$goal" = process-test-resources ]; then
               if [ -f forged ] || [ -f only-forged ]; then git --git-dir="$fix/.git" --work-tree=. checkout -q -f forged -- target/test-classes || exit 1; fi
@@ -1708,6 +1884,14 @@ final class CheckTests {
         String idle = report(Map.of("runs", "1"));
         check("abstract, Maven: one that passes before and after in each class does not test the change, and the check fails",
                 code == 1 && idle.contains("  at least 2 new tests pass before and after, so they do not test the change\n" + file.formatted("ACalcTest")));
+        write(g, "chooses", "");
+        String chosen = report(Map.of("runs", "1"));
+        Files.delete(g.resolve("chooses"));
+        check("abstract, Maven: where Maven's effective model says the build chooses its test classes itself (includes), the same change passes as on main: no class "
+                + "that extends the abstract class is run, and its line says why", code == 0 && chosen.contains(abs + "        the file ran after the change and reports no "
+                        + "tests: it declares an abstract class, whose tests run only in the classes that extend it, and the build may choose its test classes itself (its "
+                        + "Surefire configuration sets includes), so the classes that extend it are not judged\n") && !chosen.contains("ACalcTest.java")
+                && !chosen.contains("so they do not test the change"));
         git(g, "reset", "-q", "--hard");
 
         write(g, "src/test/java/demo/AbstractCalcTest.java", "package demo;\n\nabstract class AbstractCalcTest {}\n// v: nested\n");
@@ -2478,6 +2662,45 @@ final class CheckTests {
         check("abstract: the abstract file's one line, that it reports no tests, is put in place by a line that names the files that run it",
                 both.contains("  1 test file declares an abstract class, whose tests are judged in the test files that extend it (not counted)\n      abs/base.t  [self test]\n"
                         + "        its tests run in abs/one.t, abs/two.t\n") && !both.contains("reports no tests"));
+        String chosen = heirsReport(h, "2", "prod.txt", fixed, "abs/base.t", "abstract\nchooses\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: where the build may choose its test classes itself, no file that extends it is judged: the abstract file keeps its one line, that it reports no "
+                + "tests, with why, the check passes as on main, and nothing is said of a file that extends it", code == 0
+                && chosen.contains("abs/base.t  [self test]\n        the file ran after the change and reports no tests: it declares an abstract class, whose tests run only in the "
+                        + "classes that extend it, and the build may choose its test classes itself (the stand-in file says so), so the classes that extend it are not judged\n")
+                && !chosen.contains("abs/one.t") && !chosen.contains("abs/two.t") && !chosen.contains("fail before the change"));
+        String idleJudged = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
+        int idleCode = code;
+        String idleChosen = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nchooses\nzero: pass\nidle: pass\n");
+        check("abstract: and so where a new test of it passes before and after in every file that extends it, which fails the check where they are judged: where the "
+                + "build may choose its test classes itself the check passes, as on main", idleCode == 1 && idleJudged.contains("abs/one.t") && code == 0
+                && !idleChosen.contains("abs/one.t") && !idleChosen.contains("do not test the change"));
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nchooses\nzero: pass\nidle: pass\n");
+        java.io.ByteArrayOutputStream chooseErr = new java.io.ByteArrayOutputStream();
+        PrintStream chooseKept = System.err;
+        System.setErr(new PrintStream(chooseErr, true, StandardCharsets.UTF_8));
+        int chooseHook;
+        try {
+            chooseHook = Check.run(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            System.setErr(chooseKept);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+        }
+        check("abstract: and so as a Stop hook: it lets the agent go, as main does, and names no file that extends it: "
+                + chooseErr.toString(StandardCharsets.UTF_8).strip(), chooseHook == 0 && !chooseErr.toString(StandardCharsets.UTF_8).contains("abs/one.t"));
+        write(h, "prod.txt", fixed);
+        write(h, "abs/base.t", "abstract\nchooses\nzero: pass\nhalves: needs fixed\n");
+        commit(h, "a test added to an abstract file whose build chooses its test classes, with the fix");
+        String chooseHistory;
+        try {
+            chooseHistory = report(Map.of("since", "1d", "selftest-runner", "true", "runs", "1"));
+        } finally {
+            git(h, "reset", "-q", "--hard", "HEAD~1");
+        }
+        check("abstract: and so with --since: no test of a file that extends it is counted for the commit, and the abstract file's line says why",
+                !chooseHistory.contains("test of a file that extends an abstract test file of its commit fails before it") && !chooseHistory.contains("abs/one.t")
+                && chooseHistory.contains("the build may choose its test classes itself (the stand-in file says so)"));
         String thrice = heirsReport(h, "3", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
         check("abstract: and in three runs", code == 0 && thrice.contains("  2 fail before the change and pass after it, in 3 of 3 runs\n"));
 

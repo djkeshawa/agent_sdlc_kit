@@ -591,9 +591,10 @@ anything.
 **Which files that extend it.** In what that build compiled: every class file under
 `target/test-classes` of the file's module, top-level or nested, in any package folder, whose class
 is not abstract and extends the file's class, directly or through other classes compiled there
-(abstract classes on the way are followed, not counted), and whose top-level class is named as
-Surefire runs it (`*Test`, `Test*`, `*Tests`, `*TestCase`). The walk is the one that hashed the
-folder, with its limits (above) and the time (see Time). Each such class is one of three:
+(abstract classes on the way are followed, not counted). An anonymous or local class (a `$` and a
+digit in its name, as `CalcTest$1`) is not a class Surefire runs, and is passed over. The walk is
+the one that hashed the folder, with its limits (above) and the time (see Time). Each such class is
+one of three:
 
 - judged by this part, under its test file: the file of its name in the folder of its package
   (`src/test/java/<package>/<Name>.java` of the same module, in the tree after the change), which
@@ -610,9 +611,19 @@ folder, with its limits (above) and the time (see Time). Each such class is one 
   than its folder, such as `demo/BCalcTest.java` declaring `package other`, is compiled to
   `other/BCalcTest.class`), and the line names the source its `SourceFile` names where there is one;
   its test file is a link; a class between it and the abstract class has no test file of its name;
-  it is a nested class (the check judges the top-level class of a test file only); or it, or a class
-  above it, cannot be read, or was there before the tests were compiled (see above), so whether it
-  extends the abstract class is not known.
+  it is a nested class (the check judges the top-level class of a test file only); its file's name
+  is not one Surefire runs by default (`*Test`, `Test*`, `*Tests`, `*TestCase`), so whether the
+  build runs it another way (Failsafe runs `*IT`, say) is not known (`the class file
+  demo/CalcCheck.class of the module of ...: not judged, as the name of its file is not one
+  Surefire runs by default ...`); it was compiled from a source that is not Java (a Kotlin or Groovy
+  test, `(from CalcTest.kt)`): the check judges Java test files only; it is a further top-level
+  class of a source of another name (a second class in `Helpers.java`, `(in
+  src/test/java/demo/Helpers.java)`); more than 64 classes are above it in the compiled tests, so
+  whether it extends the abstract class is not known; or it, or a class above it, cannot be read, or
+  was there before the tests were compiled (see above), so whether it extends the abstract class is
+  not known. Each of these is a class that may run the abstract file's tests, so it makes the set
+  incomplete: no file of this part is then given the verdict that a test passes before and after
+  (see How they are judged).
 
 Of a class file the check keeps its name, its superclass, whether it is abstract or an interface, the
 names of the methods it declares, and the file its `SourceFile` attribute names; it never reads a
@@ -623,6 +634,40 @@ declare the package of the other's folder (`demo/BCalcTest.java` declaring `x.BC
 of that name. Nothing the compiler writes tells those two apart. The verdicts are still of a class
 that extends the abstract class, and this part only adds verdicts, so the exit is never looser than
 without it. `SourceFile` is used for nothing else.
+
+**Where the build chooses its test classes.** The check runs a file that extends it by naming its
+class to Surefire (`-Dtest=`), and that overrides the `<includes>` and `<excludes>` of the build: a
+class the build keeps out would be run, and one it runs under another name would be missed. So
+before it runs any, the check reads the settings the build gives its tests, once per module, and
+judges no file that extends the abstract file where they are not Surefire's defaults, or cannot be
+read for sure. It reads them from Maven itself: `help:effective-pom` (of
+`org.apache.maven.plugins:maven-help-plugin:3.5.1`, which Maven fetches where it lacks it) writes
+the module's pom as the build sees it, with its parents (also one outside the repository, as the
+local repository has it) and its profiles. It stands down where:
+
+- Surefire's configuration sets which classes or tests run: `includes`, `excludes` (or their
+  files), `test`, `groups`, `excludedGroups`, `dependenciesToScan`, test source or class folders,
+  `skip`/`skipTests`/`skipExec`, JUnit 5 engines, TestNG suites, `properties` (where JUnit's
+  `configurationParameters` and tag filters go), or a system property or `argLine` that sets one of
+  those (`junit.*`, `surefire.*`, `-Dgroups`, ...);
+- the pom's properties set one of those as a user property (`<test>`, `<groups>`, `<skipTests>`,
+  `surefire.*`, `junit.*`, ...);
+- Surefire is not Apache's, is older than 2.22, is not bound only to `test` by its `default-test`
+  execution (a second execution, another phase), or appears twice; the build has extensions; or a
+  test jar is made of the tests (another module may run them);
+- `.mvn/maven.config` or `.mvn/jvm.config` (from the module up to the root of the repository), a
+  `MAVEN_OPTS`, `MAVEN_ARGS` or JVM options variable, or a `mavenrc` file sets such a property, or
+  `.mvn/extensions.xml` adds extensions;
+- the effective pom cannot be made or read in the time there is.
+
+Then the abstract file's only line keeps its words and says why (`the file ran after the change and
+reports no tests: it declares an abstract class, whose tests run only in the classes that extend
+it, and the build may choose its test classes itself (its Surefire configuration sets includes), so
+the classes that extend it are not judged`), and the answer is the one the check gives without
+this section. A JUnit Platform property file (`junit-platform.properties`) among the test resources
+is not read: a tag or class filter there applies to a class named with `-Dtest=` as to every other,
+so it can only keep a test from running, never run one the build does not. The cost: one Maven call
+per module more, of a second or two once the help plugin is in the local repository.
 
 **How they are judged.** Each such file is judged as an edited test file, by the rules and the code
 that judge the files of the change: it fails after the change; it fails before and passes after; a
@@ -671,7 +716,8 @@ a file the system will not delete, or the rest where its time ran out) is left i
 folder, and one line on standard error, after the report, the Stop hook's message or the summary of
 `--since`, names the copies it is in (`[sdlc] could not remove all of 3 copies the check made of the
 repository; what is left is in the temporary folder: ...`). The time is held in one place, where a process is started: every process this part starts (each Maven call
-of each module, the builds after the change and as it was, each run of the files that extend it,
+of each module, the builds after the change and as it was, the call that reads the build's settings
+of its tests, each run of the files that extend it,
 the `mvn -v` that looks for Maven, and the git calls that make the copies of the files as they were)
 is given the less of its own time limit and the time left at its start, and none is started where
 less than 10 s is left. The work between processes that reads files (listing and hashing the
@@ -1219,7 +1265,10 @@ Claude Code, in `.claude/settings.json`:
   time the hook has left. A mandate's scenario in an abstract test file is not followed: it is not found among the
   tests that ran.
   Under Gradle the files that extend an abstract test file are not looked for: the file "ran after
-  the change and reports no tests" (could not be judged), as before.
+  the change and reports no tests" (could not be judged), as before. Under Maven they are not
+  judged either where the build chooses its test classes itself (includes, excludes, groups, test
+  filters, `.mvn` settings, ...) or its settings cannot be read for sure: see [Where the build
+  chooses its test classes](#abstract-test-classes).
 - A test file that cannot be named safely on a command line is not run. For Maven and Gradle: a
   class name or module folder with a character outside letters, digits, `_`, `$`, `.`, `/` and `-`
   (a comma or a space would be read as a list or an option), and for Gradle a folder whose name

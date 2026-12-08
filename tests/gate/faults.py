@@ -12,8 +12,11 @@ least 600 s. On the limit every process of its run is stopped (its process group
 and its line says that the run was stopped after; one stopped with no failure is "caught (time limit)", counted apart: a hang is a test that
 does not say what is wrong. The copy with no fault must pass its self tests in its time, or nothing is run.
 
-It prints one line per fault and a table at the end, and exits 1 where a fault outside SAME is not caught, is caught only by the time limit, or
-an OLD is not found once.
+Before its self tests run, the copy is compiled as the tool compiles itself (`java .agent/Sdlc.java help`): a fault that does not compile is
+"bad", never caught, for the self tests would fail on it whatever they test.
+
+It prints one line per fault and a table at the end, and exits 1 where a fault outside SAME is not caught, is caught only by the time limit, does
+not compile, or an OLD is not found once.
 """
 import argparse
 import io
@@ -58,7 +61,7 @@ FAULTS = {
     "P09-spent-no-cut": [(P, "            cut = true;\n            return true;", "            return true;")],
     "P10-left-ceil": [(P, "return (deadline - clock.getAsLong()) / 1_000_000_000L;", "return (deadline - clock.getAsLong() + 999_999_999L) / 1_000_000_000L;")],
     "P11-within-no-restore": [(P, "            budget = was;\n", "")],
-    "P12-witness-no-budget": [(W, "return Proc.within(budget, () -> passB(", "return Proc.within(null, () -> passB(")],
+    "P12-witness-no-budget": [(W, "return Proc.within(limit, () -> passB(", "return Proc.within(null, () -> passB(")],
     "P13-hash-no-spent-walk": [(R, HASH_WALK, "                    Path p = it.next();")],
     "P14-hash-no-spent-read": [(R, HASH_READ, "")],
     "P15-sources-no-spent": [(R, '                    if (budget != null && budget.spent()) throw new IOException("the time ran out while they were read");\n', "")],
@@ -79,7 +82,7 @@ FAULTS = {
     "D04-doubtful-concrete": [(R, "                if (found.isEmpty() && doubtful != null) return new Heirs(", "                if (found.isEmpty() && doubtful != null) return Heirs.CONCRETE; if (false) return new Heirs(")],
     "D05-elsewhere-concrete": [(R, "                if (found.isEmpty() && !elsewhere.isEmpty()) return new Heirs(", "                if (found.isEmpty() && !elsewhere.isEmpty()) return Heirs.CONCRETE; if (false) return new Heirs(")],
     "D06-build-why-dropped": [(R, "                    for (String f : m.getValue()) out.put(f, Heirs.unknown(LOOK + why));\n", "")],
-    "D07-no-pom-dropped": [(R, "                else out.put(f, Heirs.unknown(LOOK + \"it is not under \" + ROOT + \" of a module with a pom.xml\"));\n", "")],
+    "D07-no-pom-dropped": [(R, "                else out.put(f, Heirs.unknown(LOOK + \"it is not under \" + JVM_ROOT + \" of a module with a pom.xml\"));\n", "")],
     "D08-no-own-class-concrete": [(R, "            if (Files.notExists(compiled.resolve(own + \".class\"), NOFOLLOW)) return Heirs.unknown(",
                                    "            if (Files.notExists(compiled.resolve(own + \".class\"), NOFOLLOW)) return Heirs.CONCRETE; if (false) return Heirs.unknown(")],
     "D09-no-compiled-concrete": [(R, "            if (compiled == null) return Heirs.unknown(LOOK + \"there are no compiled",
@@ -153,6 +156,41 @@ FAULTS = {
                                 "                    if (!source && Files.isSymbolicLink(checkout.resolve(path))) continue;")],
     "F06-hidden-judged": [(R, "                    if (sourceless) {\n                        hidden.add(", "                    if (false) {\n                        hidden.add(")],
     "F07-stand-in-unjudged-off": [(ST, "                        if (own.contains(\"unjudged\")) {", "                        if (false) {")],
+    # round 7: the build's own settings choose the test classes (R6-H1, R6-M1), and the lows of round 6
+    "R01-no-chooses": [(R, "if (!asked) chosen = chooses(checkout, m.getKey(), timeoutSeconds);", "if (!asked) chosen = null;")],
+    "R02-unnamed-skipped": [(R, "                    if (!named) {\n                        unnamed.add(", "                    if (!named) {\n                        if (true) continue;\n                        unnamed.add(")],
+    "R03-unnamed-not-unjudged": [(R, "closed, unnamed, foreign, second, deep))", "closed, foreign, second, deep))")],
+    "R04-config-includes": [(R, "Set<String> choosing = Set.of(\"includes\", \"excludes\",", "Set<String> choosing = Set.of(\"excludes\",")],
+    "R05-config-excludes": [(R, "Set<String> choosing = Set.of(\"includes\", \"excludes\",", "Set<String> choosing = Set.of(\"includes\",")],
+    "R06-props-ignored": [(R, "            if (props != null) for", "            if (false) for")],
+    "R07-mvn-config-ignored": [(R, "                        if (key != null) return CHOOSES + at", "                        if (false) return CHOOSES + at")],
+    "R08-env-ignored": [(R, "                if (key != null) return CHOOSES + \"the environment variable \"", "                if (false) return CHOOSES + \"the environment variable \"")],
+    "R09-version-ignored": [(R, "            if (!atLeast(version, 2, 22))", "            if (false)")],
+    "R10-second-execution": [(R, "            if (runs.size() != 1 || !text(", "            if (false && !text(")],
+    "R11-execution-config": [(R, "            set = setting(child(run, \"configuration\"));", "            set = null;")],
+    "R12-anonymous-counted": [(R, "if (path.equals(file) || anonymous(name)) continue;", "if (path.equals(file)) continue;")],
+    "R13-foreign-astray": [(R, "                    if (c.sourceFile() != null && !c.sourceFile().endsWith(\".java\")) {", "                    if (false) {")],
+    "R14-second-astray": [(R, "                    if (!source && host != null && !host.equals(path) && Files.isRegularFile(checkout.resolve(host), NOFOLLOW)) {",
+                              "                    if (false) {")],
+    "R15-deep-silent": [(R, "                        else if (capped) deep.add(", "                        else if (false) deep.add(")],
+    "R16-testjar-ignored": [(R, "                if (a.equals(\"maven-jar-plugin\")) {", "                if (false) {")],
+    "R17-extensions-ignored": [(R, "                if (Files.exists(mvn.resolve(\"extensions.xml\"), NOFOLLOW))", "                if (false)")],
+    "R18-version-key-chooses": [(R, "            if (key.endsWith(\".version\") || key.endsWith(\"Version\")) return false;\n", "")],
+    "R19-sources-no-clock": [(R, "                    if (budget != null && budget.spent()) throw new IOException(\"the time ran out while its test sources were read\");\n", "")],
+    "R20-filterarg-define": [(R, "(?:-D|--define)", "(?:-D)")],
+    # removal details (L6)
+    "L601-no-relist-after-open": [(F, "        if (kids == null && open(p)) kids = list(p);\n", "")],
+    "L602-open-drops-other-rights": [(F, "new java.util.HashSet<>(now.permissions());", "new java.util.HashSet<>();")],
+    "L603-delete-throw-escapes": [(F, "            Files.deleteIfExists(p);\n            return true;\n        } catch (IOException | RuntimeException e) {",
+                                   "            Files.deleteIfExists(p);\n            return true;\n        } catch (IOException e) {")],
+    "L604-left-line-unsorted": [(SC, "        java.util.Collections.sort(left);\n", "")],
+    "L605-left-line-says-twice": [(SC, "            SAID.add(p);\n", "            SAID.add(p);\n            LEFT.add(p);\n")],
+    "L606-remove-left-skips-said": [(SC, "List.of(LEFT, SAID)", "List.of(LEFT)")],
+    "L607-holdback-no-largest": [(W, "(Math.max(0, madeNanos) + Math.max(0, largestNanos))", "(Math.max(0, madeNanos))")],
+    "L608-removal-past-deadline-0": [(W, "REMOVAL_PAST_DEADLINE = 30_000_000_000L;", "REMOVAL_PAST_DEADLINE = 0L;")],
+    "L609-gone-no-parent-open": [(F, "        return up != null && !p.equals(root) && up.startsWith(root) && open(up) && delete(p);", "        return false;")],
+    "L610-folder-file-retry": [(F, "        if (!folder) {\n            writable(p);\n            if (delete(p)) return true;\n        }\n", "")],
+    "R21-chooses-unknown-kept": [(R, "                    if (h.known()) {\n                        if (!asked)", "                    if (h.known() && h.why() != null) {\n                        if (!asked)")],
 }
 
 # A fault whose change gives the same behaviour, with why: listed, not counted as missed.
@@ -202,6 +240,16 @@ def selftest(work, rev, name, faults, limit):
     subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=tree, env=env, check=True)
     tmp = d / "tmp"
     tmp.mkdir()
+    # a fault that does not compile is not a fault the self tests caught: the tool is compiled first, as it compiles itself, and must be there
+    try:
+        built = subprocess.run(["java", "-Djava.io.tmpdir=" + str(tmp), ".agent/Sdlc.java", "help"], cwd=tree, env=env, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        remove(d)
+        return "the tool did not compile in %d s" % limit
+    if built.returncode != 0 or not (tree / ".agent" / ".build" / "sdlc").is_dir():
+        said = [x for x in (built.stdout + built.stderr).splitlines() if "error" in x.lower()]
+        remove(d)
+        return "does not compile: " + (said[0][:160] if said else "exit %d" % built.returncode)
     t0 = time.time()
     r = subprocess.Popen(["java", "-Djava.io.tmpdir=" + str(tmp), ".agent/Sdlc.java", "selftest"], cwd=tree, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, start_new_session=True)
