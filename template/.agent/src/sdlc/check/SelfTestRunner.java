@@ -135,7 +135,7 @@ final class SelfTestRunner implements Runner {
             String exec = dir.resolve("sdlc-lines/jacoco.exec").toString();
             Lines.Log log = new Lines.Log();
             for (String line : Files.readAllLines(dir.resolve("lines.log"))) log.accept(line.replace("@EXEC@", exec).replace("@SESSION@", session), true);
-            return Lines.observed(log, exec, session, !how.equals("no-data"), Files.isRegularFile(report), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, "the stand-in wrote no data");
+            return Lines.observed(log, exec, session, !how.equals("no-data"), Files.isRegularFile(report), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, null, null);
         } catch (IOException e) {
             return "the stand-in could not write its report (" + e.getMessage() + ")";
         }

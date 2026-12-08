@@ -2477,6 +2477,9 @@ final class CheckTests {
         check("lines: a file's package is its package line, not its folder, and not a line in a comment or a string",
                 sdlc.check.Lines.packageOf("/* package wrong; */\n// package wrong2;\n@Deprecated\npackage  demo . real ;\nclass X { String s = \"package no;\"; }\n").equals("demo.real")
                 && sdlc.check.Lines.packageOf("class Plain { String s = \"package no;\"; }\n").isEmpty());
+        check("lines: a package line in a text block is text, not the file's package (the default package here)",
+                sdlc.check.Lines.packageOf("public class Calc {\n    static final String DOC = \"\"\"\n        package fake;\n        \\\"\"\"\n        package fake2;\n        \"\"\";\n}\n").isEmpty()
+                && sdlc.check.Lines.packageOf("class X { String a = \"\"\"\n    x\n    \"\"\"; }\npackage real;\n").equals("real"));
         check("lines: a package line is read with the names Java allows, a currency sign and letters of any script among them",
                 sdlc.check.Lines.packageOf("package demo.\u20acuro.caf\u00e9.$x_1;\nclass X {}\n").equals("demo.\u20acuro.caf\u00e9.$x_1"));
 
@@ -2637,11 +2640,37 @@ final class CheckTests {
                         .equals("the build's report did not read the check's data file (Skipping JaCoCo execution due to missing execution data file.)"));
         check("lines: no data where the log says JaCoCo is skipped: that is the reason", sdlc.check.Lines.logSaid(java.util.List.of(
                 "[INFO] Skipping JaCoCo execution because property jacoco.skip is set.", "[INFO] argLine set to empty"), exec, SESSION, false, false)
-                .equals("JaCoCo's agent wrote no data: the build skips JaCoCo (Skipping JaCoCo execution because property jacoco.skip is set.)"));
+                .equals("JaCoCo's agent wrote no data: Maven's log of the module says JaCoCo was skipped (Skipping JaCoCo execution because property jacoco.skip is set.)"));
         check("lines: no data where the agent went into another property: that is the reason", sdlc.check.Lines.logSaid(java.util.List.of(agent.replace("argLine set", "myAgent set")), exec, SESSION, false, false)
                 .equals("JaCoCo's agent wrote no data: the build puts the agent in the property myAgent, not in Surefire's argLine"));
         check("lines: an agent line without a data file writes to the agent's own default, not the check's file", sdlc.check.Lines.logSaid(java.util.List.of(
                 agent.replace("destfile=" + exec + ",", ""), loaded), exec, SESSION, true, true).equals("the build's JaCoCo agent writes its data to another file (the agent's own default)"));
+        // Maven's goal lines name the module; with -pl and -am the measured module is built last, and only its lines give a reason or the tests that ran
+        String model = "[INFO] --- jacoco:0.8.16:prepare-agent (default-cli) @ model ---", core = "[INFO] --- jacoco:0.8.16:prepare-agent (default-cli) @ core ---",
+                tests = "[INFO] --- surefire:3.5.2:test (default-test) @ core ---", modelTests = "[INFO] --- surefire:3.5.2:test (default-test) @ model ---";
+        java.util.Set<String> mine = java.util.Set.of("demo.CalcTest");
+        check("lines: JaCoCo skipped in another module of the run is not the reason the measured module has no data",
+                sdlc.check.Lines.logSaid(java.util.List.of(model, "[INFO] Skipping JaCoCo execution because property jacoco.skip is set.", core, agent, tests, "[INFO] Running demo.CalcTest"),
+                        exec, SESSION, false, false, mine).equals("JaCoCo's agent wrote no data: " + sdlc.check.Lines.NO_DATA)
+                && sdlc.check.Lines.logSaid(java.util.List.of(model, agent.replace("argLine set", "myAgent set"), core, agent, tests, "[INFO] Running demo.CalcTest"),
+                        exec, SESSION, false, false, mine).equals("JaCoCo's agent wrote no data: " + sdlc.check.Lines.NO_DATA)
+                && sdlc.check.Lines.logSaid(java.util.List.of(model, agent, core, "[INFO] Skipping JaCoCo execution because property jacoco.skip is set."), exec, SESSION, false, false, mine)
+                        .equals("JaCoCo's agent wrote no data: Maven's log of the module says JaCoCo was skipped (Skipping JaCoCo execution because property jacoco.skip is set.)"));
+        check("lines: no data and no test class run in the measured module: that is what is said",
+                sdlc.check.Lines.logSaid(java.util.List.of(modelTests, "[INFO] Running demo.CalcTest", core, agent, tests), exec, SESSION, false, false, mine)
+                        .equals("JaCoCo's agent wrote no data: Maven's log of the module names no test class that Surefire ran"));
+        check("lines: the change's test classes, and their nested classes, ran in the measured module: measured",
+                sdlc.check.Lines.logSaid(java.util.List.of(modelTests, "[INFO] Running other.ModelTest", core, agent, tests, "[INFO] Running demo.CalcTest", "[INFO] Running demo.CalcTest$Inner", loaded),
+                        exec, SESSION, true, true, mine).equals("measured"));
+        check("lines: a test class that is not the change's ran in the measured module (Surefire's -Dtest=demo.CalcTest runs x.demo.CalcTest too): not measured, the classes named",
+                sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running x.demo.CalcTest", "[INFO] Running demo.CalcTest", "[INFO] Running demo.CalcTestSlow", loaded),
+                        exec, SESSION, true, true, mine).equals("Surefire also ran test classes that are not the change's (x.demo.CalcTest, demo.CalcTestSlow), and JaCoCo's data does not tell which test ran a line"));
+        check("lines: data, but no test class named in the measured module's log: not measured",
+                sdlc.check.Lines.logSaid(java.util.List.of(modelTests, "[INFO] Running demo.CalcTest", core, agent, tests, loaded), exec, SESSION, true, true, mine)
+                        .equals("Maven's log of the module names no test class that Surefire ran, so the check cannot tell which tests ran the lines"));
+        check("lines: the report's lines of another module are not the measured module's",
+                sdlc.check.Lines.logSaid(java.util.List.of(model, agent, "[INFO] Loading execution data file /copy/model/target/jacoco.exec", core, agent, tests, "[INFO] Running demo.CalcTest", loaded),
+                        exec, SESSION, true, true, mine).equals("measured"));
         java.util.List<String> many = new java.util.ArrayList<>(java.util.Collections.nCopies(1000, agent));
         many.add(agent + ",excludes=demo/*");
         many.add(loaded);

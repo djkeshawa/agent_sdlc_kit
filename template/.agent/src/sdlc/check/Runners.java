@@ -437,13 +437,10 @@ public final class Runners {
                         + "(testFailureIgnore false, say) win over the check's -Dmaven.test.failure.ignore=true";
             }
             if (p.code() != 0) return "the run failed (Maven exit " + p.code() + ": " + said(firstError(text)) + ")";
-            String skip = skipsTests(checkout, module, root);
-            String noData = skip != null ? "the build skips its tests (" + skip + ")"
-                    : "the tests may run without it (Surefire's argLine set without @{argLine}, or forkCount 0), or the build's own JaCoCo settings skip it or write its data elsewhere, "
-                            + "or the build skips its tests";
             Path report = checkout.resolve(module).resolve(Lines.REPORT);
             return Lines.observed(log, exec.toString(), session, Files.isRegularFile(exec, java.nio.file.LinkOption.NOFOLLOW_LINKS),
-                    Files.isRegularFile(report, java.nio.file.LinkOption.NOFOLLOW_LINKS), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, noData);
+                    Files.isRegularFile(report, java.nio.file.LinkOption.NOFOLLOW_LINKS), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, skipsTests(checkout, module, root),
+                    new java.util.TreeSet<>(files.stream().map(Runners::jvmClass).toList()));
         }
 
         // Maven's first error, and where it ends in a colon, the line after it that says why.

@@ -568,8 +568,15 @@ nobody can read) is named in one line on standard error, and the report is print
   JaCoCo's data goes to a new file in the module in the copy (`-Djacoco.destFile` and
   `-Djacoco.dataFile`), with `-Djacoco.append=true`, and the run sets
   `-Dmaven.test.failure.ignore=true`, so that a test that fails does not stop the report. It has
-  the time limit of a test run (`--timeout`). The run of a module runs the change's test files of
-  that module only, and its report covers that module only. Where the change also has test files
+  the time limit of a test run (`--timeout`). The run of a module is asked to run the change's
+  test files of that module only (`-Dtest=demo.CalcTest`), and its report covers that module only.
+  Surefire may run more: `-Dtest=demo.CalcTest` also runs `x.demo.CalcTest`, a change's test in
+  the default package matches every class of its name, and a build may set the tests itself
+  (`<test>` in Surefire's configuration). So the check reads Maven's log for the test classes
+  Surefire ran in the module (`Running demo.CalcTest`): where it ran one that is not the change's
+  (a nested class of one, `demo.CalcTest$Inner`, is the change's), the module is not measured, with
+  the classes named, as JaCoCo's data does not say which test ran a line; where the log names no
+  test class, the module is not measured either. Where the change also has test files
   in another module, which may run the changed lines too, "Not checked" says so for the module, and
   names those files (`whether the change's test files (api/src/test/java/…) in another module run
   them`): what JaCoCo recorded is what the module's own tests ran.
@@ -595,14 +602,18 @@ nobody can read) is named in one line on standard error, and the report is print
   writes into the check's data file): so the report, which names the session of every run whose
   data it read (`<sessioninfo id=…>`), must name the check's session and no other, or the module
   is not measured, with the session seen. Where no data or no report came, the reason is what the
-  log shows (JaCoCo skipped, the agent put in another property, the report read no data or wrote
-  no XML).
+  log of the measured module shows (JaCoCo skipped, the agent put in another property, no test
+  class run, the report read no data or wrote no XML). The module a line of the log is from is the
+  one its goal names (`--- surefire:3.5.2:test (default-test) @ core ---`); with `-pl` and `-am`
+  the measured module is built last, after the modules it needs, so a reason in a module it
+  needs (JaCoCo skipped there, say) is not given as its own.
 - **The count.** JaCoCo's `target/site/jacoco/jacoco.xml` of the module, read as a stream: a
   DOCTYPE, where it has one, must be the one JaCoCo writes (any other is refused), no DTD or entity
   is loaded, and a file larger than 100 MB is not read. The report folder must be in the copy, not
   a link out of it; that is checked before an old report there is removed, so a link the change
   holds is never written through, and an old report is never read as the new one. A changed line is
-  in the count where JaCoCo lists it for the file (by the package line of the file and its name),
+  in the count where JaCoCo lists it for the file (by the package line of the file and its name;
+  comments, strings and text blocks are read past, so a `package` line inside them is not taken),
   and counted as run where JaCoCo counts an instruction of it run. Of a changed line JaCoCo does
   not list, the check knows only that: it is not in the count, and the report says how many such
   lines there are, with usual causes as examples (comments, blank lines, declarations, a later line
@@ -664,13 +675,15 @@ nobody can read) is named in one line on standard error, and the report is print
   files of the same name reached its limit or could not read an entry; a link out of the copy where
   JaCoCo writes its report, or a folder in place of the report, or an old report that could not be
   removed; the session of the report is not the check's; the agent or the report of the run was not
-  the check's own (above); Maven could not get the plugin; the run failed or timed out; a test
+  the check's own (above); Surefire ran test classes in the module that are not the change's, or
+  the log names none (above); Maven could not get the plugin; the run failed or timed out; a test
   failed and the build's own Surefire settings (`testFailureIgnore` false, say) stopped Maven there,
   before JaCoCo's report; the code or the tests do not compile (where Maven failed and its log says
   so: a test that prints those words and passes is no reason); JaCoCo's agent wrote no data (the
   build skips its tests, which is named where `.mvn/maven.config`, `MAVEN_ARGS` or `MAVEN_OPTS` set
-  it, or a `pom.xml` sets it outside a profile; JaCoCo skipped; a Surefire `argLine` set without
-  `@{argLine}`; `forkCount` 0); no XML report at `target/site/jacoco`; a report that cannot be read;
+  it, or a `pom.xml` sets it outside a profile; JaCoCo skipped, as the measured module's log
+  says; no test class run, as its log says; a Surefire `argLine` set without `@{argLine}`;
+  `forkCount` 0); no XML report at `target/site/jacoco`; a report that cannot be read;
   a report that says the execution data does not match the classes; two JaCoCo agents in one test
   JVM; an error in the measurement itself. Nothing is said, but for that line, where the change has
   no test file Maven runs, or no changed line of Java code under `src/main/java`. With Vitest and in
