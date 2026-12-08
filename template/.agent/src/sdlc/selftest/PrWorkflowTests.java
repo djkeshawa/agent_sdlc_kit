@@ -56,15 +56,20 @@ final class PrWorkflowTests {
     private static final Pattern IF_LINE = Pattern.compile("\\s*(?:-\\s+)*[\"']?if[\"']?\\s*:(.*)");
     // A read of the event by github.event and the names after it; what follows the names (an index) is read apart.
     private static final Pattern EVENT = Pattern.compile("(?i)(?<![\\w.$-])github\\s*\\.\\s*event(?![\\w-])((?:\\s*\\.\\s*(?:[A-Za-z_][\\w-]*|\\*))*)");
-    // What of the event an expression may read outside an env, an if or a concurrency group (dataPlace): no text that the pull request's author writes.
+    // What of the event an expression may read outside an env, an if, a concurrency group or the run-name (dataPlace): no text that the pull request's author writes.
     static final Set<String> EVENT_READS = Set.of("action", "number", "pull_request.number", "pull_request.draft", "pull_request.head.sha",
             "pull_request.base.sha", "pull_request.base.ref", "pull_request.labels.*.name");
     // Actions that take each input of their with as a value, never as code: an expression there is data, as in an env. Any other action may run an
-    // input as code (actions/github-script runs its script; a composite action writes ${{ inputs.x }} into its own run scripts). Not
-    // actions/setup-node, which writes registry-url and scope as lines of an .npmrc it hands to npm, nor actions/setup-dotnet, which hands each of
-    // its workloads to dotnet workload install as an argument, where one that starts with - is an option.
-    static final List<String> DATA_ACTIONS = List.of("actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache",
-            "actions/setup-java", "actions/setup-python", "actions/setup-go");
+    // input as code (actions/github-script runs its script; a composite action writes ${{ inputs.x }} into its own run scripts). No action that sets
+    // up a tool: each takes inputs that decide which code runs (actions/setup-node writes registry-url into an .npmrc, actions/setup-dotnet hands its
+    // workloads to dotnet as arguments, actions/setup-java writes mvn-mirrors into Maven's settings.xml, actions/setup-python and actions/setup-go
+    // download the tool from a mirror an input names), and such inputs are added from one version to the next.
+    static final List<String> DATA_ACTIONS = List.of("actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache");
+    // Variables that a shell, a runtime or a tool reads as code, options or where code comes from: an env holds them as a code place (see code).
+    // A list, so not every such name: a variable of your own name is read as data.
+    static final Pattern CODE_ENV = Pattern.compile("(?i)BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|CDPATH|PATH|HOME|LD_.*|DYLD_.*"
+            + "|NODE_OPTIONS|NODE_PATH|NPM_CONFIG_.*|YARN_.*|PYTHON.*|PIP_.*|PERL5.*|PERLLIB|RUBYOPT|RUBYLIB|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS"
+            + "|JDK_JAVA_OPTIONS|JAVA_OPTS|JAVA_HOME|MAVEN_.*|M2_HOME|GRADLE_.*|GIT_.*|SSH_.*|INPUT_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|DOTNET_.*|GOFLAGS|GOPROXY");
     // What an expression may read where GitHub writes it into code or a command line (see codeFault): names that hold no text that the pull request's
     // author writes. <name> is a name of a step, a job or a matrix value. Not env.*: a script of the tests job can set any variable for the later
     // steps of its job through $GITHUB_ENV, and the env context then reads it. Not the outputs of a step or a job, nor inputs or vars.
@@ -117,7 +122,7 @@ final class PrWorkflowTests {
     static final Rule PINS = new Rule("every job and each of its steps is a map, every action is pinned by a full commit id, with its version in a comment, "
             + "and every image of a job's container or services by a sha256 digest", f -> pinsFault(f) == null);
     static final Rule BODY = new Rule("the pull request's text, title or branch (github.head_ref) is read only in a value of an env of a job or a step "
-            + "(not of the workflow, which the report job gets too), in the if of a job or a step, or in a concurrency group; and elsewhere an expression reads of the event only github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS))
+            + "(not of the workflow, which the report job gets too), in the if of a job or a step, in a concurrency group or in the run-name; and elsewhere an expression reads of the event only github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS))
             + ", by these names and no index", PrWorkflowTests::bodyThroughEnv);
     static final Rule CODE = new Rule("no run or shell holds an expression; and where GitHub writes an expression into code or a command line (each with of an "
             + "action that is not one of " + String.join(", ", DATA_ACTIONS) + "; the with of a job; the options of a container or a service) an expression "
@@ -173,7 +178,12 @@ final class PrWorkflowTests {
                 && (breaks(flow, PLAIN) || said(parse(end + "...\n"), PLAIN, ". It does not: line " + last + " is ..."))
                 && (breaks(flow, CODE) || said(shell(parse(end)), CODE, ". It does not: /jobs/" + TESTS + "/defaults/run/shell holds an expression"))
                 && (breaks(flow, PINS) || said(tagged(parse(end)), PINS, ". It does not: /jobs/" + TESTS + "/services/sdlc-db/image is postgres:16, not pinned "
-                        + "by a digest: write it as postgres@sha256:<64 hex>")));
+                        + "by a digest: write it as postgres@sha256:<64 hex>"))
+                && (breaks(flow, PINS) || said(local(parse(end)), PINS, ". It does not: the action ./.github/actions/prepare is a local action: it runs the "
+                        + "pull request's own files and has no commit to pin. Write its steps into the job as run steps that wait for SDLC_IMAGE"))
+                && (breaks(flow, PINS) || said(dockerStep(parse(end)), PINS, ". It does not: the action docker://alpine:3 runs an image as a step: write it as a "
+                        + "run step that waits for SDLC_IMAGE and runs docker")));
+        check("pr workflow: a key of the workflow set anew in a copy of the file takes the place of the one the file has", setAnew(flow));
         check("pr workflow: a change the guide allows is not reported as missed in a file that breaks its rule already, and is judged in one that keeps it",
                 breaks(flow, BODY) || keepsOnBroken(flow));
         check("pr workflow: a fault that cannot be planted, or that the file holds already, is said to be so, not to be caught or missed",
@@ -218,6 +228,37 @@ final class PrWorkflowTests {
 
     private static Flow shell(Flow f) {
         job(f, TESTS).put("defaults", Map.of("run", Map.of("shell", "bash ${{ github.sha }} {0}")));
+        return f;
+    }
+
+    // The file with an image run as the second step of the tests job.
+    private static Flow dockerStep(Flow f) {
+        Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "docker://alpine:3"));
+        return f;
+    }
+
+    // top on a copy of the file, twice: the second run-name, and a concurrency set over a concurrency of two lines, take the place of the first; each
+    // stands once in the text.
+    private static boolean setAnew(Flow flow) {
+        Flow f = new Flow(Json.map(copy(flow.doc())), new ArrayList<>(flow.raw()));
+        try {
+            top(f, "run-name", "run-name: first");
+            top(f, "run-name", "run-name: second");
+            top(f, "concurrency", "concurrency: first");
+            f.raw().add(f.raw().size() - 1, "# a comment");
+            f.raw().set(f.raw().size() - 1, "concurrency:");
+            append(f, "  group: first");
+            top(f, "concurrency", "concurrency: second");
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return "second".equals(f.doc().get("run-name")) && "second".equals(f.doc().get("concurrency"))
+                && f.raw().stream().filter(l -> l.startsWith("run-name:") || l.startsWith("concurrency:")).count() == 2;
+    }
+
+    // The file with a local action as the second step of the tests job.
+    private static Flow local(Flow f) {
+        Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "./.github/actions/prepare"));
         return f;
     }
 
@@ -587,6 +628,29 @@ final class PrWorkflowTests {
             job(f, TESTS).put("defaults", Map.of("run", Map.of("working-directory", "backend")));
             runStep(f).put("working-directory", "${{ github.workspace }}/${{ matrix.module }}");
         });
+        for (String[] in : new String[][] {{"actions/setup-java", "mvn-mirrors", "Maven's settings.xml"}, {"actions/setup-python", "mirror", "where Python is fetched"},
+                {"actions/setup-go", "go-download-base-url", "where Go is fetched"}}) {
+            fault(flow, CODE, "env in the " + in[1] + " of " + in[0] + ", which names " + in[2], f -> Json.list(job(f, TESTS).get("steps")).add(1,
+                    Map.of("uses", in[0] + pinned, "with", Map.of(in[1], "${{ env.M }}"))));
+        }
+        fault(flow, CODE, "the pull request's title in BASH_ENV of a step, which bash runs before the script", f -> runStep(f).put("env",
+                Map.of("BASH_ENV", "${{ github.event.pull_request.title }}")));
+        fault(flow, CODE, "the output of a step in node_options of the tests job, in small letters", f -> job(f, TESTS).put("env",
+                Map.of("node_options", "${{ steps.o.outputs.v }}")));
+        fault(flow, CODE, "the output of a job in LD_PRELOAD of a service", f -> service(f, Map.of("image", image, "env", Map.of("LD_PRELOAD", output))));
+        fault(flow, CODE, "the pull request's text in INPUT_SCRIPT of a step", f -> runStep(f).put("env", Map.of("INPUT_SCRIPT", "${{ github.event.pull_request.body }}")));
+        keeps(flow, "", CODE, "MAVEN_OPTS written out and JAVA_TOOL_OPTIONS from a matrix written out, and the title in a variable of a name of one's own", f -> {
+            job(f, TESTS).put("strategy", Map.of("matrix", Map.of("tz", List.of("UTC", "CET"))));
+            runStep(f).put("env", Map.of("MAVEN_OPTS", "-Xmx2g", "JAVA_TOOL_OPTIONS", "-Duser.timezone=${{ matrix.tz }}", "BASH_ENV_NOTE", "${{ github.event.pull_request.title }}"));
+        });
+        keeps(flow, "", CODE, "a with of actions/setup-java and actions/setup-python written out and from a matrix written out", f -> {
+            job(f, TESTS).put("strategy", Map.of("matrix", Map.of("java", List.of("17", "21"))));
+            Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/setup-java" + pinned, "with", Map.of("distribution", "temurin",
+                    "java-version", "${{ matrix.java }}", "cache", "maven")));
+            Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/setup-python" + pinned, "with", Map.of("python-version", "3.12")));
+        });
+        fault(flow, PINS, "a local action of the checkout", f -> Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "./.github/actions/prepare")));
+        fault(flow, PINS, "an image run as a step", f -> Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "docker://alpine@sha256:" + "ab".repeat(32))));
         keeps(flow, "", CODE, "a node version of actions/setup-node from a matrix written out", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("node", List.of("20", "22"))));
             Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/setup-node" + pinned, "with", Map.of("node-version", "${{ matrix.node }}")));
@@ -737,11 +801,13 @@ final class PrWorkflowTests {
         for (Rule rule : List.of(BODY, TEXT)) {
             keeps(flow, in, rule, "a concurrency group of the tests job by the branch or the run, as GitHub's guide writes it", f -> replace(f, TESTS,
                     "concurrency:", "  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}", "  cancel-in-progress: true"));
-            keeps(flow, in, rule, "a concurrency of the workflow by the branch, written as its group", f -> append(f,
+            keeps(flow, in, rule, "a concurrency of the workflow by the branch, written as its group", f -> top(f, "concurrency",
                     "concurrency: ${{ github.workflow }}-${{ github.head_ref || github.ref }}"));
             keeps(flow, in, rule, "a step that waits unless the branch is Dependabot's or the text asks to skip", f -> tests(f,
                     "- if: ${{ !startsWith(github.head_ref, 'dependabot/') && !contains(github.event.pull_request.body, '[skip]') && " + GATE + " }}",
                     "  run: make"));
+            keeps(flow, in, rule, "a run-name of the workflow with the pull request's title", f -> top(f, "run-name",
+                    "run-name: \"Report on ${{ github.event.pull_request.title }}\""));
             keeps(flow, in, rule, "a tests job that skips pull requests from forks, in an if without braces", f -> replace(f, TESTS,
                     "if: github.event.pull_request.head.repo.full_name == github.repository"));
         }
@@ -1043,6 +1109,21 @@ final class PrWorkflowTests {
         return end;
     }
 
+    // A key of the workflow set anew in a copy of the file: its lines, if it has them, taken out with the lines below them, and the line put at the
+    // end. The copy must read as before but for that key.
+    private static void top(Flow f, String key, String line) {
+        Map<String, Object> was = Json.map(copy(f.doc()));
+        List<String> raw = f.raw();
+        for (int n = 0; n < raw.size(); n++) {
+            if (indent(raw.get(n)) == 0 && raw.get(n).matches("[\"']?" + Pattern.quote(key) + "[\"']?\\s*:.*")) {
+                raw.subList(n, blockEnd(raw, n)).clear();
+                break;
+            }
+        }
+        append(f, line);
+        landed(was, f.doc(), List.of(key));
+    }
+
     // Lines put at the end of a copy of the file as they are, and the copy read again.
     private static void append(Flow f, String... lines) {
         f.raw().addAll(List.of(lines));
@@ -1341,8 +1422,8 @@ final class PrWorkflowTests {
             Place place = event == null ? null : place(f, text, at);
             if (event != null && !dataPlace(place)) {
                 return line(text, span[0]) + " reads " + event + " of the event" + read(place) + ", where an expression may read of the event only "
-                        + "github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS)) + ", by these names (any of it in an env of a job or a step, an if "
-                        + "or a concurrency group): give the pull request's text to a step "
+                        + "github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS)) + ", by these names (any of it in an env of a job or a step, an if, "
+                        + "a concurrency group or the run-name): give the pull request's text to a step "
                         + "only as NAME: ${{ github.event.pull_request.body }} in the step's env, and reword a comment";
             }
         }
@@ -1370,7 +1451,7 @@ final class PrWorkflowTests {
             Place place = place(f, text, m.start());
             if (!dataPlace(place)) {
                 return line(text, m.start()) + " names the pull request's text, title or branch (" + m.group().replaceAll("\\s+", " ") + ")" + read(place) + ", not in a value of "
-                        + "an env of a job or a step, an if or a concurrency group: give it to a step only as NAME: ${{ github.event.pull_request.body }} in the step's env, "
+                        + "an env of a job or a step, an if, a concurrency group or the run-name: give it to a step only as NAME: ${{ github.event.pull_request.body }} in the step's env, "
                         + "and reword a comment";
             }
         }
@@ -1390,13 +1471,14 @@ final class PrWorkflowTests {
         return p.get(0).equals("jobs") && (n == 4 || n == 6 && p.get(2).equals("steps") && p.get(3).matches("\\d+"));
     }
 
-    // A value that GitHub only evaluates and writes into no code: an env of a job or a step (envValue), the if of a job or a step, and the group of
-    // the workflow's concurrency or a job's (written as group: or as the concurrency's own value). Any of the event may be read there.
+    // A value that GitHub only evaluates and writes into no code: an env of a job or a step (envValue), the workflow's run-name, the if of a job or a
+    // step, and the group of the workflow's concurrency or a job's (written as group: or as the concurrency's own value). Any of the event may be read
+    // there, but for a variable that CODE holds as code (CODE_ENV).
     static boolean dataPlace(Place place) {
         if (place == null || place.key()) return false;
         List<String> p = place.path();
         int n = p.size();
-        if (envValue(p)) return true;
+        if (envValue(p) || p.equals(List.of("run-name"))) return true;
         if (n >= 3 && p.get(0).equals("jobs") && p.get(n - 1).equals("if") && (n == 3 || n == 5 && p.get(2).equals("steps") && p.get(3).matches("\\d+"))) return true;
         int at = n >= 1 && p.get(0).equals("concurrency") ? 0 : n >= 3 && p.get(0).equals("jobs") && p.get(2).equals("concurrency") ? 2 : -1;
         return at >= 0 && (n == at + 1 || n == at + 2 && p.get(at + 1).equals("group"));
@@ -1634,6 +1716,11 @@ final class PrWorkflowTests {
         }
         if (all.isEmpty()) return "no job uses an action";
         for (String u : all) {
+            if (u.startsWith("./")) {
+                return "the action " + u + " is a local action: it runs the pull request's own files and has no commit to pin. Write its steps into the job "
+                        + "as run steps that wait for SDLC_IMAGE";
+            }
+            if (u.startsWith("docker://")) return "the action " + u + " runs an image as a step: write it as a run step that waits for SDLC_IMAGE and runs docker";
             if (!PINNED.matcher(u).matches()) return "the action " + u + " is not pinned by a full commit id: write owner/name@<40 hex of the commit> # v<its version>";
         }
         for (int n = 0; n < f.raw().size(); n++) {
@@ -1694,6 +1781,8 @@ final class PrWorkflowTests {
     // into docker exec as --workdir without quotes.
     static boolean code(Map<String, Object> job, List<String> p) {
         String first = p.get(0);
+        int n = p.size();
+        if (n >= 2 && p.get(n - 2).equals("env") && CODE_ENV.matcher(p.get(n - 1)).matches()) return true;
         if (first.equals("with")) return true;
         if (first.equals("container")) return !(p.size() >= 2 && p.get(1).equals("env"));
         if (first.equals("services")) return p.size() >= 2 && !(p.size() >= 3 && p.get(2).equals("env"));

@@ -359,7 +359,7 @@ gives the same result). For the rest of the file it checks:
   pull request's text, title or branch (`pull_request.body`, `pull_request.title`,
   `github.head_ref`, in any case), which its author writes, only where the rule below on the pull request's text allows it: as the value of a variable of
   the `env:` of a job or of a step (not the workflow's `env:`, which the report job gets too, and not an `env:` under a `with:`, a container or a service), in
-  the `if:` of a job or a step, or in a `concurrency` group; and the event read only as that rule allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
+  the `if:` of a job or a step, in a `concurrency` group, or in the `run-name`; and the event read only as that rule allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
   GitHub is refused, with its line: reword the comment. The word GitHub in a comment is not such
   a name;
 - it runs on `pull_request` only, never on `pull_request_target`;
@@ -391,14 +391,16 @@ gives the same result). For the rest of the file it checks:
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's
   `container:` or `services:` by a `sha256` digest (`postgres@sha256:<64 hex>`), as an action
   is pinned by its commit: the steps of a job with a container run inside that image, with the
-  job's token. A service `postgres:16` is refused with the place and the form to write; `docker
+  job's token. A local action (`uses: ./.github/actions/x`) runs the pull request's own files and
+  has no commit to pin, and an image run as a step (`uses: docker://...`) is not an action: both
+  are refused, each with what to write instead (run steps that wait for `SDLC_IMAGE`). A service `postgres:16` is refused with the place and the form to write; `docker
   pull postgres:16`, then `docker inspect --format='{{index .RepoDigests 0}}' postgres:16`,
   prints the name with its digest. A service written as that one name (`db: postgres@sha256:...`)
   is pinned too;
 - the pull request's text, title or branch (`github.head_ref`) is read only as the value
-  of a variable of the `env:` of a job or a step, in the `if:` of a job or a step, or in the
-  group of a `concurrency` (of the workflow or a job, as `group:` or as its own value), which
-  GitHub only evaluates and writes into no code: `${{ github.head_ref || github.run_id }}`
+  of a variable of the `env:` of a job or a step, in the `if:` of a job or a step, in the
+  group of a `concurrency` (of the workflow or a job, as `group:` or as its own value), or in
+  the workflow's `run-name`, which GitHub only evaluates and writes into no code: `${{ github.head_ref || github.run_id }}`
   as GitHub's guide writes a group, `!startsWith(github.head_ref, 'dependabot/')`, or
   `github.event.pull_request.head.repo.full_name == github.repository` to skip forks. Anywhere
   else (a `with:`, a name, a key named `if` or `concurrency` under a `with:`) an expression reads of the event only
@@ -414,14 +416,27 @@ gives the same result). For the rest of the file it checks:
   names from a short list, and anything else is refused, also a name the check does not know.
   No `run:` or `shell:` holds a `${{ }}` expression at all. The `with:` of an action holds
   only such expressions, unless the action is one of `actions/checkout`,
-  `actions/upload-artifact`, `actions/download-artifact`, `actions/cache`, `actions/setup-java`,
-  `actions/setup-python` or `actions/setup-go`
+  `actions/upload-artifact`, `actions/download-artifact` or `actions/cache`
   (by owner and name, any letter case; `actions/cache/restore` is not `actions/cache`), which
   take their inputs as values: `actions/github-script` runs its `script` as JavaScript, and a
-  composite action writes `${{ inputs.x }}` into its own scripts. `actions/setup-node` is not
-  one: it writes `registry-url` and `scope` as lines of the `.npmrc` it hands to npm; nor is
-  `actions/setup-dotnet`, which hands each of its `workloads` to `dotnet workload install` as an
-  argument. So do the `with:` of a job that calls a workflow; all of a `container:` or a
+  composite action writes `${{ inputs.x }}` into its own scripts. No action that sets up a tool
+  is one: each takes inputs that decide which code runs, and new ones come with new versions
+  (`actions/setup-node` writes `registry-url` into the `.npmrc` it hands to npm,
+  `actions/setup-dotnet` hands its `workloads` to `dotnet` as arguments, `actions/setup-java`
+  writes `mvn-mirrors` into Maven's `settings.xml`, `actions/setup-python` and `actions/setup-go`
+  fetch the tool from the `mirror` or `go-download-base-url` an input names). Write their inputs
+  out or from a matrix written out: `java-version: ${{ matrix.java }}` is allowed. So do the
+  `with:` of a job that calls a workflow; a variable of an `env:` (of a job, a step, a container
+  or a service) whose name a shell, a runtime or a tool reads as code, options or where code
+  comes from: `BASH_ENV` (bash runs the file it names, after expanding `$( )` in it, before the
+  script), `ENV`, `BASH_FUNC_*`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `IFS`,
+  `CDPATH`, `PATH`, `HOME`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `NODE_PATH`, `NPM_CONFIG_*`,
+  `YARN_*`, `PYTHON*`, `PIP_*`, `PERL5*`, `PERLLIB`, `RUBYOPT`, `RUBYLIB`, `GEM_*`,
+  `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `JAVA_OPTS`, `JAVA_HOME`, `MAVEN_*`,
+  `M2_HOME`, `GRADLE_*`, `GIT_*`, `SSH_*`, `INPUT_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`,
+  `DOTNET_*`, `GOFLAGS` and `GOPROXY`, in any letter case (a list, so not every such name: give
+  the pull request's text a name of your own, as `TITLE`; `MAVEN_OPTS: -Xmx2g` written out is
+  allowed); all of a `container:` or a
   service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),
   which the runner joins into the command line of `docker create`, `options`, `ports` and
   `command` without quotes; and the `working-directory` of a step or of a job's
