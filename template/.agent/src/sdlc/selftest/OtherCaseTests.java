@@ -112,13 +112,13 @@ final class OtherCaseTests {
         check("other letter case: an edit inside a folder TSConfig.json that both commits hold leaves obligation 2 satisfied",
                 said(repo, r -> write(r, "old/TSConfig.json/README.md", "more notes\n")).startsWith("satisfied"));
 
-        if (unix) {
+        if (unix && named(repo, "package.jſon") && named(repo, "pacKage.json")) {
             for (String f : List.of("package.jſon", "pacKage.json")) {
                 String one = said(repo, r -> write(r, f, "{}\n"));
                 check("other letter case: " + f + ", with a letter whose upper or lower case is a plain letter, leaves obligation 2 unknown",
                         one.startsWith("unknown") && one.contains("\n" + f + " (" + OTHER + ")\n") && code == 0);
             }
-        } else System.out.println("(the self tests of a name with a long s or a Kelvin sign were not run on this system)");
+        } else System.out.println("(the self tests of a name with a long s or a Kelvin sign were not run on this system: it makes no file of such a name, or is not Unix)");
         if (links) {
             String linked = said(repo, r -> write(r, "real/pkg/index.js", "x\n"));
             check("other letter case: a changed file that an unchanged link reads as vendor/Node_Modules/pkg/index.js leaves obligation 2 unknown, with the name and the link",
@@ -128,6 +128,17 @@ final class OtherCaseTests {
             check("other letter case: beside it, a changed file that a link reads as vendor2/node_modules/pkg/index.js still violates obligation 2",
                     exact.startsWith("violated") && exact.contains("\nreal2/pkg/index.js (read as vendor2/node_modules/pkg/index.js through the link vendor2/node_modules)\n"));
         } else System.out.println("(the self tests of a link named in another letter case were not run: this system makes no link the tests can use)");
+    }
+
+    // Whether this system takes the name for a file: where Java writes file names in an encoding without the letter (a locale of ASCII,
+    // as in the tool's image), it cannot.
+    private static boolean named(Path repo, String name) {
+        try {
+            repo.resolve(name);
+            return true;
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
     }
 
     private static boolean linksMade(Path repo) {

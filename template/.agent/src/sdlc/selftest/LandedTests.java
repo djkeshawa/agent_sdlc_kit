@@ -645,9 +645,12 @@ final class LandedTests {
     }
 
     private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
+        // a name of its own for the commits and merges it makes: a machine with no git identity (the tool's image) has none to lend
+        String[] who = {"-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false"};
+        String[] cmd = new String[args.length + 1 + who.length];
         cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
+        System.arraycopy(who, 0, cmd, 1, who.length);
+        System.arraycopy(args, 0, cmd, 1 + who.length, args.length);
         Proc p = Proc.run(repo, cmd);
         if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }
