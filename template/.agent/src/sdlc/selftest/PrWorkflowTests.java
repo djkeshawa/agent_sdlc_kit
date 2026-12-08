@@ -56,13 +56,15 @@ final class PrWorkflowTests {
     private static final Pattern IF_LINE = Pattern.compile("\\s*(?:-\\s+)*[\"']?if[\"']?\\s*:(.*)");
     // A read of the event by github.event and the names after it; what follows the names (an index) is read apart.
     private static final Pattern EVENT = Pattern.compile("(?i)(?<![\\w.$-])github\\s*\\.\\s*event(?![\\w-])((?:\\s*\\.\\s*(?:[A-Za-z_][\\w-]*|\\*))*)");
-    // What of the event an expression may read outside the value of an env: no text that the pull request's author writes.
+    // What of the event an expression may read outside an env, an if or a concurrency group (dataPlace): no text that the pull request's author writes.
     static final Set<String> EVENT_READS = Set.of("action", "number", "pull_request.number", "pull_request.draft", "pull_request.head.sha",
             "pull_request.base.sha", "pull_request.base.ref", "pull_request.labels.*.name");
     // Actions that take each input of their with as a value, never as code: an expression there is data, as in an env. Any other action may run an
-    // input as code (actions/github-script runs its script; a composite action writes ${{ inputs.x }} into its own run scripts).
+    // input as code (actions/github-script runs its script; a composite action writes ${{ inputs.x }} into its own run scripts). Not
+    // actions/setup-node, which writes registry-url and scope as lines of an .npmrc it hands to npm, nor actions/setup-dotnet, which hands each of
+    // its workloads to dotnet workload install as an argument, where one that starts with - is an option.
     static final List<String> DATA_ACTIONS = List.of("actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache",
-            "actions/setup-java", "actions/setup-node", "actions/setup-python", "actions/setup-go", "actions/setup-dotnet");
+            "actions/setup-java", "actions/setup-python", "actions/setup-go");
     // What an expression may read where GitHub writes it into code or a command line (see codeFault): names that hold no text that the pull request's
     // author writes. <name> is a name of a step, a job or a matrix value. Not env.*: a script of the tests job can set any variable for the later
     // steps of its job through $GITHUB_ENV, and the env context then reads it. Not the outputs of a step or a job, nor inputs or vars.
@@ -113,9 +115,9 @@ final class PrWorkflowTests {
     static final Rule UPLOAD = new Rule("the tests job keeps its reports also when the tests fail", PrWorkflowTests::uploadsAlways);
     static final Rule GATED = new Rule("in the tests job, every step that runs a command, and the upload, waits for SDLC_IMAGE to be set", PrWorkflowTests::gated);
     static final Rule PINS = new Rule("every job and each of its steps is a map, every action is pinned by a full commit id, with its version in a comment, "
-            + "and every image of a job's container or services by a sha256 digest", PrWorkflowTests::pinnedActions);
-    static final Rule BODY = new Rule("the pull request's text, title or branch (github.head_ref) reaches a step only as a value of an env of a job or a step, "
-            + "not of the workflow, which the report job gets too; and elsewhere an expression reads of the event only github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS))
+            + "and every image of a job's container or services by a sha256 digest", f -> pinsFault(f) == null);
+    static final Rule BODY = new Rule("the pull request's text, title or branch (github.head_ref) is read only in a value of an env of a job or a step "
+            + "(not of the workflow, which the report job gets too), in the if of a job or a step, or in a concurrency group; and elsewhere an expression reads of the event only github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS))
             + ", by these names and no index", PrWorkflowTests::bodyThroughEnv);
     static final Rule CODE = new Rule("no run or shell holds an expression; and where GitHub writes an expression into code or a command line (each with of an "
             + "action that is not one of " + String.join(", ", DATA_ACTIONS) + "; the with of a job; the options of a container or a service) an expression "
@@ -129,7 +131,7 @@ final class PrWorkflowTests {
             + "steps, with no list, map or key in it; no line break but \\n or \\r\\n; and no line --- or ...", f -> plainFault(f) == null);
     static final Rule TEXT = new Rule("in the file's text as written, comments too, no secret and no whole github context is named; the token only on the line "
             + TOKEN_LINE + " that is the env of the report job's first step; GH_TOKEN and GITHUB_TOKEN in no comment, and in the report job only there and in its "
-            + "runs-on; the pull request's text, title or branch (github.head_ref) only in a value of an env of a job or a step; and the event read only as BODY allows",
+            + "runs-on; the pull request's text, title or branch (github.head_ref) only where BODY allows it; and the event read only as BODY allows",
             f -> textFault(f) == null);
     static final List<Rule> RULES = List.of(PLAIN, TEXT, TRIGGER, PERMISSIONS, IMAGE, DEFAULTS, SECRET, CHECKOUT, UPLOAD, GATED, PINS, BODY, CODE, HOST, SHAPE);
 
@@ -139,7 +141,7 @@ final class PrWorkflowTests {
             return ". It is not: its digest is " + reportDigest(f) + ", the kit's is " + REPORT_DIGEST + ". Put the report job back as the kit ships it; only its "
                     + "runs-on may change. (A change of the kit itself sets REPORT_DIGEST in PrWorkflowTests.java to the new digest.)";
         }
-        String fault = r == PLAIN ? plainFault(f) : r == TEXT ? textFault(f) : r == CODE ? codeFault(f) : null;
+        String fault = r == PLAIN ? plainFault(f) : r == TEXT ? textFault(f) : r == CODE ? codeFault(f) : r == PINS ? pinsFault(f) : null;
         return fault == null ? "" : ". It does not: " + fault;
     }
 
@@ -169,7 +171,11 @@ final class PrWorkflowTests {
         check("pr workflow: the line of a rule that a file breaks says where the text that breaks it stands",
                 (breaks(flow, TEXT) || said(parse(end + "# needs secrets.NPM_TOKEN\n"), TEXT, ". It does not: line " + last + " names the secrets"))
                 && (breaks(flow, PLAIN) || said(parse(end + "...\n"), PLAIN, ". It does not: line " + last + " is ..."))
-                && (breaks(flow, CODE) || said(shell(parse(end)), CODE, ". It does not: /jobs/" + TESTS + "/defaults/run/shell holds an expression")));
+                && (breaks(flow, CODE) || said(shell(parse(end)), CODE, ". It does not: /jobs/" + TESTS + "/defaults/run/shell holds an expression"))
+                && (breaks(flow, PINS) || said(tagged(parse(end)), PINS, ". It does not: /jobs/" + TESTS + "/services/sdlc-db/image is postgres:16, not pinned "
+                        + "by a digest: write it as postgres@sha256:<64 hex>")));
+        check("pr workflow: a change the guide allows is not reported as missed in a file that breaks its rule already, and is judged in one that keeps it",
+                breaks(flow, BODY) || keepsOnBroken(flow));
         check("pr workflow: a fault that cannot be planted, or that the file holds already, is said to be so, not to be caught or missed",
                 outcome(flow, f -> {}, TRIGGER) == Outcome.SAME && outcome(flow, f -> {
                     throw new IllegalStateException("cannot be made");
@@ -213,6 +219,23 @@ final class PrWorkflowTests {
     private static Flow shell(Flow f) {
         job(f, TESTS).put("defaults", Map.of("run", Map.of("shell", "bash ${{ github.sha }} {0}")));
         return f;
+    }
+
+    // The file with a service of the tests job named by a tag.
+    private static Flow tagged(Flow f) {
+        service(f, Map.of("image", "postgres:16"));
+        return f;
+    }
+
+    // A change of the condition of the run step, which writes over a condition of the user's that breaks BODY: on a copy that reads the branch in a
+    // with, the change is not checked (the rule's own line says what breaks it); on the file itself it is.
+    private static boolean keepsOnBroken(Flow flow) {
+        Consumer<Flow> change = f -> runStep(f).put("if", "${{ !github.event.pull_request.draft && " + GATE + " }}");
+        Flow broken = new Flow(Json.map(copy(flow.doc())), new ArrayList<>(flow.raw()));
+        with(upload(broken)).put("name", "${{ github.head_ref }}");
+        Result onBroken = keep(broken, "", BODY, "x", change), onFile = keep(flow, "", BODY, "x", change);
+        return breaks(broken, BODY) && onBroken.ok() && onBroken.line().contains(" is not checked, as this file breaks the rule already")
+                && onFile.ok() && onFile.line().contains(" is allowed");
     }
 
     private static boolean said(Flow f, Rule rule, String what) {
@@ -426,7 +449,12 @@ final class PrWorkflowTests {
         fault(flow, BODY, "the pull request's text by an index that format makes", f -> with(upload(f)).put("name", "${{ github.event.pull_request[format('bo{0}', 'dy')] }}"));
         fault(flow, BODY, "every value of the pull request by .*", f -> with(upload(f)).put("name", "${{ join(github.event.pull_request.*, '-') }}"));
         fault(flow, BODY, "the whole pull request given to an action", f -> with(upload(f)).put("name", "${{ toJSON(github.event.pull_request) }}"));
-        fault(flow, BODY, "the whole event in an if without braces", f -> upload(f).put("if", "always() && toJSON(github.event) != ''"));
+        fault(flow, BODY, "the whole event in the name of a step", f -> upload(f).put("name", "${{ toJSON(github.event) }}"));
+        fault(flow, BODY, "the branch in an input named if of an action", f -> with(upload(f)).put("if", "${{ github.head_ref }}"));
+        fault(flow, BODY, "the pull request's title in an input named concurrency of an action", f -> with(upload(f)).put("concurrency",
+                "${{ github.event.pull_request.title }}"));
+        fault(flow, BODY, "the branch in the concurrency of a job, under a key that is not its group", f -> job(f, TESTS).put("concurrency",
+                Map.of("group", "x", "y", "${{ github.head_ref }}")));
         fault(flow, BODY, "an index after a name of the event that may be read", f -> with(upload(f)).put("name", "${{ github.event.pull_request.labels.*.name[0] }}"));
         fault(flow, BODY, "the pull request's title in an env whose name is not a name of a variable", f -> runStep(f).put("env",
                 Map.of("1 T", "${{ github.event.pull_request.title }}")));
@@ -528,6 +556,40 @@ final class PrWorkflowTests {
         keeps(flow, "", PINS, "a container and a service pinned by a digest", f -> {
             job(f, TESTS).putIfAbsent("container", Map.of("image", image));
             service(f, Map.of("image", "postgres@sha256:" + "cd".repeat(32)));
+        });
+        keeps(flow, "", PINS, "a service written as one name pinned by a digest", f -> job(f, TESTS).put("services", Map.of("db", "redis@sha256:" + "cd".repeat(32))));
+        fault(flow, PINS, "a service written as one name, by a tag", f -> job(f, TESTS).put("services", Map.of("db", "redis:7")));
+        // The rest of a container or a service, which the runner writes into the command line of docker create, and the working-directory of a step
+        // or of a job's defaults, which it writes into docker exec in a job with a container.
+        String output = "${{ needs.plan.outputs.port }}";
+        for (String key : List.of("ports", "volumes")) {
+            fault(flow, CODE, "the output of a job in the " + key + " of a service", f -> service(f, Map.of("image", image, key, List.of(output))));
+        }
+        for (String key : List.of("command", "entrypoint")) {
+            fault(flow, CODE, "the output of a job in the " + key + " of a service", f -> service(f, Map.of("image", image, key, output)));
+        }
+        fault(flow, CODE, "the output of a job in the credentials of a service", f -> service(f, Map.of("image", image, "credentials", Map.of("username", output))));
+        fault(flow, CODE, "the output of a job in the ports of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", image,
+                "ports", List.of(output))));
+        fault(flow, CODE, "the output of a step in the working-directory of a step", f -> runStep(f).put("working-directory", "${{ steps.mod.outputs.dir }}"));
+        fault(flow, CODE, "env in the working-directory of the tests job's defaults", f -> job(f, TESTS).put("defaults", Map.of("run",
+                Map.of("working-directory", "${{ env.MODULE }}"))));
+        fault(flow, CODE, "env in the registry-url of actions/setup-node, which it writes into an .npmrc", f -> Json.list(job(f, TESTS).get("steps")).add(1,
+                Map.of("uses", "actions/setup-node" + pinned, "with", Map.of("registry-url", "${{ env.NPM_REGISTRY }}"))));
+        fault(flow, CODE, "the output of a step in the workloads of actions/setup-dotnet, which it hands to dotnet as arguments", f -> Json.list(
+                job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/setup-dotnet" + pinned, "with", Map.of("workloads", "${{ steps.w.outputs.list }}"))));
+        keeps(flow, "", CODE, "ports of a service written out and from a matrix written out, and an env of a service that reads the output of a job", f -> {
+            job(f, TESTS).put("strategy", Map.of("matrix", Map.of("port", List.of("5432", "5433"))));
+            service(f, Map.of("image", image, "ports", List.of("5432:5432", "${{ matrix.port }}:5432"), "env", Map.of("DB", output)));
+        });
+        keeps(flow, "", CODE, "a working-directory written out, of the workspace and of a matrix written out", f -> {
+            job(f, TESTS).put("strategy", Map.of("matrix", Map.of("module", List.of("api", "web"))));
+            job(f, TESTS).put("defaults", Map.of("run", Map.of("working-directory", "backend")));
+            runStep(f).put("working-directory", "${{ github.workspace }}/${{ matrix.module }}");
+        });
+        keeps(flow, "", CODE, "a node version of actions/setup-node from a matrix written out", f -> {
+            job(f, TESTS).put("strategy", Map.of("matrix", Map.of("node", List.of("20", "22"))));
+            Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/setup-node" + pinned, "with", Map.of("node-version", "${{ matrix.node }}")));
         });
     }
 
@@ -672,6 +734,17 @@ final class PrWorkflowTests {
                     + "!contains(github.event.pull_request.labels.*.name, 'skip github.event') && " + GATE + " }}");
             with(upload(f)).put("name", "reports-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}");
         });
+        for (Rule rule : List.of(BODY, TEXT)) {
+            keeps(flow, in, rule, "a concurrency group of the tests job by the branch or the run, as GitHub's guide writes it", f -> replace(f, TESTS,
+                    "concurrency:", "  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}", "  cancel-in-progress: true"));
+            keeps(flow, in, rule, "a concurrency of the workflow by the branch, written as its group", f -> append(f,
+                    "concurrency: ${{ github.workflow }}-${{ github.head_ref || github.ref }}"));
+            keeps(flow, in, rule, "a step that waits unless the branch is Dependabot's or the text asks to skip", f -> tests(f,
+                    "- if: ${{ !startsWith(github.head_ref, 'dependabot/') && !contains(github.event.pull_request.body, '[skip]') && " + GATE + " }}",
+                    "  run: make"));
+            keeps(flow, in, rule, "a tests job that skips pull requests from forks, in an if without braces", f -> replace(f, TESTS,
+                    "if: github.event.pull_request.head.repo.full_name == github.repository"));
+        }
         keeps(flow, in,PINS, "a version comment of the major version only, or of the whole version", f -> f.raw().replaceAll(l -> {
             Matcher m = Pattern.compile("# v(\\d+)(\\.\\d+){0,2}\\b").matcher(l);
             return !USES_LINE.matcher(l).matches() || !m.find() ? l : l.replace(m.group(), m.group(2) == null ? "# v" + m.group(1) + ".0.0" : "# v" + m.group(1));
@@ -694,9 +767,20 @@ final class PrWorkflowTests {
     }
 
     private static void keeps(Flow flow, String in, Rule rule, String what, Consumer<Flow> change) {
+        Result r = keep(flow, in, rule, what, change);
+        check(r.line(), r.ok());
+    }
+
+    // A change the guide allows is judged only on a file that keeps the rule: on a file that breaks it, the change can take out what breaks it (a
+    // condition the change writes anew), and its line would then read as a fault of the check. The rule's own line says what the file breaks.
+    static Result keep(Flow flow, String in, Rule rule, String what, Consumer<Flow> change) {
+        if (breaks(flow, rule)) {
+            return new Result(rule, "pr workflow: " + what + in + " is not checked, as this file breaks the rule already: its own line says where ("
+                    + rule.name() + ")", true);
+        }
         Outcome o = outcome(flow, change, rule);
-        check(o == Outcome.BROKEN || o == Outcome.HOLDS ? "pr workflow: " + what + in + " is allowed (" + rule.name() + ")" : notMade(what + in, "made", o, rule),
-                o == (breaks(flow, rule) ? Outcome.BROKEN : Outcome.HOLDS));
+        return new Result(rule, o == Outcome.BROKEN || o == Outcome.HOLDS ? "pr workflow: " + what + in + " is allowed (" + rule.name() + ")"
+                : notMade(what + in, "made", o, rule), o == Outcome.HOLDS);
     }
 
     private static String notMade(String what, String done, Outcome o, Rule rule) {
@@ -1251,10 +1335,14 @@ final class PrWorkflowTests {
                         + "or in a comment: name the one property a step needs, as github.event.pull_request.number, and reword a comment";
             }
             String event = eventRead(e);
-            Place place = event == null ? null : place(f, text, span[0]);
-            if (event != null && !envValue(place)) {
+            int at = span[0];
+            while (at < span[1] && Character.isWhitespace(text.charAt(at))) at++;
+            // the place of the first character that is not blank: right after if: a mark would make if:mark, which reads as no key
+            Place place = event == null ? null : place(f, text, at);
+            if (event != null && !dataPlace(place)) {
                 return line(text, span[0]) + " reads " + event + " of the event" + read(place) + ", where an expression may read of the event only "
-                        + "github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS)) + ", by these names: give the pull request's text to a step "
+                        + "github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS)) + ", by these names (any of it in an env of a job or a step, an if "
+                        + "or a concurrency group): give the pull request's text to a step "
                         + "only as NAME: ${{ github.event.pull_request.body }} in the step's env, and reword a comment";
             }
         }
@@ -1280,9 +1368,10 @@ final class PrWorkflowTests {
         m = PR_TEXT.matcher(text);
         while (m.find()) {
             Place place = place(f, text, m.start());
-            if (!envValue(place)) {
-                return line(text, m.start()) + " names the pull request's text, title or branch (" + m.group().replaceAll("\\s+", " ") + ")" + read(place) + ", not as a "
-                        + "value of an env: give it to a step only as NAME: ${{ github.event.pull_request.body }} in the step's env, and reword a comment";
+            if (!dataPlace(place)) {
+                return line(text, m.start()) + " names the pull request's text, title or branch (" + m.group().replaceAll("\\s+", " ") + ")" + read(place) + ", not in a value of "
+                        + "an env of a job or a step, an if or a concurrency group: give it to a step only as NAME: ${{ github.event.pull_request.body }} in the step's env, "
+                        + "and reword a comment";
             }
         }
         return null;
@@ -1293,16 +1382,24 @@ final class PrWorkflowTests {
                 : ", which the check's YAML reader reads as " + place;
     }
 
-    // A value, not a key, of an env that sets a variable for the steps of one job: the env of a job or of a step. The workflow's env is not one, as
-    // it reaches the report job too, and nor is an env elsewhere (under a with, of a container or a service).
-    static boolean envValue(Place place) {
-        return place != null && !place.key() && envValue(place.path());
-    }
-
+    // A value of an env that sets a variable for the steps of one job: the env of a job or of a step. The workflow's env is not one, as it reaches
+    // the report job too, and nor is an env elsewhere (under a with, of a container or a service).
     static boolean envValue(List<String> p) {
         int n = p.size();
         if (n < 2 || !p.get(n - 2).equals("env") || !p.get(n - 1).matches("[A-Za-z_][A-Za-z0-9_]*")) return false;
         return p.get(0).equals("jobs") && (n == 4 || n == 6 && p.get(2).equals("steps") && p.get(3).matches("\\d+"));
+    }
+
+    // A value that GitHub only evaluates and writes into no code: an env of a job or a step (envValue), the if of a job or a step, and the group of
+    // the workflow's concurrency or a job's (written as group: or as the concurrency's own value). Any of the event may be read there.
+    static boolean dataPlace(Place place) {
+        if (place == null || place.key()) return false;
+        List<String> p = place.path();
+        int n = p.size();
+        if (envValue(p)) return true;
+        if (n >= 3 && p.get(0).equals("jobs") && p.get(n - 1).equals("if") && (n == 3 || n == 5 && p.get(2).equals("steps") && p.get(3).matches("\\d+"))) return true;
+        int at = n >= 1 && p.get(0).equals("concurrency") ? 0 : n >= 3 && p.get(0).equals("jobs") && p.get(2).equals("concurrency") ? 2 : -1;
+        return at >= 0 && (n == at + 1 || n == at + 2 && p.get(at + 1).equals("group"));
     }
 
     // Whether the check's reader puts this place in the steps of a job. It is asked only of a list that is the value of a key, where the mark makes a
@@ -1510,33 +1607,54 @@ final class PrWorkflowTests {
         return parts.stream().anyMatch(p -> p.replaceAll("\\s+", "").equals(GATE));
     }
 
-    private static boolean pinnedActions(Flow f) {
+    // The first job, step, action or image that PINS refuses, with what to write instead; or null.
+    static String pinsFault(Flow f) {
         List<String> all = new ArrayList<>();
         for (Map.Entry<String, Object> j : jobs(f).entrySet()) {
-            if (!(j.getValue() instanceof Map<?, ?> job)) return false;
+            String at = "/jobs/" + j.getKey();
+            if (!(j.getValue() instanceof Map<?, ?> job)) return at + " is not a map of keys";
             Object steps = job.get("steps");
-            if (steps != null && !(steps instanceof List<?> l && l.stream().allMatch(s -> s instanceof Map<?, ?>))) return false;
+            if (steps != null && !(steps instanceof List<?> l && l.stream().allMatch(s -> s instanceof Map<?, ?>))) return at + "/steps is not a list of steps, each a map of keys";
             Object reusable = Json.map(j.getValue()).get("uses");
             if (reusable != null) all.add(String.valueOf(reusable));
             Object container = job.get("container"), services = job.get("services");
-            if (container != null && !pinnedImage(container instanceof Map<?, ?> c ? c.get("image") : container)) return false;
-            if (services != null && !(services instanceof Map<?, ?> m && m.values().stream().allMatch(v -> v instanceof Map<?, ?> sv && pinnedImage(sv.get("image"))))) {
-                return false;
+            if (container != null) {
+                String image = imageFault(container instanceof Map<?, ?> c ? c.get("image") : container, at + "/container" + (container instanceof Map<?, ?> ? "/image" : ""));
+                if (image != null) return image;
+            }
+            if (services != null && !(services instanceof Map<?, ?>)) return at + "/services is not a map of services";
+            if (services instanceof Map<?, ?> m) {
+                for (Map.Entry<?, ?> sv : m.entrySet()) {
+                    String image = imageFault(sv.getValue() instanceof Map<?, ?> v ? v.get("image") : sv.getValue(),
+                            at + "/services/" + sv.getKey() + (sv.getValue() instanceof Map<?, ?> ? "/image" : ""));
+                    if (image != null) return image;
+                }
             }
             for (Map<String, Object> s : steps(f, j.getKey())) if (s.containsKey("uses")) all.add(String.valueOf(s.get("uses")));
         }
-        if (all.isEmpty() || !all.stream().allMatch(u -> PINNED.matcher(u).matches())) return false;
-        return f.raw().stream().filter(l -> USES_LINE.matcher(l).matches()).allMatch(l -> VERSION.matcher(l).matches());
+        if (all.isEmpty()) return "no job uses an action";
+        for (String u : all) {
+            if (!PINNED.matcher(u).matches()) return "the action " + u + " is not pinned by a full commit id: write owner/name@<40 hex of the commit> # v<its version>";
+        }
+        for (int n = 0; n < f.raw().size(); n++) {
+            String l = f.raw().get(n);
+            if (USES_LINE.matcher(l).matches() && !VERSION.matcher(l).matches()) return "line " + (n + 1) + " names an action with no version in a comment after it, as # v6.3.0";
+        }
+        return null;
     }
 
-    private static boolean pinnedImage(Object image) {
-        return image != null && DIGEST.matcher(String.valueOf(image)).matches();
+    // What is wrong with the image of a container or a service, or null when it is pinned by a sha256 digest.
+    private static String imageFault(Object image, String at) {
+        if (image != null && DIGEST.matcher(String.valueOf(image)).matches()) return null;
+        String name = image == null ? "" : String.valueOf(image).replaceAll("[@:][^/]*$", "");
+        return at + (image == null ? " names no image" : " is " + image + ", not pinned by a digest") + ": write it as " + (name.isEmpty() ? "name" : name)
+                + "@sha256:<64 hex> (docker pull the image you mean, then docker inspect --format='{{index .RepoDigests 0}}' it prints that form)";
     }
 
     private static boolean bodyThroughEnv(Flow f) {
         for (Str s : strings(f.doc())) {
             List<String> path = s.path();
-            if (envValue(path)) continue;
+            if (dataPlace(new Place(path, false))) continue;
             if (PR_TEXT.matcher(s.value()).find()) return false;
             for (String e : expressions(path, s.value())) if (eventRead(e) != null) return false;
         }
@@ -1554,7 +1672,7 @@ final class PrWorkflowTests {
                 return at + " holds an expression, which GitHub writes into the script before the script runs: give the value to the step as "
                         + "NAME: ${{ ... }} in its env, and read it as \"$NAME\"";
             }
-            if (p.size() < 4 || !p.get(0).equals("jobs") || !(jobs(f).get(p.get(1)) instanceof Map<?, ?> m)) continue;
+            if (p.size() < 3 || !p.get(0).equals("jobs") || !(jobs(f).get(p.get(1)) instanceof Map<?, ?> m)) continue;
             Map<String, Object> job = Json.map(m);
             if (!code(job, p.subList(2, p.size()))) continue;
             boolean matrix = strings(job.getOrDefault("strategy", "")).stream().noneMatch(x -> x.value().contains("${{"));
@@ -1570,12 +1688,17 @@ final class PrWorkflowTests {
         return null;
     }
 
-    // Whether a place in a job, by its path below the job, is one where GitHub writes an expression into code or a command line.
-    private static boolean code(Map<String, Object> job, List<String> p) {
+    // Whether a place in a job, by its path below the job, is one where GitHub writes an expression into code or a command line. All of a container or
+    // a service but its env: the runner joins its options, ports, volumes, command and entrypoint into the text of docker create, ports, options and
+    // command without quotes. The working-directory of a step, or the default of the job's steps: in a job with a container the runner writes it
+    // into docker exec as --workdir without quotes.
+    static boolean code(Map<String, Object> job, List<String> p) {
         String first = p.get(0);
         if (first.equals("with")) return true;
-        if (first.equals("container")) return p.size() == 2 && p.get(1).equals("options");
-        if (first.equals("services")) return p.size() == 3 && p.get(2).equals("options");
+        if (first.equals("container")) return !(p.size() >= 2 && p.get(1).equals("env"));
+        if (first.equals("services")) return p.size() >= 2 && !(p.size() >= 3 && p.get(2).equals("env"));
+        if (first.equals("defaults")) return p.get(p.size() - 1).equals("working-directory");
+        if (first.equals("steps") && p.size() == 3 && p.get(2).equals("working-directory")) return true;
         if (!first.equals("steps") || p.size() < 3 || !p.get(2).equals("with")) return false;
         int at = p.get(1).matches("\\d{1,9}") ? Integer.parseInt(p.get(1)) : -1;
         Object step = job.get("steps") instanceof List<?> l && at >= 0 && at < l.size() ? l.get(at) : null;

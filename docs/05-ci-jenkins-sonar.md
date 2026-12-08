@@ -357,9 +357,9 @@ gives the same result). For the rest of the file it checks:
   the reader reads as the `env:` of the report job's first step; `GH_TOKEN` and `GITHUB_TOKEN`
   in no comment, and in the report job only on that line, as its key, and in its `runs-on`; the
   pull request's text, title or branch (`pull_request.body`, `pull_request.title`,
-  `github.head_ref`, in any case), which its author writes, only as the value of a variable of the `env:` of a job or of a step (not the workflow's `env:`, which
-  the report job gets too, and not an `env:` under a `with:`, a container or a service); and the event read only as the rule below on the pull request's text
-  allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
+  `github.head_ref`, in any case), which its author writes, only where the rule below on the pull request's text allows it: as the value of a variable of
+  the `env:` of a job or of a step (not the workflow's `env:`, which the report job gets too, and not an `env:` under a `with:`, a container or a service), in
+  the `if:` of a job or a step, or in a `concurrency` group; and the event read only as that rule allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
   GitHub is refused, with its line: reword the comment. The word GitHub in a comment is not such
   a name;
 - it runs on `pull_request` only, never on `pull_request_target`;
@@ -391,10 +391,17 @@ gives the same result). For the rest of the file it checks:
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's
   `container:` or `services:` by a `sha256` digest (`postgres@sha256:<64 hex>`), as an action
   is pinned by its commit: the steps of a job with a container run inside that image, with the
-  job's token;
-- the pull request's text, title or branch (`github.head_ref`) reaches a step only as the value
-  of a variable of the `env:` of a job or a step. Anywhere
-  else (a `with:`, an `if:`, a name) an expression reads of the event only
+  job's token. A service `postgres:16` is refused with the place and the form to write; `docker
+  pull postgres:16`, then `docker inspect --format='{{index .RepoDigests 0}}' postgres:16`,
+  prints the name with its digest. A service written as that one name (`db: postgres@sha256:...`)
+  is pinned too;
+- the pull request's text, title or branch (`github.head_ref`) is read only as the value
+  of a variable of the `env:` of a job or a step, in the `if:` of a job or a step, or in the
+  group of a `concurrency` (of the workflow or a job, as `group:` or as its own value), which
+  GitHub only evaluates and writes into no code: `${{ github.head_ref || github.run_id }}`
+  as GitHub's guide writes a group, `!startsWith(github.head_ref, 'dependabot/')`, or
+  `github.event.pull_request.head.repo.full_name == github.repository` to skip forks. Anywhere
+  else (a `with:`, a name, a key named `if` or `concurrency` under a `with:`) an expression reads of the event only
   `github.event.action`, `github.event.number`, and of `github.event.pull_request` only
   `number`, `draft`, `head.sha`, `base.sha`, `base.ref` and `labels.*.name`, by these names:
   no index (`github.event['pull_request'].title`), no `*` but in `labels.*.name`, and not the
@@ -408,12 +415,18 @@ gives the same result). For the rest of the file it checks:
   No `run:` or `shell:` holds a `${{ }}` expression at all. The `with:` of an action holds
   only such expressions, unless the action is one of `actions/checkout`,
   `actions/upload-artifact`, `actions/download-artifact`, `actions/cache`, `actions/setup-java`,
-  `actions/setup-node`, `actions/setup-python`, `actions/setup-go` or `actions/setup-dotnet`
+  `actions/setup-python` or `actions/setup-go`
   (by owner and name, any letter case; `actions/cache/restore` is not `actions/cache`), which
   take their inputs as values: `actions/github-script` runs its `script` as JavaScript, and a
-  composite action writes `${{ inputs.x }}` into its own scripts. So do the `with:` of a job
-  that calls a workflow and the `options:` of a container or a service, which docker reads as
-  options. The names allowed there: `github.repository`, `repository_owner`, `repository_id`,
+  composite action writes `${{ inputs.x }}` into its own scripts. `actions/setup-node` is not
+  one: it writes `registry-url` and `scope` as lines of the `.npmrc` it hands to npm; nor is
+  `actions/setup-dotnet`, which hands each of its `workloads` to `dotnet workload install` as an
+  argument. So do the `with:` of a job that calls a workflow; all of a `container:` or a
+  service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),
+  which the runner joins into the command line of `docker create`, `options`, `ports` and
+  `command` without quotes; and the `working-directory` of a step or of a job's
+  `defaults: run:`, which in a job with a container the runner writes into `docker exec` as
+  `--workdir` without quotes. The names allowed there: `github.repository`, `repository_owner`, `repository_id`,
   `repository_owner_id`, `sha`, `ref`, `ref_name`, `ref_type`, `base_ref`, `run_id`,
   `run_number`, `run_attempt`, `workflow`, `job`, `event_name`, `server_url`, `api_url`,
   `graphql_url` and `workspace`; `github.event.action` and `number`; of
