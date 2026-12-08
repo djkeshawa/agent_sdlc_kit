@@ -248,9 +248,10 @@ def _pr_workflow_run(workflow, build, work, port):
             % (marks / "dollar", marks / "tick", marks / "quote"))
     image = re.search(r"^\s*SDLC_IMAGE:\s*(\S+)", text, re.M).group(1)
 
-    def job(image, base="main", workspace=ws, text_of_pr=body, host=None, event=None, leftover=None, fetch_only=False):
+    def job(image, base="main", workspace=ws, text_of_pr=body, host=None, event=None, leftover=None, fetch_only=False, lang=None):
         """The report job's run steps in order. With host, the mock holds that record of the pull request and the fetch step runs first, with
-        the values of event in place of the event's; leftover holds files already in the host's folder when the job starts."""
+        the values of event in place of the event's; leftover holds files already in the host's folder when the job starts; lang is the
+        locale the steps run in."""
         for f in (summary, log):
             if f.exists():
                 f.unlink()
@@ -262,6 +263,8 @@ def _pr_workflow_run(workflow, build, work, port):
         e = dict(env, PATH=str(bin_) + os.pathsep + env["PATH"], GITHUB_WORKSPACE=str(workspace), RUNNER_TEMP=str(temp),
                  GITHUB_STEP_SUMMARY=str(summary), GITHUB_BASE_REF=base, SDLC_PR_BODY=text_of_pr, SDLC_IMAGE=image,
                  FAKE_DOCKER_LOG=str(log), FAKE_DOCKER_IMAGE=image, FAKE_DOCKER_BUILD=str(build), FAKE_DOCKER_HOME=str(work))
+        if lang:
+            e["LC_ALL"] = lang
         codes = []
         steps = ["Make the folders outside the checkout", "Write the report"] if not fetch_only else []
         if host is not None:
@@ -448,9 +451,9 @@ def _pr_workflow_run(workflow, build, work, port):
           codes[0][0] == 0 and "::warning::sdlc pr report: pull.json could not be fetched from the host" in codes[0][1]
           and fetched() == ["commits.json", "events.json", "reviews.json"], str(codes[0]) + str(fetched()))
 
-    def refused(**values):
+    def refused(lang=None, **values):
         """Whether the fetch step, given these values of the event, asks the host for nothing, writes nothing and says why."""
-        codes, _, _ = job(WF_DIGEST, workspace=ws9, text_of_pr=honest, host=record(9, commits9, head9), event=values, fetch_only=True)
+        codes, _, _ = job(WF_DIGEST, workspace=ws9, text_of_pr=honest, host=record(9, commits9, head9), event=values, fetch_only=True, lang=lang)
         return (codes[0][0] == 0 and "::warning::sdlc pr report: the event names no repository or pull request number" in codes[0][1]
                 and host_state()["host_calls"] == [] and fetched() == [])
 
@@ -467,9 +470,27 @@ def _pr_workflow_run(workflow, build, work, port):
                           event={"github.repository": repo}, fetch_only=True)
         return codes[0][0] == 0 and "::warning::" not in codes[0][1] and fetched() == ["commits.json", "events.json", "pull.json", "reviews.json"]
 
-    good = [("acme_co/shop_2", 9), ("acme-co/shop-2", 9), ("acme.co/shop.js", 9), ("Acme9/Shop", 1234567890)]
-    check("pr workflow: a repository with _, - or . in its owner and its name, and a number of 10 digits, fetch the host's four files",
+    good = [("acme_co/shop_2", 9), ("acme-co/shop-2", 9), ("acme.co/shop.js", 9), ("Acme9/Shop", 1234567890),
+            ("abcdefghijklm-nopqrstuvwxyz/NOPQRSTUVWXYZ.ABCDEFGHIJKLM_0123456789", 9)]
+    check("pr workflow: a repository with _, - or . in its owner and its name, one with every letter and digit, and a number of 10 digits, fetch the host's four files",
           all(accepted(r, n) for r, n in good), str([g for g in good if not accepted(*g)]))
+
+    def widening():
+        """A locale of this machine in which bash's case takes a fullwidth a for [a-z], as ranges are read in many locales; or None."""
+        for lang in ("en_US.UTF-8", "de_DE.UTF-8", "C.UTF-8"):
+            r = subprocess.run(["bash", "--noprofile", "--norc", "-c", "case \uff41 in [a-z]) echo wide ;; esac"], env=dict(env, LC_ALL=lang),
+                               capture_output=True, text=True)
+            if r.stdout.strip() == "wide":
+                return lang
+        return None
+
+    lang = widening()
+    wide = ["\uff41cme/shop", "acme/\u017fhop", "acme/\u0283op", "acme/shop\u0661"]
+    check("pr workflow: in a locale whose ranges take in other letters and digits, a repository or a number with one of them fetches nothing",
+          lang is None or all(refused(lang, **{"github.repository": r}) for r in wide) and refused(lang, **{"github.event.pull_request.number": "\u0661"}),
+          "locale %s: %s" % (lang, [r for r in wide if lang and not refused(lang, **{"github.repository": r})]))
+    if lang is None:
+        print("note: no locale of this machine widens ranges, so the check of the fetch step's characters in such a locale shows nothing here")
 
     commits10, head10, ws10 = pull_request(10, 101)
     big = record(10, commits10, head10, comments=149, labels=120)

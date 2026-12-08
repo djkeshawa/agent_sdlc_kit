@@ -17,5 +17,10 @@
 # 2026-12-08): the rule that reads the file's text, comments too, its planted faults and allowed
 # changes, quoted values over lines, NEL, LS and PS, a line ..., a key that is an expression,
 # the token and the whole context in capitals, and a rule outside RULES that catches nothing
-# (these need no node; without node 3145 run). One line with digits only.
-3295
+# (these need no node; without node 3145 run). Then 59 more of that lint (3320 to 3379, not as
+# root, on 2026-12-08): anchors, aliases and tags, keys in quotes, a # after a quote, the event
+# read by an index or whole, env places, faults after the report job, a rule that cannot read the
+# file, the line that says where, and every allowed change once more in the file with the report
+# job first and its runs-on a list (these need no node: computed, 3204 run without it). One line
+# with digits only.
+3354

@@ -329,19 +329,31 @@ gives the same result). For the rest of the file it checks:
   in single quotes or in a comment after the value. And no key or value in quotes opens without
   closing on its own line: GitHub reads such a value on over the next lines, also a line that
   starts with `#`, which the check's reader takes as a comment. Write such a value as a `|`
-  block. No line break but `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And
-  no line `---` or `...`, also not inside a block: the check's reader drops such a line, where
-  GitHub ends the document (at the start of a line) or keeps it as a line of the block's text;
+  block. No anchor, alias or tag (`&name`, `*name`, `!tag`, `!!str`) where a value or a key
+  starts, also in `[ ]` and `{ }`: GitHub resolves them, so that `run: *r` runs a value anchored
+  elsewhere and `&c uses:` is the key `uses`, while the check's reader takes them as text. Write
+  the value out where it is used; put a value that starts with `&`, `*` or `!` in quotes, and a
+  condition such as `!cancelled()` in `${{ }}`. A `*` or `&` inside a value, as in
+  `labels.*.name` or `'**/target/*.xml'`, is not one. No key in quotes right after `-`, as in
+  `- 'uses': x` (the check's reader reads the item as one text), and no key in single quotes with
+  `''` in it. No `#` after a quote in plain text, as in `- name: Run the team's tests # a note`:
+  GitHub starts a comment at the `#`, while the check's reader takes the `'` as opening a quote
+  and reads the note as part of the name; put the note on a line of its own. No line break but
+  `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And no line `---` or `...`,
+  also not inside a block: the check's reader drops such a line, where GitHub ends the document
+  (at the start of a line) or keeps it as a line of the block's text;
 - the file's text as written, comments too, is searched, and each name found is looked up where
   the check's reader puts it: no secret (`secrets`, in any case) anywhere, and no whole `github`
   context in a `${{ }}` (read to its end as GitHub reads it, over lines) or on an `if:` line; the
   token (`github.token`, `github['token']`) only on the line `GH_TOKEN: ${{ github.token }}` that
   the reader reads as the `env:` of the report job's first step; `GH_TOKEN` and `GITHUB_TOKEN`
-  in no comment, and in the report job only on that line and in its `runs-on`; and the pull
-  request's text or title (`pull_request.body`, `pull_request.title`, in any case) only as the
-  value of a variable of an `env:`. A name in a comment, on a line the reader drops, or in a
-  value it reads otherwise than GitHub is refused, with its line: reword the comment. The word
-  GitHub in a comment is not such a name;
+  in no comment, and in the report job only on that line, as its key, and in its `runs-on`; the
+  pull request's text or title (`pull_request.body`, `pull_request.title`, in any case) only as
+  the value of a variable of the `env:` of the workflow, of a job or of a step (not an `env:`
+  under a `with:`, a container or a service); and the event read only as the last rule below
+  allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
+  GitHub is refused, with its line: reword the comment. The word GitHub in a comment is not such
+  a name;
 - it runs on `pull_request` only, never on `pull_request_target`;
 - the token is `contents: read` and nothing more, and no job asks for more than read;
 - the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
@@ -360,7 +372,13 @@ gives the same result). For the rest of the file it checks:
 - every action is pinned by a full commit id, with its version in a comment (`# v6`,
   `# v6.3` or `# v6.3.0`);
 - no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
-  step only through `env:`.
+  step only as the value of a variable of the `env:` of the workflow, a job or a step. Anywhere
+  else (a `with:`, an `if:`, a name) an expression reads of the event only
+  `github.event.action`, `github.event.number`, and of `github.event.pull_request` only
+  `number`, `draft`, `head.sha`, `base.sha`, `base.ref` and `labels.*.name`, by these names:
+  no index (`github.event['pull_request'].title`), no `*` but in `labels.*.name`, and not the
+  event or the pull request whole (`toJSON(github.event.pull_request)`). Within the value of
+  such an `env:` variable any of it may be read, as the step gets it as data.
 
 What it cannot check: it reads the file, it does not run GitHub. It reads the file with the
 kit's own YAML reader, which knows less of YAML than GitHub's: the text that reader is known to
@@ -369,7 +387,10 @@ exist, whether the runner and the image are what the file names, what your own t
 does, and anything set outside the file (repository settings, rulesets) are not seen by it.
 An action of the tests job can get the token without the file naming it: `actions/github-script`,
 for example, takes `github.token` as the default of its input `github-token`. What bounds that
-token is the job's read-only permissions, the rule above on `contents: read`.
+token is the job's read-only permissions, the rule above on `contents: read`. The rules that
+name `tests` (its checkout without a credential, its upload, the wait for `SDLC_IMAGE`) are not
+applied to a third job, and what a reusable workflow of another repository does is not seen:
+keep the file to the two jobs.
 `sdlc upgrade` does not overwrite the file, as it holds your edits: take a newer version from
 the kit by hand, and build a new image for a new version of the tool.
 
