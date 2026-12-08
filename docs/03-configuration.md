@@ -134,7 +134,7 @@ human changes. Secrets never go here: they go in `.agent/local.env` ([docs/02 st
 | `paths.ask` | Java: `pom.xml`, `.mvn/**`, `mvnw*`, DB migrations, checkstyle/spotbugs configs, `lombok.config` | edits need a human click (build, dependencies, schema) |
 | `paths.doc` | `docs/**`, `README.md`, `CHANGELOG.md` | always editable (outside protected paths) |
 | `trace.dir` | `docs/test-links` | where `<STORY>.md` links scenarios to tests |
-| `verify.ignore` | `[]` | extra globs left out of the "verified for these files" fingerprint |
+| `verify.ignore` | `[]` | extra globs left out of the "verified for these files" fingerprint (beside untracked files that a `.gitignore` names; `core.excludesFile` and `.git/info/exclude` leave nothing out) |
 | `analyse.output` | `docs/agent/project-profile.md` | the analyst's output |
 
 ## Build and tests

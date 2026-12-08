@@ -343,7 +343,7 @@ final class QuotedNameTests {
             made &= sh(fp, "mkdir \"$(printf 'A\\357\\277\\275.java')\" && ln -s nowhere dangling");
             if (!made) {
                 NOTE.println("  (quoted name: this file system takes no name whose bytes are no UTF-8, so the fingerprint is not checked with one)");
-                for (int i = 0; i < odd.size() + 10; i++) check("quoted name: the fingerprint with names that are no UTF-8", true);
+                for (int i = 0; i < odd.size() + 12; i++) check("quoted name: the fingerprint with names that are no UTF-8", true);
                 return;
             }
             String print = Verify.fingerprint();
@@ -387,6 +387,8 @@ final class QuotedNameTests {
         if (Proc.WINDOWS) {
             check("quoted name: sdlc verify under LANG=C passes with names that are no UTF-8, and its fingerprint is the one of a UTF-8 locale", true);
             check("quoted name: config apply under LANG=C refuses café.agent.md for the locale, not as a control character, and writes no agent", true);
+            check("quoted name: sdlc verify under LANG=C passes in a linked worktree of a repository under café-main, and its print is current", true);
+            check("quoted name: under LANG=C an edit beyond a link named café moves the print", true);
             return;
         }
         // The classes of this run: .agent/Sdlc.java loads them from its build folder, not from the class path.
@@ -420,6 +422,38 @@ final class QuotedNameTests {
         check("quoted name: config apply under LANG=C refuses café.agent.md for the locale, not as a control character, and writes no agent",
                 !apply.startsWith("0 ") && apply.contains("LANG=C.UTF-8") && !apply.contains("control character") && !Files.exists(fp.resolve(".claude/agents")));
         delete(fp.resolve(".github"));
+        // A linked worktree of a repository in a folder named café-main: git gives that path, which Java under LANG=C cannot spell.
+        Path top = Files.createTempDirectory("sdlc-worktree").toRealPath();
+        try {
+            Path main = top.resolve("café-main");
+            write(main, ".agent/sdlc.yml", YML + "build:\n  verify: \"true\"\n");
+            write(main, ".gitignore", ".sdlc/\n");
+            write(main, "README.md", "# demo\n");
+            git(main, "init", "-q", "-b", "develop");
+            commit(main, "chore(PROJ-1): the base");
+            Path linked = top.resolve("wt-ascii");
+            git(main, "worktree", "add", "-q", "-b", "feature/PROJ-1-wt", linked.toString());
+            String verified = underC(linked, cp, "verify");
+            Ctx.init(linked);
+            boolean current = Verify.current();
+            Ctx.init(fp);
+            check("quoted name: sdlc verify under LANG=C passes in a linked worktree of a repository under café-main, and its print is current",
+                    verified.startsWith("0 ") && verified.contains("VERIFY PASSED") && current);
+            // A tracked folder named café turned into a link out of the repository: under LANG=C Java cannot spell it, so git finds the
+            // link, and the file is still read through it.
+            write(linked, "café/f1.txt", "one\n");
+            write(linked, "café/f2.txt", "two\n");
+            commit(linked, "chore(PROJ-1): files under café");
+            Path real = top.resolve("real");
+            boolean moved = sh(linked, "d=\"$(printf 'caf\\303\\251')\" && mv \"$d\" '" + real + "' && ln -s '" + real + "' \"$d\"");
+            String again = underC(linked, cp, "verify");
+            Files.writeString(real.resolve("f2.txt"), "changed\n");
+            String status = underC(linked, cp, "status");
+            check("quoted name: under LANG=C an edit beyond a link named café moves the print (" + status.lines().filter(l -> l.contains("verified")).toList() + ")",
+                    moved && again.contains("VERIFY PASSED") && status.contains("verified for the current files: no"));
+        } finally {
+            delete(top);
+        }
         delete(copy);
     }
 

@@ -58,22 +58,28 @@ public record Proc(int code, String out, String err) {
     }
 
     // A program whose input and output are bytes, not text: file names exactly as git holds them, whatever their encoding.
-    public record Raw(int code, byte[] out) {
+    public record Raw(int code, byte[] out, byte[] err) {
         public Raw {
             out = out.clone();
+            err = err.clone();
         }
 
         @Override
         public byte[] out() {
             return out.clone();
         }
+
+        @Override
+        public byte[] err() {
+            return err.clone();
+        }
     }
 
     public static Raw raw(Path dir, java.util.Map<String, String> env, byte[] stdin, int timeoutSeconds, String... cmd) {
         Ran r = launch(dir, env, stdin, timeoutSeconds, maxOutput, 0, null, null, cmd);
-        if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0]);
-        if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0]);
-        return new Raw(r.code(), r.out().bytes());
+        if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0], new byte[0]);
+        if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0], new byte[0]);
+        return new Raw(r.code(), r.out().bytes(), r.err().bytes());
     }
 
     private record Ran(int code, Kept out, Kept err, String error) {}
