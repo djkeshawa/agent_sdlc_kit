@@ -80,6 +80,61 @@ final class SelfTestRunner implements Runner {
         Runners.deleteTree(checkout.resolve(".built"));
     }
 
+    static final java.util.concurrent.atomic.AtomicInteger measured = new java.util.concurrent.atomic.AtomicInteger();
+
+    @Override
+    public boolean measuresLines() {
+        return true;
+    }
+
+    // A stand-in for the JaCoCo run: the module's lines.xml is the report; lines.how plants what a real run can meet.
+    @Override
+    public String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {
+        measured.incrementAndGet();
+        Path dir = checkout.resolve(module);
+        try {
+            String how = Files.isRegularFile(dir.resolve("lines.how")) ? Files.readString(dir.resolve("lines.how")).strip() : "";
+            switch (how) {
+                case "throw" -> throw new IllegalStateException("planted in the measurement");
+                case "error" -> throw new StackOverflowError();
+                case "timeout" -> {
+                    return "the run timed out after " + timeoutSeconds + " s";
+                }
+                case "lock" -> {
+                    // a run that leaves a folder nobody can walk in the copy
+                    Path locked = dir.resolve("target/locked");
+                    sdlc.util.Fs.makeParent(locked.resolve("inner/x"));
+                    Files.writeString(locked.resolve("inner/x"), "x");
+                    if (!locked.toFile().setExecutable(false) || !locked.toFile().setReadable(false)) return "the stand-in could not lock its folder";
+                }
+                default -> {
+                }
+            }
+            Path folder = dir.resolve("target/site/jacoco"), report = folder.resolve("jacoco.xml");
+            if (how.equals("link")) {
+                Path away = Files.createTempDirectory("sdlc-lines-away");
+                away.toFile().deleteOnExit();
+                Files.copy(dir.resolve("lines.xml"), away.resolve("jacoco.xml"));
+                away.resolve("jacoco.xml").toFile().deleteOnExit();
+                Runners.deleteTree(folder);
+                sdlc.util.Fs.makeParent(folder);
+                Files.createSymbolicLink(folder, away);
+            } else if (Files.isRegularFile(dir.resolve("lines.xml"))) {
+                // @SESSION@ in lines.xml and lines.log is the session id the check gave this run
+                sdlc.util.Fs.makeParent(report);
+                Files.writeString(report, Files.readString(dir.resolve("lines.xml")).replace("@SESSION@", session));
+            }
+            // lines.log stands for Maven's log of the run (@EXEC@ is the check's own data file); the same reader as for Maven reads it
+            if (!Files.isRegularFile(dir.resolve("lines.log"))) return null;
+            String exec = dir.resolve("sdlc-lines/jacoco.exec").toString();
+            Lines.Log log = new Lines.Log();
+            for (String line : Files.readAllLines(dir.resolve("lines.log"))) log.accept(line.replace("@EXEC@", exec).replace("@SESSION@", session), true);
+            return Lines.observed(log, exec, session, !how.equals("no-data"), Files.isRegularFile(report), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, "the stand-in wrote no data");
+        } catch (IOException e) {
+            return "the stand-in could not write its report (" + e.getMessage() + ")";
+        }
+    }
+
     @Override
     public boolean runsAlone() {
         return true;
