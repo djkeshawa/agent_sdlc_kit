@@ -148,16 +148,20 @@ public final class Hooks {
     static int stop(HookFormat format, Sync sync) {
         syncQuietly(sync);
         if (!hasCodeChanges()) return 0;
-        String fp = Verify.fingerprint();
-        if (fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
+        sdlc.workflow.Fingerprint.Print p = Verify.print();
+        if (p.known() && p.hash().equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
+        // A print that cannot be made is new each time; its blocks count under one name, so they too end after maxStopBlocks.
+        String key = p.known() ? p.hash() : "unknown";
         Map<String, Object> blocks = Store.read(Ctx.work("stop-blocks.json"));
-        int count = blocks.get(fp) instanceof Double d ? d.intValue() : 0;
+        int count = blocks.get(key) instanceof Double d ? d.intValue() : 0;
         if (count >= Ctx.cfg.num("guard.maxStopBlocks", 3)) return 0;
         blocks.clear();
-        blocks.put(fp, count + 1);
+        blocks.put(key, count + 1);
         Store.write(Ctx.work("stop-blocks.json"), blocks);
-        String reason = "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, "
-                + "and only then finish. Report the result with the command output.";
+        String reason = p.known() ? "The code changed since the last passing build. Run `java .agent/Sdlc.java verify` now, fix every failure, "
+                + "and only then finish. Report the result with the command output."
+                : "The build fingerprint cannot be made (" + p.problem() + "), so no build counts as current. Run `java .agent/Sdlc.java verify`, "
+                        + "fix what it reports, and only then finish. Report the result with the command output.";
         System.out.println(Json.write(format.block(reason)));
         return 0;
     }

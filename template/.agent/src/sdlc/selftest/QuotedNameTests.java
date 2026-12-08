@@ -343,7 +343,7 @@ final class QuotedNameTests {
             made &= sh(fp, "mkdir \"$(printf 'A\\357\\277\\275.java')\" && ln -s nowhere dangling");
             if (!made) {
                 NOTE.println("  (quoted name: this file system takes no name whose bytes are no UTF-8, so the fingerprint is not checked with one)");
-                for (int i = 0; i < odd.size() + 12; i++) check("quoted name: the fingerprint with names that are no UTF-8", true);
+                for (int i = 0; i < odd.size() + 14; i++) check("quoted name: the fingerprint with names that are no UTF-8", true);
                 return;
             }
             String print = Verify.fingerprint();
@@ -374,6 +374,7 @@ final class QuotedNameTests {
                     && "\"a\\012\\\\b\\\"\\015\"".equals(new String(GitQuote.line("a\n\\b\"\r".getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8))
                     && "a\n\\b\"\r".equals(GitQuote.unquote(new String(GitQuote.line("a\n\\b\"\r".getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8)))
                     && "\"\\\"q\\\"\"".equals(new String(GitQuote.line("\"q\"".getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8)));
+            skipped(fp);
             lockedLocale(fp);
         } finally {
             Ctx.init(repo);
@@ -381,11 +382,26 @@ final class QuotedNameTests {
         }
     }
 
+    // A name git update-index skips (.Git/x) beside one Java cannot spell and git cannot open (its bytes are no UTF-8, mode 000):
+    // where git stops, each name gets its own answer, so the skipped file still counts and the other gets a fixed mark.
+    private static void skipped(Path fp) throws IOException {
+        boolean made = sh(fp, "mkdir -p .Git && printf '1\\n' > .Git/app.properties && printf 'x\\n' > \"$(printf '.Gitz\\377')\" && chmod 000 \"$(printf '.Gitz\\377')\"");
+        boolean shut = made && !sh(fp, "cat \"$(printf '.Gitz\\377')\"");
+        if (!shut) NOTE.println("  (quoted name: no unreadable file with a name that is no UTF-8 could be made here, so git's stop at one is not checked)");
+        String before = Verify.fingerprint();
+        sh(fp, "printf '2\\n' > .Git/app.properties");
+        String after = Verify.fingerprint();
+        check("quoted name: an edit of .Git/app.properties beside an unreadable .Gitz\\377 moves the fingerprint, which holds after",
+                !shut || !before.startsWith("unknown") && !after.equals(before) && after.equals(Verify.fingerprint()));
+        sh(fp, "chmod 644 \"$(printf '.Gitz\\377')\" && rm -f \"$(printf '.Gitz\\377')\" && rm -rf .Git");
+    }
+
     // LANG=C: Java there can spell no name beyond ASCII, and the fingerprint never needs to. sdlc verify passes, and what it stored
     // is current to this process, which reads names as UTF-8.
     private static void lockedLocale(Path fp) throws IOException {
         if (Proc.WINDOWS) {
             check("quoted name: sdlc verify under LANG=C passes with names that are no UTF-8, and its fingerprint is the one of a UTF-8 locale", true);
+            check("quoted name: under LANG=C an edit of .Git/app.properties beside an unreadable café-like name is seen", true);
             check("quoted name: config apply under LANG=C refuses café.agent.md for the locale, not as a control character, and writes no agent", true);
             check("quoted name: sdlc verify under LANG=C passes in a linked worktree of a repository under café-main, and its print is current", true);
             check("quoted name: under LANG=C an edit beyond a link named café moves the print", true);
@@ -416,6 +432,16 @@ final class QuotedNameTests {
         boolean passed = out.startsWith("0 ") && out.contains("VERIFY PASSED");
         if (!passed) NOTE.println("  (quoted name: sdlc verify under LANG=C said: " + oneLineOf(out.strip()) + ")");
         check("quoted name: sdlc verify under LANG=C passes with names that are no UTF-8, and its fingerprint is the one of a UTF-8 locale", passed && Verify.current());
+        // Under LANG=C a UTF-8 name Java cannot spell, unreadable, beside .Git/app.properties that git update-index skips.
+        boolean shut = sh(fp, "mkdir -p .Git && printf '1\\n' > .Git/app.properties && n=\"$(printf '.Gitz\\303\\251')\" && printf 'x\\n' > \"$n\" && chmod 000 \"$n\" && ! cat \"$n\"");
+        String skipped = underC(fp, cp, "verify");
+        boolean same = Verify.current();
+        sh(fp, "printf '2\\n' > .Git/app.properties");
+        String seen = underC(fp, cp, "status");
+        check("quoted name: under LANG=C an edit of .Git/app.properties beside an unreadable café-like name is seen, and the print is the UTF-8 one ("
+                + seen.lines().filter(l -> l.contains("verified")).toList() + ")", !shut || skipped.contains("VERIFY PASSED") && same
+                && seen.contains("verified for the current files: no"));
+        sh(fp, "n=\"$(printf '.Gitz\\303\\251')\" && chmod 644 \"$n\" && rm -f \"$n\" && rm -rf .Git");
         // A name in UTF-8 that Java under LANG=C reads with U+FFFD: config apply refuses it for the locale and says how to run it.
         write(fp, ".github/agents/café.agent.md", LineBreakNameTests.AGENT);
         String apply = underC(fp, cp, "config", "apply");

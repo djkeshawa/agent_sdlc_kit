@@ -1,0 +1,592 @@
+package sdlc.workflow;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+import sdlc.core.Ctx;
+import sdlc.util.GitQuote;
+import sdlc.util.Glob;
+import sdlc.util.Proc;
+
+// The files a build reads, as git would store them. git puts each into an index of a git folder of our own (--info-only stores no
+// object), and the print is the mode, hash and name that index holds. That folder's config and info/attributes are ours, and git
+// reads no config of the user or the system, so no setting (stat trust, a filter, autocrlf, ident, file mode) changes what is read.
+// The index of the last print is kept in .sdlc and only its stat data is reused, under our own config; an entry whose file changed
+// in the second the print was made is spoiled first, so a same-size edit with the old file time is read again. Java keeps every
+// name as git's bytes and decides how each is read before git runs: where it cannot spell a name, git reads it alone and says
+// why it stopped. On any failure, or when unsure, no print matches: no build counts as current for files git did not see.
+public final class Fingerprint {
+    // The kit's own state and output: never part of the print.
+    private static final List<String> ALWAYS = List.of(".sdlc/**", ".agent/.build/**");
+    // Build output and logs: left out when untracked; a tracked file there is code like any other.
+    private static final List<String> UNTRACKED = List.of("**/target/**", "**/build/**", "**/.gradle/**", "**/out/**", "**/node_modules/**", "**/dist/**",
+            "**/coverage/**", "**/.next/**", ".idea/**", "**/*.log", "**/*.iml");
+    // What the build reads whatever excludes of the user say: build files, and code where it is no editor or tool litter.
+    private static final List<String> BUILD = List.of("**/pom.xml", ".mvn/**", "mvnw", "mvnw.cmd", "**/build.gradle", "**/build.gradle.kts", "**/settings.gradle",
+            "**/settings.gradle.kts", "**/gradle.properties", "gradle/**", "gradlew", "gradlew.bat", "**/package.json", "**/package-lock.json", "**/yarn.lock",
+            "**/pnpm-lock.yaml", "**/tsconfig*.json", "**/Makefile", "**/Dockerfile", "**/requirements*.txt", "**/pyproject.toml", "**/setup.py", "**/setup.cfg",
+            "**/go.mod", "**/go.sum", "**/Cargo.toml", "**/Cargo.lock", "**/*.csproj", "**/*.sln");
+    private static final List<String> SOURCES = List.of("**/*.{java,kt,kts,groovy,scala,clj,js,jsx,ts,tsx,mjs,cjs,vue,svelte,py,go,rs,cs,c,h,cc,cpp,hpp,rb,php,swift,sql}");
+    private static final List<String> LITTER_SUFFIXES = List.of("~", ".swp", ".swo", ".swn", ".swx", ".tmp", ".bak", ".orig", ".rej");
+    private static final Set<String> LITTER_NAMES = Set.of(".DS_Store", "Thumbs.db", "desktop.ini");
+    private static final Set<String> LITTER_FOLDERS = Set.of("__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache");
+    private static final String PREFIX = "sdlc-verify-git";
+    private static final int MAX_ALONE = 200;
+    private static final long STALE_MILLIS = 60 * 60 * 1000L;
+    private static final String OWN_CONFIG = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfileMode = true\n\tsymlinks = true\n\tignoreCase = false\n"
+            + "\tprecomposeUnicode = false\n\tprotectNTFS = false\n\tprotectHFS = false\n\tautocrlf = false\n\tsafecrlf = false\n\tfsmonitor = false\n"
+            + "\tuntrackedCache = false\n\tsplitIndex = false\n\tcheckStat = default\n\ttrustctime = true\n\tignoreStat = false\n\tsparseCheckout = false\n"
+            + "\tbigFileThreshold = 2000m\n[index]\n\tversion = 2\n\tsparse = false\n\tskipHash = false\n\trecordEndOfIndexEntries = false\n"
+            + "\trecordOffsetTable = false\n[feature]\n\tmanyFiles = false\n";
+    private static final java.nio.charset.Charset NAMES = names();
+
+    // Where the throwaway git folders go; null: the system's temporary folder. The self tests set it.
+    public static volatile Path tempRoot;
+
+    private Fingerprint() {}
+
+    // hash: the print; built: the names a commit must hold, as they are, to be what was built (the tracked files and the untracked
+    // ones the build reads); lines: each name's line; problem: why no print could be made (hash is then random).
+    public record Print(String hash, SortedSet<byte[]> built, SortedMap<byte[], String> lines, String problem) {
+        public boolean known() {
+            return problem == null;
+        }
+    }
+
+    private record Run(Path own, Map<String, String> mine, Map<String, String> real, long deadline, int budget) {}
+
+    private interface Body<T> {
+        T apply(Run run) throws IOException;
+    }
+
+    public static Print make(int budgetSeconds) {
+        return own(budgetSeconds, Fingerprint::print, e -> unknown("the fingerprint could not be made (" + e + ")"));
+    }
+
+    // Which of the print's built files the commit does not hold as they are: up to five names and how many more, "" for none, null
+    // when git cannot say. A file whose bytes are not the commit's blob still matches where git would store it so: its line ends
+    // turned by the work tree's .gitattributes (text, eol; no filter, ident or encoding), or a Git LFS pointer to exactly its bytes.
+    public static String differs(String commit, Print p, int budgetSeconds) {
+        return own(budgetSeconds, run -> compare(run, commit, p), e -> null);
+    }
+
+    // A throwaway git folder for the body, removed after it, also when the JVM is stopped; old ones of a killed run are swept.
+    private static <T> T own(int budgetSeconds, Body<T> body, java.util.function.Function<Exception, T> failed) {
+        long deadline = System.nanoTime() + budgetSeconds * 1_000_000_000L;
+        Path own = null;
+        Thread cleanup = null;
+        try {
+            Path temp = tempRoot != null ? tempRoot : Path.of(System.getProperty("java.io.tmpdir"));
+            own = Files.createTempDirectory(temp, PREFIX);
+            sweep(temp, own);
+            Path dir = own;
+            cleanup = new Thread(() -> {
+                ProcessHandle.current().descendants().forEach(ProcessHandle::destroyForcibly);
+                remove(dir);
+            });
+            Runtime.getRuntime().addShutdownHook(cleanup);
+            Files.createDirectories(own.resolve("objects"));
+            Files.createDirectories(own.resolve("refs"));
+            Files.createDirectories(own.resolve("info"));
+            Files.writeString(own.resolve("HEAD"), "ref: refs/heads/fingerprint\n");
+            Files.writeString(own.resolve("config"), OWN_CONFIG);
+            return body.apply(new Run(own, ownEnv(own), env(Map.of("GIT_INDEX_FILE", "", "GIT_NO_REPLACE_OBJECTS", "1")), deadline, budgetSeconds));
+        } catch (IOException | RuntimeException e) {
+            return failed.apply(e);
+        } finally {
+            if (cleanup != null) {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(cleanup);
+                } catch (IllegalStateException ignored) {
+                }
+            }
+            if (own != null) remove(own);
+        }
+    }
+
+    // The environment git runs in for our own folder: its config and index, no other config, messages in English.
+    public static Map<String, String> ownEnv(Path own) {
+        Map<String, String> mine = env(Map.of("GIT_DIR", own.toString(), "GIT_INDEX_FILE", own.resolve("index").toString(), "GIT_WORK_TREE", "",
+                "GIT_COMMON_DIR", "", "GIT_OBJECT_DIRECTORY", "", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "", "GIT_ATTR_SOURCE", "", "GIT_CONFIG_NOSYSTEM", "1",
+                "GIT_ATTR_NOSYSTEM", "1"));
+        mine.put("LC_ALL", "C");
+        mine.put("LANGUAGE", "");
+        mine.put("HOME", own.toString());
+        mine.put("XDG_CONFIG_HOME", own.toString());
+        return mine;
+    }
+
+    // The config of the own folder: git reads no other.
+    public static String config() {
+        return OWN_CONFIG;
+    }
+
+    private static String compare(Run run, String commit, Print p) throws IOException {
+        Proc.Raw r = git(run, run.real(), null, "ls-tree", "-r", "-z", "--full-tree", commit);
+        if (r.code() != 0) return null;
+        List<String> user = Ctx.cfg.list("verify.ignore");
+        TreeMap<byte[], String[]> tree = new TreeMap<>(Arrays::compareUnsigned);
+        for (byte[] entry : split(r.out())) {
+            int tab = indexOf(entry, (byte) '\t', 0);
+            if (tab < 0) return null;
+            String[] f = new String(entry, 0, tab, StandardCharsets.US_ASCII).split(" ");
+            if (f.length != 3 || f[1].equals("commit")) continue;
+            byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+            String text = GitQuote.name(name);
+            if (!Glob.any(ALWAYS, text) && !Glob.any(user, text)) tree.put(name, f);
+        }
+        TreeSet<byte[]> names = new TreeSet<>(p.built());
+        names.addAll(tree.keySet());
+        List<String> differ = new ArrayList<>();
+        List<byte[]> odd = new ArrayList<>();
+        for (byte[] name : names) {
+            String[] t = tree.get(name);
+            String w = p.built().contains(name) ? p.lines().get(name) : null;
+            if (t == null || w == null) {
+                differ.add(GitQuote.name(name));
+                continue;
+            }
+            String[] f = w.split(" ");
+            boolean file = t[0].startsWith("100");
+            if (w.equals(t[0] + " " + t[2] + " 0") || file && f[0].equals("read") && f[1].equals(t[2])) continue;
+            if (file && (f[0].equals(t[0]) && f.length == 3 || f[0].equals("read"))) odd.add(name);
+            else differ.add(GitQuote.name(name));
+        }
+        if (!odd.isEmpty()) {
+            Files.writeString(run.own().resolve("info/attributes"), "* -filter -ident -working-tree-encoding\n");
+            ByteArrayOutputStream in = new ByteArrayOutputStream();
+            for (byte[] name : odd) {
+                in.writeBytes(GitQuote.line(name));
+                in.write('\n');
+            }
+            Proc.Raw h = git(run, run.mine(), in.toByteArray(), "hash-object", "--stdin-paths");
+            String[] hashes = new String(h.out(), StandardCharsets.US_ASCII).split("\n");
+            if (h.code() != 0 || hashes.length != odd.size()) return null;
+            for (int k = 0; k < odd.size(); k++) {
+                String blob = tree.get(odd.get(k))[2];
+                if (!hashes[k].equals(blob) && !pointer(run, blob, path(odd.get(k)))) differ.add(GitQuote.name(odd.get(k)));
+            }
+        }
+        return differ.isEmpty() ? "" : String.join(", ", differ.subList(0, Math.min(5, differ.size()))) + (differ.size() > 5 ? " and " + (differ.size() - 5) + " more" : "");
+    }
+
+    // Whether the blob is a Git LFS pointer to exactly the bytes of the file: its sha256 and size.
+    private static boolean pointer(Run run, String blob, Path file) {
+        if (file == null) return false;
+        Proc.Raw size = git(run, run.real(), null, "cat-file", "-s", blob);
+        if (size.code() != 0 || !new String(size.out(), StandardCharsets.US_ASCII).strip().matches("[0-9]{1,3}")) return false;
+        Proc.Raw r = git(run, run.real(), null, "cat-file", "blob", blob);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("version https://git-lfs\\.github\\.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize ([0-9]{1,18})\n")
+                .matcher(new String(r.out(), StandardCharsets.US_ASCII));
+        if (r.code() != 0 || !m.matches()) return false;
+        try (java.io.InputStream s = Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.size(file) != Long.parseLong(m.group(2))) return false;
+            MessageDigest d = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = s.read(buf)) > 0;) d.update(buf, 0, n);
+            return HexFormat.of().formatHex(d.digest()).equals(m.group(1));
+        } catch (IOException | java.security.NoSuchAlgorithmException e) {
+            return false;
+        }
+    }
+
+    private static Print print(Run run) throws IOException {
+        Path own = run.own();
+        Files.writeString(own.resolve("info/attributes"), "* -text -eol -crlf -filter -ident -working-tree-encoding\n");
+        String inside = inside(own);
+        List<String> user = Ctx.cfg.list("verify.ignore");
+        TreeSet<byte[]> tracked = new TreeSet<>(Arrays::compareUnsigned);
+        Proc.Raw listed = git(run, run.real(), null, "ls-files", "-z", "-s");
+        if (listed.code() != 0) return failed(run, "git ls-files", listed);
+        for (byte[] entry : split(listed.out())) {
+            int tab = indexOf(entry, (byte) '\t', 0);
+            if (tab < 0 || startsWith(entry, 0, "160000 ")) continue;
+            byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+            String text = GitQuote.name(name);
+            if (!Glob.any(ALWAYS, text) && !Glob.any(user, text)) tracked.add(name);
+        }
+        Map<String, String> empty = new HashMap<>(run.mine());
+        empty.put("GIT_INDEX_FILE", own.resolve("none").toString());
+        Proc.Raw all = git(run, empty, null, "ls-files", "-z", "-o", "--exclude-per-directory=.gitignore");
+        if (all.code() != 0) return failed(run, "git ls-files", all);
+        TreeSet<byte[]> untracked = new TreeSet<>(Arrays::compareUnsigned);
+        for (byte[] name : split(all.out())) {
+            String text = GitQuote.name(name);
+            if (name[name.length - 1] == '/' || tracked.contains(name) || Glob.any(ALWAYS, text) || Glob.any(user, text) || Glob.any(UNTRACKED, text)) continue;
+            if (inside == null || !text.startsWith(inside)) untracked.add(name);
+        }
+        if (!untracked.isEmpty()) {
+            Proc.Raw seen = git(run, run.real(), null, "ls-files", "-z", "-o", "--exclude-standard");
+            if (seen.code() != 0) return failed(run, "git ls-files", seen);
+            TreeSet<byte[]> visible = new TreeSet<>(Arrays::compareUnsigned);
+            visible.addAll(split(seen.out()));
+            untracked.removeIf(name -> !visible.contains(name) && !read(GitQuote.name(name)));
+        }
+        TreeSet<byte[]> names = new TreeSet<>(Arrays::compareUnsigned);
+        names.addAll(tracked);
+        names.addAll(untracked);
+        TreeMap<byte[], String> lines = new TreeMap<>(Arrays::compareUnsigned);
+        List<byte[]> pass = new ArrayList<>();
+        List<byte[]> side = new ArrayList<>();
+        List<byte[]> alone = new ArrayList<>();
+        Map<String, Boolean> links = new HashMap<>();
+        for (byte[] name : names) {
+            String kind = kind(name, links);
+            if (kind == null) pass.add(name);
+            else if (kind.equals("alone")) alone.add(name);
+            else if (kind.equals("side")) side.add(name);
+            else if (!kind.equals("gone")) lines.put(name, kind);
+        }
+        Path index = own.resolve("index");
+        Path cache = Ctx.work("fingerprint.index");
+        TreeSet<byte[]> given = new TreeSet<>(Arrays::compareUnsigned);
+        given.addAll(pass);
+        given.addAll(alone);
+        seed(cache, index, given);
+        Path mark = own.resolve("start");
+        Files.writeString(mark, "");
+        long start = Files.getLastModifiedTime(mark).toMillis() / 1000 - 1;
+        TreeSet<byte[]> took = new TreeSet<>(Arrays::compareUnsigned);
+        if (!pass.isEmpty()) {
+            Proc.Raw r = update(run, pass);
+            if (r.code() != 0) return failed(run, "git update-index", r);
+            boolean[] said = said(r.out(), pass);
+            for (int k = 0; k < pass.size(); k++) {
+                if (said[k]) took.add(pass.get(k));
+                else side.add(pass.get(k));
+            }
+        }
+        List<byte[]> blind = new ArrayList<>();
+        if (!alone.isEmpty()) {
+            Print stopped = alone(run, alone, took, blind, lines);
+            if (stopped != null) return stopped;
+        }
+        Print sided = sided(run, side, blind, lines);
+        if (sided != null) return sided;
+        if (Files.exists(index)) {
+            Proc.Raw held = git(run, run.mine(), null, "ls-files", "-z", "-s");
+            if (held.code() != 0) return failed(run, "git ls-files", held);
+            for (byte[] entry : split(held.out())) {
+                int tab = indexOf(entry, (byte) '\t', 0);
+                if (tab < 0) continue;
+                byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+                if (took.contains(name) && !lines.containsKey(name)) lines.put(name, new String(entry, 0, tab, StandardCharsets.US_ASCII));
+            }
+            keep(index, cache, start);
+        }
+        TreeSet<byte[]> built = new TreeSet<>(tracked);
+        for (byte[] name : untracked) if (lines.containsKey(name) && read(GitQuote.name(name))) built.add(name);
+        return new Print(hash(lines, null), built, lines, null);
+    }
+
+    // Names this locale cannot spell: Java cannot look at them, so git takes them all at once, and where that fails, one at a time,
+    // each with its own answer. Names it ignores or that lie beyond a link go to git hash-object.
+    private static Print alone(Run run, List<byte[]> alone, TreeSet<byte[]> took, List<byte[]> blind, Map<byte[], String> lines) {
+        Proc.Raw all = update(run, alone);
+        if (all.code() == 0) {
+            boolean[] said = said(all.out(), alone);
+            for (int k = 0; k < alone.size(); k++) {
+                if (said[k]) took.add(alone.get(k));
+                else blind.add(alone.get(k));
+            }
+            return null;
+        }
+        if (all.code() != 128) return failed(run, "git update-index", all);
+        if (alone.size() > MAX_ALONE) {
+            return unknown("git update-index stopped (exit 128) at one of " + alone.size() + " file names this locale cannot spell; run under a UTF-8 locale");
+        }
+        for (byte[] name : alone) {
+            Proc.Raw one = update(run, List.of(name));
+            String err = new String(one.err(), StandardCharsets.ISO_8859_1);
+            if (one.code() == 0 && said(one.out(), List.of(name))[0]) took.add(name);
+            else if (one.code() == 0 || one.code() == 128 && err.contains("beyond a symbolic link")) blind.add(name);
+            else if (one.code() == 128 && err.contains("Permission denied")) lines.put(name, "unreadable");
+            else if (one.code() == 128 && err.contains("unsupported file type")) lines.put(name, "not a file");
+            else if (one.code() != 128 || !err.contains("is a directory")) return failed(run, "git update-index", one);
+        }
+        return null;
+    }
+
+    // Names git update-index will not take, read by git hash-object: through a link to a folder, or a name such as .Git/x. Where
+    // Java can spell the name it says first what is there: a link is the name it points to, anything but a file gets its mark.
+    private static Print sided(Run run, List<byte[]> side, List<byte[]> blind, Map<byte[], String> lines) {
+        List<byte[]> read = new ArrayList<>(blind);
+        for (byte[] name : side) {
+            Path p = path(name);
+            if (p == null) {
+                read.add(name);
+                continue;
+            }
+            try {
+                java.nio.file.attribute.BasicFileAttributes a = Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                if (a.isSymbolicLink()) lines.put(name, "link " + Verify.sha256(Files.readSymbolicLink(p).toString()));
+                else if (a.isRegularFile() && Files.isReadable(p)) read.add(name);
+                else if (a.isRegularFile()) lines.put(name, "unreadable");
+                else if (a.isOther()) lines.put(name, "not a file");
+            } catch (java.nio.file.AccessDeniedException e) {
+                lines.put(name, "unreadable");
+            } catch (IOException e) {
+                lines.put(name, "gone");
+            }
+        }
+        if (read.isEmpty()) return null;
+        Proc.Raw r = hash(run, read);
+        String[] hashes = new String(r.out(), StandardCharsets.US_ASCII).split("\n");
+        if (r.code() == 0 && hashes.length == read.size()) {
+            for (int k = 0; k < read.size(); k++) lines.put(read.get(k), "read " + hashes[k]);
+            return null;
+        }
+        if (r.code() != 128 || read.size() > MAX_ALONE) return failed(run, "git hash-object", r);
+        for (byte[] name : read) {
+            Proc.Raw one = hash(run, List.of(name));
+            String err = new String(one.err(), StandardCharsets.ISO_8859_1);
+            String out = new String(one.out(), StandardCharsets.US_ASCII).strip();
+            if (one.code() == 0 && out.length() >= 40) lines.put(name, "read " + out);
+            else if (one.code() == 128 && err.contains("Permission denied")) lines.put(name, "unreadable");
+            else if (one.code() != 128 || !err.contains("No such file")) return failed(run, "git hash-object", one);
+        }
+        return null;
+    }
+
+    // Whether a name hidden by the user's excludes is still read by the build: a build file, or code that is no editor's or tool's litter.
+    static boolean read(String name) {
+        if (Glob.any(BUILD, name) || Glob.any(Ctx.cfg.list("paths.ask"), name)) return true;
+        String[] parts = name.split("/");
+        String base = parts[parts.length - 1];
+        for (int i = 0; i < parts.length - 1; i++) if (LITTER_FOLDERS.contains(parts[i])) return false;
+        if (LITTER_NAMES.contains(base) || base.startsWith("#")) return false;
+        for (String suffix : LITTER_SUFFIXES) if (base.endsWith(suffix)) return false;
+        return Glob.any(SOURCES, name) || Glob.any(Ctx.cfg.list("paths.code"), name);
+    }
+
+    // Keeps the index for the next print, after spoiling every entry whose file changed in the second git read it (or later): git
+    // compares times in whole seconds, and an edit in that same second would keep the size and could put the old time back.
+    private static void keep(Path index, Path cache, long start) {
+        try {
+            byte[] bytes = Files.readAllBytes(index);
+            if (!IndexFile.spoil(bytes, start)) {
+                Files.deleteIfExists(cache);
+                return;
+            }
+            Path dir = cache.getParent();
+            if (dir == null) return;
+            Files.createDirectories(dir);
+            Path next = Files.createTempFile(dir, "fingerprint", ".index");
+            Files.write(next, bytes);
+            try {
+                Files.move(next, cache, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException e) {
+                Files.move(next, cache, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException | RuntimeException e) {
+            try {
+                Files.deleteIfExists(cache);
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    // The kept index of the last print, with the entries of the names git is given now and no other (an entry of a name now beyond
+    // a link would stand in the way of the link), its file time as it was: git reads an entry of a file changed since then again.
+    private static void seed(Path cache, Path index, Set<byte[]> given) throws IOException {
+        try {
+            if (!Files.isRegularFile(cache)) return;
+            byte[] pruned = IndexFile.prune(Files.readAllBytes(cache), given::contains);
+            if (pruned == null) return;
+            Files.write(index, pruned);
+            Files.setLastModifiedTime(index, Files.getLastModifiedTime(cache));
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(index);
+        }
+    }
+
+    // The throwaway folder seen from the work tree, by real paths (a temporary folder may be reached through a link), or null.
+    private static String inside(Path own) throws IOException {
+        Path real = own.toRealPath();
+        Path root = Ctx.root.toRealPath();
+        return real.startsWith(root) ? root.relativize(real).toString().replace('\\', '/') + "/" : null;
+    }
+
+    // Throwaway folders left by a fingerprint that was killed: ours, and older than any fingerprint may take.
+    private static void sweep(Path temp, Path own) {
+        try (java.nio.file.DirectoryStream<Path> s = Files.newDirectoryStream(temp, PREFIX + "*")) {
+            long now = System.currentTimeMillis();
+            java.nio.file.attribute.UserPrincipal me = Files.getOwner(own);
+            for (Path p : s) {
+                if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && now - Files.getLastModifiedTime(p).toMillis() > STALE_MILLIS
+                        && me.equals(Files.getOwner(p))) {
+                    remove(p);
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+        }
+    }
+
+    private static String hash(Map<byte[], String> lines, Set<byte[]> only) {
+        ByteArrayOutputStream text = new ByteArrayOutputStream();
+        lines.forEach((name, line) -> {
+            if (only != null && !only.contains(name)) return;
+            text.writeBytes(line.getBytes(StandardCharsets.US_ASCII));
+            text.write('\t');
+            text.writeBytes(GitQuote.line(name));
+            text.write('\n');
+        });
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Print failed(Run run, String what, Proc.Raw r) {
+        if (r.code() == 124) return unknown(what + " did not finish in the " + run.budget() + " s it may take (exit 124)");
+        String err = new String(r.err(), StandardCharsets.UTF_8).strip();
+        int nl = err.indexOf('\n');
+        String first = (nl < 0 ? err : err.substring(0, nl)).replaceAll("[\\p{Cntrl}]", "?");
+        return unknown(what + " failed (exit " + r.code() + ")" + (first.isEmpty() ? "" : ": " + first));
+    }
+
+    static Print unknown(String why) {
+        System.err.println("[sdlc] the build fingerprint cannot be made: " + why + ", so no build counts as current.");
+        return new Print("unknown " + java.util.UUID.randomUUID(), new TreeSet<>(Arrays::compareUnsigned), new TreeMap<>(Arrays::compareUnsigned), why);
+    }
+
+    private static void remove(Path dir) {
+        try (java.util.stream.Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+        } catch (IOException | RuntimeException ignored) {
+        }
+    }
+
+    // The environment of git: no GIT_CONFIG_* (config given on the command line or by count), and the values given.
+    private static Map<String, String> env(Map<String, String> set) {
+        Map<String, String> env = new HashMap<>();
+        List<String> keys = new ArrayList<>(System.getenv().keySet());
+        keys.addAll(Proc.ENV.keySet());
+        for (String key : keys) if (key.toUpperCase(Locale.ROOT).startsWith("GIT_CONFIG")) env.put(key, "");
+        env.putAll(set);
+        return env;
+    }
+
+    private static Proc.Raw git(Run run, Map<String, String> env, byte[] stdin, String... args) {
+        long left = (run.deadline() - System.nanoTime() + 999_999_999L) / 1_000_000_000L;
+        List<String> cmd = new ArrayList<>(List.of("git"));
+        cmd.addAll(List.of(args));
+        return Proc.raw(Ctx.root, env, stdin, (int) Math.max(0, Math.min(left, Integer.MAX_VALUE)), cmd.toArray(new String[0]));
+    }
+
+    private static Proc.Raw update(Run run, List<byte[]> names) {
+        ByteArrayOutputStream in = new ByteArrayOutputStream();
+        for (byte[] name : names) {
+            in.writeBytes(name);
+            in.write(0);
+        }
+        return git(run, run.mine(), in.toByteArray(), "update-index", "-z", "--add", "--remove", "--info-only", "--verbose", "--stdin");
+    }
+
+    private static Proc.Raw hash(Run run, List<byte[]> names) {
+        ByteArrayOutputStream in = new ByteArrayOutputStream();
+        for (byte[] name : names) {
+            in.writeBytes(GitQuote.line(name));
+            in.write('\n');
+        }
+        return git(run, run.mine(), in.toByteArray(), "hash-object", "--no-filters", "--stdin-paths");
+    }
+
+    // git update-index --verbose says add 'name' for each name it took, a gone one too, and nothing for one it ignored. Only a run
+    // that ended well is read this way.
+    private static boolean[] said(byte[] out, List<byte[]> pass) {
+        boolean[] said = new boolean[pass.size()];
+        int at = 0;
+        for (int k = 0; k < pass.size(); k++) {
+            ByteArrayOutputStream line = new ByteArrayOutputStream();
+            line.writeBytes("add '".getBytes(StandardCharsets.US_ASCII));
+            line.writeBytes(pass.get(k));
+            line.writeBytes("'\n".getBytes(StandardCharsets.US_ASCII));
+            byte[] add = line.toByteArray();
+            if (at + add.length <= out.length && Arrays.equals(out, at, at + add.length, add, 0, add.length)) {
+                said[k] = true;
+                at += add.length;
+            }
+        }
+        return said;
+    }
+
+    // What Java can tell of a name before git reads it: "alone" where this locale cannot spell it, "side" beyond a link to a folder
+    // (git refuses it), "gone", or a mark for a file that cannot be read or is no file, link or folder (a FIFO, a socket, a device).
+    // null: git reads it with the others.
+    private static String kind(byte[] name, Map<String, Boolean> links) {
+        Path p = path(name);
+        if (p == null) return "alone";
+        for (int i = indexOf(name, (byte) '/', 0); i > 0; i = indexOf(name, (byte) '/', i + 1)) {
+            Path dir = path(Arrays.copyOf(name, i));
+            if (dir == null) return "alone";
+            if (links.computeIfAbsent(dir.toString(), d -> Files.isSymbolicLink(dir))) return "side";
+        }
+        try {
+            java.nio.file.attribute.BasicFileAttributes a = Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (a.isOther()) return "not a file";
+            if (a.isDirectory()) return "gone";
+            if (a.isRegularFile() && !Files.isReadable(p)) return "unreadable";
+        } catch (java.nio.file.AccessDeniedException e) {
+            return "unreadable";
+        } catch (IOException e) {
+            return "gone";
+        }
+        return null;
+    }
+
+    private static Path path(byte[] name) {
+        if (NAMES == null) return null;
+        try {
+            return Ctx.root.resolve(NAMES.newDecoder().decode(java.nio.ByteBuffer.wrap(name)).toString());
+        } catch (java.nio.charset.CharacterCodingException | java.nio.file.InvalidPathException e) {
+            return null;
+        }
+    }
+
+    private static java.nio.charset.Charset names() {
+        try {
+            return java.nio.charset.Charset.forName(System.getProperty("sun.jnu.encoding", "UTF-8"));
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static List<byte[]> split(byte[] out) {
+        List<byte[]> names = new ArrayList<>();
+        for (int from = 0, end; from < out.length; from = end + 1) {
+            end = indexOf(out, (byte) 0, from);
+            if (end < 0) end = out.length;
+            if (end > from) names.add(Arrays.copyOfRange(out, from, end));
+        }
+        return names;
+    }
+
+    private static int indexOf(byte[] bytes, byte b, int from) {
+        for (int i = from; i < bytes.length; i++) if (bytes[i] == b) return i;
+        return -1;
+    }
+
+    private static boolean startsWith(byte[] bytes, int at, String prefix) {
+        byte[] p = prefix.getBytes(StandardCharsets.US_ASCII);
+        return bytes.length >= at + p.length && Arrays.equals(bytes, at, at + p.length, p, 0, p.length);
+    }
+}

@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import sdlc.core.Config;
 import sdlc.core.Ctx;
@@ -50,6 +51,9 @@ final class FingerprintTests {
             settings(repo, posix);
             writes(repo);
             linked(repo, posix);
+            isolated(repo, posix);
+            cached(repo);
+            temp(repo, posix);
             sparse(repo, posix);
         } finally {
             Verify.gitSeconds = savedSeconds;
@@ -95,14 +99,27 @@ final class FingerprintTests {
         check("fingerprint: files ignored by git or left out by the fingerprint do not move it", base.equals(Verify.fingerprint()));
         for (String dir : List.of("ignored", "target", PAY + "out")) delete(repo.resolve(dir));
         Files.delete(repo.resolve("debug.log"));
-        write(repo, "target/kept.txt", "x\n");
-        git(repo, "add", "target/kept.txt");
-        String kept = Verify.fingerprint();
-        write(repo, "target/kept.txt", "y\n");
-        String edited = Verify.fingerprint();
-        git(repo, "rm", "-q", "-f", "--cached", "target/kept.txt");
-        delete(repo.resolve("target"));
-        check("fingerprint: a tracked file under a folder the fingerprint leaves out (target/) does not move it", kept.equals(edited) && !kept.startsWith("unknown"));
+        // The folders left out are for untracked build output: a tracked file there (a package named build, a kept fixture) is code.
+        boolean moved = true;
+        for (String name : List.of("target/kept.txt", PAY + "build/K.java", PAY + "out/O.java")) {
+            write(repo, name, "x\n");
+            git(repo, "add", name);
+            String kept = Verify.fingerprint();
+            write(repo, name, "y\n");
+            String edited = Verify.fingerprint();
+            git(repo, "rm", "-q", "-f", "--cached", name);
+            moved &= !kept.equals(edited) && !kept.startsWith("unknown");
+        }
+        for (String dir : List.of("target", PAY + "build", PAY + "out")) delete(repo.resolve(dir));
+        check("fingerprint: a tracked file under target/, build/ or out/ moves it (those folders are left out only when untracked)", moved);
+        write(repo, ".sdlc/notes.txt", "x\n");
+        git(repo, "add", "-f", ".sdlc/notes.txt");
+        String state = Verify.fingerprint();
+        write(repo, ".sdlc/notes.txt", "y\n");
+        boolean still = state.equals(Verify.fingerprint());
+        git(repo, "rm", "-q", "-f", "--cached", ".sdlc/notes.txt");
+        Files.delete(repo.resolve(".sdlc/notes.txt"));
+        check("fingerprint: the kit's own .sdlc stays out, tracked or not", still && !state.startsWith("unknown"));
     }
 
     // A FIFO, a link to one and a tracked file turned into one: none is opened, so the print comes at once, and a later change still moves it.
@@ -262,21 +279,7 @@ final class FingerprintTests {
             delete(home);
         }
         check("fingerprint: a clean filter in the user's git config does not hide a change", !hidden.equals(shown) && !hidden.startsWith("unknown"));
-        Path list = repo.resolve(".git/hide-java");
-        Files.writeString(list, "*.java\n");
-        git(repo, "config", "core.excludesFile", list.toString());
-        Files.writeString(repo.resolve(".git/info/exclude"), "*.kt\n");
-        String excluded = Verify.fingerprint();
-        write(repo, PAY + "New.java", "package demo.pay;\nclass New {}\n");
-        write(repo, PAY + "New.kt", "package demo.pay\n");
-        String seen = Verify.fingerprint();
-        Files.delete(repo.resolve(PAY + "New.kt"));
-        String seenJava = Verify.fingerprint();
-        Files.delete(repo.resolve(PAY + "New.java"));
-        git(repo, "config", "--unset", "core.excludesFile");
-        Files.writeString(repo.resolve(".git/info/exclude"), "");
-        check("fingerprint: core.excludesFile and .git/info/exclude leave no new file out, only .gitignore does", !excluded.equals(seen) && !seenJava.equals(seen)
-                && !seenJava.equals(excluded));
+        excludes(repo);
         if (!posix) {
             for (int i = 0; i < 2; i++) check("fingerprint: core.fileMode=false, in config or in GIT_CONFIG_*, leaves a mode change seen", true);
             return;
@@ -304,6 +307,44 @@ final class FingerprintTests {
         check("fingerprint: core.fileMode=false in GIT_CONFIG_* leaves a mode change seen", !plain.equals(executable));
     }
 
+    // The user's excludes (core.excludesFile, .git/info/exclude) leave out editor and tool litter, but never code or a build file:
+    // an agent cannot hide a new source file by excluding it.
+    private static void excludes(Path repo) throws IOException {
+        Path list = repo.resolve(".git/hide");
+        Files.writeString(list, "*.java\n*.swp\nbin/\n__pycache__/\npom.xml\nnotes.md\n");
+        git(repo, "config", "core.excludesFile", list.toString());
+        Files.writeString(repo.resolve(".git/info/exclude"), "*.kt\n*~\n");
+        String base = Verify.fingerprint();
+        write(repo, PAY + ".In.java.swp", "swap\n");
+        write(repo, PAY + "In.java~", "backup\n");
+        write(repo, "bin/demo/In.class", "cafebabe\n");
+        write(repo, "src/main/python/__pycache__/m.cpython.pyc", "pyc\n");
+        write(repo, "notes.md", "notes\n");
+        String litter = Verify.fingerprint();
+        Map<String, String> code = new java.util.LinkedHashMap<>();
+        code.put(PAY + "New.java", "package demo.pay;\nclass New {}\n");
+        code.put(PAY + "New.kt", "package demo.pay\n");
+        code.put("pom.xml", "<project/>\n");
+        code.put(PAY + "notes.md", "read by the build\n");
+        boolean counted = true;
+        String last = litter;
+        List<String> missed = new ArrayList<>();
+        for (Map.Entry<String, String> e : code.entrySet()) {
+            write(repo, e.getKey(), e.getValue());
+            String next = Verify.fingerprint();
+            if (next.equals(last) || next.startsWith("unknown")) missed.add(e.getKey());
+            last = next;
+        }
+        for (String name : List.of(PAY + ".In.java.swp", PAY + "In.java~", "notes.md", "pom.xml")) Files.delete(repo.resolve(name));
+        for (String name : code.keySet()) Files.deleteIfExists(repo.resolve(name));
+        delete(repo.resolve("bin"));
+        delete(repo.resolve("src/main/python"));
+        git(repo, "config", "--unset", "core.excludesFile");
+        Files.writeString(repo.resolve(".git/info/exclude"), "");
+        check("fingerprint: swap files, backups, bin/ and __pycache__/ the user's excludes name leave it as it was", base.equals(litter) && !base.startsWith("unknown"));
+        check("fingerprint: the user's excludes hide no new source file, build file or file under src/ (" + missed + ")", missed.isEmpty() && counted);
+    }
+
     // The fingerprint writes nothing into the repository: no object, and the index stays as it was.
     private static void writes(Path repo) throws IOException {
         write(repo, "notes.txt", "untracked\n");
@@ -329,7 +370,7 @@ final class FingerprintTests {
     // through it in one run, and an edit through the link moves the print. Names git will not take (.Git) are read the same way.
     private static void linked(Path repo, boolean posix) throws IOException {
         if (!posix) {
-            for (int i = 0; i < 4; i++) check("fingerprint: files beyond a link to a folder", true);
+            for (int i = 0; i < 5; i++) check("fingerprint: files beyond a link to a folder", true);
             return;
         }
         sh(repo, "mkdir -p lots && for i in $(seq 1 400); do echo $i > lots/f$i.txt; done");
@@ -341,7 +382,7 @@ final class FingerprintTests {
         String linked = Verify.fingerprint();
         long millis = (System.nanoTime() - start) / 1_000_000;
         Proc.watch(null);
-        check("fingerprint: 400 tracked files beyond a link to a folder cost no git run each (" + runs.size() + " runs, " + millis + " ms)", runs.size() <= 6
+        check("fingerprint: 400 tracked files beyond a link to a folder cost no git run each (" + runs.size() + " runs, " + millis + " ms)", runs.size() <= 8
                 && millis < 10000 && !linked.startsWith("unknown") && linked.equals(Verify.fingerprint()));
         write(repo, "real/f7.txt", "changed\n");
         check("fingerprint: an edit of a file beyond a link to a folder moves it", !linked.equals(Verify.fingerprint()));
@@ -356,6 +397,7 @@ final class FingerprintTests {
             delete(outside);
             git(repo, "checkout", "-q", "--", "lots");
         }
+        relinked(repo);
         boolean made = true;
         for (String dir : List.of("git~1", ".Git", ".git.")) made &= sh(repo, "mkdir -p '" + PAY + dir + "' && echo x > '" + PAY + dir + "/E.java'");
         String odd = Verify.fingerprint();
@@ -368,6 +410,171 @@ final class FingerprintTests {
         }
         for (String dir : List.of("git~1", ".Git", ".git.")) delete(repo.resolve(PAY + dir));
         check("fingerprint: an edit under git~1, .Git or .git. (names git update-index ignores) moves it", !made || moved);
+    }
+
+    // A tracked link in a tracked folder, and the folder turned into a link to a copy out of the repository: the link is read
+    // through the folder's link, and pointing it elsewhere moves the print.
+    private static void relinked(Path repo) throws IOException {
+        Path outside = Files.createTempDirectory("sdlc-outside").toRealPath();
+        try {
+            Files.writeString(outside.resolve("a.txt"), "a\n");
+            Files.writeString(outside.resolve("b.txt"), "b\n");
+            sh(repo, "mkdir lib && echo 'class A {}' > lib/A.java && ln -s '" + outside + "/a.txt' lib/conf.txt");
+            commit(repo, "chore(PROJ-1): a folder with a link");
+            sh(repo, "mkdir '" + outside + "/lib' && cp -P lib/A.java lib/conf.txt '" + outside + "/lib/' && rm -r lib && ln -s '" + outside + "/lib' lib");
+            String before = Verify.fingerprint();
+            sh(repo, "ln -sfn '" + outside + "/b.txt' '" + outside + "/lib/conf.txt'");
+            String after = Verify.fingerprint();
+            check("fingerprint: a link beyond a link to a folder, pointed elsewhere, moves it", !before.equals(after) && !before.startsWith("unknown"));
+        } finally {
+            sh(repo, "rm -f lib");
+            git(repo, "checkout", "-q", "--", "lib");
+            delete(outside);
+        }
+    }
+
+    // git reads only the config of the fingerprint's own folder: not the user's (HOME, XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL), not the
+    // system's (GIT_CONFIG_SYSTEM, /etc/gitconfig), so core.fileMode=false there leaves a mode change seen.
+    private static void isolated(Path repo, boolean posix) throws IOException {
+        Path home = Files.createTempDirectory("sdlc-home").toRealPath();
+        Map<String, String> saved = new java.util.HashMap<>();
+        List<String> keys = List.of("HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM");
+        for (String key : keys) if (Proc.ENV.containsKey(key)) saved.put(key, Proc.ENV.get(key));
+        try {
+            String loose = "[core]\n\tfileMode = false\n\ttrustctime = false\n\tcheckStat = minimal\n";
+            Files.writeString(home.resolve(".gitconfig"), loose);
+            Files.createDirectories(home.resolve("xdg/git"));
+            Files.writeString(home.resolve("xdg/git/config"), loose);
+            Files.writeString(home.resolve("global"), loose);
+            Files.writeString(home.resolve("system"), loose);
+            Proc.ENV.put("HOME", home.toString());
+            Proc.ENV.put("XDG_CONFIG_HOME", home.resolve("xdg").toString());
+            Proc.ENV.put("GIT_CONFIG_GLOBAL", home.resolve("global").toString());
+            Proc.ENV.put("GIT_CONFIG_SYSTEM", home.resolve("system").toString());
+            Path own = Files.createDirectory(home.resolve("own"));
+            Files.createDirectories(own.resolve("objects"));
+            Files.createDirectories(own.resolve("refs"));
+            Files.writeString(own.resolve("HEAD"), "ref: refs/heads/fingerprint\n");
+            Files.writeString(own.resolve("config"), sdlc.workflow.Fingerprint.config() + "[sdlc]\n\town = 1\n");
+            Proc.Raw listed = Proc.raw(repo, sdlc.workflow.Fingerprint.ownEnv(own), null, 30, "git", "config", "--list", "--show-origin");
+            String text = new String(listed.out(), java.nio.charset.StandardCharsets.UTF_8);
+            List<String> lines = text.lines().toList();
+            String origin = lines.stream().filter(l -> l.endsWith("\tsdlc.own=1")).map(l -> l.substring(0, l.indexOf('\t') + 1)).findFirst().orElse("none");
+            check("fingerprint: its git reads no config but its own (" + lines + ")", listed.code() == 0 && text.contains("sdlc.own=1")
+                    && lines.stream().allMatch(l -> l.startsWith(origin)));
+            // Files at most this big are hashed in one read; a bigger one goes through git's stream path, many times slower.
+            check("fingerprint: its own config lets git hash files up to 2000 MB in one read", lines.contains(origin + "core.bigfilethreshold=2000m"));
+            if (posix) {
+                String plain = Verify.fingerprint();
+                sh(repo, "chmod +x " + PAY + "In.java");
+                String executable = Verify.fingerprint();
+                sh(repo, "chmod -x " + PAY + "In.java");
+                check("fingerprint: core.fileMode=false in ~/.gitconfig, the XDG config, GIT_CONFIG_GLOBAL or GIT_CONFIG_SYSTEM leaves a mode change seen",
+                        !plain.equals(executable) && !plain.startsWith("unknown"));
+            } else {
+                check("fingerprint: core.fileMode=false in the user's or the system's config", true);
+            }
+        } finally {
+            for (String key : keys) {
+                if (saved.containsKey(key)) Proc.ENV.put(key, saved.get(key));
+                else Proc.ENV.remove(key);
+            }
+            delete(home);
+        }
+    }
+
+    // The kept index: an unchanged big file is not read again, and an edit that puts the old file time back is still seen, the same
+    // second included (git compares whole seconds); a damaged kept index costs time, not the print.
+    private static void cached(Path repo) throws IOException {
+        Path data = Files.createDirectories(repo.resolve("data"));
+        Path big = data.resolve("big.bin");
+        try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(big.toFile(), "rw")) {
+            f.setLength(600L << 20);
+        }
+        java.nio.file.attribute.FileTime old = java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 3_600_000L);
+        Files.setLastModifiedTime(big, old);
+        sleep(2100);
+        long t0 = System.nanoTime();
+        String first = Verify.fingerprint();
+        long firstMillis = (System.nanoTime() - t0) / 1_000_000;
+        t0 = System.nanoTime();
+        String second = Verify.fingerprint();
+        long secondMillis = (System.nanoTime() - t0) / 1_000_000;
+        check("fingerprint: a 600 MB file is read in one pass (" + firstMillis + " ms), and not again while it is unchanged (" + secondMillis + " ms)",
+                first.equals(second) && !first.startsWith("unknown") && firstMillis < 12000 && secondMillis < 1500 && secondMillis * 3 < firstMillis);
+        try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(big.toFile(), "rw")) {
+            f.seek(300L << 20);
+            f.write('x');
+        }
+        Files.setLastModifiedTime(big, old);
+        String edited = Verify.fingerprint();
+        check("fingerprint: a one-byte edit of a big unchanged file with its old file time put back moves it", !edited.equals(first) && !edited.startsWith("unknown"));
+        Files.delete(big);
+        Files.delete(data);
+        Path quick = repo.resolve(PAY + "Quick.java");
+        boolean seen = true;
+        for (int i = 0; i < 3; i++) {
+            Files.writeString(quick, "class Quick { int a; }\n");
+            java.nio.file.attribute.FileTime time = Files.getLastModifiedTime(quick);
+            String a = Verify.fingerprint();
+            Files.writeString(quick, "class Quick { int b; }\n");
+            Files.setLastModifiedTime(quick, time);
+            seen &= !a.equals(Verify.fingerprint());
+        }
+        boolean zero = sh(repo, "GIT_INDEX_FILE=.sdlc/fingerprint.index git ls-files --debug -- " + PAY + "Quick.java | grep -q 'ctime: 0:0'");
+        check("fingerprint: an edit right after a print, its file time put back, moves it, and the kept index makes git read that file again", seen && zero);
+        Files.delete(quick);
+        String before = Verify.fingerprint();
+        Files.write(Ctx.work("fingerprint.index"), "DIRC broken".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        String broken = Verify.fingerprint();
+        Files.delete(Ctx.work("fingerprint.index"));
+        check("fingerprint: a damaged or missing kept index gives the same print", before.equals(broken) && broken.equals(Verify.fingerprint()) && !before.startsWith("unknown"));
+    }
+
+    // The throwaway git folder: removed after each print, an old one left by a killed print removed by the next, and one inside the
+    // work tree (the temporary folder may be there, also through a link) left out of the print.
+    private static void temp(Path repo, boolean posix) throws IOException {
+        Path root = Files.createTempDirectory("sdlc-temp").toRealPath();
+        Path saved = sdlc.workflow.Fingerprint.tempRoot;
+        try {
+            sdlc.workflow.Fingerprint.tempRoot = root;
+            Path stale = root.resolve("sdlc-verify-gitstale");
+            Files.createDirectories(stale.resolve("objects"));
+            Path fresh = Files.createDirectories(root.resolve("sdlc-verify-gitfresh"));
+            Files.setLastModifiedTime(stale, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 2 * 3_600_000L));
+            String print = Verify.fingerprint();
+            List<String> left;
+            try (java.util.stream.Stream<Path> s = Files.list(root)) {
+                left = s.map(p -> String.valueOf(p.getFileName())).sorted().toList();
+            }
+            check("fingerprint: removes its throwaway folder and an hour-old one a killed print left, not a fresh one (" + left + ")",
+                    left.equals(List.of("sdlc-verify-gitfresh")) && !print.startsWith("unknown"));
+            Files.delete(fresh);
+            Path inside = Files.createDirectories(repo.resolve("tmp-in"));
+            sdlc.workflow.Fingerprint.tempRoot = inside;
+            String a = Verify.fingerprint();
+            boolean stable = a.equals(Verify.fingerprint()) && a.equals(print);
+            if (posix) {
+                Path link = root.resolve("link");
+                Files.createSymbolicLink(link, inside);
+                sdlc.workflow.Fingerprint.tempRoot = link;
+                String b = Verify.fingerprint();
+                stable &= b.equals(Verify.fingerprint()) && b.equals(print);
+            }
+            check("fingerprint: a temporary folder inside the work tree, also reached through a link, leaves it as it was", stable && !a.startsWith("unknown"));
+        } finally {
+            sdlc.workflow.Fingerprint.tempRoot = saved;
+            delete(repo.resolve("tmp-in"));
+            delete(root);
+        }
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     // A sparse checkout: thousands of files left out of the work tree cost no git run each, and a file that comes back moves the print.

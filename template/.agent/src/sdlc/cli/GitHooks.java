@@ -96,6 +96,7 @@ public final class GitHooks {
     static int prePush(String stdin) {
         List<String> errors = new ArrayList<>();
         boolean pushesBranch = false;
+        List<String> commits = new ArrayList<>();
         for (String line : stdin.lines().toList()) {
             String[] f = line.trim().split("\\s+");
             if (f.length < 4) continue;
@@ -108,7 +109,10 @@ public final class GitHooks {
             if (f[1].matches("0+")) errors.add("Deleting remote branch '" + branch + "' is not allowed from here.");
             else if (Ctx.cfg.isProtectedBranch(branch)) errors.add("Direct push to protected branch '" + branch + "'. Open a pull request.");
             else if (!branch.matches(Ctx.cfg.str("git.branchPattern", ".*"))) errors.add("Branch name '" + branch + "' does not match " + Ctx.cfg.str("git.branchPattern"));
-            else pushesBranch = true;
+            else {
+                pushesBranch = true;
+                commits.add(f[1]);
+            }
         }
         if (errors.isEmpty() && pushesBranch) {
             Checks.Result r = Checks.prPolicy(null, false);
@@ -116,6 +120,11 @@ public final class GitHooks {
             if (errors.isEmpty() && !Verify.current()) {
                 System.out.println("[sdlc] the build was not verified for these files; running it now");
                 if (Verify.run() != 0) errors.add("The build failed. Fix it before pushing.");
+            }
+            // The verified files must be the pushed commit's: a build of the work tree says nothing of a commit that differs from it.
+            for (String commit : errors.isEmpty() ? commits : List.<String>of()) {
+                String problem = Verify.pushProblem(commit);
+                if (problem != null) errors.add(problem);
             }
         }
         return report("pre-push", errors, List.of());
