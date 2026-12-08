@@ -232,7 +232,9 @@ final class LandedTests {
         Path inside = repo.resolve("in-link");
         Files.createSymbolicLink(inside, records);
         r = landed(ENV, Map.of("records", inside.resolve(".").toString()));
-        check("landed: a records folder through a link inside the checkout is not read", code == 0 && r.contains("a link inside the checkout, so no record was read"));
+        // Windows reads in-link\. as in-link itself, so there the folder is a link of its own; either way no record is read.
+        check("landed: a records folder through a link inside the checkout is not read", code == 0 && (r.contains("a link inside the checkout, so no record was read")
+                || java.io.File.separatorChar == '\\' && r.contains(": the folder is a link, so no record was read")));
         Files.delete(inside);
         Path file = away.resolve("report.md");
         String said = landed(ENV, Map.of("out", file.toString()));

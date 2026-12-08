@@ -36,8 +36,8 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ("" if ok or not detail else "\n      " + detail.strip().replace("\n", "\n      ")[:1500]))
 
 
-def run(*cmd, inp=None, cwd=None):
-    r = subprocess.run(list(cmd), cwd=cwd or PROJ, env=ENV, input=inp, capture_output=True, text=True, timeout=600)
+def run(*cmd, inp=None, cwd=None, timeout=600):
+    r = subprocess.run(list(cmd), cwd=cwd or PROJ, env=ENV, input=inp, capture_output=True, text=True, timeout=timeout)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -154,7 +154,8 @@ for old, new in [("url: https://yourcompany.atlassian.net\n", "url: %s\n" % base
 yml += "\nbuild:\n  verify: sh build.sh\n"
 (PROJ / ".agent/sdlc.yml").write_text(yml)
 
-code, out = run("java", ".agent/Sdlc.java", "setup")
+# setup runs the self tests, which take more than ten minutes on a slow runner
+code, out = run("java", ".agent/Sdlc.java", "setup", timeout=1800)
 check("setup (hooks path, ignores, local.env, self test)", code == 0 and "SELFTEST PASSED" in out, out)
 check("setup set core.hooksPath", git("config", "core.hooksPath")[1].strip() == ".githooks")
 write(".agent/local.env", "JIRA_USER=bot@acme.test\nJIRA_TOKEN=jira-test-token\nJENKINS_USER=dev\nJENKINS_TOKEN=jenkins-test-token\nSONAR_TOKEN=sonar-test-token\n")
@@ -531,7 +532,7 @@ d, _ = hook("shell", {"command": ["bash", "-lc", "cat .agent/local.env"]}, fmt="
 check("Codex argv command: secret read refused", d == "deny")
 gen = json.loads((PROJ / ".claude/settings.json").read_text())
 check("Claude settings wire PreToolUse to the guard", "PreToolUse" in json.dumps(gen) and "hook pre-tool-use" in json.dumps(gen))
-code, out = sdlc("selftest")
+code, out = run("sh", ".agent/bin/sdlc", "selftest", timeout=1800)
 check("selftest in the project", code == 0 and "SELFTEST PASSED" in out, out[-400:])
 SELFTEST_OUT = out
 
