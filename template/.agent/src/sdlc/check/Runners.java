@@ -376,6 +376,7 @@ public final class Runners {
             return cmd;
         }
 
+        private static final Pattern STOPPED_AT_FAILURE = Pattern.compile("maven-surefire-plugin:[^\\n]*There are test failures");
         private static final Pattern TWO_AGENTS = Pattern.compile("duplicate class definition for java\\.lang\\.\\$JaCoCo");
         private static final Pattern NO_PLUGIN = Pattern.compile("jacoco-maven-plugin.*(could not be resolved|Cannot access|offline mode|Plugin not found|not found in)|"
                 + "(could not be resolved|Cannot access|Plugin not found).*jacoco-maven-plugin");
@@ -430,6 +431,11 @@ public final class Runners {
             if (p.code() != 0 && doesNotCompile.get()) return "the code or the tests do not compile";
             if (p.code() == 127) return "Maven could not be started (" + tail(text, 1) + ")";
             if (p.code() != 0 && noPlugin.get()) return "Maven could not get the JaCoCo plugin " + pluginNamed(text) + " (" + said(why(text)) + ")";
+            // the check's -Dmaven.test.failure.ignore=true is a user property: a build that sets testFailureIgnore false itself stops at a failing test, before the report goal
+            if (p.code() != 0 && STOPPED_AT_FAILURE.matcher(text).find()) {
+                return "a test failed and Maven stopped there (Maven exit " + p.code() + ": There are test failures), so JaCoCo's report was not made; the build's own Surefire settings "
+                        + "(testFailureIgnore false, say) win over the check's -Dmaven.test.failure.ignore=true";
+            }
             if (p.code() != 0) return "the run failed (Maven exit " + p.code() + ": " + said(firstError(text)) + ")";
             String skip = skipsTests(checkout, module, root);
             String noData = skip != null ? "the build skips its tests (" + skip + ")"

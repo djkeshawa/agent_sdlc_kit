@@ -646,7 +646,9 @@ def main():
       [nm + "none of its 1 changed line is in JaCoCo's list of lines with code (" + NOT_COUNTED + ")"], section=False, old=True,
       lacks=["(comments, blank lines, declarations)"])
     q("old-surefire", "Surefire 2.12.4, which runs no JUnit 5 test: nothing of the class seen to run, not counted, said so", [root_unseen], section=False, old=True)
-    q("two-modules", "tests and lines in two modules: both are measured, one run each", [LINES + "\n  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n      core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"])
+    q("two-modules", "tests and lines in two modules: both are measured, one run each, and each says the other module's test files were not run in it",
+      [LINES + "\n  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n      core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n",
+       "  - the changed lines of Java files in the Maven module core: whether the change's test file (util/src/test/java/demo/UtilTest.java) in another module runs them"], old=True)
     q("constructs", "static block, anonymous, local and second top-level class, record, enum, default method, a file whose folder is not its package: "
       "the numbers of a JaCoCo report made by hand", [LINES + "\n  JaCoCo recorded a run of 14 of the 18 changed lines it lists, in 3 files\n" + calc4 + "      src/main/java/demo/Shapes.java: JaCoCo recorded no run of lines 24, 30\n"
                                                       "      src/main/java/demo/odd/Odd.java: JaCoCo recorded no run of line 2\n"])
@@ -1027,6 +1029,64 @@ def main():
        lacks=["JaCoCo recorded no run of line 3", "JaCoCo recorded no run of line 5"])
     q4("many", 0, "a change of 2000 files: measured, the files nothing ran of named", [LINES, "(src/main/java/demo/many/C0.java and 1998 more): not measured: JaCoCo recorded no run of any line of them"],
        old=True)
+
+    # ---- round 5 of chunk 1.11a: the build rewrites the file, a line that throws, a test in another module, words a test prints ----
+    R5 = {}
+
+    def r5(name, base, change, **kw):
+        r = shape("r5-" + name, base, change, **kw)
+        R5[name] = r
+        return r
+
+    def q5(n, code, *a, **k):
+        return lines(R5.get(n), "R5 " + n + ": " + a[0], code, *a[1:], **k)
+
+    unused = BROKEN.replace("package demo;\n", "package demo;\nimport java.util.List;\n")
+    impsort = ('<plugin><groupId>net.revelc.code</groupId><artifactId>impsort-maven-plugin</artifactId><version>1.13.0</version>'
+               '<configuration><removeUnused>true</removeUnused></configuration><executions><execution><goals><goal>sort</goal></goals></execution></executions></plugin>')
+    r5("impsort", {MAIN: unused, TEST: j5(ZERO)}, {MAIN: unused.replace("n / 3", "n / 2"), TEST: j5(ZERO + HALVES)}, pom=pom2(plugins=impsort))
+    throws0 = calc4f("    public static int half(int n) { return n / 3; }\n    public static int parse(String s) {\n        return 0;\n    }\n")
+    throws1 = calc4f("    public static int half(int n) { return n / 2; }\n    public static int parse(String s) {\n        int n = Integer.parseInt(s);\n        return n;\n    }\n")
+    req = "package demo;\npublic class Req {\n    public static void need(Object o) {\n        java.util.Objects.requireNonNull(o);\n    }\n}\n"
+    r5("throws", {MAIN: throws0, TEST: j5(ZERO)},
+       {MAIN: throws1, "src/main/java/demo/Req.java": req, TEST: j5(ZERO + HALVES + "    @Test void bad() { assertThrows(NumberFormatException.class, () -> Calc.parse(\"x\")); }\n"
+                                                         "    @Test void need() { assertThrows(NullPointerException.class, () -> Req.need(null)); }\n")})
+    core_pom = POM.replace("<artifactId>demo</artifactId>", "<artifactId>core</artifactId>", 1) % ""
+    api_pom = (POM.replace("<artifactId>demo</artifactId>", "<artifactId>api</artifactId>", 1)
+               .replace("<dependencies>", "<dependencies>\n    <dependency><groupId>demo</groupId><artifactId>core</artifactId><version>1</version></dependency>", 1) % "")
+    parent_ca = ('<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>parent</artifactId>'
+                 '<version>1</version><packaging>pom</packaging><modules><module>core</module><module>api</module></modules></project>\n')
+    api_test = J5 + "class ApiTest {\n    @Test void name() { assertEquals(\"\", Calc.name(null)); }\n}\n"
+    r5("cross-module", {"core/pom.xml": core_pom, "api/pom.xml": api_pom, "core/" + MAIN: BROKEN, "core/" + TEST: j5(ZERO), "api/src/main/java/demo/Api.java": "package demo;\npublic class Api {}\n"},
+       {"core/" + MAIN: FIXED, "core/" + TEST: j5(ZERO + HALVES), "api/src/test/java/demo/ApiTest.java": api_test}, pom=parent_ca)
+    r5("prints-compile", fix[0], {MAIN: FIXED, TEST: j5(ZERO + "    @Test void halves() { System.out.println(\"[ERROR] COMPILATION ERROR :\"); assertEquals(2, Calc.half(4)); }\n")})
+    r5("failure-not-ignored", fix[0], {MAIN: FIXED, TEST: j5(ZERO + HALVES + "    @Test void off() { assertEquals(9, Calc.half(4)); }\n")},
+       pom=pom2(surefire="<configuration><testFailureIgnore>false</testFailureIgnore></configuration>"))
+    latin = BROKEN.replace("public class", "// caf\u00e9\npublic class").encode("latin-1")
+    r5("latin-1", {MAIN: latin, TEST: j5(ZERO)}, {MAIN: latin.replace(b"n / 3", b"n / 2"), TEST: j5(ZERO + HALVES)},
+       pom=pom2().replace("<project.build.sourceEncoding>UTF-8", "<project.build.sourceEncoding>ISO-8859-1"))
+
+    nm5 = OLD_LINE + "  - the changed lines of Java files in the Maven module at the root of the repository (src/main/java/demo/Calc.java): not measured: "
+    q5("impsort", 0, "FINDING F1: impsort removes an unused import before the compile: the file is not measured, said so, and no line of it is named",
+       [nm5 + "after the runs, the copy does not hold it as the change has it (a step of the build, such as a formatter, or a filter of git's changed it), "
+              "so the line numbers in JaCoCo's report may not be git's\n"], section=False, old=True, lacks=["JaCoCo recorded no run of line"])
+    q5("throws", None, "FINDING F2: a line that runs and throws is named as one JaCoCo recorded no run of, with the reason it may have run; "
+       "a new class whose only line throws is not said to be unrun",
+       [LINES + "\n  JaCoCo recorded a run of 1 of the 3 changed lines it lists, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo recorded no run of lines 5-6\n" + THROWN + TOGETHER,
+        "  - the changed lines of Java files in the Maven module at the root of the repository (src/main/java/demo/Req.java): not measured: JaCoCo recorded no run of any line of it "
+        "(it lists 3 of its changed lines), and the check cannot tell why (" + NO_RUN + ")\n"], old=True, lacks=["did not watch it\n", "ran none of it"])
+    q5("cross-module", None, "FINDING F3: a test of the change in another module than the changed lines: core is measured with its own tests, and Not checked names the other test file",
+       [LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n      core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n",
+        OLD_LINE + "  - the changed lines of Java files in the Maven module core: whether the change's test file (api/src/test/java/demo/ApiTest.java) in another module runs them: "
+        "the measuring run of this module ran only the change's tests in it\n"], old=True)
+    q5("prints-compile", 0, "FINDING F4: a passing test that prints COMPILATION ERROR: measured, not said not to compile",
+       [measured + calc4], lacks=["do not compile"])
+    q5("failure-not-ignored", None, "testFailureIgnore false in the pom and a test of the change that fails: not measured, said why",
+       [OLD_LINE + "  - the changed lines of Java files in the Maven module at the root of the repository: not measured: a test failed and Maven stopped there (Maven exit 1: "
+                   "There are test failures), so JaCoCo's report was not made; the build's own Surefire settings (testFailureIgnore false, say) win over the check's "
+                   "-Dmaven.test.failure.ignore=true\n"], section=False, old=True, lacks=["JaCoCo recorded"])
+    q5("latin-1", 0, "a changed file in Latin-1 (the build's encoding): not measured, said why",
+       [nm5 + "the check could not read its package line (it is not text in UTF-8)\n"], section=False, old=True)
 
     passed = sum(1 for _, ok in RESULTS if ok)
     print("\nreal-Maven shapes made once more after a run that ends timed out: %d%s" % (len(AGAIN), " (%s)" % ", ".join(AGAIN) if AGAIN else ""))

@@ -2912,6 +2912,22 @@ final class CheckTests {
                     && !notChecked(gitEnds).contains("not measured"));
             Files.delete(r.resolve("svc/lines.how"));
 
+            boolean madeLink;
+            try {
+                Files.createSymbolicLink(r.resolve("svc/src/main/java/demo/Link.java"), Path.of("Calc.java"));
+                madeLink = true;
+            } catch (IOException | UnsupportedOperationException e) {
+                madeLink = false;
+                System.out.println("(the self test of a changed Java file that is a symbolic link was not run: this system makes no link here)");
+            }
+            if (madeLink) {
+                String link = both("a changed Java file that is a symbolic link")[0];
+                check("lines: a changed Java file that the change has as a symbolic link is not measured, said so",
+                        notChecked(link).contains("  - the changed lines of Java files in the Maven module svc (svc/src/main/java/demo/Link.java): not measured: "
+                                + "the change has it as a symbolic link\n") && !link.contains("Link.java: JaCoCo"));
+                Files.delete(r.resolve("svc/src/main/java/demo/Link.java"));
+            }
+
             write(r, "lib/tests/util.t", "uses: needs fixed\n");
             String across = both("a test of the change in another module")[0];
             check("lines: a test file of the change in another module than the changed lines: the module is measured with its own tests, and Not checked says the other's are not",

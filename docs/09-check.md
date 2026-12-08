@@ -37,6 +37,7 @@ Integrity
 Lines of the change that JaCoCo saw its tests run
   JaCoCo recorded a run of 7 of the 9 changed lines it lists, in 2 files
       src/main/java/demo/Refunds.java: JaCoCo recorded no run of lines 41-42
+  JaCoCo records a run of a line at points after its code: a line that ran and threw an exception before such a point is among those it recorded no run of.
   The tests of the change ran together: this does not say which test ran which line. A line that ran is not evidence that it is tested.
 
 Not checked
@@ -51,7 +52,7 @@ The parts:
 | --- | --- |
 | **Tests this change adds or edits** | Each such test is run after the change and before it. "Before" is the commit your branch started from, with only the change's test files laid over it. A test file the change edits is run a third time as it was, on that commit, to learn which tests it had; so is a test file it only moved, at the path it had (see [Moved test files](#moved-test-files)). When the list of tests such a file reports changed (a name it did not report, one it no longer reports, or a name with more or fewer of its tests skipped), that file is run a fourth time as it was, on the code after the change |
 | **Integrity** | What the diff does to the things that check the change: tests switched off (the usual ways of writing a switch, linted from the lines the change adds to test files: a helper, not a guard, see Limits), test files deleted, secrets, changes to the build, the pipeline, dependencies and migrations. Nothing is run for it, so it is the early warning where no test runs |
-| **Lines of the change that JaCoCo saw its tests run** | Of the lines the change adds or changes in Java code under `src/main/java` of a Maven module, how many JaCoCo lists and how many of those JaCoCo saw the tests of the change run, and per file the lines JaCoCo recorded no run of (see [The lines the change touches](#the-lines-the-change-touches)). A report only: it never changes the exit code. Printed when at least one module was measured |
+| **Lines of the change that JaCoCo saw its tests run** | Of the lines the change adds or changes in Java code under `src/main/java` of a Maven module, how many JaCoCo lists and of how many of those JaCoCo recorded a run by the tests of the change, and per file the lines JaCoCo recorded no run of (see [The lines the change touches](#the-lines-the-change-touches)). A report only: it never changes the exit code. Printed when at least one module was measured |
 | **Not checked** | What this run did not look at, so silence is never read as approval |
 
 ## How to read the test results
@@ -530,8 +531,8 @@ is written to, and the runs of every side share that cache. It decides only the 
 ## The lines the change touches
 
 After the verdicts, for a Maven module, the check makes one more run on the copy after the change
-and says how many of the changed lines JaCoCo lists, and how many of those it saw the tests of
-the change run. It is a report: it
+and says how many of the changed lines JaCoCo lists, and of how many of those it recorded a run
+by the tests of the change. It is a report: it
 changes no verdict and never the exit code, and nothing that goes wrong in it stops the report.
 The copies are removed after it; a copy that cannot be removed (a build that leaves a folder
 nobody can read) is named in one line on standard error, and the report is printed in full.
@@ -553,8 +554,10 @@ nobody can read) is named in one line on standard error, and the report is print
   test's support (not measured, and not said); code in a Maven module that is not Java under
   `src/main/java` (any language: one line, `this version measures Java under src/main/java
   only`), or Java under a `src/main/java` whose folder has no `pom.xml` of its own (one line with
-  that reason); code outside any Maven module (the line `whether the tests execute the lines the
-  change touches` stays). A Java file git takes for a binary one is said as not measured.
+  that reason); code in a Gradle build, whose nearest build file above it is a `build.gradle` or
+  `build.gradle.kts` and not a `pom.xml` (one line, `this version measures the lines of Maven
+  builds only`); other code outside any Maven module (the line `whether the tests execute the lines
+  the change touches` stays). A Java file git takes for a binary one is said as not measured.
 - **The run.** In each module that holds such lines and test files of the change: the same Maven
   command as the run after the change (the same test files, `-pl` and `-am` in a multi-module
   build), without `-q`, with JaCoCo's `prepare-agent` goal before `test` and its `report` goal after
@@ -565,7 +568,11 @@ nobody can read) is named in one line on standard error, and the report is print
   JaCoCo's data goes to a new file in the module in the copy (`-Djacoco.destFile` and
   `-Djacoco.dataFile`), with `-Djacoco.append=true`, and the run sets
   `-Dmaven.test.failure.ignore=true`, so that a test that fails does not stop the report. It has
-  the time limit of a test run (`--timeout`).
+  the time limit of a test run (`--timeout`). The run of a module runs the change's test files of
+  that module only, and its report covers that module only. Where the change also has test files
+  in another module, which may run the changed lines too, "Not checked" says so for the module, and
+  names those files (`whether the change's test files (api/src/test/java/…) in another module run
+  them`): what JaCoCo recorded is what the module's own tests ran.
 - **What the agent and the report did** is read from Maven's log of that run, not from the build's
   settings. The run gives the check's agent a session id of its own, new for each run
   (`-Djacoco.sessionId`). Each line where Maven says it set a property to JaCoCo's agent (`argLine
@@ -607,6 +614,13 @@ nobody can read) is named in one line on standard error, and the report is print
   JaCoCo lists the lines of inner classes and lambdas under their file, and the class line of a
   class without a constructor of its own: an added class whose tests call only its static methods
   can have that line among the lines JaCoCo recorded no run of.
+- **The file the report numbers.** JaCoCo numbers the lines of the file the build compiled, git
+  those of the file of the change. After the runs, each changed file in the copy is compared with
+  the change's own blob of it, byte for byte, or with a CR before each LF (git's line ends). Where
+  it differs (a formatter of the build, such as Spotless, impsort or formatter-maven-plugin, that
+  rewrote it, or a filter of git's), the file is not measured, said so: its lines in JaCoCo's
+  report may not be git's. A changed file that is a symbolic link in the change is not measured
+  either.
 - **Files of one package and name, and line ends.** JaCoCo's report names a source file by its
   package and its name only. After the run, the check looks through the whole copy after the
   change, tracked files or not (a second source folder, sources the build wrote under `target`),
@@ -620,34 +634,49 @@ nobody can read) is named in one line on standard error, and the report is print
   ends a line at a CR that no LF follows, git does not: a changed file with such a CR is not
   measured, said so. (A `\u000a` or `\u000d` written in the source moves no line number of
   Java's, so it is no reason.)
-- **What it says.** `JaCoCo recorded a run of 7 of the 9 changed lines it lists, in 2 files`, then each file
-  with lines JaCoCo recorded no run of (`JaCoCo recorded no run of lines 41-42`), with the lines (at most 10
-  ranges a file and 20 files, then `and N more`), then each file JaCoCo lists no line of, then how
-  many more changed lines are not in JaCoCo's list of lines with code. The tests of the change
+- **What it says.** `JaCoCo recorded a run of 7 of the 9 changed lines it lists, in 2 files`, then
+  each file with lines JaCoCo recorded no run of (`JaCoCo recorded no run of lines 41-42`), with the
+  lines (at most 10 ranges a file and 20 files, then `and N more`), then each file JaCoCo lists no
+  line of, then how many more changed lines are not in JaCoCo's list of lines with code. JaCoCo
+  records that a line ran at probes after its code (see [JaCoCo's
+  FAQ](https://www.jacoco.org/jacoco/trunk/doc/faq.html)): a line that ran and threw an exception
+  before the next probe, such as `Integer.parseInt(s)` on a bad `s` or `Objects.requireNonNull(x)`
+  on a null, is recorded as not run. So a line JaCoCo recorded no run of may have run, and the part
+  says so in one line wherever it names such lines. The tests of the change
   run together, so it does not say which test ran which line; and a line that ran is not evidence
   that it is tested. Where every module with changed lines of Java was measured, "Not checked" no
   longer says that the lines were not looked at.
-- **A file of which JaCoCo saw nothing run.** A changed file JaCoCo lists with lines, of which it
-  saw no line run in the whole file, is not counted in any build: the check cannot tell whether
-  the tests ran none of it or JaCoCo did not watch it. It is named under "Not checked", `JaCoCo
-  saw nothing of it run (it lists 2 of its changed lines): the check cannot tell whether the tests
-  ran none of it or JaCoCo did not watch it`. A file of which JaCoCo saw one line run is counted.
-- **When it is not measured**, "Not checked" keeps the line `whether the tests execute the lines
-  the change touches`, with one line more for each part not measured and why: the lines are in
-  another module than the tests (JaCoCo's report of a module covers only that module); none of a
-  module's changed lines is in JaCoCo's list of lines with code; JaCoCo's report does not list a
-  changed file, or lists it without line numbers, or saw nothing of it run, or the copy holds
-  another file of its package and name, or its line ends are a CR without LF, and then that file
-  only is not counted; the agent or the report of the run was not the check's own (above); Maven
-  could not get the plugin; the run failed or timed out; the code or the tests do not compile;
-  JaCoCo's agent wrote no data (the build skips its tests, which is named where
-  `.mvn/maven.config`, `MAVEN_ARGS` or `MAVEN_OPTS` set it, or a `pom.xml` sets it outside a
-  profile; JaCoCo skipped; a Surefire `argLine` set without `@{argLine}`; `forkCount` 0); no XML
-  report at `target/site/jacoco`; a report that cannot be read; a report that says the execution
-  data does not match the classes; two JaCoCo agents in one test JVM; an error in the measurement
-  itself. Nothing is said, but for that line, where the change has no test file Maven runs, or no
-  changed line of Java code under `src/main/java`. With Vitest and in a repository without Maven,
-  the line stays as before.
+- **A file of which JaCoCo recorded no run of any line.** A changed file JaCoCo lists with lines,
+  of which it recorded no line run in the whole file, is not counted in any build: the check cannot
+  tell why. It is named under "Not checked", `JaCoCo recorded no run of any line of it (it lists 2
+  of its changed lines), and the check cannot tell why (usual causes are tests that do not run it,
+  a line that ran and threw an exception before JaCoCo recorded it, and code JaCoCo did not
+  watch)`. A file of which JaCoCo recorded one line run is counted.
+- **When it is not measured**, "Not checked" keeps the line `whether the tests execute the lines the
+  change touches`, with one line more for each part not measured and why: the lines are in another
+  module than the tests (JaCoCo's report of a module covers only that module); none of the changed
+  lines of the files named is in JaCoCo's list of lines with code; JaCoCo's report does not list a
+  changed file, or lists it without line numbers, or recorded no run of any line of it, or the copy
+  holds another file of its package and name, or one the check could not read, or the check could
+  not read the file's own package line (a file that is not UTF-8, a file larger than 8 MB), or its
+  line ends are a CR without LF, or the copy does not hold it as the change has it after the runs,
+  or it is a symbolic link, and then that file only is not counted; the look through the copy for
+  files of the same name reached its limit or could not read an entry; a link out of the copy where
+  JaCoCo writes its report, or a folder in place of the report, or an old report that could not be
+  removed; the session of the report is not the check's; the agent or the report of the run was not
+  the check's own (above); Maven could not get the plugin; the run failed or timed out; a test
+  failed and the build's own Surefire settings (`testFailureIgnore` false, say) stopped Maven there,
+  before JaCoCo's report; the code or the tests do not compile (where Maven failed and its log says
+  so: a test that prints those words and passes is no reason); JaCoCo's agent wrote no data (the
+  build skips its tests, which is named where `.mvn/maven.config`, `MAVEN_ARGS` or `MAVEN_OPTS` set
+  it, or a `pom.xml` sets it outside a profile; JaCoCo skipped; a Surefire `argLine` set without
+  `@{argLine}`; `forkCount` 0); no XML report at `target/site/jacoco`; a report that cannot be read;
+  a report that says the execution data does not match the classes; two JaCoCo agents in one test
+  JVM; an error in the measurement itself. Nothing is said, but for that line, where the change has
+  no test file Maven runs, or no changed line of Java code under `src/main/java`. With Vitest and in
+  a repository without Maven, the line stays as before. In a Gradle build, a changed file of code is
+  named as not measured (above). A change whose tests are in another module than its changed lines
+  as well as in the module itself keeps the line too, with the files of the other module named.
 - **Not measured at all** with `--no-lines`, `--no-run`, `--stop-hook`, `--since` and `--mandate`.
 - **The cost** is one more build and test run of each module measured, about as long as the run
   after the change, plus JaCoCo's own cost (on a small project with a warm Maven cache, 16
@@ -971,8 +1000,9 @@ Claude Code, in `.claude/settings.json`:
   build that sets out to forge it (one that copies the check's session id into an agent of its
   own, say) is not caught. The check learns from Maven's log of the run what the agent and the
   report did, and a line of that form that a test or the build prints is read as JaCoCo's.
-- JaCoCo sees what runs in the test JVM it watches, against the classes as compiled. Lines the
-  tests run in another JVM (a process they start) are named as lines JaCoCo recorded no run of. Where
+- JaCoCo records what runs in the test JVM it watches, against the classes as compiled, at probes
+  after the code: a line that ran and threw an exception before the next probe, and lines the
+  tests run in another JVM (a process they start), are named as lines JaCoCo recorded no run of. Where
   another tool changes classes as they load, JaCoCo's report may say that its data does not match
   them, and the module is not measured. JaCoCo's own filters leave lines out of its list. A source
   folder outside the copy is not looked through for files of a changed file's package and name.
