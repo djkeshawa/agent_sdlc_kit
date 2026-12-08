@@ -34,6 +34,7 @@ import sdlc.core.Work;
 import sdlc.guard.Decision;
 import sdlc.guard.FileRules;
 import sdlc.util.GitQuote;
+import sdlc.util.Proc;
 import sdlc.util.ShellWords;
 import sdlc.workflow.Checks;
 import sdlc.workflow.TestLocks;
@@ -71,8 +72,10 @@ final class QuotedNameTests {
             odd(repo);
             System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
             fingerprint(repo);
+            oddPrint(repo);
             testsLock(repo);
             checkPr(repo);
+            checkPrBytes(repo);
         } finally {
             System.setOut(out);
             Trusted.env = System::getenv;
@@ -250,6 +253,23 @@ final class QuotedNameTests {
     private static void odd(Path repo) throws IOException {
         String root = repo.toString();
         refused("the edit tool may not write a name with a TAB", edit("Write", root + "/docs/a\tb.md"), "docs/a?b.md");
+        refused("the edit tool may not write a name with U+FFFD, as Java reads a byte that is no UTF-8", edit("Write", root + "/docs/A�B.md"), "docs/A?B.md");
+        refused("the shell may not write a name with U+FFFD", shell("echo x > 'docs/A�B.md'"), "docs/A?B.md");
+        check("quoted name: a name in UTF-8 beyond ASCII is still allowed", edit("Write", root + "/docs/Café.md").kind() == Decision.Kind.ALLOW
+                && shell("echo x > docs/Café.md").kind() == Decision.Kind.ALLOW && shell("echo x > $'docs/Caf\\xc3\\xa9.md'").kind() == Decision.Kind.ALLOW);
+        LineBreakNameTests.applyRefused(repo, "an agent file with U+FFFD in its name", ".github/agents/rev�iewer.agent.md", LineBreakNameTests.AGENT,
+                ".claude/agents/reviewer.md", ".github/agents/rev?iewer.agent.md");
+        boolean raw = sh(repo, "mkdir -p .github/agents && cat > \"$(printf '.github/agents/rev\\377iewer.agent.md')\" <<'EOF'\n" + LineBreakNameTests.AGENT + "EOF");
+        String message;
+        try {
+            sdlc.cli.Setup.configApply();
+            message = null;
+        } catch (UsageException e) {
+            message = e.getMessage();
+        }
+        sh(repo, "rm -rf .github/agents");
+        check("quoted name: config apply refuses an agent file whose name is no UTF-8, and writes nothing", !raw || message != null
+                && message.startsWith(".github/agents/rev?iewer.agent.md") && !Files.exists(repo.resolve(".claude/agents/reviewer.md")));
         for (Map.Entry<String, String> b : Map.of("CR", "\r", "NEL", "\u0085").entrySet()) {
             refused("apply_patch may not move a file to a name with " + b.getKey(),
                     patch("*** Begin Patch\n*** Update File: README.md\n*** Move to: notes/a" + b.getValue() + "b.txt\n@@\n-# demo\n+# d\n*** End Patch"), "notes/a?b.txt");
@@ -299,25 +319,112 @@ final class QuotedNameTests {
             Files.delete(repo.resolve(name));
             git(repo, "checkout", "-q", "--", "src");
         }
-        // Bytes that are no UTF-8 read back from git with U+FFFD: the file is found by its folder's entries, which keep the bytes.
-        String bytes = "\"$(printf 'A\\377B.java')\"";
-        boolean made = sh(repo, "printf 'x\\n' > " + bytes);
-        if (!made) NOTE.println("  (quoted name: this file system takes no name whose bytes are no UTF-8, so the fingerprint is not checked with one)");
-        String first = Verify.fingerprint();
-        sh(repo, "printf 'y\\n' > " + bytes);
-        String second = Verify.fingerprint();
-        check("quoted name: the build fingerprint follows a file whose name is no UTF-8", !made || !first.equals(second) && second.equals(Verify.fingerprint()));
-        sh(repo, "rm -f " + bytes);
-        // A file it cannot read or find gets a new random hash each time, so a build is never current with it.
-        check("quoted name: a file that is gone gets a new hash each time, a file that is there the same one",
-                !Verify.contentHash(repo.resolve("gone.java")).equals(Verify.contentHash(repo.resolve("gone.java")))
-                && Verify.contentHash(repo.resolve("README.md")).equals(Verify.contentHash(repo.resolve("README.md"))));
-        Path locked = repo.resolve("\"locked\"");
-        boolean shut = make(repo, "\"locked\"") && locked.toFile().setReadable(false) && !Files.isReadable(locked);
-        if (!shut) NOTE.println("  (quoted name: every file is readable here, so an unreadable one is not checked)");
-        check("quoted name: the build fingerprint is never the same twice while a file it hashes cannot be read", !shut || !Verify.fingerprint().equals(Verify.fingerprint()));
-        locked.toFile().setReadable(true);
-        Files.deleteIfExists(locked);
+    }
+
+    // Names as git holds them, which the fingerprint never opens from Java: a folder and files whose bytes are no UTF-8, a real U+FFFD
+    // beside them, names a line of git input would lose, a link to a folder or to nothing, a file that cannot be read, one deleted.
+    // Unchanged files give the same print, a change to any of them moves it, and LANG=C reads them as the UTF-8 locale does.
+    private static void oddPrint(Path repo) throws IOException {
+        Path fp = Files.createTempDirectory("sdlc-fingerprint").toRealPath();
+        try {
+            write(fp, ".agent/sdlc.yml", YML + "build:\n  verify: \"true\"\n");
+            write(fp, ".gitignore", ".sdlc/\n");
+            write(fp, "README.md", "# demo\n");
+            git(fp, "init", "-q", "-b", "develop");
+            boolean made = sh(fp, "mkdir -p \"docs/$(printf 'caf\\351')\" && printf '1\\n' > \"docs/$(printf 'caf\\351')/notes.txt\""
+                    + " && printf '1\\n' > \"docs/$(printf 'r\\351sum\\351.txt')\" && ln -s docs linkdir");
+            commit(fp, "chore(PROJ-1): legacy names");
+            Ctx.init(fp);
+            List<String> odd = List.of("docs/caf\\351/notes.txt", "A\\377.java", "A\\376.java", "R\\357\\277\\275.java", "\"q\"", ".a\\nb", "cr\\r", "a\\\\nb",
+                    "Caf\\303\\251.java");
+            for (String name : odd) made &= sh(fp, "printf '1\\n' > \"$(printf '" + name + "')\"");
+            made &= sh(fp, "mkdir \"$(printf 'A\\357\\277\\275.java')\" && ln -s nowhere dangling");
+            if (!made) {
+                NOTE.println("  (quoted name: this file system takes no name whose bytes are no UTF-8, so the fingerprint is not checked with one)");
+                for (int i = 0; i < odd.size() + 9; i++) check("quoted name: the fingerprint with names that are no UTF-8", true);
+                return;
+            }
+            String print = Verify.fingerprint();
+            sh(fp, "git update-index --add --cacheinfo \"160000,$(git rev-parse HEAD),sub\" && mkdir -p sub inner && git -C inner init -q && printf 'x\\n' > inner/f");
+            check("quoted name: a submodule and a repository inside leave the fingerprint as it was, as no file of this one", print.equals(Verify.fingerprint()));
+            sh(fp, "mkdir -p target && printf 'x\\n' > \"target/$(printf 'A\\377.class')\"");
+            check("quoted name: a file in a folder the fingerprint leaves out leaves it as it was, whatever its name", print.equals(Verify.fingerprint()));
+            check("quoted name: the fingerprint is the same twice for unchanged files whose names are no UTF-8, quoted or links", print.equals(Verify.fingerprint()));
+            for (String name : odd) {
+                sh(fp, "printf '2\\n' > \"$(printf '" + name + "')\"");
+                String next = Verify.fingerprint();
+                check("quoted name: the fingerprint moves when " + name + " changes, and holds still after", !next.equals(print) && next.equals(Verify.fingerprint()));
+                print = next;
+            }
+            sh(fp, "rm \"docs/$(printf 'r\\351sum\\351.txt')\"");
+            String gone = Verify.fingerprint();
+            check("quoted name: a tracked file whose name is no UTF-8, deleted and not staged, moves the fingerprint once", !gone.equals(print) && gone.equals(Verify.fingerprint()));
+            sh(fp, "git rm -q --cached \"docs/$(printf 'r\\351sum\\351.txt')\"");
+            check("quoted name: a deletion gives the same fingerprint staged or not: the build sees the same files", gone.equals(Verify.fingerprint()));
+            Path shut = fp.resolve("\"q\"");
+            boolean locked = shut.toFile().setReadable(false) && !Files.isReadable(shut);
+            if (!locked) NOTE.println("  (quoted name: every file is readable here, so an unreadable one is not checked)");
+            String unread = Verify.fingerprint();
+            check("quoted name: a file that cannot be read gives a fixed mark: the fingerprint moves once and holds", !locked || !unread.equals(gone) && unread.equals(Verify.fingerprint()));
+            shut.toFile().setReadable(true);
+            check("quoted name: readable again, the file gives the print it gave before", gone.equals(Verify.fingerprint()));
+            check("quoted name: a line of git input keeps every name whole", "a".equals(new String(GitQuote.line("a".getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8))
+                    && "\"a\\012\\\\b\\\"\\015\"".equals(new String(GitQuote.line("a\n\\b\"\r".getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8))
+                    && "a\n\\b\"\r".equals(GitQuote.unquote(new String(GitQuote.line("a\n\\b\"\r".getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8)))
+                    && "\"\\\"q\\\"\"".equals(new String(GitQuote.line("\"q\"".getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8)));
+            lockedLocale(fp);
+        } finally {
+            Ctx.init(repo);
+            delete(fp);
+        }
+    }
+
+    // LANG=C: Java there can spell no name beyond ASCII, and the fingerprint never needs to. sdlc verify passes, and what it stored
+    // is current to this process, which reads names as UTF-8.
+    private static void lockedLocale(Path fp) throws IOException {
+        if (Proc.WINDOWS) {
+            check("quoted name: sdlc verify under LANG=C passes with names that are no UTF-8, and its fingerprint is the one of a UTF-8 locale", true);
+            return;
+        }
+        // The classes of this run: .agent/Sdlc.java loads them from its build folder, not from the class path.
+        java.security.CodeSource source = Verify.class.getProtectionDomain().getCodeSource();
+        String classes = System.getProperty("java.class.path");
+        try {
+            if (source != null) classes = Path.of(source.getLocation().toURI()).toAbsolutePath().toString();
+        } catch (java.net.URISyntaxException e) {
+            NOTE.println("  (quoted name: the classes of this run have no file path, so sdlc verify under LANG=C runs from the class path)");
+        }
+        // From a folder .agent/.build, sdlc.Main takes the repository around it for its home: a copy elsewhere takes the work folder.
+        Path copy = Files.createTempDirectory("sdlc-classes");
+        Path from = Path.of(classes);
+        if (Files.isDirectory(from)) {
+            try (java.util.stream.Stream<Path> s = Files.walk(from)) {
+                for (Path p : s.filter(Files::isRegularFile).toList()) {
+                    Path to = copy.resolve(from.relativize(p).toString());
+                    sdlc.util.Fs.makeParent(to);
+                    Files.copy(p, to);
+                }
+            }
+        }
+        ProcessBuilder pb = new ProcessBuilder(Ctx.javaBinary(), "-cp", Files.isDirectory(from) ? copy.toString() : classes, "sdlc.Main", "verify").directory(fp.toFile())
+                .redirectErrorStream(true);
+        pb.environment().put("LANG", "C");
+        pb.environment().put("LC_ALL", "C");
+        String out;
+        int code;
+        try {
+            Process p = pb.start();
+            out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            code = p.waitFor();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            out = "interrupted";
+            code = -1;
+        }
+        boolean passed = code == 0 && out.contains("VERIFY PASSED");
+        if (!passed) NOTE.println("  (quoted name: sdlc verify under LANG=C said: " + oneLineOf(out.strip()) + ")");
+        check("quoted name: sdlc verify under LANG=C passes with names that are no UTF-8, and its fingerprint is the one of a UTF-8 locale", passed && Verify.current());
+        delete(copy);
     }
 
     private static boolean sh(Path dir, String script) {
@@ -355,6 +462,22 @@ final class QuotedNameTests {
                     && !Files.exists(repo.resolve("docs/test-locks/PROJ-8.json")) && !Files.exists(repo.resolve("zz/notes.txt")));
         }
         if (!made) check("quoted name: tests lock judges every draft before it copies one: a refused name with a line break leaves the committed test as it was", true);
+        delete(draft.resolve("zz"));
+        // Java reads the byte 0xff as U+FFFD, and a copy under that name would be another file: tests lock refuses both.
+        for (String name : List.of("Acc\\377Test.java", "Acc\\357\\277\\275Test.java")) {
+            boolean put = sh(draft, "mkdir -p src/test/java/demo/acc && printf 'x\\n' > \"src/test/java/demo/acc/$(printf '" + name + "')\"");
+            String message;
+            try {
+                TestLocks.lock("PROJ-8", "");
+                message = null;
+            } catch (UsageException e) {
+                message = e.getMessage();
+            }
+            String[] copied = repo.resolve("src/test/java/demo/acc").toFile().list();
+            check("quoted name: tests lock refuses a drafted " + name + ", and copies nothing", !put || message != null
+                    && message.startsWith("src/test/java/demo/acc/Acc?Test.java has a line break") && copied != null && copied.length == 1);
+            sh(draft, "rm -f \"src/test/java/demo/acc/$(printf '" + name + "')\"");
+        }
         delete(Work.storyDir("PROJ-8"));
         git(repo, "checkout", "-q", "--", "src/test");
         git(repo, "clean", "-fdq", "--", "src/test", "zz");
@@ -383,6 +506,16 @@ final class QuotedNameTests {
         write(repo, "docs/a\nb.md", "changed\n");
         Checks.Result changed = policy(repo, "docs(PROJ-1): change the odd note");
         check("quoted name: check-pr still fails a pull request that changes such a file and keeps its name", fails(changed, rule, "docs/a?b.md"));
+    }
+
+    // git diff gives a name whose bytes are no UTF-8 as bytes, which Java reads with U+FFFD: check-pr fails it as it fails a control character.
+    private static void checkPrBytes(Path repo) {
+        String rule = "No changed file has a line break or a control character in its name";
+        git(repo, "switch", "-q", "-C", "feature/PROJ-1-bytes", "refs/remotes/origin/develop");
+        boolean made = sh(repo, "mkdir -p docs && printf 'x\\n' > \"$(printf 'docs/A\\377B.md')\" && printf 'x\\n' > docs/Café.md");
+        Checks.Result bytes = made ? policy(repo, "docs(PROJ-1): a note whose name is no UTF-8") : null;
+        check("quoted name: check-pr fails a changed file whose name is no UTF-8, and not one in UTF-8", !made || fails(bytes, rule, "docs/A?B.md")
+                && !fails(bytes, rule, "Café"));
     }
 
     private static String oneLineOf(String text) {

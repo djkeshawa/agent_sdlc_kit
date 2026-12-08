@@ -40,7 +40,7 @@ final class LineBreakNameTests {
     private static final PrintStream NOTE = System.out;
     private static final Map<String, String> BREAKS = breaks();
     private static final String YML = "stack: java-maven\njira:\n  projectKeys: [PROJ]\ntools: [claude]\n";
-    private static final String AGENT = "---\nname: reviewer\ndescription: 'Reviews.'\ntools: ['read']\n---\nReview.\n";
+    static final String AGENT = "---\nname: reviewer\ndescription: 'Reviews.'\ntools: ['read']\n---\nReview.\n";
     private static final String PROMPT = "---\nname: ship-it\ndescription: 'Ships.'\nagent: reviewer\nargument-hint: 'KEY'\n---\nShip.\n";
 
     private static Map<String, String> breaks() {
@@ -235,7 +235,7 @@ final class LineBreakNameTests {
                 ".github/skills/a?b ");
     }
 
-    private static void applyRefused(Path repo, String what, String rel, String text, String target, String shown) throws IOException {
+    static void applyRefused(Path repo, String what, String rel, String text, String target, String shown) throws IOException {
         if (!make(repo, rel)) {
             NOTE.println("  (line break: this file system does not take " + what + ", so config apply is not checked with it)");
             check("line break: config apply refuses " + what + ", and writes nothing", true);

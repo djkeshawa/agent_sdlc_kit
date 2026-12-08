@@ -307,7 +307,7 @@ public final class AgentTools {
     // One line for the terminal: a line break or a control character shows as ?, a long value is cut.
     static String shown(String s) {
         String cut = s.length() > 80 ? s.substring(0, 80) + "..." : s;
-        return SafeOut.clean(cut.replace('\n', '?').replace('\t', '?'));
+        return SafeOut.oneLine(cut);
     }
 
     static String yamlString(String s) {

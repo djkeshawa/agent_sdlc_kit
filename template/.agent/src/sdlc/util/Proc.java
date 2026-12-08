@@ -48,6 +48,38 @@ public record Proc(int code, String out, String err) {
 
     public static Proc exec(Path dir, java.util.Map<String, String> env, String stdin, int timeoutSeconds, int head, int tail,
             Lines outLines, Lines errLines, String... cmd) {
+        Ran r = launch(dir, env, stdin == null ? null : stdin.getBytes(StandardCharsets.UTF_8), timeoutSeconds, head, tail, outLines, errLines, cmd);
+        if (r.out() == null) return new Proc(r.code(), "", r.error());
+        if (r.error() != null) return new Proc(r.code(), r.out().text(), r.error());
+        if (tail == 0 && (r.out().dropped() > 0 || r.err().dropped() > 0)) {
+            return new Proc(TOO_MUCH_OUTPUT, "", "its output is larger than " + (head >> 20) + " MB: " + String.join(" ", cmd));
+        }
+        return new Proc(r.code(), r.out().text(), r.err().text());
+    }
+
+    // A program whose input and output are bytes, not text: file names exactly as git holds them, whatever their encoding.
+    public record Raw(int code, byte[] out) {
+        public Raw {
+            out = out.clone();
+        }
+
+        @Override
+        public byte[] out() {
+            return out.clone();
+        }
+    }
+
+    public static Raw raw(Path dir, byte[] stdin, int timeoutSeconds, String... cmd) {
+        Ran r = launch(dir, java.util.Map.of(), stdin, timeoutSeconds, maxOutput, 0, null, null, cmd);
+        if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0]);
+        if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0]);
+        return new Raw(r.code(), r.out().bytes());
+    }
+
+    private record Ran(int code, Kept out, Kept err, String error) {}
+
+    private static Ran launch(Path dir, java.util.Map<String, String> env, byte[] stdin, int timeoutSeconds, int head, int tail,
+            Lines outLines, Lines errLines, String... cmd) {
         started.accept(java.util.Collections.unmodifiableList(java.util.Arrays.asList(cmd.clone())));
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
@@ -59,7 +91,7 @@ public record Proc(int code, String out, String err) {
             Process p = pb.start();
             Thread writer = new Thread(() -> {
                 try (OutputStream o = p.getOutputStream()) {
-                    if (stdin != null) o.write(stdin.getBytes(StandardCharsets.UTF_8));
+                    if (stdin != null) o.write(stdin);
                 } catch (IOException ignored) {
                 }
             });
@@ -74,20 +106,17 @@ public record Proc(int code, String out, String err) {
             if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 p.descendants().forEach(ProcessHandle::destroyForcibly);
                 p.destroyForcibly();
-                return new Proc(124, out.text(), "timeout after " + timeoutSeconds + " s");
+                return new Ran(124, out, err, "timeout after " + timeoutSeconds + " s");
             }
             readOut.join(5000);
             readErr.join(5000);
             writer.join(5000);
-            if (tail == 0 && (out.dropped() > 0 || err.dropped() > 0)) {
-                return new Proc(TOO_MUCH_OUTPUT, "", "its output is larger than " + (head >> 20) + " MB: " + String.join(" ", cmd));
-            }
-            return new Proc(p.exitValue(), out.text(), err.text());
+            return new Ran(p.exitValue(), out, err, null);
         } catch (IOException e) {
-            return new Proc(127, "", e.toString());
+            return new Ran(127, null, null, e.toString());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Proc(130, "", "interrupted");
+            return new Ran(130, null, null, "interrupted");
         }
     }
 
@@ -152,6 +181,10 @@ public record Proc(int code, String out, String err) {
 
         synchronized long dropped() {
             return Math.max(0, total - head - ring.length);
+        }
+
+        synchronized byte[] bytes() {
+            return first.toByteArray();
         }
 
         synchronized String text() {

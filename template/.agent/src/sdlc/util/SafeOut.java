@@ -21,15 +21,16 @@ public final class SafeOut extends PrintStream {
                 || type == Character.SURROGATE || type == Character.UNASSIGNED || type == Character.PRIVATE_USE;
     }
 
-    // A file name a reader of lines may cut in two: git output without -z, a message, a list of names.
+    // A file name a reader of lines may cut in two: git output without -z, a message, a list of names. U+FFFD counts too: Java
+    // reads a name whose bytes are no UTF-8 with it, and writing that name back would make a different file.
     public static boolean breaksLine(String name) {
-        return name.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029);
+        return name.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029 || c == 0xFFFD);
     }
 
-    // One line of printable signs: a line break, a tab or a character that is not printed shows as ?.
+    // One line of printable signs: a line break, a tab or a character that is not printed shows as ?, and so does U+FFFD.
     public static String oneLine(String text) {
         StringBuilder out = new StringBuilder(text.length());
-        text.codePoints().forEach(c -> out.appendCodePoint(unprintable(c) ? '?' : c));
+        text.codePoints().forEach(c -> out.appendCodePoint(unprintable(c) || c == 0xFFFD ? '?' : c));
         return out.toString();
     }
 

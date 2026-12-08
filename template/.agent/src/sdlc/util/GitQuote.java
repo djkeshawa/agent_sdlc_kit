@@ -54,6 +54,24 @@ public final class GitQuote {
         return out.toString();
     }
 
+    // A name as one line that git reads back byte for byte (git hash-object --stdin-paths): quoted only where a plain line would
+    // lose it, at a control byte (LF ends the line, a CR before it is dropped) or a leading quote, which git unquotes.
+    public static byte[] line(byte[] name) {
+        boolean plain = name.length > 0 && name[0] != '"';
+        for (byte b : name) plain &= (b & 0xff) >= 0x20 && b != 0x7f;
+        if (plain) return name.clone();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write('"');
+        for (byte b : name) {
+            int c = b & 0xff;
+            if (c == '"' || c == '\\') out.write('\\');
+            if (c < 0x20 || c == 0x7f) out.writeBytes(String.format(java.util.Locale.ROOT, "\\%03o", c).getBytes(StandardCharsets.US_ASCII));
+            else out.write(c);
+        }
+        out.write('"');
+        return out.toByteArray();
+    }
+
     // Where a quoted name ends: the index after its closing quote, or -1.
     public static int end(String quoted) {
         for (int i = 1; i < quoted.length(); i++) {
