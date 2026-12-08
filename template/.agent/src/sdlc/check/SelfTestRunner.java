@@ -111,7 +111,7 @@ final class SelfTestRunner implements Runner {
                     // a build step that rewrites the changed source in the copy: a formatter's (one line less), or git's line ends (a CR before each LF)
                     Path src = dir.resolve("src/main/java/demo/Calc.java");
                     String text = Files.readString(src);
-                    Files.writeString(src, how.equals("crlf") ? text.replace("\n", "\r\n") : text.replaceFirst("\n", ""));
+                    Files.writeString(src, how.equals("crlf") ? text.replaceAll("\r?\n", "\r\n") : text.replaceFirst("\n", ""));
                 }
                 default -> {
                 }

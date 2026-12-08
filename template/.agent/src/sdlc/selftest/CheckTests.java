@@ -2704,7 +2704,10 @@ final class CheckTests {
             check("lines: GIT_DIFF_OPTS of the caller changes no changed line", withOpts.equals(said));
         } finally {
             try (Stream<Path> s = Files.walk(r)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                    p.toFile().setWritable(true); // git's object files are read-only, and Windows will not delete those
+                    Files.deleteIfExists(p);
+                }
             }
         }
     }
@@ -2745,7 +2748,10 @@ final class CheckTests {
             }
         } finally {
             try (Stream<Path> s = Files.walk(r)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                    p.toFile().setWritable(true);
+                    Files.deleteIfExists(p);
+                }
             }
         }
     }
