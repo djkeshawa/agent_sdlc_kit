@@ -128,6 +128,20 @@ final class SettingsTests {
         check("settings: a guard that fails for another cause asks a human to run the self test",
                 Main.advice(new IllegalStateException(".agent/sdlc.yml is not valid: YAML line 1: x")).equals("Ask a human to run: java .agent/Sdlc.java selftest")
                 && Main.advice(new StackOverflowError()).equals("Ask a human to run: java .agent/Sdlc.java selftest"));
+        Files.writeString(org, "stack: cobol\n");
+        Files.writeString(rules, "project:\n  name: x\n");
+        main(repo, "", "status");
+        check("settings: an unknown stack of org.yml names org.yml", code == 3 && err.equals("error: unknown stack 'cobol' in .agent/org.yml (use java-maven, java-gradle or node)\n"));
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: the guard asks a human to fix the org.yml that names an unknown stack", code == 2
+                && err.equals("Refused by project guardrail: the guard failed (unknown stack 'cobol' in .agent/org.yml (use java-maven, java-gradle or node)). "
+                        + "Ask a human to fix .agent/org.yml\n"));
+        Files.delete(org);
+        Files.writeString(rules, "stack: .agent/org.yml\n");
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: the guard asks a human to fix the file that names an unknown stack, also where the stack's name is another file's",
+                code == 2 && err.endsWith(" in .agent/sdlc.yml (use java-maven, java-gradle or node)). Ask a human to fix .agent/sdlc.yml\n"));
+        Files.writeString(org, "gates:\n  lld: [required\n");
         Files.writeString(rules, BROKEN);
         main(repo, "", "status");
         check("settings: where both files are not valid, sdlc.yml is the one named", code == 3 && err.equals("error: " + SAID + "\n"));

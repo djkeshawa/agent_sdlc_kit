@@ -21,13 +21,20 @@ public final class Config {
 
     // The checkout's own rules are not valid: its message is the whole line for a person, with the file and what is wrong in it.
     // A line break the file puts in a value is shown as ?, so the file cannot add a line that reads like one of the tool's.
+    // The file to fix and its line (0 when no line is named) are kept apart from the message, which holds text of the file.
     public static final class Invalid extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
+        public final String file;
+        public final int line;
 
-        Invalid(String message) {
+        Invalid(String file, int line, String message) {
             super(String.valueOf(message).replace('\r', '?').replace('\n', '?'));
+            this.file = file;
+            this.line = line;
         }
     }
+
+    private static final java.util.regex.Pattern YAML_LINE = java.util.regex.Pattern.compile("^YAML line (\\d{1,9}): ");
 
     static Config load(Path file) throws IOException {
         Map<String, Object> user = layer(file);
@@ -35,19 +42,25 @@ public final class Config {
         try {
             return fromLayers(org, user);
         } catch (IllegalArgumentException e) {
-            throw new Invalid(e.getMessage());
+            throw new Invalid(stackFile(user), 0, e.getMessage());
         }
+    }
+
+    // The rules file that names the stack: sdlc.yml when it does, else org.yml.
+    private static String stackFile(Map<String, Object> user) {
+        return user.get("stack") != null ? ".agent/sdlc.yml" : ".agent/org.yml";
     }
 
     private static Map<String, Object> layer(Path file) throws IOException {
         if (!Files.exists(file)) return new LinkedHashMap<>();
-        String name = String.valueOf(file.getFileName());
+        String name = ".agent/" + file.getFileName();
         try {
-            return asMap(Yaml.parse(Files.readString(file)), name);
+            return asMap(Yaml.parse(Files.readString(file)), String.valueOf(file.getFileName()));
         } catch (IllegalArgumentException e) {
-            throw new Invalid(".agent/" + name + " is not valid: " + e.getMessage());
+            java.util.regex.Matcher at = YAML_LINE.matcher(String.valueOf(e.getMessage()));
+            throw new Invalid(name, at.find() ? Integer.parseInt(at.group(1)) : 0, name + " is not valid: " + e.getMessage());
         } catch (java.nio.charset.CharacterCodingException e) {
-            throw new Invalid(".agent/" + name + " is not valid: it is not UTF-8 text");
+            throw new Invalid(name, 0, name + " is not valid: it is not UTF-8 text");
         }
     }
 
@@ -59,7 +72,7 @@ public final class Config {
         Map<String, Object> merged = asMap(Yaml.parse(Defaults.COMMON), "defaults");
         Object st = user.get("stack") != null ? user.get("stack") : org.get("stack");
         String stack = st instanceof String s && !s.isBlank() ? s : "java-maven";
-        merge(merged, asMap(Yaml.parse(Defaults.preset(stack)), "preset"));
+        merge(merged, asMap(Yaml.parse(Defaults.preset(stack, stackFile(user))), "preset"));
         merge(merged, org);
         merge(merged, user);
         return new Config(merged);

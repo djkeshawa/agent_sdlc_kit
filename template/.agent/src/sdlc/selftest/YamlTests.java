@@ -30,6 +30,7 @@ final class YamlTests {
         farSigns();
         limits();
         documents();
+        unbrokenEnd();
         check("yaml: a refusal is the rules file's one-line error, with the line",
                 refusal(() -> Config.parse("a: &x 1\n")).equals("YAML line 1: an anchor (&name), an alias (*name) or a tag (!tag), which the kit does not read: a: &x 1"));
     }
@@ -108,7 +109,7 @@ final class YamlTests {
         reads("| keeps one line break", "a: |\n  x\n  y\n\n\nb: 1\n", map("a", "x\ny\n", "b", "1"));
         reads("|- keeps none", "a: |-\n  x\n\nb: 1\n", map("a", "x", "b", "1"));
         reads("|+ keeps every one", "a: |+\n  x\n\n\nb: 1\n", map("a", "x\n\n\n", "b", "1"));
-        reads("| at the end of the file without a line break", "a: |\n  x", map("a", "x\n"));
+        reads("| at the end of the file, with a line break", "a: |\n  x\n", map("a", "x\n"));
         reads("an empty |", "a: |\nb: 1\n", map("a", "", "b", "1"));
         reads("a | in a list, and a comment after |", "- | # c\n  x\n- y\n", List.of("x\n", "y"));
         reads("a more indented line and a blank line of a |", "a: |\n  x\n    y\n      \n  z\n", map("a", "x\n  y\n    \nz\n"));
@@ -291,7 +292,11 @@ final class YamlTests {
     private static void documents() {
         check("yaml: a file splits into documents at a line --- or after a line ..., not at an indented ---, each with the file's line it starts on",
                 Yaml.documents("a: 1\n--- # c\nb: |\n  x\n  ---\n  y\n...\nc: 3\n").equals(List.of(new Yaml.Document("a: 1\n", 1),
-                        new Yaml.Document("--- # c\nb: |\n  x\n  ---\n  y\n...\n", 2), new Yaml.Document("c: 3\n\n", 8))));
+                        new Yaml.Document("--- # c\nb: |\n  x\n  ---\n  y\n...\n", 2), new Yaml.Document("c: 3\n", 8))));
+        check("yaml: the documents of a file hold its text as it is, with no line break added at its end",
+                Yaml.documents("a: 1\n---\nb: 2").equals(List.of(new Yaml.Document("a: 1\n", 1), new Yaml.Document("---\nb: 2", 2))));
+        check("yaml: a |+ block at the end of a file of documents keeps only the file's own line breaks", parts("a: 1\n---\nb: |+\n  x\n\n")
+                .equals(List.of(map("a", "1"), map("b", "x\n\n"))));
         check("yaml: each document of a file reads alone, with CR LF line ends", parts("---\r\na: 1\r\n--- # c\r\nb: |\r\n  ---\r\n---x: 2\r\n")
                 .equals(List.of(map("a", "1"), map("b", "---\n", "---x", "2"))));
         check("yaml: a line --- alone and one with a tab part a file with CR LF line ends", parts("a: 1\r\n---\r\nb: 2\r\n---\t# c\r\nc: 3\r\n")
@@ -314,6 +319,20 @@ final class YamlTests {
     private static String part(String text, int n) {
         List<Yaml.Document> docs = Yaml.documents(text);
         return n < docs.size() ? refusal(() -> Yaml.parse(docs.get(n))) : "no document " + (n + 1);
+    }
+
+    // A | or > block that keeps its last line break and runs to a last line with no line break: YAML readers keep a break there or do not.
+    private static void unbrokenEnd() {
+        refuses("a | block on a last line with no line break", "a: |\n  x", "YAML line 2: a | or > block that runs to the file's last line with no line break");
+        refuses("a > block on a last line with no line break", "a: >\n  x\n  y", "YAML line 3: a | or > block that runs to the file's last line");
+        refuses("a |+ block on a last line of blanks with no line break", "a: |+\n  x\n  ",
+                "YAML line 3: a | or > block that runs to the file's last line with no line break after it, which YAML readers read differently: "
+                        + "end the file with a line break: a line of <space><space>");
+        check("yaml: a | block of a file's last document on a last line with no line break is refused with the file's line",
+                part("a: 1\n---\nb: |\n  x", 1).startsWith("YAML line 4: a | or > block that runs to the file's last line"));
+        reads("a |- block on a last line with no line break", "a: |-\n  x", map("a", "x"));
+        reads("a | block and then a key on a last line with no line break", "a: |\n  x\nb: 1", map("a", "x\n", "b", "1"));
+        reads("a |+ block at the end of a file with a line break", "a: |+\n  x\n\n", map("a", "x\n\n"));
     }
 
     // A directive is named as one; lists and maps nested past 1000 are refused with the line, not with a full stack.

@@ -187,6 +187,29 @@ final class MultiRepoTests {
         Store.writeText(tmp.resolve("catalog-info.yaml"), third);
         check("catalog: a key twice in the third entity names the file's line", Catalog.checkProblems().stream()
                 .anyMatch(x -> x.startsWith("catalog-info.yaml: YAML line " + line(third, "  name: again") + ": the key 'name' a second time")));
+        Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replace("  name: payments-api\n", "  name: payments-api\n  description: a\u001B[2Jb\n"));
+        String said = printed(Catalog::check);
+        check("catalog: check prints a problem's text of the file with a control sign as ?" + (said.contains("PROBLEM ") ? "" : " (printed " + said + ")"),
+                said.contains("PROBLEM catalog-info.yaml: YAML line ") && said.contains("description: a?[2Jb") && said.indexOf('\u001B') < 0);
+        Config cfg = Ctx.cfg;
+        try {
+            Ctx.cfg = Config.parse(CONFIG + "catalog:\n  file: docs/catalog.yaml\n");
+            Store.writeText(tmp.resolve("docs/catalog.yaml"), second);
+            check("catalog: a problem names the catalog file set in sdlc.yml, with its line", Catalog.checkProblems().stream()
+                    .anyMatch(x -> x.startsWith("docs/catalog.yaml: YAML line " + line(second, "  bad: [x") + ": ")));
+            Ctx.cfg = Config.parse(CONFIG + "github:\n  relatedRepos:\n    - {repo: acme/orders-service, name: orders}\n");
+            String orders = ORDERS_CATALOG.replace("  name: orders-api\n", "  name: orders-api\n  name: again\n");
+            Store.writeText(Ctx.work("repos", "orders", "catalog-info.yaml"), orders);
+            String synced = printed(Catalog::sync);
+            check("catalog: sync names a problem in another repository's catalog with its file and line" + (synced.contains("  PROBLEM ") ? "" : " (printed " + synced + ")"),
+                    synced.contains("- acme/orders-service: component orders-service, 0 API definition(s)\n  PROBLEM acme/orders-service/catalog-info.yaml: YAML line "
+                            + line(orders, "  name: again") + ": the key 'name' a second time"));
+        } finally {
+            Ctx.cfg = cfg;
+            Files.deleteIfExists(tmp.resolve("docs/catalog.yaml"));
+            Files.deleteIfExists(Ctx.work("repos", "orders", "catalog-info.yaml"));
+            for (String f : List.of("orders-service.yaml", "orders-service.yaml.json")) Files.deleteIfExists(Ctx.work("catalog", "repos", f));
+        }
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);
         Catalog c = Catalog.load();
         check("catalog: this repo's component with owner, owns and invariants", c.self() != null && c.self().name().equals("payments-service") && c.self().owner().equals("team-payments")
@@ -202,6 +225,18 @@ final class MultiRepoTests {
         String graph = c.graphText();
         check("catalog: graph lists components, owns and operations", graph.contains("| orders-service | acme/orders-service |") && graph.contains("POST /orders/{orderId}/refunds")
                 && graph.contains("message RefundRequested on refund-events") && graph.contains("GET /orders/{id}"));
+    }
+
+    private static String printed(java.util.function.IntSupplier run) {
+        java.io.PrintStream out = System.out;
+        java.io.ByteArrayOutputStream sink = new java.io.ByteArrayOutputStream();
+        System.setOut(new java.io.PrintStream(sink, true, java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            run.getAsInt();
+        } finally {
+            System.setOut(out);
+        }
+        return sink.toString(java.nio.charset.StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     private static long line(String text, String at) {

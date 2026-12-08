@@ -41,8 +41,9 @@ It reads:
   (`\n`, `\t`, `\"`, `\\`, `\x41`, `\u00e9`, `\U0001F600`, `\ `, `\/`, `\N`, `\_`, `\L`, `\P`, ...);
 - `[a, b]` and `{k: v}` on one line, nested; a key alone in a map (`{name, uses: x}`) has no value;
 - blocks `|`, `|-`, `|+`, `>`, `>-`, `>+` (folded the YAML way);
-- `# comments` after a blank, a leading `---`, and `...` at the end. A file that is empty or only
-  `---` reads as an empty map, where YAML reads null.
+- `# comments` after a blank, a leading `---`, and `...` at the end (a blank and a comment may
+  follow either). A file that is empty or only `---` reads as an empty map, where YAML reads null.
+- lines that end with LF or with CR LF.
 
 Its blanks are the space and the tab, as in YAML: a sign such as U+3000 or U+00A0 is text, so a line
 that starts with one and a `#` is no comment.
@@ -59,7 +60,9 @@ and numbers are compared as a reader of doubles compares them, so `9007199254740
 `9007199254740992` are one key); an empty key, also in quotes (`"": x`), a key that reads as null, a
 key over 1024 signs (in a block map counted as written, quotes too), `<<`, `? ` keys and keys that
 are a list or a map; lists and maps nested deeper than 1000; an unknown escape (`\q`) or one that is
-no character; a block with an indent number (`|2`); and a value that starts with a sign YAML keeps
+no character; a block with an indent number (`|2`); a `|` or `>` block (but `|-` and `>-`) that
+runs to the file's last line when no line break ends that line, as YAML readers keep a line break
+there or do not (end the file with a line break); and a value that starts with a sign YAML keeps
 for itself (`@`, `` ` ``, `%`).
 
 ## Stack and project

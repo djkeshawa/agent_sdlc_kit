@@ -12,7 +12,8 @@ import java.util.Set;
 // The kit's reader of YAML: block maps and lists, a value in quotes, a [list] or a {map} on one line, and the blocks |, |-, |+, >, >- and >+.
 // It reads every value as a YAML 1.2 reader does, as text (a number or a boolean as written), or it refuses the file with the line: it never reads a
 // value otherwise. It refuses what it does not read: an anchor, an alias or a tag, a value in quotes or brackets over lines, a key twice, a second
-// document, a tab outside a value in quotes or a block but at a line's end, a character YAML does not allow or that some readers take as a line break.
+// document, a tab outside a value in quotes or a block but at a line's end, a character YAML does not allow or that some readers take as a line break,
+// and a | or > block that keeps its last line break and runs to a last line with no line break, where readers keep a break or do not.
 public final class Yaml {
     private record Line(int indent, String text, String raw, int number, String fault) {
         Line with(int indent, String text) {
@@ -32,6 +33,8 @@ public final class Yaml {
 
     private final List<Line> lines = new ArrayList<>();
     private int pos;
+    // The index of the file's last line when no line break ends it, or -1.
+    private int unbroken;
     private static final int DEPTH = 1000;
 
     // A document of a file and the file's line it starts on, so that a message names the file's own line.
@@ -41,6 +44,7 @@ public final class Yaml {
         String t = text.startsWith("﻿") ? text.substring(1) : text;
         String[] raw = t.replace("\r\n", "\n").split("\n", -1);
         int count = raw.length - (raw[raw.length - 1].isEmpty() ? 1 : 0);
+        unbroken = raw[raw.length - 1].isEmpty() ? -1 : count - 1;
         boolean started = false, content = false, ended = false;
         for (int n = 0; n < count; n++) {
             String r = raw[n];
@@ -78,7 +82,9 @@ public final class Yaml {
                 cur.setLength(0);
                 first = n + 1;
             }
-            cur.append(line).append('\n');
+            // the file's last line keeps its end as it is: with no line break after it, none is added
+            cur.append(line);
+            if (n < lines.length - 1) cur.append('\n');
             if (line.startsWith("...") && marker(line)) {
                 out.add(new Document(cur.toString(), first));
                 cur.setLength(0);
@@ -441,6 +447,11 @@ public final class Yaml {
             if (content) last = text.size() - 1;
         }
         char chomp = h.isEmpty() ? ' ' : h.charAt(0);
+        // A block that keeps its final line break and runs to a last line with no line break: YAML readers differ on the break it keeps there.
+        if (chomp != '-' && !body.isEmpty() && pos - 1 == unbroken) {
+            throw error(lines.get(pos - 1), "a | or > block that runs to the file's last line with no line break after it, which YAML readers read "
+                    + "differently: end the file with a line break");
+        }
         if (last < 0) return chomp == '+' ? "\n".repeat(body.size()) : "";
         String s = header.charAt(0) == '>' ? fold(text.subList(0, last + 1)) : String.join("\n", text.subList(0, last + 1));
         if (chomp == '-') return s;

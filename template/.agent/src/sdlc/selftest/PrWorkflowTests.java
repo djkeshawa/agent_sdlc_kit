@@ -554,7 +554,7 @@ final class PrWorkflowTests {
     // A copy read again. One that the check's reader refuses keeps its lines and has no document: PLAIN says why, and the rules that read the
     // document are broken.
     private static void reread(Flow f) {
-        String text = String.join("\n", f.raw());
+        String text = String.join("\n", f.raw()) + "\n"; // the lines of a file that ends in a line break
         f.doc().clear();
         try {
             f.doc().putAll(parse(text).doc());
@@ -636,7 +636,7 @@ final class PrWorkflowTests {
             if (m.matches()) block = m.start("key");
         }
         try {
-            Yaml.parse(String.join("\n", raw));
+            Yaml.parse(String.join("\n", raw) + "\n"); // the lines of a file that ends in a line break
         } catch (IllegalArgumentException e) {
             return "the check's YAML reader refuses the file (" + e.getMessage() + ")";
         }
@@ -717,7 +717,7 @@ final class PrWorkflowTests {
     // check's reader puts it. A name that the reader puts nowhere (a comment, a line it drops, a value it reads otherwise than GitHub) is a fault, as is one
     // that it puts where the rules give it no place. The first fault, or null.
     static String textFault(Flow f) {
-        String text = String.join("\n", f.raw());
+        String text = String.join("\n", f.raw()) + "\n"; // the lines of a file that ends in a line break
         Matcher m = SECRETS.matcher(text);
         if (m.find()) return line(text, m.start()) + " names the secrets (" + m.group() + "): no part of the file may, not even a comment. Take it out, or reword the comment";
         for (int[] span : rawExpressions(text)) {

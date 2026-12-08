@@ -272,12 +272,13 @@ public final class Defaults {
 
     public static final String NODE_VERIFY = "npm run lint --if-present && npm test && npm run build --if-present";
 
-    static String preset(String stack) {
+    // file: the rules file that names the stack, for the message.
+    static String preset(String stack, String file) {
         return switch (stack) {
             case "java-maven", "maven", "java" -> JAVA_MAVEN;
             case "java-gradle", "gradle" -> JAVA_GRADLE;
             case "node", "javascript", "typescript", "js", "ts" -> NODE;
-            default -> throw new IllegalArgumentException("unknown stack '" + stack + "' in .agent/sdlc.yml (use java-maven, java-gradle or node)");
+            default -> throw new IllegalArgumentException("unknown stack '" + stack + "' in " + file + " (use java-maven, java-gradle or node)");
         };
     }
 }

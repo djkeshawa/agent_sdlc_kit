@@ -85,7 +85,14 @@ component's **contract files**: lanes and (phase 2) the PR checks watch them.
 
 The entities are parted as YAML parts documents: at a line `---` (a comment may follow it, as in
 `--- # the API`) and after a line `...`. A `---` that is indented, as in a `description: |`
-block, is text of the block. A problem in any entity names the file's own line.
+block, is text of the block. Lines may end with LF or with CR LF.
+
+A problem in any entity names the file and the file's own line, as in
+`PROBLEM catalog-info.yaml: YAML line 12: the key 'name' a second time: name: again` (the file is the
+one `catalog.file` names, if set). `catalog sync` prints a problem in another repository's file
+under that repository's line, with the repository in front of the file:
+`PROBLEM acme/orders-service/catalog-info.yaml: YAML line 4: ...`. An entity with a problem is
+left out of the catalog; the others are read.
 
 ```bash
 java .agent/Sdlc.java catalog check          # this repository's file is complete; its API files exist

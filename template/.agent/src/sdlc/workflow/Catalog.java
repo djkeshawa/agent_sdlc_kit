@@ -78,7 +78,7 @@ public final class Catalog {
             try {
                 root = Yaml.parse(doc);
             } catch (RuntimeException e) {
-                problems.add((repo.isBlank() ? "catalog-info.yaml" : repo) + ": " + e.getMessage());
+                problems.add((repo.isBlank() ? Ctx.rel(file()) : repo + "/" + Ctx.cfg.str("catalog.file", "catalog-info.yaml")) + ": " + e.getMessage());
                 continue;
             }
             if (!(root instanceof Map<?, ?> m) || m.isEmpty()) continue;
@@ -190,10 +190,10 @@ public final class Catalog {
         List<String> p = checkProblems();
         if (p.isEmpty()) {
             Component s = load().self();
-            System.out.println("catalog-info.yaml OK: component " + s.name() + ", owns " + s.owns() + ", provides " + s.providesApis() + ", consumes " + s.consumesApis());
+            System.out.println(Ctx.rel(file()) + " OK: component " + s.name() + ", owns " + s.owns() + ", provides " + s.providesApis() + ", consumes " + s.consumesApis());
             return 0;
         }
-        p.forEach(x -> System.out.println("PROBLEM " + x));
+        p.forEach(x -> System.out.println("PROBLEM " + sdlc.util.SafeOut.clean(x)));
         return 1;
     }
 
@@ -262,6 +262,7 @@ public final class Catalog {
             String edges = readRepoFile(repo, clone, EDGES_FILE);
             if (edges != null) Store.writeText(dir().resolve("edges").resolve(file + ".json"), edges);
             System.out.println("- " + repo + ": " + (comp == null ? "no Component" : "component " + comp.name()) + ", " + defs + " API definition(s)" + (edges == null ? "" : ", scanned edges"));
+            one.problems.forEach(x -> System.out.println("  PROBLEM " + sdlc.util.SafeOut.clean(x)));
             ok++;
         }
         System.out.println(ok + " of " + repos.size() + " repositories synced into " + Ctx.rel(dir()) + ". Next: java .agent/Sdlc.java catalog graph");
