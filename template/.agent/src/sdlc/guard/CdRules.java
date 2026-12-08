@@ -61,7 +61,7 @@ final class CdRules {
         if (to != null && to.startsWith(g.root)) readings.add(g.root.relativize(to).toString().replace('\\', '/'));
         for (String a : c.args()) if (!a.startsWith("-")) readings.addAll(g.files.otherReadings(a));
         for (String rel : readings) {
-            if (guardFolder(rel)) return Decision.deny("`" + rel + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
+            if (guardFolder(rel)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(rel) + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
         }
         return Decision.allow();
     }

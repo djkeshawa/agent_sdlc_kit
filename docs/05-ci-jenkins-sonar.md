@@ -76,7 +76,7 @@ own checkout, so in CI the tool does not take its rules from there:
 | The contract allowance (`docs/agent/contracts/<STORY>.json`) | The tip of the base branch. An allowance is merged first, in a pull request of its own that architects review; the copy in the pull request that changes the contract is not used |
 | The story | `check-pr --story <KEY>` when you pass it; else the key in the branch name, with a warning, because the author chooses that name |
 | Local state (`.sdlc/`) | Not read. A pull request that commits files under `.sdlc/` fails |
-| The diff | Read as text whatever `.gitattributes` says, with file names exactly as git holds them. A checkout with no commit in common with the base branch (a shallow clone) fails; it does not pass on an empty diff. A changed file whose name holds a line break or another control character fails the check, named with `?` for that character |
+| The diff | Read as text whatever `.gitattributes` says, with file names exactly as git holds them. A checkout with no commit in common with the base branch (a shallow clone) fails; it does not pass on an empty diff. A changed file whose name holds a line break or another control character fails the check, named with `?` for that character; deleting such a file, or renaming it to a plain name, passes |
 
 On a developer's machine none of these variables is set and the checkout's own rules apply, as
 before.

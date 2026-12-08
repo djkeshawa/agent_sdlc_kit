@@ -94,7 +94,7 @@ final class GitRules {
         String key = spec.split("=", 2)[0].toLowerCase(Locale.ROOT);
         if (key.startsWith("core.hookspath")) return Decision.deny("changes where git hooks run from.");
         if (runsProgram(key) && !harmlessProgram(spec.contains("=") ? spec.substring(spec.indexOf('=') + 1) : "true")) {
-            return Decision.deny("`" + key + "` makes git run a program the guard cannot check.");
+            return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` makes git run a program the guard cannot check.");
         }
         if (key.startsWith("alias.") || key.startsWith("include.") || key.startsWith("includeif.")) {
             return Decision.deny("defines a git alias or config include the guard cannot check. Run the git command directly.");
@@ -106,7 +106,7 @@ final class GitRules {
         if (depth > 3) return Decision.deny("git aliases nest too deeply to check.");
         String expansion = g.repo.alias(sub);
         if (expansion.isEmpty()) return Decision.allow();
-        if (expansion.startsWith("!")) return Decision.deny("`git " + sub + "` is a shell alias (" + expansion + ") the guard cannot check. Run the commands directly.");
+        if (expansion.startsWith("!")) return Decision.deny("`git " + sdlc.util.SafeOut.oneLine(sub) + "` is a shell alias (" + sdlc.util.SafeOut.oneLine(expansion) + ") the guard cannot check. Run the commands directly.");
         List<List<String>> parsed = ShellWords.commands(expansion);
         List<String> expanded = new ArrayList<>(parsed.isEmpty() ? List.of() : parsed.get(0));
         expanded.addAll(rest);
@@ -192,7 +192,7 @@ final class GitRules {
             String a = keys.get(k);
             String name = a.toLowerCase(Locale.ROOT);
             if (runsProgram(name) && !unset && k + 1 < keys.size() && !harmlessProgram(keys.get(k + 1))) {
-                return Decision.deny("`" + a + "` makes git run a program the guard cannot check.");
+                return Decision.deny("`" + sdlc.util.SafeOut.oneLine(a) + "` makes git run a program the guard cannot check.");
             }
             if (name.startsWith("core.hookspath") || name.startsWith("user.") || name.startsWith("credential") || name.startsWith("url.") || name.startsWith("remote.")
                     || name.startsWith("alias.") || name.startsWith("include.") || name.startsWith("includeif.")) {
@@ -224,10 +224,10 @@ final class GitRules {
         if (!positional.isEmpty()) {
             String remote = positional.get(0);
             if (remote.matches(".*(://|[@:\\\\]).*|^[/.~].*")) return Decision.deny("pushes to an address (`" + ShellRules.brief(remote) + "`) instead of the repository's remote. Push to `origin`.");
-            if (!remote.equals("origin")) where = Decision.ask("pushes to the remote `" + remote + "`, not `origin`. Approve only if that is where this work belongs.");
+            if (!remote.equals("origin")) where = Decision.ask("pushes to the remote `" + sdlc.util.SafeOut.oneLine(remote) + "`, not `origin`. Approve only if that is where this work belongs.");
         }
         List<String> refspecs = positional.size() > 1 ? positional.subList(1, positional.size()) : List.of();
-        if (refspecs.isEmpty() && g.cfg.isProtectedBranch(branch)) return Decision.deny("pushes to protected branch `" + branch + "`. Open a pull request instead.");
+        if (refspecs.isEmpty() && g.cfg.isProtectedBranch(branch)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(branch) + "`. Open a pull request instead.");
         for (String spec : refspecs) {
             if (spec.startsWith("+")) return Decision.deny("force pushes rewrite shared history.");
             if (spec.startsWith(":")) return Decision.deny("deletes a remote branch.");
@@ -235,7 +235,7 @@ final class GitRules {
             if (target.startsWith("refs/tags/")) return Decision.deny("pushes a tag.");
             target = target.replaceFirst("^refs/heads/", "");
             if (target.equals("HEAD")) target = branch;
-            if (g.cfg.isProtectedBranch(target)) return Decision.deny("pushes to protected branch `" + target + "`. Open a pull request instead.");
+            if (g.cfg.isProtectedBranch(target)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(target) + "`. Open a pull request instead.");
         }
         return g.gate.push().strictest(where);
     }

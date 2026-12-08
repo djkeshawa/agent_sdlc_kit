@@ -292,37 +292,37 @@ final class LineBreakNameTests {
                 && !Files.exists(repo.resolve("src/test/java/demo/acc/C\nTest.java")));
     }
 
-    private static Decision edit(String tool, String path) {
+    static Decision edit(String tool, String path) {
         Map<String, Object> args = new LinkedHashMap<>();
         args.put("file_path", path);
         args.put("content", "x");
         return Hooks.decide(tool, args);
     }
 
-    private static Decision patch(String input) {
+    static Decision patch(String input) {
         return Hooks.decide("apply_patch", new LinkedHashMap<>(Map.of("input", input)));
     }
 
-    private static Decision shell(String command) {
+    static Decision shell(String command) {
         return Hooks.decide("Bash", new LinkedHashMap<>(Map.of("command", command)));
     }
 
     // Refused by its name, in one line that shows the name with ? for the break.
-    private static void refused(String what, Decision d, String shown) {
+    static void refused(String what, Decision d, String shown) {
         check("line break: " + what, d.denied() && d.reason().contains("line break or a control character in its name") && oneLine(d.reason())
                 && (shown == null || d.reason().contains(shown + "`")));
     }
 
-    private static boolean oneLine(String text) {
+    static boolean oneLine(String text) {
         return text.codePoints().noneMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029);
     }
 
-    private static Checks.Result policy(Path repo, String subject) {
+    static Checks.Result policy(Path repo, String subject) {
         commit(repo, subject);
         return Checks.prPolicy(null, false);
     }
 
-    private static boolean fails(Checks.Result r, String rule, String name) {
+    static boolean fails(Checks.Result r, String rule, String name) {
         return r.fails().stream().anyMatch(f -> f.startsWith(rule) && f.contains(name));
     }
 
@@ -331,7 +331,7 @@ final class LineBreakNameTests {
     }
 
     // A file of that name, where the file system takes it: Windows refuses a control character in a name.
-    private static boolean make(Path repo, String rel) {
+    static boolean make(Path repo, String rel) {
         try {
             write(repo, rel, "x\n");
             return true;
@@ -351,18 +351,18 @@ final class LineBreakNameTests {
         return out;
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
+    static void write(Path repo, String rel, String text) throws IOException {
         Path f = repo.resolve(rel);
         sdlc.util.Fs.makeParent(f);
         Files.writeString(f, text);
     }
 
-    private static void commit(Path repo, String subject) {
+    static void commit(Path repo, String subject) {
         git(repo, "add", "-A");
         git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
     }
 
-    private static void git(Path repo, String... args) {
+    static void git(Path repo, String... args) {
         String[] cmd = new String[args.length + 1];
         cmd[0] = "git";
         System.arraycopy(args, 0, cmd, 1, args.length);
@@ -370,7 +370,7 @@ final class LineBreakNameTests {
         if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }
 
-    private static void delete(Path dir) throws IOException {
+    static void delete(Path dir) throws IOException {
         try (Stream<Path> s = Files.walk(dir)) {
             for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
                 p.toFile().setWritable(true);

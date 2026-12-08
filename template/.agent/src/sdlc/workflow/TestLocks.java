@@ -31,10 +31,14 @@ public final class TestLocks {
         Set<String> files = new LinkedHashSet<>();
         if (Files.isDirectory(draft)) {
             try (Stream<Path> s = Files.walk(draft)) {
-                for (Path f : s.filter(Files::isRegularFile).sorted().toList()) {
+                List<Path> drafted = s.filter(Files::isRegularFile).sorted().toList();
+                for (Path f : drafted) { // every draft is judged before the first one is copied: a refusal leaves the work tree as it was
                     String rel = draft.relativize(f).toString().replace('\\', '/');
                     oddName(rel);
                     if (!Glob.any(tests, rel)) throw new UsageException("drafted file " + rel + " is not test code (paths.test): acceptance tests only");
+                }
+                for (Path f : drafted) {
+                    String rel = draft.relativize(f).toString().replace('\\', '/');
                     Path to = Ctx.root.resolve(rel);
                     sdlc.util.Fs.makeParent(to);
                     Files.copy(f, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

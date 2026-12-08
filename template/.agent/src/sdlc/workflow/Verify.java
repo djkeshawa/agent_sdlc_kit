@@ -1,6 +1,7 @@
 package sdlc.workflow;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import sdlc.core.Work;
 import sdlc.guard.EnvRules;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
+import sdlc.util.SafeOut;
 
 public final class Verify {
     private static final List<String> IGNORE = List.of(".sdlc/**", ".agent/.build/**", "**/target/**", "**/build/**", "**/.gradle/**", "**/out/**",
@@ -78,8 +80,21 @@ public final class Verify {
             if (Files.isRegularFile(Ctx.root.resolve(f))) files.add(f);
         }
         files.sort(String::compareTo);
-        String hashes = files.isEmpty() ? "" : Proc.runWithInput(Ctx.root, String.join("\n", files) + "\n", 120, "git", "hash-object", "--stdin-paths").out();
+        // git hash-object reads one name per line and unquotes a leading ": a name it would misread is hashed here, after the others
+        List<String> plain = files.stream().filter(f -> !SafeOut.breaksLine(f) && !f.startsWith("\"")).toList();
+        StringBuilder hashes = new StringBuilder(plain.isEmpty() ? "" : Proc.runWithInput(Ctx.root, String.join("\n", plain) + "\n", 120, "git", "hash-object", "--stdin-paths").out());
+        for (String f : files) {
+            if (SafeOut.breaksLine(f) || f.startsWith("\"")) hashes.append(sha256(f)).append(' ').append(contentHash(Ctx.root.resolve(f))).append('\n');
+        }
         return sha256(String.join("\n", files) + "\n" + hashes);
+    }
+
+    private static String contentHash(Path file) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
+        } catch (Exception e) {
+            return java.util.UUID.randomUUID().toString(); // a file it cannot read: the build never counts as current
+        }
     }
 
     static String sha256(String text) {

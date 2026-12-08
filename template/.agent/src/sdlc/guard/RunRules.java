@@ -231,6 +231,6 @@ final class RunRules {
         boolean local = !bin.contains("/") && g.folders.bases().stream().map(b -> b.resolve("node_modules/.bin"))
                 .anyMatch(bins -> Files.exists(bins.resolve(bin)) || Files.exists(bins.resolve(bin + ".cmd")));
         if (!download && local) return null;
-        return Decision.ask("`" + name + " " + pkg + "` downloads and runs a package that is not installed in this project. Approve only if you know the package.");
+        return Decision.ask("`" + name + " " + SafeOut.oneLine(pkg) + "` downloads and runs a package that is not installed in this project. Approve only if you know the package.");
     }
 }

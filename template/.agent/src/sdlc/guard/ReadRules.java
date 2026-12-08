@@ -76,7 +76,7 @@ final class ReadRules {
     }
 
     private static Decision denyTree(String name, String folder) {
-        return Decision.deny("`" + name + "` would read every file below `" + folder + "`, including a credential file. "
+        return Decision.deny("`" + sdlc.util.SafeOut.oneLine(name) + "` would read every file below `" + sdlc.util.SafeOut.oneLine(folder) + "`, including a credential file. "
                 + "Search tracked files with `git grep`, or name the code folders (src/, docs/) instead.");
     }
 }

@@ -178,7 +178,8 @@ public final class Checks {
         List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
         List<String> everyChange = Git.changed(base + "...HEAD");
         // A name a reader of lines cuts in two (git without -z, a message, a list) is never judged by the rules below: it fails here.
-        List<String> odd = everyChange.stream().filter(SafeOut::breaksLine).map(SafeOut::oneLine).toList();
+        // Only a name the change leaves behind counts, so a pull request may delete such a file or give it a plain name.
+        List<String> odd = Git.changed("--diff-filter=d", base + "...HEAD").stream().filter(SafeOut::breaksLine).map(SafeOut::oneLine).toList();
         check(odd.isEmpty(), "No changed file has a line break or a control character in its name" + (odd.isEmpty() ? ""
                 : ": " + odd + " (shown as ?; give them names of printable characters)"), passes, fails);
         check(!testsMissing(files), "Main code changes come with test changes", passes, fails);
