@@ -2964,7 +2964,7 @@ final class CheckTests {
 
             write(r, "svc/lines.xml", linesReport(1, 0).replace("<sourcefile name=\"Moved.java\">" + jacocoLine(3, 1), "<sourcefile name=\"Moved.java\">" + jacocoLine(3, 0)));
             String never = both("a file nothing of which was seen to run")[0];
-            check("lines: a file nothing of which JaCoCo saw run is never counted, in any build: not measured, with both of its possible causes, and the old line stays",
+            check("lines: a file of which JaCoCo recorded no run of any line is never counted, in any build: not measured, the causes said as examples only, and the old line stays",
                     never.contains(LINES_SAID + "  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n") && !never.contains("Moved.java: JaCoCo saw no run")
                     && notChecked(never).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n")
                     && notChecked(never).contains("  - the changed lines of Java files in the Maven module svc (svc/src/main/java/misplaced/Moved.java): not measured: JaCoCo recorded no run of any line "
