@@ -591,10 +591,8 @@ anything.
 **Which files that extend it.** In what that build compiled: every class file under
 `target/test-classes` of the file's module, top-level or nested, in any package folder, whose class
 is not abstract and extends the file's class, directly or through other classes compiled there
-(abstract classes on the way are followed, not counted). An anonymous or local class (a `$` and a
-digit in its name, as `CalcTest$1`) is not a class Surefire runs, and is passed over. The walk is
-the one that hashed the folder, with its limits (above) and the time (see Time). Each such class is
-one of three:
+(abstract classes on the way are followed, not counted). The walk is the one that hashed the
+folder, with its limits (above) and the time (see Time). Each such class is one of three:
 
 - judged by this part, under its test file: the file of its name in the folder of its package
   (`src/test/java/<package>/<Name>.java` of the same module, in the tree after the change), which
@@ -611,7 +609,8 @@ one of three:
   than its folder, such as `demo/BCalcTest.java` declaring `package other`, is compiled to
   `other/BCalcTest.class`), and the line names the source its `SourceFile` names where there is one;
   its test file is a link; a class between it and the abstract class has no test file of its name;
-  it is a nested class (the check judges the top-level class of a test file only); its file's name
+  it is a nested, local or anonymous class (the check judges the top-level class of a test file
+  only, and the name of a class file does not say which of the three it is); its file's name
   is not one Surefire runs by default (`*Test`, `Test*`, `*Tests`, `*TestCase`), so whether the
   build runs it another way (Failsafe runs `*IT`, say) is not known (`the class file
   demo/CalcCheck.class of the module of ...: not judged, as the name of its file is not one
@@ -638,36 +637,61 @@ without it. `SourceFile` is used for nothing else.
 **Where the build chooses its test classes.** The check runs a file that extends it by naming its
 class to Surefire (`-Dtest=`), and that overrides the `<includes>` and `<excludes>` of the build: a
 class the build keeps out would be run, and one it runs under another name would be missed. So
-before it runs any, the check reads the settings the build gives its tests, once per module, and
-judges no file that extends the abstract file where they are not Surefire's defaults, or cannot be
-read for sure. It reads them from Maven itself: `help:effective-pom` (of
-`org.apache.maven.plugins:maven-help-plugin:3.5.1`, which Maven fetches where it lacks it) writes
-the module's pom as the build sees it, with its parents (also one outside the repository, as the
-local repository has it) and its profiles. It stands down where:
+before it runs any, the check reads the settings the build gives its tests, and judges no file that
+extends the abstract file where they are not Surefire's defaults, or cannot be read for sure. It
+reads them from Maven itself: `help:effective-pom` (of `org.apache.maven.plugins:maven-help-plugin:3.5.1`,
+which Maven fetches where it lacks it) writes every module of the reactor as the build sees it,
+with its parents (also one outside the repository, as the local repository has it) and its
+profiles. It is called twice: as the build runs, and with the properties the check gives Maven to
+run the files that extend it (`-Dtest=...`, `-Dsurefire.failIfNoSpecifiedTests=false`,
+`-DfailIfNoTests=false`). It stands down where:
 
-- Surefire's configuration sets which classes or tests run: `includes`, `excludes` (or their
-  files), `test`, `groups`, `excludedGroups`, `dependenciesToScan`, test source or class folders,
-  `skip`/`skipTests`/`skipExec`, JUnit 5 engines, TestNG suites, `properties` (where JUnit's
-  `configurationParameters` and tag filters go), or a system property or `argLine` that sets one of
-  those (`junit.*`, `surefire.*`, `-Dgroups`, ...);
-- the pom's properties set one of those as a user property (`<test>`, `<groups>`, `<skipTests>`,
+- the two models differ: a profile turned on by those properties (one keyed on `test`, say) would
+  run the files otherwise than the build does;
+- Surefire's configuration in the module sets which classes or tests run: `includes`, `excludes`
+  (or their files), `test`, `groups`, `excludedGroups`, `dependenciesToScan`, test source or class
+  folders, `skip`/`skipTests`/`skipExec`, JUnit 5 engines, TestNG suites, `properties` (where
+  JUnit's `configurationParameters` and tag filters go), or a system property or `argLine` that
+  sets one of those (`junit.*`, `surefire.*`, `-Dgroups`, ...);
+- the module's properties set one of those as a user property (`<test>`, `<groups>`, `<skipTests>`,
   `surefire.*`, `junit.*`, ...);
 - Surefire is not Apache's, is older than 2.22, is not bound only to `test` by its `default-test`
-  execution (a second execution, another phase), or appears twice; the build has extensions; or a
-  test jar is made of the tests (another module may run them);
-- `.mvn/maven.config` or `.mvn/jvm.config` (from the module up to the root of the repository), a
-  `MAVEN_OPTS`, `MAVEN_ARGS` or JVM options variable, or a `mavenrc` file sets such a property, or
-  `.mvn/extensions.xml` adds extensions;
-- the effective pom cannot be made or read in the time there is.
+  execution (a second execution, another phase), or appears twice; the module has build
+  extensions; or a test jar is made of its tests (another module may run them);
+- a module of the reactor runs a step before its tests (in a phase up to `test`, or in one the
+  model does not say) of a plugin that is not one of a short list that set no property a test run
+  reads (resources, compiler, Surefire, enforcer, remote resources, checkstyle, clean, install,
+  deploy, site, jar, source, javadoc, Apache RAT, animal-sniffer, JaCoCo and buildnumber, the last
+  two only where the name of the property they set is not one of those above): such a step (the
+  properties-maven-plugin reading a file, a script) may set a property Surefire reads while the
+  build runs, which no model shows; or a plugin takes part in how Maven builds (`extensions`);
+- a module of the reactor compiles tests from another folder than its own `src/test/java` (the
+  tests of another module, say), or to another folder than its own `target/test-classes`;
+- `.mvn/maven.config` or `.mvn/jvm.config` (from the module up to the root of the repository) sets
+  such a property, or reads arguments from a file (`@file`), or `.mvn/extensions.xml` adds
+  extensions;
+- a variable that Maven's launchers or the JVM read for arguments (`MAVEN_OPTS`, `MAVEN_ARGS`,
+  `MAVEN_CONFIG`, `MAVEN_DEBUG_OPTS`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`) sets
+  such a property or reads arguments from a file;
+- a script the launcher runs before Maven is there (`/etc/mavenrc`, `/usr/local/etc/mavenrc`,
+  `~/.mavenrc`, and on Windows `mavenrc_pre`/`mavenrc_post` in the home folder and
+  `%PROGRAMDATA%\mavenrc.cmd`): the check does not read a script;
+- the effective model cannot be made or read in the time there is, or names no module of the
+  abstract file's folder.
 
-Then the abstract file's only line keeps its words and says why (`the file ran after the change and
-reports no tests: it declares an abstract class, whose tests run only in the classes that extend
-it, and the build may choose its test classes itself (its Surefire configuration sets includes), so
-the classes that extend it are not judged`), and the answer is the one the check gives without
-this section. A JUnit Platform property file (`junit-platform.properties`) among the test resources
-is not read: a tag or class filter there applies to a class named with `-Dtest=` as to every other,
-so it can only keep a test from running, never run one the build does not. The cost: one Maven call
-per module more, of a second or two once the help plugin is in the local repository.
+The same is read in the copy as it was, for an abstract file that was there before the change, and
+the check stands down where either side's settings say so. Then the abstract file's only line keeps
+its words and says why (`the file ran after the change and reports no tests: it declares an
+abstract class, whose tests run only in the classes that extend it, and the build may choose its
+test classes itself (its Surefire configuration sets includes), so the classes that extend it are
+not judged`), and the answer is the one the check gives without this section. A JUnit Platform
+property file (`junit-platform.properties`) among the test resources is not read: a tag or class
+filter there applies to a class named with `-Dtest=` as to every other, so it can only keep a test
+from running, never run one the build does not. The cost: two Maven calls more after the change,
+and two in the copy as it was, of a few seconds each once the help plugin is in the local
+repository. A reactor whose modules run other plugins before their tests is common (an Apache
+parent binds several), and there the check judges no file that extends an abstract file: it gives
+main's answer rather than guess what those steps set.
 
 **How they are judged.** Each such file is judged as an edited test file, by the rules and the code
 that judge the files of the change: it fails after the change; it fails before and passes after; a
@@ -683,7 +707,7 @@ test the change, needs every class that extends the abstract file: where one of 
 (see Which files that extend it), no file of this part is given that verdict for the tests of that
 abstract file; Not checked says why in its place (`src/test/java/demo/TwoCalcTest.java: a new test
 passes before and after here, but is not judged as not testing the change: a class that extends
-src/test/java/demo/AbstractCalcTest.java was not run (demo/OneCalcTest.class), and the test may fail
+src/test/java/demo/AbstractCalcTest.java was not judged (demo/OneCalcTest.class), and the test may fail
 before there`). Every other verdict of these files is given as it is. Its lines say why it is judged:
 `src/test/java/demo/ACalcTest.java  [Maven Surefire]  (runs the tests of AbstractCalcTest.java)`;
 an abstract file is named by its path where another abstract file of the change has its name. A file
@@ -745,7 +769,7 @@ change. Measured examples, each the time of the whole check without and with thi
 | --- | --- | --- |
 | A test added to an abstract class that 5 classes extend, each with a test of 3 s, `--runs 3` | about 25 s (3 Maven calls) | 197 s (15 calls) |
 | The same with 2 classes that extend it, each with a suite of 15 s, `--runs 3` | 49 s (8 calls) | 333 s (20 calls) |
-| Three commits of commons-cli that change an abstract test class | 40 to 51 s | 82 to 99 s |
+| Three commits of commons-cli that change an abstract test class (measured before the check read the build's settings: it now judges no file that extends the class there, as `maven-antrun-plugin` runs in `generate-sources`, and costs only that reading) | 40 to 51 s | 82 to 99 s |
 
 Nothing is added where no changed test file is an abstract class with such files, and this part
 does not run where the check already fails. Only the Stop hook has a time budget (see Time); a run

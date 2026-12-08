@@ -32,7 +32,7 @@ public final class Runners {
     // Whether the build of a module runs the classes Surefire runs by default: "default", or why not. From Maven's effective model, or from a checkout
     // (only where .mvn or the environment says so already: Maven is not started), with env as the environment.
     public static String mavenChosen(String effectivePom) {
-        String why = Maven.chosen(effectivePom);
+        String why = Maven.chosen(effectivePom, null);
         return why == null ? "default" : why;
     }
 
@@ -40,7 +40,7 @@ public final class Runners {
         java.util.function.UnaryOperator<String> was = Maven.getenv;
         Maven.getenv = env;
         try {
-            String why = Maven.chooses(checkout, module, 120);
+            String why = Maven.chooses(checkout, module, "", 120);
             return why == null ? "default" : why;
         } finally {
             Maven.getenv = was;
@@ -519,9 +519,9 @@ public final class Runners {
                     if (h == Heirs.CONCRETE) continue;
                     // a file whose class is abstract: its heirs are judged only where the build runs the classes Surefire runs by default
                     if (h.known()) {
-                        if (!asked) chosen = chooses(checkout, m.getKey(), timeoutSeconds);
+                        if (!asked) chosen = chooses(checkout, m.getKey(), String.join(",", h.files().keySet().stream().map(Runners::jvmClass).sorted().toList()), timeoutSeconds);
                         asked = true;
-                        if (chosen != null) h = Heirs.none(ABSTRACT + chosen + ", so the classes that extend it are not judged");
+                        if (chosen != null) h = Heirs.settings(ABSTRACT + chosen);
                     }
                     out.put(f, h);
                 }
@@ -533,10 +533,12 @@ public final class Runners {
 
         // Pass B judges the classes that extend an abstract file as the ones Surefire runs by default: the top-level classes named Test*, *Test, *Tests
         // or *TestCase. Where the build may choose other classes (or none), it does not guess: it judges none, and the abstract file keeps main's answer.
-        // The settings are read from Maven itself (help:effective-pom: the parents, the profiles, the settings files and .mvn/maven.config applied),
-        // and the user properties Maven is given, which that model does not show, from .mvn and the environment. null: the defaults hold for sure; else
-        // why not, as the end of a sentence that begins "it declares an abstract class, whose tests run only in the classes that extend it, and".
-        static String chooses(Path checkout, String module, int timeoutSeconds) {
+        // The settings are read from Maven itself: help:effective-pom of the whole reactor (the parents, the profiles, the settings files and
+        // .mvn/maven.config applied), once as the build runs and once with the properties the check gives Maven, which must not change it; and the user
+        // properties Maven is given, which that model does not show, from .mvn and every variable and script its launchers read. null: the defaults hold
+        // for sure; else why not, as the end of a sentence that begins "it declares an abstract class, whose tests run only in the classes that extend
+        // it, and". tests: the classes the check would name to Maven.
+        static String chooses(Path checkout, String module, String tests, int timeoutSeconds) {
             String root = reactorRoot(checkout, module);
             for (Path dir = checkout.resolve(module); dir != null && dir.startsWith(checkout); dir = dir.getParent()) {
                 Path mvn = dir.resolve(".mvn");
@@ -548,46 +550,78 @@ public final class Runners {
                     if (!Files.exists(config, NOFOLLOW)) continue;
                     try {
                         if (!Files.isRegularFile(config, NOFOLLOW) || Files.size(config) > 1 << 20) return UNREAD + at + "/" + f + " is not a plain file of at most 1 MB)";
-                        String key = filterArg(Files.readString(config, java.nio.charset.StandardCharsets.UTF_8));
+                        String text = Files.readString(config, java.nio.charset.StandardCharsets.UTF_8);
+                        String key = filterArg(text);
                         if (key != null) return CHOOSES + at + "/" + f + " sets " + oneLine(key) + ")";
+                        if (argFile(text)) return UNREAD + at + "/" + f + " reads arguments from a file)";
                     } catch (IOException | java.io.UncheckedIOException e) {
                         return UNREAD + at + "/" + f + " cannot be read)";
                     }
                 }
             }
-            for (String v : List.of("MAVEN_OPTS", "MAVEN_ARGS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")) {
-                String key = filterArg(Proc.ENV.containsKey(v) ? Proc.ENV.get(v) : getenv.apply(v));
+            for (String v : LAUNCHER_VARIABLES) {
+                String text = Proc.ENV.containsKey(v) ? Proc.ENV.get(v) : getenv.apply(v);
+                String key = filterArg(text);
                 if (key != null) return CHOOSES + "the environment variable " + v + " sets " + oneLine(key) + ")";
+                if (argFile(text)) return UNREAD + "the environment variable " + v + " reads arguments from a file)";
             }
-            String home = getenv.apply("HOME");
-            for (Path rc : home == null ? List.of(Path.of("/etc/mavenrc")) : List.of(Path.of("/etc/mavenrc"), Path.of(home, ".mavenrc"))) {
-                try {
-                    String key = Files.isRegularFile(rc) && Files.size(rc) <= 1 << 20 ? filterArg(Files.readString(rc, java.nio.charset.StandardCharsets.UTF_8)) : null;
-                    if (key != null) return CHOOSES + rc + " sets " + oneLine(key) + ")";
-                } catch (IOException | java.io.UncheckedIOException e) {
-                    return UNREAD + rc + " cannot be read)";
-                }
+            for (Path rc : scripts()) {
+                if (Files.exists(rc)) return UNREAD + "Maven's launcher runs " + oneLine(rc.toString()) + " first, a script the check does not read)";
             }
             if (!module.isEmpty() && !PLAIN.matcher(module).matches()) return UNREAD + "its module folder has characters that cannot be passed to Maven safely)";
-            String within = root.isEmpty() ? module : module.equals(root) ? "" : module.substring(root.length() + 1);
+            if (!tests.isEmpty() && !PLAIN.matcher(tests.replace(",", "")).matches()) return UNREAD + "a class that extends it has a name that cannot be passed to Maven safely)";
             List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v");
             if (launcher == null) return UNREAD + "Maven is not available)";
+            String plain = effectivePom(checkout, root, launcher, List.of(), timeoutSeconds);
+            if (!plain.startsWith("<")) return plain;
+            String asked = effectivePom(checkout, root, launcher, List.of("-Dtest=" + (tests.isEmpty() ? "SdlcCheck" : tests), "-Dsurefire.failIfNoSpecifiedTests=false",
+                    "-DfailIfNoTests=false"), timeoutSeconds);
+            if (!asked.startsWith("<")) return asked;
+            if (!asked.equals(plain)) return CHOOSES + "its effective model changes with the properties the check gives Maven to name the classes it runs (test), as a profile may)";
+            return chosen(plain, checkout.resolve(module));
+        }
+
+        // Maven's effective model of the whole reactor at root, with these properties given; or why it could not be had, which starts otherwise than with "<".
+        private static String effectivePom(Path checkout, String root, List<String> launcher, List<String> properties, int timeoutSeconds) {
             Path out = null;
             try {
                 out = Files.createTempFile("sdlc-effective-pom", ".xml");
                 List<String> cmd = new ArrayList<>(launcher);
                 cmd.addAll(List.of("-B", "-q", "-ntp"));
-                if (!within.isEmpty()) cmd.addAll(List.of("-pl", within));
+                cmd.addAll(properties);
                 cmd.addAll(List.of(EFFECTIVE_POM, "-Doutput=" + out));
                 Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, null, null, cmd.toArray(new String[0]));
                 if (p.code() != 0) return UNREAD + (p.code() == 124 ? "Maven did not give them in the time it had)" : "Maven's help:effective-pom failed)");
                 if (Files.size(out) > 64L << 20) return UNREAD + "Maven's effective model of it is larger than 64 MB)";
-                return chosen(Files.readString(out, java.nio.charset.StandardCharsets.UTF_8));
+                String xml = Files.readString(out, java.nio.charset.StandardCharsets.UTF_8);
+                return xml.startsWith("<") ? xml : UNREAD + "Maven's effective model of it is not XML that can be read)";
             } catch (IOException | java.io.UncheckedIOException e) {
                 return UNREAD + "Maven's effective model of it cannot be read)";
             } finally {
                 if (out != null) sdlc.util.Fs.removeTree(out);
             }
+        }
+
+        // The variables Maven's launchers (mvn, mvn.cmd, the Apache mvnw) and the JVM read for arguments.
+        static final List<String> LAUNCHER_VARIABLES = List.of("MAVEN_OPTS", "MAVEN_ARGS", "MAVEN_CONFIG", "MAVEN_DEBUG_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+                "JDK_JAVA_OPTIONS");
+
+        // The scripts Maven's launchers run before Maven (mavenrc), where the system and the home folder have them.
+        static List<Path> scripts() {
+            List<Path> out = new ArrayList<>(List.of(Path.of("/etc/mavenrc"), Path.of("/usr/local/etc/mavenrc")));
+            String home = getenv.apply("HOME"), profile = getenv.apply("USERPROFILE"), data = getenv.apply("PROGRAMDATA");
+            if (home != null) out.add(Path.of(home, ".mavenrc"));
+            for (String dir : new String[] {home, profile}) {
+                if (dir == null) continue;
+                for (String f : List.of("mavenrc_pre.bat", "mavenrc_pre.cmd", "mavenrc_post.bat", "mavenrc_post.cmd")) out.add(Path.of(dir, f));
+            }
+            if (data != null) out.add(Path.of(data, "mavenrc.cmd"));
+            return out;
+        }
+
+        // Whether a text of arguments names a file of more arguments (@file), which the java launcher reads in their place.
+        static boolean argFile(String text) {
+            return text != null && Pattern.compile("(?:^|\\s)[\"']?@\\S").matcher(text).find();
         }
 
         static final String ABSTRACT = "it declares an abstract class, whose tests run only in the classes that extend it, and ";
@@ -612,17 +646,43 @@ public final class Runners {
             return null;
         }
 
-        // From Maven's effective model of one module: null where its Surefire runs the classes of its default names and no other, for sure; else why
-        // not, as chooses says it.
-        static String chosen(String xml) {
+        // From Maven's effective model of the reactor: null where Surefire runs the classes of their default names and no other in the module whose folder
+        // is given (null: the only project of the model), and no module compiles tests elsewhere or runs a step before the tests that may set what they
+        // run; else why not, as chooses says it.
+        static String chosen(String xml, Path module) {
             org.w3c.dom.Document d;
             try {
                 d = SafeXml.parse(xml);
             } catch (Exception e) {
                 return UNREAD + "Maven's effective model of it is not XML that can be read)";
             }
-            org.w3c.dom.Element project = d.getDocumentElement();
-            if (project == null || !project.getTagName().equals("project")) return UNREAD + "Maven's effective model of it is not one project)";
+            org.w3c.dom.Element top = d.getDocumentElement();
+            List<org.w3c.dom.Element> projects = top == null ? List.of() : top.getTagName().equals("projects") ? children(top, "project")
+                    : top.getTagName().equals("project") ? List.of(top) : List.of();
+            if (projects.isEmpty()) return UNREAD + "Maven's effective model of it holds no project)";
+            org.w3c.dom.Element project = null;
+            java.util.Set<Path> sources = new java.util.HashSet<>();
+            for (org.w3c.dom.Element p : projects) {
+                String name = oneLine(text(child(p, "artifactId")));
+                org.w3c.dom.Element build = child(p, "build");
+                String tests = text(child(build, "testSourceDirectory"));
+                Path dir;
+                try {
+                    dir = Path.of(tests);
+                } catch (RuntimeException e) {
+                    return UNREAD + "Maven's effective model does not say where the tests of the module " + name + " are)";
+                }
+                if (tests.isEmpty() || !dir.isAbsolute() || !dir.endsWith(Path.of("src", "test", "java")))
+                    return CHOOSES + "its module " + name + " compiles tests from another folder than src/test/java)";
+                Path base = dir.getParent().getParent().getParent();
+                if (!sources.add(dir.normalize()) || !text(child(build, "directory")).equals(base.resolve("target").toString())
+                        || !text(child(build, "testOutputDirectory")).equals(base.resolve("target").resolve("test-classes").toString()))
+                    return CHOOSES + "its module " + name + " compiles tests of another module, or to another folder than target/test-classes)";
+                String step = step(p);
+                if (step != null) return CHOOSES + step + ")";
+                if (module == null ? projects.size() == 1 : same(dir, module.resolve("src").resolve("test").resolve("java"))) project = p;
+            }
+            if (project == null) return UNREAD + "its module is not among the projects of Maven's effective model)";
             org.w3c.dom.Element props = child(project, "properties");
             if (props != null) for (org.w3c.dom.Element e : children(props, null)) if (filterKey(e.getTagName())) return CHOOSES + "its properties set " + oneLine(e.getTagName()) + ")";
             org.w3c.dom.Element build = child(project, "build");
@@ -657,6 +717,53 @@ public final class Runners {
                 return CHOOSES + "its Surefire execution default-test is bound otherwise than to the goal test in the phase test)";
             set = setting(child(run, "configuration"));
             if (set != null) return CHOOSES + "its Surefire configuration sets " + set + ")";
+            return null;
+        }
+
+        private static boolean same(Path a, Path b) {
+            try {
+                return a.equals(b) || Files.isSameFile(a, b);
+            } catch (IOException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        // The phases of the build after the tests, and of the other lifecycles (clean, site); "none" binds a step to no phase.
+        private static final Set<String> AFTER = Set.of("prepare-package", "package", "pre-integration-test", "integration-test", "post-integration-test", "verify",
+                "install", "deploy", "pre-clean", "clean", "post-clean", "pre-site", "site", "post-site", "site-deploy", "none");
+
+        // Plugins whose steps set no property a test run reads and choose no test (by groupId:artifactId), with the settings that name a property they
+        // set: such a setting that names a property Surefire or JUnit reads makes the step one that may choose.
+        private static final Map<String, List<String>> PLAIN_STEPS = Map.ofEntries(
+                Map.entry("org.apache.maven.plugins:maven-resources-plugin", List.of()), Map.entry("org.apache.maven.plugins:maven-compiler-plugin", List.of()),
+                Map.entry("org.apache.maven.plugins:maven-surefire-plugin", List.of()), Map.entry("org.apache.maven.plugins:maven-enforcer-plugin", List.of()),
+                Map.entry("org.apache.maven.plugins:maven-remote-resources-plugin", List.of()), Map.entry("org.apache.maven.plugins:maven-checkstyle-plugin", List.of()),
+                Map.entry("org.apache.maven.plugins:maven-clean-plugin", List.of()), Map.entry("org.apache.maven.plugins:maven-install-plugin", List.of()),
+                Map.entry("org.apache.maven.plugins:maven-deploy-plugin", List.of()), Map.entry("org.apache.maven.plugins:maven-site-plugin", List.of()),
+                Map.entry("org.apache.maven.plugins:maven-jar-plugin", List.of()), Map.entry("org.apache.maven.plugins:maven-source-plugin", List.of()),
+                Map.entry("org.apache.maven.plugins:maven-javadoc-plugin", List.of()), Map.entry("org.apache.rat:apache-rat-plugin", List.of()),
+                Map.entry("org.codehaus.mojo:animal-sniffer-maven-plugin", List.of()), Map.entry("org.jacoco:jacoco-maven-plugin", List.of("propertyName")),
+                Map.entry("org.codehaus.mojo:buildnumber-maven-plugin", List.of("buildNumberPropertyName", "timestampPropertyName", "scmBranchPropertyName")));
+
+        // A step of a project that runs before its tests (or in a phase not said) and may set what they run, or takes part in how Maven builds (a plugin
+        // with extensions); null where there is none. A step of another plugin may set a property Surefire reads, or add or change tests.
+        private static String step(org.w3c.dom.Element project) {
+            org.w3c.dom.Element build = child(project, "build");
+            String name = oneLine(text(child(project, "artifactId")));
+            for (org.w3c.dom.Element pl : children(child(build, "plugins"), "plugin")) {
+                String g = text(child(pl, "groupId")), id = (g.isEmpty() ? "org.apache.maven.plugins" : g) + ":" + text(child(pl, "artifactId"));
+                if (text(child(pl, "extensions")).equals("true")) return "a step of its module " + name + " (" + oneLine(id) + ") takes part in how Maven builds it (extensions)";
+                List<String> named = PLAIN_STEPS.get(id);
+                for (org.w3c.dom.Element ex : executions(pl)) {
+                    String phase = text(child(ex, "phase"));
+                    if (AFTER.contains(phase)) continue;
+                    String why = "a step of its module " + name + " (" + oneLine(id) + (phase.isEmpty() ? "" : " in the phase " + oneLine(phase))
+                            + ") runs before its tests, and may set what they run";
+                    if (named == null) return why;
+                    for (org.w3c.dom.Element config : new org.w3c.dom.Element[] {child(pl, "configuration"), child(ex, "configuration")})
+                        for (String n : named) if (filterKey(text(child(config, n)))) return why;
+                }
+            }
             return null;
         }
 
@@ -826,7 +933,7 @@ public final class Runners {
                     // Surefire runs, by default, the top-level classes of these names; a class of another name that extends the file may be run by the
                     // build otherwise (Failsafe runs *IT), so it is never passed over: it is named, and then nothing is said from the others alone
                     boolean named = JVM_TEST_CLASS.matcher(sdlc.util.Fs.name(Path.of(path))).matches();
-                    if (path.equals(file) || anonymous(name)) continue;
+                    if (path.equals(file)) continue;
                     boolean source = Files.isRegularFile(checkout.resolve(path), NOFOLLOW), strict = named && source && !name.contains("$");
                     if (source && !module.equals(nearest(checkout, path, d -> Files.isRegularFile(d.resolve("pom.xml"))))) continue;
                     if (early.contains(name + ".class")) {
@@ -933,7 +1040,7 @@ public final class Runners {
                 if (!nameless.isEmpty()) notes.add("the class " + (nameless.size() == 1 ? "file " : "files ") + String.join(", ", nameless) + " of the module of " + oneLine(file)
                         + ": not judged, as " + (nameless.size() == 1 ? "it does" : "they do") + " not name " + (nameless.size() == 1 ? "its" : "their") + " source (the tests are "
                         + "compiled without source names), so the check cannot tell which file " + (nameless.size() == 1 ? "it was" : "they were") + " compiled from");
-                if (!nested.isEmpty()) notes.add(classes(nested) + of + "not judged, as " + (nested.size() == 1 ? "it is a nested class" : "they are nested classes")
+                if (!nested.isEmpty()) notes.add(classes(nested) + of + "not judged, as " + (nested.size() == 1 ? "it is a nested, local or anonymous class" : "they are nested, local or anonymous classes")
                         + ": the check judges the top-level class of a test file only");
                 if (!astray.isEmpty()) notes.add(classes(astray) + of + "not judged, as no test file of " + (astray.size() == 1 ? "its" : "their") + " name is in the folder of "
                         + (astray.size() == 1 ? "its" : "their") + " package (a source that declares another package than its folder is compiled there)");
@@ -975,12 +1082,6 @@ public final class Runners {
                 return Heirs.none("a compiled class or a test source of its module cannot be read (" + oneLine(e.getMessage()) + "), so whether a class that extends it "
                         + "runs its tests is not known");
             }
-        }
-
-        // An anonymous or local class (a part of its name after a $ starts with a digit): no test tool runs one as a test class.
-        static boolean anonymous(String name) {
-            for (int i = name.indexOf('$'); i >= 0 && i + 1 < name.length(); i = name.indexOf('$', i + 1)) if (Character.isDigit(name.charAt(i + 1))) return true;
-            return false;
         }
 
         private static String classes(List<String> names) {

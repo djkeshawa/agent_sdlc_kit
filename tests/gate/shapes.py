@@ -1038,3 +1038,36 @@ shape("r6-skiptests-property", FAILING_BASE, FAILING_CHANGE, pom=POM.replace("<p
 # the control: the default build, a contract test that fails before in ACalcTest and after in BCalcTest, which the build runs: the build's check
 # fails, and is right to (main does not look at BCalcTest)
 shape("r6-default-failing", FAILING_BASE, FAILING_CHANGE)
+
+# --- Round 6, the fresh tester's first round: what the effective model alone does not show
+SKIP_B = {"skip.txt": "**/BCalcTest.java\n"}
+# a step before the tests sets surefire.excludesFile as a property of the project while the build runs (properties-maven-plugin)
+PROPS_POM = POM.replace("</plugins></build>", "    <plugin><groupId>org.codehaus.mojo</groupId><artifactId>properties-maven-plugin</artifactId><version>1.2.1</version>"
+                        "<executions><execution><phase>initialize</phase><goals><goal>read-project-properties</goal></goals>"
+                        "<configuration><files><file>${project.basedir}/test.properties</file></files></configuration></execution></executions></plugin>\n"
+                        "  </plugins></build>") % ""
+shape("q1-props-plugin", dict(FAILING_BASE, **SKIP_B, **{"test.properties": "surefire.excludesFile=skip.txt\n"}), FAILING_CHANGE, pom=PROPS_POM)
+# .mvn/jvm.config gives the property through a java @argfile
+shape("q1-jvm-argfile", dict(FAILING_BASE, **SKIP_B, **{".mvn/jvm.config": "@.mvn/args\n", ".mvn/args": "-Dsurefire.excludesFile=skip.txt\n"}), FAILING_CHANGE)
+# a profile turned on by the property test, which the check itself passes (-Dtest=), and not by the build: it runs a class the build keeps off
+DISABLED = dict(FAILING_BASE)
+DISABLED[B] = impl("BCalcTest", "other").replace("class BCalcTest", "@Disabled class BCalcTest")
+TEST_PROFILE_POM = (POM % "").replace("</project>", "  <profiles><profile><id>one-test</id><activation><property><name>test</name></property></activation>"
+                                      "<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId>"
+                                      "<configuration><systemPropertyVariables><junit.jupiter.conditions.deactivate>org.junit.*DisabledCondition"
+                                      "</junit.jupiter.conditions.deactivate></systemPropertyVariables></configuration></plugin></plugins></build>"
+                                      "</profile></profiles>\n</project>")
+shape("q1-profile-on-test", DISABLED, FAILING_CHANGE, pom=TEST_PROFILE_POM)
+# module m2 compiles and runs the test sources of m1 (testSourceDirectory ../m1/src/test/java) on its own Calc, with no test-jar
+M2_SHARED = mod_pom("m2").replace("<build><plugins>", "<build><testSourceDirectory>../m1/src/test/java</testSourceDirectory><plugins>")
+shape("q1-shared-test-sources", {"m1/pom.xml": mod_pom("m1"), "m2/pom.xml": M2_SHARED, "m1/" + MAIN: FIXED, "m2/" + MAIN: BROKEN,
+                                 "m1/" + HEIR: HEIR_BASE % "", "m1/" + A: sub("ACalcTest")},
+      {"m2/" + MAIN: FIXED, "m1/" + HEIR: HEIR_BASE % HALVES}, pom=PARENT2)
+# the pom as it was keeps BCalcTest out, the change takes that out: after the change the build runs BCalcTest (the build is right to fail)
+EXCL_POM = POM % "<configuration><excludes><exclude>**/BCalcTest.java</exclude></excludes></configuration>"
+shape("q1-old-side-excludes", dict(FAILING_BASE, **{"pom.xml": EXCL_POM}), dict(FAILING_CHANGE, **{"pom.xml": POM % ""}), pom=EXCL_POM)
+# a @Nested class of a class that extends the file, named $1More (a $ and a digit, as an anonymous class is named), and the same named MoreTest
+NESTED_HEIR = "    @Nested class %s extends AbstractCalcTest {\n        int half(int n) { return Calc.half(n); }\n    }\n"
+shape("q1-dollar-nested", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "other", NESTED_HEIR % "$1More")}, {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES})
+shape("q1-dollar-nested-control", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "other", NESTED_HEIR % "MoreTest")},
+      {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES})

@@ -1,6 +1,7 @@
 """The gate: every shape of tests/gate/shapes.py checked by a build of main and by the build under test, with real Maven.
 
-    python3 tests/gate/gate.py [--main DIR | --main-commit REV] [--build DIR | --commit REV] [--work DIR] [--jobs N] [--stricter] [--list] [NAME ...]
+    python3 tests/gate/gate.py [--main DIR | --main-commit REV] [--build DIR | --commit REV] [--main-logs DIR] [--work DIR] [--jobs N] [--stricter]
+                               [--list] [NAME ...]
 
 The build of main is DIR (a folder of the tool's compiled classes, as tests/e2e/maven.py takes it), or is compiled from REV, by default the
 merge base of HEAD and main. The build under test is DIR, or is compiled from REV, by default from the template of the working tree. NAME
@@ -11,7 +12,8 @@ with --stricter every shape where the build's fails and main's passes. Each chec
 every process it started, and its exit is shown as "time". It exits 1 where a shape fails on main and passes on the build, where the build's
 check ended otherwise than with 0 or 1, or where a check ran over its time; where main's check ended otherwise than with 0 or 1, the shape is
 listed. The outputs of both are in WORK/logs. `mvn` must be on the PATH and able to fetch from Maven Central (or have what the shapes need in
-its local repository).
+its local repository). With --main-logs, main's exit of a shape is taken from the log an earlier run with the same main left in DIR, where there
+is one, and main is not run for it again: the build of main must be the same (the logs do not say which it was).
 """
 import argparse
 import io
@@ -134,10 +136,28 @@ def check(work, name, which, build, base, change, runs="1", pom=None, ignore="ta
         remove(d)
 
 
-def one(work, builds, name):
+def reused(logs, name):
+    """main's exit for the shape, from its log of an earlier run in logs (the first line "=== NAME, main, exit N"), or None where there is none."""
+    if logs is None:
+        return None
+    f = Path(logs) / ("%s.main.log" % name)
+    if not f.is_file():
+        return None
+    head = f.read_text(errors="replace").split("\n", 1)[0]
+    prefix = "=== %s, main, exit " % name
+    return int(head[len(prefix):]) if head.startswith(prefix) and head[len(prefix):].lstrip("-").isdigit() else None
+
+
+def one(work, builds, name, main_logs=None):
     base, change, options = shapes.SHAPES[name]
     codes = {}
+    was = reused(main_logs, name)
+    if was is not None:
+        shutil.copyfile(Path(main_logs) / ("%s.main.log" % name), work / "logs" / ("%s.main.log" % name))
+        codes["main"] = was
     for which, build in builds.items():
+        if which in codes:
+            continue
         try:
             code, said = check(work, name, which, build, base, change, **options)
         except Exception as e:  # noqa: BLE001  a shape that could not be set up is reported, not a reason to stop the others
@@ -159,6 +179,8 @@ def main():
     b = p.add_mutually_exclusive_group()
     b.add_argument("--build", help="a folder of the compiled classes under test")
     b.add_argument("--commit", help="the commit to compile the build under test from (default: the working tree)")
+    p.add_argument("--main-logs", help="the logs folder of an earlier run with the same main: a shape whose main log is there takes main's exit from it, "
+                   "and main is not run for it again")
     p.add_argument("--work", help="the work folder: the compiled builds, the projects of the shapes while they run, and the logs (default: a new temporary folder)")
     p.add_argument("--jobs", type=int, default=4, help="shapes run at once (default 4)")
     p.add_argument("--stricter", action="store_true", help="also list the shapes where the build's check fails and main's passes")
@@ -191,7 +213,7 @@ def main():
     print("gate: %d shapes, %d at once" % (len(names), a.jobs), flush=True)
     results = []
     with ThreadPoolExecutor(a.jobs) as ex:
-        futures = [ex.submit(one, work, {"main": main_build, "build": test_build}, n) for n in names]
+        futures = [ex.submit(one, work, {"main": main_build, "build": test_build}, n, a.main_logs) for n in names]
         for i, f in enumerate(as_completed(futures), 1):
             name, mc, bc = f.result()
             results.append((name, mc, bc))

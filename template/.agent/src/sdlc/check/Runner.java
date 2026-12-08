@@ -67,6 +67,18 @@ interface Runner {
             return new Heirs(Map.of(), why);
         }
 
+        // The build may choose the test classes itself, so no class that extends the file is judged: why, as the start of a sentence this ends.
+        static Heirs settings(String why) {
+            return none(why + SETTINGS);
+        }
+
+        static final String SETTINGS = ", so the classes that extend it are not judged";
+
+        // Whether the build's settings, so read, stood pass B down (on either side of the change, the side as it was too).
+        boolean bySettings() {
+            return files.isEmpty() && why != null && why.endsWith(SETTINGS);
+        }
+
         // Whether the file's class is abstract could not be told: why.
         static Heirs unknown(String why) {
             return new Heirs(Map.of(), why, List.of(), false, null);

@@ -213,8 +213,8 @@ final class SelfTestRunner implements Runner {
                 List<String> notes = unjudged.isEmpty() ? List.of() : List.of(String.join(", ", unjudged) + ": not judged, as the stand-in runner judges no file with a line unjudged");
                 // a line "chooses": the build chooses its test classes itself, as the Maven runner finds in Maven's effective model
                 if (Files.readAllLines(checkout.resolve(file)).contains("chooses")) {
-                    out.put(file, Heirs.none("it declares an abstract class, whose tests run only in the classes that extend it, and the build may choose its test classes "
-                            + "itself (the stand-in file says so), so the classes that extend it are not judged"));
+                    out.put(file, Heirs.settings("it declares an abstract class, whose tests run only in the classes that extend it, and the build may choose its test "
+                            + "classes itself (the stand-in file says so)"));
                     continue;
                 }
                 out.put(file, !any ? Heirs.none("no file extends it") : unread ? Heirs.none("a compiled class of a file that extends it cannot be read")

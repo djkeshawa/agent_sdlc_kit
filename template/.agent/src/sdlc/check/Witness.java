@@ -329,7 +329,7 @@ final class Witness {
             for (Map.Entry<String, String> e : was.entrySet()) {
                 Runner.Heirs old = then.get(e.getValue());
                 if (old == null) found.put(e.getKey(), Runner.Heirs.none("its class was not abstract before the change, so the test files that extend it are not judged in addition"));
-                else if (!old.known()) found.put(e.getKey(), Runner.Heirs.none("as the file was before the change, " + old.why()));
+                else if (!old.known() || old.bySettings()) found.put(e.getKey(), Runner.Heirs.none("as the file was before the change, " + old.why()));
             }
         }
         for (Runner.Heirs h : found.values()) notJudged.addAll(h.notes());
@@ -424,7 +424,7 @@ final class Witness {
                 continue;
             }
             String what = v.name().isEmpty() ? (v.tests() == 1 ? "a new test passes" : v.tests() + " new tests pass") : v.name() + " passes";
-            notJudged.add(v.file() + ": " + what + " before and after here, but is not judged as not testing the change: a class that extends " + shortList(open) + " was not run ("
+            notJudged.add(v.file() + ": " + what + " before and after here, but is not judged as not testing the change: a class that extends " + shortList(open) + " was not judged ("
                     + String.join("; ", open.stream().map(a -> found.get(a).unjudged()).toList()) + "), and the test may fail before there");
         }
         return out;
