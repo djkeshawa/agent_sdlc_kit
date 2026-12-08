@@ -38,6 +38,11 @@ public final class Fingerprint {
     // Build output and logs: left out when untracked; a tracked file there is code like any other.
     private static final List<String> UNTRACKED = List.of("**/target/**", "**/build/**", "**/.gradle/**", "**/out/**", "**/node_modules/**", "**/dist/**",
             "**/coverage/**", "**/.next/**", ".idea/**", "**/*.log", "**/*.iml");
+    // The folders of UNTRACKED that a build writes, and the build files beside which such a folder is a build's output. A folder of
+    // that name elsewhere (a package demo/build or demo/out) holds code: an untracked source file there counts.
+    private static final Set<String> OUTPUT = Set.of("target", "build", ".gradle", "out", "node_modules", "dist", "coverage", ".next");
+    private static final List<String> BESIDE = List.of("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "package.json",
+            "build.xml");
     // What the build reads whatever excludes of the user say: build files, and code where it is no editor or tool litter.
     private static final List<String> BUILD = List.of("**/pom.xml", ".mvn/**", "mvnw", "mvnw.cmd", "**/build.gradle", "**/build.gradle.kts", "**/settings.gradle",
             "**/settings.gradle.kts", "**/gradle.properties", "gradle/**", "gradlew", "gradlew.bat", "**/package.json", "**/package-lock.json", "**/yarn.lock",
@@ -229,7 +234,7 @@ public final class Fingerprint {
         TreeSet<byte[]> untracked = new TreeSet<>(Arrays::compareUnsigned);
         for (byte[] name : split(all.out())) {
             String text = GitQuote.name(name);
-            if (name[name.length - 1] == '/' || tracked.contains(name) || Glob.any(ALWAYS, text) || Glob.any(user, text) || Glob.any(UNTRACKED, text)) continue;
+            if (name[name.length - 1] == '/' || tracked.contains(name) || Glob.any(ALWAYS, text) || Glob.any(user, text) || output(name, text)) continue;
             if (inside == null || !text.startsWith(inside)) untracked.add(name);
         }
         if (!untracked.isEmpty()) {
@@ -374,6 +379,28 @@ public final class Fingerprint {
         if (LITTER_NAMES.contains(base) || base.startsWith("#")) return false;
         for (String suffix : LITTER_SUFFIXES) if (base.endsWith(suffix)) return false;
         return Glob.any(SOURCES, name) || Glob.any(Ctx.cfg.list("paths.code"), name);
+    }
+
+    // Whether an untracked name is build output: under a folder of UNTRACKED, unless it is code the build reads in a folder of that
+    // name that is no build's output, as it is neither at the top nor beside a build file (src/main/java/demo/build/Plan.java).
+    static boolean output(byte[] name, String text) {
+        if (!Glob.any(UNTRACKED, text)) return false;
+        if (!read(text)) return true;
+        String base = text.substring(text.lastIndexOf('/') + 1);
+        if (base.endsWith(".log") || base.endsWith(".iml") || text.startsWith(".idea/")) return true;
+        for (int i = indexOf(name, (byte) '/', 0), from = 0; i > 0; from = i + 1, i = indexOf(name, (byte) '/', i + 1)) {
+            if (!OUTPUT.contains(new String(name, from, i - from, StandardCharsets.ISO_8859_1))) continue;
+            if (from == 0) return true;
+            Path dir = path(Arrays.copyOf(name, from - 1));
+            if (dir == null) return true;
+            for (String file : BESIDE) if (Files.exists(dir.resolve(file), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true;
+            try (java.nio.file.DirectoryStream<Path> s = Files.newDirectoryStream(dir, "*.iml")) {
+                if (s.iterator().hasNext()) return true;
+            } catch (IOException | RuntimeException e) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Keeps the index for the next print, after spoiling every entry whose file changed in the second git read it (or later): git

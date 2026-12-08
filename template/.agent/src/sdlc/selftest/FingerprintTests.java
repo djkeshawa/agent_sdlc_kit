@@ -94,11 +94,35 @@ final class FingerprintTests {
         String base = Verify.fingerprint();
         write(repo, "ignored/A.java", "x\n");
         write(repo, "target/classes/A.class", "x\n");
-        write(repo, PAY + "out/B.java", "x\n");
+        write(repo, "out/B.java", "x\n");
+        write(repo, "build/generated/G.java", "x\n");
+        write(repo, "docs/out/B.class", "x\n");
         write(repo, "debug.log", "x\n");
         check("fingerprint: files ignored by git or left out by the fingerprint do not move it", base.equals(Verify.fingerprint()));
-        for (String dir : List.of("ignored", "target", PAY + "out")) delete(repo.resolve(dir));
+        for (String dir : List.of("ignored", "target", "out", "build", "docs")) delete(repo.resolve(dir));
         Files.delete(repo.resolve("debug.log"));
+        // A folder named build or out deep in the code is a package, not a build's output: an untracked source file there is code. Beside
+        // a build file the folder is output again (mod/target/generated-sources).
+        write(repo, "mod/pom.xml", "<project/>\n");
+        git(repo, "add", "mod/pom.xml");
+        String module = Verify.fingerprint();
+        write(repo, "mod/target/generated-sources/G.java", "x\n");
+        write(repo, "mod/build/generated/G.java", "x\n");
+        boolean beside = module.equals(Verify.fingerprint()) && !module.startsWith("unknown");
+        git(repo, "rm", "-q", "-f", "--cached", "mod/pom.xml");
+        delete(repo.resolve("mod"));
+        check("fingerprint: untracked code in target/ or build/ beside a build file is output and does not move it", beside);
+        boolean counted = true;
+        for (String name : List.of(PAY + "build/Plan.java", PAY + "out/W.java", "src/dist/app.js")) {
+            String before = Verify.fingerprint();
+            write(repo, name, "class Plan {}\n");
+            String added = Verify.fingerprint();
+            write(repo, name, "class Plan { broken\n");
+            String edited = Verify.fingerprint();
+            delete(repo.resolve(name).getParent());
+            counted &= !before.equals(added) && !added.equals(edited) && !added.startsWith("unknown") && before.equals(Verify.fingerprint());
+        }
+        check("fingerprint: an untracked source file in a package named build, out or dist moves it, and so does an edit to it", counted);
         // The folders left out are for untracked build output: a tracked file there (a package named build, a kept fixture) is code.
         boolean moved = true;
         for (String name : List.of("target/kept.txt", PAY + "build/K.java", PAY + "out/O.java")) {
