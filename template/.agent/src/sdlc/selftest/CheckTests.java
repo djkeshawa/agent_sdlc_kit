@@ -1946,8 +1946,8 @@ final class CheckTests {
     // over those of a file above it of the same name.
     private static final Map<String, String> FAMILIES = Map.ofEntries(Map.entry("prod.txt", "v1\n"),
             Map.entry("abs/base.t", "abstract\nzero: pass\n"), Map.entry("abs/one.t", "extends: abs/base.t\nimport one;\nown: pass\n"), Map.entry("abs/two.t", "extends: abs/base.t\n"),
-            Map.entry("con/base.t", "abstract\nzero: pass\n"), Map.entry("con/broken.t", "extends: con/base.t\n"), Map.entry("con/mid.t", "abstract\nextends: con/base.t\n"),
-            Map.entry("con/sound.t", "extends: con/mid.t\nimport fixed;\n"),
+            Map.entry("cn/base.t", "abstract\nzero: pass\n"), Map.entry("cn/broken.t", "extends: cn/base.t\n"), Map.entry("cn/mid.t", "abstract\nextends: cn/base.t\n"),
+            Map.entry("cn/sound.t", "extends: cn/mid.t\nimport fixed;\n"),
             Map.entry("pt/base.t", "abstract\nzero: pass\n"), Map.entry("pt/x.t", "extends: pt/base.t\nimport fixed;\nimport one;\n"), Map.entry("pt/y.t", "extends: pt/base.t\n"),
             Map.entry("sh/base.t", "abstract\nzero: pass\n"), Map.entry("sh/a.t", "extends: sh/base.t\n"), Map.entry("sh/b.t", "extends: sh/base.t\nshadow check: needs fixed\n"),
             Map.entry("sh/c.t", "extends: sh/base.t\nshadow check: pass\n"),
@@ -2121,7 +2121,7 @@ final class CheckTests {
                 code == 0 && two.contains("      du/x/one.t  [self test]  (runs the tests of du/x/base.t)\n") && two.contains("      du/y/two.t  [self test]  (runs the tests of du/y/base.t)\n"));
 
         write(h, "prod.txt", fixed);
-        write(h, "con/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        write(h, "cn/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
         commit(h, "a test added to an abstract file, with the fix");
         String history;
         try {
@@ -2704,26 +2704,26 @@ final class CheckTests {
         String thrice = heirsReport(h, "3", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
         check("abstract: and in three runs", code == 0 && thrice.contains("  2 fail before the change and pass after it, in 3 of 3 runs\n"));
 
-        String contract = heirsReport(h, "1", "prod.txt", fixed, "con/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        String contract = heirsReport(h, "1", "prod.txt", fixed, "cn/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
         check("abstract: a test that fails before the change in one file that extends it and passes before and after in another notices the change: the other is a note "
-                + "that names the class, and the check passes", code == 0 && contract.contains("  1 fails before the change and passes after it\n      con/broken.t" + via + "        halves\n")
+                + "that names the class, and the check passes", code == 0 && contract.contains("  1 fails before the change and passes after it\n      cn/broken.t" + via + "        halves\n")
                 && contract.contains("  1 new test passes before and after in a file that extends an abstract class, and fails before the change and passes after it in "
-                        + "another file that extends it (not counted)\n      con/sound.t" + via + "        halves: passes before and after here; fails before the change and passes "
+                        + "another file that extends it (not counted)\n      cn/sound.t" + via + "        halves: passes before and after here; fails before the change and passes "
                         + "after it in broken\n") && !contract.contains("so it does not test the change"));
-        String mixed = heirsReport(h, "1", "prod.txt", fixed + "other\n", "con/base.t", "abstract\nzero: pass\nhalves: needs fixed\nthirds: needs other\n");
+        String mixed = heirsReport(h, "1", "prod.txt", fixed + "other\n", "cn/base.t", "abstract\nzero: pass\nhalves: needs fixed\nthirds: needs other\n");
         check("abstract: in a file whose new tests are one that passes on both sides and one that fails before and passes after, the note names only the first; and "
                 + "the files of the change above the two files are compared, not a class of their chains the change does not touch", code == 0
-                && mixed.contains("      con/sound.t" + via + "        halves: passes before and after here; fails before the change and passes after it in broken\n")
-                && of(mixed, "con/sound.t").contains("thirds\n") && !of(mixed, "con/sound.t").contains("thirds:"));
+                && mixed.contains("      cn/sound.t" + via + "        halves: passes before and after here; fails before the change and passes after it in broken\n")
+                && of(mixed, "cn/sound.t").contains("thirds\n") && !of(mixed, "cn/sound.t").contains("thirds:"));
         String partial = heirsReport(h, "1", "prod.txt", fixed, "pt/base.t", "abstract\nzero: pass\nhalves: needs fixed\nt2: skip-unless one\n");
         check("abstract: a line of new tests that pass before and after, of which only some notice the change in another file, stands, and the check fails",
                 code == 1 && partial.contains("so they do not test the change\n      pt/x.t" + via) && of(partial, "pt/x.t").contains("(halves, t2)")
                 && !partial.contains("in another file that extends it (not counted)"));
-        String touched = heirsReport(h, "1", "prod.txt", fixed, "con/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "con/sound.t",
-                "extends: con/mid.t\nimport fixed;\n# touched\n");
+        String touched = heirsReport(h, "1", "prod.txt", fixed, "cn/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "cn/sound.t",
+                "extends: cn/mid.t\nimport fixed;\n# touched\n");
         check("abstract: a file of the change that extends it is judged by pass A alone, as on main: its new test that passes before and after is not excused by "
-                + "another file where it notices the change", code == 1 && touched.contains("so it does not test the change\n      con/sound.t  [self test]\n")
-                && !touched.contains("in another file that extends it (not counted)") && times(touched, "      con/sound.t  [") == 1);
+                + "another file where it notices the change", code == 1 && touched.contains("so it does not test the change\n      cn/sound.t  [self test]\n")
+                && !touched.contains("in another file that extends it (not counted)") && times(touched, "      cn/sound.t  [") == 1);
         String shadow = heirsReport(h, "1", "prod.txt", fixed, "sh/base.t", "abstract\nzero: pass\ncheck: pass\n");
         check("abstract: a test excused by its name nowhere a class below the abstract file declares a method of that name, which JUnit 4 may run under it: the file "
                 + "with the method is judged by what it ran, the other does not test the change", code == 1
