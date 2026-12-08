@@ -1622,8 +1622,8 @@ final class PrWorkflowTests {
                 String image = imageFault(container instanceof Map<?, ?> c ? c.get("image") : container, at + "/container" + (container instanceof Map<?, ?> ? "/image" : ""));
                 if (image != null) return image;
             }
-            if (services != null && !(services instanceof Map<?, ?>)) return at + "/services is not a map of services";
-            if (services instanceof Map<?, ?> m) {
+            if (services != null) {
+                if (!(services instanceof Map<?, ?> m)) return at + "/services is not a map of services";
                 for (Map.Entry<?, ?> sv : m.entrySet()) {
                     String image = imageFault(sv.getValue() instanceof Map<?, ?> v ? v.get("image") : sv.getValue(),
                             at + "/services/" + sv.getKey() + (sv.getValue() instanceof Map<?, ?> ? "/image" : ""));
