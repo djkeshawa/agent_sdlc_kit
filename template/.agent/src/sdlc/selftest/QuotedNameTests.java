@@ -399,7 +399,11 @@ final class QuotedNameTests {
     // LANG=C: Java there can spell no name beyond ASCII, and the fingerprint never needs to. sdlc verify passes, and what it stored
     // is current to this process, which reads names as UTF-8.
     private static void lockedLocale(Path fp) throws IOException {
-        if (Proc.WINDOWS) {
+        // These checks write UTF-8 names from this process: one whose own locale cannot spell them (LANG unset) skips them.
+        boolean utf8 = "UTF-8".equalsIgnoreCase(System.getProperty("sun.jnu.encoding", "UTF-8"));
+        if (!utf8) NOTE.println("  (quoted name: the checks under LANG=C were not run: this run itself names files in " + System.getProperty("sun.jnu.encoding")
+                + ", so it cannot write the UTF-8 names they need; run the self tests under a UTF-8 locale)");
+        if (Proc.WINDOWS || !utf8) {
             check("quoted name: sdlc verify under LANG=C passes with names that are no UTF-8, and its fingerprint is the one of a UTF-8 locale", true);
             check("quoted name: under LANG=C an edit of .Git/app.properties beside an unreadable café-like name is seen", true);
             check("quoted name: config apply under LANG=C refuses café.agent.md for the locale, not as a control character, and writes no agent", true);
@@ -547,8 +551,11 @@ final class QuotedNameTests {
                 message = e.getMessage();
             }
             String[] copied = repo.resolve("src/test/java/demo/acc").toFile().list();
+            // A run whose own locale is not UTF-8 (LANG unset) refuses it for the locale, as the block below sets on purpose.
+            boolean utf8 = "UTF-8".equalsIgnoreCase(System.getProperty("sun.jnu.encoding", "UTF-8"));
             check("quoted name: tests lock refuses a drafted " + name + ", and copies nothing", !put || message != null
-                    && message.startsWith("src/test/java/demo/acc/Acc?Test.java has a line break") && copied != null && copied.length == 1);
+                    && (utf8 ? message.startsWith("src/test/java/demo/acc/Acc?Test.java has a line break") : message.contains("LANG=C.UTF-8"))
+                    && copied != null && copied.length == 1);
             sh(draft, "rm -f \"src/test/java/demo/acc/$(printf '" + name + "')\"");
         }
         // Under a locale that is not UTF-8, U+FFFD is how Java reads any name beyond ASCII: the refusal names the locale. A TAB is still a control character.
