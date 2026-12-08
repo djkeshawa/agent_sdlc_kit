@@ -1,14 +1,14 @@
 package sdlc.selftest;
 
-import static sdlc.selftest.Asserts.check;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -25,6 +25,13 @@ final class NamedFilesTests {
 
     private static final String MANDATE = "{\"mandate\":\"v0\",\"id\":\"m\",\"intent\":\"Change one thing\",\"scope\":{\"paths\":[\"**\"]},"
             + "\"oracle\":{\"scenarios\":[\"test/KeepTest.java\"]}}\n";
+
+    // Windows: its temporary folder is a path such as C:\Users\...\Temp, which is no Unix path, and git reads a link's target back with / for \.
+    private static final boolean WINDOWS = Proc.WINDOWS;
+
+    private static final String ABSOLUTE = "an absolute target, which the test runs read on their machine, not in the commit";
+    private static final String OF_WINDOWS = "a target written as a path of Windows, with a drive letter or a \\, which the test runs read on their machine, "
+            + "not in the commit";
 
     interface Step {
         void on(Path repo) throws IOException;
@@ -222,7 +229,8 @@ final class NamedFilesTests {
         commit(repo, "a link this check cannot read");
         String unread = said(repo, r -> write(r, "real2/setup.js", "x\n"));
         check("setup files: a setup file reached only through a link this check cannot read leaves obligation 2 unknown, not satisfied",
-                unread.startsWith("unknown") && unread.contains("abs (") && unread.contains("an absolute target"));
+                unread.startsWith("unknown") && unread.contains("abs (") && (WINDOWS ? (unread.contains(ABSOLUTE) || unread.contains(OF_WINDOWS)) && code == 0
+                        : unread.contains("an absolute target")));
     }
 
     private static final String JUNIT = "<dependencies><dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId></dependency></dependencies>\n";
@@ -638,14 +646,40 @@ final class NamedFilesTests {
             else if (in) break;
         }
         String said = out.length() == 0 ? "(no line)" : out.toString();
-        return said.startsWith("violated") == (code == 1) ? said : "(exit " + code + ") " + said;
+        said = said.startsWith("violated") == (code == 1) ? said : "(exit " + code + ") " + said;
+        heard(out.length() == 0 ? said + "\n" + verdict : said);
+        return said;
+    }
+
+    // What obligation 2 said since the checks before (its line, or all the check printed where a check reads all of it), printed under a check
+    // that fails, so that a run on another system shows it.
+    private static final List<String> HEARD = new ArrayList<>();
+    private static boolean checked;
+
+    private static void heard(String said) {
+        if (checked) HEARD.clear();
+        checked = false;
+        HEARD.add(said);
+    }
+
+    private static void check(String name, boolean ok) {
+        int failed = Asserts.failed;
+        Asserts.check(name, ok);
+        if (Asserts.failed > failed) for (String s : HEARD) System.out.println("     said: " + s.strip().replace("\n", "\n           "));
+        checked = true;
     }
 
     private static String verdict() {
-        return verdict(Map.of("mandate", "m", "no-run", "true"));
+        return printed(Map.of("mandate", "m", "no-run", "true"));
     }
 
     private static String verdict(Map<String, String> opt) {
+        String all = printed(opt);
+        heard(all);
+        return all;
+    }
+
+    private static String printed(Map<String, String> opt) {
         PrintStream out = System.out;
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
         System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));

@@ -261,7 +261,7 @@ final class ConfigApplyTests {
             check("config apply: a CLAUDE.md that is a link to AGENTS.md is left as it is, and the rest is generated", message == null
                     && Files.isSymbolicLink(claude) && Files.readSymbolicLink(claude).toString().equals("AGENTS.md") && read(repo, "AGENTS.md").equals("# rules\n")
                     && Files.isRegularFile(repo.resolve(".claude/agents/helper.md")) && Files.isRegularFile(repo.resolve(".codex/agents/helper.toml"))
-                    && PRINTED.toString(StandardCharsets.UTF_8).contains("- CLAUDE.md is a link to AGENTS.md: left as it is\n"));
+                    && PRINTED.toString(StandardCharsets.UTF_8).replace("\r\n", "\n").contains("- CLAUDE.md is a link to AGENTS.md: left as it is\n"));
             Map<String, String> before = tree(repo);
             check("config apply: a second run with CLAUDE.md a link changes nothing", refusal(Setup::configApply) == null && tree(repo).equals(before)
                     && Files.isSymbolicLink(claude));

@@ -569,6 +569,11 @@ final class ApprovalTests {
         for (String odd : List.of("\u017Frc/main/java/src/test/Evil.java", "src/ma\u0131n/java/src/test/Evil.java", "s\u00ADrc/main/java/src/test/Evil.java",
                 "src/ma\u200Bin/java/src/test/Evil.java", ".agent\u017F/src/test/Probe.java", ".agent\u00ADs/src/test/Probe.java", "a\u1E9Eets/src/test/Evil.java",
                 "src/test/java/demo/Gr\u00F6\u00DFeTest.java")) {
+            if (!written(odd)) {
+                System.out.println("  (approval: the check of " + odd.replaceAll("[^ -~]", "?") + " is not made: Java here writes the names it hands to git in "
+                        + NAMES + ", which has no such letter)");
+                continue;
+            }
             check("approval: a locked file whose name is not plain ASCII, which a file system may read as another name, is no test beside the mandate: "
                     + odd.replaceAll("[^ -~]", "?"), violated(rides(ground.baseRef(), CODE, List.of(".agents/**", "**/assets/**"), odd), "locked as a test, has a name that is not plain ASCII")
                             && rides(ground.baseRef(), CODE, List.of(".agents/**", "**/assets/**"), odd).approval().reason().contains("tests with plain names"));
@@ -581,6 +586,11 @@ final class ApprovalTests {
         check("approval: (and with no test there on the base branch it does not)",
                 violated(node(ground.baseRef(), "src/feature/b.test.ts"), "`src/feature/b.test.ts`, locked as a test, lies under a path of the code"));
         for (String name : List.of("src/evil\nx.test.ts", "src/evil\rx.test.ts", "src/evil\u0085x.test.ts", "src/evil\u2028x.test.ts", "src/evil\u2029x.test.ts")) {
+            if (!written(name)) {
+                System.out.println("  (approval: the check of a line break U+" + String.format("%04X", (int) name.charAt(8)) + " in a name is not made: Java here writes the names it hands to git in "
+                        + NAMES + ", which has no such character)");
+                continue;
+            }
             boolean taken = true;
             Outcome broken = null;
             try {
@@ -960,6 +970,18 @@ final class ApprovalTests {
                 p.toFile().setWritable(true);
                 Files.deleteIfExists(p);
             }
+        }
+    }
+
+    // The encoding in which Java hands a name to git on the command line. Where it is ASCII (a locale of C, as where the bundle is run with
+    // a bare environment) a letter beyond it goes over as ?, and the check would be of another name.
+    private static final String NAMES = System.getProperty("sun.jnu.encoding", "UTF-8");
+
+    private static boolean written(String name) {
+        try {
+            return java.nio.charset.Charset.forName(NAMES).newEncoder().canEncode(name);
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 }
