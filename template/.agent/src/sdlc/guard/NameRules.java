@@ -17,7 +17,8 @@ import sdlc.util.ShellWords;
 // it is a command that changes no file. The guard cannot know every program and every option, so a name it sees is enough.
 final class NameRules {
     private static final Set<String> READERS = Set.of("cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "wc", "ls", "stat", "file", "diff", "cmp",
-            "cd", "pushd", "popd", "test", "[", "[[", "basename", "dirname", "realpath", "readlink");
+            "cd", "pushd", "popd", "test", "[", "[[", "basename", "dirname", "realpath", "readlink", "tr", "cut", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum",
+            "b2sum", "od", "jq", "tree", "sort", "uniq", "xxd", "nl");
     private static final Set<String> GIT_READERS = Set.of("log", "show", "diff", "blame", "status", "ls-files", "grep", "rev-parse", "ls-tree", "cat-file", "shortlog",
             "describe", "check-ignore");
     private static final Set<String> TEXT = Set.of("echo", "printf");
@@ -55,6 +56,8 @@ final class NameRules {
             String what = c == null ? "the line" : "`" + c.name() + "`";
             return mentioned(what, w);
         }
+        // a find that only lists matches its patterns against nothing it changes
+        if (c != null && c.name().equals("find") && !FindRules.acts(c.args())) return null;
         for (String w : patterns) {
             if (readings(w).stream().anyMatch(this::literal)) return mentioned("`find`", w);
         }
@@ -83,7 +86,7 @@ final class NameRules {
         List<String> args = c.args();
         List<String> all = c.words();
         boolean redirects = all.stream().anyMatch(w -> OUTPUT.matcher(w).matches());
-        boolean reader = READERS.contains(name) && args.stream().noneMatch(a -> unsafeOption(name, a)) || TEXT.contains(name) && !redirects || kit(c)
+        boolean reader = READERS.contains(name) && args.stream().noneMatch(a -> unsafeOption(name, a)) && !writesSecond(name, args) || TEXT.contains(name) && !redirects || kit(c)
                 || name.equals("find") && !FindRules.acts(args);
         if (name.equals("git")) {
             int at = GitRules.subcommand(args);
@@ -99,6 +102,7 @@ final class NameRules {
         }
         if (name.equals("gh")) return without(all, Set.of("--body", "-b", "--title", "-t", "--notes", "-n", "--message", "-m"), "^--(body|title|notes|message)=.*$");
         if (name.equals("cp") && !reader) return copied(all, args);
+        if ((name.equals("sed") || name.equals("awk") || name.equals("mawk") || name.equals("gawk") || name.equals("nawk")) && !reader) return program(name, all, args);
         return reader ? outputs(all) : all;
     }
 
@@ -131,6 +135,19 @@ final class NameRules {
             case "less", "more" -> a.startsWith("-o") || a.startsWith("-O") || a.startsWith("--log") || a.startsWith("--LOG");
             case "rg" -> a.startsWith("--pre");
             case "file" -> a.equals("-C") || a.startsWith("--comp");
+            // sort -o and -T write, --compress-program runs a program; uniq and xxd write their second file; tree -o writes
+            case "sort" -> a.matches("^-[^-]*[oT].*$") || a.startsWith("--o") || a.startsWith("--t") || a.startsWith("--c");
+            case "tree" -> a.startsWith("-o") || a.startsWith("--o");
+            case "xxd" -> a.startsWith("-r");
+            default -> false;
+        };
+    }
+
+    // uniq IN OUT and xxd IN OUT write OUT
+    private static boolean writesSecond(String name, List<String> args) {
+        return switch (name) {
+            case "uniq" -> WriteRules.operands(plain(args), "fsw", Set.of("--skip-fields", "--skip-chars", "--check-chars", "--group", "--all-repeated")).size() > 1;
+            case "xxd" -> WriteRules.operands(plain(args), "cglosCn", Set.of("-cols", "-groupsize", "-len", "-seek", "-name")).size() > 1;
             default -> false;
         };
     }
@@ -145,6 +162,69 @@ final class NameRules {
             return n.equals(".agent/Sdlc.java") || n.endsWith("/.agent/Sdlc.java") || KIT.matcher(n).matches();
         }
         return false;
+    }
+
+    private static final Pattern REDIRECT = Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&|<&|<<<|<<-?|<)$");
+    private static final Set<String> SED_FLAGS = Set.of("-n", "--quiet", "--silent", "-E", "-r", "--regexp-extended", "-s", "--separate", "-z", "--null-data", "-u",
+            "--unbuffered", "--posix", "--debug", "--sandbox", "--follow-symlinks", "-b", "--binary");
+
+    // The words of a command less its redirections.
+    private static List<String> plain(List<String> args) {
+        List<String> out = new ArrayList<>();
+        for (int k = 0; k < args.size(); k++) {
+            if (REDIRECT.matcher(args.get(k)).matches()) k++;
+            else out.add(args.get(k));
+        }
+        return out;
+    }
+
+    // sed and awk: the rules for programs read the program, and the write rules the files sed -i changes; the files they only read
+    // are left out. The program, the options and where the output goes are read here. An option the guard does not know keeps
+    // every word.
+    private static List<String> program(String name, List<String> all, List<String> args) {
+        boolean sed = name.equals("sed");
+        List<String> words = plain(args);
+        List<String> operands = new ArrayList<>();
+        boolean script = false, ended = false;
+        for (int k = 0; k < words.size(); k++) {
+            String a = words.get(k);
+            if (ended || !a.startsWith("-") || a.equals("-")) {
+                operands.add(a);
+                continue;
+            }
+            if (a.equals("--")) {
+                ended = true;
+                continue;
+            }
+            if (a.startsWith("--")) {
+                String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
+                boolean takes = sed ? Set.of("--expression", "--file", "--line-length").contains(flag) : Set.of("--file", "--assign", "--field-separator", "--source").contains(flag);
+                if (takes) {
+                    script |= flag.equals("--expression") || flag.equals("--file") || flag.equals("--source");
+                    if (!a.contains("=")) k++;
+                } else if (!(sed && (SED_FLAGS.contains(a) || flag.equals("--in-place")))) {
+                    return all;
+                }
+                continue;
+            }
+            for (int p = 1; p < a.length(); p++) {
+                char o = a.charAt(p);
+                if (sed && o == 'i') break;
+                if (sed ? "efl".indexOf(o) >= 0 : "fvFe".indexOf(o) >= 0) {
+                    script |= o == 'e' || o == 'f';
+                    if (p + 1 == a.length()) k++;
+                    break;
+                }
+                if (!(sed && SED_FLAGS.contains("-" + o))) return all;
+            }
+        }
+        List<String> out = new ArrayList<>(all);
+        for (int k = script ? 0 : 1; k < operands.size(); k++) {
+            String file = operands.get(k);
+            if (!sed && ShellRules.ASSIGNMENT.matcher(file).matches()) continue;
+            out.remove(file);
+        }
+        return out;
     }
 
     private static List<String> outputs(List<String> words) {

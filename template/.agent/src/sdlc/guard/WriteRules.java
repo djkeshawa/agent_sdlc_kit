@@ -307,7 +307,7 @@ final class WriteRules {
     // --backup or -S, a file that is replaced is kept under its name and a suffix (~, the -S word, SIMPLE_BACKUP_SUFFIX, .~1~).
     private Decision landing(String name, List<String> args, List<String> targets) {
         String dir = null, suffix = null, control = null;
-        boolean noDir = false, tree = name.equals("mv"), makeDirs = false, ended = false, backup = false, link = false;
+        boolean noDir = false, tree = name.equals("mv"), makeDirs = false, ended = false, backup = false, link = name.equals("ln"), symbolic = false;
         String valued = name.equals("install") ? "mogS" : "S";
         List<String> ops = new ArrayList<>();
         for (int k = 0; k < args.size(); k++) {
@@ -327,7 +327,10 @@ final class WriteRules {
                 else if (flag.length() > 5 && "--no-target-directory".startsWith(flag)) noDir = true;
                 else if (flag.length() > 4 && ("--recursive".startsWith(flag) || "--archive".startsWith(flag))) tree |= name.equals("cp");
                 else if (flag.equals("--directory")) makeDirs = name.equals("install");
-                else if (GitRules.abbrev(flag, "--link", 3) || GitRules.abbrev(flag, "--symbolic-link", 4)) link |= name.equals("cp");
+                else if (GitRules.abbrev(flag, "--link", 3) || GitRules.abbrev(flag, "--symbolic-link", 4)) {
+                    link |= name.equals("cp");
+                    symbolic |= flag.startsWith("--s") && (name.equals("cp") || name.equals("ln"));
+                }
                 else if (GitRules.abbrev(flag, "--backup", 3)) {
                     backup = true;
                     if (value != null) control = value;
@@ -347,6 +350,7 @@ final class WriteRules {
                 if ("rRa".indexOf(o) >= 0) tree |= name.equals("cp");
                 if (o == 'd') makeDirs |= name.equals("install");
                 if (o == 'l' || o == 's') link |= name.equals("cp");
+                if (o == 's') symbolic |= name.equals("cp") || name.equals("ln");
                 if (o == 'b') backup = true;
                 if (valued.indexOf(o) >= 0) {
                     String value = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
@@ -362,15 +366,22 @@ final class WriteRules {
             targets.addAll(ops);
             return null;
         }
+        // ln with one name makes the link in the folder the shell is in
+        if (name.equals("ln") && dir == null && ops.size() == 1) dir = ".";
         if (dir == null && ops.size() < 2) return null;
         String dest = dir != null ? dir : ops.get(ops.size() - 1);
         List<String> sources = dir != null ? ops : ops.subList(0, ops.size() - 1);
-        // cp -l and -s make links, not copies: a later write to the copy writes the file it was made from
+        // ln, cp -l and cp -s make links, not copies: a later write to the link writes the file it was made from, so that file counts
+        // as written; a symbolic link's text is read from the link's own folder too, where the system reads it
         if (link) {
             for (String s : sources) {
-                targets.add(s);
-                Decision d = tree ? tree(name, s, s, targets) : null;
-                if (d != null) return d;
+                List<String> readings = new ArrayList<>(List.of(s));
+                String fromLink = symbolic ? fromLinkFolder(s, dest, dir != null, noDir) : null;
+                if (fromLink != null) readings.add(fromLink);
+                for (String r : readings) {
+                    Decision d = linkedSource(name, r, tree || symbolic, targets);
+                    if (d != null) return d;
+                }
             }
         }
         int first = targets.size();
@@ -495,6 +506,40 @@ final class WriteRules {
         return null;
     }
 
+    // A link's source: the file counts as written; a folder that holds guardrail files (the root among them) is refused, as every
+    // file below it can be written through the link, and the files of another folder count as written.
+    private Decision linkedSource(String name, String source, boolean folders, List<String> targets) {
+        targets.add(source);
+        if (!folders || !isFolder(source)) return null;
+        String rel;
+        try {
+            rel = g.files.relative(source);
+        } catch (RuntimeException e) {
+            return Decision.deny("`" + name + "` makes a link to `" + SafeOut.oneLine(source) + "`, a folder the guard cannot read. Link the files by name.");
+        }
+        if (rel.startsWith("..")) return null;
+        if (rel.isEmpty() || g.files.holdsGuardrails(rel)) {
+            return Decision.deny("`" + name + "` makes a link to the folder `" + SafeOut.oneLine(rel.isEmpty() ? "." : rel) + "`, which holds guardrail files; a write through the link "
+                    + "changes them. Link the files you mean by name.");
+        }
+        return tree(name, source, source, targets);
+    }
+
+    // The text of a symbolic link read from the folder the link is made in, as an absolute path. Null: it is absolute, or the guard
+    // cannot read it.
+    private String fromLinkFolder(String source, String dest, boolean intoDir, boolean noDir) {
+        try {
+            String text = ShellRules.expandHome(source).replace('\\', '/');
+            if (Path.of(text).isAbsolute()) return null;
+            Path base = g.folders.base();
+            Path link = base.resolve(ShellRules.expandHome(dest).replace('\\', '/')).normalize();
+            Path folder = intoDir || !noDir && Files.isDirectory(link) ? link : link.getParent();
+            return folder == null ? null : folder.resolve(text).normalize().toString();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     private boolean isFolder(String word) {
         try {
             return Files.isDirectory(g.folders.base().resolve(ShellRules.expandHome(word).replace('\\', '/')));
@@ -569,7 +614,6 @@ final class WriteRules {
                 if (path.isEmpty() && !p.matches("^:[/!^]*:?$")) {
                     return Decision.deny("`git " + sub + " " + SafeOut.oneLine(p) + "` uses pathspec magic the guard does not follow. Name the files plainly.");
                 }
-                if (path.isEmpty()) path = ".";
                 targets.add(path);
             }
             if (FileRules.isGlob(path)) {

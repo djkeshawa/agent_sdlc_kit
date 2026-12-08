@@ -451,9 +451,19 @@ final class ShellHoleTests {
                 "for f in docs/*.md; do wc -l \"$f\"; done", "java .agent/Sdlc.java help", "sh -c 'java .agent/Sdlc.java help'", ".agent/bin/sdlc help", "git add .",
                 "printf x >> .gitignore", "git config --file .git/config core.autocrlf", "cp -r .githooks docs/hooks-copy", "find . -name '*.tmp' -delete",
                 "cat <<'EOF' > docs/x.md\nsee AGENTS.md and .github\nEOF", "apply_patch <<'EOF'\n*** Begin Patch\n*** End Patch\nEOF", "timeout 5 grep x AGENTS.md", "case $x in a) echo a;; *) echo other;; esac",
-                "cat <<'EOF' | git commit -q --allow-empty -F -\nupdate CLAUDE notes\nEOF", "git commit -q --allow-empty -m \"$(cat <<'EOF'\nsee AGENTS.md\nEOF\n)\"")) {
+                "cat <<'EOF' | git commit -q --allow-empty -F -\nupdate CLAUDE notes\nEOF", "git commit -q --allow-empty -m \"$(cat <<'EOF'\nsee AGENTS.md\nEOF\n)\"",
+                "sed -n '1,40p' AGENTS.md", "sed -n -e '/^#/p' AGENTS.md README.md", "awk 'NR<=3' AGENTS.md", "awk -F: '{print $1}' .githooks/pre-commit", "tr a-z A-Z < AGENTS.md",
+                "cut -d' ' -f1 AGENTS.md", "md5sum AGENTS.md", "sha256sum .githooks/pre-commit", "od -c AGENTS.md | head", "jq . .agent/x.json", "tree -L 2 .githooks",
+                "sort -u AGENTS.md", "uniq -c AGENTS.md", "xxd AGENTS.md", "awk -e 'NR<=3' AGENTS.md", "sed --quiet -e 1p AGENTS.md", "find . -path ./.git -prune -o -name '*.md' -print")) {
             Decision d = shell(cmd);
             check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // a reader with an option that writes or runs, sed and awk with an option the guard does not know or a name in an assignment, are no readers
+        for (String cmd : List.of("tree -o .githooks/x .", "xxd -r AGENTS.md", "sort --compress-program=gzip AGENTS.md", "awk -W exec AGENTS.md", "awk '{print}' x=AGENTS.md README.md",
+                "sed --frob -n p AGENTS.md", "less -o docs/log AGENTS.md", "rg --pre=cat x AGENTS.md", "git log --output=docs/log.txt -- AGENTS.md",
+                "git diff -o docs/d.txt -- AGENTS.md", "frob 'AG\\ENTS.md'", "frob '.git\\hub/x'",
+                "sed -n '/AGENTS/p' README.md", "awk '/CLAUDE/' README.md", "sort -T docs AGENTS.md", "uniq AGENTS.md docs/u.md", "xxd AGENTS.md docs/x.hex")) {
+            asked("`" + cmd + "` (no reader with this option)", cmd, "");
         }
         reset(repo);
     }
@@ -473,6 +483,10 @@ final class ShellHoleTests {
                 "sed -n 's/[[:alpha:]/]/x/w AGENTS.md' README.md")) {
             hole(repo, "`" + cmd + "`", cmd, "AGENTS.md");
         }
+        Proc.runWithInput(repo, "", 20, "bash", "-c", "gzip -c README.md > AGENTS.md.gz");
+        hole(repo, "gzip -d of X.gz writes X", "gzip -df AGENTS.md.gz", "AGENTS.md");
+        Files.delete(repo.resolve("AGENTS.md"));
+        hole(repo, "git checkout-index of a named file", "git checkout-index AGENTS.md", "AGENTS.md");
         hole(repo, "git format-patch -o into a guardrail folder", "git format-patch -1 -o .githooks", ".githooks/0001-chore-PROJ-1-the-base.patch");
         hole(repo, "git init in a guardrail folder", "git init -q .githooks/x", ".githooks/x");
         hole(repo, "git rm of an escaped guardrail folder", "git rm -q -r '\\.githooks'", ".githooks/pre-commit");
@@ -538,8 +552,24 @@ final class ShellHoleTests {
     private static void inTaskFourth(Path repo) throws IOException {
         hole(repo, "with a task, a value split at blanks names code outside the scope", "f='src/main/java/demo/pay/In.java src/main/java/demo/other/Out.java'; rm -f $f",
                 "src/main/java/demo/other/Out.java");
+        hole(repo, "with a task, ~ is the HOME the line sets", "HOME=$PWD/src/main/java/demo; echo x > ~/other/Out.java", "src/main/java/demo/other/Out.java");
         hole(repo, "with a task, a loop's word split at blanks", "for f in 'src/main/java/demo/pay/In.java src/main/java/demo/other/Out.java'; do rm -f $f; done",
                 "src/main/java/demo/other/Out.java");
+        // a symbolic link made in the scope reaches what it points to: the root, a folder outside the scope, a file outside it
+        hole(repo, "with a task, a link to the root made in the scope", "ln -s ../../../../.. src/main/java/demo/pay/root && rm -f src/main/java/demo/pay/root/src/main/java/demo/other/Out.java",
+                "src/main/java/demo/other/Out.java");
+        hole(repo, "with a task, a link to a folder outside the scope", "ln -s ../other src/main/java/demo/pay/o && rm -f src/main/java/demo/pay/o/Out.java",
+                "src/main/java/demo/other/Out.java");
+        hole(repo, "with a task, a link read from the folder of the link", "cd src/main/java/demo/pay && ln -s ../other/Out.java O.java && echo x >> O.java",
+                "src/main/java/demo/other/Out.java");
+        hole(repo, "with a task, ln with one name makes the link where the shell is", "cd src/main/java/demo/pay && ln -s " + repo + " && rm -f " + repo.getFileName()
+                + "/src/main/java/demo/other/Out.java", "src/main/java/demo/other/Out.java");
+        hole(repo, "with a task, ln -t with a folder outside the scope", "ln -t src/main/java/demo/pay -s ../other && rm -f src/main/java/demo/pay/other/Out.java",
+                "src/main/java/demo/other/Out.java");
+        for (String cmd : List.of("ln -s In.java src/main/java/demo/pay/Alias.java", "cd src/main/java/demo/pay && ln -sf In.java Alias.java")) {
+            Decision link = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + link.reason() + ")", link.kind() == Decision.Kind.ALLOW);
+        }
         Decision d = shell("for f in $(git diff --name-only -- src/main/java/demo/pay); do sed -i 's/a/b/' \"$f\"; done");
         check("shell hole: with a task, a loop over the changed files in the scope is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         Decision out = shell("for f in $(git diff --name-only -- src/main/java/demo/other); do sed -i 's/a/b/' \"$f\"; done");
@@ -572,7 +602,7 @@ final class ShellHoleTests {
 
     private static String read(Path repo, String rel) throws IOException {
         Path p = repo.resolve(rel);
-        return Files.isDirectory(p) ? "<folder>" : Files.isRegularFile(p) ? Files.readString(p) : null;
+        return Files.isDirectory(p) ? "<folder>" : Files.isRegularFile(p) ? new String(Files.readAllBytes(p), java.nio.charset.StandardCharsets.ISO_8859_1) : null;
     }
 
     private static void reset(Path repo) {
