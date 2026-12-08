@@ -255,6 +255,8 @@ final class QuotedNameTests {
         refused("the edit tool may not write a name with a TAB", edit("Write", root + "/docs/a\tb.md"), "docs/a?b.md");
         refused("the edit tool may not write a name with U+FFFD, as Java reads a byte that is no UTF-8", edit("Write", root + "/docs/A�B.md"), "docs/A?B.md");
         refused("the shell may not write a name with U+FFFD", shell("echo x > 'docs/A�B.md'"), "docs/A?B.md");
+        Map<String, Object> lone = sdlc.util.Json.map(sdlc.util.Json.parse("{\"file_path\": \"" + root.replace("\\", "\\\\") + "/docs/A\\ud800B.md\", \"content\": \"x\"}"));
+        refused("the edit tool may not write a name with a lone surrogate (\\ud800 in the JSON), which Java writes as U+FFFD", Hooks.decide("Write", lone), "docs/A?B.md");
         check("quoted name: a name in UTF-8 beyond ASCII is still allowed", edit("Write", root + "/docs/Café.md").kind() == Decision.Kind.ALLOW
                 && shell("echo x > docs/Café.md").kind() == Decision.Kind.ALLOW && shell("echo x > $'docs/Caf\\xc3\\xa9.md'").kind() == Decision.Kind.ALLOW);
         LineBreakNameTests.applyRefused(repo, "an agent file with U+FFFD in its name", ".github/agents/rev�iewer.agent.md", LineBreakNameTests.AGENT,
@@ -341,7 +343,7 @@ final class QuotedNameTests {
             made &= sh(fp, "mkdir \"$(printf 'A\\357\\277\\275.java')\" && ln -s nowhere dangling");
             if (!made) {
                 NOTE.println("  (quoted name: this file system takes no name whose bytes are no UTF-8, so the fingerprint is not checked with one)");
-                for (int i = 0; i < odd.size() + 9; i++) check("quoted name: the fingerprint with names that are no UTF-8", true);
+                for (int i = 0; i < odd.size() + 10; i++) check("quoted name: the fingerprint with names that are no UTF-8", true);
                 return;
             }
             String print = Verify.fingerprint();
@@ -384,6 +386,7 @@ final class QuotedNameTests {
     private static void lockedLocale(Path fp) throws IOException {
         if (Proc.WINDOWS) {
             check("quoted name: sdlc verify under LANG=C passes with names that are no UTF-8, and its fingerprint is the one of a UTF-8 locale", true);
+            check("quoted name: config apply under LANG=C refuses café.agent.md for the locale, not as a control character, and writes no agent", true);
             return;
         }
         // The classes of this run: .agent/Sdlc.java loads them from its build folder, not from the class path.
@@ -406,25 +409,35 @@ final class QuotedNameTests {
                 }
             }
         }
-        ProcessBuilder pb = new ProcessBuilder(Ctx.javaBinary(), "-cp", Files.isDirectory(from) ? copy.toString() : classes, "sdlc.Main", "verify").directory(fp.toFile())
-                .redirectErrorStream(true);
-        pb.environment().put("LANG", "C");
-        pb.environment().put("LC_ALL", "C");
-        String out;
-        int code;
-        try {
-            Process p = pb.start();
-            out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            code = p.waitFor();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            out = "interrupted";
-            code = -1;
-        }
-        boolean passed = code == 0 && out.contains("VERIFY PASSED");
+        String cp = Files.isDirectory(from) ? copy.toString() : classes;
+        String out = underC(fp, cp, "verify");
+        boolean passed = out.startsWith("0 ") && out.contains("VERIFY PASSED");
         if (!passed) NOTE.println("  (quoted name: sdlc verify under LANG=C said: " + oneLineOf(out.strip()) + ")");
         check("quoted name: sdlc verify under LANG=C passes with names that are no UTF-8, and its fingerprint is the one of a UTF-8 locale", passed && Verify.current());
+        // A name in UTF-8 that Java under LANG=C reads with U+FFFD: config apply refuses it for the locale and says how to run it.
+        write(fp, ".github/agents/café.agent.md", LineBreakNameTests.AGENT);
+        String apply = underC(fp, cp, "config", "apply");
+        check("quoted name: config apply under LANG=C refuses café.agent.md for the locale, not as a control character, and writes no agent",
+                !apply.startsWith("0 ") && apply.contains("LANG=C.UTF-8") && !apply.contains("control character") && !Files.exists(fp.resolve(".claude/agents")));
+        delete(fp.resolve(".github"));
         delete(copy);
+    }
+
+    // sdlc under LANG=C: its exit code, a space, and what it printed.
+    private static String underC(Path dir, String classes, String... args) throws IOException {
+        List<String> cmd = new java.util.ArrayList<>(List.of(Ctx.javaBinary(), "-cp", classes, "sdlc.Main"));
+        cmd.addAll(List.of(args));
+        ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true);
+        pb.environment().put("LANG", "C");
+        pb.environment().put("LC_ALL", "C");
+        try {
+            Process p = pb.start();
+            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            return p.waitFor() + " " + out;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "-1 interrupted";
+        }
     }
 
     private static boolean sh(Path dir, String script) {
@@ -477,6 +490,28 @@ final class QuotedNameTests {
             check("quoted name: tests lock refuses a drafted " + name + ", and copies nothing", !put || message != null
                     && message.startsWith("src/test/java/demo/acc/Acc?Test.java has a line break") && copied != null && copied.length == 1);
             sh(draft, "rm -f \"src/test/java/demo/acc/$(printf '" + name + "')\"");
+        }
+        // Under a locale that is not UTF-8, U+FFFD is how Java reads any name beyond ASCII: the refusal names the locale. A TAB is still a control character.
+        String jnu = System.getProperty("sun.jnu.encoding");
+        System.setProperty("sun.jnu.encoding", "ANSI_X3.4-1968");
+        try {
+            for (String name : List.of("Acc\\357\\277\\275Test.java", "Acc\\tTest.java", "Acc\\357\\277\\275\\tTest.java")) {
+                boolean put = sh(draft, "mkdir -p src/test/java/demo/acc && printf 'x\\n' > \"src/test/java/demo/acc/$(printf '" + name + "')\"");
+                String message;
+                try {
+                    TestLocks.lock("PROJ-8", "");
+                    message = null;
+                } catch (UsageException e) {
+                    message = e.getMessage();
+                }
+                boolean locale = !name.contains("\\t");
+                check("quoted name: tests lock under a locale that is not UTF-8 refuses a drafted " + name + (locale ? " for the locale" : " as a control character"), !put || message != null
+                        && message.contains("LANG=C.UTF-8") == locale && message.contains("control character") != locale);
+                sh(draft, "rm -f \"src/test/java/demo/acc/$(printf '" + name + "')\"");
+            }
+        } finally {
+            if (jnu == null) System.clearProperty("sun.jnu.encoding");
+            else System.setProperty("sun.jnu.encoding", jnu);
         }
         delete(Work.storyDir("PROJ-8"));
         git(repo, "checkout", "-q", "--", "src/test");

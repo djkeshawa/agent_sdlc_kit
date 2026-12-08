@@ -77,8 +77,8 @@ public final class TestLocks {
     // The guard and check-pr read a locked test by its name; one with a line break or a control character is refused, not skipped.
     private static void oddName(String rel) {
         if (SafeOut.breaksLine(rel)) {
-            throw new UsageException(SafeOut.oneLine(rel) + " has a line break or a control character in its name (shown as ?), so nothing was locked. "
-                    + "Give it a name of printable characters, then lock again.");
+            throw new UsageException(SafeOut.oneLine(rel) + " " + SafeOut.nameProblem(rel) + (SafeOut.localeLoses(rel) ? "; nothing was locked."
+                    : ", so nothing was locked. Give it a name of printable characters, then lock again."));
         }
     }
 

@@ -22,9 +22,27 @@ public final class SafeOut extends PrintStream {
     }
 
     // A file name a reader of lines may cut in two: git output without -z, a message, a list of names. U+FFFD counts too: Java
-    // reads a name whose bytes are no UTF-8 with it, and writing that name back would make a different file.
+    // reads a name whose bytes are no UTF-8 with it, and writing that name back would make a different file. So does a lone
+    // surrogate (\ud800 in JSON), which no file name can hold and which Java writes as U+FFFD.
     public static boolean breaksLine(String name) {
-        return name.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029 || c == 0xFFFD);
+        return name.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029 || c == 0xFFFD || c >= 0xD800 && c <= 0xDFFF);
+    }
+
+    // Java reads file names in the character set of the locale: under LANG=C every sign beyond ASCII comes as U+FFFD, a name in
+    // UTF-8 too. Such a name read from the disk is refused for the locale, and not called a control character unless it has one.
+    public static boolean localeLoses(String name) {
+        Charset names;
+        try {
+            names = Charset.forName(System.getProperty("sun.jnu.encoding", "UTF-8"));
+        } catch (RuntimeException e) {
+            names = null;
+        }
+        return name.indexOf(0xFFFD) >= 0 && !java.nio.charset.StandardCharsets.UTF_8.equals(names) && !breaksLine(name.replace((char) 0xFFFD, '?'));
+    }
+
+    public static String nameProblem(String name) {
+        return localeLoses(name) ? "has a name Java cannot read in this locale, which spells file names in " + System.getProperty("sun.jnu.encoding")
+                + " (shown as ?): run it again under a UTF-8 locale, such as LANG=C.UTF-8" : "has a line break or a control character in its name (shown as ?)";
     }
 
     // One line of printable signs: a line break, a tab or a character that is not printed shows as ?, and so does U+FFFD.

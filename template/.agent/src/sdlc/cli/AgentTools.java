@@ -250,7 +250,7 @@ public final class AgentTools {
     private static void oddName(Path f) {
         String rel = Links.rel(f);
         if (SafeOut.breaksLine(rel))
-            throw new UsageException(shown(rel) + " has a line break or a control character in its name (shown as ?). Rename or remove it; config apply wrote nothing.");
+            throw new UsageException(shown(rel) + " " + SafeOut.nameProblem(rel) + (SafeOut.localeLoses(rel) ? "" : ". Rename or remove it") + "; config apply wrote nothing.");
     }
 
     public static String[] frontMatter(String text) {

@@ -69,8 +69,8 @@ public record Proc(int code, String out, String err) {
         }
     }
 
-    public static Raw raw(Path dir, byte[] stdin, int timeoutSeconds, String... cmd) {
-        Ran r = launch(dir, java.util.Map.of(), stdin, timeoutSeconds, maxOutput, 0, null, null, cmd);
+    public static Raw raw(Path dir, java.util.Map<String, String> env, byte[] stdin, int timeoutSeconds, String... cmd) {
+        Ran r = launch(dir, env, stdin, timeoutSeconds, maxOutput, 0, null, null, cmd);
         if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0]);
         if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0]);
         return new Raw(r.code(), r.out().bytes());

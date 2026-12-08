@@ -1,11 +1,19 @@
 package sdlc.workflow;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -20,6 +28,9 @@ import sdlc.util.Proc;
 public final class Verify {
     private static final List<String> IGNORE = List.of(".sdlc/**", ".agent/.build/**", "**/target/**", "**/build/**", "**/.gradle/**", "**/out/**",
             "**/node_modules/**", "**/dist/**", "**/coverage/**", "**/.next/**", ".idea/**", "**/*.log", "**/*.iml");
+    private static final String[] GIT = {"git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.splitIndex=false"};
+    private static final java.nio.charset.Charset NAMES = names();
+    public static volatile int gitSeconds = 120;
 
     private Verify() {}
 
@@ -69,75 +80,167 @@ public final class Verify {
         return fingerprint().equals(String.valueOf(Store.read(Ctx.work("verify.json")).get("fingerprint")));
     }
 
-    // Every name is kept as the bytes git holds, never opened by Java: a name that is no UTF-8, or that this locale cannot spell
-    // (LANG=C), is hashed by git like any other. A name git cannot hash gets a fixed mark, so unchanged files give the same print.
+    // The files the build reads, as git would store them: git updates a copy of the index with each of them (--info-only stores no
+    // object), and the print is the mode, hash and name that copy then holds. Java keeps every name as git's bytes and opens no file.
+    // git takes a link as the name it points to, never reading through it, and refuses a FIFO, a socket or a device unopened; a file
+    // it cannot read gets a fixed mark. The copy keeps git's file times, so an unchanged file is not read again, and a file marked
+    // skip-worktree (a sparse checkout) or assume-unchanged is looked at as any other. When git fails another way, no print
+    // matches: no build counts as current for files git did not see.
     public static String fingerprint() {
         List<String> ignore = new ArrayList<>(IGNORE);
         ignore.addAll(Ctx.cfg.list("verify.ignore"));
-        java.util.TreeSet<byte[]> names = new java.util.TreeSet<>(java.util.Arrays::compareUnsigned);
-        for (byte[] entry : listed("-s")) {
-            int tab = indexOf(entry, (byte) '\t');
-            if (tab > 0 && !startsWith(entry, "160000 ")) names.add(java.util.Arrays.copyOfRange(entry, tab + 1, entry.length));
+        TreeSet<byte[]> names = new TreeSet<>(Arrays::compareUnsigned);
+        List<byte[]> hidden = new ArrayList<>();
+        List<byte[]> assumed = new ArrayList<>();
+        Proc.Raw tracked = git(Map.of(), null, "ls-files", "-z", "-s", "-v");
+        if (tracked.code() != 0) return unknown("git ls-files", tracked.code());
+        for (byte[] entry : split(tracked.out())) {
+            int tab = indexOf(entry, (byte) '\t', 0);
+            if (tab < 0 || startsWith(entry, 2, "160000 ")) continue;
+            byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+            if (Glob.any(ignore, GitQuote.name(name)) || !names.add(name)) continue;
+            if (entry[0] == 'S' || entry[0] == 's') hidden.add(name);
+            if (Character.isLowerCase(entry[0])) assumed.add(name);
         }
-        for (byte[] name : listed("-o", "--exclude-standard")) {
-            if (name[name.length - 1] != '/') names.add(name);
+        Proc.Raw untracked = git(Map.of(), null, "ls-files", "-z", "-o", "--exclude-standard");
+        if (untracked.code() != 0) return unknown("git ls-files", untracked.code());
+        for (byte[] name : split(untracked.out())) {
+            if (name[name.length - 1] != '/' && !Glob.any(ignore, GitQuote.name(name))) names.add(name);
         }
-        for (byte[] name : listed("-d")) names.remove(name);
-        names.removeIf(name -> Glob.any(ignore, GitQuote.name(name)));
-        List<byte[]> files = new ArrayList<>(names);
-        java.io.ByteArrayOutputStream text = new java.io.ByteArrayOutputStream();
-        for (byte[] name : files) {
-            if (text.size() > 0) text.write('\n');
-            text.writeBytes(GitQuote.line(name));
-        }
-        text.write('\n');
-        for (String hash : hashes(files)) text.writeBytes((hash + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        Path index = null;
         try {
+            Proc where = Proc.run(Ctx.root, "git", "rev-parse", "--git-path", "index");
+            if (!where.ok()) return unknown("git rev-parse", where.code());
+            Path real = Ctx.root.resolve(where.out().strip());
+            index = Files.createTempFile("sdlc-verify-index", "");
+            if (Files.isRegularFile(real)) Files.copy(real, index, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+            else Files.delete(index);
+            Map<String, String> env = Map.of("GIT_INDEX_FILE", index.toString());
+            for (String flag : List.of("--no-skip-worktree", "--no-assume-unchanged")) {
+                List<byte[]> flagged = flag.contains("skip") ? hidden : assumed;
+                int code = flagged.isEmpty() ? 0 : update(env, flagged, flag).code();
+                if (code != 0) return unknown("git update-index " + flag, code);
+            }
+            TreeMap<byte[], String> marks = new TreeMap<>(Arrays::compareUnsigned);
+            List<byte[]> pass = new ArrayList<>();
+            for (byte[] name : names) {
+                String mark = mark(name);
+                if (mark == null) pass.add(name);
+                else marks.put(name, mark);
+            }
+            for (Proc.Raw r; (r = update(env, pass, "--add", "--remove", "--info-only", "--verbose")).code() != 0;) {
+                int done = processed(r.out(), pass);
+                if (r.code() != 128 || done == pass.size()) return unknown("git update-index", r.code());
+                marks.put(pass.remove(done), "unreadable");
+            }
+            Proc.Raw held = git(env, null, "ls-files", "-z", "-s");
+            if (held.code() != 0) return unknown("git ls-files", held.code());
+            TreeMap<byte[], String> lines = new TreeMap<>(marks);
+            for (byte[] entry : split(held.out())) {
+                int tab = indexOf(entry, (byte) '\t', 0);
+                if (tab < 0) continue;
+                byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+                if (names.contains(name) && !marks.containsKey(name)) lines.merge(name, new String(entry, 0, tab, StandardCharsets.US_ASCII), (a, b) -> a + " " + b);
+            }
+            ByteArrayOutputStream text = new ByteArrayOutputStream();
+            lines.forEach((name, line) -> {
+                text.writeBytes(line.getBytes(StandardCharsets.US_ASCII));
+                text.write('\t');
+                text.writeBytes(GitQuote.line(name));
+                text.write('\n');
+            });
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()));
+        } catch (IOException e) {
+            return unknown("a copy of the index (" + e.getMessage() + ")", 1);
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
+        } finally {
+            if (index != null) {
+                try {
+                    Files.deleteIfExists(index);
+                    Files.deleteIfExists(Path.of(index + ".lock"));
+                } catch (IOException ignored) {
+                }
+            }
         }
     }
 
-    private static List<byte[]> listed(String... args) {
-        List<String> cmd = new ArrayList<>(List.of("git", "ls-files", "-z"));
+    private static String unknown(String what, int code) {
+        System.err.println("[sdlc] the build fingerprint cannot be made: " + what + " failed (exit " + code + "), so no build counts as current.");
+        return "unknown " + java.util.UUID.randomUUID();
+    }
+
+    private static Proc.Raw git(Map<String, String> env, byte[] stdin, String... args) {
+        List<String> cmd = new ArrayList<>(List.of(GIT));
         cmd.addAll(List.of(args));
-        byte[] out = Proc.raw(Ctx.root, null, 120, cmd.toArray(new String[0])).out();
+        return Proc.raw(Ctx.root, env, stdin, gitSeconds, cmd.toArray(new String[0]));
+    }
+
+    private static Proc.Raw update(Map<String, String> env, List<byte[]> names, String... flags) {
+        ByteArrayOutputStream in = new ByteArrayOutputStream();
+        for (byte[] name : names) {
+            in.writeBytes(name);
+            in.write(0);
+        }
+        List<String> args = new ArrayList<>(List.of("update-index", "-z"));
+        args.addAll(List.of(flags));
+        args.add("--stdin");
+        return git(env, in.toByteArray(), args.toArray(new String[0]));
+    }
+
+    // git update-index --verbose says add 'name' for each name it is done with, a gone one too: the first it does not name is where it stopped.
+    private static int processed(byte[] out, List<byte[]> pass) {
+        int at = 0;
+        for (int k = 0; k < pass.size(); k++) {
+            ByteArrayOutputStream line = new ByteArrayOutputStream();
+            line.writeBytes("add '".getBytes(StandardCharsets.US_ASCII));
+            line.writeBytes(pass.get(k));
+            line.writeBytes("'\n".getBytes(StandardCharsets.US_ASCII));
+            byte[] said = line.toByteArray();
+            if (at + said.length > out.length || !Arrays.equals(out, at, at + said.length, said, 0, said.length)) return k;
+            at += said.length;
+        }
+        return pass.size();
+    }
+
+    // A file git would stop at, found before it does where this locale can spell the name: one that cannot be read, or one that is
+    // no file, link or folder (a FIFO, a socket, a device). A name the locale cannot spell goes to git, which says where it stopped.
+    private static String mark(byte[] name) {
+        if (NAMES == null) return null;
+        Path p;
+        try {
+            p = Ctx.root.resolve(NAMES.newDecoder().decode(java.nio.ByteBuffer.wrap(name)).toString());
+        } catch (java.nio.charset.CharacterCodingException | java.nio.file.InvalidPathException e) {
+            return null;
+        }
+        try {
+            java.nio.file.attribute.BasicFileAttributes a = Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (a.isOther()) return "not a file";
+            if (a.isRegularFile() && !Files.isReadable(p)) return "unreadable";
+        } catch (java.nio.file.AccessDeniedException e) {
+            return "unreadable";
+        } catch (IOException e) {
+            return null;
+        }
+        return null;
+    }
+
+    private static java.nio.charset.Charset names() {
+        try {
+            return java.nio.charset.Charset.forName(System.getProperty("sun.jnu.encoding", "UTF-8"));
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static List<byte[]> split(byte[] out) {
         List<byte[]> names = new ArrayList<>();
         for (int from = 0, end; from < out.length; from = end + 1) {
             end = indexOf(out, (byte) 0, from);
             if (end < 0) end = out.length;
-            if (end > from) names.add(java.util.Arrays.copyOfRange(out, from, end));
+            if (end > from) names.add(Arrays.copyOfRange(out, from, end));
         }
         return names;
-    }
-
-    // git hash-object stops at the first name it cannot hash (a folder, a link to nothing, a file that went or cannot be read):
-    // that name gets a fixed mark and git goes on after it. Any other failure marks every name left.
-    private static List<String> hashes(List<byte[]> files) {
-        List<String> out = new ArrayList<>();
-        while (out.size() < files.size()) {
-            java.io.ByteArrayOutputStream in = new java.io.ByteArrayOutputStream();
-            for (byte[] name : files.subList(out.size(), files.size())) {
-                in.writeBytes(GitQuote.line(name));
-                in.write('\n');
-            }
-            Proc.Raw r = Proc.raw(Ctx.root, in.toByteArray(), 120, "git", "hash-object", "--stdin-paths");
-            for (String line : new String(r.out(), java.nio.charset.StandardCharsets.US_ASCII).split("\n")) {
-                if (!line.isEmpty() && out.size() < files.size()) out.add(line);
-            }
-            if (out.size() == files.size()) break;
-            if (r.code() == 128) {
-                out.add("unreadable");
-            } else {
-                while (out.size() < files.size()) out.add("no hash (exit " + r.code() + ")");
-            }
-        }
-        return out;
-    }
-
-    private static int indexOf(byte[] bytes, byte b) {
-        return indexOf(bytes, b, 0);
     }
 
     private static int indexOf(byte[] bytes, byte b, int from) {
@@ -145,14 +248,14 @@ public final class Verify {
         return -1;
     }
 
-    private static boolean startsWith(byte[] bytes, String prefix) {
-        byte[] p = prefix.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        return bytes.length >= p.length && java.util.Arrays.equals(bytes, 0, p.length, p, 0, p.length);
+    private static boolean startsWith(byte[] bytes, int at, String prefix) {
+        byte[] p = prefix.getBytes(StandardCharsets.US_ASCII);
+        return bytes.length >= at + p.length && Arrays.equals(bytes, at, at + p.length, p, 0, p.length);
     }
 
     static String sha256(String text) {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }

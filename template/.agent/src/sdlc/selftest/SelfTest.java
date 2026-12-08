@@ -61,6 +61,7 @@ public final class SelfTest {
             ConfigApplyTests.run();
             LineBreakNameTests.run();
             QuotedNameTests.run();
+            FingerprintTests.run();
             PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {
