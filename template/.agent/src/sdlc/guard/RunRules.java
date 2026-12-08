@@ -12,7 +12,7 @@ import sdlc.util.Glob;
 import sdlc.util.SafeOut;
 
 final class RunRules {
-    private static final Set<String> SHELLS = Set.of("bash", "sh", "zsh", "dash", "ksh");
+    private static final Set<String> SHELLS = Set.of("bash", "sh", "zsh", "dash", "ksh", "ash", "hush", "mksh", "rbash", "rksh", "yash", "posh", "lksh", "pdksh", "tcsh", "csh", "fish");
     private static final Set<String> POWERSHELLS = Set.of("powershell", "pwsh");
     private static final Set<String> TEXT_RUNNERS = Set.of("tmux", "screen", "parallel", "sg");
     private static final Set<String> INLINE = Set.of("node", "python", "python3", "perl", "ruby", "deno", "bun", "php");
@@ -141,6 +141,7 @@ final class RunRules {
     Decision inlineCode(ShellCommand c) {
         String name = c.name();
         if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval")
+                || a.startsWith("--eval=") || a.startsWith("--print=")
                 || inGroup(name, a))) {
             return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.");
         }

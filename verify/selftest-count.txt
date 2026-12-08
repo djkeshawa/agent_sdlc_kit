@@ -26,5 +26,8 @@
 # mv, ln and install with -b, --backup and -S) adds 49 more, 3862 measured; the third round (git
 # checkout and restore read with git's own options, a commit before the pathspecs and every spelling
 # of the root; names the shell fills in; sed and awk programs; the copies of sed -i, perl -i and
-# patch) adds 226 more, 4088 measured; the floor is that count as root.
-4086
+# patch) adds 226 more, 4088 measured; the fourth round (the name rule, git's own outputs, the
+# writers sort, uniq, gzip, editors, csplit and split, settings of the line, sed brackets, awk read as
+# it stands, here-documents through a pipe) adds 191 more, 4279 measured; the floor is that count as
+# root.
+4277

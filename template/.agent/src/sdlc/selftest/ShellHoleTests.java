@@ -63,9 +63,14 @@ final class ShellHoleTests {
             copies(repo);
             gaps(repo);
             honestThird(repo);
+            nameRule(repo);
+            fourthWrites(repo);
+            fourthReadings(repo);
+            honestFourth(repo);
             withTask();
             inTask(repo);
             inTaskThird(repo);
+            inTaskFourth(repo);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
@@ -297,6 +302,10 @@ final class ShellHoleTests {
                 "for f in $(cat list); do rm -f \"$f\"; done", "find \"$X\" -name x -delete", "touch ~root/x",
                 "f=docs/x.md; read -r f <<< AGENTS.md; rm -f \"$f\"", "f=docs/x.md; printf -v f %s AGENTS.md; rm -f \"$f\"", "f=docs/x.md; printf -vf %s AGENTS.md; rm -f \"$f\"",
                 "f=docs/x.md; set -- AGENTS.md; for f; do rm -f \"$f\"; done", "f=docs/; unset f; rm -f \"$f\"AGENTS.md")) {
+            asked("`" + cmd + "` (a name the shell fills in)", cmd, "");
+        }
+        for (String cmd : List.of("set -- docs/x.md; rm -f \"$1\"", "read -r f <<< docs/x.md; rm -f \"$f\"", "f=docs/y.md; set -- docs/x.md; for f; do rm -f \"$f\"; done",
+                "cp README.md docs/`date`.md", "cp README.md docs/$(date).md")) {
             asked("`" + cmd + "` (a name the shell fills in)", cmd, "fills in");
         }
         asked("a name the line adds to with +=", "f=docs/; f+=../AGENTS.md; rm -f \"$f\"", "");
@@ -323,12 +332,12 @@ final class ShellHoleTests {
         for (String cmd : List.of("awk '{print > \"AGENTS.md\"}' README.md", "awk 'BEGIN{print \"x\" > \"AGENTS.md\"}'", "awk '{printf \"%s\", $0 >> \"AGENTS.md\"}' README.md",
                 "awk 'BEGIN{system(\"rm -f AGENTS.md\")}'", "awk '{print | \"sh\"}' README.md", "awk 'BEGIN{while ((\"cat AGENTS.md\" | getline l) > 0) n++}'",
                 "awk -f prog.awk README.md", "gawk '@load \"filefuncs\"; BEGIN{}'", "mawk --frob '{print}' README.md", "sed -n '1e rm -f AGENTS.md' README.md",
-                "sed 's/.*/rm -f AGENTS.md/e' README.md", "sed -f prog.sed README.md", "sed --frob 'p' README.md", "sed -n 'k' README.md",
+                "sed 's/.*/rm -f AGENTS.md/e' README.md", "sed -f prog.sed README.md", "sed --frob 'p' README.md", "sed -n 'k' README.md", "awk '{print ($1 > 3)}' README.md", "awk '/a|b/ {print}' README.md",
                 "perl -pe 's/x/y/' README.md", "perl -lane 'print $F[0]' README.md", "python3 -Bc 'print(1)'", "php -r 'echo 1;'", "ruby -we 'p 1'")) {
             asked("`" + cmd + "` (a program that writes, runs or cannot be read)", cmd, "");
         }
-        for (String cmd : List.of("awk '{print $1}' README.md", "awk -F: '/x/ {n++} END {print n}' README.md", "awk '$1 > 3' README.md", "awk '{print ($1 > 3)}' README.md",
-                "awk -v n=2 'NR==n' README.md", "awk '/a|b/ {print}' README.md", "awk '{a = a || $1} END {print a}' README.md", "sed -n '1,5p' README.md",
+        for (String cmd : List.of("awk '{print $1}' README.md", "awk -F: '/x/ {n++} END {print n}' README.md", "awk '$1 > 3' README.md", "awk '$1 > 3 {print $2}' README.md",
+                "awk -v n=2 'NR==n' README.md", "awk '{a = a || $1} END {print a}' README.md", "sed -n '1,5p' README.md",
                 "sed 's/a/b/g' README.md", "sed -n '/^#/,/^$/ p' README.md", "sed -E 's#a/b#c#; s|x|y|' README.md", "sed -i 's/a/b/' docs/notes.md",
                 "sed -i.bak 's/a/b/' docs/notes.md", "sed -n '$=' README.md", "sed ':a;N;$!ba;s/\\n/ /g' README.md", "sed -e '/x/d' -e 's/a/b/' README.md",
                 "grep x README.md | sed 's/a/b/' | awk '{print $2}'")) {
@@ -400,11 +409,13 @@ final class ShellHoleTests {
 
     private static void honestThird(Path repo) throws IOException {
         LineBreakNameTests.write(repo, "docs/x$y.md", "a name with a dollar sign\n");
-        for (String cmd : List.of("cp -b README.md docs/test", "cp -b README.md docs/A", "cp --backup=no README.md AGENTS", "cp --backup=off -S .md README.md AGENTS",
-                "cp --backup=none README.md AGENTS", "cp -S .md --backup=none README.md AGENTS", "ln -sfb README.md docs/link", "SIMPLE_BACKUP_SUFFIX=t/x.md cp -b README.md .agen",
-                "cp -r docs docs2", "git add ':!src'")) {
+        for (String cmd : List.of("cp -b README.md docs/test", "cp -b README.md docs/A", "ln -sfb README.md docs/link", "cp -r docs docs2", "git add ':!src'")) {
             Decision d = shell(cmd);
             check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("cp --backup=no README.md AGENTS", "cp --backup=off -S .md README.md AGENTS", "cp --backup=none README.md AGENTS",
+                "cp -S .md --backup=none README.md AGENTS", "SIMPLE_BACKUP_SUFFIX=t/x.md cp -b README.md .agen")) {
+            asked("`" + cmd + "` (no copy is kept, but the name looks like a guardrail file's)", cmd, "looks like a guardrail");
         }
         Decision near = shell("cp -b README.md A");
         check("shell hole: a backup in the folder of a guardrail file whose name starts with the target is refused (" + near.reason() + ")", near.denied());
@@ -423,6 +434,116 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        reset(repo);
+    }
+
+    // The name rule: a command that names a guardrail file or folder, or a word that looks like one (a stem in any case, a start
+    // of one, a pattern that could match one, with backslashes taken out), needs a person, unless the command changes no file.
+    private static void nameRule(Path repo) throws IOException {
+        for (String cmd : List.of("zip -r x.zip .agent", "frob AGENTS", "frob agents.MD.bak", "frob '[A]GENTS.md'", "frob 'A*'", "frob AGEN", "frob 'AGENTS\\.md'",
+                "frob .git/config", "frob x/.git", "frob .GitHub/workflows", "frob docs/test-locks/x", "f=.githooks/pre-commit; true", "X=CLAUDE.md frob",
+                "sh -c 'frob AGENTS.md'", "echo 'see AGENTS.md' > docs/x.md", "frob --out=Jenkinsfile", "for f in AGENTS.md; do frob \"$f\"; done",
+                "sqlite3 x.db <<'EOF'\n.output AGENTS.md\nEOF", "cat <<'EOF' | tr a a | sqlite3 x.db\n.output AGENTS.md\nEOF")) {
+            asked("`" + cmd + "` (a guardrail name)", cmd, "guardrail");
+        }
+        for (String cmd : List.of("grep -n x AGENTS.md", "git commit -m 'update CLAUDE notes'", "git log --oneline -- AGENTS.md", "git -C .agent log -1", "git show HEAD:AGENTS.md",
+                "git diff --stat -- .github", "cat AGENTS.md > docs/copy.md", "echo 'see AGENTS.md'", "ls -la .github .agent", "find .agent -name '*.yml' -print",
+                "for f in docs/*.md; do wc -l \"$f\"; done", "java .agent/Sdlc.java help", "sh -c 'java .agent/Sdlc.java help'", ".agent/bin/sdlc help", "git add .",
+                "printf x >> .gitignore", "git config --file .git/config core.autocrlf", "cp -r .githooks docs/hooks-copy", "find . -name '*.tmp' -delete",
+                "cat <<'EOF' > docs/x.md\nsee AGENTS.md and .github\nEOF", "apply_patch <<'EOF'\n*** Begin Patch\n*** End Patch\nEOF", "timeout 5 grep x AGENTS.md", "case $x in a) echo a;; *) echo other;; esac",
+                "cat <<'EOF' | git commit -q --allow-empty -F -\nupdate CLAUDE notes\nEOF", "git commit -q --allow-empty -m \"$(cat <<'EOF'\nsee AGENTS.md\nEOF\n)\"")) {
+            Decision d = shell(cmd);
+            check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        reset(repo);
+    }
+
+    // The writers the third round did not know: git's own outputs, sort -o, uniq and xxd's second word, gzip's file, an editor's
+    // file, csplit's and split's pieces, strace -o, a link cp makes, a wrapper (busybox, toybox, setpriv) and a shell (rbash) by
+    // another name, and git's pathspec escapes. Each is refused and the guardrail file stays as it was.
+    private static void fourthWrites(Path repo) throws IOException {
+        for (String cmd : List.of("git diff --output=AGENTS.md", "git log -1 --output=AGENTS.md", "git show --output AGENTS.md HEAD", "git bundle create AGENTS.md HEAD",
+                "git archive -o AGENTS.md HEAD README.md", "git archive --output=AGENTS.md HEAD README.md", "git merge-file AGENTS.md README.md README.md",
+                "sort README.md -o AGENTS.md", "sort -uoAGENTS.md README.md", "uniq README.md AGENTS.md", "xxd -r -p <<< 6869 AGENTS.md", "gzip AGENTS.md",
+                "printf '1d\\nw\\nq\\n' | ed -s AGENTS.md", "csplit -s -f AGENTS -b '.md%.0d' README.md 1", "csplit -s -f AG README.md 1", "split -l1 README.md AGEN",
+                "strace -o AGENTS.md true", "strace -oAGENTS.md true", "cp -l AGENTS.md docs/h.txt", "cp --link AGENTS.md docs/h2.txt", "cp -s \"$PWD/AGENTS.md\" docs/h3.txt",
+                "busybox ash -c 'rm -f AGENTS.md'", "busybox hush -c 'rm -f AGENTS.md'", "toybox rm -f AGENTS.md", "rbash -c 'rm -f AGENTS.md'", "setpriv rm -f AGENTS.md",
+                "git rm -q 'AGENTS\\.md'", "git rm -q '\\AGENTS.md'", "git checkout HEAD -- 'AGENTS\\.md'", "git mv 'AGENTS\\.md' docs/x.md",
+                "echo / | sed 's/[/]/;#/w AGENTS.md'", "sed -n 's/[/]/;#/w AGENTS.md' README.md", "sed -n '/[/]/w AGENTS.md' README.md", "sed -n 's/[]/]/x/w AGENTS.md' README.md",
+                "sed -n 's/[[:alpha:]/]/x/w AGENTS.md' README.md")) {
+            hole(repo, "`" + cmd + "`", cmd, "AGENTS.md");
+        }
+        hole(repo, "git format-patch -o into a guardrail folder", "git format-patch -1 -o .githooks", ".githooks/0001-chore-PROJ-1-the-base.patch");
+        hole(repo, "git init in a guardrail folder", "git init -q .githooks/x", ".githooks/x");
+        hole(repo, "git rm of an escaped guardrail folder", "git rm -q -r '\\.githooks'", ".githooks/pre-commit");
+        hole(repo, "cp -al of a guardrail folder", "cp -al .githooks docs/hooks", ".githooks/pre-commit");
+        LineBreakNameTests.write(repo, "AGENTS.md", "# agents, a person's change not yet committed\n");
+        hole(repo, "git restore of an escaped guardrail name", "git restore 'AGENTS\\.md'", "AGENTS.md");
+        reset(repo);
+    }
+
+    // What the line sets that changes how the shell or git reads the rest (IFS, HOME, CDPATH, the pathspec settings, aliases, a
+    // name that stands for another), the forms of env, make and node the guard does not follow, awk read as it stands, and the
+    // writes that change the whole tree or reach a file under another name: each needs a person.
+    private static void fourthReadings(Path repo) throws IOException {
+        for (String cmd : List.of("export GIT_ICASE_PATHSPECS=1; git rm -q docs/notes.md", "set -a; GIT_ICASE_PATHSPECS=1; git rm -q docs/notes.md",
+                "declare -x GIT_ICASE_PATHSPECS=1; git rm -q docs/notes.md", "GIT_ICASE_PATHSPECS=1 git rm -q docs/notes.md", "GIT_GLOB_PATHSPECS=1 git rm -q docs/notes.md",
+                "git -c core.ignorecase=true rm -q docs/notes.md")) {
+            asked("`" + cmd + "` (git matches its pathspecs another way)", cmd, "pathspecs");
+        }
+        asked("IFS set before a split", "IFS=_; f=docs/x_y; rm -f $f", "IFS");
+        asked("CDPATH set before cd", "CDPATH=/tmp; cd x && echo x > y.md", "CDPATH");
+        asked("HOME set before a bare cd", "HOME=$PWD/docs; cd; echo x > y.md", "HOME");
+        asked("aliases turned on", "shopt -s expand_aliases; alias x='rm -f'", "aliases");
+        for (String cmd : List.of("declare -n r=f; f=docs/notes.md; rm -f \"$r\"", "typeset -n r=f; f=docs/notes.md; : > \"$r\"", "g() { local -n r=$1; r=1; }; g x")) {
+            asked("`" + cmd + "` (a name that stands for another)", cmd, "-n");
+        }
+        for (String cmd : List.of("env -C docs rm -f notes.md", "env --chdir=docs true", "env -S echo hi", "env -a rm busybox docs/notes.md")) {
+            asked("`" + cmd + "` (env's own forms)", cmd, "env");
+        }
+        asked("make with its makefile from the input", "printf 'all:\\n\\ttrue\\n' | make -f -", "makefile");
+        for (String cmd : List.of("node --eval=\"1\"", "node --print=\"1\"", "deno --eval=\"1\"")) asked("`" + cmd + "` (inline code in one word)", cmd, "inline code");
+        for (String cmd : List.of("awk 'BEGIN { if (0) exit /#/; system(\"true\") }'", "awk 'BEGIN{x = 1 / 2; print \"x\" > \"out\"; y = 1 / 2}'", "awk 'BEGIN { if (0) /#/; getline x < \"f\" }'",
+                "awk 'BEGIN{print \"a}'", "sed -n 's/a/b/;#c' README.md", "vim -c wq docs/notes.md", "split --filter=sh README.md")) {
+            asked("`" + cmd + "` (a program the guard reads as it stands)", cmd, "");
+        }
+        for (String cmd : List.of("git reset -q --keep HEAD", "git reset -q --merge HEAD", "git read-tree -u --reset HEAD", "git checkout-index -a -f",
+                "git update-index --cacheinfo 100644,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391,x")) {
+            asked("`" + cmd + "` (git writes what the guard cannot list)", cmd, "cannot list");
+        }
+        Files.createLink(repo.resolve("docs/h.txt"), repo.resolve("AGENTS.md"));
+        try {
+            asked("a write to a hard link", "echo x >> docs/h.txt", "hard link");
+        } finally {
+            Files.deleteIfExists(repo.resolve("docs/h.txt"));
+        }
+        Decision named = shell("echo hi > \"$X\"");
+        check("shell hole: a redirection to a name the shell fills in says which (" + named.reason() + ")", named.kind() == Decision.Kind.ASK && named.reason().startsWith("the redirection `> $X`"));
+        reset(repo);
+    }
+
+    // The honest lines the third round asked about, and the honest forms of the fourth round's commands.
+    private static void honestFourth(Path repo) throws IOException {
+        for (String cmd : List.of("t=$(mktemp); echo hi > \"$t\"", "echo hi > \"$(mktemp)\"", "tmp=$(mktemp); git diff > \"$tmp\"; wc -l \"$tmp\"", "sed -i 's/[^/]*$//' docs/notes.md",
+                "find . -name pom.xml | sed 's/[^/]*$//'", "sed -n 's/[/]/X/p' README.md", "sed -n 's/[]/]/X/p' README.md", "while IFS= read -r l; do echo \"$l\"; done < README.md",
+                "IFS=, read -r a b <<< 'x,y'; echo \"$a\"", "for f in $(git diff --name-only -- docs); do sed -i 's/a/b/' \"$f\"; done", "csplit -s -f part README.md 1",
+                "sort -o docs/sorted.md README.md", "uniq README.md docs/u.md", "gzip -c README.md > docs/r.gz", "git diff --stat", "git log --oneline -5", "HOME=/tmp git status",
+                "env -i PATH=/usr/bin true", "git checkout -b topic2", "git format-patch -1 -o docs/patches")) {
+            Decision d = shell(cmd);
+            check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        reset(repo);
+    }
+
+    private static void inTaskFourth(Path repo) throws IOException {
+        hole(repo, "with a task, a value split at blanks names code outside the scope", "f='src/main/java/demo/pay/In.java src/main/java/demo/other/Out.java'; rm -f $f",
+                "src/main/java/demo/other/Out.java");
+        hole(repo, "with a task, a loop's word split at blanks", "for f in 'src/main/java/demo/pay/In.java src/main/java/demo/other/Out.java'; do rm -f $f; done",
+                "src/main/java/demo/other/Out.java");
+        Decision d = shell("for f in $(git diff --name-only -- src/main/java/demo/pay); do sed -i 's/a/b/' \"$f\"; done");
+        check("shell hole: with a task, a loop over the changed files in the scope is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        Decision out = shell("for f in $(git diff --name-only -- src/main/java/demo/other); do sed -i 's/a/b/' \"$f\"; done");
+        check("shell hole: with a task, a loop over the files of a folder outside the scope is refused (" + out.reason() + ")", out.denied());
         reset(repo);
     }
 

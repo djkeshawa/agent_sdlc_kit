@@ -20,7 +20,7 @@ public final class ShellRules {
     static final Pattern ASSIGNMENT = Pattern.compile("^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", Pattern.DOTALL);
 
     private static final Set<String> WRAPPERS = Set.of("env", "command", "exec", "time", "nohup", "nice", "builtin", "xargs",
-            "timeout", "stdbuf", "unbuffer", "faketty", "setsid", "ionice", "chrt", "taskset", "strace", "ltrace", "busybox");
+            "timeout", "stdbuf", "unbuffer", "faketty", "setsid", "ionice", "chrt", "taskset", "strace", "ltrace", "busybox", "toybox", "setpriv");
     // GNU tools installed with a g before the name (gcp, gsed on macOS) are the tools themselves
     private static final Set<String> GNU_NAMES = Set.of("cp", "mv", "ln", "install", "rm", "rmdir", "mkdir", "tee", "touch", "chmod", "chown", "truncate", "shred",
             "unlink", "sed", "find", "xargs", "patch", "tar", "env", "timeout", "nice", "nohup", "stdbuf", "dd");
@@ -40,6 +40,13 @@ public final class ShellRules {
     private static final Pattern HERE = Pattern.compile("^(\\$\\{PWD\\}|\\$PWD|\\$\\(\\s*pwd(\\s+-[LP])?\\s*\\)|`\\s*pwd(\\s+-[LP])?\\s*`|~\\+)(?=/|$)");
     private static final Pattern TOP = Pattern.compile("^(\\$\\(\\s*git\\s+rev-parse\\s+--show-toplevel\\s*\\)|`\\s*git\\s+rev-parse\\s+--show-toplevel\\s*`)(?=/|$)");
     private static final int MAX_ROUNDS = 64;
+    private static final Set<String> TEXT_SINKS = Set.of("cat", "tee", "read", "mapfile", "readarray", "grep", "head", "tail", "wc", "sort", "uniq", "diff", "git", "gh",
+            "apply_patch", "echo", "printf", "base64", "tr", "cut", "column", "less", "more", "true", ":");
+    private static final Pattern GIT_SETTING = Pattern.compile("(?i)GIT_(ICASE|GLOB|NOGLOB|LITERAL)_PATHSPECS|core\\.ignorecase");
+    private static final Set<String> CD_WORDS = Set.of("cd", "pushd");
+    private static final Pattern BLANKS = Pattern.compile("[ \\t\\n]+");
+    private static final Pattern MKTEMP = Pattern.compile("^(\\$\\(\\s*mktemp(\\s+-[dqtu]+)*\\s*\\)|`\\s*mktemp(\\s+-[dqtu]+)*\\s*`)$");
+    private static final Pattern LISTING = Pattern.compile("^(?:\\$\\(\\s*(git\\s+[^()`$]*)\\)|`\\s*(git\\s+[^()`$]*)`)$");
     private static final String NAME = "[A-Za-z_][A-Za-z0-9_]*";
     // the other ways a word sets a name: -vNAME (printf), NAME+=, NAME[i]=, NAME++, ${NAME:=x}, ${NAME=x}
     private static final Pattern SETS = Pattern.compile("^-v(" + NAME + ")$|^(" + NAME + ")(?:\\[|\\+=|\\+\\+|--|[-*/%&|^]=)|\\$\\{(" + NAME + "):?=");
@@ -59,8 +66,10 @@ public final class ShellRules {
     private final RunRules run;
     private final WriteRules write;
     private final FindRules find;
+    private final NameRules names;
     private final List<ShellRule> rules;
     private int depth;
+    private boolean naming = true;
     private Map<List<String>, Decision> seen;
     private static final int MAX_NESTING = 12;
 
@@ -72,6 +81,7 @@ public final class ShellRules {
         this.run = new RunRules(g, this, build);
         this.write = new WriteRules(g);
         this.find = new FindRules(g, this, write);
+        this.names = new NameRules(g);
         ReadRules read = new ReadRules(g);
         this.rules = List.of(
                 env::powershellAssignment,
@@ -111,25 +121,36 @@ public final class ShellRules {
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
         List<List<String>> commands = ShellWords.commands(line);
-        Decision result = commands(commands);
-        if (result.denied()) return result;
-        if (line.indexOf('\\') >= 0) { // sh/bash read local.e\nv as local.env; cmd and PowerShell keep the backslash: check both
-            List<List<String>> posix = ShellWords.commands(line, true);
-            if (!posix.equals(commands)) {
-                Decision d = commands(posix);
+        // bash skips comments and the text of here-documents, and reads the quotes of $(...) inside "..." on their own: a quote
+        // there no longer hides the lines after it. Each reading is checked, so each only ever adds to what is refused; the name
+        // rule reads the commands as bash reads them, as text that runs nothing names no file.
+        BashReading.Result bash = BashReading.read(line);
+        boolean naming = this.naming;
+        Decision result;
+        try {
+            this.naming = naming && bash.unsure() == null && bash.commands().equals(commands);
+            result = commands(commands);
+            if (result.denied()) return result;
+            if (line.indexOf('\\') >= 0) { // sh/bash read local.e\nv as local.env; cmd and PowerShell keep the backslash: check both
+                List<List<String>> posix = ShellWords.commands(line, true);
+                if (!posix.equals(commands)) {
+                    this.naming = naming && bash.unsure() == null && bash.commands().equals(posix);
+                    Decision d = commands(posix);
+                    if (d.denied()) return d;
+                    result = result.strictest(d);
+                }
+            }
+            if (bash.unsure() != null) return Decision.deny(bash.unsure());
+            this.naming = naming;
+            if (!bash.commands().equals(commands)) {
+                Decision d = commands(bash.commands());
                 if (d.denied()) return d;
                 result = result.strictest(d);
             }
+        } finally {
+            this.naming = naming;
         }
-        // bash skips comments and the text of here-documents, and reads the quotes of $(...) inside "..." on their own: a quote
-        // there no longer hides the lines after it. Both readings are checked, so this one only ever adds to what is refused.
-        BashReading.Result bash = BashReading.read(line);
-        if (bash.unsure() != null) return Decision.deny(bash.unsure());
-        if (!bash.commands().equals(commands)) {
-            Decision d = commands(bash.commands());
-            if (d.denied()) return d;
-            result = result.strictest(d);
-        }
+        if (naming) result = result.strictest(fedText(bash.fed()));
         for (String nested : ShellWords.substitutions(line)) {
             Decision d = check(nested);
             if (d.denied()) return d;
@@ -146,11 +167,35 @@ public final class ShellRules {
         return result;
     }
 
+    // The text of a here-document that a program may read as code (sh, python, sqlite3, ...: any but those that only show or keep
+    // text, and none of the commands it is piped into) is read by the name rule, line by line.
+    private Decision fedText(List<BashReading.Fed> fed) {
+        for (BashReading.Fed f : fed) {
+            List<List<String>> reading = new ArrayList<>(List.of(f.command()));
+            reading.addAll(f.then());
+            if (reading.stream().allMatch(this::sink)) continue;
+            for (String text : f.text().split("\n")) {
+                if (names.mentions(text, false)) {
+                    String who = f.command().isEmpty() ? "a command" : "`" + brief(f.command().get(0)) + "`";
+                    return Decision.ask(who + " reads a here-document a program may run as code, and its text names `" + brief(text) + "`, which is or looks like a guardrail file. "
+                            + "Approve only if it changes no guardrail file.");
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean sink(List<String> c) {
+        int at = 0;
+        while (at < c.size() && (RESERVED.contains(c.get(at)) || ASSIGNMENT.matcher(c.get(at)).matches())) at++;
+        return at < c.size() && TEXT_SINKS.contains(baseName(c.get(at)));
+    }
+
     // A name the line sets more than one way (a for loop's words, NAME=value twice, in a function's body) is checked once with
     // each value: the line is read once for each way to set its names together.
     private Decision commands(List<List<String>> commands) {
         Map<String, String> vars = assignments(commands);
-        Decision result = Decision.allow();
+        Decision result = settings(commands);
         for (Map<String, String> round : rounds(commands, vars)) {
             Map<String, String> set = new HashMap<>(vars);
             set.putAll(round);
@@ -174,6 +219,7 @@ public final class ShellRules {
             List<String> c = line.subList(at, line.size());
             if (c.size() >= 2 && (c.get(0).equals("for") || c.get(0).equals("select")) && c.get(1).matches(NAME)) {
                 List<String> values = c.size() > 2 && c.get(2).equals("in") ? c.subList(3, c.size()).stream().map(w -> known(substitute(w, vars))).toList() : List.of();
+                if (values.size() == 1 && listing(values.get(0)) != null) values = listing(values.get(0));
                 if (values.isEmpty() || values.stream().anyMatch(ShellRules::filledIn)) unknown.add(c.get(1));
                 else choices.computeIfAbsent(c.get(1), k -> new java.util.LinkedHashSet<>()).addAll(values);
                 continue;
@@ -208,6 +254,41 @@ public final class ShellRules {
         return List.of(none);
     }
 
+    // What a setting of the line changes in how the shell or git reads the rest, which the guard does not follow: IFS (where a value
+    // is split into names), CDPATH and HOME (where cd goes), the pathspec settings of git (GIT_ICASE_PATHSPECS, core.ignorecase).
+    private Decision settings(List<List<String>> commands) {
+        Decision result = Decision.allow();
+        List<String> all = commands.stream().flatMap(List::stream).toList();
+        if (all.stream().anyMatch(w -> GIT_SETTING.matcher(w).find())) {
+            result = Decision.ask("the line sets how git matches its pathspecs (GIT_ICASE_PATHSPECS, GIT_GLOB_PATHSPECS, core.ignorecase, ...), which the guard does not "
+                    + "follow. Approve only if no guardrail file can match.");
+        }
+        boolean cds = commands.stream().anyMatch(c -> c.stream().anyMatch(w -> CD_WORDS.contains(w)));
+        if (cds && all.stream().anyMatch(w -> w.contains("CDPATH"))) {
+            result = result.strictest(Decision.ask("the line sets CDPATH, so the guard cannot tell where `cd` goes. Name the folder with ./, or approve only if it stays in the task."));
+        }
+        boolean home = all.stream().anyMatch(w -> w.startsWith("HOME=") || w.startsWith("HOME+=") || w.equals("HOME"));
+        if (home && commands.stream().anyMatch(c -> !c.isEmpty() && c.stream().anyMatch(CD_WORDS::contains) && c.indexOf("cd") == c.size() - 1)) {
+            result = result.strictest(Decision.ask("the line sets HOME and runs `cd` with no folder, which goes there. Name the folder."));
+        }
+        for (List<String> line : commands) {
+            int at = 0;
+            while (at < line.size() && RESERVED.contains(line.get(at))) at++;
+            int first = at;
+            while (first < line.size() && ASSIGNMENT.matcher(line.get(first)).matches()) first++;
+            boolean reads = first > at && first < line.size() && Set.of("read", "mapfile", "readarray").contains(line.get(first));
+            for (int k = at; k < line.size(); k++) {
+                String w = line.get(k);
+                boolean sets = w.startsWith("IFS=") || w.startsWith("IFS+=") || w.equals("IFS") || w.equals("-vIFS");
+                if (sets && !(reads && k < first)) {
+                    return result.strictest(Decision.ask("the line sets IFS, so the guard cannot tell where the shell splits a value into names. "
+                            + "Approve only if no name can be a guardrail file."));
+                }
+            }
+        }
+        return result;
+    }
+
     private Decision commands(List<List<String>> commands, Map<String, String> vars) {
         Decision result = Decision.allow();
         Path lineStart = g.folders.cd();
@@ -217,10 +298,22 @@ public final class ShellRules {
         if (commands.stream().anyMatch(c -> !c.isEmpty() && LOOPS.contains(c.get(0)))) runs.addAll(commands);
         try {
             for (List<String> raw : runs) {
-                List<String> words = raw.stream().map(w -> known(substitute(w, vars))).toList();
+                List<String> words = raw.stream().map(w -> known(substitute(home(w, vars), vars))).toList();
                 Decision d = command(words);
                 if (d.denied()) return d;
                 result = result.strictest(d).strictest(unresolved(words));
+                // a value the shell fills in unquoted is split at blanks: the words are checked that way too
+                List<String> split = new ArrayList<>();
+                for (int i = 0; i < words.size(); i++) {
+                    String w = words.get(i);
+                    if (w.equals(raw.get(i)) || !BLANKS.matcher(w).find() || ASSIGNMENT.matcher(w).matches()) split.add(w);
+                    else for (String piece : BLANKS.split(w.strip())) if (!piece.isEmpty()) split.add(piece);
+                }
+                if (!split.equals(words)) {
+                    d = command(split);
+                    if (d.denied()) return d;
+                    result = result.strictest(d).strictest(unresolved(split));
+                }
                 cd.follow(words, lineStart);
             }
         } finally {
@@ -231,6 +324,7 @@ public final class ShellRules {
 
     Decision command(List<String> raw) {
         List<String> words = new ArrayList<>(raw);
+        List<String> assigned = new ArrayList<>();
         Decision question = Decision.allow();
         while (!words.isEmpty()) {
             String w = words.get(0);
@@ -242,25 +336,89 @@ public final class ShellRules {
                 Decision variable = env.variable(w);
                 if (variable != null && variable.denied()) return variable;
                 if (variable != null) question = question.strictest(variable);
-                words.remove(0);
+                assigned.add(words.remove(0));
             } else if (WRAPPERS.contains(baseName(w)) && words.size() > 1) {
                 // a wrapper named with a path is a file like any other: one that nobody reviewed asks, whatever it is called
                 Decision file = w.contains("/") || w.contains("\\") ? run.scriptFile(new ShellCommand(List.of(w), List.of(w))) : null;
-                return wrapped(baseName(w), words.subList(1, words.size())).strictest(question).strictest(file);
+                Decision forms = wrapperForms(baseName(w), words.subList(1, words.size()));
+                if (forms != null && forms.denied()) return forms;
+                Decision inner = wrapped(baseName(w), words.subList(1, words.size()));
+                return inner.denied() ? inner : inner.strictest(question).strictest(file).strictest(forms).strictest(named(null, assigned));
             } else {
                 break;
             }
         }
-        if (words.isEmpty()) return question;
+        if (words.isEmpty()) return question.strictest(named(null, assigned));
         Decision inFolder = gitFolder(words);
         if (inFolder != null && inFolder.denied()) return inFolder;
         question = question.strictest(inFolder);
         ShellCommand command = new ShellCommand(raw, words);
         for (ShellRule rule : rules) {
             Decision d = rule.check(command);
-            if (d != null) return d.denied() ? d : d.strictest(question).strictest(write.questions(command));
+            if (d != null) return d.denied() ? d : d.strictest(question).strictest(beyond(command, assigned));
         }
-        return question.strictest(write.questions(command));
+        return question.strictest(beyond(command, assigned));
+    }
+
+    // What the rules do not decide: the questions of the writes, the shell's own forms the guard does not follow, and the name
+    // rule. A refusal among them stands.
+    private Decision beyond(ShellCommand c, List<String> assigned) {
+        Decision d = write.questions(c);
+        if (d != null && d.denied()) return d;
+        return Decision.allow().strictest(d).strictest(shellForms(c)).strictest(named(c, assigned));
+    }
+
+    private Decision named(ShellCommand c, List<String> assigned) {
+        return naming ? names.check(c, assigned) : null;
+    }
+
+    // Forms that change what later words mean, which the guard does not follow: aliases, a name that refers to another
+    // (declare -n), a makefile read from the input.
+    private static Decision shellForms(ShellCommand c) {
+        String name = c.name();
+        List<String> args = c.args();
+        if (name.equals("alias") && !args.isEmpty() || name.equals("shopt") && args.contains("expand_aliases")) {
+            return Decision.ask("the line defines or turns on aliases, which the guard does not expand. Write the commands out.");
+        }
+        if (Set.of("declare", "typeset", "local").contains(name) && args.stream().anyMatch(a -> a.startsWith("-") && !a.startsWith("--") && a.contains("n"))) {
+            return Decision.ask("`" + name + " -n` makes a name stand for another, which the guard does not follow. Use the name itself.");
+        }
+        if (Set.of("make", "gmake", "bmake").contains(name)) {
+            for (int k = 0; k < args.size(); k++) {
+                String a = args.get(k);
+                String file = a.equals("-f") || a.equals("--file") || a.equals("--makefile") ? (k + 1 < args.size() ? args.get(k + 1) : "")
+                        : a.startsWith("--file=") || a.startsWith("--makefile=") ? a.substring(a.indexOf('=') + 1) : a.startsWith("-f") ? a.substring(2) : null;
+                if (file != null && (file.equals("-") || file.startsWith("/dev/") || file.startsWith("/proc/"))) {
+                    return Decision.ask("`" + name + "` reads its makefile from the input, which the guard cannot see. Approve only if you know what is piped in.");
+                }
+            }
+        }
+        return null;
+    }
+
+    // What a wrapper's own options do: env -C runs the command in another folder and env -S splits a word into a command, which
+    // the guard does not follow; strace -o and ltrace -o write a file.
+    private Decision wrapperForms(String wrapper, List<String> rest) {
+        for (int k = 0; k < rest.size(); k++) {
+            String a = rest.get(k);
+            if (!a.startsWith("-") || a.equals("-") || a.equals("--")) break;
+            if (wrapper.equals("env") && (a.startsWith("--c") || a.startsWith("--s") || a.startsWith("--a") || !a.startsWith("--") && a.matches("^-[^-]*[CSa].*$"))) {
+                return Decision.ask("`env " + sdlc.util.SafeOut.oneLine(a) + "` runs the command in another folder, under another name or from a word it splits, "
+                        + "which the guard does not follow. Run the command plainly.");
+            }
+            if (wrapper.equals("strace") || wrapper.equals("ltrace")) {
+                String file = a.equals("-o") || a.equals("--output") ? (k + 1 < rest.size() ? rest.get(++k) : "") : a.startsWith("--output=") ? a.substring(9)
+                        : a.startsWith("-o") ? a.substring(2) : null;
+                if (file != null) {
+                    Decision d = write.path(file);
+                    if (d != null) return d;
+                    if (filledIn(file)) return Decision.ask("`" + wrapper + " -o " + sdlc.util.SafeOut.oneLine(file) + "` writes a file the shell names when it runs. Name it plainly.");
+                    continue;
+                }
+                if (a.matches("^-[eopsuabEIOPSX]$") && k + 1 < rest.size()) k++;
+            }
+        }
+        return null;
     }
 
     // git -C <folder> runs in that folder: its paths are read from there too (the command is also read as written, from here,
@@ -429,7 +587,7 @@ public final class ShellRules {
         return null;
     }
 
-    private static final Set<String> INTERPRETERS = Set.of("java", "sh", "bash", "dash", "zsh", "ksh", "cmd");
+    private static final Set<String> INTERPRETERS = Set.of("java", "sh", "bash", "dash", "zsh", "ksh", "ash", "hush", "mksh", "rbash", "cmd");
 
     private static boolean isRunBy(List<String> words, int i) {
         String interpreter = baseName(words.get(0));
@@ -516,14 +674,74 @@ public final class ShellRules {
 
     // What the shell fills in that the guard knows: the folder the shell is in, as ./ so that each folder the line may be in is
     // read, and the repository's root.
+    // ~ when the line sets HOME: what HOME is set to, or $HOME, which the guard does not know, when it cannot tell.
+    private static String home(String word, Map<String, String> vars) {
+        if (!vars.containsKey("HOME")) return word;
+        Matcher m = ASSIGNMENT.matcher(word);
+        String prefix = m.matches() ? word.substring(0, word.indexOf('=') + 1) : "";
+        String rest = word.substring(prefix.length());
+        if (!(rest.equals("~") || rest.startsWith("~/"))) return word;
+        String value = vars.get("HOME");
+        return prefix + (value == null ? "$HOME" : value) + rest.substring(1);
+    }
+
     private String known(String word) {
+        // a file mktemp makes, with no name of the line's choosing, is in the folder for temporary files
+        if (MKTEMP.matcher(word.strip()).matches()) {
+            String tmp = System.getenv("TMPDIR");
+            return (tmp == null || tmp.isBlank() ? "/tmp" : tmp.replaceAll("/+$", "")) + "/tmp.XXXXXXXXXX";
+        }
         String w = HERE.matcher(word).replaceFirst(".");
         return TOP.matcher(w).replaceFirst(Matcher.quoteReplacement(g.root.toString().replace('\\', '/')));
     }
 
-    // A word the shell fills in when it runs (a variable, $(...), `...`, ~- or ~name) that the guard has not resolved.
+    // The files of a folder that git diff --name-only -- <folder> or git ls-files -- <folder> lists, when the line runs from the
+    // root (git names files from there) and the folder holds few enough to check each: the files there now. Null: not such a word.
+    private List<String> listing(String word) {
+        Matcher m = LISTING.matcher(word.strip());
+        if (!m.matches() || !g.folders.base().equals(g.root)) return null;
+        List<List<String>> cmds = ShellWords.commands(m.group(1) != null ? m.group(1) : m.group(2));
+        if (cmds.size() != 1) return null;
+        List<String> w = cmds.get(0);
+        int dashes = w.indexOf("--");
+        if (w.size() < 2 || dashes < 0 || dashes == w.size() - 1) return null;
+        List<String> options = w.subList(2, dashes);
+        boolean diff = w.get(1).equals("diff") && options.contains("--name-only")
+                && options.stream().allMatch(o -> Set.of("--name-only", "--cached", "--staged", "HEAD").contains(o));
+        boolean files = w.get(1).equals("ls-files") && options.stream().allMatch(o -> Set.of("-c", "--cached", "-m", "--modified").contains(o));
+        if (!diff && !files) return null;
+        List<String> out = new ArrayList<>();
+        for (String spec : w.subList(dashes + 1, w.size())) {
+            if (spec.startsWith(":") || spec.startsWith("-") || FileRules.isGlob(spec) || filledIn(spec) || spec.contains("\\")) return null;
+            Path at;
+            try {
+                at = g.root.resolve(spec).normalize();
+            } catch (RuntimeException e) {
+                return null;
+            }
+            if (!at.startsWith(g.root) || at.equals(g.root)) return null;
+            if (!java.nio.file.Files.isDirectory(at)) {
+                out.add(spec);
+                continue;
+            }
+            try (java.util.stream.Stream<Path> s = java.nio.file.Files.walk(at)) {
+                for (Path f : s.filter(java.nio.file.Files::isRegularFile).limit(MAX_ROUNDS + 1L).toList()) out.add(g.root.relativize(f).toString().replace('\\', '/'));
+            } catch (java.io.IOException | RuntimeException e) {
+                return null;
+            }
+            if (out.size() > MAX_ROUNDS) return null;
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    // A word the shell fills in when it runs (a variable, $(...), `...`, ~- or ~name) that the guard has not resolved. A $ that
+    // starts nothing ($ alone, $ before a / or a blank) is a plain sign.
     static boolean filledIn(String w) {
-        return w.indexOf('$') >= 0 || w.indexOf('`') >= 0 || w.startsWith("~") && !w.equals("~") && !w.startsWith("~/");
+        for (int i = w.indexOf('$'); i >= 0; i = w.indexOf('$', i + 1)) {
+            char next = i + 1 < w.length() ? w.charAt(i + 1) : 0;
+            if (next == '{' || next == '(' || next == '[' || next == '\'' || next == '"' || Character.isLetterOrDigit(next) || next == '_' || "@*#?$!-".indexOf(next) >= 0 && next != 0) return true;
+        }
+        return w.indexOf('`') >= 0 || w.startsWith("~") && !w.equals("~") && !w.startsWith("~/");
     }
 
     // The word with what the shell fills in left out: $(...), `...`, ${...}, $name, $1, $@ and the like.

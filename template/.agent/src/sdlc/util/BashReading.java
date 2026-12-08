@@ -1,16 +1,23 @@
 package sdlc.util;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 // A command line read as bash reads it, beside ShellWords' reading: a # that starts a word begins a comment up to the line's end
 // (a backslash there joins nothing), the text of a here-document is no command, and $(...) and `...` inside double quotes hold
 // commands with quoting of their own. A quote in a comment or in a here-document then shifts nothing, and what $(...) runs is read.
 // Where bash itself reads a construct in a way that depends on its version, the reading says so (unsure), and the guard refuses.
 public final class BashReading {
-    public record Result(List<List<String>> commands, List<String> substitutions, String unsure) {}
+    public record Result(List<List<String>> commands, List<String> substitutions, String unsure, List<Fed> fed) {}
 
-    private record Heredoc(String word, boolean tabs, boolean quoted) {}
+    // The text of a here-document, the command it is given to, and the commands that command pipes into, in order (an empty
+    // one: a pipe the line does not finish).
+    public record Fed(List<String> command, List<List<String>> then, String text) {}
+
+    private record Heredoc(String word, boolean tabs, boolean quoted, List<String> command) {}
 
     private static final int MAX_DEPTH = 32;
     private static final int MAX_STEPS = 4_000_000;
@@ -20,25 +27,29 @@ public final class BashReading {
     private final int depth;
     private final List<List<String>> out;
     private final List<String> subs;
+    private final List<Fed> fed;
+    private final Set<List<String>> pipes;
     private final List<Heredoc> pending = new ArrayList<>();
     private String unsure;
     private List<String> words = new ArrayList<>();
     private final StringBuilder w = new StringBuilder();
     private boolean inWord;
 
-    private BashReading(String s, int start, int depth, List<List<String>> out, List<String> subs, int[] steps) {
+    private BashReading(String s, int start, int depth, List<List<String>> out, List<String> subs, List<Fed> fed, Set<List<String>> pipes, int[] steps) {
         this.s = s;
         this.steps = steps;
         this.i = start;
         this.depth = depth;
         this.out = out;
         this.subs = subs;
+        this.fed = fed;
+        this.pipes = pipes;
     }
 
     public static Result read(String line) {
-        BashReading r = new BashReading(line, 0, 0, new ArrayList<>(), new ArrayList<>(), new int[1]);
+        BashReading r = new BashReading(line, 0, 0, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), Collections.newSetFromMap(new IdentityHashMap<>()), new int[1]);
         r.list(false);
-        return new Result(r.out, r.subs, r.unsure);
+        return new Result(r.out, r.subs, r.unsure, r.fed);
     }
 
     // Commands up to the end, or up to the ) that closes a $( when closing is set. True when that ) was met.
@@ -104,6 +115,8 @@ public final class BashReading {
                 i += 2;
                 if (i < s.length() && s.charAt(i) == '>') i++;
             } else if (c == ';' || c == '&' || c == '|') {
+                flush();
+                if (c == '|' && next != '|' && !words.isEmpty()) pipes.add(words);
                 endCommand();
                 i++;
             } else if (c == '<' || c == '>') {
@@ -202,7 +215,7 @@ public final class BashReading {
             unsure("a here-document (<<) has no end word the guard can read, so it cannot tell where its text ends. Put the end word right after <<, as in <<'EOF'.");
             return;
         }
-        pending.add(new Heredoc(word.toString(), tabs, quoted));
+        pending.add(new Heredoc(word.toString(), tabs, quoted, words));
     }
 
     // The text of each here-document that waits, in order, from the start of the next line to its end line. Its lines run nothing;
@@ -238,12 +251,28 @@ public final class BashReading {
                 i = start;
                 return;
             }
+            fed.add(new Fed(h.command, pipedInto(h.command), body.toString()));
             if (!h.quoted) {
-                BashReading text = new BashReading(body.toString(), 0, depth + 1, out, subs, steps);
+                BashReading text = new BashReading(body.toString(), 0, depth + 1, out, subs, fed, pipes, steps);
                 text.quoted(true);
                 inherit(text);
             }
         }
+    }
+
+    private List<List<String>> pipedInto(List<String> command) {
+        List<List<String>> then = new ArrayList<>();
+        int at = -1;
+        for (int k = 0; k < out.size(); k++) if (out.get(k) == command) at = k;
+        if (at < 0) return pipes.contains(command) ? List.of(List.of()) : then;
+        while (pipes.contains(out.get(at))) {
+            if (++at >= out.size()) {
+                then.add(List.of());
+                break;
+            }
+            then.add(out.get(at));
+        }
+        return then;
     }
 
     private static int trailingBackslashes(String line) {
@@ -309,7 +338,7 @@ public final class BashReading {
             i = s.length();
             return;
         }
-        BashReading inner = new BashReading(s, content, depth + 1, out, subs, steps);
+        BashReading inner = new BashReading(s, content, depth + 1, out, subs, fed, pipes, steps);
         boolean closed = inner.list(true);
         inherit(inner);
         if (!inner.pending.isEmpty()) {
@@ -386,7 +415,7 @@ public final class BashReading {
             i = s.length();
             return;
         }
-        BashReading inner = new BashReading(text.toString(), 0, depth + 1, out, subs, steps);
+        BashReading inner = new BashReading(text.toString(), 0, depth + 1, out, subs, fed, pipes, steps);
         inner.list(false);
         inherit(inner);
         if (!inner.pending.isEmpty()) {

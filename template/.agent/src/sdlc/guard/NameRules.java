@@ -1,0 +1,309 @@
+package sdlc.guard;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import sdlc.util.Glob;
+import sdlc.util.SafeOut;
+import sdlc.util.ShellWords;
+
+// The name rule, under the rules that read what each command does: a command that names a guardrail file or folder, or a word
+// that looks like one (a stem such as AGENTS or .github, a start of one, a pattern that could match one), needs a person, unless
+// it is a command that changes no file. The guard cannot know every program and every option, so a name it sees is enough.
+final class NameRules {
+    private static final Set<String> READERS = Set.of("cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "wc", "ls", "stat", "file", "diff", "cmp",
+            "cd", "pushd", "popd", "test", "[", "[[", "basename", "dirname", "realpath", "readlink");
+    private static final Set<String> GIT_READERS = Set.of("log", "show", "diff", "blame", "status", "ls-files", "grep", "rev-parse", "ls-tree", "cat-file", "shortlog",
+            "describe", "check-ignore");
+    private static final Set<String> TEXT = Set.of("echo", "printf");
+    private static final Set<String> FIND_TESTS = Set.of("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-lname", "-ilname");
+    private static final Pattern OUTPUT = Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&)$");
+    private static final Pattern GIT_SEGMENT = Pattern.compile("(^|[^a-z0-9_.-])\\.git($|[^a-z0-9_-])");
+    private static final Pattern VALUE = Pattern.compile("^[0-9]+(\\.[0-9]+)?[smhd]?$");
+    // the kit's tool by its path (.agent\bin\sdlc.cmd read by a POSIX shell is .agentbinsdlc.cmd, which runs nothing)
+    private static final Pattern KIT = Pattern.compile("(?i)^((.*/)?\\.agent/bin/sdlc(\\.cmd)?|\\.agentbinsdlc(\\.cmd)?|sdlc)$");
+    // the kit's tool run where a command starts, in a word that is a command line (sh -c '...', script -c '...'): no name of a
+    // file it changes
+    private static final Pattern KIT_RUN = Pattern.compile("(?i)(^|[;&|(\\n]|\\bjava)(\\s*)(\\./)?\\.agent/(Sdlc\\.java|bin/sdlc(\\.cmd)?)(?=$|[\\s;&|)])");
+
+    private final Guard g;
+    private List<String> stems, candidates;
+
+    NameRules(Guard g) {
+        this.g = g;
+    }
+
+    // c is null for a line of assignments only.
+    Decision check(ShellCommand c, List<String> assigned) {
+        // a lone pattern is a case branch (`*)`, `*.md)`), which bash's reading takes for a command; one that runs a file is the
+        // run rules' to check
+        if (c != null && assigned.isEmpty() && c.words().size() == 1 && FileRules.isGlob(c.cmd())) return null;
+        List<String> words = new ArrayList<>();
+        for (String a : assigned) words.add(a.substring(a.indexOf('=') + 1));
+        List<String> patterns = c == null ? List.of() : patterns(c);
+        if (c != null && !VALUE.matcher(c.cmd()).matches()) words.addAll(named(c));
+        words.removeAll(patterns);
+        // a loop's words are only expanded by the shell, which the guard does too; no program matches them as patterns
+        boolean loop = c != null && (c.name().equals("for") || c.name().equals("select"));
+        for (String w : words) {
+            if (!mentions(w, !loop)) continue;
+            String what = c == null ? "the line" : "`" + c.name() + "`";
+            return mentioned(what, w);
+        }
+        for (String w : patterns) {
+            if (readings(w).stream().anyMatch(this::literal)) return mentioned("`find`", w);
+        }
+        return null;
+    }
+
+    private static Decision mentioned(String what, String w) {
+        return Decision.ask(what + " names `" + SafeOut.oneLine(ShellRules.brief(w)) + "`, which is or looks like a guardrail file or folder (AGENTS.md, CLAUDE.md, .agent, .github, "
+                + ".git, ...), and the guard cannot tell what " + what + " does with it. Approve only if it changes no guardrail file.");
+    }
+
+    // find matches the patterns of -name, -path and the like against the files it walks, which the find rules check file by file:
+    // they are read as names, not as patterns.
+    private static List<String> patterns(ShellCommand c) {
+        if (!c.name().equals("find")) return List.of();
+        List<String> out = new ArrayList<>();
+        List<String> args = c.args();
+        for (int k = 0; k + 1 < args.size(); k++) if (FIND_TESTS.contains(args.get(k))) out.add(args.get(++k));
+        return out;
+    }
+
+    // The words of a command that may name a file it changes: all of them, but for a command that changes no file only where its
+    // output goes, and for a commit or a pull request the words of its message left out.
+    private List<String> named(ShellCommand c) {
+        String name = c.name();
+        List<String> args = c.args();
+        List<String> all = c.words();
+        boolean redirects = all.stream().anyMatch(w -> OUTPUT.matcher(w).matches());
+        boolean reader = READERS.contains(name) && args.stream().noneMatch(a -> unsafeOption(name, a)) || TEXT.contains(name) && !redirects || kit(c)
+                || name.equals("find") && !FindRules.acts(args);
+        if (name.equals("git")) {
+            int at = GitRules.subcommand(args);
+            String sub = at < args.size() ? args.get(at) : "";
+            List<String> rest = args.subList(Math.min(at + 1, args.size()), args.size());
+            if (GIT_READERS.contains(sub) && rest.stream().noneMatch(a -> a.startsWith("--ou") || a.equals("-o") || a.startsWith("-O") || a.startsWith("--op"))) {
+                List<String> out = outputs(all);
+                for (int k = 0; k < at; k++) if ((args.get(k).equals("-c") || args.get(k).equals("--config-env")) && k + 1 < at) out.add(args.get(k + 1));
+                return out;
+            }
+            if (sub.equals("commit")) return without(all, Set.of("-m", "--message"), "^-[a-zA-Z]*m.+$|^--message=.*$");
+            if (sub.equals("config") && configRead(rest)) return outputs(all);
+        }
+        if (name.equals("gh")) return without(all, Set.of("--body", "-b", "--title", "-t", "--notes", "-n", "--message", "-m"), "^--(body|title|notes|message)=.*$");
+        if (name.equals("cp") && !reader) return copied(all, args);
+        return reader ? outputs(all) : all;
+    }
+
+    // cp only reads the files it copies, unless it links them (-l, -s), which the write rules then count as written.
+    private static List<String> copied(List<String> all, List<String> args) {
+        boolean links = args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[ls][a-zA-Z]*$") || a.startsWith("--l") || a.startsWith("--sy"));
+        boolean into = args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*t.*$") || a.startsWith("--ta"));
+        List<String> ops = WriteRules.operands(args, "St", Set.of("--suffix", "--target-directory"));
+        if (links || ops.isEmpty() || args.stream().anyMatch(ShellRules::filledIn)) return all;
+        List<String> out = new ArrayList<>(all);
+        for (String source : into ? ops : ops.subList(0, ops.size() - 1)) out.remove(source);
+        return out;
+    }
+
+    // git config that only reads: --list, --get and the like, get or list, or one key and no option that writes
+    private static boolean configRead(List<String> rest) {
+        List<String> keys = new ArrayList<>();
+        for (int k = 0; k < rest.size(); k++) {
+            String a = rest.get(k);
+            if (Set.of("--file", "-f", "--blob", "--type", "--default").contains(a)) k++;
+            else if (a.matches("^--(add|unset.*|replace-all|rename-section|remove-section|edit|set|comment.*)$|^-e$")) return false;
+            else if (!a.startsWith("-")) keys.add(a);
+        }
+        if (rest.stream().anyMatch(a -> a.equals("--list") || a.equals("-l") || a.startsWith("--get") || a.startsWith("--show"))) return keys.size() <= 2;
+        return keys.size() == 1 || !keys.isEmpty() && (keys.get(0).equals("get") || keys.get(0).equals("list")) && keys.size() <= 2;
+    }
+
+    private static boolean unsafeOption(String name, String a) {
+        return switch (name) {
+            case "less", "more" -> a.startsWith("-o") || a.startsWith("-O") || a.startsWith("--log") || a.startsWith("--LOG");
+            case "rg" -> a.startsWith("--pre");
+            case "file" -> a.equals("-C") || a.startsWith("--comp");
+            default -> false;
+        };
+    }
+
+    // The kit's own tool, which checks what it is asked to do itself.
+    private static boolean kit(ShellCommand c) {
+        if (KIT.matcher(c.cmd().replace('\\', '/')).matches()) return true;
+        if (!Set.of("java", "sh", "bash").contains(c.name())) return false;
+        for (String a : c.args()) {
+            if (a.startsWith("-")) continue;
+            String n = a.replace('\\', '/');
+            return n.equals(".agent/Sdlc.java") || n.endsWith("/.agent/Sdlc.java") || KIT.matcher(n).matches();
+        }
+        return false;
+    }
+
+    private static List<String> outputs(List<String> words) {
+        List<String> out = new ArrayList<>();
+        for (int k = 0; k + 1 < words.size(); k++) if (OUTPUT.matcher(words.get(k)).matches()) out.add(words.get(k + 1));
+        return out;
+    }
+
+    private static List<String> without(List<String> words, Set<String> text, String attached) {
+        List<String> out = new ArrayList<>();
+        for (int k = 0; k < words.size(); k++) {
+            String w = words.get(k);
+            if (text.contains(w) || w.matches("^-[a-zA-Z]*m$") && words.get(0).endsWith("git")) {
+                k++;
+                continue;
+            }
+            if (!w.matches(attached)) out.add(w);
+        }
+        return out;
+    }
+
+    // Whether a word names or looks like a guardrail path: read as it stands, with / for \, with git's and the shell's backslash
+    // escapes taken out, with its braces expanded, and in any case.
+    boolean mentions(String word, boolean patterns) {
+        if (word.isBlank()) return false;
+        Set<String> readings = readings(word);
+        if (readings.stream().allMatch(this::agentWritable)) return false;
+        for (String r : readings) {
+            if (literal(r)) return true;
+            if (FileRules.isGlob(r) && glob(r, patterns)) return true;
+        }
+        return false;
+    }
+
+    private static Set<String> readings(String word) {
+        String w = word.chars().anyMatch(Character::isWhitespace) ? KIT_RUN.matcher(word).replaceAll("$1$2sdlc") : word;
+        Set<String> readings = new LinkedHashSet<>(List.of(w, w.replace('\\', '/'), w.replace("\\", "")));
+        for (String r : List.copyOf(readings)) readings.addAll(ShellWords.braces(r));
+        return readings;
+    }
+
+    private boolean agentWritable(String r) {
+        if (r.contains("..")) return false;
+        try {
+            return Glob.any(g.cfg.list("paths.agentWritable"), g.files.relative(r));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private boolean literal(String r) {
+        String low = r.toLowerCase(Locale.ROOT);
+        for (String s : stems()) {
+            if (s.equals(".git") ? low.contains(".git/") || GIT_SEGMENT.matcher(low).find() : low.contains(s)) return true;
+        }
+        String last = low.replaceAll("/+$", "");
+        last = last.substring(last.lastIndexOf('/') + 1);
+        if (last.length() >= 4) {
+            for (String s : stems()) if (!s.contains("/") && s.startsWith(last)) return true;
+        }
+        try {
+            // the root holds every guardrail file, which makes no word for it a name of one
+            String rel = g.files.relative(r);
+            if (!rel.isEmpty() && g.files.isProtected(rel)) return true;
+            for (String alt : g.files.otherReadings(r)) if (!alt.isEmpty() && g.files.isProtected(alt)) return true;
+        } catch (RuntimeException e) {
+            return true;
+        }
+        return false;
+    }
+
+    // A pattern: what the shell expands it to, and what it could match as git and find read it (from the folder of its first
+    // plain part, * takes a / too, in any case). One the guard cannot read counts.
+    private boolean glob(String r, boolean patterns) {
+        List<Path> hits = g.files.expandGlob(r);
+        if (hits == null) return true;
+        for (Path h : hits) if (literal(g.files.relative(h.toString()))) return true;
+        if (!patterns) return false;
+        String p = r.replace('\\', '/');
+        int cut = p.lastIndexOf('/', firstWild(p));
+        String rooted;
+        try {
+            String dir = cut < 0 ? "" : g.files.relative(p.substring(0, cut + 1));
+            rooted = (dir.isEmpty() ? "" : dir + "/") + p.substring(cut + 1);
+        } catch (RuntimeException e) {
+            return true;
+        }
+        if (rooted.startsWith("..")) return false;
+        Pattern match = pattern(rooted);
+        for (String c : candidates()) {
+            java.util.regex.Matcher m = match.matcher(c + "/");
+            if (match.matcher(c).matches() || m.matches() || m.hitEnd()) return true;
+        }
+        return false;
+    }
+
+    // A shell pattern as a regex that matches at least what it matches: * and ? take a / too, and a bracket expression any one sign.
+    private static Pattern pattern(String glob) {
+        StringBuilder re = new StringBuilder();
+        for (int i = 0; i < glob.length(); i++) {
+            char ch = glob.charAt(i);
+            if (ch == '*') {
+                re.append(".*");
+            } else if (ch == '?') {
+                re.append('.');
+            } else if (ch == '[' && glob.indexOf(']', i + 2) > 0) {
+                re.append('.');
+                i = glob.indexOf(']', i + 2);
+            } else if (ch == '\\' && i + 1 < glob.length()) {
+                re.append(Pattern.quote(String.valueOf(glob.charAt(++i))));
+            } else {
+                re.append(Pattern.quote(String.valueOf(ch)));
+            }
+        }
+        return Pattern.compile(re.toString(), Pattern.DOTALL | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    }
+
+    private static int firstWild(String p) {
+        int wild = p.length();
+        for (char ch : new char[] {'*', '?', '['}) if (p.indexOf(ch) >= 0) wild = Math.min(wild, p.indexOf(ch));
+        return wild;
+    }
+
+    // From paths.protected: the plain start of each pattern; a folder whose name starts with a dot by that name (.agent, .github,
+    // .git), another folder by its path (docs/test-locks), and a file at the root by its name less the extension (AGENTS, CLAUDE).
+    private List<String> stems() {
+        if (stems != null) return stems;
+        Set<String> out = new LinkedHashSet<>();
+        for (String c : candidates()) {
+            String first = c.contains("/") ? c.substring(0, c.indexOf('/')) : c;
+            if (c.contains("/") || isFolderPattern(c)) {
+                out.add(first.startsWith(".") ? first : c);
+            } else if (!c.startsWith(".") && c.lastIndexOf('.') > 0) {
+                out.add(c.substring(0, c.lastIndexOf('.')));
+            } else {
+                out.add(c);
+            }
+        }
+        out.remove("");
+        stems = new ArrayList<>(out);
+        return stems;
+    }
+
+    private boolean isFolderPattern(String c) {
+        return g.cfg.list("paths.protected").stream().map(Glob::normalize).anyMatch(p -> p.toLowerCase(Locale.ROOT).startsWith(c + "/"));
+    }
+
+    // The plain start of each protected pattern, up to its first wildcard, in lower case.
+    private List<String> candidates() {
+        if (candidates != null) return candidates;
+        Set<String> out = new LinkedHashSet<>();
+        for (String glob : g.cfg.list("paths.protected")) {
+            String p = Glob.normalize(glob).toLowerCase(Locale.ROOT);
+            int wild = p.length();
+            for (char ch : new char[] {'*', '?', '[', '{'}) if (p.indexOf(ch) >= 0) wild = Math.min(wild, p.indexOf(ch));
+            String plain = p.substring(0, wild).replaceAll("/+$", "");
+            if (!plain.isEmpty()) out.add(plain);
+        }
+        candidates = new ArrayList<>(out);
+        return candidates;
+    }
+}
