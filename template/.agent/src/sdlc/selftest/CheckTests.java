@@ -2477,6 +2477,8 @@ final class CheckTests {
         check("lines: a file's package is its package line, not its folder, and not a line in a comment or a string",
                 sdlc.check.Lines.packageOf("/* package wrong; */\n// package wrong2;\n@Deprecated\npackage  demo . real ;\nclass X { String s = \"package no;\"; }\n").equals("demo.real")
                 && sdlc.check.Lines.packageOf("class Plain { String s = \"package no;\"; }\n").isEmpty());
+        check("lines: a package line is read with the names Java allows, a currency sign and letters of any script among them",
+                sdlc.check.Lines.packageOf("package demo.\u20acuro.caf\u00e9.$x_1;\nclass X {}\n").equals("demo.\u20acuro.caf\u00e9.$x_1"));
 
         String head = "diff --git a/f.java b/f.java\n--- a/f.java\n+++ b/f.java\n";
         String zero = head + "@@ -5 +5 @@\n-five\n+FIVE\n@@ -7,0 +8 @@\n+new\n";
@@ -2503,10 +2505,33 @@ final class CheckTests {
                         && !sdlc.check.Lines.diffCall().contains("--no-renames") && sdlc.check.Lines.diffCall().endsWith("; without GIT_DIFF_OPTS, GIT_EXTERNAL_DIFF"));
     }
 
+    // Whether a folder without read and search permission is closed to this process (it is not to root).
+    private static boolean lockable() throws IOException {
+        Path probe = Files.createTempDirectory("sdlc-lock-probe");
+        try {
+            Files.writeString(probe.resolve("x"), "x");
+            if (!probe.toFile().setExecutable(false) || !probe.toFile().setReadable(false)) return false;
+            try (Stream<Path> s = Files.list(probe)) {
+                return s.count() < 0;
+            } catch (IOException e) {
+                return true;
+            }
+        } finally {
+            probe.toFile().setReadable(true);
+            probe.toFile().setExecutable(true);
+            Files.deleteIfExists(probe.resolve("x"));
+            Files.deleteIfExists(probe);
+        }
+    }
+
     // After the verdicts, a copy whose close fails stops nothing: the report is whole, the exit code is that of --no-lines, the other copies are removed.
     private static void closes(Path r) throws IOException {
         for (String how : java.util.List.of("RuntimeException", "Error", "a folder nobody can walk")) {
             boolean lock = how.startsWith("a folder");
+            if (lock && !lockable()) {
+                System.out.println("(the self test of a copy with a folder nobody can walk was not run: a folder without read permission can still be read here)");
+                continue;
+            }
             report(Map.of("selftest-runner", "true", "runs", "1", "no-lines", "true"));
             int without = code;
             java.util.List<Path> dirs = new java.util.ArrayList<>();
@@ -2705,6 +2730,10 @@ final class CheckTests {
             want.put("svc/src/it/java/demo/HelperTest.java", "test");
             want.put("svc/README.md", "not code");
             want.put("svc/src/main/resources/app.properties", "not code");
+            want.put("gr/src/main/java/demo/G.java", "not measured: this version measures the lines of Maven builds only");
+            want.put("gr/src/main/kotlin/demo/K.kt", "not measured: this version measures the lines of Maven builds only");
+            want.put("gr/src/test/java/demo/GTest.java", "test");
+            want.put("gr/build.gradle.kts", "not measured: this version measures the lines of Maven builds only");
             for (String f : want.keySet()) write(r, f, "x\n");
             java.util.List<sdlc.check.Change.File> files = java.util.List.of(new sdlc.check.Change.File("A", "a"), new sdlc.check.Change.File("M", "m"),
                     new sdlc.check.Change.File("D", "d"), new sdlc.check.Change.File("T", "t"), new sdlc.check.Change.File("X", "x"));
@@ -2801,6 +2830,7 @@ final class CheckTests {
                 + "<package name=\"other\"><sourcefile name=\"Calc.java\">" + jacocoLine(4, 7) + "</sourcefile></package></report>";
     }
 
+    private static final String NO_RUN = "usual causes are tests that do not run it, a line that ran and threw an exception before JaCoCo recorded it, and code JaCoCo did not watch";
     private static final String LINES_SAID = "\nLines of the change that JaCoCo saw its tests run\n";
 
     private static final String SESSION = "5e55f00dfeed";
@@ -2856,7 +2886,7 @@ final class CheckTests {
             String[] measured = both("measured");
             String m = measured[0];
             check("lines: after the verdicts, one more run on the copy after the change says how many changed lines of code its tests ran, by file",
-                    m.contains(LINES_SAID + "  JaCoCo saw 2 of 3 changed lines it lists run, in 2 files\n      svc/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n") && measured[1].equals("1"));
+                    m.contains(LINES_SAID + "  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n      svc/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n") && measured[1].equals("1"));
             check("lines: a line removed, a file deleted, a comment and a class of the same name in another package are not counted; a file is found by its package line",
                     !m.contains("Old.java") && !m.contains("Gone.java") && !m.contains("Moved.java: JaCoCo saw"));
             check("lines: the report says only what was measured: not which test ran which line, and not that a line that ran is tested",
@@ -2865,17 +2895,41 @@ final class CheckTests {
                     && notChecked(m).contains("whether tests that passed before the change still pass"));
             check("lines: the changed lines that are not in JaCoCo's count are said in one sentence, with their number",
                     m.contains("\n  4 more changed lines are not in JaCoCo's list of lines with code (" + NOT_COUNTED + ").\n"));
+            check("lines: where JaCoCo recorded no run of a line, the report says that a line that ran and threw is among such lines",
+                    m.contains("\n  JaCoCo records a run of a line at points after its code: a line that ran and threw an exception before such a point is among those it recorded no run of.\n"));
+
+            write(r, "svc/lines.how", "rewrite");
+            String rewritten = both("the build rewrites a changed file")[0];
+            check("lines: a changed file the build rewrote in the copy (a formatter) is not measured, said so, and none of its lines is named",
+                    notChecked(rewritten).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n") && notChecked(rewritten).contains("  - the changed lines of Java files in the Maven module svc "
+                            + "(svc/src/main/java/demo/Calc.java): not measured: after the runs, the copy does not hold it as the change has it (a step of the build, such as a formatter, "
+                            + "or a filter of git's changed it), so the line numbers in JaCoCo's report may not be git's\n")
+                    && !rewritten.contains("Calc.java: JaCoCo recorded") && rewritten.contains(LINES_SAID + "  JaCoCo recorded a run of 1 of the 1 changed line it lists, in 1 file\n"));
+            write(r, "svc/lines.how", "crlf");
+            String gitEnds = both("the copy has a CR before each LF")[0];
+            check("lines: a changed file whose only difference in the copy is a CR before each LF (git's line ends) is measured as before",
+                    gitEnds.contains(LINES_SAID + "  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n      svc/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n")
+                    && !notChecked(gitEnds).contains("not measured"));
+            Files.delete(r.resolve("svc/lines.how"));
+
+            write(r, "lib/tests/util.t", "uses: needs fixed\n");
+            String across = both("a test of the change in another module")[0];
+            check("lines: a test file of the change in another module than the changed lines: the module is measured with its own tests, and Not checked says the other's are not",
+                    across.contains(LINES_SAID + "  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n")
+                    && notChecked(across).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n") && notChecked(across).contains("  - the changed lines of Java files in the Maven module svc: "
+                            + "whether the change's test file (lib/tests/util.t) in another module runs them: the measuring run of this module ran only the change's tests in it\n"));
+            Files.delete(r.resolve("lib/tests/util.t"));
 
             write(r, "tools/build.py", "print(1)\n");
             String py = both("code outside Maven")[0];
             check("lines: code outside any Maven module beside measured Java keeps the old line, as nothing measured it",
-                    py.contains(LINES_SAID + "  JaCoCo saw 2 of 3 changed lines it lists run, in 2 files\n") && notChecked(py).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n"));
+                    py.contains(LINES_SAID + "  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n") && notChecked(py).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n"));
             Files.delete(r.resolve("tools/build.py"));
 
             write(r, "svc/lines.xml", linesReport(1, 0).replace("<sourcefile name=\"Moved.java\">" + jacocoLine(3, 1) + "</sourcefile>", ""));
             String unlisted = both("a file the report does not list")[0];
             check("lines: a changed file the report does not list is not measured, said so, and not counted; the other files are",
-                    unlisted.contains(LINES_SAID + "  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n") && notChecked(unlisted).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n")
+                    unlisted.contains(LINES_SAID + "  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n") && notChecked(unlisted).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n")
                     && unlisted.contains("\n  1 more changed line is not in JaCoCo's list of lines with code (")
                     && notChecked(unlisted).contains("  - the changed lines of Java files in the Maven module svc (svc/src/main/java/misplaced/Moved.java): not measured: "
                             + "JaCoCo's report does not list it\n"));
@@ -2884,27 +2938,27 @@ final class CheckTests {
             check("lines: a changed file the report lists without lines is not measured, said so", notChecked(lineless).contains(
                     "  - the changed lines of Java files in the Maven module svc (svc/src/main/java/misplaced/Moved.java): not measured: JaCoCo's report lists it without line numbers"));
             check("lines: and its lines are not counted either: only the measured file's lines that are not in JaCoCo's count are said",
-                    lineless.contains(LINES_SAID + "  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n") && lineless.contains("\n  1 more changed line is not in JaCoCo's list of lines with code ("));
+                    lineless.contains(LINES_SAID + "  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n") && lineless.contains("\n  1 more changed line is not in JaCoCo's list of lines with code ("));
             write(r, "svc/lines.xml", linesReport(1, 0).replace("<sourcefile name=\"Moved.java\">" + jacocoLine(3, 1) + "</sourcefile>", "<sourcefile name=\"Moved.java\"/>"));
             String noCode = both("a file the report lists with no code")[0];
             check("lines: a file the report lists with neither a line nor a counter is named as one JaCoCo lists no line of, with no claim on what it holds; its lines are not in the list, "
-                    + "it is no file of 'in K files', and the old line stays", noCode.contains(LINES_SAID + "  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n      svc/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"
+                    + "it is no file of 'in K files', and the old line stays", noCode.contains(LINES_SAID + "  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n      svc/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"
                             + "      svc/src/main/java/misplaced/Moved.java: JaCoCo's report lists no line of it\n  5 more changed lines are not in JaCoCo's list of lines with code (" + NOT_COUNTED + ").\n")
                     && !notChecked(noCode).contains("Moved.java") && notChecked(noCode).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n") && !noCode.contains("no code"));
 
             write(r, "svc/lines.xml", linesReport(1, 0).replace("<sourcefile name=\"Moved.java\">" + jacocoLine(3, 1), "<sourcefile name=\"Moved.java\">" + jacocoLine(3, 0)));
             String never = both("a file nothing of which was seen to run")[0];
             check("lines: a file nothing of which JaCoCo saw run is never counted, in any build: not measured, with both of its possible causes, and the old line stays",
-                    never.contains(LINES_SAID + "  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n") && !never.contains("Moved.java: JaCoCo saw no run")
+                    never.contains(LINES_SAID + "  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n") && !never.contains("Moved.java: JaCoCo saw no run")
                     && notChecked(never).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n")
-                    && notChecked(never).contains("  - the changed lines of Java files in the Maven module svc (svc/src/main/java/misplaced/Moved.java): not measured: JaCoCo saw nothing of it run "
-                            + "(it lists 1 of its changed lines): the check cannot tell whether the tests ran none of it or JaCoCo did not watch it\n"));
-            check("lines: a file of which one line ran and others not is counted, with the lines JaCoCo saw no run of",
-                    never.contains("      svc/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"));
+                    && notChecked(never).contains("  - the changed lines of Java files in the Maven module svc (svc/src/main/java/misplaced/Moved.java): not measured: JaCoCo recorded no run of any line "
+                            + "of it (it lists 1 of its changed lines), and the check cannot tell why (" + NO_RUN + ")\n"));
+            check("lines: a file of which one line ran and others not is counted, with the lines JaCoCo recorded no run of",
+                    never.contains("      svc/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"));
             write(r, "svc/lines.xml", linesReport(0, 0).replace(jacocoLine(2, 0) + jacocoLine(3, 0), jacocoLine(2, 1) + jacocoLine(3, 0)));
             String unchangedRan = both("a file of which only an unchanged line ran")[0];
             check("lines: a file of which a line ran, though none of its changed ones, was watched: it is counted, none of its changed lines ran",
-                    unchangedRan.contains(LINES_SAID + "  JaCoCo saw 1 of 3 changed lines it lists run, in 2 files\n      svc/src/main/java/demo/Calc.java: JaCoCo saw no run of lines 3-4\n")
+                    unchangedRan.contains(LINES_SAID + "  JaCoCo recorded a run of 1 of the 3 changed lines it lists, in 2 files\n      svc/src/main/java/demo/Calc.java: JaCoCo recorded no run of lines 3-4\n")
                     && !unchangedRan.contains("nothing of it run"));
 
             write(r, "svc/lines.xml", JACOCO_HEAD + "<report name=\"svc\"><sessioninfo id=\"@SESSION@\" start=\"1\" dump=\"2\"/><package name=\"demo\"><sourcefile name=\"Other.java\">" + jacocoLine(3, 1) + "</sourcefile></package></report>");
@@ -2916,7 +2970,7 @@ final class CheckTests {
             write(r, "svc/src/main/java/odd/Top.java", "class Top {\n    int t() { return 1; }\n}\n");
             write(r, "svc/lines.xml", linesReport(1, 0).replace("</report>", "<package name=\"\"><sourcefile name=\"Top.java\">" + jacocoLine(2, 1) + "</sourcefile></package></report>"));
             String top = both("a class without a package line")[0];
-            check("lines: a file without a package line is a class of the default package, whatever its folder", top.contains(LINES_SAID + "  JaCoCo saw 3 of 4 changed lines it lists run, in 3 files\n"));
+            check("lines: a file without a package line is a class of the default package, whatever its folder", top.contains(LINES_SAID + "  JaCoCo recorded a run of 3 of the 4 changed lines it lists, in 3 files\n"));
             Files.delete(r.resolve("svc/src/main/java/odd/Top.java"));
             write(r, "svc/lines.xml", linesReport(1, 0));
 
@@ -2935,7 +2989,7 @@ final class CheckTests {
             check("lines: the agent the run's log shows is read: one with options of the build's own makes the module not measured, said so", notChecked(both("the build's own agent options")[0]).contains(
                     "  - the changed lines of Java files in the Maven module svc: not measured: the build sets JaCoCo's agent itself (excludes) and can leave classes or runs out of the watch\n"));
             write(r, "svc/lines.log", "[INFO] argLine set to -javaagent:/m2/org.jacoco.agent-0.8.16-runtime.jar=destfile=@EXEC@,append=true,sessionid=@SESSION@\n[INFO] Loading execution data file @EXEC@\n");
-            check("lines: a log that shows only the check's own agent and data file is measured", both("the check's own agent in the log")[0].contains(LINES_SAID + "  JaCoCo saw 2 of 3 changed lines it lists run, in 2 files\n"));
+            check("lines: a log that shows only the check's own agent and data file is measured", both("the check's own agent in the log")[0].contains(LINES_SAID + "  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n"));
             Files.delete(r.resolve("svc/lines.log"));
 
             String own = "<sessioninfo id=\"@SESSION@\" start=\"1\" dump=\"2\"/>";
@@ -2946,7 +3000,7 @@ final class CheckTests {
             check("lines: a report that names no session is not measured", notChecked(both("no session")[0]).contains(
                     "  - the changed lines of Java files in the Maven module svc: not measured: JaCoCo's report names no session, so whose runs it read is not known\n"));
             write(r, "svc/lines.xml", linesReport(1, 0).replace(own, own + own));
-            check("lines: a report of two runs, both of the check's own agent, is measured", both("two runs of the check's agent")[0].contains(LINES_SAID + "  JaCoCo saw 2 of 3 changed lines it lists run, in 2 files\n"));
+            check("lines: a report of two runs, both of the check's own agent, is measured", both("two runs of the check's agent")[0].contains(LINES_SAID + "  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n"));
             write(r, "svc/lines.xml", linesReport(1, 0));
 
             write(r, "svc/src/main/java/a/X.java", "package demo;\nclass X {\n    int x() { return 3; }\n}\n");
@@ -2973,8 +3027,8 @@ final class CheckTests {
             write(r, "svc/lines.xml", linesReport(1, 0).replace("</report>", "") + many.substring(JACOCO_HEAD.length() + "<report name=\"svc\"><sessioninfo id=\"@SESSION@\" start=\"1\" dump=\"2\"/>".length()) + "</package></report>");
             String capped = both("many files and ranges")[0];
             check("lines: at most 10 ranges a file and 20 files are listed, the rest counted",
-                    capped.contains("      svc/src/main/java/caps/F0.java: JaCoCo saw no run of lines 1, 3, 5, 7, 9, 11, 13, 15, 17, 19 and 2 more\n")
-                    && capped.contains("\n      and 3 more files with lines JaCoCo saw no run of\n") && capped.contains("caps/F21.java: ") && !capped.contains("caps/F9.java"));
+                    capped.contains("      svc/src/main/java/caps/F0.java: JaCoCo recorded no run of lines 1, 3, 5, 7, 9, 11, 13, 15, 17, 19 and 2 more\n")
+                    && capped.contains("\n      and 3 more files with lines JaCoCo recorded no run of\n") && capped.contains("caps/F21.java: ") && !capped.contains("caps/F9.java"));
             StringBuilder empty = new StringBuilder();
             for (int i = 0; i < 22; i++) empty.append("<sourcefile name=\"F").append(i).append(".java\"/>");
             write(r, "svc/lines.xml", linesReport(1, 0).replace("</report>", "<package name=\"caps\">" + empty + "</package></report>"));
@@ -3053,7 +3107,7 @@ final class CheckTests {
             write(r, "svc/src/main/kotlin/demo/K.kt", "package demo\nfun k() = 1\n");
             String apart = both("lines in another module")[0];
             check("lines: lines in a module without the change's tests are not measured, said in one line; the measured module is still reported",
-                    apart.contains(LINES_SAID + "  JaCoCo saw 3 of 3 changed lines it lists run, in 2 files\n")
+                    apart.contains(LINES_SAID + "  JaCoCo recorded a run of 3 of the 3 changed lines it lists, in 2 files\n")
                     && notChecked(apart).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n  - the changed lines of Java files in the Maven module lib: not measured: the lines are in another module than the tests\n"));
             check("lines: code of another language in a Maven module is said in one line", notChecked(apart).contains(
                     "  - the changed files of code in Maven modules that are not Java under src/main/java (svc/src/main/kotlin/demo/K.kt): not measured: this version measures Java under src/main/java only\n"));
@@ -3067,8 +3121,8 @@ final class CheckTests {
                     + "<counter type=\"LINE\" missed=\"1\" covered=\"1\"/></sourcefile></package></report>");
             String comment = both("only a comment")[0];
             check("lines: a module where none of the changed lines is in JaCoCo's list of lines with code: nothing was measured, the old line stays, with why",
-                    !comment.contains(LINES_SAID) && notChecked(comment).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n  - the changed lines of Java files in the Maven module svc: "
-                            + "not measured: none of its 1 changed line is in JaCoCo's list of lines with code (" + NOT_COUNTED + ")\n"));
+                    !comment.contains(LINES_SAID) && notChecked(comment).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n  - the changed lines of Java files in the Maven module svc "
+                            + "(svc/src/main/java/demo/Calc.java): not measured: none of its 1 changed line is in JaCoCo's list of lines with code (" + NOT_COUNTED + ")\n"));
 
             write(r, "svc/src/main/java/demo/Calc.java", CALC0);
             write(r, "svc/src/main/java/demo/Old.java", "package demo;\nclass Old {\n    int x() { return 1; }\n}\n");
@@ -3401,6 +3455,11 @@ final class CheckTests {
             Files.createSymbolicLink(c.resolve("svc/linked"), outside);
             check("lines: a file of the same name whose package line is another (one in a comment or a string is no package line) is no namesake, nor is one under .git or behind a link",
                     sdlc.check.Lines.aloneOf(c, changed, 1000, 60).equals("kept " + x));
+            Files.write(c.resolve(x), "package demo;\n// caf\u00e9\nclass X {}\n".getBytes(StandardCharsets.ISO_8859_1));
+            check("lines: a changed file in Latin-1, whose package line the check cannot read as UTF-8, is not measured, said why",
+                    sdlc.check.Lines.aloneOf(c, changed, 1000, 60).equals("kept ; the changed lines of Java files in the Maven module svc (" + x + "): not measured: "
+                            + "the check could not read its package line (it is not text in UTF-8)"));
+            write(c, x, "package demo;\nclass X {}\n");
             write(c, "svc/target/generated-sources/gen/b/X.java", "package demo;\nclass Z {}\n");
             check("lines: a file of the same name and package line that the build wrote, in no source folder of the module's own, makes the changed file not measured, with both named",
                     sdlc.check.Lines.aloneOf(c, changed, 1000, 60).equals("kept ; the changed lines of Java files in the Maven module svc (" + x + "): not measured: the copy holds 2 files named X.java "

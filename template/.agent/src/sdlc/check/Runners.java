@@ -180,11 +180,11 @@ public final class Runners {
         return rel.substring(0, rel.length() - ".java".length()).replace('/', '.');
     }
 
-    private static boolean mavenBuild(Path dir) {
+    static boolean mavenBuild(Path dir) {
         return Files.isRegularFile(dir.resolve("pom.xml"));
     }
 
-    private static boolean gradleBuild(Path dir) {
+    static boolean gradleBuild(Path dir) {
         return Files.isRegularFile(dir.resolve("build.gradle")) || Files.isRegularFile(dir.resolve("build.gradle.kts"));
     }
 
@@ -426,7 +426,8 @@ public final class Runners {
             String text = p.out() + "\n" + p.err();
             if (p.code() == 124) return "the run timed out after " + timeoutSeconds + " s";
             if (two.get()) return "two JaCoCo agents ran in one test JVM, the check's and one more, and JaCoCo cannot run twice there (the log says: duplicate class definition for java.lang.$JaCoCo)";
-            if (doesNotCompile.get()) return "the code or the tests do not compile";
+            // a test may print these words and pass: they are taken only where Maven failed
+            if (p.code() != 0 && doesNotCompile.get()) return "the code or the tests do not compile";
             if (p.code() == 127) return "Maven could not be started (" + tail(text, 1) + ")";
             if (p.code() != 0 && noPlugin.get()) return "Maven could not get the JaCoCo plugin " + pluginNamed(text) + " (" + said(why(text)) + ")";
             if (p.code() != 0) return "the run failed (Maven exit " + p.code() + ": " + said(firstError(text)) + ")";

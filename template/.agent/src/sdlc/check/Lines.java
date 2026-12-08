@@ -34,6 +34,8 @@ public final class Lines {
     static final String NOT_COUNTED = "the check does not know why for each line; usual causes are comments, blank lines, declarations, a later line of a statement, "
             + "code the compiler drops, and code JaCoCo leaves out by its own rules, such as code with an annotation whose name holds Generated";
     static final String HEADING = "Lines of the change that JaCoCo saw its tests run";
+    // JaCoCo records that a line ran at probes after its code: where an exception ends the code first, the line ran and is not recorded (JaCoCo's FAQ)
+    static final String NO_RUN = "usual causes are tests that do not run it, a line that ran and threw an exception before JaCoCo recorded it, and code JaCoCo did not watch";
     static final long MAX_REPORT = 100L << 20;
     private static final long MAX_SOURCE = 8L << 20;
     private static final int SHOWN_FILES = 20, SHOWN_RANGES = 10, MAX_DEPTH = 64, MAX_NAMESAKES = 100, MAX_SESSIONS = 1000, MAX_ENTRIES = 200_000, SHOWN_TWINS = 5;
@@ -49,8 +51,11 @@ public final class Lines {
     private static final Pattern BINARY = Pattern.compile("^Binary files .+ and (\"b/.*\"|b/.*) differ$");
     private static final Pattern CODE = Pattern.compile(".*\\.(java|kt|kts|groovy|scala|clj|[cm]?[jt]sx?|py|rb|go|rs|cs|php|swift|c|h|cc|cpp|hpp)");
     private static final Pattern JACOCO_DOCTYPE = Pattern.compile("<!DOCTYPE\\s+report\\s+PUBLIC\\s+\"-//JACOCO//DTD Report [0-9.]{1,10}//EN\"\\s+\"report\\.dtd\"\\s*>");
-    private static final Pattern PACKAGE = Pattern.compile("\\bpackage\\s+([\\p{L}\\p{N}_$]+(?:\\s*\\.\\s*[\\p{L}\\p{N}_$]+)*)\\s*;");
+    // A name of the package line is a Java identifier: letters and digits of any script, currency signs, connecting marks.
+    private static final String IDENT = "\\p{javaJavaIdentifierStart}\\p{javaJavaIdentifierPart}*";
+    private static final Pattern PACKAGE = Pattern.compile("\\bpackage\\s+(" + IDENT + "(?:\\s*\\.\\s*" + IDENT + ")*)\\s*;");
     private static final String OTHER_CODE = "this version measures Java under src/main/java only";
+    private static final String GRADLE = "this version measures the lines of Maven builds only";
     private static final String NO_POM = "the folder that holds its src/main/java has no pom.xml of its own, and this version measures only the src/main/java of a Maven module";
     // The caller's GIT_DIFF_OPTS would set the lines of context and GIT_EXTERNAL_DIFF another program: an empty value takes a variable out.
     private static final Map<String, String> DIFF_ENV = Map.of("GIT_DIFF_OPTS", "", "GIT_EXTERNAL_DIFF", "");
@@ -102,6 +107,8 @@ public final class Lines {
         if (owner != null) return new Place(Sort.TEST, owner.measuresLines() ? pomModule(checkout, path) : null, null, owner);
         if (runners.stream().anyMatch(r -> r.support(path)) || Integrity.testNamed(path)) return new Place(Sort.TEST, null, null, null);
         if (!CODE.matcher(path).matches()) return new Place(Sort.NOT_CODE, null, null, null);
+        String build = Runners.nearest(checkout, path, d -> Runners.mavenBuild(d) || Runners.gradleBuild(d));
+        if (build != null && !Runners.mavenBuild(checkout.resolve(build))) return new Place(Sort.NOT_MEASURED, null, GRADLE, null);
         if (pomModule(checkout, path) == null) return new Place(Sort.OLD_LINE, null, null, null);
         return new Place(Sort.NOT_MEASURED, null, path.endsWith(".java") && mainAt(path) >= 0 ? NO_POM : OTHER_CODE, null);
     }
@@ -132,7 +139,17 @@ public final class Lines {
                 if (files.isEmpty()) continue;
                 String module = m.getKey();
                 List<String> mine = tests.get(module);
-                if (mine != null) measureModule(module, measurable(checkout, module, files, o), diff.lines(), testRunner.get(module), mine, checkout, timeoutSeconds, o);
+                if (mine != null) {
+                    measureModule(change, module, measurable(checkout, module, files, o), diff.lines(), testRunner.get(module), mine, checkout, timeoutSeconds, o);
+                    // JaCoCo's report of a module covers the runs of its own measuring run, which runs the change's tests of that module only
+                    List<String> elsewhere = new ArrayList<>();
+                    for (Map.Entry<String, List<String>> t : tests.entrySet()) if (!t.getKey().equals(module)) elsewhere.addAll(t.getValue());
+                    if (!elsewhere.isEmpty()) {
+                        boolean one = elsewhere.size() == 1;
+                        o.notMeasured.add(lines(module) + ": whether the change's test" + (one ? " file " : " files ") + named(elsewhere) + " in another module "
+                                + (one ? "runs" : "run") + " them: the measuring run of this module ran only the change's tests in it");
+                    }
+                }
                 else if (!tests.isEmpty()) o.notMeasured.add(lines(module) + ": not measured: the lines are in another module than the tests");
                 else o.unsaid = true;
             }
@@ -143,7 +160,8 @@ public final class Lines {
             }
         }
         for (Map.Entry<String, List<String>> e : others.entrySet()) {
-            o.notMeasured.add((e.getKey().equals(NO_POM) ? "the changed Java files " : "the changed files of code in Maven modules that are not Java under src/main/java ")
+            o.notMeasured.add((e.getKey().equals(NO_POM) ? "the changed Java files " : e.getKey().equals(GRADLE) ? "the changed files of code in Gradle builds "
+                    : "the changed files of code in Maven modules that are not Java under src/main/java ")
                     + named(e.getValue()) + ": not measured: " + e.getKey());
         }
         return o;
@@ -233,7 +251,7 @@ public final class Lines {
         for (String f : files) {
             String name = f.substring(f.lastIndexOf('/') + 1), key = keyOf.apply(f);
             if (full.contains(name) || key == null) {
-                o.notMeasured.add(lines(module) + " (" + f + "): not measured: " + (key == null ? "the check could not read its package line"
+                o.notMeasured.add(lines(module) + " (" + f + "): not measured: " + (key == null ? "the check could not read its package line (" + unread(checkout.resolve(f)) + ")"
                         : "the copy holds more than " + MAX_NAMESAKES + " files named " + name + ", more than the check reads for files of the same package and name"));
                 continue;
             }
@@ -258,6 +276,83 @@ public final class Lines {
         return out;
     }
 
+    // Why a file's package line could not be read.
+    private static String unread(Path file) {
+        try {
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return "it is not a plain file in the copy";
+            if (Files.size(file) > MAX_SOURCE) return "it is larger than " + (MAX_SOURCE >> 20) + " MB";
+            Files.readString(file, StandardCharsets.UTF_8);
+            return "it could not be read";
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return "it is not text in UTF-8";
+        } catch (IOException | RuntimeException e) {
+            return "it could not be read: " + e.getMessage();
+        }
+    }
+
+    // The changed files that are, after the runs in the copy, still the change's own text: its blob, byte for byte, or with a CR before each LF
+    // (git's line-end setting). A build step that rewrote one (a formatter that sorts imports, say) can move its lines away from git's numbers.
+    private static List<String> asChanged(Change change, Path checkout, String module, List<String> files, Outcome o) {
+        Map<String, String[]> blobs = blobs(change);
+        List<String> keep = new ArrayList<>(), links = new ArrayList<>(), other = new ArrayList<>();
+        for (String f : files) {
+            String[] b = blobs.get(f);
+            if (b != null && b[0].equals("120000")) links.add(f);
+            else if (b != null && b[0].startsWith("100") && sameText(checkout.resolve(f), b[1])) keep.add(f);
+            else other.add(f);
+        }
+        if (!links.isEmpty()) {
+            boolean one = links.size() == 1;
+            o.notMeasured.add(lines(module) + " " + named(links) + ": not measured: the change has " + (one ? "it as a symbolic link" : "them as symbolic links"));
+        }
+        if (!other.isEmpty()) {
+            boolean one = other.size() == 1;
+            o.notMeasured.add(lines(module) + " " + named(other) + ": not measured: after the runs, the copy does not hold " + (one ? "it" : "them") + " as the change has "
+                    + (one ? "it" : "them") + " (a step of the build, such as a formatter, or a filter of git's changed " + (one ? "it" : "them")
+                    + "), so the line numbers in JaCoCo's report may not be git's");
+        }
+        return keep;
+    }
+
+    // Each Java file under src/main/java on the side after the change: its mode and blob id, from git's own diff.
+    private static Map<String, String[]> blobs(Change change) {
+        Proc p = Proc.runWithEnv(Ctx.root, DIFF_ENV, null, 120, "git", "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", change.base, change.head, "--",
+                ":(glob)**/" + MAIN + "**/*.java");
+        if (p.code() == Proc.TOO_MUCH_OUTPUT) throw new IllegalStateException("the list of changed Java files is too large to read (" + p.err().strip() + ")");
+        if (!p.ok()) throw new IllegalStateException("git diff failed: " + p.err().strip());
+        Map<String, String[]> out = new java.util.HashMap<>();
+        String[] parts = p.out().split("\0");
+        for (int i = 0; i + 1 < parts.length; i += 2) {
+            String[] meta = parts[i].split(" ");
+            if (meta.length >= 4) out.put(parts[i + 1], new String[] {meta[1], meta[3]});
+        }
+        return out;
+    }
+
+    private static boolean sameText(Path file, String blob) {
+        try {
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > Proc.MAX_OUTPUT) return false;
+            byte[] b = Files.readAllBytes(file);
+            if (blobId(b, blob.length()).equals(blob)) return true;
+            java.io.ByteArrayOutputStream lf = new java.io.ByteArrayOutputStream(b.length);
+            for (int i = 0; i < b.length; i++) if (b[i] != '\r' || i + 1 == b.length || b[i + 1] != '\n') lf.write(b[i]);
+            return lf.size() != b.length && blobId(lf.toByteArray(), blob.length()).equals(blob);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    // git's id of a blob: SHA-1 (40 hex digits) or SHA-256 (64) of "blob <size>\0" and the bytes.
+    static String blobId(byte[] bytes, int digits) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance(digits == 64 ? "SHA-256" : "SHA-1");
+            md.update(("blob " + bytes.length + "\0").getBytes(StandardCharsets.US_ASCII));
+            return java.util.HexFormat.of().formatHex(md.digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static boolean loneCr(Path file) {
         try {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > MAX_SOURCE) return false;
@@ -269,7 +364,8 @@ public final class Lines {
         }
     }
 
-    private static void measureModule(String module, List<String> files, Map<String, List<int[]>> changed, Runner runner, List<String> tests, Path checkout, int timeout, Outcome o) {
+    private static void measureModule(Change change, String module, List<String> files, Map<String, List<int[]>> changed, Runner runner, List<String> tests, Path checkout, int timeout,
+            Outcome o) {
         if (files.isEmpty()) return;
         Path report = checkout.resolve(module).resolve(REPORT);
         String problem = clear(checkout, report);
@@ -280,7 +376,7 @@ public final class Lines {
         Map<String, List<Wanted>> wanted = new LinkedHashMap<>();
         List<Wanted> all = new ArrayList<>();
         if (problem == null) {
-            for (String f : alone(checkout, module, files, o, MAX_ENTRIES, WALK_SECONDS)) {
+            for (String f : alone(checkout, module, asChanged(change, checkout, module, files, o), o, MAX_ENTRIES, WALK_SECONDS)) {
                 Wanted w = new Wanted(f, changed.get(f));
                 all.add(w);
                 wanted.computeIfAbsent(key(checkout, f), k -> new ArrayList<>()).add(w);
@@ -300,9 +396,8 @@ public final class Lines {
         if (!unseen.isEmpty()) {
             boolean one = unseen.size() == 1;
             int code = unseen.stream().mapToInt(w -> w.code.size()).sum();
-            o.notMeasured.add(lines(module) + " " + named(unseen.stream().map(w -> w.path).toList()) + ": not measured: JaCoCo saw nothing of " + (one ? "it" : "them") + " run (it lists "
-                    + (code == 0 ? "none" : String.valueOf(code)) + " of " + (one ? "its" : "their") + " changed lines): the check cannot tell whether the tests ran none of "
-                    + (one ? "it" : "them") + " or JaCoCo did not watch " + (one ? "it" : "them"));
+            o.notMeasured.add(lines(module) + " " + named(unseen.stream().map(w -> w.path).toList()) + ": not measured: JaCoCo recorded no run of any line of " + (one ? "it" : "them")
+                    + " (it lists " + (code == 0 ? "none" : String.valueOf(code)) + " of " + (one ? "its" : "their") + " changed lines), and the check cannot tell why (" + NO_RUN + ")");
         }
         if (!unlisted.isEmpty()) {
             boolean one = unlisted.size() == 1;
@@ -319,8 +414,9 @@ public final class Lines {
             changedLines += w.changedCount();
         }
         if (code == 0) {
-            o.notMeasured.add(lines(module) + ": not measured: none of its " + changedLines + " changed line" + (changedLines == 1 ? " is" : "s is")
-                    + " in JaCoCo's list of lines with code (" + NOT_COUNTED + ")");
+            boolean one = counted.size() == 1;
+            o.notMeasured.add(lines(module) + " " + named(counted.stream().map(w -> w.path).toList()) + ": not measured: none of " + (one ? "its " : "their ") + changedLines
+                    + " changed line" + (changedLines == 1 ? " is" : "s is") + " in JaCoCo's list of lines with code (" + NOT_COUNTED + ")");
             return;
         }
         o.measured++;
@@ -680,7 +776,7 @@ public final class Lines {
             ran += f.ran();
             if (f.code() > 0) withCode++;
         }
-        section.add("  JaCoCo saw " + ran + " of " + code + " changed line" + (code == 1 ? "" : "s") + " it lists run, in " + withCode + " file" + (withCode == 1 ? "" : "s"));
+        section.add("  JaCoCo recorded a run of " + ran + " of the " + code + " changed line" + (code == 1 ? "" : "s") + " it lists, in " + withCode + " file" + (withCode == 1 ? "" : "s"));
         List<File> missing = o.files.stream().filter(f -> !f.missed().isEmpty()).toList();
         for (int i = 0; i < missing.size() && i < SHOWN_FILES; i++) {
             File f = missing.get(i);
@@ -691,14 +787,15 @@ public final class Lines {
             }
             int more = f.missed().size() - ranges.size();
             boolean one = f.missed().size() == 1 && f.missed().get(0)[0] == f.missed().get(0)[1];
-            section.add("      " + f.path() + ": JaCoCo saw no run of line" + (one ? " " : "s ") + String.join(", ", ranges) + (more > 0 ? " and " + more + " more" : ""));
+            section.add("      " + f.path() + ": JaCoCo recorded no run of line" + (one ? " " : "s ") + String.join(", ", ranges) + (more > 0 ? " and " + more + " more" : ""));
         }
-        if (missing.size() > SHOWN_FILES) section.add("      and " + (missing.size() - SHOWN_FILES) + " more files with lines JaCoCo saw no run of");
+        if (missing.size() > SHOWN_FILES) section.add("      and " + (missing.size() - SHOWN_FILES) + " more files with lines JaCoCo recorded no run of");
         for (int i = 0; i < o.noLine.size() && i < SHOWN_FILES; i++) section.add("      " + o.noLine.get(i) + ": JaCoCo's report lists no line of it");
         if (o.noLine.size() > SHOWN_FILES) section.add("      and " + (o.noLine.size() - SHOWN_FILES) + " more files JaCoCo's report lists no line of");
         if (o.uncounted > 0) {
             section.add("  " + o.uncounted + " more changed line" + (o.uncounted == 1 ? " is" : "s are") + " not in JaCoCo's list of lines with code (" + NOT_COUNTED + ").");
         }
+        if (!missing.isEmpty()) section.add("  JaCoCo records a run of a line at points after its code: a line that ran and threw an exception before such a point is among those it recorded no run of.");
         section.add("  The tests of the change ran together: this does not say which test ran which line. A line that ran is not evidence that it is tested.");
         return new Said(section, notChecked);
     }

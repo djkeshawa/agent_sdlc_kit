@@ -117,9 +117,11 @@ def pom2(props="", surefire="", plugins="", build=""):
 JACOCO_OWN = "<plugin><groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId><version>0.8.11</version>%s</plugin>"
 PREPARE = "<executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>"
 LINES = "Lines of the change that JaCoCo saw its tests run"
+NO_RUN = "usual causes are tests that do not run it, a line that ran and threw an exception before JaCoCo recorded it, and code JaCoCo did not watch"
 OLD_LINE = "  - whether the tests execute the lines the change touches\n"
 NOT_COUNTED = ("the check does not know why for each line; usual causes are comments, blank lines, declarations, a later line "
                "of a statement, code the compiler drops, and code JaCoCo leaves out by its own rules, such as code with an annotation whose name holds Generated")
+THROWN = "  JaCoCo records a run of a line at points after its code: a line that ran and threw an exception before such a point is among those it recorded no run of.\n"
 TOGETHER = "  The tests of the change ran together: this does not say which test ran which line. A line that ran is not evidence that it is tested.\n"
 
 
@@ -396,10 +398,10 @@ def main():
         return OLD_LINE + "  - the changed lines of Java files in the Maven module at the root of the repository: not measured: " + why
 
     lines(sensitive, "a JUnit 5 fix: of its two changed lines its tests ran the one they call, and the other is named", 0,
-          [LINES + "\n  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n" + TOGETHER])
-    lines(junit4, "a JUnit 4 fix is measured as a JUnit 5 one", 0, [LINES + "\n  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"])
+          [LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n" + THROWN + TOGETHER])
+    lines(junit4, "a JUnit 4 fix is measured as a JUnit 5 one", 0, [LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"])
     lines(reactor, "a module of a reactor, its tests and lines in it: measured through the build's root (-pl, -am)", 0,
-          [LINES + "\n  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n      core/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"])
+          [LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n      core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"])
 
     calc = ("package demo;\npublic class Calc {\n"
             "    public static int half(int n) { return n / 2; }\n"
@@ -422,25 +424,26 @@ def main():
                 {MAIN: calc, "src/main/java/demo/other/Calc.java": other0.replace("n * 3", "n * 2"), "src/main/java/demo/Gone.java": None,
                  "src/main/java/demo/Added.java": added, TEST: j5(uses)}),
           "an inner class, a lambda and an added file are counted, a comment and a removed file are not, and a class of the same name in another package is another file",
-          0, [LINES + "\n  JaCoCo saw 7 of 8 changed lines it lists run, in 2 files\n      src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"
-              "  6 more changed lines are not in JaCoCo's list of lines with code (" + NOT_COUNTED + ").\n" + TOGETHER,
+          0, [LINES + "\n  JaCoCo recorded a run of 7 of the 8 changed lines it lists, in 2 files\n      src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"
+              "  6 more changed lines are not in JaCoCo's list of lines with code (" + NOT_COUNTED + ").\n" + THROWN + TOGETHER,
               OLD_LINE + "  - the changed lines of Java files in the Maven module at the root of the repository (src/main/java/demo/other/Calc.java): not measured: "
-              "JaCoCo saw nothing of it run (it lists 1 of its changed lines): the check cannot tell whether the tests ran none of it or JaCoCo did not watch it\n"],
+              "JaCoCo recorded no run of any line of it (it lists 1 of its changed lines), and the check cannot tell why (" + NO_RUN + ")\n"],
           lacks=["Gone.java", "Added.java: JaCoCo saw"], old=True)
 
     lines(shape("lines-comment", {MAIN: FIXED, TEST: j5(ZERO)}, {MAIN: FIXED.replace("public class Calc {\n", "public class Calc {\n    // halves\n"), TEST: j5(ZERO + HALVES)}),
           "a change whose only changed line of code is a comment: nothing measured about it, the old line stays, with why", 1,
-          [unmeasured("none of its 1 changed line is in JaCoCo's list of lines with code (" + NOT_COUNTED + ")\n")], section=False, old=True)
+          [OLD_LINE + "  - the changed lines of Java files in the Maven module at the root of the repository (src/main/java/demo/Calc.java): not measured: "
+           "none of its 1 changed line is in JaCoCo's list of lines with code (" + NOT_COUNTED + ")\n"], section=False, old=True)
 
     lines(shape("lines-no-test", {MAIN: BROKEN, TEST: j5(ZERO)}, {MAIN: FIXED}),
           "a change with no test file: nothing is measured, the old line stays", 0, section=False, old=True)
 
     lines(shape("lines-failing", {MAIN: BROKEN, TEST: j5(ZERO)}, {MAIN: FIXED, TEST: j5(ZERO + "    @Test void wrong() { assertEquals(3, Calc.half(4)); }\n")}),
           "a change whose test fails after it: the lines its tests ran are measured all the same, and the check still fails", 1,
-          [LINES + "\n  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n", "1 fails after the change"])
+          [LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n", "1 fails after the change"])
 
     fix = ({MAIN: BROKEN, TEST: j5(ZERO)}, {MAIN: FIXED, TEST: j5(ZERO + HALVES)})
-    measured = LINES + "\n  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n"
+    measured = LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n"
     no_data = ("JaCoCo's agent wrote no data: the tests may run without it (Surefire's argLine set without @{argLine}, or forkCount 0), "
                "or the build's own JaCoCo settings skip it or write its data elsewhere, or the build skips its tests\n")
     no_report = ("JaCoCo's report read the check's data and wrote no XML report at target/site/jacoco/jacoco.xml: "
@@ -469,8 +472,8 @@ def main():
         lines(result, what, 0 if result is None or name != "build-directory" else result[0], has, section=section, old=not section)
 
     # a changed class the change's tests never load: nothing of it is seen to run, which cannot be told from a class left out of the watch
-    unseen = ("(src/main/java/demo/Calc.java): not measured: JaCoCo saw nothing of it run (it lists 2 of its changed lines): "
-              "the check cannot tell whether the tests ran none of it or JaCoCo did not watch it\n")
+    unseen = ("(src/main/java/demo/Calc.java): not measured: JaCoCo recorded no run of any line of it (it lists 2 of its changed lines), "
+              "and the check cannot tell why (" + NO_RUN + ")\n")
     root_unseen = OLD_LINE + "  - the changed lines of Java files in the Maven module at the root of the repository " + unseen
     other_test = J5 + "class OtherTest {\n    @Test void other() { assertEquals(1, Other.one()); }\n}\n"
     other = "package demo;\npublic class Other {\n    public static int one() { return 1; }\n}\n"
@@ -490,12 +493,12 @@ def main():
     # the control: the plugin does not read a property jacoco.excludes, so the class is watched and counted as it ran
     lines(shape("lines-excludes-property", two_classes[0], two_classes[1], pom=pom2(props="<jacoco.excludes>demo/Calc*</jacoco.excludes>")),
           "a property jacoco.excludes, which the plugin does not read: both classes are watched and counted", 0,
-          [LINES + "\n  JaCoCo saw 2 of 3 changed lines it lists run, in 2 files\n      src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"], lacks=["nothing of it run"])
+          [LINES + "\n  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n      src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"], lacks=["nothing of it run"])
     # jacoco.append false as a property, one test JVM per test class: the check's -Djacoco.append=true keeps the data of both
     name_test2 = J5 + "class NameTest {\n    @Test void name() { assertEquals(\"a\", Calc.name(\" a \")); }\n}\n"
     lines(shape("lines-append-property", {MAIN: BROKEN, TEST: j5(ZERO)}, {MAIN: FIXED, TEST: j5(ZERO + HALVES), "src/test/java/demo/NameTest.java": name_test2},
                 pom=pom2(props="<jacoco.append>false</jacoco.append>", surefire="<configuration><forkCount>1</forkCount><reuseForks>false</reuseForks></configuration>")),
-          "jacoco.append false as a property, a JVM per test class: the lines both test classes ran are counted", None, [LINES + "\n  JaCoCo saw 2 of 2 changed lines it lists run, in 1 file\n"])
+          "jacoco.append false as a property, a JVM per test class: the lines both test classes ran are counted", None, [LINES + "\n  JaCoCo recorded a run of 2 of the 2 changed lines it lists, in 1 file\n"])
     # Maven's log in colour (-Dstyle.color=always), and the build's report reading a committed data file of its own: never read as the check's
     exec_header = bytes([0x01, 0xC0, 0xC0, 0x10, 0x07])  # a JaCoCo data file with its header only
     color = {".mvn/maven.config": "-Dstyle.color=always\n"}
@@ -503,7 +506,7 @@ def main():
                 pom=pom2(plugins=JACOCO_OWN.replace("0.8.11", "0.8.16") % "<configuration><dataFile>${project.basedir}/stale.exec</dataFile></configuration>")),
           "Maven's log in colour, the build's report reads a committed data file: not measured, the reason names the file", 0,
           [unmeasured("the build's report reads another data file ("), "/stale.exec)\n"], section=False, old=True)
-    lines(shape("lines-color", dict(fix[0], **color), fix[1]), "Maven's log in colour: read as any other, measured", 0, [measured + "      src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"])
+    lines(shape("lines-color", dict(fix[0], **color), fix[1]), "Maven's log in colour: read as any other, measured", 0, [measured + "      src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"])
     # skipTests in a profile is not taken for the build's skip
     lines(shape("lines-fork-0-profile-skip", fix[0], fix[1],
                 pom=pom2(surefire="<configuration><forkCount>0</forkCount></configuration>").replace(
@@ -523,7 +526,7 @@ def main():
                                        "util/pom.xml": POM.replace("<artifactId>demo</artifactId>", "<artifactId>util</artifactId>") % ""},
                 {"core/" + MAIN: FIXED, "core/" + TEST: j5(ZERO + HALVES), "util/src/main/java/demo/Util.java": util % 2}, pom=parent),
           "lines in a module without the change's tests: that module is said as not measured, the module with its tests is measured", 0,
-          [LINES + "\n  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n      core/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n",
+          [LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n      core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n",
            OLD_LINE + "  - the changed lines of Java files in the Maven module util: not measured: the lines are in another module than the tests\n"], old=True)
 
     # ---- QE round 1 of chunk 1.11a: build settings and layouts the builder's shapes do not cover ----
@@ -619,7 +622,7 @@ def main():
     qe("jacoco-parent", {"core/pom.xml": core_child, "core/" + MAIN: BROKEN, "core/" + TEST: j5(ZERO)}, {"core/" + MAIN: FIXED, "core/" + TEST: j5(ZERO + HALVES)}, pom=corp_root)
 
     # What is true for each. The ones marked FINDING fail on 0ba4469.
-    calc4 = "      src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"
+    calc4 = "      src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"
     nm = "not measured: "
     def q(n, *a, **k):
         return lines(QE.get(n), "QE " + n + ": " + a[0], 0, *a[1:], **k)
@@ -643,20 +646,20 @@ def main():
       [nm + "none of its 1 changed line is in JaCoCo's list of lines with code (" + NOT_COUNTED + ")"], section=False, old=True,
       lacks=["(comments, blank lines, declarations)"])
     q("old-surefire", "Surefire 2.12.4, which runs no JUnit 5 test: nothing of the class seen to run, not counted, said so", [root_unseen], section=False, old=True)
-    q("two-modules", "tests and lines in two modules: both are measured, one run each", [LINES + "\n  JaCoCo saw 2 of 3 changed lines it lists run, in 2 files\n      core/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"])
+    q("two-modules", "tests and lines in two modules: both are measured, one run each", [LINES + "\n  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n      core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"])
     q("constructs", "static block, anonymous, local and second top-level class, record, enum, default method, a file whose folder is not its package: "
-      "the numbers of a JaCoCo report made by hand", [LINES + "\n  JaCoCo saw 14 of 18 changed lines it lists run, in 3 files\n" + calc4 + "      src/main/java/demo/Shapes.java: JaCoCo saw no run of lines 24, 30\n"
-                                                      "      src/main/java/demo/odd/Odd.java: JaCoCo saw no run of line 2\n"])
+      "the numbers of a JaCoCo report made by hand", [LINES + "\n  JaCoCo recorded a run of 14 of the 18 changed lines it lists, in 3 files\n" + calc4 + "      src/main/java/demo/Shapes.java: JaCoCo recorded no run of lines 24, 30\n"
+                                                      "      src/main/java/demo/odd/Odd.java: JaCoCo recorded no run of line 2\n"])
     q("diff-opts", "FINDING: GIT_DIFF_OPTS in the caller's shell does not add unchanged lines", [measured + calc4])
     q("stale-report", "a JaCoCo report committed at target/site/jacoco is removed before the run and never read", [unmeasured(no_report)],
       section=False, old=True)
-    q("lombok", "Lombok: the numbers of JaCoCo's report (Lombok gives the field's initialiser the line of its annotation)", [LINES + "\n  JaCoCo saw 0 of 1 changed line it lists run, in 1 file\n"])
+    q("lombok", "Lombok: the numbers of JaCoCo's report (Lombok gives the field's initialiser the line of its annotation)", [LINES + "\n  JaCoCo recorded a run of 0 of the 1 changed line it lists, in 1 file\n"])
     q("check-rule", "the build's JaCoCo check bound to the test phase fails the run: not measured, said so", [nm + "the run failed (Maven exit 1"], section=False, old=True)
-    q("nested-reactor", "a reactor in a reactor: measured", [measured + "      a/core/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"])
+    q("nested-reactor", "a reactor in a reactor: measured", [measured + "      a/core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"])
     q("blank-module", "a module folder with a blank: not measured, said so", [nm + "the module folder or a test file's name has characters"], section=False, old=True)
     q("wrapper", "a Maven wrapper: measured through it", [measured + calc4])
     q("jacoco-parent", "JaCoCo of another version named in the parent pom at the reactor's root: that version is used, measured",
-      [measured + "      core/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"])
+      [measured + "      core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"])
 
     # ---- QE round 2 of chunk 1.11a ----
     QE2 = {}
@@ -741,13 +744,13 @@ def main():
     qe2("undeletable", fix[0], {MAIN: FIXED, TEST: j5(ZERO + HALVES + lock)})
 
     q2("typechange", 0, "FINDING: a Java file that was a link and is now code is counted or named as not measured, and the old line stays unless it was counted",
-       [LINES + "\n  JaCoCo saw 2 of 4 changed lines it lists run, in 2 files\n" + calc4 + "      src/main/java/demo/Link.java: JaCoCo saw no run of line 2\n"], old=False)
+       [LINES + "\n  JaCoCo recorded a run of 2 of the 4 changed lines it lists, in 2 files\n" + calc4 + "      src/main/java/demo/Link.java: JaCoCo recorded no run of line 2\n"], old=False)
     q2("agent-excludes", 0, "FINDING: a class the build's own agent leaves out is not said to have run none of its lines (its lines ran)",
        [unmeasured(own_agent % "excludes")], section=False, old=True, lacks=["0 of 2 lines of code"])
     q2("append-false", None, "FINDING: JaCoCo append false with a JVM per test class: not measured, said so (only the data of the last JVM would be kept)",
        [unmeasured(own_agent % "append=false")],
        section=False, old=True, lacks=["1 of 2 lines of code"])
-    q2("forks-parallel", None, "two forks reused, two test classes: both changed lines ran", [LINES + "\n  JaCoCo saw 2 of 2 changed lines it lists run, in 1 file\n"])
+    q2("forks-parallel", None, "two forks reused, two test classes: both changed lines ran", [LINES + "\n  JaCoCo recorded a run of 2 of the 2 changed lines it lists, in 1 file\n"])
     q2("maven-args-skip", None, "MAVEN_ARGS -DskipTests: not measured, named", [nm + "JaCoCo's agent wrote no data: the build skips its tests (MAVEN_ARGS sets -DskipTests)"], section=False, old=True)
     q2("maven-opts-skip", None, "MAVEN_OPTS -Dmaven.test.skip=true: not measured, named", ["MAVEN_OPTS sets -Dmaven.test.skip=true"], section=False, old=True)
     q2("java-tool-options", 0, "JAVA_TOOL_OPTIONS in the shell: measured", [measured + calc4])
@@ -755,10 +758,10 @@ def main():
     q2("cli-argline", 0, "an argLine in .mvn/maven.config: the agent is not in the tests' JVM, said so", [unmeasured(no_data)], section=False, old=True)
     q2("jvm-config", 0, ".mvn/jvm.config: measured", [measured + calc4])
     q2("profile-skip-off", 0, "skipTests in a profile that is off: measured", [measured + calc4])
-    q2("non-ascii-module", 0, "a module folder with a non-ASCII letter: measured", [measured + "      modül/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n"])
+    q2("non-ascii-module", 0, "a module folder with a non-ASCII letter: measured", [measured + "      modül/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n"])
     q2("report-bound", 0, "the build binds its own report to the test phase with another folder: measured", [measured + calc4])
     q2("two-first-fails", 0, "two modules, the run of the first fails: the second is measured, the first named, the old line stays",
-       [LINES + "\n  JaCoCo saw 1 of 2 changed lines it lists run, in 1 file\n      b/src/main/java/demo/Calc.java: JaCoCo saw no run of line 4\n",
+       [LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n      b/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n",
         "the changed lines of Java files in the Maven module a: not measured: the run failed (Maven exit 1"], old=True, lacks=["files named Calc.java"])
     both_named = ("not measured: the copy holds 2 files named Calc.java with the package line demo (a/src/main/java/demo/Calc.java, b/src/main/java/demo/Calc.java), "
                   "and JaCoCo's report names a source file by its package and name only\n")
@@ -772,7 +775,7 @@ def main():
         "      src/main/java/demo/Konst.java: JaCoCo's report lists no line of it\n      src/main/java/demo/Shape.java: JaCoCo's report lists no line of it\n"], old=True,
        lacks=["compiled without them", "no code"])
     q2("new-like-deleted", 0, "a new file less than 50% like a deleted one is not paired: all its lines of code are counted",
-       [LINES + "\n  JaCoCo saw 2 of 9 changed lines it lists run, in 2 files\n"], old=None)
+       [LINES + "\n  JaCoCo recorded a run of 2 of the 9 changed lines it lists, in 2 files\n"], old=None)
     q2("hang", None, "a measuring run that hangs: not measured, timed out after the --timeout, said so",
        [nm + "the run timed out after 45 s"], section=False, old=True, lacks=["Exception", "\tat "])
     q2("undeletable", None, "FINDING: a measuring run that leaves a folder that cannot be read: the report still ends, Not checked is there",
@@ -800,7 +803,7 @@ def main():
     lines(shape("lines-literal-agent", inner_fix[0], inner_fix[1], pom=pom2(surefire=literal)),
           "a literal JaCoCo agent in Surefire's own argLine writes into the check's data file: the report's session is not the check's, not measured, said so", 0,
           [unmeasured("the data JaCoCo's report read holds a run that the check's agent did not write (session ")], section=False, old=True,
-          lacks=["JaCoCo saw no run of line 5"])
+          lacks=["JaCoCo recorded no run of line 5"])
     qe3("excl-inner-plugin", inner_fix[0], inner_fix[1],
         pom=pom2(plugins=JACOCO_OWN % "<configuration><excludes><exclude>demo/Calc$Inner*</exclude></excludes></configuration>"))
     qe3("excl-inner-exec", inner_fix[0], inner_fix[1],
@@ -849,7 +852,7 @@ def main():
     # What is true for each. The ones marked FINDING fail on b1fac33.
     q3("excl-inner-plugin", 0, "FINDING: the build's JaCoCo leaves a nested class out of agent and report: its changed line, which ran, is not called a comment, a blank line or a declaration",
        [unmeasured(own_agent % "excludes")], section=False, old=True, lacks=["1 more changed line is not in JaCoCo's list of lines with code (" + NOT_COUNTED + ")"])
-    q3("excl-inner-exec", 0, "the build's own agent leaves a nested class out: the count says what JaCoCo saw, the line that ran shown as one JaCoCo saw no run of (as the guide says)",
+    q3("excl-inner-exec", 0, "the build's own agent leaves a nested class out: the count says what JaCoCo saw, the line that ran shown as one JaCoCo recorded no run of (as the guide says)",
        [unmeasured(own_agent % "excludes")], section=False, old=True)
     q3("formats-html", 0, "the build's JaCoCo writes HTML only: not measured, said so", [unmeasured(no_report)], section=False, old=True)
     q3("datafile-missing", 0, "the build's JaCoCo report reads a data file of its own: not measured, said so",
@@ -858,11 +861,11 @@ def main():
     q3("append-profile-default", None, "FINDING: append false in a profile active by default, a JVM per test class: both lines ran; counted as such, or not measured",
        [unmeasured(own_agent % "append=false")], section=False, old=True, lacks=["1 of 2 lines of code", "0 of 2 lines of code"])
     q3("append-maven-config", None, "jacoco.append false and a destFile in .mvn/maven.config: the check's own flags come later and win, both lines counted",
-       [LINES + "\n  JaCoCo saw 2 of 2 changed lines it lists run, in 1 file\n"])
-    q3("default-package", 0, "a class in the default package: measured", [measured + "      src/main/java/Calc.java: JaCoCo saw no run of line 3\n"])
+       [LINES + "\n  JaCoCo recorded a run of 2 of the 2 changed lines it lists, in 1 file\n"])
+    q3("default-package", 0, "a class in the default package: measured", [measured + "      src/main/java/Calc.java: JaCoCo recorded no run of line 3\n"])
     q3("same-name-same-package", 0, "FINDING: two files of one name in one package, in two folders: the line of the one no test loads is not counted as run",
        ["(src/main/java/a/X.java and 1 more): " + nm + "the copy holds 2 files named X.java with the package line demo (src/main/java/a/X.java, src/main/java/b/X.java), "
-        "and JaCoCo's report names a source file by its package and name only\n"], section=None, old=True, lacks=["JaCoCo saw 3 of 4 changed lines it lists run, in 3 files", "4 of 4"])
+        "and JaCoCo's report names a source file by its package and name only\n"], section=None, old=True, lacks=["JaCoCo recorded a run of 3 of the 4 changed lines it lists, in 3 files", "4 of 4"])
     q3("crlf", 0, "a file with CRLF line ends: measured as any other", [measured + calc4])
     q3("lone-cr", None, "FINDING: a comment with a lone CR (javac ends a line there, git does not): the changed line of name, which no test runs, is not counted as run",
        [nm + "its line ends (a CR without LF) are counted differently by Java and by git\n"], section=None, old=True, lacks=["1 of 1 line of code"])
@@ -871,16 +874,16 @@ def main():
        [unmeasured(own_agent % "excludes")], section=False, old=True, lacks=["1 more changed line is not in JaCoCo's list of lines with code (" + NOT_COUNTED + ")"])
 
     q3("const-class", 0, "classes of constants: one whose constructor is private and empty gets no line in JaCoCo's report and is named as such; one with the constructor Java writes "
-       "has a line JaCoCo saw no run of, so it is named as not measured; the fix is measured",
+       "has a line JaCoCo recorded no run of, so it is named as not measured; the fix is measured",
        [measured + calc4, "      src/main/java/demo/KonstP.java: JaCoCo's report lists no line of it\n",
-        "(src/main/java/demo/Konst.java): not measured: JaCoCo saw nothing of it run (it lists none of its changed lines): "
-        "the check cannot tell whether the tests ran none of it or JaCoCo did not watch it\n"], old=True, lacks=["no code"])
+        "(src/main/java/demo/Konst.java): not measured: JaCoCo recorded no run of any line of it (it lists none of its changed lines), "
+        "and the check cannot tell why (" + NO_RUN + ")\n"], old=True, lacks=["no code"])
 
     q3("append-sibling-parent", None, "FINDING: append false in a parent pom of the repository beside the module (JaCoCo 0.8.16), a JVM per test class: "
        "the guide says such a build is not measured at all; both lines ran", [nm + own_agent % "append=false"], section=False, old=True,
        lacks=["1 of 2 lines of code", "0 of 2 lines of code"])
 
-    q3("crcrlf", 0, "FINDING: a file with CR CR LF line ends: the line that ran is not named as one JaCoCo saw no run of, and no other line is named in its place",
+    q3("crcrlf", 0, "FINDING: a file with CR CR LF line ends: the line that ran is not named as one JaCoCo recorded no run of, and no other line is named in its place",
        [nm + "its line ends (a CR without LF) are counted differently by Java and by git\n"], section=None, old=True, lacks=["0 of 1 line", "saw no run of line 3"])
 
     # ---- QE round 4 of chunk 1.11a: code JaCoCo or javac leaves without lines, other agents, other source roots, log settings ----
@@ -990,24 +993,24 @@ def main():
     # What is true for each. The ones marked FINDING failed on d6ae353.
     more = "more changed lines are not in JaCoCo's list of lines with code (" + NOT_COUNTED + ").\n"
     q4("aspectj", 0, "FINDING: a class another agent changed as it loaded: JaCoCo's report says its data does not match it, so the module is not measured, the class named",
-       [unmeasured("JaCoCo's report says the execution data does not match the class demo/Calc$Inner\n")], section=False, old=True, lacks=["JaCoCo saw no run of line 5"])
+       [unmeasured("JaCoCo's report says the execution data does not match the class demo/Calc$Inner\n")], section=False, old=True, lacks=["JaCoCo recorded no run of line 5"])
     q4("generated-method", 0, "FINDING: statements of a method JaCoCo filters (an annotation named *Generated*) are said as lines not in JaCoCo's list, the check not knowing why for each",
        [measured + calc4 + "  5 " + more], lacks=["comments, blank lines, declarations, or a later line"])
     q4("generated-class", 0, "FINDING: a class JaCoCo filters as a whole is named as one JaCoCo's report lists no line of, with no claim on what it holds; the old line stays",
        [measured + calc4 + "      src/main/java/demo/Gen.java: JaCoCo's report lists no line of it\n  8 " + more], old=True, lacks=["no code", "leave its classes out"])
     q4("dead-code", 0, "FINDING: a statement javac leaves out (behind a constant false) is among the lines not in JaCoCo's list, the check not knowing why for each",
-       [LINES + "\n  JaCoCo saw 1 of 1 changed line it lists run, in 1 file\n  4 " + more])
+       [LINES + "\n  JaCoCo recorded a run of 1 of the 1 changed line it lists, in 1 file\n  4 " + more])
     q4("try-line", 0, "FINDING: the first line of a try statement is among the lines not in JaCoCo's list, the check not knowing why for each",
-       [LINES + "\n  JaCoCo saw 1 of 3 changed lines it lists run, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo saw no run of lines 6-7\n  2 " + more])
+       [LINES + "\n  JaCoCo recorded a run of 1 of the 3 changed lines it lists, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo recorded no run of lines 6-7\n  2 " + more])
     two = "two JaCoCo agents ran in one test JVM, the check's and one more, and JaCoCo cannot run twice there (the log says: duplicate class definition for java.lang.$JaCoCo)\n"
     q4("jto-jacoco", 0, "FINDING: JaCoCo's agent of the check's own version in the shell's JAVA_TOOL_OPTIONS: not measured, and the reason does not call it another version",
        [unmeasured(two)], section=False, old=True, lacks=["of another version than the check's"])
-    q4("literal-first", 0, "FINDING: a literal JaCoCo agent before the check's in Surefire's argLine: not measured, said so, and no line that ran is named as one JaCoCo saw no run of",
-       [unmeasured(two)], section=False, old=True, lacks=["JaCoCo saw no run of line 3", "of another version than the check's"])
+    q4("literal-first", 0, "FINDING: a literal JaCoCo agent before the check's in Surefire's argLine: not measured, said so, and no line that ran is named as one JaCoCo recorded no run of",
+       [unmeasured(two)], section=False, old=True, lacks=["JaCoCo recorded no run of line 3", "of another version than the check's"])
     q4("two-roots", None, "FINDING: a file of the same package and name in a second source root: the changed file is not measured, both files named",
        [measured + calc4, "(src/main/java/a/X.java): " + nm + "the copy holds 2 files named X.java with the package line demo (src/extra/java/b/X.java, src/main/java/a/X.java), "
         "and JaCoCo's report names a source file by its package and name only\n"], old=True, lacks=["2 of 3", "3 of 3"])
-    q4("subprocess", None, "a line the tests run only in a JVM of their own: named as one JaCoCo saw no run of (the wording holds; the tests did run it)", [measured + calc4])
+    q4("subprocess", None, "a line the tests run only in a JVM of their own: named as one JaCoCo recorded no run of (the wording holds; the tests did run it)", [measured + calc4])
     q4("upstream-jacoco", 0, "an upstream module of the reactor with its own JaCoCo agent settings: the module of the change is not measured, said so",
        [nm], section=False, old=True)
     q4("log-prefix", 0, "a time and a thread name before each line of Maven's log: measured", [measured + calc4])
@@ -1020,9 +1023,9 @@ def main():
     q4("module-info", 0, "a module descriptor: the fix is measured", [measured + calc4], old=None)
     q4("default-cli", 0, "excludes in the plugin's default-cli execution: not measured, said so", [unmeasured(own_agent % "excludes")], section=False, old=True)
     q4("propname-own", 0, "the build's own agent with excludes in a property of its own that Surefire uses: not measured, said so", [unmeasured(own_agent % "excludes")], section=False, old=True)
-    q4("offline", None, "offline instrumentation: the line that ran is never named as one JaCoCo saw no run of", ["Not checked"], section=None, old=None,
-       lacks=["JaCoCo saw no run of line 3", "JaCoCo saw no run of line 5"])
-    q4("many", 0, "a change of 2000 files: measured, the files nothing ran of named", [LINES, "(src/main/java/demo/many/C0.java and 1998 more): not measured: JaCoCo saw nothing of them run"],
+    q4("offline", None, "offline instrumentation: the line that ran is never named as one JaCoCo recorded no run of", ["Not checked"], section=None, old=None,
+       lacks=["JaCoCo recorded no run of line 3", "JaCoCo recorded no run of line 5"])
+    q4("many", 0, "a change of 2000 files: measured, the files nothing ran of named", [LINES, "(src/main/java/demo/many/C0.java and 1998 more): not measured: JaCoCo recorded no run of any line of them"],
        old=True)
 
     passed = sum(1 for _, ok in RESULTS if ok)
