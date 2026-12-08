@@ -1,7 +1,5 @@
 package sdlc.selftest;
 
-import static sdlc.selftest.Asserts.check;
-
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -46,6 +44,7 @@ final class VitestStartTests {
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
         try {
+            windowsPaths();
             Trusted.env = name -> null;
             VitestStart.inherited = name -> null;
             base(repo);
@@ -71,6 +70,54 @@ final class VitestStartTests {
 
     private static final VitestStart.Starter defaultStarter = VitestStart.starter;
 
+    // The copy's paths as Windows writes them, in the lines of a run on Windows: natively (Node, tsconfck) and with / (Vite). Here, on any system.
+    private static void windowsPaths() {
+        String copy = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\sdlc-check-before-10944046365049155044", slashed = copy.replace('\\', '/');
+        Map<String, String> lines = new java.util.LinkedHashMap<>();
+        lines.put("Vite failed on a stand-in TypeScript file: failed to resolve \"extends\":\"@repo/ts\" in " + copy + "\\web\\tsconfig.json",
+                "Vite failed on a stand-in TypeScript file: failed to resolve \"extends\":\"@repo/ts\" in web/tsconfig.json");
+        lines.put(copy + "\\web", "web");
+        lines.put(copy + "\\test\\fx", "test/fx");
+        lines.put("Failed to resolve entry for package \"@repo/s\". The package may have incorrect main/module/exports specified in its package.json: " + slashed
+                + "/packages/s/package.json", "Failed to resolve entry for package \"@repo/s\". The package may have incorrect main/module/exports specified in its "
+                + "package.json: packages/s/package.json");
+        lines.put("its package.json: " + copy + "\\packages\\s\\package.json", "its package.json: packages/s/package.json");
+        lines.put(copy + "\\vitest.config.js", "vitest.config.js");
+        lines.put(copy + "\\apps\\web", "apps/web");
+        lines.put(copy + "\\apps\\web\\shared.js", "apps/web/shared.js");
+        lines.put("Vitest ran in " + copy + " and in " + slashed + ".", "Vitest ran in the copy and in the copy.");
+        lines.put("Cannot find module '" + copy + "\\x.js' from " + slashed + "/a b.js", "Cannot find module 'x.js' from a b.js");
+        lines.put(copy + "2\\x and C:\\sdlc-nowhere\\fx", "the copy2\\x and C:\\sdlc-nowhere\\fx");
+        for (Map.Entry<String, String> e : lines.entrySet()) {
+            String got = VitestStart.asRepository(e.getKey(), copy, '\\');
+            check("vitest start: on Windows, the copy's paths are the repository's, written with /: " + e.getValue(), got.equals(e.getValue()), got);
+        }
+        String posix = "/tmp/sdlc-check-before-1";
+        for (String line : List.of(posix + "/web/tsconfig.json", "in " + posix, posix + "2/x", posix + "/a" + posix, posix + "//x", "a\\b " + posix + "/c\\d", "none")) {
+            String got = VitestStart.asRepository(line, posix, '/');
+            check("vitest start: on Linux and macOS, the copy's paths are the repository's as before: " + line, got.equals(line.replace(posix + "/", "")
+                    .replace(posix, "the copy")), got);
+        }
+        String node = "Cannot find module '" + copy + "\\packages\\s\\dist\\index.js'. Please verify that the package.json has a valid \"main\" entry";
+        Map<String, List<String>> windows = new java.util.LinkedHashMap<>();
+        windows.put(node, List.of(copy + "\\packages\\s\\dist\\index.js"));
+        windows.put("Cannot find module '" + slashed + "/node_modules/@repo/s/dist/index.js'", List.of(slashed + "/node_modules/@repo/s/dist/index.js"));
+        windows.put("Cannot find module '\\\\server\\share\\x.js'", List.of("\\\\server\\share\\x.js"));
+        windows.put("Cannot find module 'x' or '/x' or 'C:x' or '\\x'", List.of());
+        for (Map.Entry<String, List<String>> e : windows.entrySet()) {
+            List<String> got = VitestStart.quotedPaths(e.getKey(), true);
+            check("vitest start: on Windows, the absolute paths Node quotes are found by their shape: " + e.getKey(), got.equals(e.getValue()), got.toString());
+        }
+        Map<String, List<String>> unix = new java.util.LinkedHashMap<>();
+        unix.put("Cannot find module '/tmp/c/packages/s/dist/index.js'. Please verify", List.of("/tmp/c/packages/s/dist/index.js"));
+        unix.put(node, List.of());
+        unix.put("Cannot find module 'x' or 'C:/x' or '/'", List.of());
+        for (Map.Entry<String, List<String>> e : unix.entrySet()) {
+            List<String> got = VitestStart.quotedPaths(e.getKey(), false);
+            check("vitest start: on Linux and macOS, the absolute paths Node quotes are found by their shape: " + e.getKey(), got.equals(e.getValue()), got.toString());
+        }
+    }
+
     private static void base(Path repo) throws IOException {
         write(repo, ".gitignore", "/local/\nnode_modules/\n");
         write(repo, "package.json", "{\"type\":\"module\",\"devDependencies\":{\"vitest\":\"3.2.4\"}}\n");
@@ -88,6 +135,9 @@ final class VitestStartTests {
         write(repo, "src/keep.test.js", "import { test } from 'vitest';\ntest('keeps', () => {});\n");
         write(repo, "local/setup.js", "// ignored by git\n");
         git(repo, "init", "-q", "-b", "main");
+        // The working folder's files are written here with LF; Git for Windows, set as it comes, would check the trees out with CRLF, and every file
+        // the probe hashes would differ from the working folder's. Each tree holds the bytes the commit holds, as on Linux.
+        git(repo, "config", "core.autocrlf", "false");
         commit(repo, "base");
         Ctx.init(repo);
     }
@@ -107,7 +157,46 @@ final class VitestStartTests {
             git(repo, "reset", "-q", "--hard");
             git(repo, "clean", "-fdq");
         }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        String all = sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        heard(all);
+        return all;
+    }
+
+    // What the check printed since the checks before (its exit code, the first line of each obligation and the details of obligation 2), shown
+    // under a check that fails, so that a run on another system shows it.
+    private static final List<String> HEARD = new ArrayList<>();
+    private static boolean checked;
+
+    private static void heard(String all) {
+        if (checked) HEARD.clear();
+        checked = false;
+        StringBuilder kept = new StringBuilder("exit " + code + "\n");
+        String two = line(all);
+        for (String l : all.split("\n")) if (l.matches("(satisfied|violated|unknown|not run)\\s.*") && !two.startsWith(l.strip())) kept.append(l.strip()).append('\n');
+        HEARD.add(kept + (two.isEmpty() ? "(no line of build files and test configuration)" : two));
+    }
+
+    static void check(String name, boolean ok) {
+        check(name, ok, null);
+    }
+
+    // And what else the check rests on, where it fails.
+    static void check(String name, boolean ok, String more) {
+        int failed = Asserts.failed;
+        Asserts.check(name, ok);
+        if (Asserts.failed > failed) {
+            for (String s : HEARD) System.out.println("     said: " + s.strip().replace("\n", "\n           "));
+            if (more != null) System.out.println("     also: " + more);
+        }
+        checked = true;
+    }
+
+    // A path outside the repository and outside any node_modules folder that is absolute here: Windows reads /sdlc-nowhere as a path on the drive of
+    // the folder it is read from, which is no absolute path, so there it is one on the drive of the temporary folder.
+    static String nowhere(String rel) {
+        Path tmp = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath();
+        Path root = tmp.getRoot();
+        return (root == null ? tmp : root).resolve("sdlc-nowhere").resolve(rel).toString();
     }
 
     static String ran(Path repo, Step step) throws IOException {
@@ -496,10 +585,10 @@ final class VitestStartTests {
         vitestSays(c -> setup(c, repo.resolve("local/setup.js").toString()));
         check("vitest start: a path into the working folder at a file git ignores is unknown",
                 line(ran(repo, r -> {})).contains("local/setup.js (Vitest loads it with setupFiles, " + BY + ", from the working folder, where git does not track it)"));
-        vitestSays(c -> setup(c, "/sdlc-nowhere/setup.js"));
+        vitestSays(c -> setup(c, nowhere("setup.js")));
         check("vitest start: a path outside the repository and outside any node_modules folder is unknown",
-                line(ran(repo, r -> {})).contains("/sdlc-nowhere/setup.js (Vitest loads it with setupFiles, " + BY + ", and it is outside the repository and outside any node_modules"));
-        vitestSays(c -> setup(c, "/sdlc-nowhere/node_modules/pkg/setup.js"));
+                line(ran(repo, r -> {})).contains(nowhere("setup.js") + " (Vitest loads it with setupFiles, " + BY + ", and it is outside the repository and outside any node_modules"));
+        vitestSays(c -> setup(c, nowhere("node_modules/pkg/setup.js")));
         check("vitest start: a path in an installed package is not counted", line(ran(repo, r -> {})).startsWith("satisfied"));
         vitestSays(c -> setup(c).replace("\"setupFiles\":[]", "\"setupFiles\":[\"./src/setup.js\"]"));
         check("vitest start: a value of setupFiles that Vitest did not resolve to a path is unknown",
@@ -865,9 +954,13 @@ final class VitestStartTests {
         check("vitest start: and one the change leaves alone leaves obligation 2 as it was", line(ran(repo, r -> {})).startsWith("satisfied"));
         // A name Java cannot make a path of: under LANG=C one with é; here, in any locale, one with a NUL sign.
         vitestSays(c -> setup(c), c -> HEADER + "S \"ts\"\nF " + Json.quote(c.resolve("packages/caf\u0000/tsconfig.json").toString()) + "\nE \"ts\"\n");
+        String unnamed = line(ran(repo, r -> {})), named = "unknown   " + LINE + FROM_BOTH + "\npackages/caf?/tsconfig.json (Vitest, started in the top folder on the code "
+                + "before the change, reports this file, and the check cannot name it as a file in Java (";
+        if (Proc.WINDOWS) System.out.println("(the self test of a name Java cannot make a path of did not check Java's own words for why: on Windows they are not "
+                + "\"Nul character not allowed\")");
         check("vitest start: a file the start reports whose name Java cannot make a path of leaves obligation 2 unknown, naming it, and the check ends",
-                line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH + "\npackages/caf?/tsconfig.json (Vitest, started in the top folder on the code before the "
-                        + "change, reports this file, and the check cannot name it as a file in Java (Nul character not allowed))\n"));
+                Proc.WINDOWS ? unnamed.startsWith(named) && unnamed.endsWith(")\n") && unnamed.indexOf('\n', named.length()) == unnamed.length() - 1
+                        : unnamed.equals(named + "Nul character not allowed))\n"));
         Start s = starts.isEmpty() ? null : starts.get(0);
         check("vitest start: the plugin and the hook answer a file of the working folder that the copy holds at the same place with the copy's file, and refuse "
                 + "one the copy does not hold", s != null && quoted(s.script(), "copy") != null && s.checkout().equals(Path.of(quoted(s.script(), "copy")))
@@ -993,7 +1086,7 @@ final class VitestStartTests {
     // before the tests run (TsconfigProbeTests); an account of it that the check cannot read is no account.
     private static void brokenChains(Path repo) throws IOException {
         Function<String, Function<Path, String>> says = b -> c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{" + Json.quote(c.resolve("test/fx").toString()) + ":"
-                + b.replace("@C@", c.toString()) + "}");
+                + b.replace("@C@", Json.quote(c.toString()).substring(1, Json.quote(c.toString()).length() - 1)) + "}");
         String why = Json.quote("Vite failed on a stand-in TypeScript file: x");
         vitestSays(says.apply(why));
         check("vitest start: a failure of the chain that is not tsconfck's makes obligation 2 unknown, as before", line(ran(repo, r -> {})).equals("unknown   " + LINE + FROM_BOTH
@@ -1009,9 +1102,10 @@ final class VitestStartTests {
         vitestSays(c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{},\"vite\":1"));
         check("vitest start: an account whose Vite is no path is no account",
                 line(ran(repo, r -> {})).contains("gave no account of the files it reads: its account does not say whether Vite read the tsconfig.json of each folder)"));
-        vitestSays(c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{\"/sdlc-nowhere/fx\":{\"code\":\"PARSE_FILE\",\"file\":\"/sdlc-nowhere/fx/tsconfig.json\"}}"));
+        vitestSays(c -> setup(c).replace("\"tsconfig\":{}", "\"tsconfig\":{" + Json.quote(nowhere("fx")) + ":{\"code\":\"PARSE_FILE\",\"file\":"
+                + Json.quote(nowhere("fx/tsconfig.json")) + "}}"));
         check("vitest start: a broken chain of a folder outside the copy makes obligation 2 unknown: the check cannot place it", line(ran(repo, r -> {})).equals("unknown   "
-                + LINE + FROM_BOTH + "\n/sdlc-nowhere/fx (Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs, "
+                + LINE + FROM_BOTH + "\n" + nowhere("fx") + " (Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs, "
                 + "and it lies outside the copy of the code before the change: this check cannot place it)\n"));
     }
 
@@ -1235,7 +1329,7 @@ final class VitestStartTests {
             check("vitest start: Vitest is started in each project the check runs tests in, and what the second names counts",
                     starts.size() == 2 && starts.get(0).project().isEmpty() && starts.get(1).project().equals("web") && two.contains("web/src/setup.js (Vitest loads it with setupFiles"));
         } finally {
-            git(repo, "rm", "-rq", "web");
+            git(repo, "rm", "-rqf", "web");
             commit(repo, "one project again");
         }
     }
@@ -1324,12 +1418,13 @@ final class VitestStartTests {
             String v = line(ran(repo, r -> write(r, "src/keep.test.js", "import { test } from 'vitest';\ntest('keeps', () => {});\n// changed\n")));
             Proc.watch(null);
             check("vitest start: the folders that get node_modules in the start are the folders whose node_modules the check's test runs link, no more",
-                    start.equals(List.of(List.of(""))) && !runs.isEmpty() && runs.stream().allMatch(start.get(0)::equals) && v.startsWith("satisfied"));
+                    start.equals(List.of(List.of(""))) && !runs.isEmpty() && runs.stream().allMatch(start.get(0)::equals) && v.startsWith("satisfied"),
+                    "the start " + start + ", the test runs " + runs);
         } finally {
             Proc.watch(null);
             delete(web);
             delete(site);
-            git(repo, "rm", "-rq", "apps", "packages/cfg", "site");
+            git(repo, "rm", "-rqf", "apps", "packages/cfg", "site");
             commit(repo, "no app");
         }
     }
@@ -1344,13 +1439,13 @@ final class VitestStartTests {
                     String name = String.valueOf(d.getFileName());
                     if (name.equals(".git")) return java.nio.file.FileVisitResult.SKIP_SUBTREE;
                     if (!name.equals("node_modules")) return java.nio.file.FileVisitResult.CONTINUE;
-                    out.add(c.relativize(d.getParent()).toString());
+                    out.add(c.relativize(d.getParent()).toString().replace('\\', '/'));
                     return java.nio.file.FileVisitResult.SKIP_SUBTREE;
                 }
 
                 @Override
                 public java.nio.file.FileVisitResult visitFile(Path f, java.nio.file.attribute.BasicFileAttributes a) {
-                    if (String.valueOf(f.getFileName()).equals("node_modules")) out.add(c.relativize(f.getParent()).toString());
+                    if (String.valueOf(f.getFileName()).equals("node_modules")) out.add(c.relativize(f.getParent()).toString().replace('\\', '/'));
                     return java.nio.file.FileVisitResult.CONTINUE;
                 }
             });

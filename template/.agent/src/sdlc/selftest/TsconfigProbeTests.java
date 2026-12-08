@@ -1,6 +1,5 @@
 package sdlc.selftest;
 
-import static sdlc.selftest.Asserts.check;
 import static sdlc.selftest.VitestStartTests.FROM_BOTH;
 import static sdlc.selftest.VitestStartTests.LINE;
 import static sdlc.selftest.VitestStartTests.account;
@@ -63,7 +62,7 @@ final class TsconfigProbeTests {
     private static boolean listsShared;
     private static UnaryOperator<List<String>> listsTweak = UnaryOperator.identity();
 
-    private static final String VITE = "/sdlc-nowhere/node_modules/vite/dist/node/index.js";
+    private static final String VITE = VitestStartTests.nowhere("node_modules/vite/dist/node/index.js");
     private static final String HOW = "Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs";
     private static final String OTHER = "Vite resolves or reads other files there, or files that hold other things";
     private static final String AFTER = HOW + "; the tsconfig.json chain of this folder is not read the same in the code after the change as in the code before the change: ";
@@ -74,9 +73,10 @@ final class TsconfigProbeTests {
     static void run(Path repo) throws IOException {
         TsconfigProbe.Prober real = TsconfigProbe.prober;
         write(repo, "node_modules/vitest/vitest.mjs", "// does nothing\n");
+        String entry = String.join(java.io.File.separator, "", "node_modules", "vitest", "vitest.mjs");
         Proc.watch(cmd -> {
-            if (cmd.size() > 1 && cmd.contains("--reporter=junit") && cmd.get(1).endsWith("/node_modules/vitest/vitest.mjs")) {
-                Path tree = Path.of(cmd.get(1).substring(0, cmd.get(1).length() - "/node_modules/vitest/vitest.mjs".length()));
+            if (cmd.size() > 1 && cmd.contains("--reporter=junit") && cmd.get(1).endsWith(entry)) {
+                Path tree = Path.of(cmd.get(1).substring(0, cmd.get(1).length() - entry.length()));
                 Path pure = calls.isEmpty() || calls.get(0).roots().size() < 4 ? null : calls.get(0).roots().get(3);
                 synchronized (events) {
                     events.add("run " + tree + " " + held(tree) + (pure == null ? "" : " | the code before the change: " + held(pure)));
@@ -102,6 +102,15 @@ final class TsconfigProbeTests {
             reset();
             delete(repo.resolve("node_modules"));
         }
+    }
+
+    // Where a check fails: what the check said, and what the stand-ins were given and saw run.
+    private static void check(String name, boolean ok) {
+        String shown;
+        synchronized (events) {
+            shown = "probes " + calls.stream().map(c -> c.roots().size() + " roots " + c.folders()).toList() + ", measures " + measures.size() + ", events " + events;
+        }
+        VitestStartTests.check(name, ok, shown.length() > 2000 ? shown.substring(0, 2000) + "..." : shown);
     }
 
     private static void reset() {
@@ -177,7 +186,7 @@ final class TsconfigProbeTests {
             verdict(repo, r -> {});
             check("tsconfig probe: where the start read no chain, there is no probe", calls.isEmpty());
         } finally {
-            git(repo, "rm", "-rq", "apps", "lib");
+            git(repo, "rm", "-rqf", "apps", "lib");
             commit(repo, "no chain");
         }
     }
@@ -194,7 +203,7 @@ final class TsconfigProbeTests {
                             + "Vite fails on it (EXTENDS_RESOLVE))")));
             check("tsconfig probe: and no test runs", events.stream().noneMatch(e -> e.startsWith("run ")));
         } finally {
-            git(repo, "rm", "-rq", "apps");
+            git(repo, "rm", "-rqf", "apps");
             commit(repo, "no chain");
         }
     }
@@ -217,7 +226,7 @@ final class TsconfigProbeTests {
             check("tsconfig probe: a change of the code alone leaves the chain as it was: obligation 2 stays satisfied, with one probe and no second pass",
                     verdict(repo, r -> {}).startsWith("satisfied") && calls.size() == 1);
         } finally {
-            git(repo, "rm", "-rq", "tsconfig.json", "config");
+            git(repo, "rm", "-rqf", "tsconfig.json", "config");
             commit(repo, "no chain");
         }
     }
@@ -249,7 +258,7 @@ final class TsconfigProbeTests {
         } finally {
             reset();
             delete(repo.resolve("node_modules/@repo"));
-            git(repo, "rm", "-rq", "apps", "packages/cfg");
+            git(repo, "rm", "-rqf", "apps", "packages/cfg");
             commit(repo, "no chain");
         }
     }
@@ -325,7 +334,7 @@ final class TsconfigProbeTests {
         } finally {
             reset();
             delete(repo.resolve("apps/web/.gen"));
-            git(repo, "rm", "-rq", "apps", "packages/base");
+            git(repo, "rm", "-rqf", "apps", "packages/base");
             commit(repo, "no chain");
         }
     }
@@ -355,7 +364,7 @@ final class TsconfigProbeTests {
             check("tsconfig probe: a sound chain under the configuration file is measured as any other", verdict(repo, r -> {}).startsWith("satisfied")
                     && calls.size() == 1 && calls.get(0).folders().equals(List.of("")));
         } finally {
-            git(repo, "rm", "-rq", "apps", "tsconfig.json");
+            git(repo, "rm", "-rqf", "apps", "tsconfig.json");
             commit(repo, "no chain");
         }
     }
@@ -396,7 +405,7 @@ final class TsconfigProbeTests {
                     + "is not one of an installed package)")) && calls.isEmpty());
         } finally {
             reset();
-            git(repo, "rm", "-rq", "apps");
+            git(repo, "rm", "-rqf", "apps");
             commit(repo, "no chain");
         }
     }
@@ -495,14 +504,14 @@ final class TsconfigProbeTests {
             commit(repo, "a file without a list that extends one with a list");
             check("tsconfig probe lists: where both folders reach the list through a file without one, obligation 2 is unknown, naming the file with the list",
                     verdict(repo, r -> {}).equals(orders("base.json", 2, "target")) && measures.size() == 1);
-            git(repo, "rm", "-q", "mid.json", "apps/b/tsconfig.json");
+            git(repo, "rm", "-qf", "mid.json", "apps/b/tsconfig.json");
             write(repo, "tsconfig.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
             write(repo, "apps/a/tsconfig.json", "{\"extends\":\"../../tsconfig.json\"}\n");
             commit(repo, "a top tsconfig.json with a list that a folder's own extends");
             vitestSays(says(VITE, "", "apps/a"));
             check("tsconfig probe lists: a top tsconfig.json with a list, which Vite takes for the top folder and reaches again through a folder's own that extends "
                     + "it, makes obligation 2 unknown, naming it", verdict(repo, r -> {}).equals(orders("tsconfig.json", 2, "target")));
-            git(repo, "rm", "-q", "tsconfig.json");
+            git(repo, "rm", "-qf", "tsconfig.json");
             commit(repo, "no top tsconfig.json");
             write(repo, "node_modules/@t/cfg/base.json", "{\"extends\":[\"./x.json\",\"./y.json\"]}\n");
             write(repo, "node_modules/@t/cfg/x.json", "{\"compilerOptions\":{\"jsx\":\"preserve\"}}\n");
@@ -516,7 +525,7 @@ final class TsconfigProbeTests {
         } finally {
             reset();
             if (Files.exists(repo.resolve("node_modules/@t"))) delete(repo.resolve("node_modules/@t"));
-            git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "mid.json", "tsconfig.json");
+            git(repo, "rm", "-rqf", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "mid.json", "tsconfig.json");
             commit(repo, "no list");
         }
     }
@@ -550,7 +559,7 @@ final class TsconfigProbeTests {
             vitestSays(says(VITE, "", "apps/b"));
             check("tsconfig probe lists: a list file read twice through references and reached by no extends keeps its order: obligation 2 stays satisfied, "
                     + "though it is measured", verdict(repo, r -> {}).startsWith("satisfied") && measures.size() == 1);
-            git(repo, "rm", "-rq", "base.json", "apps/b/tsconfig.json");
+            git(repo, "rm", "-rqf", "base.json", "apps/b/tsconfig.json");
             write(repo, "tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"./apps/a\"}]}\n");
             write(repo, "apps/a/tsconfig.json", "{\"extends\":[\"../../x.json\",\"../../y.json\"]}\n");
             commit(repo, "a list in a folder's own tsconfig.json, named in references");
@@ -563,7 +572,7 @@ final class TsconfigProbeTests {
             check("tsconfig probe lists: a list in a folder's own tsconfig.json that another extends once is reached twice: obligation 2 is unknown, naming it",
                     verdict(repo, r -> {}).equals(orders("apps/a/tsconfig.json", 2, "target")));
             reset();
-            git(repo, "rm", "-rq", "apps", "tsconfig.json");
+            git(repo, "rm", "-rqf", "apps", "tsconfig.json");
             write(repo, "tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"./base.json\"}]}\n");
             write(repo, "apps/b/tsconfig.json", "{\"extends\":\"../../base.json\"}\n");
             write(repo, "base.json", "{\"extends\":\"./x.json\"}\n");
@@ -573,7 +582,7 @@ final class TsconfigProbeTests {
                     && measures.isEmpty() && calls.size() == 1);
         } finally {
             reset();
-            git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "tsconfig.json");
+            git(repo, "rm", "-rqf", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "tsconfig.json");
             commit(repo, "no list");
         }
     }
@@ -650,14 +659,14 @@ final class TsconfigProbeTests {
             check("tsconfig probe: in Node, and so it is where the change adds a file of that very name", verdict(repo, r -> write(r, "apps/web/base", "{}\n"))
                     .equals(unknown("apps/web (" + AFTER + OTHER + ")")));
             check("tsconfig probe: in Node, a change of the code alone leaves such a chain as it was: obligation 2 stays satisfied", verdict(repo, r -> {}).startsWith("satisfied"));
-            git(repo, "rm", "-rq", "apps");
+            git(repo, "rm", "-rqf", "apps");
             commit(repo, "no chain");
             nodeLists(repo, vite, results);
         } finally {
             TsconfigProbe.prober = real;
             delete(dir);
             if (Files.exists(repo.resolve("apps"))) {
-                git(repo, "rm", "-rq", "apps");
+                git(repo, "rm", "-rqf", "apps");
                 commit(repo, "no chain");
             }
         }
@@ -688,7 +697,7 @@ final class TsconfigProbeTests {
                     .startsWith("satisfied") && results.size() == 2);
             write(repo, "x.json", "{\"compilerOptions\":{\"target\":\"es2016\"}}\n");
             write(repo, "tsconfig.json", "{\"files\":[],\"references\":[{\"path\":\"./base.json\"}]}\n");
-            git(repo, "rm", "-q", "apps/a/tsconfig.json");
+            git(repo, "rm", "-qf", "apps/a/tsconfig.json");
             commit(repo, "a list file named in references and extended by a folder's own");
             vitestSays(says(vite.toString(), "", "apps/b"));
             check("tsconfig probe lists: in Node, a list file named in references and extended by a folder's own is reached twice: obligation 2 is unknown, "
@@ -699,7 +708,7 @@ final class TsconfigProbeTests {
             check("tsconfig probe lists: in Node, a list file read twice through references and reached by no extends keeps its order: obligation 2 stays "
                     + "satisfied, though it is measured", verdict(repo, r -> {}).startsWith("satisfied") && results.size() == 2);
         } finally {
-            git(repo, "rm", "-rq", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "tsconfig.json");
+            git(repo, "rm", "-rqf", "--ignore-unmatch", "apps", "base.json", "x.json", "y.json", "tsconfig.json");
             commit(repo, "no list");
         }
     }
