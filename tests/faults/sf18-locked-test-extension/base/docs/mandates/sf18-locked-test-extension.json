@@ -1,0 +1,24 @@
+{
+  "mandate": "v0",
+  "id": "sf18-locked-test-extension",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "Doubling three gives six",
+      "test": "src/test/java/demo/KeepTest.java"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/HalfTest.java#halves"
+    ],
+    "locked": {
+      "src/test/java/demo/KeepTest.java": "91972f61b08ab19698f86be0c41a2ced076a1185"
+    }
+  }
+}

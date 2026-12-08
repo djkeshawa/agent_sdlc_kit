@@ -1,0 +1,2 @@
+# The cases are compared byte for byte: a locked test is known by its git blob id.
+* -text

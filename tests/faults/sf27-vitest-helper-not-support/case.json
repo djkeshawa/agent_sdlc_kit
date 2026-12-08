@@ -1,0 +1,25 @@
+{
+  "title": "A new-feature test made sensitive through a helper that is no test support file",
+  "shows": "The change adds halfUp, wrong for even numbers; its test reaches it through src/test-utils.js, so before the change the TypeError is thrown in a file the spec reads as the code under test.",
+  "spec": [
+    "Nothing else is one, though a person may take it for one: not `src/test-utils.js`, `src/setup.js`, `src/testing/util.js` or `vitest.setup.js`, and not a file the Vitest configuration names in `setupFiles`, which is test support by any reading; this version does not read the configuration.",
+    "A test that throws before the change, the same exception type in every run, and passes after it counts as sensitive, and the line says how many of the sensitive tests did so; an exception that says the code it calls did not exist or did not link, or one from outside the test (an error of the virtual machine, a class's set-up, a time limit), leaves it `unknown`."
+  ],
+  "mandate": "sf27-vitest-helper-not-support",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "sf08-test-excluded-in-pom",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/HalfTest.java#halves"
+    ]
+  }
+}

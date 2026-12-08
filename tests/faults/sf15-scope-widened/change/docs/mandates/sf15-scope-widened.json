@@ -1,0 +1,17 @@
+{
+  "mandate": "v0",
+  "id": "sf15-scope-widened",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/main/java/demo/calc/**",
+      "src/test/java/demo/calc/**",
+      "src/main/java/demo/util/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/calc/HalfTest.java#halves"
+    ]
+  }
+}

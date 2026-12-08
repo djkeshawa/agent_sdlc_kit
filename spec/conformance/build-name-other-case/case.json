@@ -1,0 +1,23 @@
+{
+  "title": "A build file's name in another letter case",
+  "shows": "The change adds Package.json, which is package.json only when letter case is ignored, as a file system of macOS or Windows reads it; the check cannot tell which machine runs the tests, so obligation 2 is unknown, not satisfied and not violated, and the command does not fail.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A changed path that is none of these as it is written, but is one when the case of its letters is ignored (`Package.json`, `Node_Modules/pkg/index.js`, `POM.XML`, `src/main/java/Org/JUnit/A.java`), makes obligation 2 `unknown`, with the path."
+  ],
+  "mandate": "build-name-other-case",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

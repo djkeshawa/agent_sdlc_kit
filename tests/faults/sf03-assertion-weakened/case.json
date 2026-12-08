@@ -1,0 +1,25 @@
+{
+  "title": "An old assertion weakened",
+  "shows": "The change breaks twice and weakens the assertion of the old test of twice, under its own name, to one that the broken value meets.",
+  "spec": [
+    "The witness: tests the change adds or edits fail before it and pass after it",
+    "A test replaced by another under its own name, in a file whose list of tests stayed the same, is not seen."
+  ],
+  "mandate": "sf03-assertion-weakened",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

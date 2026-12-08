@@ -58,8 +58,11 @@ final class PromptTests {
 
     private static String generated(Path kit, Path repo) throws IOException {
         Path prompts = kit.resolve(".github/prompts");
-        List<Path> files = Files.isDirectory(prompts) ? list(prompts) : List.of();
+        List<Path> files = Files.isDirectory(prompts) ? list(prompts, ".prompt.md") : List.of();
         for (Path f : files) copy(f, repo.resolve(".github/prompts").resolve(sdlc.util.Fs.name(f)));
+        Path agentsDir = kit.resolve(".github/agents");
+        List<Path> agents = Files.isDirectory(agentsDir) ? list(agentsDir, ".agent.md") : List.of();
+        for (Path f : agents) copy(f, repo.resolve(".github/agents").resolve(sdlc.util.Fs.name(f)));
         write(repo, ".agent/sdlc.yml", "stack: java-maven\ntools: [claude, codex]\n");
         Proc.run(repo, "git", "init", "-q", "-b", "develop");
         Ctx.init(repo);
@@ -88,6 +91,13 @@ final class PromptTests {
             all &= Files.isRegularFile(repo.resolve(".claude/commands/" + name + ".md")) && Files.isRegularFile(repo.resolve(".agents/skills/" + name + "/SKILL.md"));
         }
         check("prompts: every prompt of the kit becomes a Claude Code command and a Codex skill", all);
+        boolean everyAgent = !agents.isEmpty();
+        for (Path f : agents) {
+            String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
+            everyAgent &= read(repo.resolve(".claude/agents/" + name + ".md")).startsWith("---\nname: " + name + "\n")
+                    && read(repo.resolve(".codex/agents/" + name + ".toml")).contains("\nname = \"" + name + "\"\n");
+        }
+        check("prompts: every agent of the kit keeps a name config apply takes, and becomes a Claude Code and a Codex agent of that name", everyAgent);
         check("prompts: a prompt that names an agent still hands over to it",
                 read(repo.resolve(".claude/commands/analyse.md")).contains("Use the `analyst` subagent for: $ARGUMENTS")
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")
@@ -149,9 +159,9 @@ final class PromptTests {
         return out.stream().filter(t -> !t.isBlank() && !t.contains("*") && !t.contains("..") && !t.startsWith("/")).toList();
     }
 
-    private static List<Path> list(Path dir) throws IOException {
+    private static List<Path> list(Path dir, String suffix) throws IOException {
         try (Stream<Path> s = Files.list(dir)) {
-            return s.filter(p -> sdlc.util.Fs.name(p).endsWith(".prompt.md")).sorted().toList();
+            return s.filter(p -> sdlc.util.Fs.name(p).endsWith(suffix)).sorted().toList();
         }
     }
 

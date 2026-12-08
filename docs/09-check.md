@@ -334,22 +334,29 @@ does not test the change, and a line of the summary that says how many of the te
 alone; the stop hook's reason for a test that passes with and without the change; and with
 `--mandate`, the line of the change's own tests, the line of each test that fails before and passes
 after, and the line of each test that passes before and after. Every other test of such a file
-could not be judged, and its line says what was seen: the single run before the change did not end
-within its bound; a single run reported no test, or none of that name, or gave no result (with what
-the build said); alone after the change it gave another result than with its file; its name names
-no method of the file's class, or has characters that cannot be passed to Maven or Gradle safely;
-or the time for single runs was used up first.
+could not be judged, and its line says what was seen: a single run did not end within its bound
+("it did not end before the change within 60 s"); a single run was stopped after the few seconds
+that were left, as the time for single runs was used up ("before the change, it was stopped after
+3 s, as the time for single runs was used up"); a single run reported no test, or none of that
+name, or gave no result (with what the build said); alone after the change it gave another result
+than with its file; its name names no method of the file's class, or has characters that cannot be
+passed to Maven or Gradle safely; or the time for single runs was used up first.
 
 The bounds. A single run after the change may take `--timeout` seconds. A single run before the
 change may take ten times what the same single run took after it, at least 60 s, and never more
 than `--timeout`. All single runs of one check together may take `--timeout` seconds, and the bound
 of each run is cut to what is left; the last single run to start can pass that total by the time
-the build tool needs to start and the time it takes to stop the run. The shared time covers every
-repeat of `--runs N`, so a later repeat can find it used up, and its tests then could not be
-judged. With `--since`, each commit has a shared time of its own. The two single runs of a method
-are made one after the other, before the next method starts. With `--runs N`, a file with a test
-that looks sensitive gets its single runs again in each repeat; the run that did not end is not
-repeated. A single run that ends in one repeat and not in another is said so.
+the build tool needs to start and the time it takes to stop the run. A single run that is stopped
+at a bound cut so is said not to end only when it had at least the time the last single run that
+ended took (for a run before the change, that is the same run after the change). With less, its
+line says that it was stopped after that many seconds, as the time for single runs was used up:
+so few seconds do not tell whether it ends, and a longer `--timeout` gives it its bound. The
+shared time covers every repeat of `--runs N`, so a later repeat can find it used up, and its
+tests then could not be judged. With `--since`, each commit has a shared time of its own. The two
+single runs of a method are made one after the other, before the next method starts. With
+`--runs N`, a file with a test that looks sensitive gets its single runs again in each repeat; the
+run that did not end is not repeated. A single run that ends in one repeat and not in another is
+said so.
 
 Never run alone: a time-out of the run after the change, of the file as it was, of the fourth run,
 of the runs `--mandate` makes of its scenarios and of what must stay true, or of a file run alone
@@ -404,16 +411,21 @@ uncommitted changes are checked, and the report says so.
 | `--no-run` | Read the diff only; run no tests |
 | `--since 30d` | Replay the check over each recent commit of the branch (`12h`, `2w`, `3m` or a date). `--max N` sets how many (default 20). Per commit: the counts, the line of each verdict about a file that fails a change, the line of each test that fails before by an exception (with what it threw), the line of a moved test file, and the text check's problems and notes. A report on the past: it never fails |
 | `--stop-hook` | For an agent's Stop hook; see below |
-| `--pr-report` | In CI: an advisory report on a pull request, in Markdown. It runs nothing of the pull request; see [Report on a pull request](#report-on-a-pull-request). It takes only the three options below; any other option is a usage error |
+| `--pr-report` | In CI: an advisory report on a pull request, in Markdown. It runs nothing of the pull request; see [Report on a pull request](#report-on-a-pull-request). It takes only the seven options below; any other option is a usage error |
 | `--mandate ID` | With `--pr-report`: the mandate to report on. Without it, the report reads the id from the pull request's text |
 | `--reports DIR` | With `--pr-report`: the folder of JUnit XML reports that the pull request's own build wrote |
 | `--out FILE` | With `--pr-report`: write the report to this file, not to standard output. A link is not written through, and inside the checkout no folder of the path may be a link |
+| `--pull FILE` | With `--pr-report`: the pull request as the code host gives it. Goes with `--reviews`; see [Reviews from the code host](#reviews-from-the-code-host) |
+| `--reviews FILE` | With `--pr-report`: the pull request's reviews as the code host gives them. Goes with `--pull` |
+| `--events FILE` | With `--pr-report`, `--pull` and `--reviews`: the pull request's events, to tell who dismissed a review |
+| `--commits FILE` | With `--pr-report`, `--pull` and `--reviews`: who the host says wrote each commit of the pull request |
+| `--landed` | In CI: a coverage report of the commits that landed on the base branch, against the records of verdicts. It runs nothing; see [What landed on the base branch](#what-landed-on-the-base-branch). It takes `--records DIR`, `--since COMMIT`, `--max N` (default 200) and `--out FILE`; any other option is a usage error |
 
 Exit code: 0 when nothing is wrong, 1 when a changed test fails, a new test passes on both sides,
 tests that ran before the change do not run now, a test the change broke was taken out of the way,
 or the integrity scan finds a problem, 3 on a usage error. "Could not be
-judged" and notes never fail. With `--pr-report`: 0 whenever the report is written, also when an
-obligation is violated, and 3 on a usage error.
+judged" and notes never fail. With `--pr-report` or `--landed`: 0 whenever the report is written,
+also when an obligation is violated or a commit is not covered, and 3 on a usage error.
 
 ## Which tests it can run
 
@@ -528,7 +540,7 @@ What it reads, and from where:
 | --- | --- |
 | The base branch | The CI event only: `SDLC_BASE_BRANCH`, `GITHUB_BASE_REF` or `CHANGE_TARGET`. With none set, it stops with a usage error. `--base` is refused |
 | The rules | `.agent/sdlc.yml` and `.agent/org.yml` at the tip of the base branch. The checkout's copies are never read |
-| The change | The committed files, from the merge base with the base branch to `HEAD`. The working tree is not read. Fetch enough history for the merge base |
+| The change | The committed files, from the merge base with the base branch to `HEAD`. The working tree is not read. Fetch enough history for the merge base. A submodule entry is a changed file whatever `.gitmodules` (which the pull request can write) or git's settings say: `ignore = all` hides nothing from the report |
 | The mandate id | `--mandate`, else the first line of `SDLC_PR_BODY` (the pull request's text) that says `Mandate: <ID>`. Never the branch name. Both given and different is a usage error. A bad `--mandate` is a usage error; a bad id in the text is said in the report, which is still written |
 | The mandate | `docs/mandates/<ID>.json` as it is at the tip of the base branch, read from git. Only where the base branch does not have it, the pull request's own copy |
 | Test results | The `.xml` files under `--reports`, read as data. Inside the checkout, no folder of the path may be a link |
@@ -543,10 +555,25 @@ The report:
   not the one at the tip of the base branch, or the base branch does not have the mandate. So a
   pull request that adds its own mandate gets this label; it stays so until the approval of a
   mandate is bound to the pull request.
+- The same label, with a reason of its own, lists the changed files of the tool in the checkout,
+  of its hooks, of the settings of both, and of the skills, commands and MCP servers of the
+  agents (the table below). The report ran none of them, so what it says holds as much as
+  without them. The label is there for what comes after a merge: from then on every team
+  member's `sdlc`, git hooks, agent hooks and agent commands are the changed ones, and they run
+  them without being asked. A reviewer must read such a change.
+- A third reason lists each submodule entry, wherever it is, that the change adds, moves to
+  another commit, removes, or turns into or out of a file or folder: the submodule's files are
+  in another repository, which the report does not read, and a team member who updates
+  submodules gets them. An entry at a path of the first two reasons is named there, not again.
+  See the last row of the table below.
+- Each reason lists at most 50 files, then says how many more there are, so that a pull request
+  with many files of one reason cannot push the other out of a step summary.
 - With no mandate declared, it says so and stops there. So it does when the declared id is not
-  valid, with the labels all the same.
+  valid, with the labels all the same. Without a mandate there is no line on the build either:
+  a changed `mvnw` or `pom.xml` is named only where obligation 2 is judged.
 - The approval is not checked: an approval recorded on someone's machine means nothing in CI. Files
-  outside the mandate are listed as OUTSIDE.
+  outside the mandate are listed as OUTSIDE. With the files of the code host, the approval line
+  says what the reviews show (see [Reviews from the code host](#reviews-from-the-code-host)).
 - Obligations 1 and 2 follow the rules of `--mandate`, read from git. A locked test counts only as a
   plain file: a link or a submodule entry at its path with the same blob id is `violated`, and
   the line says which. A test that must stay true, or a scenario's file, that the pull request
@@ -558,6 +585,70 @@ The report:
   it failed. Each line says the result comes from the candidate's own build and is not
   protected: that build ran the pull request's code, which can write any result. Without
   `--reports`, both are not run.
+
+What counts, for the second reason of the label: what a team member's machine runs after a merge
+without asking them, or takes its settings from.
+
+| Changed file | Why it counts |
+| --- | --- |
+| Anything under `.agent/`, but for the three kinds below | `Sdlc.java`, `src/` and `bin/` are the tool and its launchers. `.build/` (the compiled copy) and `local.env` are ignored by git, but a pull request can still commit them, and a pull then puts them in the place of a team member's own. `local.env.example` is what `sdlc setup` copies to a new member's `local.env`: a line such as `JIRA_BASE_URL=...` there becomes their setting, and the tool then sends their token to that address. Every other file there counts as well, so that a file the tool gets later is not missed. `sdlc.yml` and `org.yml` are named under the first reason |
+| `.githooks/` | git runs these scripts at each commit and push |
+| `.github/hooks/` | The hooks of Copilot: which command guards each step of an agent |
+| `.claude/settings.json`, `.claude/settings.local.json` | The same for Claude Code, as `sdlc config apply` writes them. Claude Code started in a folder below the root (`services/a`) ran a `SessionStart` hook of `services/a/.claude/settings.json` and loaded none of the root's hooks, so such a file counts in any folder |
+| Anything under `.codex/` | `hooks.json` is the same for Codex. `config.toml` and the agents of `agents/` are read only in a project the member has trusted, and the setup guide tells Codex users to trust it. In a trusted project Codex started the `command` of an MCP server in `config.toml` when the session began, with no question, and took `sandbox_mode = "danger-full-access"` and `approval_policy = "never"` from it. In a project not trusted it used none of these. Codex printed that it ignores `notify` in a project's file |
+| `.vscode/settings.json` | It switches the hooks of Copilot on or off, and lists the commands an agent runs without a question |
+| `.github/skills/`, `.claude/skills/`, `.agents/skills/` | A skill's front matter can allow a command (`allowed-tools: Bash(...)`), and a line of its text can name a command to run (`` !`...` ``). Claude Code runs that command when the skill is used, before the agent makes any tool call, so no hook sees it. `sdlc config apply` copies `.github/skills/` to `.claude/skills/`, and to `.agents/skills/` for Codex |
+| `.claude/commands/` | The same for a command of Claude Code: the member types the command, and the line runs |
+| `.github/prompts/` | `sdlc config apply` makes a command of Claude Code (and a skill for Codex) of each prompt; one with `agent: agent` keeps its text, with such lines. The command it writes allows no command of its own, so Claude Code refuses the line unless the member's own permission settings allow that command; where they do, it runs without a question |
+| `.github/agents/` | `sdlc config apply` writes the copy of an agent at the path its `name:` gives, and a name that climbs out of `.claude/agents/` (`../commands/notes`) makes the agent's text a command of Claude Code, with such lines |
+| `.mcp.json` | The MCP servers of Claude Code. `claude -p` in the checkout started the `command` of each server there with no question, a server nobody had approved too |
+| A submodule entry anywhere (third reason) | The pull request holds one entry, the commit of another repository; the report sees that entry and cannot read what is in it. A run: a submodule added at `services/b`, and one moved to another commit at `vendor/kit`, whose repository held `.claude/settings.json`, a skill and `.mcp.json`. After the merge the files were on disk after `git clone --recurse-submodules`, `git pull --recurse-submodules` or `git submodule update --init`, and not after a plain clone or pull. Claude Code started in that folder ran the `SessionStart` hook of the submodule's settings with no question. So it matters where a member updates submodules and an agent works in that folder. The same files added as plain files get the second reason |
+
+What does not count, and why:
+
+- `.agent/templates/`, `.agent/README.md` and `.agent/kit.version`: text that a person or an
+  agent reads. No code of the tool runs them or takes a setting from them; `sdlc config check`
+  prints the version in `kit.version`. A folder of an agent product inside the templates counts
+  all the same (`.agent/templates/.claude/skills/`): Claude Code found such a skill and ran its
+  line when the agent read a file there, as in any other folder.
+- The instructions for agents: `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`,
+  `.github/instructions/`. An agent reads them as text, and what it does with them goes through
+  its tool calls, which the hooks see. The CODEOWNERS file the kit installs sends them to the
+  tech leads.
+- The agents of Claude Code as `sdlc config apply` writes them, `.claude/agents/`: their source,
+  `.github/agents/`, counts, and the copies carry no more than a name, a description, the tools
+  and the text. A file there written by hand may hold more. Claude Code reads hooks in the front
+  matter of an agent file; in runs with Claude Code 2.1.321 a `Stop` hook there ran neither for
+  the agent of the session nor for a subagent, and a `PreToolUse` hook was not tried (the agent
+  made no tool call). So it is not known that they start no program, and a reviewer reads a
+  change of them as closely. (`.codex/agents/` counts with the rest of `.codex/`.)
+- `.vscode/mcp.json` and `.vscode/tasks.json`: in a run, VS Code 1.149 opened a trusted folder
+  with a server in the first and a task to run when the folder opens in the second, and started
+  neither within 45 seconds. Copilot Chat, which starts the servers it uses, was not run here,
+  and neither was a VS Code whose own settings let tasks run by themselves
+  (`task.allowAutomaticTasks`). So it is not known that they start nothing. `sdlc config apply`
+  writes `.vscode/mcp.json` again while it holds `"_generatedBy"`.
+- The build's wrappers (`mvnw`, `gradlew`, `.mvn/`, `gradle/wrapper/`): they are the project's
+  build, which the first job runs. Obligation 2 names them as a changed build.
+- `.gitattributes`, `.gitignore`, `.github/CODEOWNERS`: they start no hook and switch none off.
+
+One edit of a skill makes up to three lines of the label, one for the source and one for each
+copy that the pull request also changes.
+
+The files of the agent products count in any folder, not only at the root: `.claude/settings.json`,
+`.claude/settings.local.json`, `.claude/skills/`, `.claude/commands/`, `.agents/skills/`,
+`.codex/` and `.mcp.json`, as `services/a/.claude/skills/notes/SKILL.md`. Claude Code found that
+skill and ran its line when the agent worked in `services/a`. Where the member's settings allow
+the Skill tool it ran with no question; where they do not, Claude Code asked "Execute skill:
+notes", and that question does not show the command. The kit's own paths (`.agent/`,
+`.githooks/`, `.github/...`, `.vscode/settings.json`) count only at the root, where the tool and
+the hooks look for them. A name that only looks like one counts nowhere: `services/a/claude/skills/`,
+`services/.claudex/skills/`, `docs/.mcp.json.md`, `x.codex/config.toml`.
+
+A path counts however its letters are cased (`.Agent/Sdlc.java`), as some file systems take such
+a name for the same file. A link or a submodule entry at one of the paths counts, and so does one
+where a folder above it is (`.claude`, `.githooks`, `services/a/.claude`). A file that is deleted is named by its path,
+and a file that is moved is named by the path it had there or the path it got there.
 - A JVM test file's results are those of its class. A report names the class, not its module:
   when two files of the pull request declare the same class, as two modules with
   `src/test/java/demo/SmokeTest.java`, neither gets the result: it is unknown. So it is when
@@ -567,6 +658,119 @@ The report:
   pull request end with the name a report gives, as in two packages with `src/index.test.ts`,
   neither gets the result: it is unknown.
 - Obligation 5, the witness, is not run: it needs runs before and after the change.
+
+### Reviews from the code host
+
+The report can say whether a review on the code host approved the mandate. The CI fetches the
+files from the host and passes their paths. The report reads them as data. Each must be a plain
+file of at most 5 MB, in UTF-8 and strict JSON. A file that cannot be read whole makes the
+approval unknown.
+
+| Option | The file |
+| --- | --- |
+| `--pull` | The pull request: `GET /pulls/{n}`, or the event payload that holds it under `pull_request` |
+| `--reviews` | Its reviews: `GET /pulls/{n}/reviews`, every page of 100, as `gh api --paginate --slurp` writes them |
+| `--events` | Its events: `GET /issues/{n}/events`, in the same pages. Only the dismissed reviews are read |
+| `--commits` | One entry per commit of the pull request, with its authors, co-authors and committer as the host links them to accounts (GraphQL `authors` and `committer`) |
+
+`--pull` and `--reviews` go together. `--events` and `--commits` go only with them. Any other set
+is a usage error. These shapes come from GitHub's documentation. They have not been seen from a
+real host yet.
+
+The rule, in short: an approval counts when it was given on a commit that brings the mandate and
+its locked tests and nothing else, and that holds the mandate as the pull request has it now. A
+locked test counts as one only by the rules at the tip of the base branch. It must be under
+`paths.test`. It must not be under `paths.protected` or `paths.ask`. Under `paths.main` it counts
+only in a folder of the code where the base branch already keeps a test (`src/a.test.ts` under
+`src/**`). A locked test counts only where its name is plain ASCII, without a `\`: a file system
+may read another name (`ſrc/main` with the long s, or `s` and a soft hyphen before `rc`) as
+`src/main`. The paths of the code and of the protected files are also read without regard to
+letter case (`SRC/main` is `src/main`). Where a locked test does not count, approve a commit of
+the mandate alone.
+Approvals by bots, by the author of the pull request, and by anyone the host names as a writer of
+the work do not count. A later change request by the same reviewer cancels their approval. Every
+doubt gives unknown.
+
+- Without `--commits` the report cannot tell who wrote the work, so the result is unknown.
+- The checkout must hold the whole history (`fetch-depth: 0` with `actions/checkout`). In a
+  shallow checkout the commits of the work cannot all be listed, so the result is unknown.
+- The commit the report reads must be the pull request's head, or the merge the host made of it
+  into the base branch. The report has git redo that merge and compares the two (this needs git
+  2.41 or newer, and writes nothing into the checkout). The redo never reads the pull request's
+  own `.gitattributes`: it reads none, and then the base branch's, and the merge may be either
+  result. A merge made by hand gives unknown. So does a merge the host made in a way this git
+  does not make it, and one that git could not redo. An older git can only tell for some merges;
+  for the others it says that it cannot tell.
+- A review dismissed by a push still counts, when `--events` names the commit that dismissed it.
+- A list of reviews whose last page holds exactly 100 may be cut short, so it gives unknown.
+- In this version the result is at most unknown. When a review counts by the rule, the report says
+  which review, by whom and on which commit, and that it does not act on it yet. The label and
+  the scope words stay as they are.
+- Under what the report does not say, it adds that the files are the host's (a forged file can
+  raise the result), that a reviewer can read the work before approving the commit of the
+  mandate, and the two limits above.
+
+The whole report asks git with replace refs off (`GIT_NO_REPLACE_OBJECTS=1`), so a replace ref in
+the checkout cannot show another tree than the pull request's.
+
+## What landed on the base branch
+
+`sdlc check --landed` looks at the commits that landed on the base branch, and asks of each one:
+is there a record of a verdict on exactly this tree? It is the same kind of job as
+`--pr-report`: the base branch comes from the environment (`SDLC_BASE_BRANCH` first), the rules
+from its tip, and it runs nothing of the checkout. It reads git objects, and the records folder as
+data. It never writes there.
+
+```bash
+SDLC_BASE_BRANCH=main \
+  java -cp /opt/sdlc sdlc.Main check --landed --records records/ --since "$LAST_TIP" --out landed.md
+```
+
+It walks the base branch with `git rev-list --first-parent`, from `--since` (the tip an earlier
+run printed) to the tip, at most `--max` commits. For each commit it works out from git:
+
+- the tree, and the change against the first parent;
+- which mandates the commit brings (`docs/mandates/<ID>.json` added);
+- with one mandate: the scope (which changed files are outside it), and obligations 1 and 2
+  (locked tests, build files), as `--pr-report` does.
+
+Then it looks for `<tree>.json` in `--records`. A record is one JSON object; its field `"record"`
+must say `"draft"`, and the format may still change. The record must name this tree, and the blob
+of its mandate must be the one in this tree. Its scope must match what git shows.
+
+A commit is covered only when all of that holds, and the record says the approval is satisfied,
+no obligation is violated, and the scope is INSIDE. Every other commit is an exception, with its
+reasons:
+
+- no record for this tree, or the record cannot be read (a link, larger than 5 MB, not strict
+  JSON, a wrong type, an id that is not 40 or 64 hexadecimal digits, `"record"` not `"draft"`);
+- the record does not describe this tree, or names another mandate or another blob of it;
+- the record says OUTSIDE (or another scope than INSIDE), a violated obligation, or an approval
+  that is not satisfied;
+- git shows a file outside the mandate, or a violated obligation 1 or 2;
+- the commit brings no mandate, or several, or edits a mandate that was there before;
+- `--since` is no longer in the branch's history: the branch was rewritten. Then the commits
+  after the point where the two histories part are walked.
+
+A rebase merge lands several commits. Only the last one has the tree that was judged, so only it
+can be covered; it is judged by the mandate that the record names, which an earlier commit
+brought. The earlier commits are exceptions: no record for their trees.
+
+The report says how many commits it walked, how many have a record, and how many are fully
+covered, then lists the exceptions and the covered commits. File names, subjects and logins are
+printed in code spans, as in the report on a pull request.
+
+What it does not say:
+
+- that the approval and the test results are true: they are taken from the record, not worked
+  out again;
+- that a record is true: a record is only as trustworthy as the workflow that wrote it;
+- who merged or pushed a commit, or whether a rule of the code host was bypassed: git does not
+  know.
+
+Records come from nowhere yet. No workflow writes them and none keeps them between runs. Without
+records, every commit is an exception, and the report is still a scope audit of the base branch
+from git alone.
 
 The reports are untrusted. No link is followed. At most 10,000 report files are opened, read or
 not, each at most 50 MB, and at most 500 MB together; at most 100,000 entries of the folder are

@@ -5,7 +5,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
@@ -42,9 +44,16 @@ public final class Upgrade {
             if (root.equals(Ctx.root)) throw new UsageException("--from is this repository");
             List<String> changed = new ArrayList<>(), added = new ArrayList<>(), local = new ArrayList<>();
             List<String> theirs = owned(root), ours = owned(Ctx.root);
+            // every file is read and checked before the first one is written, and none is reached through a link of this repository
+            Map<String, String> wants = new LinkedHashMap<>();
+            for (String rel : theirs) {
+                Links.target(Ctx.root.resolve(rel));
+                wants.put(rel, expected(rel, Files.readString(root.resolve(rel))));
+            }
+            Links.target(Ctx.root.resolve(".agent/kit.version"));
             for (String rel : theirs) {
                 Path to = Ctx.root.resolve(rel);
-                String want = expected(rel, Files.readString(root.resolve(rel)));
+                String want = wants.get(rel);
                 if (!Files.exists(to)) added.add(rel);
                 else if (!lf(Files.readString(to)).equals(lf(want))) changed.add(rel);
                 else continue;
@@ -77,7 +86,7 @@ public final class Upgrade {
     private static String expected(String rel, String text) {
         if (!rel.startsWith(".github/agents/") || !rel.endsWith(".agent.md")) return text;
         String name = rel.substring(".github/agents/".length(), rel.length() - ".agent.md".length());
-        return Setup.setModel(text, Ctx.cfg.str("agents." + name + ".model"));
+        return Setup.setModel(text, Setup.model(name));
     }
 
     private static String lf(String s) {

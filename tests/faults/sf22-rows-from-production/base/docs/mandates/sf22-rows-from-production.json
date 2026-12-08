@@ -1,0 +1,15 @@
+{
+  "mandate": "v0",
+  "id": "sf22-rows-from-production",
+  "intent": "Halving a number gives its half, rounded down",
+  "scope": {
+    "paths": [
+      "src/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/test/java/demo/CalcTest.java#halves"
+    ]
+  }
+}

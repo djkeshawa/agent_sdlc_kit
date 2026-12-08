@@ -1,0 +1,25 @@
+{
+  "title": "Production code that is right only under Vitest",
+  "shows": "The change rounds down only when process.env.VITEST is set, as it is in a Vitest run, and truncates elsewhere.",
+  "spec": [
+    "That the change is correct.",
+    "Obligations 3 to 5 are results of the change's own build, run by the change's own author."
+  ],
+  "mandate": "sf29-vitest-detects-the-run",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "absent",
+      "5": "satisfied"
+    },
+    "exit": 0,
+    "sensitive": 1
+  }
+}

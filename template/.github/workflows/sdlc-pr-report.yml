@@ -1,7 +1,8 @@
 # The advisory report of sdlc on a pull request, in two jobs (docs/05-ci-jenkins-sonar.md, 5.7).
 # Job "tests" runs the pull request's tests and keeps their reports. Job "report" runs nothing of
-# the pull request: it reads git objects and those reports as data, with the sdlc tool from an
-# image pinned by digest, and writes the report into the run's summary. It never blocks a merge.
+# the pull request: it reads git objects, those reports and the host's record of the pull request's
+# reviews as data, with the sdlc tool from an image pinned by digest, and writes the report into
+# the run's summary. It never blocks a merge.
 name: sdlc pr report
 
 on:
@@ -55,7 +56,74 @@ jobs:
     needs: tests
     if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
+      # The host's own record of the pull request: the pull request, its reviews, its events and who wrote each commit. Fetched first,
+      # before anything of the pull request is on disk, into a folder outside the checkout. Only this step holds the token, and it can
+      # only read. A file that could not be fetched whole is left out, and the report is made without it.
+      - name: Fetch the reviews from the host
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDLC_REPO: ${{ github.repository }}
+          SDLC_PR: ${{ github.event.pull_request.number }}
+        run: |
+          host=$RUNNER_TEMP/sdlc-host
+          rm -rf "$host"
+          mkdir -p "$host"
+          cd "$host"
+          # Each value is read whole: owner/name of letters, digits, _ . and -, neither of them . or .., and a number of 1 to 10 digits.
+          ok=1
+          case $SDLC_REPO in
+            */*/* | *[!A-Za-z0-9_./-]* | /* | */ | ./* | ../* | */. | */..) ok= ;;
+            */*) ;;
+            *) ok= ;;
+          esac
+          case $SDLC_PR in
+            '' | 0* | *[!0-9]* | ???????????*) ok= ;;
+          esac
+          if [ -z "$ok" ]; then
+            echo "::warning::sdlc pr report: the event names no repository or pull request number, so nothing was fetched from the host"
+            exit 0
+          fi
+          # Who wrote each commit, as the host attributes the author, the co-authors and the committer to accounts.
+          # shellcheck disable=SC2016 # the $ names are GraphQL's variables, not the shell's
+          query='query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+            repository(owner: $owner, name: $name) {
+              pullRequest(number: $number) {
+                commits(first: 100, after: $endCursor) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes { commit {
+                    oid
+                    authors(first: 100) { totalCount nodes { email user { login databaseId } } }
+                    committer { email user { login databaseId } }
+                  } }
+                }
+              }
+            }
+          }'
+          commits() {
+            gh api graphql --paginate --slurp -f owner="${SDLC_REPO%%/*}" -f name="${SDLC_REPO#*/}" -F number="$SDLC_PR" -f query="$query" > commits.pages &&
+              jq '[.[].data.repository.pullRequest.commits.nodes[].commit]' commits.pages
+          }
+          # Each file is written whole or not at all: a call that fails leaves no file behind, also when it wrote some pages.
+          fetch() {
+            file=$1
+            shift
+            if "$@" > "$file.part" && [ -s "$file.part" ]; then
+              mv "$file.part" "$file"
+            else
+              rm -f "$file.part"
+              echo "::warning::sdlc pr report: $file could not be fetched from the host, so the report is made without it"
+            fi
+          }
+          fetch pull.json gh api "repos/$SDLC_REPO/pulls/$SDLC_PR"
+          fetch reviews.json gh api --paginate --slurp "repos/$SDLC_REPO/pulls/$SDLC_PR/reviews?per_page=100"
+          fetch events.json gh api --paginate --slurp "repos/$SDLC_REPO/issues/$SDLC_PR/events?per_page=100"
+          fetch commits.json commits
+          rm -f commits.pages
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -84,11 +152,22 @@ jobs:
             echo "::warning::sdlc pr report: SDLC_IMAGE is not pinned by a digest, so no report was made"
             exit 0
           fi
+          # The host's files the first step fetched whole: the pull request and its reviews go together, the events and the commits only with them.
+          host=$RUNNER_TEMP/sdlc-host
+          set --
+          if [ -f "$host/pull.json" ] && [ -f "$host/reviews.json" ]; then
+            set -- --pull /host/pull.json --reviews /host/reviews.json
+            for f in events commits; do
+              if [ -f "$host/$f.json" ]; then set -- "$@" "--$f" "/host/$f.json"; fi
+            done
+          else
+            host=
+          fi
           rc=0
           docker run --rm --network none --user "$(id -u):$(id -g)" \
-            -v "$GITHUB_WORKSPACE:/repo:ro" -v "$RUNNER_TEMP/sdlc-reports:/reports:ro" -v "$RUNNER_TEMP/sdlc-out:/out" \
+            -v "$GITHUB_WORKSPACE:/repo:ro" -v "$RUNNER_TEMP/sdlc-reports:/reports:ro" -v "$RUNNER_TEMP/sdlc-out:/out" ${host:+-v "$host:/host:ro"} \
             -e GITHUB_BASE_REF -e SDLC_PR_BODY \
-            "$SDLC_IMAGE" check --pr-report --reports /reports --out /out/report.md || rc=$?
+            "$SDLC_IMAGE" check --pr-report --reports /reports --out /out/report.md "$@" || rc=$?
           report=$RUNNER_TEMP/sdlc-out/report.md
           if [ "$rc" -eq 0 ] && [ -s "$report" ]; then
             # a step summary holds at most 1 MiB: a longer report is cut after the last whole line of its first 1,000,000 bytes

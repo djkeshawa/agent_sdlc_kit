@@ -61,6 +61,20 @@ final class MandateVerdict {
             + "(?:org/junit|junit/framework|org/opentest4j|org/hamcrest|org/assertj|org/mockito|org/testng)/.+");
     static final String SHADOWS = "a class in the package of a test library, which stands before the library's own class in the test run";
 
+    // The lists read without regard to letter case, as a file system that ignores it reads a name: upper and lower case of Unicode, so that a long s
+    // or a Kelvin sign counts as the plain letter does. A changed path that is on a list only so makes obligation 2 unknown: on such a machine it
+    // is the build file, and the check cannot tell which machine runs the tests. Gradle's names are compared so already (GradleBuilds.NAMED).
+    private static final Pattern BUILD_ANY = Pattern.compile(BUILD.pattern(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final Pattern SHADOW_ANY = Pattern.compile(SHADOW.pattern(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final Pattern AS_FOLDER_ANY = Pattern.compile(AS_FOLDER.pattern(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    static final String OTHER_CASE = "a name of the list of build files in another letter case: a machine whose file system ignores letter case reads it as "
+            + "the build file, and this check cannot tell which machine runs the tests";
+    private static final String IGNORES_CASE = " on a machine whose file system ignores letter case";
+
+    private static boolean anyCase(String path) {
+        return BUILD_ANY.matcher(path).matches() || SHADOW_ANY.matcher(path).matches();
+    }
+
     static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout) {
         String id = opt.get("mandate");
         Mandate.requireId(id);
@@ -106,6 +120,7 @@ final class MandateVerdict {
             java.util.regex.Matcher at = FOLDER.matcher(n);
             return at.matches() ? at.group(1) : null;
         });
+        LinkedNames.Found folded = LinkedNames.of(change, MandateVerdict::anyCase, n -> null);
         LinkedNames.Found named = NamedFiles.of(change);
         List<String> build = new ArrayList<>(), maybe = new ArrayList<>();
         for (Change.File f : change.files) {
@@ -117,17 +132,20 @@ final class MandateVerdict {
             else if (in != null) build.add(p + " (" + in.why() + ")");
             else if (linked.listed().containsKey(p)) build.add(linked.listed().get(p));
             else if (named.listed().containsKey(p)) build.add(named.listed().get(p));
+            else if (anyCase(p)) maybe.add(p + " (" + OTHER_CASE + ")");
+            else if (folded.listed().containsKey(p)) maybe.add(inOtherCase(folded.listed().get(p)));
             else if (perhaps != null) maybe.add(p + " (" + perhaps.why() + ")");
             else if (unread != null) maybe.add(p + " (in a folder with a build of its own, which may be the build that " + unread.settings() + " includes with "
                     + unread.call() + ": this check cannot read that as a folder)");
             else if (linked.maybe().containsKey(p)) maybe.add(linked.maybe().get(p));
             else if (named.maybe().containsKey(p)) maybe.add(named.maybe().get(p));
         }
-        for (Map.Entry<String, String> e : folders(change).entrySet()) {
+        for (Map.Entry<String, String> e : folders(change, false).entrySet()) {
             int at = build.indexOf(e.getKey());
             if (at >= 0) build.set(at, e.getKey() + " (" + e.getValue() + ")");
             else build.add(e.getKey() + " (" + e.getValue() + ")");
         }
+        for (Map.Entry<String, String> e : folders(change, true).entrySet()) maybe.add(e.getKey() + " (" + e.getValue() + IGNORES_CASE + ")");
         build.addAll(linked.others(true));
         maybe.addAll(linked.others(false));
         build.addAll(named.others(true));
@@ -139,16 +157,22 @@ final class MandateVerdict {
         return new FromGit(lines, buildState, !build.isEmpty(), build.isEmpty() && !maybe.isEmpty() && named.unknown().containsAll(maybe));
     }
 
+    // What LinkedNames says of a path that links give a name of the list in another letter case, with why that is not certain.
+    private static String inOtherCase(String said) {
+        return said.substring(0, said.length() - 1) + ", " + OTHER_CASE + ")";
+    }
+
     // Each folder above a changed file whose name is one of AS_FOLDER and that is a folder in one commit and not in the other, with what the change
-    // made of it.
-    private static Map<String, String> folders(Change change) {
+    // made of it. otherCase: the folders whose name is one of AS_FOLDER only when letter case is ignored, in place of those.
+    private static Map<String, String> folders(Change change, boolean otherCase) {
         Map<String, String> out = new java.util.LinkedHashMap<>();
         Set<String> seen = new java.util.HashSet<>();
         for (Change.File f : change.files) {
             String p = f.path();
             for (int slash = p.indexOf('/'); slash > 0; slash = p.indexOf('/', slash + 1)) {
                 String folder = p.substring(0, slash);
-                if (!AS_FOLDER.matcher(folder).matches() || !seen.add(folder)) continue;
+                boolean exact = AS_FOLDER.matcher(folder).matches();
+                if ((otherCase ? exact || !AS_FOLDER_ANY.matcher(folder).matches() : !exact) || !seen.add(folder)) continue;
                 Entry before = entryAt(change.base, folder), after = entryAt(change.head, folder);
                 boolean was = before != null && before.type().equals("tree"), is = after != null && after.type().equals("tree");
                 if (was == is) continue;

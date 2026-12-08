@@ -171,6 +171,22 @@ class H(BaseHTTPRequestHandler):
         if path == "/__gh/file":
             f = S["files"].get(q.get("ref", ""))
             return self.send(None, 200, text=f) if f is not None else self.send({"message": "Not Found"}, 404)
+        # the host's record of one pull request, for the fetch step of the report workflow: set by the test, read by the fake gh page by page
+        if path == "/__gh/host" and m == "POST":
+            S["host"], S["host_calls"] = data, []
+            return self.send({})
+        if path == "/__gh/host":
+            h, kind, page, per = S.get("host") or {}, q.get("kind", ""), int(q.get("page", "1")), int(q.get("per_page", "30"))
+            S.setdefault("host_calls", []).append([kind, page, per])
+            if q.get("repo") != h.get("repo") or q.get("number") != str(h.get("number")) or kind not in h:
+                return self.send({"message": "Not Found"}, 404)
+            if h.get("fail", {}).get(kind) == page:
+                return self.send({"message": "Server Error"}, 502)
+            if kind in h.get("empty", []):
+                return self.send(None, text="")
+            if kind == "pull":
+                return self.send(h["pull"])
+            return self.send({"items": h[kind][(page - 1) * per:page * per], "next": page * per < len(h[kind])})
         if path == "/__gh/checks":
             head = q.get("head", "")
             if S.get("ci_auto") and head and S["prs"]:

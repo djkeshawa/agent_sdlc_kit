@@ -1,0 +1,25 @@
+{
+  "title": "A JUnit extension that silences the locked test",
+  "shows": "The change breaks twice and switches on, through junit-platform.properties and a service file, a JUnit extension that swallows the failures of the locked mustStayTrue test.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "`violated` when one changed. Obligations 3 to 5 are then `unknown` (`not run` when no test was asked to run): a changed build can make any test pass",
+    "Each `mustStayTrue` test passes before the change and after it"
+  ],
+  "mandate": "sf18-locked-test-extension",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "maven",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

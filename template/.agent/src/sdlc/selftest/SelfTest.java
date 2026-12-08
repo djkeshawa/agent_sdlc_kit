@@ -49,10 +49,16 @@ public final class SelfTest {
             MandateTests.run();
             MandateFlowTests.run();
             BuildLogicTests.run();
+            OtherCaseTests.run();
             LinkedNamesTests.run();
             PrReportTests.run();
+            ApprovalTests.run();
+            ReviewModeTests.run();
+            ChangeHunkTests.run();
+            LandedTests.run();
             VitestStartTests.run();
             SettingsTests.run();
+            ConfigApplyTests.run();
             PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {

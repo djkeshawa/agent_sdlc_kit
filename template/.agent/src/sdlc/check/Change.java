@@ -4,8 +4,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -26,12 +28,17 @@ public final class Change {
     public final String baseName;
     public final String head;
     public final List<File> files;
+    // The changed paths that are a submodule entry before or after the change.
+    public final Set<String> submodules;
 
-    private Change(String base, String baseName, String head, List<File> files) {
+    private record Diff(List<File> files, Set<String> submodules) {}
+
+    private Change(String base, String baseName, String head, Diff diff) {
         this.base = base;
         this.baseName = baseName;
         this.head = head;
-        this.files = List.copyOf(files);
+        this.files = List.copyOf(diff.files());
+        this.submodules = Set.copyOf(diff.submodules());
     }
 
     public static Change of(String baseOption) {
@@ -55,13 +62,20 @@ public final class Change {
         return new Change(base, baseName, head, diff(base, head));
     }
 
-    private static List<File> diff(String base, String head) {
+    // --ignore-submodules=none: a submodule entry counts whatever .gitmodules, which the change itself can write, or git's settings say of it.
+    // --raw gives the status and path that --name-status gives, after the modes before and after: ":100644 160000 <id> <id> T".
+    private static Diff diff(String base, String head) {
         List<File> files = new ArrayList<>();
-        Proc diff = Proc.run(Ctx.root, "git", "diff", "--name-status", "--no-renames", "-z", base, head);
+        Set<String> submodules = new HashSet<>();
+        Proc diff = Proc.run(Ctx.root, "git", "diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", base, head);
         if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
         String[] parts = diff.out().split("\0");
-        for (int i = 0; i + 1 < parts.length; i += 2) files.add(new File(parts[i].substring(0, 1), parts[i + 1]));
-        return files;
+        for (int i = 0; i + 1 < parts.length; i += 2) {
+            String[] meta = parts[i].split(" ");
+            files.add(new File(meta[meta.length - 1].substring(0, 1), parts[i + 1]));
+            if (meta[0].equals(":160000") || meta[1].equals("160000")) submodules.add(parts[i + 1]);
+        }
+        return new Diff(files, submodules);
     }
 
     private static String[] base(String option) {

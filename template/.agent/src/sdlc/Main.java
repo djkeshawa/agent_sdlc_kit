@@ -69,7 +69,9 @@ public final class Main {
             check [--base REF] [--runs N] [--no-run]   the change in front of you, nothing to configure: its tests before and after it
             check --mandate <ID>                 the change against its mandate: inside it or not, and what is known
             check --pr-report [--mandate <ID>] [--reports DIR] [--out FILE]   in CI: an advisory report on a pull request; runs nothing of it
+                  [--pull FILE --reviews FILE [--events FILE] [--commits FILE]]   the host's files: whether a review approved the mandate
             check --since 30d [--max N]          the same, replayed over the recent commits of this branch
+            check --landed [--records DIR] [--since COMMIT] [--max N] [--out FILE]   in CI: each commit that landed on the base branch, against the records of verdicts
             check --stop-hook                    for an agent's Stop hook: keeps the agent working while a new test proves nothing
             mandate check|show <ID>              what one change may do (docs/mandates/<ID>.json): is it valid | print it as a card
             mandate draft <ID>                   finish a drafted mandate (version, id, locked tests' blob ids) and check it; never approves
@@ -154,9 +156,9 @@ public final class Main {
         return code;
     }
 
-    // sdlc check --pr-report reads its settings at the tip of the base branch only, never the checkout's.
+    // sdlc check --pr-report and --landed read their settings at the tip of the base branch only, never the checkout's.
     private static boolean prReport(String[] args) {
-        return args[0].equals("check") && Arrays.asList(args).contains("--pr-report");
+        return args[0].equals("check") && (Arrays.asList(args).contains("--pr-report") || Arrays.asList(args).contains("--landed"));
     }
 
     private static HookFormat hookFormat(String[] args) {
