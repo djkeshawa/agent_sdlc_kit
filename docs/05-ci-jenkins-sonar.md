@@ -238,7 +238,7 @@ folder read-only in the container and passes the files it finds.
 `actions/checkout`, in `$RUNNER_TEMP`, so nothing of the pull request is on disk while the token
 is in its environment. The token is in that step's `env:` as `GH_TOKEN`, and a step's `env:` is
 its own: no later step has it, and the container never gets it. `sdlc selftest` checks this order:
-the token may be named there and nowhere else, and only while no other part of the job names a
+the token may be named there and nowhere else, not even in a comment, and only while no other part of the job names a
 token. The job's `runs-on` is not counted as such a part: it holds names of runners, which are
 yours to choose (an expression in it is still read like any other).
 
@@ -321,18 +321,34 @@ reads this file where it is installed and fails when any other part of that job 
 the kit's (it compares a digest of the job, with line ends made the same, so a Windows checkout
 gives the same result). For the rest of the file it checks:
 
-- GitHub reads the file as the check reads it: outside a `|` or `>` block, no line holds a
-  backslash after a double quote, as in `"${{ github.\x74oken }}"` (the check does not decode
-  such escapes, GitHub does: write the value in a `|` block, in single quotes, or without the
-  escape); no line ends with a carriage return alone or another line break than `\n`; and no
-  line `---` or `...` starts a second document;
+- the file holds none of the text that the check's YAML reader reads otherwise than GitHub.
+  Outside a `|` or `>` block, no line holds a backslash after a double quote, as in
+  `"${{ github.\x74oken }}"`: GitHub decodes the escapes of a double-quoted value, while the
+  check's reader turns `\n` and `\t` into characters and drops the backslash of any other, so it
+  reads `x74oken` there. The check refuses such a backslash anywhere on the line, also in a value
+  in single quotes or in a comment after the value. And no key or value in quotes opens without
+  closing on its own line: GitHub reads such a value on over the next lines, also a line that
+  starts with `#`, which the check's reader takes as a comment. Write such a value as a `|`
+  block. No line break but `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And
+  no line `---` or `...`, also not inside a block: the check's reader drops such a line, where
+  GitHub ends the document (at the start of a line) or keeps it as a line of the block's text;
+- the file's text as written, comments too, is searched, and each name found is looked up where
+  the check's reader puts it: no secret (`secrets`, in any case) anywhere, and no whole `github`
+  context in a `${{ }}` (read to its end as GitHub reads it, over lines) or on an `if:` line; the
+  token (`github.token`, `github['token']`) only on the line `GH_TOKEN: ${{ github.token }}` that
+  the reader reads as the `env:` of the report job's first step; `GH_TOKEN` and `GITHUB_TOKEN`
+  in no comment, and in the report job only on that line and in its `runs-on`; and the pull
+  request's text or title (`pull_request.body`, `pull_request.title`, in any case) only as the
+  value of a variable of an `env:`. A name in a comment, on a line the reader drops, or in a
+  value it reads otherwise than GitHub is refused, with its line: reword the comment. The word
+  GitHub in a comment is not such a name;
 - it runs on `pull_request` only, never on `pull_request_target`;
 - the token is `contents: read` and nothing more, and no job asks for more than read;
 - the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
 - no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case),
   `github.token`, or the whole `github` context, which holds the token (`toJSON(github)`,
   `github.*`, `github[...]`); an expression is read to its end as GitHub reads it, also past a
-  `}}` inside a 'string'. No job has `secrets: inherit`. One exception: `GH_TOKEN: ${{ github.token }}`
+  `}}` inside a 'string'. No key holds a `${{ }}` expression. No job has `secrets: inherit`. One exception: `GH_TOKEN: ${{ github.token }}`
   in the `env:` of the report job's first step, only while that step is a script, the job's
   checkout comes after it, and no other part of the report job but its `runs-on` names a token
   (`GH_TOKEN`, `GITHUB_TOKEN`, `github.token`);
@@ -346,7 +362,9 @@ gives the same result). For the rest of the file it checks:
 - no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
   step only through `env:`.
 
-What it cannot check: it reads the file, it does not run GitHub. Whether the pinned commits
+What it cannot check: it reads the file, it does not run GitHub. It reads the file with the
+kit's own YAML reader, which knows less of YAML than GitHub's: the text that reader is known to
+read otherwise is refused by the first two rules above, not read as GitHub reads it. Whether the pinned commits
 exist, whether the runner and the image are what the file names, what your own test command
 does, and anything set outside the file (repository settings, rulesets) are not seen by it.
 An action of the tests job can get the token without the file naming it: `actions/github-script`,

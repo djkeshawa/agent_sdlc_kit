@@ -13,5 +13,9 @@
 # and the part of a change, the 88 of check --landed, the 23 of a build file's name in another
 # letter case and the 10 of the fetch step, which need no node), below the floor: the floor
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
-# tests. One line with digits only.
-3255
+# tests. Then 40 more of the report workflow's lint (3280 to 3320 measured, not as root, on
+# 2026-12-08): the rule that reads the file's text, comments too, its planted faults and allowed
+# changes, quoted values over lines, NEL, LS and PS, a line ..., a key that is an expression,
+# the token and the whole context in capitals, and a rule outside RULES that catches nothing
+# (these need no node; without node 3145 run). One line with digits only.
+3295

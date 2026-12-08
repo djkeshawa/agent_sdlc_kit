@@ -461,6 +461,16 @@ def _pr_workflow_run(workflow, build, work, port):
     check("pr workflow: a repository from the event that is not owner/name, read whole, also ../.. and one with a line break, fetches nothing",
           all(refused(**{"github.repository": r}) for r in repos), str([r for r in repos if not refused(**{"github.repository": r})]))
 
+    def accepted(repo, number):
+        """Whether the fetch step, given this repository and number of the event, fetches the host's four files whole and warns of nothing."""
+        codes, _, _ = job(WF_DIGEST, workspace=ws9, text_of_pr=honest, host=dict(record(9, commits9, head9), repo=repo, number=number),
+                          event={"github.repository": repo}, fetch_only=True)
+        return codes[0][0] == 0 and "::warning::" not in codes[0][1] and fetched() == ["commits.json", "events.json", "pull.json", "reviews.json"]
+
+    good = [("acme_co/shop_2", 9), ("acme-co/shop-2", 9), ("acme.co/shop.js", 9), ("Acme9/Shop", 1234567890)]
+    check("pr workflow: a repository with _, - or . in its owner and its name, and a number of 10 digits, fetch the host's four files",
+          all(accepted(r, n) for r, n in good), str([g for g in good if not accepted(*g)]))
+
     commits10, head10, ws10 = pull_request(10, 101)
     big = record(10, commits10, head10, comments=149, labels=120)
     codes, out, calls = job(WF_DIGEST, workspace=ws10, text_of_pr=honest, host=big)
