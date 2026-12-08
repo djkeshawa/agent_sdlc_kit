@@ -64,7 +64,7 @@ final class SettingsTests {
         for (String format : List.of("copilot", "claude", "codex")) {
             main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", format);
             refused &= code == 2 && out.contains("\"permissionDecision\":\"deny\"") && out.contains("Refused by project guardrail: the guard failed (")
-                    && out.contains("Ask a human to run: java .agent/Sdlc.java selftest") && err.startsWith("Refused by project guardrail: the guard failed (");
+                    && out.contains("Ask a human to fix .agent/sdlc.yml at line 1") && !out.contains("selftest") && err.startsWith("Refused by project guardrail: the guard failed (");
         }
         check("settings: with an sdlc.yml that is not valid the guard refuses every tool call, with exit 2, in each agent's format", refused);
         boolean ignored = true;
@@ -102,7 +102,7 @@ final class SettingsTests {
 
     private static void hooks(Path repo) throws IOException {
         Files.writeString(repo.resolve(".agent/sdlc.yml"), BROKEN);
-        String reason = "Refused by project guardrail: the guard failed (" + SAID + "). Ask a human to run: java .agent/Sdlc.java selftest";
+        String reason = "Refused by project guardrail: the guard failed (" + SAID + "). Ask a human to fix .agent/sdlc.yml at line 1";
         for (String format : List.of("copilot", "claude")) {
             main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", format);
             check("settings: the guard's refusal for " + format + " names an sdlc.yml that is not valid and its line, with no exception's name",
@@ -121,6 +121,13 @@ final class SettingsTests {
         main(repo, "", "status");
         check("settings: an org.yml that is not valid is named by its own path, with its own line",
                 code == 3 && err.equals("error: .agent/org.yml is not valid: YAML line 2: expected , or ] in a list: lld: [required\n") && out.isEmpty());
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: the guard asks a human to fix an org.yml that is not valid at its line", code == 2
+                && err.equals("Refused by project guardrail: the guard failed (.agent/org.yml is not valid: YAML line 2: expected , or ] in a list: lld: [required). "
+                        + "Ask a human to fix .agent/org.yml at line 2\n"));
+        check("settings: a guard that fails for another cause asks a human to run the self test",
+                Main.advice(new IllegalStateException(".agent/sdlc.yml is not valid: YAML line 1: x")).equals("Ask a human to run: java .agent/Sdlc.java selftest")
+                && Main.advice(new StackOverflowError()).equals("Ask a human to run: java .agent/Sdlc.java selftest"));
         Files.writeString(rules, BROKEN);
         main(repo, "", "status");
         check("settings: where both files are not valid, sdlc.yml is the one named", code == 3 && err.equals("error: " + SAID + "\n"));
@@ -173,7 +180,8 @@ final class SettingsTests {
                 code == 0 && err.equals("[sdlc] hook error (ignored): " + said + "\n") && out.isEmpty());
         main(repo, "", "git-hook", "pre-commit");
         check("settings: an sdlc.yml " + what + " is one line of printable signs from a git hook", code == 1 && err.equals("[sdlc] hook error (ignored): " + said + "\n") && out.isEmpty());
-        String reason = "Refused by project guardrail: the guard failed (" + said + "). Ask a human to run: java .agent/Sdlc.java selftest";
+        String advice = said.startsWith(".agent/sdlc.yml is not valid: YAML line 1: ") ? "Ask a human to fix .agent/sdlc.yml at line 1" : "Ask a human to fix .agent/sdlc.yml";
+        String reason = "Refused by project guardrail: the guard failed (" + said + "). " + advice;
         main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
         check("settings: an sdlc.yml " + what + " is one line of printable signs in the guard's refusal, on stderr and in its reason",
                 code == 2 && err.equals(reason + "\n") && out.contains("\"permissionDecisionReason\":\"" + reason + "\"") && out.lines().count() == 1);

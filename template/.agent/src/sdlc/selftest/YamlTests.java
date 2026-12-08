@@ -29,6 +29,7 @@ final class YamlTests {
         wideBlanks();
         farSigns();
         limits();
+        documents();
         check("yaml: a refusal is the rules file's one-line error, with the line",
                 refusal(() -> Config.parse("a: &x 1\n")).equals("YAML line 1: an anchor (&name), an alias (*name) or a tag (!tag), which the kit does not read: a: &x 1"));
     }
@@ -120,7 +121,7 @@ final class YamlTests {
         refuses("a | with its indent given", "a: |2\n   x\n", "YAML line 1: a | or > block with 2 after it");
         refuses("a line less indented than the first of a |", "a: |\n    x\n  y\n", "YAML line 3: bad indentation");
         refuses("first empty lines of a | with more blanks than its text", "a: |\n      \n  x\n", "YAML line 3: a | or > block whose first empty lines hold more blanks");
-        refuses("a tab in the indent of a |", "a: |\n  x\n\t\n  y\n", "YAML line 3: a tab in the indentation of a | or > block");
+        refuses("a tab in the indent of a |, the line shown by its blanks", "a: |\n  x\n \t\n  y\n", "YAML line 3: a tab in the indentation of a | or > block: a line of <space><tab>");
     }
 
     // A key twice is refused, also when YAML takes two keys for the same number or boolean; so are a null key, << and a key over 1024 signs.
@@ -285,18 +286,38 @@ final class YamlTests {
         refuses("half a sign", "k: a\uD800b\n", "YAML line 1: a character U+D800 that YAML does not allow in a file");
     }
 
+    // A file of several documents parts at a line --- (a blank and a comment may follow it) and after a line ...; each part reads alone and names the
+    // file's own line.
+    private static void documents() {
+        check("yaml: a file splits into documents at a line --- or after a line ..., not at an indented ---, each with the file's line it starts on",
+                Yaml.documents("a: 1\n--- # c\nb: |\n  x\n  ---\n  y\n...\nc: 3\n").equals(List.of(new Yaml.Document("a: 1\n", 1),
+                        new Yaml.Document("--- # c\nb: |\n  x\n  ---\n  y\n...\n", 2), new Yaml.Document("c: 3\n\n", 8))));
+        check("yaml: each document of a file reads alone, with CR LF line ends", parts("---\r\na: 1\r\n--- # c\r\nb: |\r\n  ---\r\n---x: 2\r\n")
+                .equals(List.of(map("a", "1"), map("b", "---\n", "---x", "2"))));
+        check("yaml: a line --- alone and one with a tab part a file with CR LF line ends", parts("a: 1\r\n---\r\nb: 2\r\n---\t# c\r\nc: 3\r\n")
+                .equals(List.of(map("a", "1"), map("b", "2"), map("c", "3"))));
+        reads("a line --- and a tab", "---\t\na: 1\n", map("a", "1"));
+        check("yaml: an error in the second document names the file's line", part("a: 1\n---\nb: 2\nbad: [x\n", 1).startsWith("YAML line 4: "));
+        check("yaml: a key twice in the third document, after ..., names the file's line", part("a: 1\n---\nb: 2\n...\nc: 3\nc: 4\n", 2)
+                .startsWith("YAML line 6: the key 'c' a second time"));
+        check("yaml: a value after the --- of a document names the file's line", part("a: 1\n--- b\n", 1).startsWith("YAML line 2: a document marker with a value on its line"));
+    }
+
+    private static Object parts(String text) {
+        try {
+            return Yaml.documents(text).stream().map(Yaml::parse).toList();
+        } catch (IllegalArgumentException e) {
+            return "refused: " + e.getMessage();
+        }
+    }
+
+    private static String part(String text, int n) {
+        List<Yaml.Document> docs = Yaml.documents(text);
+        return n < docs.size() ? refusal(() -> Yaml.parse(docs.get(n))) : "no document " + (n + 1);
+    }
+
     // A directive is named as one; lists and maps nested past 1000 are refused with the line, not with a full stack.
     private static void limits() {
-        check("yaml: a file splits into documents at a line --- or after a line ..., not at an indented ---", Yaml.documents("a: 1\n--- # c\nb: |\n  x\n  ---\n  y\n...\nc: 3\n")
-                .equals(List.of("a: 1\n", "--- # c\nb: |\n  x\n  ---\n  y\n...\n", "c: 3\n\n")));
-        Object docs;
-        try {
-            docs = Yaml.documents("---\r\na: 1\r\n--- # c\r\nb: |\r\n  ---\r\n---x: 2\r\n").stream().map(Yaml::parse).toList();
-        } catch (IllegalArgumentException e) {
-            docs = "refused: " + e.getMessage();
-        }
-        check("yaml: each document of a file reads alone" + (docs instanceof String ? " (" + docs + ")" : ""), docs.equals(List.of(map("a", "1"), map("b", "---\n", "---x", "2"))));
-        refuses("a value after the --- of a document", Yaml.documents("a: 1\n--- b\n").get(1), "YAML line 1: a document marker with a value on its line");
         refuses("a directive", "%YAML 1.2\n---\na: b\n", "YAML line 1: a directive (%YAML, %TAG), which the kit does not read");
         refuses("brackets nested 20000 deep", "k: " + "[".repeat(20000) + "]".repeat(20000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
         refuses("maps in brackets nested 2000 deep", "k: " + "{a: ".repeat(2000) + "b" + "}".repeat(2000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");

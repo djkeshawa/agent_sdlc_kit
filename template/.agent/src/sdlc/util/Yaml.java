@@ -12,7 +12,7 @@ import java.util.Set;
 // The kit's reader of YAML: block maps and lists, a value in quotes, a [list] or a {map} on one line, and the blocks |, |-, |+, >, >- and >+.
 // It reads every value as a YAML 1.2 reader does, as text (a number or a boolean as written), or it refuses the file with the line: it never reads a
 // value otherwise. It refuses what it does not read: an anchor, an alias or a tag, a value in quotes or brackets over lines, a key twice, a second
-// document, a tab outside a value in quotes or a block, a character YAML does not allow or that some readers take as a line break.
+// document, a tab outside a value in quotes or a block but at a line's end, a character YAML does not allow or that some readers take as a line break.
 public final class Yaml {
     private record Line(int indent, String text, String raw, int number, String fault) {
         Line with(int indent, String text) {
@@ -34,7 +34,10 @@ public final class Yaml {
     private int pos;
     private static final int DEPTH = 1000;
 
-    private Yaml(String text) {
+    // A document of a file and the file's line it starts on, so that a message names the file's own line.
+    public record Document(String text, int line) {}
+
+    private Yaml(String text, int first) {
         String t = text.startsWith("﻿") ? text.substring(1) : text;
         String[] raw = t.replace("\r\n", "\n").split("\n", -1);
         int count = raw.length - (raw[raw.length - 1].isEmpty() ? 1 : 0);
@@ -42,20 +45,20 @@ public final class Yaml {
         for (int n = 0; n < count; n++) {
             String r = raw[n];
             String bad = badChar(r);
-            if (bad != null) throw error(n + 1, bad, r);
-            if (r.startsWith("%") && !started && !content) throw error(n + 1, "a directive (%YAML, %TAG), which the kit does not read", r);
+            if (bad != null) throw error(n + first, bad, r);
+            if (r.startsWith("%") && !started && !content) throw error(n + first, "a directive (%YAML, %TAG), which the kit does not read", r);
             if (marker(r)) {
                 String rest = trim(r.substring(3));
                 boolean start = r.startsWith("---");
-                if (!rest.isEmpty() && !rest.startsWith("#")) throw error(n + 1, "a document marker with a value on its line", r);
-                if (start ? started || content || ended : ended) throw error(n + 1, "a second document, which the kit does not read", r);
+                if (!rest.isEmpty() && !rest.startsWith("#")) throw error(n + first, "a document marker with a value on its line", r);
+                if (start ? started || content || ended : ended) throw error(n + first, "a second document, which the kit does not read", r);
                 if (start) started = true;
                 else ended = true;
-                lines.add(new Line(-1, "", r, n + 1, null));
+                lines.add(new Line(-1, "", r, n + first, null));
                 continue;
             }
-            Line l = line(r, n + 1);
-            if (l.indent >= 0 && ended) throw error(n + 1, "text after the end of the document (...)", r);
+            Line l = line(r, n + first);
+            if (l.indent >= 0 && ended) throw error(n + first, "text after the end of the document (...)", r);
             if (l.indent >= 0) content = true;
             lines.add(l);
         }
@@ -63,26 +66,40 @@ public final class Yaml {
 
     // The documents of a file that holds more than one, each to parse alone: one starts at a line --- (alone, or a blank and a comment after it)
     // and one ends after a line ...; a --- that is indented, as in a | block, is text. A marker line stays with its document.
-    public static List<String> documents(String text) {
-        List<String> out = new ArrayList<>();
+    public static List<Document> documents(String text) {
+        List<Document> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
-        for (String line : text.replace("\r\n", "\n").split("\n", -1)) {
+        String[] lines = text.replace("\r\n", "\n").split("\n", -1);
+        int first = 1;
+        for (int n = 0; n < lines.length; n++) {
+            String line = lines[n];
             if (line.startsWith("---") && marker(line) && !cur.isEmpty()) {
-                out.add(cur.toString());
+                out.add(new Document(cur.toString(), first));
                 cur.setLength(0);
+                first = n + 1;
             }
             cur.append(line).append('\n');
             if (line.startsWith("...") && marker(line)) {
-                out.add(cur.toString());
+                out.add(new Document(cur.toString(), first));
                 cur.setLength(0);
+                first = n + 2;
             }
         }
-        out.add(cur.toString());
+        out.add(new Document(cur.toString(), first));
         return out;
     }
 
+    // A document of a file, read as parse reads a file; a message names the file's line.
+    public static Object parse(Document d) {
+        return parse(d.text(), d.line());
+    }
+
     public static Object parse(String text) {
-        Yaml y = new Yaml(text);
+        return parse(text, 1);
+    }
+
+    private static Object parse(String text, int first) {
+        Yaml y = new Yaml(text, first);
         y.skipBlank();
         if (y.pos >= y.lines.size()) return new LinkedHashMap<String, Object>();
         Object v = y.node();
@@ -485,8 +502,11 @@ public final class Yaml {
         return error(l.number, msg, l.raw);
     }
 
+    // The line as it stands, or for a line of blanks only its blanks by name: a tab-only line would show nothing.
     private static IllegalArgumentException error(int number, String msg, String raw) {
-        return new IllegalArgumentException("YAML line " + number + ": " + msg + ": " + raw.trim());
+        String shown = raw.trim();
+        if (shown.isEmpty()) shown = "a line of " + (raw.isEmpty() ? "nothing" : raw.replace(" ", "<space>").replace("\t", "<tab>"));
+        return new IllegalArgumentException("YAML line " + number + ": " + msg + ": " + shown);
     }
 
     // A [list] or a {map} on one line.

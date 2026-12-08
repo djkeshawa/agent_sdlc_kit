@@ -178,6 +178,15 @@ final class MultiRepoTests {
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replaceFirst("\n---\n", "\n--- # the API\n")
                 .replace("  name: payments-service\n", "  name: payments-service\n  description: |\n    Takes payments.\n    ---\n    Refunds too.\n"));
         check("catalog: a --- with a comment parts the entities, and a --- inside a | block does not", Catalog.checkProblems().isEmpty() && Catalog.load().apis.size() == 2);
+        Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replace("\n", "\r\n"));
+        check("catalog: a file with CR LF line ends parts its entities", Catalog.checkProblems().isEmpty() && Catalog.load().apis.size() == 2);
+        String second = CATALOG.replace("  name: payments-api\n", "  name: payments-api\n  bad: [x\n");
+        Store.writeText(tmp.resolve("catalog-info.yaml"), second);
+        check("catalog: an error in the second entity names the file's line", Catalog.checkProblems().stream().anyMatch(x -> x.startsWith("catalog-info.yaml: YAML line " + line(second, "  bad: [x") + ": ")));
+        String third = CATALOG.replace("  name: refund-events\n", "  name: refund-events\n  name: again\n");
+        Store.writeText(tmp.resolve("catalog-info.yaml"), third);
+        check("catalog: a key twice in the third entity names the file's line", Catalog.checkProblems().stream()
+                .anyMatch(x -> x.startsWith("catalog-info.yaml: YAML line " + line(third, "  name: again") + ": the key 'name' a second time")));
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);
         Catalog c = Catalog.load();
         check("catalog: this repo's component with owner, owns and invariants", c.self() != null && c.self().name().equals("payments-service") && c.self().owner().equals("team-payments")
@@ -193,6 +202,10 @@ final class MultiRepoTests {
         String graph = c.graphText();
         check("catalog: graph lists components, owns and operations", graph.contains("| orders-service | acme/orders-service |") && graph.contains("POST /orders/{orderId}/refunds")
                 && graph.contains("message RefundRequested on refund-events") && graph.contains("GET /orders/{id}"));
+    }
+
+    private static long line(String text, String at) {
+        return text.substring(0, text.indexOf(at)).chars().filter(ch -> ch == '\n').count() + 1;
     }
 
     private static void contracts() {

@@ -85,7 +85,7 @@ component's **contract files**: lanes and (phase 2) the PR checks watch them.
 
 The entities are parted as YAML parts documents: at a line `---` (a comment may follow it, as in
 `--- # the API`) and after a line `...`. A `---` that is indented, as in a `description: |`
-block, is text of the block.
+block, is text of the block. A problem in any entity names the file's own line.
 
 ```bash
 java .agent/Sdlc.java catalog check          # this repository's file is complete; its API files exist

@@ -317,7 +317,7 @@ public final class CatalogScan {
                         if (eq > 0 && !l.stripLeading().startsWith("#")) out.putIfAbsent(l.substring(0, eq).strip(), l.substring(eq + 1).strip());
                     }
                 } else {
-                    for (String doc : Yaml.documents(text)) {
+                    for (Yaml.Document doc : Yaml.documents(text)) {
                         try {
                             flatten("", Yaml.parse(doc), out);
                         } catch (RuntimeException e) {

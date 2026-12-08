@@ -52,14 +52,15 @@ quotes, a `[list]` or a `{map}` that goes on over more than one line; a plain va
 next line; a tab anywhere but in a value in quotes, in a `|` or `>` block, at the end of a line or
 before its comment, also one that YAML reads inside a plain value or after its colon (`k: a<tab>b`,
 `k:<tab>v`: write `k: "a\tb"`); a carriage return alone, NEL, LS, PS, other control characters,
-U+FFFE and U+FFFF (a sign past U+FFFF, such as an emoji or a CJK sign, is text); a directive
-(`%YAML`, `%TAG`), a second document or text after `...`; a key twice in one map (`1`, `0x1`, `0o1`
-and `1.0`, `.inf` and `+.INF`, `true` and `True` count as the same key, and numbers are compared as
-a reader of doubles compares them, so `9007199254740993` and `9007199254740992` are one key); an
-empty key, also in quotes (`"": x`), a key that reads as null, a key over 1024 signs (in a block map
-counted as written, quotes too), `<<`, `? ` keys and keys that are a list or a map; lists and maps
-nested deeper than 1000; an unknown escape (`\q`) or one that is no character; a block with an
-indent number (`|2`); and a value that starts with a sign YAML keeps for itself (`@`, `` ` ``, `%`).
+U+FFFE and U+FFFF (a sign past U+FFFF, such as an emoji or a rare CJK sign, is text: most CJK is
+below U+FFFF); a directive (`%YAML`, `%TAG`), a second document or text after `...`; a key twice in
+one map (`1`, `0x1`, `0o1` and `1.0`, `.inf` and `+.INF`, `true` and `True` count as the same key,
+and numbers are compared as a reader of doubles compares them, so `9007199254740993` and
+`9007199254740992` are one key); an empty key, also in quotes (`"": x`), a key that reads as null, a
+key over 1024 signs (in a block map counted as written, quotes too), `<<`, `? ` keys and keys that
+are a list or a map; lists and maps nested deeper than 1000; an unknown escape (`\q`) or one that is
+no character; a block with an indent number (`|2`); and a value that starts with a sign YAML keeps
+for itself (`@`, `` ` ``, `%`).
 
 ## Stack and project
 

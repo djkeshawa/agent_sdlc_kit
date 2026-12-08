@@ -73,7 +73,7 @@ public final class Catalog {
 
     @SuppressWarnings("unchecked")
     void add(String text, String repo, boolean self, Path apiBase) {
-        for (String doc : Yaml.documents(text)) {
+        for (Yaml.Document doc : Yaml.documents(text)) {
             Object root;
             try {
                 root = Yaml.parse(doc);

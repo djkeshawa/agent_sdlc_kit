@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import sdlc.cli.Analyse;
@@ -144,7 +146,7 @@ public final class Main {
         } catch (Throwable e) { // also StackOverflowError and OutOfMemoryError: the guard fails closed
             String what = e instanceof Config.Invalid ? e.getMessage() : e.toString();
             if (guard) {
-                code = Hooks.emit(Decision.deny(sdlc.util.SafeOut.clean("the guard failed (" + what + "). Ask a human to run: java .agent/Sdlc.java selftest")), hookFormat(args));
+                code = Hooks.emit(Decision.deny(sdlc.util.SafeOut.clean("the guard failed (" + what + "). " + advice(e))), hookFormat(args));
             } else if (hook) {
                 System.err.println(sdlc.util.SafeOut.clean("[sdlc] hook error (ignored): " + what));
                 code = args[0].equals("git-hook") ? 1 : 0;
@@ -155,6 +157,18 @@ public final class Main {
         }
         return code;
     }
+
+    // What a human does when the guard fails: a rules file that is not valid is fixed at the line it names; anything else is a fault of the kit.
+    public static String advice(Throwable e) {
+        if (!(e instanceof Config.Invalid)) return "Ask a human to run: java .agent/Sdlc.java selftest";
+        Matcher at = INVALID_AT.matcher(e.getMessage());
+        if (at.find()) return "Ask a human to fix " + at.group(1) + " at line " + at.group(2);
+        Matcher file = RULES_FILE.matcher(e.getMessage());
+        return "Ask a human to fix " + (file.find() ? file.group() : ".agent/sdlc.yml");
+    }
+
+    private static final Pattern INVALID_AT = Pattern.compile("^(\\.agent/(?:sdlc|org)\\.yml) is not valid: YAML line (\\d+): ");
+    private static final Pattern RULES_FILE = Pattern.compile("\\.agent/(?:sdlc|org)\\.yml");
 
     // sdlc check --pr-report and --landed read their settings at the tip of the base branch only, never the checkout's.
     private static boolean prReport(String[] args) {

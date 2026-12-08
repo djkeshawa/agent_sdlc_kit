@@ -29,5 +29,8 @@
 # reader (signs past U+FFFF, the signs Java takes for blanks in | and > blocks, number and padded
 # keys, tabs at a line's end, the documents of a file), 4 of the names (a rename in the work tree,
 # the names in pre-commit's and review record's messages) and 1 of the catalog's documents.
-# The floor is 3856, that count as root.
-3856
+# The floor was 3856, that count as root. Its fourth round measured 3867: 9 more, 4 of the
+# documents of a file (CR LF, a --- with a tab, the file's line in a message), 3 of the catalog
+# (CR LF, the file's line of an error in the second and third entity) and 2 of the guard's advice.
+# The floor is 3865, that count as root.
+3865
