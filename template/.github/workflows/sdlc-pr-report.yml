@@ -148,8 +148,8 @@ jobs:
               echo "::warning::sdlc pr report: SDLC_IMAGE still holds the placeholder digest, so no report was made"
               exit 0 ;;
           esac
-          if ! printf '%s\n' "$SDLC_IMAGE" | grep -Eq '^[^@[:space:]]+@sha256:[0-9a-f]{64}$'; then
-            echo "**sdlc pr report: no report.** SDLC_IMAGE is not pinned by a digest (name@sha256:<64 hex>): $SDLC_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          if ! printf '%s\n' "$SDLC_IMAGE" | grep -Eq '^[0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ][^@[:space:]]*@sha256:[0-9a-f]{64}$'; then
+            echo "**sdlc pr report: no report.** SDLC_IMAGE is not pinned by a digest (name@sha256:<64 hex>, the name starting with a letter or a digit): $SDLC_IMAGE" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::sdlc pr report: SDLC_IMAGE is not pinned by a digest, so no report was made"
             exit 0
           fi

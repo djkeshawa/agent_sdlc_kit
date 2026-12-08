@@ -32,13 +32,13 @@ final class PrWorkflowTests {
     static final String FILE = ".github/workflows/sdlc-pr-report.yml";
     static final String TESTS = "tests", REPORT = "report";
     // The report job as the kit ships it, but for runs-on: the SHA-256 of its canonical form (see canonical). A change of that job in the kit sets it anew.
-    static final String REPORT_DIGEST = "416138a99982bf7905e69941d9ca3a03698aa42fa12be43230bddde6a92a29fb";
+    static final String REPORT_DIGEST = "c7d378b70b20bd3a74c83212371a5e2d99b8fbf13d2696fff02aad185ba3602b";
     static final String GATE = "!endsWith(env.SDLC_IMAGE,format('@sha256:{0}{0}{0}{0}','0000000000000000'))";
     private static final Set<String> READ = Set.of("read", "none");
     private static final Pattern PINNED = Pattern.compile("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@\\s]+)?@[0-9a-f]{40}");
     private static final Pattern USES_LINE = Pattern.compile("\\s*(-\\s+)?uses\\s*:.*");
     private static final Pattern VERSION = Pattern.compile(".*\\s#\\s*v\\d+(\\.\\d+){0,2}\\b.*");
-    private static final Pattern DIGEST = Pattern.compile("[A-Za-z0-9._/:-]+@sha256:[0-9a-f]{64}");
+    private static final Pattern DIGEST = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}");
     private static final Pattern EXPRESSION = Pattern.compile("\\$\\{\\{(.*?)}}", Pattern.DOTALL);
     private static final Pattern SECRETS = Pattern.compile("(?i)(?<![\\w.$-])secrets(?![\\w-])");
     private static final Pattern TOKEN = Pattern.compile("(?i)(?<![\\w.$-])github\\s*(\\.\\s*token(?![\\w-])|\\[\\s*['\"]token['\"]\\s*])");
@@ -80,8 +80,8 @@ final class PrWorkflowTests {
 
     static final Rule TRIGGER = new Rule("it runs on pull_request and on nothing else, never on pull_request_target", PrWorkflowTests::onPullRequestOnly);
     static final Rule PERMISSIONS = new Rule("its token is contents: read and nothing more, and no job asks for more than read", PrWorkflowTests::readOnly);
-    static final Rule IMAGE = new Rule("the workflow's env holds SDLC_IMAGE only, written out (no expression) and pinned by a sha256 digest, and no job sets it "
-            + "again", PrWorkflowTests::image);
+    static final Rule IMAGE = new Rule("the workflow's env holds SDLC_IMAGE only, written out (no expression) and pinned by a sha256 digest of a name that "
+            + "starts with a letter or a digit; no job sets it again, and no env is written as one expression", PrWorkflowTests::image);
     static final Rule DEFAULTS = new Rule("the workflow sets no default shell or folder for its jobs", f -> !f.doc().containsKey("defaults"));
     static final Rule SECRET = new Rule("no expression names a secret or the whole github context, and none the token but GH_TOKEN of the report job's first step, a script before the checkout "
             + "while nothing else of that job names a token; no key holds an expression; and no job inherits secrets", PrWorkflowTests::noSecrets);
@@ -259,6 +259,10 @@ final class PrWorkflowTests {
         fault(flow, PLAIN, "a list in brackets in another", f -> under(f, "pull_request", "branches: [main, [dev]]"));
         fault(flow, PLAIN, "a list in brackets as an item of a list of lines", f -> under(f, "pull_request", "branches:", "  - [main, dev]"));
         fault(flow, PLAIN, "a key in a list in brackets", f -> under(f, "pull_request", "branches: [main: x]"));
+        fault(flow, PLAIN, "a key with no value before a comma in a list in brackets", f -> under(f, "pull_request", "branches: [main:, dev]"));
+        fault(flow, PLAIN, "a key with no value at the end of a list in brackets", f -> under(f, "pull_request", "branches: [dev, main:]"));
+        fault(flow, PLAIN, "a key after ? in a list in brackets", f -> under(f, "pull_request", "branches: [? main]"));
+        fault(flow, PLAIN, "a map in braces in a list in brackets", f -> under(f, "pull_request", "branches: [main, {}]"));
         fault(flow, TEXT, "the token in a double-quoted value over two lines, the second a # line to the check's reader", f -> tests(f,
                 "- run: ./mvnw -B -ntp verify", "  env:", "    T: \"x", "      # ${{ github.token }}\""));
         fault(flow, TEXT, "every secret in a single-quoted value over two lines", f -> tests(f,
@@ -304,7 +308,10 @@ final class PrWorkflowTests {
         fault(flow, SECRET, "every value of the github context through github.*", f -> runStep(f).put("env", Map.of("ALL", "${{ join(github.*, ',') }}")));
         fault(flow, SECRET, "the token by an index of the github context", f -> runStep(f).put("env", Map.of("T", "${{ github[format('{0}oken', 't')] }}")));
         fault(flow, SECRET, "the token after a }} in a string of its expression", f -> runStep(f).put("env", Map.of("T", "${{ format('}}{0}', github.token) }}")));
-        fault(flow, TRIGGER, "a pull_request_target trigger", f -> Json.map(f.doc().get("on")).put("pull_request_target", null));
+        fault(flow, TRIGGER, "a pull_request_target trigger", f -> {
+            if (f.doc().get("on") instanceof Map<?, ?> on) Json.map(on).put("pull_request_target", null);
+            else f.doc().put("on", List.of("pull_request", "pull_request_target"));
+        });
         fault(flow, TRIGGER, "the trigger pull_request_target in place of pull_request", f -> f.doc().put("on", "pull_request_target"));
         fault(flow, PERMISSIONS, "contents: write", f -> Json.map(f.doc().get("permissions")).put("contents", "write"));
         fault(flow, PERMISSIONS, "a second permission for the whole workflow", f -> Json.map(f.doc().get("permissions")).put("actions", "read"));
@@ -326,6 +333,18 @@ final class PrWorkflowTests {
         fault(flow, TEXT, "the branch of the pull request in capitals given to an action, in the file", f -> tests(f,
                 "- uses: actions/upload-artifact" + pin, "  with:", "    name: reports-${{ GITHUB.EVENT.PULL_REQUEST.HEAD.REF }}"));
         fault(flow, TEXT, "the pull request's title named in a step's name, outside an expression", f -> tests(f, "- name: shows pull_request.title", "  run: make"));
+        fault(flow, IMAGE, "an image whose name starts with -, which docker reads as an option", f -> Json.map(f.doc().get("env")).put("SDLC_IMAGE",
+                "-ex@sha256:" + "ab".repeat(32)));
+        fault(flow, IMAGE, "the env of the tests job written as one expression that sets SDLC_IMAGE", f -> job(f, TESTS).put("env",
+                "${{ fromJSON('{\"SDLC_IMAGE\":\"x\"}') }}"));
+        fault(flow, IMAGE, "the env of a step written as one expression", f -> steps(f, TESTS).get(0).put("env", "${{ fromJSON(vars.ENV) }}"));
+        fault(flow, CHECKOUT, "a second checkout, its owner and name in capitals, that keeps its credential", f -> tests(f, "- uses: Actions/Checkout" + pin));
+        fault(flow, UPLOAD, "a second upload, its owner and name in capitals, only when the tests pass", f -> tests(f, "- if: ${{ " + GATE + " }}",
+                "  uses: ACTIONS/UPLOAD-ARTIFACT" + pin));
+        fault(flow, GATED, "a second upload, its owner and name in capitals, that does not wait for SDLC_IMAGE", f -> tests(f, "- if: ${{ always() }}",
+                "  uses: Actions/Upload-Artifact" + pin));
+        fault(flow, TEXT, "the pull request's title in capitals named in a step's name", f -> tests(f, "- name: shows PULL_REQUEST.TITLE", "  run: make"));
+        fault(flow, PINS, "steps of a job that are a text, not a list", f -> job(f, TESTS).put("steps", "make"));
         fault(flow, PINS, "a step that is a text, not a map", f -> Json.list(job(f, TESTS).get("steps")).add(1, "make"));
         fault(flow, PINS, "a job that is a text, not a map", f -> jobs(f).put("leak", "make"));
         fault(flow, IMAGE, "a second variable in the workflow's env", f -> Json.map(f.doc().get("env")).put("NPM_REGISTRY", "https://npm.example.com"));
@@ -401,6 +420,11 @@ final class PrWorkflowTests {
         keeps(flow, in,SECRET, "a runner of the report job whose label holds gh_token", f -> job(f, REPORT).put("runs-on", runners(f, "gh_token")));
         keeps(flow, in,IMAGE, "a real digest in SDLC_IMAGE", f -> Json.map(f.doc().get("env")).put("SDLC_IMAGE", "ghcr.io/acme/sdlc@sha256:"
                 + (String.valueOf(Json.map(f.doc().get("env")).get("SDLC_IMAGE")).endsWith("ab".repeat(32)) ? "cd" : "ab").repeat(32)));
+        keeps(flow, in,IMAGE, "a step with an empty env", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make", "  env:"));
+        keeps(flow, in,SECRET, "the checkout of the report job, its owner and name in capitals", f -> {
+            Map<String, Object> s = step(f, REPORT, "actions/checkout@");
+            s.put("uses", "Actions/Checkout" + String.valueOf(s.get("uses")).substring("actions/checkout".length()));
+        });
         keeps(flow, in,GATED, "a team step with its own condition joined by &&", f -> Json.list(job(f, TESTS).get("steps")).add(2,
                 new LinkedHashMap<>(Map.of("if", "${{ github.event.pull_request.draft == false && " + GATE + " }}", "run", "./gradlew compileJava"))));
         keeps(flow, in,GATED, "a team step that sets up a tool with an action", f -> Json.list(job(f, TESTS).get("steps")).add(1,
@@ -451,22 +475,33 @@ final class PrWorkflowTests {
     }
 
     // A fault and a change are judged by the lines run reports, for the whole list: a rule left out of RULES catches nothing.
+    // A fault or a change that cannot be made in a copy of this file, or that the file holds already, says so rather than that the rule missed it.
     private static void fault(Flow flow, Rule rule, String what, Consumer<Flow> plant) {
-        check("pr workflow: " + what + " is caught (" + rule.name() + ")", outcome(flow, plant, rule) == Outcome.BROKEN);
+        Outcome o = outcome(flow, plant, rule);
+        check(o == Outcome.BROKEN || o == Outcome.HOLDS ? "pr workflow: " + what + " is caught (" + rule.name() + ")" : notMade(what, "planted", o, rule),
+                o == Outcome.BROKEN);
     }
 
     private static void keeps(Flow flow, String in, Rule rule, String what, Consumer<Flow> change) {
-        check("pr workflow: " + what + in + " is allowed (" + rule.name() + ")", outcome(flow, change, rule) == (breaks(flow, rule) ? Outcome.BROKEN : Outcome.HOLDS));
+        Outcome o = outcome(flow, change, rule);
+        check(o == Outcome.BROKEN || o == Outcome.HOLDS ? "pr workflow: " + what + in + " is allowed (" + rule.name() + ")" : notMade(what + in, "made", o, rule),
+                o == (breaks(flow, rule) ? Outcome.BROKEN : Outcome.HOLDS));
     }
 
-    private enum Outcome { HOLDS, BROKEN, NOT_MADE }
+    private static String notMade(String what, String done, Outcome o, Rule rule) {
+        return "pr workflow: " + what + (o == Outcome.SAME ? " is in this file already, so this check of the rule did not run"
+                : " could not be " + done + " in a copy of this file, so this check of the rule did not run") + "; the rule itself is checked on the file in its "
+                + "own line (" + rule.name() + ")";
+    }
 
-    // The rule's result on a changed copy of the file, or NOT_MADE when the change could not be made or changed nothing.
+    private enum Outcome { HOLDS, BROKEN, NOT_MADE, SAME }
+
+    // The rule's result on a changed copy of the file; NOT_MADE when the change could not be made, SAME when it changed nothing.
     private static Outcome outcome(Flow flow, Consumer<Flow> change, Rule rule) {
         try {
             Flow copy = new Flow(Json.map(copy(flow.doc())), new ArrayList<>(flow.raw()));
             change.accept(copy);
-            if (copy.doc().equals(flow.doc()) && copy.raw().equals(flow.raw())) return Outcome.NOT_MADE;
+            if (copy.doc().equals(flow.doc()) && copy.raw().equals(flow.raw())) return Outcome.SAME;
             return breaks(copy, rule) ? Outcome.BROKEN : Outcome.HOLDS;
         } catch (RuntimeException e) {
             return Outcome.NOT_MADE;
@@ -494,36 +529,65 @@ final class PrWorkflowTests {
         insert(f, 0, after, lines);
     }
 
-    // Lines put into a copy of the file right below the first line that is the key, two deeper than it, and the copy read again.
+    // Lines put into a copy of the file right below a key, as deep as its first line below or two deeper than it, and the copy read again. The key is
+    // the tests job (TESTS) or the trigger pull_request (keyLine).
     private static void under(Flow f, String key, String... lines) {
+        int at = keyLine(f, key);
         List<String> raw = f.raw();
-        int at = 0;
-        while (at < raw.size() && !raw.get(at).matches("\\s*" + key + ":\\s*")) at++;
-        if (at >= raw.size()) throw new IllegalStateException("no line " + key + ":");
-        String indent = " ".repeat(indent(raw.get(at)) + 2);
+        String indent = " ".repeat(childIndent(raw, at));
         for (int i = lines.length - 1; i >= 0; i--) raw.add(at + 1, indent + lines[i]);
         reread(f);
     }
 
     // As under, after the keys of these lines that the key already holds are taken out with what is below them, so that no key is there twice.
     private static void replace(Flow f, String key, String... lines) {
+        int at = keyLine(f, key);
         List<String> raw = f.raw();
-        int at = 0;
-        while (at < raw.size() && !raw.get(at).matches("\\s*" + key + ":\\s*")) at++;
-        if (at >= raw.size()) throw new IllegalStateException("no line " + key + ":");
-        int depth = indent(raw.get(at)) + 2;
+        int depth = childIndent(raw, at);
         for (String line : lines) {
             if (line.startsWith(" ")) continue;
             String name = line.substring(0, line.indexOf(':') + 1);
             for (int i = at + 1; i < raw.size() && (raw.get(i).isBlank() || indent(raw.get(i)) >= depth); i++) {
                 if (indent(raw.get(i)) == depth && raw.get(i).startsWith(name, depth)) {
                     raw.remove(i);
-                    while (i < raw.size() && (raw.get(i).isBlank() || indent(raw.get(i)) > depth)) raw.remove(i);
+                    while (i < raw.size() && (raw.get(i).isBlank() || indent(raw.get(i)) > depth
+                            || indent(raw.get(i)) == depth && raw.get(i).strip().startsWith("-"))) {
+                        raw.remove(i);
+                    }
                     break;
                 }
             }
         }
+        reread(f);
         under(f, key, lines);
+    }
+
+    // The line of the tests job, or of the trigger pull_request, in a copy of the file. A trigger written otherwise (on: pull_request,
+    // on: [pull_request], or a list of lines) is first written as the map on: with pull_request: below it, which GitHub reads alike.
+    private static int keyLine(Flow f, String key) {
+        List<String> raw = f.raw();
+        if (key.equals(TESTS)) return jobLines(raw, TESTS)[0];
+        if (!key.equals("pull_request")) throw new IllegalArgumentException("no line for " + key);
+        int on = 0;
+        while (on < raw.size() && !raw.get(on).matches("[\"']?on[\"']?\\s*:.*")) on++;
+        if (on >= raw.size()) throw new IllegalStateException("no line on:");
+        int end = on + 1;
+        while (end < raw.size() && (raw.get(end).isBlank() || raw.get(end).startsWith(" ") || raw.get(end).startsWith("-"))) end++;
+        if (!(f.doc().get("on") instanceof Map<?, ?> m && m.containsKey("pull_request"))) {
+            raw.subList(on, end).clear();
+            raw.addAll(on, List.of("on:", "  pull_request:"));
+            reread(f);
+            return on + 1;
+        }
+        for (int n = on + 1; n < end; n++) if (raw.get(n).matches("\\s+[\"']?pull_request[\"']?\\s*:\\s*(#.*)?")) return n;
+        throw new IllegalStateException("no line pull_request: below on:");
+    }
+
+    // How deep the keys below this line stand: as its first line below that is not blank nor a comment, when that is deeper, or two deeper than it.
+    private static int childIndent(List<String> raw, int at) {
+        int next = at + 1;
+        while (next < raw.size() && (raw.get(next).isBlank() || raw.get(next).strip().startsWith("#"))) next++;
+        return next < raw.size() && indent(raw.get(next)) > indent(raw.get(at)) ? indent(raw.get(next)) : indent(raw.get(at)) + 2;
     }
 
     // Lines put into a copy of the file after the first line from this one that matches, as deep as the next line that is not a comment, and the copy
@@ -650,7 +714,21 @@ final class PrWorkflowTests {
     private static boolean image(Flow f) {
         Map<String, Object> env = Json.map(f.doc().get("env"));
         return env.keySet().equals(Set.of("SDLC_IMAGE")) && DIGEST.matcher(String.valueOf(env.get("SDLC_IMAGE"))).matches()
-                && keys(f.doc().get("jobs")).noneMatch("SDLC_IMAGE"::equalsIgnoreCase);
+                && keys(f.doc().get("jobs")).noneMatch("SDLC_IMAGE"::equalsIgnoreCase) && envMaps(f);
+    }
+
+    // Every env of a job, of its steps, its container and its services is a map of its variables, or empty: an env written as one expression, as
+    // ${{ fromJSON('{...}') }}, sets variables that the file does not name.
+    private static boolean envMaps(Flow f) {
+        List<Object> envs = new ArrayList<>();
+        for (Object j : jobs(f).values()) {
+            if (!(j instanceof Map<?, ?> job)) continue;
+            envs.add(job.get("env"));
+            if (job.get("container") instanceof Map<?, ?> c) envs.add(c.get("env"));
+            if (job.get("services") instanceof Map<?, ?> services) for (Object v : services.values()) if (v instanceof Map<?, ?> m) envs.add(m.get("env"));
+            if (job.get("steps") instanceof List<?> steps) for (Object v : steps) if (v instanceof Map<?, ?> m) envs.add(m.get("env"));
+        }
+        return envs.stream().allMatch(e -> e == null || e instanceof Map<?, ?>);
     }
 
     // Every key of the maps in a node, at any depth.
@@ -981,7 +1059,7 @@ final class PrWorkflowTests {
         List<Map<String, Object>> steps = steps(f, REPORT);
         if (steps.isEmpty() || !steps.get(0).containsKey("run") || steps.get(0).containsKey("uses")) return false;
         boolean checkout = false;
-        for (int i = 1; i < steps.size(); i++) checkout |= String.valueOf(steps.get(i).getOrDefault("uses", "")).startsWith("actions/checkout@");
+        for (int i = 1; i < steps.size(); i++) checkout |= isAction(steps.get(i).get("uses"), "actions/checkout@");
         if (!checkout) return false;
         Map<String, Object> rest = Json.map(copy(job(f, REPORT)));
         rest.remove("runs-on");
@@ -1041,7 +1119,7 @@ final class PrWorkflowTests {
         List<Map<String, Object>> steps = steps(f, TESTS);
         if (steps.isEmpty()) return false;
         for (Map<String, Object> s : steps) {
-            boolean must = s.containsKey("run") || String.valueOf(s.getOrDefault("uses", "")).startsWith("actions/upload-artifact@");
+            boolean must = s.containsKey("run") || isAction(s.get("uses"), "actions/upload-artifact@");
             if (must && !waits(s.get("if"))) return false;
         }
         return true;
@@ -1158,13 +1236,18 @@ final class PrWorkflowTests {
     }
 
     private static List<Map<String, Object>> uses(Flow f, String job, String action) {
-        return steps(f, job).stream().filter(s -> String.valueOf(s.getOrDefault("uses", "")).startsWith(action)).toList();
+        return steps(f, job).stream().filter(s -> isAction(s.get("uses"), action)).toList();
+    }
+
+    // Whether uses names this action (owner/repository@), in any letter case of its owner and repository, as GitHub finds the action.
+    static boolean isAction(Object uses, String action) {
+        return uses != null && String.valueOf(uses).regionMatches(true, 0, action, 0, action.length());
     }
 
     // The first step of the job that uses the action; with null, the step that runs the tool.
     private static Map<String, Object> step(Flow f, String job, String action) {
         for (Map<String, Object> s : steps(f, job)) {
-            if (action == null ? String.valueOf(s.getOrDefault("run", "")).contains("docker run") : String.valueOf(s.getOrDefault("uses", "")).startsWith(action)) return s;
+            if (action == null ? String.valueOf(s.getOrDefault("run", "")).contains("docker run") : isAction(s.get("uses"), action)) return s;
         }
         throw new IllegalStateException("no such step in " + job);
     }

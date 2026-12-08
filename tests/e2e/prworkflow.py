@@ -296,6 +296,9 @@ def _pr_workflow_run(workflow, build, work, port):
     codes, out, calls = job("ghcr.io/acme/sdlc:1.4")
     check("pr workflow: an image named by a tag is refused in the summary, and no container runs",
           all(c == 0 for c, _ in codes) and "SDLC_IMAGE is not pinned by a digest" in out and not calls, out + str(codes))
+    codes, out, calls = job("-ex@sha256:" + "ab" * 32)
+    check("pr workflow: an image whose name starts with - (docker would read an option) is refused in the summary, and no container runs",
+          all(c == 0 for c, _ in codes) and "SDLC_IMAGE is not pinned by a digest" in out and not calls, out + str(codes))
 
     before = git("status", "--porcelain", "--ignored", cwd=ws) + git("rev-parse", "HEAD", cwd=ws)
     codes, out, calls = job(WF_DIGEST)

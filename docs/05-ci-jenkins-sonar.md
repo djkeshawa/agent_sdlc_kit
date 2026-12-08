@@ -257,8 +257,9 @@ warning.
 installed copy keeps its old report job, and `sdlc selftest` prints FAIL lines for it: the rule
 "the report job is as the kit ships it", the rule "the report job may read pull requests, and its
 first step may fail without failing the job", and a dozen checks of faults planted in the report
-job, such as "the fetch step after the checkout is caught". The old job has no fetch step, so
-these faults cannot be planted in it as in the kit's job. These lines do not mean that the checks
+job, such as "the fetch step after the checkout": the old job has no fetch step, so these faults
+cannot be planted in it, and their lines say so ("could not be planted in a copy of this file",
+or "is in this file already"). These lines do not mean that the checks
 are broken: they mean "take the new report job", and they pass once that job is replaced by the
 kit's. Until then the old job gives no host files, so its report says the approval is not
 checked.
@@ -364,8 +365,13 @@ gives the same result). For the rest of the file it checks:
 - it runs on `pull_request` only, never on `pull_request_target`;
 - the token is `contents: read` and nothing more, and no job asks for more than read;
 - the workflow's `env:` holds `SDLC_IMAGE` only, written out (no `${{ }}`: the report job puts
-  the name into its summary) and pinned by a `sha256` digest; no job or step sets `SDLC_IMAGE`
-  again (in any case); and no `defaults:`;
+  the name into its summary) and pinned by a `sha256` digest, the name starting with a letter or
+  a digit (a name that starts with `-` docker reads as an option; the report job refuses it too);
+  no job or step sets `SDLC_IMAGE` again (in any case), and no `env:` of a job, a step, a
+  container or a service is written as one expression (`env: ${{ fromJSON(...) }}`), which could
+  set it unseen; and no `defaults:`. A script of the tests job can still set a variable for the
+  later steps of its own job through `$GITHUB_ENV`: the check does not run scripts. The report
+  job, as the kit ships it, does not;
 - no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case),
   `github.token`, or the whole `github` context, which holds the token (`toJSON(github)`,
   `github.*`, `github[...]`); an expression is read to its end as GitHub reads it, also past a
@@ -377,7 +383,8 @@ gives the same result). For the rest of the file it checks:
   so that a host that does not answer leaves the report without the host's files and does not
   fail the job;
 - the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
-  step of `tests` that runs a command waits for `SDLC_IMAGE`;
+  step of `tests` that runs a command waits for `SDLC_IMAGE`. An action is known by its owner and
+  name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
 - every job and each of its steps is a map, and every action is pinned by a full commit id, with
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`);
 - no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
@@ -400,6 +407,13 @@ token is the job's read-only permissions, the rule above on `contents: read`. Th
 name `tests` (its checkout without a credential, its upload, the wait for `SDLC_IMAGE`) are not
 applied to a third job, and what a reusable workflow of another repository does is not seen:
 keep the file to the two jobs.
+Beyond these rules, `sdlc selftest` plants faults into copies of your file and checks that each
+rule catches its own, and makes allowed changes and checks that they pass. It writes them where
+the kit's file has them (below the trigger `pull_request`, in the job `tests`); a trigger written
+as `on: pull_request` or as a list is first written as `on:` with `pull_request:` below it. A
+fault that cannot be written into your file, or that your file holds already, gets a FAIL line
+that says so: "could not be planted in a copy of this file" or "is in this file already". Such a
+line does not mean the rule missed the fault; the rule's own line says whether your file keeps it.
 `sdlc upgrade` does not overwrite the file, as it holds your edits: take a newer version from
 the kit by hand, and build a new image for a new version of the tool.
 

@@ -26,5 +26,10 @@
 # in steps, in another list or as an item, a job or a step that is not a map, SDLC_IMAGE built
 # from an expression or set again by a job, the pull request's text in the workflow's env, the
 # event in capitals, the title named outside an expression, and short lists of a trigger and a
-# matrix kept (these need no node: 3225 run without it). One line with digits only.
-3375
+# matrix kept (these need no node: 3225 run without it). Then 16 more of that lint (3400 to
+# 3416, not as root, on 2026-12-08): actions known in any letter case (checkout, upload, the
+# wait), an image name that starts with -, an env written as one expression, braces in a list, a
+# key with no value or after ? in a list, steps that are not a list, the title in capitals, and
+# a step with an empty env kept (these need no node: computed, 3241 run without it). The floor is now the
+# measured count as root (3416 less the two that do not run as root). One line with digits only.
+3414
