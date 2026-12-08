@@ -102,7 +102,8 @@ public final class ShellWords {
     }
 
     // $'...' as bash 5 reads it: the text ends at the first quote no backslash escapes, and its escapes give bytes. A NUL byte ends
-    // the text there; a byte that is no part of UTF-8 stays one character of its own (Latin-1), so \x85 is still a line break.
+    // the text there; a byte that is no part of UTF-8 becomes a control character (0x80 to 0x9F; \x85 stays NEL), so a name
+    // with such a byte is refused as a name with a control character.
     private static int ansiC(String line, int j, StringBuilder w) {
         int end = j;
         while (end < line.length() && line.charAt(end) != '\'') end += line.charAt(end) == '\\' ? 2 : 1;
@@ -127,9 +128,15 @@ public final class ShellWords {
                 while (k < s.length() && k < i + 3 && s.charAt(k) >= '0' && s.charAt(k) <= '7') k++;
                 out.write(Integer.parseInt(s.substring(i, k), 8) & 0xff);
                 i = k - 1;
+            } else if (e == 'x' && k < s.length() && s.charAt(k) == '{') { // \x{HEX}: every hex digit, cut to one byte; the } is optional, no digit is a NUL
+                int v = 0;
+                for (k++; k < s.length() && hex(s.charAt(k)) >= 0; k++) v = (v << 4 | hex(s.charAt(k))) & 0xff;
+                if (k < s.length() && s.charAt(k) == '}') k++;
+                out.write(v);
+                i = k - 1;
             } else if (e == 'x' || e == 'u' || e == 'U') {
                 int max = e == 'x' ? 2 : e == 'u' ? 4 : 8;
-                while (k < s.length() && k < i + 1 + max && Character.digit(s.charAt(k), 16) >= 0) k++;
+                while (k < s.length() && k < i + 1 + max && hex(s.charAt(k)) >= 0) k++;
                 if (k == i + 1) {
                     out.write('\\');
                     out.write(e);
@@ -157,25 +164,13 @@ public final class ShellWords {
         byte[] bytes = out.toByteArray();
         int nul = 0;
         while (nul < bytes.length && bytes[nul] != 0) nul++;
-        w.append(utf8OrLatin1(java.util.Arrays.copyOf(bytes, nul)));
+        w.append(GitQuote.name(java.util.Arrays.copyOf(bytes, nul)));
         return end;
     }
 
-    private static String utf8OrLatin1(byte[] bytes) {
-        StringBuilder out = new StringBuilder();
-        java.nio.charset.CharsetDecoder utf8 = java.nio.charset.StandardCharsets.UTF_8.newDecoder();
-        java.nio.ByteBuffer in = java.nio.ByteBuffer.wrap(bytes);
-        java.nio.CharBuffer chars = java.nio.CharBuffer.allocate(bytes.length + 1);
-        while (in.hasRemaining()) {
-            java.nio.charset.CoderResult r = utf8.decode(in, chars, true);
-            chars.flip();
-            out.append(chars);
-            chars.clear();
-            if (r.isError()) {
-                for (int b = 0; b < r.length(); b++) out.append((char) (in.get() & 0xff));
-            }
-        }
-        return out.toString();
+    // An ASCII hex digit, as bash's ISXDIGIT: Character.digit would also take other scripts' digits
+    private static int hex(char c) {
+        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
     }
 
     public static List<String> braces(String word) {

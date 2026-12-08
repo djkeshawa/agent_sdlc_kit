@@ -14,7 +14,7 @@ public final class GitQuote {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         for (int i = 1; i < quoted.length(); i++) {
             char c = quoted.charAt(i);
-            if (c == '"') return out.toString(StandardCharsets.UTF_8);
+            if (c == '"') return name(out.toByteArray());
             if (c != '\\') {
                 int cp = quoted.codePointAt(i);
                 out.writeBytes(new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8));
@@ -34,6 +34,24 @@ public final class GitQuote {
             }
         }
         return null;
+    }
+
+    // The bytes of a name read as UTF-8; a byte that is no part of UTF-8 becomes a control character (0x80 to 0x9F, so 0x85 stays NEL),
+    // and a name with such a byte is refused as a name with a control character.
+    public static String name(byte[] bytes) {
+        StringBuilder out = new StringBuilder();
+        java.nio.charset.CharsetDecoder utf8 = StandardCharsets.UTF_8.newDecoder();
+        java.nio.ByteBuffer in = java.nio.ByteBuffer.wrap(bytes);
+        java.nio.CharBuffer chars = java.nio.CharBuffer.allocate(bytes.length + 1);
+        while (in.hasRemaining()) {
+            java.nio.charset.CoderResult r = utf8.decode(in, chars, true);
+            out.append(chars.flip());
+            chars.clear();
+            if (r.isError()) {
+                for (int b = 0; b < r.length(); b++) out.append((char) (0x80 | in.get() & 0x1f));
+            }
+        }
+        return out.toString();
     }
 
     // Where a quoted name ends: the index after its closing quote, or -1.

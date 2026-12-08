@@ -77,23 +77,44 @@ public final class Verify {
         List<String> files = new ArrayList<>();
         for (String f : Proc.run(Ctx.root, "git", "ls-files", "-co", "--exclude-standard", "-z").out().split("\0")) {
             if (f.isEmpty() || Glob.any(ignore, f)) continue;
-            if (Files.isRegularFile(Ctx.root.resolve(f))) files.add(f);
+            if (Files.isRegularFile(Ctx.root.resolve(f)) || f.indexOf('\uFFFD') >= 0) files.add(f);
         }
         files.sort(String::compareTo);
         // git hash-object reads one name per line and unquotes a leading ": a name it would misread is hashed here, after the others
-        List<String> plain = files.stream().filter(f -> !SafeOut.breaksLine(f) && !f.startsWith("\"")).toList();
+        List<String> plain = files.stream().filter(f -> !ownHash(f)).toList();
         StringBuilder hashes = new StringBuilder(plain.isEmpty() ? "" : Proc.runWithInput(Ctx.root, String.join("\n", plain) + "\n", 120, "git", "hash-object", "--stdin-paths").out());
         for (String f : files) {
-            if (SafeOut.breaksLine(f) || f.startsWith("\"")) hashes.append(sha256(f)).append(' ').append(contentHash(Ctx.root.resolve(f))).append('\n');
+            if (ownHash(f)) hashes.append(sha256(f)).append(' ').append(contentHash(Ctx.root.resolve(f))).append('\n');
         }
         return sha256(String.join("\n", files) + "\n" + hashes);
     }
 
-    private static String contentHash(Path file) {
+    private static boolean ownHash(String name) {
+        return SafeOut.breaksLine(name) || name.startsWith("\"") || name.indexOf('\uFFFD') >= 0;
+    }
+
+    // A name whose bytes are no UTF-8 reads back with U+FFFD: it is found among the entries of its folder, which keep their bytes.
+    // A file that cannot be read or found gets a new random hash each time, so the build never counts as current.
+    public static String contentHash(Path file) {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
-        } catch (Exception e) {
-            return java.util.UUID.randomUUID().toString(); // a file it cannot read: the build never counts as current
+            List<Path> found = new ArrayList<>();
+            Path folder = file.getParent();
+            if (Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                found.add(file);
+            } else if (folder != null && Files.isDirectory(folder)) {
+                try (java.util.stream.Stream<Path> s = Files.list(folder)) {
+                    s.filter(p -> String.valueOf(p.getFileName()).equals(String.valueOf(file.getFileName()))).forEach(found::add);
+                }
+            }
+            if (found.isEmpty()) return java.util.UUID.randomUUID().toString();
+            List<String> out = new ArrayList<>();
+            for (Path p : found) {
+                if (Files.isRegularFile(p)) out.add(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(p))));
+            }
+            out.sort(String::compareTo);
+            return String.join("+", out);
+        } catch (java.io.IOException | java.io.UncheckedIOException | java.security.NoSuchAlgorithmException | SecurityException e) {
+            return java.util.UUID.randomUUID().toString();
         }
     }
 

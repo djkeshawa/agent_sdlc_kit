@@ -87,11 +87,15 @@ final class QuotedNameTests {
         check("quoted name: git's C escapes and octal bytes are read as git reads them, UTF-8 included",
                 "docs/a\nb.md".equals(GitQuote.unquote("\"docs/a\\nb.md\"")) && ".github/workflows/evil.yml".equals(GitQuote.unquote("\".github/workflow\\163/evil.yml\""))
                 && "caf\u00e9 \"x\"\\\u0007\b\t\u000b\f\r".equals(GitQuote.unquote("\"caf\\303\\251 \\\"x\\\"\\\\\\a\\b\\t\\v\\f\\r\" tail")));
+        check("quoted name: a byte git quotes that is no part of UTF-8 reads as a control character, so the name is refused",
+                "docs/A\u009fB.md".equals(GitQuote.unquote("\"docs/A\\377B.md\"")) && "A\u0085\u0083B".equals(GitQuote.unquote("\"A\\205\\303B\"")));
         check("quoted name: quoting git refuses reads as no name", GitQuote.unquote("\"a\\qb\"") == null && GitQuote.unquote("\"a\\400\"") == null
                 && GitQuote.unquote("\"a\\12\"") == null && GitQuote.unquote("\"open") == null && GitQuote.unquote("plain") == null);
         check("quoted name: a patch without a git header has its quoted names decoded, and a VT that is no space to git kept",
                 FileRules.diffTargets("--- \"a/docs/a\\nb.md\"\n+++ \"b/docs/a\\nb.md\"\n@@ -1 +1 @@\n-x\n+y\n", 1).equals(List.of("docs/a\nb.md"))
                 && FileRules.diffTargets("--- /dev/null\n+++ b/docs/h\u000b\n@@ -0,0 +1 @@\n+x\n", 1).contains("docs/h\u000b"));
+        check("quoted name: a +++ name whose quote never closes is read as its plain text, as git reads it",
+                FileRules.diffTargets("--- /dev/null\n+++ \"b/.github/workflows/e.yml\n@@ -0,0 +1 @@\n+x\n", 1).contains(".github/workflows/e.yml"));
         check("quoted name: a rename read without a git header still keeps a CR or NEL in the name",
                 FileRules.diffTargets("rename from docs/a\rb.md\nrename to docs/c\u0085d.md\n", 1).containsAll(List.of("docs/a\rb.md", "docs/c\u0085d.md")));
         Map<String, String> bash = new LinkedHashMap<>();
@@ -117,6 +121,26 @@ final class QuotedNameTests {
         bash.put("A\\0B", "A");
         bash.put("A\\eB\\E", "A\u001bB\u001b");
         bash.put("A\\'\\\"\\?\\\\B", "A'\"?\\B");
+        bash.put("A\\x{2e}B", "A.B");
+        bash.put("A\\x{2E}B", "A.B");
+        bash.put("A\\x{a}B", "A\nB");
+        bash.put("A\\x{0002e}B", "A.B");
+        bash.put("A\\x{12e}B", "A.B");
+        bash.put("A\\x{ffffffffff2e}B", "A.B");
+        bash.put("A\\x{2028}B", "A(B");
+        bash.put("A\\x{B", "A\u000b");
+        bash.put("A\\x{2e }B", "A. }B");
+        bash.put("A\\x{2g}B", "A\u0002g}B");
+        bash.put("A\\x{}B", "A");
+        bash.put("A\\x{100}B", "A");
+        bash.put("A\\x{g}B", "A");
+        bash.put("A\\x{", "A");
+        bash.put("A\\u{2e}B", "A\\u{2e}B");
+        bash.put("A\\x\u0662eB", "A\\x\u0662eB");
+        bash.put("A\\xffB", "A\u009fB");
+        bash.put("A\\x{ff}B", "A\u009fB");
+        bash.put("A\\xc3B", "A\u0083B");
+        bash.put("A\\x{2eB", "A\u008b");
         for (Map.Entry<String, String> e : bash.entrySet()) {
             List<List<String>> words = ShellWords.commands("touch $'" + e.getKey() + "'x");
             check("quoted name: bash reads $'" + e.getKey() + "' as the guard does", words.size() == 1 && words.get(0).equals(List.of("touch", e.getValue() + "x")));
@@ -137,6 +161,9 @@ final class QuotedNameTests {
                 ".github/workflows/e.yml");
         denied.put("diff --git a/x b/y\nnew file mode 100644\n--- /dev/null\nindex 0000000..587be6b\n+++ b/.github/workflows/z.yml\n@@ -0,0 +1 @@\n+x\n" + plainSection("docs/ok.md"),
                 ".github/workflows/z.yml");
+        denied.put(plainSection("docs/n.md") + "diff --git a/.github/workflows/f.yml \"b/.github/workflows/f.yml\"\nnew file mode 100644\nindex 0000000..e69de29\n",
+                ".github/workflows/f.yml");
+        denied.put("--- /dev/null\n+++ b/docs/ok.md\n@@ -0,0 +1 @@\n+x\n--- /dev/null\n+++ \"b/.github/workflows/e.yml\n@@ -0,0 +1 @@\n+x\n", ".github/workflows/e.yml");
         denied.put("diff --git a/README.md b/.github/workflows/r.yml\nsimilarity index 100%\nrename old README.md\nrename new .github/workflows/r.yml\n", ".github/workflows/r.yml");
         for (Map.Entry<String, String> e : denied.entrySet()) {
             Decision d = apply(repo, "git apply x.patch", e.getKey());
@@ -152,6 +179,8 @@ final class QuotedNameTests {
         odd.put("diff --git a/README.md \"b/docs/a\\rb.md\"\nsimilarity index 100%\nrename from README.md\nrename to \"docs/a\\rb.md\"\n", "docs/a?b.md");
         odd.put("diff --git a/README.md b/docs/a\rb.md\nsimilarity index 100%\nrename from README.md\nrename to docs/a\rb.md\n", "docs/a?b.md");
         odd.put("diff --git \"a/docs/n\\nm.md\" \"b/docs/n\\nm.md\"\nnew file mode 100644\nindex 0000000..e69de29\n" + plainSection("docs/ok.md"), "docs/n?m.md");
+        odd.put("diff --git \"a/docs/A\\377B.md\" \"b/docs/A\\377B.md\"\nnew file mode 100644\nindex 0000000..587be6b\n--- /dev/null\n"
+                + "+++ \"b/docs/A\\377B.md\"\n@@ -0,0 +1 @@\n+x\n", "docs/A?B.md");
         odd.put("diff --git a/docs/h\u000b b/docs/h\u000b\nnew file mode 100644\nindex 0000000..587be6b\n--- /dev/null\n+++ b/docs/h\u000b\n@@ -0,0 +1 @@\n+x\n", "docs/h?");
         for (Map.Entry<String, String> e : odd.entrySet()) {
             refused("git apply of a patch whose name git reads with a control character: " + oneLineOf(e.getKey().lines().findFirst().orElse("")),
@@ -181,6 +210,15 @@ final class QuotedNameTests {
 
     private static void bash() {
         refused("the shell may not write a name bash reads with \\cJ as a line break", shell("echo x > $'docs/A\\cJB.md'"), "docs/A?B.md");
+        for (String c : List.of("echo x > $'\\x{2e}github/workflows/evil.yml'", "echo x > $'.github/workflows/evil\\x{2E}yml'")) {
+            Decision d = shell(c);
+            check("quoted name: bash reads \\x{2e} as a dot, so " + c + " is refused for the guardrail file", d.denied() && d.reason().contains("`.github/workflows/evil.yml`"));
+        }
+        Decision agents = shell("echo x > $'AGENTS\\x{2e}md'");
+        check("quoted name: bash reads $'AGENTS\\x{2e}md' as AGENTS.md, and the guard refuses it", agents.denied() && agents.reason().contains("AGENTS.md"));
+        refused("the shell may not write a name bash reads with \\x{a} as a line break", shell("echo x > $'docs/A\\x{a}B.md'"), "docs/A?B.md");
+        refused("the shell may not write a name whose bytes are no UTF-8", shell("echo x > $'docs/A\\xffB.md'"), "docs/A?B.md");
+        refused("the shell may not write a name bash ends with a byte that is no UTF-8", shell("touch $'docs/A\\x{2eB'"), "docs/A?");
         refused("the shell may not move a file to a name bash reads with \\cM as a CR", shell("git mv README.md $'docs/I\\cMn.md'"), "docs/I?n.md");
         Decision nul = shell("cat $'.agent/local.env\\0.txt'");
         check("quoted name: bash ends $'...' at a NUL, so .agent/local.env\\0.txt reads the secret and is refused", nul.denied() && nul.reason().contains("credentials"));
@@ -260,6 +298,37 @@ final class QuotedNameTests {
                     && odd.equals(Verify.fingerprint()));
             Files.delete(repo.resolve(name));
             git(repo, "checkout", "-q", "--", "src");
+        }
+        // Bytes that are no UTF-8 read back from git with U+FFFD: the file is found by its folder's entries, which keep the bytes.
+        String bytes = "\"$(printf 'A\\377B.java')\"";
+        boolean made = sh(repo, "printf 'x\\n' > " + bytes);
+        if (!made) NOTE.println("  (quoted name: this file system takes no name whose bytes are no UTF-8, so the fingerprint is not checked with one)");
+        String first = Verify.fingerprint();
+        sh(repo, "printf 'y\\n' > " + bytes);
+        String second = Verify.fingerprint();
+        check("quoted name: the build fingerprint follows a file whose name is no UTF-8", !made || !first.equals(second) && second.equals(Verify.fingerprint()));
+        sh(repo, "rm -f " + bytes);
+        // A file it cannot read or find gets a new random hash each time, so a build is never current with it.
+        check("quoted name: a file that is gone gets a new hash each time, a file that is there the same one",
+                !Verify.contentHash(repo.resolve("gone.java")).equals(Verify.contentHash(repo.resolve("gone.java")))
+                && Verify.contentHash(repo.resolve("README.md")).equals(Verify.contentHash(repo.resolve("README.md"))));
+        Path locked = repo.resolve("\"locked\"");
+        boolean shut = make(repo, "\"locked\"") && locked.toFile().setReadable(false) && !Files.isReadable(locked);
+        if (!shut) NOTE.println("  (quoted name: every file is readable here, so an unreadable one is not checked)");
+        check("quoted name: the build fingerprint is never the same twice while a file it hashes cannot be read", !shut || !Verify.fingerprint().equals(Verify.fingerprint()));
+        locked.toFile().setReadable(true);
+        Files.deleteIfExists(locked);
+    }
+
+    private static boolean sh(Path dir, String script) {
+        try {
+            return new ProcessBuilder("sh", "-c", script).directory(dir.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .start().waitFor() == 0;
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
