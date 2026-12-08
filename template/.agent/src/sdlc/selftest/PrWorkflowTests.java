@@ -36,7 +36,7 @@ final class PrWorkflowTests {
     static final String GATE = "!endsWith(env.SDLC_IMAGE,format('@sha256:{0}{0}{0}{0}','0000000000000000'))";
     private static final Set<String> READ = Set.of("read", "none");
     private static final Pattern PINNED = Pattern.compile("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[^@\\s]+)?@[0-9a-f]{40}");
-    private static final Pattern USES_LINE = Pattern.compile("\\s*(-\\s+)?uses\\s*:.*");
+    private static final Pattern USES_LINE = Pattern.compile("\\s*(-\\s+)?([\"']?)uses\\2\\s*:.*");
     private static final Pattern VERSION = Pattern.compile(".*\\s#\\s*v\\d+(\\.\\d+){0,2}\\b.*");
     private static final Pattern DIGEST = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}");
     private static final Pattern EXPRESSION = Pattern.compile("\\$\\{\\{(.*?)}}", Pattern.DOTALL);
@@ -48,6 +48,8 @@ final class PrWorkflowTests {
     private static final Pattern BREAK = Pattern.compile("[\\r\\u0085\\u2028\\u2029]");
     // A key, plain or in quotes, whose value is a | or > block, as the kit's YAML reader takes it; the block's lines pass the column of group key.
     private static final Pattern BLOCK = Pattern.compile("\\s*(?:-\\s+)*(?<key>[^\\s\"'#][^:#]*?|\"[^\"\\\\]*\"|'[^']*')\\s*:\\s+[|>][-+0-9]*\\s*(?:#.*)?");
+    // A | or > block whose header holds an indentation indicator, after a key or a -: |2, >-4, |+1.
+    private static final Pattern INDENTED_BLOCK = Pattern.compile(".*(?::|^\\s*-|\\s-)\\s+[|>][-+]?[0-9][-+]?\\s*(?:#.*)?");
     private static final Pattern TOKEN_NAME = Pattern.compile("(?i)(?<![A-Za-z0-9_])(GH|GITHUB)_TOKEN(?![A-Za-z0-9_])");
     // What the pull request's author writes, as GitHub lists it among the untrusted input that a pull request brings: its text, its title, or the
     // name of its branch as github.head_ref; by a property in any case or an index. Its branch as github.event.pull_request.head.ref is read by EVENT.
@@ -133,7 +135,8 @@ final class PrWorkflowTests {
     static final Rule PLAIN = new Rule("the file holds none of the text that the check's YAML reader reads otherwise than GitHub: outside a | or > block no backslash "
             + "after a double quote, no value in quotes that runs over lines, no anchor, alias or tag (&a, *a, !t) where a value or a key starts, no key in quotes "
             + "after - or with '' in it, and no # after a quote in plain text; no map in braces { }, and a list in brackets [ ] only as the value of a key outside "
-            + "steps, with no list, map or key in it; no line break but \\n or \\r\\n; and no line --- or ...", f -> plainFault(f) == null);
+            + "steps, with no list, map or key in it; no | or > block with an indentation indicator (|2); no line break but \\n or \\r\\n; and no line --- or ...",
+            f -> plainFault(f) == null);
     static final Rule TEXT = new Rule("in the file's text as written, comments too, no secret and no whole github context is named; the token only on the line "
             + TOKEN_LINE + " that is the env of the report job's first step; GH_TOKEN and GITHUB_TOKEN in no comment, and in the report job only there and in its "
             + "runs-on; the pull request's text, title or branch (github.head_ref) only where BODY allows it; and the event read only as BODY allows",
@@ -529,6 +532,17 @@ final class PrWorkflowTests {
             replace(f, TESTS, "strategy:", "  matrix:", "    java: ['17', '21']", "    os: [ubuntu-latest, windows-latest]");
         });
         keeps(flow, in, IMAGE, "a step with an empty env", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make", "  env:"));
+        // A block with an indentation indicator: GitHub reads its second line, less deep than the first, as text of the script, where the check's
+        // reader cuts off the first characters of that line, ${{ among them.
+        fault(flow, in, PLAIN, "a run block with an indentation indicator, which hides an expression from the check's reader", f -> tests(f,
+                "- if: ${{ " + GATE + " }}", "  run: |2", "        echo checking", "    ${{ env.TITLE }}"));
+        fault(flow, in, PLAIN, "a folded block with a sign and an indentation indicator", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: >-4",
+                "        make"));
+        keeps(flow, in, PLAIN, "run blocks with |- and >, and one-line scripts that pipe into a command with a digit", f -> tests(f, "- if: ${{ " + GATE + " }}",
+                "  run: |-", "    ls | head -2", "- if: ${{ " + GATE + " }}", "  run: >", "    echo |2", "- if: ${{ " + GATE + " }}",
+                "  run: make 2>&1 | tee log-1", "- if: ${{ " + GATE + " }}", "  run: ls -1 | head -2"));
+        fault(flow, in, PINS, "an action whose uses key is in quotes, with no version in its comment", f -> tests(f, "- name: Cache",
+                "  \"uses\": actions/cache@" + "a".repeat(40)));
         fault(flow, in, TEXT, "the line of the token copied into the tests job", f -> tests(f, "- run: make", "  env:", "    GH_TOKEN: ${{ github.token }}"));
         fault(flow, in, CODE, "the pull request's text in a run script of the tests job, in the file", f -> tests(f, "- if: ${{ " + GATE + " }}",
                 "  run: echo \"${{ github.event.pull_request.body }}\""));
@@ -1289,6 +1303,11 @@ final class PrWorkflowTests {
                 return at + " holds a backslash after a double quote, outside a | or > block. In a double-quoted value GitHub decodes escapes (\\x74 is t); the "
                         + "check's reader turns \\n and \\t into characters and drops the backslash of any other, and the check does not tell such a value from "
                         + "other text of the line, also a value in single quotes or a comment: write the value in a | block, or the line without a backslash";
+            }
+            if (INDENTED_BLOCK.matcher(line).matches()) {
+                return at + " opens a | or > block with an indentation indicator (a digit after | or >): GitHub then reads a later line that is less deep "
+                        + "than the first as part of the text, where the check's reader cuts off its first characters, and with them an expression. Write the "
+                        + "block without the digit (| or |-), each line as deep as the first";
             }
             int from = offset;
             String node = nodeFault(line, col -> inSteps(place(f, text, from + col)));

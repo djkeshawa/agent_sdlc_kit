@@ -346,7 +346,10 @@ gives the same result). For the rest of the file it checks:
   `steps:` of a job, with no list, map or key in it, as in `branches: [main]`,
   `types: [opened, synchronize]`, `runs-on: [self-hosted, linux]` or a matrix
   `java: ['17', '21']`; write steps, and anything inside them, as lines of `-` and
-  `key: value`. No line break but
+  `key: value`. No `|` or `>` block with an indentation indicator (`run: |2`, `>-4`): GitHub
+  then reads a later line that is less deep than the first as part of the text, while the
+  check's reader cuts off that line's first characters, and with them a `${{ }}`; write `|` or
+  `|-` with each line as deep as the first. No line break but
   `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And no line `---` or `...`,
   also not inside a block: the check's reader drops such a line, where GitHub ends the document
   (at the start of a line) or keeps it as a line of the block's text;
