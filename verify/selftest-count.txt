@@ -30,6 +30,14 @@
 # 3416, not as root, on 2026-12-08): actions known in any letter case (checkout, upload, the
 # wait), an image name that starts with -, an env written as one expression, braces in a list, a
 # key with no value or after ? in a list, steps that are not a list, the title in capitals, and
-# a step with an empty env kept (these need no node: computed, 3241 run without it). The floor is now the
-# measured count as root (3416 less the two that do not run as root). One line with digits only.
-3414
+# a step with an empty env kept (these need no node: computed, 3241 run without it). Then 137
+# more of that lint (3416 to 3553, not as root, on 2026-12-09): the rule CODE with a fault per
+# name it refuses and a kept change per name it allows where GitHub writes an expression into
+# code, the branch as github.head_ref, images of containers and services pinned, the env of a
+# container or a service written as one expression, the guards of the planting helpers, and the
+# faults written into the text planted again in six forms of the file GitHub reads alike (its
+# trigger as on: pull_request, as [pull_request], as a list of lines, with lists as deep as their
+# keys; comments after jobs, env and steps; each line twice as deep) (these need no node:
+# computed, 3378 run without it). The floor is now the
+# measured count as root (3553 less the two that do not run as root). One line with digits only.
+3551

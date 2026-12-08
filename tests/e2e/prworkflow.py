@@ -300,6 +300,11 @@ def _pr_workflow_run(workflow, build, work, port):
     check("pr workflow: an image whose name starts with - (docker would read an option) is refused in the summary, and no container runs",
           all(c == 0 for c, _ in codes) and "SDLC_IMAGE is not pinned by a digest" in out and not calls, out + str(codes))
 
+    two = ["-ex\n" + WF_DIGEST, WF_DIGEST + "\n-ex", WF_DIGEST + " -ex", WF_DIGEST + "\t"]
+    let_through = [v for v in two if not (lambda r: all(c == 0 for c, _ in r[0]) and "SDLC_IMAGE is not pinned by a digest" in r[1] and not r[2])(job(v))]
+    check("pr workflow: an image of two lines of which one is pinned, or a pinned name with a blank or a tab after it, is refused in the summary, and no "
+          "container runs", not let_through, repr(let_through))
+
     before = git("status", "--porcelain", "--ignored", cwd=ws) + git("rev-parse", "HEAD", cwd=ws)
     codes, out, calls = job(WF_DIGEST)
     check("pr workflow: the report job runs the image once, with no network, the checkout read-only, and only the base and the pull request's text",

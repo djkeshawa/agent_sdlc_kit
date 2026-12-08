@@ -356,9 +356,9 @@ gives the same result). For the rest of the file it checks:
   token (`github.token`, `github['token']`) only on the line `GH_TOKEN: ${{ github.token }}` that
   the reader reads as the `env:` of the report job's first step; `GH_TOKEN` and `GITHUB_TOKEN`
   in no comment, and in the report job only on that line, as its key, and in its `runs-on`; the
-  pull request's text or title (`pull_request.body`, `pull_request.title`, in any case) only as
-  the value of a variable of the `env:` of a job or of a step (not the workflow's `env:`, which
-  the report job gets too, and not an `env:` under a `with:`, a container or a service); and the event read only as the last rule below
+  pull request's text, title or branch (`pull_request.body`, `pull_request.title`,
+  `github.head_ref`, in any case), which its author writes, only as the value of a variable of the `env:` of a job or of a step (not the workflow's `env:`, which
+  the report job gets too, and not an `env:` under a `with:`, a container or a service); and the event read only as the rule below on the pull request's text
   allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
   GitHub is refused, with its line: reword the comment. The word GitHub in a comment is not such
   a name;
@@ -366,7 +366,9 @@ gives the same result). For the rest of the file it checks:
 - the token is `contents: read` and nothing more, and no job asks for more than read;
 - the workflow's `env:` holds `SDLC_IMAGE` only, written out (no `${{ }}`: the report job puts
   the name into its summary) and pinned by a `sha256` digest, the name starting with a letter or
-  a digit (a name that starts with `-` docker reads as an option; the report job refuses it too);
+  a digit (a name that starts with `-` docker reads as an option; the report job refuses it too,
+  and any character outside letters, digits and `. _ / : @ -`, so that a value of two lines, one
+  of them pinned, is refused whole);
   no job or step sets `SDLC_IMAGE` again (in any case), and no `env:` of a job, a step, a
   container or a service is written as one expression (`env: ${{ fromJSON(...) }}`), which could
   set it unseen; and no `defaults:`. A script of the tests job can still set a variable for the
@@ -385,16 +387,48 @@ gives the same result). For the rest of the file it checks:
 - the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
   step of `tests` that runs a command waits for `SDLC_IMAGE`. An action is known by its owner and
   name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
-- every job and each of its steps is a map, and every action is pinned by a full commit id, with
-  its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`);
-- no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
-  step only as the value of a variable of the `env:` of a job or a step. Anywhere
+- every job and each of its steps is a map, every action is pinned by a full commit id, with
+  its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's
+  `container:` or `services:` by a `sha256` digest (`postgres@sha256:<64 hex>`), as an action
+  is pinned by its commit: the steps of a job with a container run inside that image, with the
+  job's token;
+- the pull request's text, title or branch (`github.head_ref`) reaches a step only as the value
+  of a variable of the `env:` of a job or a step. Anywhere
   else (a `with:`, an `if:`, a name) an expression reads of the event only
   `github.event.action`, `github.event.number`, and of `github.event.pull_request` only
   `number`, `draft`, `head.sha`, `base.sha`, `base.ref` and `labels.*.name`, by these names:
   no index (`github.event['pull_request'].title`), no `*` but in `labels.*.name`, and not the
   event or the pull request whole (`toJSON(github.event.pull_request)`). Within the value of
-  such an `env:` variable any of it may be read, as the step gets it as data.
+  such an `env:` variable any of it may be read: a script that reads the variable (`"$TITLE"`
+  in a shell, `process.env.TITLE` in `actions/github-script`) gets it as data. `${{ env.TITLE }}`
+  does not: GitHub writes the value into the text before the step runs, and the next rule
+  refuses it where that text is code;
+- where GitHub writes an expression into code or a command line, an expression may read only
+  names from a short list, and anything else is refused, also a name the check does not know.
+  No `run:` or `shell:` holds a `${{ }}` expression at all. The `with:` of an action holds
+  only such expressions, unless the action is one of `actions/checkout`,
+  `actions/upload-artifact`, `actions/download-artifact`, `actions/cache`, `actions/setup-java`,
+  `actions/setup-node`, `actions/setup-python`, `actions/setup-go` or `actions/setup-dotnet`
+  (by owner and name, any letter case; `actions/cache/restore` is not `actions/cache`), which
+  take their inputs as values: `actions/github-script` runs its `script` as JavaScript, and a
+  composite action writes `${{ inputs.x }}` into its own scripts. So do the `with:` of a job
+  that calls a workflow and the `options:` of a container or a service, which docker reads as
+  options. The names allowed there: `github.repository`, `repository_owner`, `repository_id`,
+  `repository_owner_id`, `sha`, `ref`, `ref_name`, `ref_type`, `base_ref`, `run_id`,
+  `run_number`, `run_attempt`, `workflow`, `job`, `event_name`, `server_url`, `api_url`,
+  `graphql_url` and `workspace`; `github.event.action` and `number`; of
+  `github.event.pull_request` only `number`, `draft`, `head.sha`, `base.sha` and `base.ref`;
+  `runner.os`, `arch`, `name`, `temp`, `tool_cache`, `debug` and `environment`;
+  `strategy.job-index`, `job-total`, `fail-fast` and `max-parallel`; `job.status`;
+  `steps.<id>.outcome` and `conclusion`; `needs.<id>.result`; and `matrix.<name>` where the
+  job's `strategy:` holds no expression. Each name is read whole, in any letter case, with no
+  index (`github['sha']`) and no `*`; functions (`format`, `hashFiles`, ...) and the text in
+  their 'strings' are not names. Not allowed there: `env.*`, as a script of the tests job can
+  set any variable for its later steps through `$GITHUB_ENV` and `env` then reads it; the
+  outputs of a step or a job, `inputs`, `vars`, `github.head_ref` and the rest of the event.
+  None of the names GitHub's guide to security hardening calls untrusted input is on the list
+  (the self test checks that). Give anything else to the step through its `env:` and read the
+  variable.
 
 What it cannot check: it reads the file, it does not run GitHub. It reads the file with the
 kit's own YAML reader, which knows less of YAML than GitHub's: the text that reader is known to
@@ -409,11 +443,17 @@ applied to a third job, and what a reusable workflow of another repository does 
 keep the file to the two jobs.
 Beyond these rules, `sdlc selftest` plants faults into copies of your file and checks that each
 rule catches its own, and makes allowed changes and checks that they pass. It writes them where
-the kit's file has them (below the trigger `pull_request`, in the job `tests`); a trigger written
-as `on: pull_request` or as a list is first written as `on:` with `pull_request:` below it. A
-fault that cannot be written into your file, or that your file holds already, gets a FAIL line
-that says so: "could not be planted in a copy of this file" or "is in this file already". Such a
-line does not mean the rule missed the fault; the rule's own line says whether your file keeps it.
+the kit's file has them (below the trigger `pull_request`, in the job `tests`), finding each key
+as a key, in quotes or not and with a comment after it or not, as deep as your file has it; a
+trigger written as `on: pull_request` or as a list is first written as `on:` with
+`pull_request:` below it. It also writes your file in forms GitHub reads alike (the trigger as
+`on: pull_request`, as a list, or with its lists as deep as their keys; comments after the keys;
+each line twice as deep), checks that each form keeps the rules your file keeps, and plants the
+faults written into the text in each form too. A fault that cannot be written into your file,
+that lands elsewhere than where it is meant to (the copy then differs in more than that place),
+or that your file holds already, gets a FAIL line that says so: "could not be planted in a copy
+of this file" or "is in this file already". Such a line does not mean the rule missed the fault;
+the rule's own line says whether your file keeps it.
 `sdlc upgrade` does not overwrite the file, as it holds your edits: take a newer version from
 the kit by hand, and build a new image for a new version of the tool.
 
