@@ -248,18 +248,22 @@ def _pr_workflow_run(workflow, build, work, port):
             % (marks / "dollar", marks / "tick", marks / "quote"))
     image = re.search(r"^\s*SDLC_IMAGE:\s*(\S+)", text, re.M).group(1)
 
-    def job(image, base="main", workspace=ws, text_of_pr=body, host=None):
-        """The report job's run steps in order. With host, the mock holds that record of the pull request and the fetch step runs first."""
+    def job(image, base="main", workspace=ws, text_of_pr=body, host=None, event=None, leftover=None, fetch_only=False):
+        """The report job's run steps in order. With host, the mock holds that record of the pull request and the fetch step runs first, with
+        the values of event in place of the event's; leftover holds files already in the host's folder when the job starts."""
         for f in (summary, log):
             if f.exists():
                 f.unlink()
         shutil.rmtree(temp)
         temp.mkdir()
+        for name, content in (leftover or {}).items():
+            (temp / "sdlc-host").mkdir(exist_ok=True)
+            (temp / "sdlc-host" / name).write_text(content)
         e = dict(env, PATH=str(bin_) + os.pathsep + env["PATH"], GITHUB_WORKSPACE=str(workspace), RUNNER_TEMP=str(temp),
                  GITHUB_STEP_SUMMARY=str(summary), GITHUB_BASE_REF=base, SDLC_PR_BODY=text_of_pr, SDLC_IMAGE=image,
                  FAKE_DOCKER_LOG=str(log), FAKE_DOCKER_IMAGE=image, FAKE_DOCKER_BUILD=str(build), FAKE_DOCKER_HOME=str(work))
         codes = []
-        steps = ["Make the folders outside the checkout", "Write the report"]
+        steps = ["Make the folders outside the checkout", "Write the report"] if not fetch_only else []
         if host is not None:
             req = urllib.request.Request("http://127.0.0.1:%s/__gh/host" % port, method="POST", data=json.dumps(host).encode(),
                                          headers={"Content-Type": "application/json"})
@@ -267,7 +271,8 @@ def _pr_workflow_run(workflow, build, work, port):
             steps.insert(0, WF_FETCH)
         for step in steps:
             # the env of a step is its own: only the fetch step gets the token, the repository and the number, as the workflow names them
-            step_env = dict(e, **_wf_step_env(text, step, dict(WF_EVENT, **{"github.event.pull_request.number": str(host["number"])}))) if step == WF_FETCH else e
+            values = dict(WF_EVENT, **{"github.event.pull_request.number": str(host["number"]), **(event or {})}) if host is not None else {}
+            step_env = dict(e, **_wf_step_env(text, step, values)) if step == WF_FETCH else e
             if step == "Write the report":
                 # what download-artifact leaves: the reports with their folders below the common one
                 d = temp / "sdlc-reports" / "target" / "surefire-reports"
@@ -429,6 +434,32 @@ def _pr_workflow_run(workflow, build, work, port):
     check("pr workflow: the report is still written, with none of the host's files, as the pull request and its reviews go together: approval not checked",
           len(calls) == 1 and ":/host:ro" not in calls[0] and "/host/" not in calls[0] and all(c == 0 for c, _ in codes) and out.startswith(WF_ADVISORY)
           and "- approval: not checked in this report" in out, "\n".join(calls) + out)
+
+    forged = {"pull.json": json.dumps(record(9, commits9, head9)["pull"]),
+              "reviews.json": json.dumps([[dict(record(9, commits9, head9)["reviews"][0], id=999, commit_id=head9)]])}
+    codes, out, calls = job(WF_DIGEST, workspace=ws9, text_of_pr=honest, host=record(9, commits9, head9, fail={"reviews": 1}), leftover=forged)
+    check("pr workflow: a reviews file left in the host's folder before the job is not read: the fetch step starts that folder empty",
+          codes[0][0] == 0 and fetched() == ["commits.json", "events.json", "pull.json"] and len(calls) == 1 and "/host/" not in calls[0]
+          and "- approval: not checked in this report" in out, str(codes[0]) + str(fetched()) + "\n".join(calls) + out)
+
+    empty = dict(record(9, commits9, head9), empty=["pull"])
+    codes, out, calls = job(WF_DIGEST, workspace=ws9, text_of_pr=honest, host=empty, fetch_only=True)
+    check("pr workflow: a call that ends well with an empty answer leaves no file, and says so as a warning",
+          codes[0][0] == 0 and "::warning::sdlc pr report: pull.json could not be fetched from the host" in codes[0][1]
+          and fetched() == ["commits.json", "events.json", "reviews.json"], str(codes[0]) + str(fetched()))
+
+    def refused(**values):
+        """Whether the fetch step, given these values of the event, asks the host for nothing, writes nothing and says why."""
+        codes, _, _ = job(WF_DIGEST, workspace=ws9, text_of_pr=honest, host=record(9, commits9, head9), event=values, fetch_only=True)
+        return (codes[0][0] == 0 and "::warning::sdlc pr report: the event names no repository or pull request number" in codes[0][1]
+                and host_state()["host_calls"] == [] and fetched() == [])
+
+    numbers = ["0", "09", "x9", "12345678901", "9\n9", "9\nx", ""]
+    check("pr workflow: a number from the event that is not 1 to 10 digits, read whole, also one with a line break, fetches nothing",
+          all(refused(**{"github.event.pull_request.number": n}) for n in numbers) and not refused(), str([n for n in numbers if not refused(**{"github.event.pull_request.number": n})]))
+    repos = ["../..", "acme/..", "./shop", "acme/.", "acme", "acme/shop/x", "/shop", "acme/", "acme/shop\nx", "x\nacme/shop", "ac me/shop"]
+    check("pr workflow: a repository from the event that is not owner/name, read whole, also ../.. and one with a line break, fetches nothing",
+          all(refused(**{"github.repository": r}) for r in repos), str([r for r in repos if not refused(**{"github.repository": r})]))
 
     commits10, head10, ws10 = pull_request(10, 101)
     big = record(10, commits10, head10, comments=149, labels=120)

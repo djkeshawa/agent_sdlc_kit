@@ -33,10 +33,11 @@ def fail(text, code=1):
 
 
 def host_page(repo, number, kind, page, per_page):
-    """One page of the host's record as the mock holds it: the object of the pull request, or {"items": [...], "next": bool}."""
+    """One page of the host's record as the mock holds it: the object of the pull request, or {"items": [...], "next": bool}; None for an empty body."""
     query = urllib.parse.urlencode({"repo": repo, "number": number, "kind": kind, "page": page, "per_page": per_page})
     try:
-        return json.loads(urllib.request.urlopen(BASE + "/__gh/host?" + query).read())
+        body = urllib.request.urlopen(BASE + "/__gh/host?" + query).read()
+        return json.loads(body) if body else None
     except urllib.error.HTTPError as e:
         return e.code
 
@@ -105,6 +106,9 @@ def host_api(rest):
     page = 1
     while True:
         got = host_page(repo, number, kind, page, per_page)
+        if got is None and not pages:
+            # an answer with no body, as gh gives it for 204: nothing printed, and the call ends well
+            sys.exit(0)
         if not isinstance(got, dict):
             if pages:
                 out(True)

@@ -182,6 +182,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send({"message": "Not Found"}, 404)
             if h.get("fail", {}).get(kind) == page:
                 return self.send({"message": "Server Error"}, 502)
+            if kind in h.get("empty", []):
+                return self.send(None, text="")
             if kind == "pull":
                 return self.send(h["pull"])
             return self.send({"items": h[kind][(page - 1) * per:page * per], "next": page * per < len(h[kind])})
