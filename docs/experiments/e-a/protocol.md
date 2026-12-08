@@ -159,3 +159,41 @@ here.
   drawn before the judging. The key file is opened only after all judgements are written down.
 - **What the judge can still see.** A finding may give its view away by its words, for example
   by naming the mandate. The findings are passed on as they are; this is a limit, not a rule.
+
+## 2026-12-08: the second 30 tasks, run in a cloud session
+
+Written after the second half was run and judged. Nothing of the sections above is changed. The
+result is in `results-second30.md`.
+
+- **Where it ran.** The 30 tasks whose `phase_a` is not true ran in a Claude Code cloud session,
+  not on the owner's machine, so the downloads stayed off it. From the benchmark, only
+  `instruction.md`, `task.toml`, `environment/pr_to_review.diff` and the ground truth file were
+  fetched, at the pinned commit; the ground truth was kept in a folder the drafter and the
+  reviewers never got. Each project was cloned with `--filter=blob:none --no-checkout`. No
+  container, script or test of the benchmark was run.
+- **Models.** Drafts by Claude Opus 5.5 and reviews by Claude Fable 5.2, with the commands
+  `DRAFTER` and `REVIEWER` of the scripts unchanged; the CLI reported `claude-opus-5-5` and
+  `claude-fable-5-2`. **The judge was `claude-opus-5-5` (Claude Opus 5.5)**, the model of the
+  cloud session, as the session reports it. In the first half the judge was Claude Fable 5.2: the
+  two halves were judged by different models. The judge used the rule above and the two rules of
+  the first half's judge (`results-phase-a.md`), wrote all 30 judgements to a file, and only then
+  opened the labels with `review.py tally`.
+- **The two tasks that "cannot be run as listed" were run.** Both
+  (`OpenRefine_fix1146_induce1079`, `netty_fix11358_induce1280`) are in the second half's list. The
+  reasons they were called unusable (an Ant build; Java 6) concern building and testing, which this
+  phase does not do. Both prepared and ran like the others, so they are counted; the result without
+  them is given beside it.
+- **The disk filled once.** Some projects' base trees are several gigabytes, and each draft or
+  review copies the base files into a temporary folder. Six review runs and two draft runs failed
+  while copying, before any model was called. They were run again; since no model had been
+  called, none of them was a draft or a review, and every draft and review that counts is the
+  first one that reached the model. To make room, the scratch repository `repo/` of a task was
+  removed once its check and views were written, and `drafter/checkout/` once both reviews were
+  done. Neither is read by the later steps. The OpenMetadata tasks, the largest, then ran one at a
+  time.
+- **Smaller differences.** The two reviews of a task ran at the same time, each in its own
+  temporary folder as the script makes them. The tool ran with the container's
+  `JAVA_TOOL_OPTIONS` and `_JAVA_OPTIONS` unset, so that the JVM's notice of them does not mix into
+  the tool's output. Two short-view reviews were flagged for a read outside their run folder; in
+  both, the path was the CLI's own file holding an earlier long tool result of that same call, not
+  a file of another task or of the benchmark.

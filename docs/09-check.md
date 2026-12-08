@@ -682,10 +682,11 @@ its locked tests and nothing else, and that holds the mandate as the pull reques
 locked test counts as one only by the rules at the tip of the base branch. It must be under
 `paths.test`. It must not be under `paths.protected` or `paths.ask`. Under `paths.main` it counts
 only in a folder of the code where the base branch already keeps a test (`src/a.test.ts` under
-`src/**`). A name with a `\` or a line break in it never counts. The paths of the code and of the
-protected files are also read without regard to letter case, as a file system that ignores case
-reads them (`SRC/main` and a name with the long s, `ſrc/main`, are `src/main`). Where a locked
-test does not count, approve a commit of the mandate alone.
+`src/**`). A locked test counts only where its name is plain ASCII, without a `\`: a file system
+may read another name (`ſrc/main` with the long s, or `s` and a soft hyphen before `rc`) as
+`src/main`. The paths of the code and of the protected files are also read without regard to
+letter case (`SRC/main` is `src/main`). Where a locked test does not count, approve a commit of
+the mandate alone.
 Approvals by bots, by the author of the pull request, and by anyone the host names as a writer of
 the work do not count. A later change request by the same reviewer cancels their approval. Every
 doubt gives unknown.

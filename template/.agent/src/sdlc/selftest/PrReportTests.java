@@ -1243,7 +1243,7 @@ final class PrReportTests {
         check("pr report: a head that is the host's merge of the pull request's head into the base branch gives the approval line of the head itself",
                 codes[0] == 0 && plain.startsWith(CAPPED) && merged.contains("\n" + plain + "\n") && merged.contains("\n  - counts by the rule: review 101 by `lead` on commit " + a.substring(0, 12)));
         String byHandWhy = "- approval: **unknown**: the commit this report reads (" + byHand.substring(0, 12) + ") is a merge of the pull request's head " + w.substring(0, 12)
-                + (redo ? " that is not the merge git makes of the two" : ", and this git could not redo the merge");
+                + (redo ? " that is not the merge git makes of the two" : ", and the merge could not be redone");
         check("pr report: a merge that holds a file neither parent has is not the host's merge: unknown, and no review is judged ("
                 + (redo ? "this git redoes the merge" : "this git cannot redo the merge") + ")", codes[1] == 0 && hand.contains(byHandWhy) && !hand.contains("\n  - counts by the rule")
                 && !hand.contains("\n  - does not count"));
