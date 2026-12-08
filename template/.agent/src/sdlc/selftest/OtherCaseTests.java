@@ -112,13 +112,13 @@ final class OtherCaseTests {
         check("other letter case: an edit inside a folder TSConfig.json that both commits hold leaves obligation 2 satisfied",
                 said(repo, r -> write(r, "old/TSConfig.json/README.md", "more notes\n")).startsWith("satisfied"));
 
-        if (unix && named(repo, "package.jſon") && named(repo, "pacKage.json")) {
+        if (unix && !ignores && named(repo, "package.jſon") && named(repo, "pacKage.json")) {
             for (String f : List.of("package.jſon", "pacKage.json")) {
                 String one = said(repo, r -> write(r, f, "{}\n"));
                 check("other letter case: " + f + ", with a letter whose upper or lower case is a plain letter, leaves obligation 2 unknown",
                         one.startsWith("unknown") && one.contains("\n" + f + " (" + OTHER + ")\n") && code == 0);
             }
-        } else System.out.println("(the self tests of a name with a long s or a Kelvin sign were not run on this system: it makes no file of such a name, or is not Unix)");
+        } else System.out.println("(the self tests of a name with a long s or a Kelvin sign were not run on this system: it makes no file of such a name, its file system ignores letter case and reads the name as package.json, or it is not Unix)");
         if (links) {
             String linked = said(repo, r -> write(r, "real/pkg/index.js", "x\n"));
             check("other letter case: a changed file that an unchanged link reads as vendor/Node_Modules/pkg/index.js leaves obligation 2 unknown, with the name and the link",

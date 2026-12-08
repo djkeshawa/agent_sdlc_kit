@@ -142,7 +142,12 @@ final class LandedTests {
 
         branch(repo, "h");
         mandate(repo, "h", keep);
-        write(repo, FORGED_FILE, "forged\n");
+        try {
+            write(repo, FORGED_FILE, "forged\n");
+            at.put("forged name", "made");
+        } catch (java.nio.file.InvalidPathException e) {
+            System.out.println("  (landed: this system makes no file whose name holds a line break, as Windows, so the check of a forged file name is not made)");
+        }
         commit(repo, "mandate h");
         git(repo, "switch", "-q", "main");
         git(repo, "merge", "-q", "--no-ff", "-m", "Merge h` | x\n# FORGED SUBJECT", "h");
@@ -366,8 +371,8 @@ final class LandedTests {
         put(records, "forged", Map.of("mandate", "h", "mandateBlob", blob(repo, "forged", "h"), "approval", approvalOf("unknown", 103.0, FORGED_LOGIN, rev(repo, "h"))));
         String r = landed(ENV, Map.of("records", records.toString(), "since", at.get("base")));
         List<String> lines = List.of(r.split("\n"));
-        check("landed: a forged file name is printed in a code span on its line", about(r, "forged").contains("``docs/x`?# FORGED HEADING |.md``")
-                && lines.stream().noneMatch(l -> l.startsWith("# FORGED")));
+        check("landed: a forged file name is printed in a code span on its line", !at.containsKey("forged name")
+                || about(r, "forged").contains("``docs/x`?# FORGED HEADING |.md``") && lines.stream().noneMatch(l -> l.startsWith("# FORGED")));
         check("landed: a forged login is printed in a code span on its line", about(r, "forged").contains("by ``lead`?## Covered by everyone``")
                 && lines.stream().noneMatch(l -> l.startsWith("## Covered")));
         check("landed: a subject is the first line of the message only, in a code span", about(r, "forged").startsWith("- " + brief(at.get("forged")) + " ``Merge h` | x``, tree ")
