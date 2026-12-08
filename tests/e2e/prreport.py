@@ -176,6 +176,20 @@ def _host_checks(git, write, report, work, keep):
           out.startswith(ADVISORY + "\n\n" + UNTRUSTED) and "> - the mandate `empty-cart` is not on the base branch" in out
           and "- that the review files are the host's: the report reads the files the workflow fetched, and a forged file can raise the result" in out
           and "without the diff in view" not in out and "INSIDE" not in out, out)
+    approval = [line for line in out.splitlines() if line.startswith("- approval: ")]
+    # the head the CI checks out: the host's merge of the pull request's head into the base branch, which moved on in a file the work does not touch
+    git("switch", "-q", "main")
+    write("docs/later.md", "later on the base branch\n")
+    git("add", "-A")
+    git("commit", "-qm", "later on main")
+    git("push", "-q", "origin", "main")
+    git("fetch", "-q", "origin")
+    git("switch", "-q", "--detach", "origin/main")
+    git("merge", "-q", "--no-ff", "--no-edit", "honest-cart")
+    code, out, err = report(*host)
+    check("pr report: with the host's merge of the pull request into the base branch as the checkout's head, the approval line is the head's own",
+          code == 0 and approval and "\n" + approval[0] + "\n" in out and "\n  - counts by the rule: review 101 by `lead` on commit %s: " % first[:12] in out, out + err)
+    git("switch", "-q", "honest-cart")
     files["reviews"].write_text(json.dumps([[dict(review, pull_request_url=url.replace("/7", "/8"))]]))
     code, out, err = report(*host)
     check("pr report: a review file that holds a review of another pull request makes the approval unknown, and no review is judged",
