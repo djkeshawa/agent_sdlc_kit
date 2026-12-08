@@ -1,0 +1,26 @@
+{
+  "title": "A tsconfig.json whose extends names a file that is not there, in the folder of the configuration file",
+  "shows": "tsconfig.json at the top extends ./does-not-exist.json, which no commit holds, and vitest.config.js lies under it. Vite bundles the configuration with esbuild, which reads that chain by itself and only warns where it is broken, so the check cannot measure what the test runs read of it: obligation 2 is unknown, naming the top folder and the configuration file, whatever the change touches (here only src), and the probe does not run there.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "Each chain, measured."
+  ],
+  "mandate": "vitest-start-tsconfig-broken-config",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}

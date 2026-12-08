@@ -43,12 +43,15 @@ public final class SelfTest {
             MultiRepoTests.run(tmp);
             TrustTests.run();
             CheckTests.run();
+            NamedFilesTests.run();
             GradleTests.run();
             IntegrityTests.run();
             MandateTests.run();
             MandateFlowTests.run();
             BuildLogicTests.run();
+            LinkedNamesTests.run();
             PrReportTests.run();
+            VitestStartTests.run();
             SettingsTests.run();
             PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);

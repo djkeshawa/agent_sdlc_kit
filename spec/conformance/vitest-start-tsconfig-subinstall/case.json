@@ -1,0 +1,32 @@
+{
+  "title": "A tsconfig.json that extends a package which only its own folder's node_modules links, left alone",
+  "shows": "apps/web/tsconfig.json extends @repo/tsconfig/base.json, which only apps/web/node_modules links to packages/tsconfig (nestedPackages), as an install in apps/web makes it. The check's test runs link the node_modules of the project's folder and the folders above it, so the chain fails in them and in the start, which is given the same node_modules; only the working folder reads it. Read once more on the code before the change with the working folder's node_modules on the way of the chain, Vite resolves and reads the same files with the same bytes: the chain is the same before and after the change in the working folder, and obligation 2 stays as it was. The change breaks the price: obligation 2 is satisfied and not unknown, and obligation 4 violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "The `node_modules` of the start.",
+    "Each chain, measured."
+  ],
+  "mandate": "vitest-start-tsconfig-subinstall",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "nestedPackages": {
+    "apps/web": {
+      "@repo/tsconfig": "packages/tsconfig"
+    }
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

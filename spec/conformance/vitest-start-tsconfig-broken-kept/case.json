@@ -1,0 +1,26 @@
+{
+  "title": "A tsconfig.json whose extends names a file that is not there, in the code before the change, left alone",
+  "shows": "test/fixtures/missing/tsconfig.json extends ./does-not-exist.json, which no commit holds, so Vite fails on any TypeScript file under that folder, before the change and after it. The start reports tsconfck's code for the stand-in there; measured before the tests run, the chain fails in every tree the tests run in and in the working folder alike. The change breaks the price: obligation 2 is satisfied and not unknown, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "Each chain, measured."
+  ],
+  "mandate": "vitest-start-tsconfig-broken-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

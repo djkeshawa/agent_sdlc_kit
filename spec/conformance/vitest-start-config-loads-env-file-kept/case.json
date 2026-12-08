@@ -1,0 +1,24 @@
+{
+  "title": "A configuration that loads an env file with process.loadEnvFile, left alone",
+  "shows": "The same configuration and env file; the change leaves tools/test.env alone and breaks the price: the file counts as read and is not changed, so obligation 2 is satisfied, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-config-loads-env-file-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Strings of a Vitest configuration with no setup key",
+  "shows": "vitest.config.js has include, root, alias and coverage strings and no setupFiles or globalSetup, and package.json has a main; a change to the files they name keeps obligation 2 satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A configuration with no such key names no setup file: its other strings (`include`, `root`, `alias`, `coverage`) make no file runner configuration, nor does the `main` of a `package.json`."
+  ],
+  "mandate": "build-file-vitest-setup-lookalike",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "title": "A setup key written as a computed key",
+  "shows": "vitest.config.js gives ['setupFiles'] as a computed key; the words are not read as a key with a value, so obligation 2 is unknown for a change to src/setup.js.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A Vitest setup file is a build file too: a file that such a configuration names with the key `setupFiles` or `globalSetup`.",
+    "The words `setupFiles` and `globalSetup` are a net: each place in a file Vitest reads as configuration where one of them stands, and that the verifier does not read as a key given a value it can read, is a value it cannot read.",
+    "That holds for a key in a comment, in a string or a template, in what the verifier takes for a regular expression, a computed key such as `['setupFiles']`, a key set with brackets, and a key held in a name."
+  ],
+  "mandate": "build-file-vitest-key-computed",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

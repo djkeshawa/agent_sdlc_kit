@@ -1,0 +1,31 @@
+{
+  "title": "An installed package that imports a package of the repository, left alone",
+  "shows": "The same installed package bridge, importing @repo/b from the working folder's node_modules; the change leaves packages/b alone and breaks the price: the check gives Vitest the copy's packages/b/index.js, so obligation 2 stays satisfied and is not unknown, the tests run, and the locked test fails after the change.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-installed-imports-package-kept",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/b": "packages/b"
+  },
+  "installed": {
+    "bridge/package.json": "{ \"name\": \"bridge\", \"type\": \"module\", \"main\": \"index.ts\" }\n",
+    "bridge/index.ts": "import b from '@repo/b';\nexport default b;\n"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "satisfied",
+      "4": "violated",
+      "5": "satisfied"
+    },
+    "exit": 1
+  }
+}

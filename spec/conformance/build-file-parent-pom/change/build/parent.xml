@@ -1,0 +1,8 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>demo</groupId>
+  <version>1</version>
+  <packaging>pom</packaging>
+  <build><testResources><testResource><directory>src/test/svc</directory><targetPath>META-INF/services</targetPath></testResource></testResources></build>
+  <artifactId>demo</artifactId>
+</project>

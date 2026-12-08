@@ -1,0 +1,27 @@
+{
+  "title": "The environment that the locked test names in a comment, a package of the repository that the change edits",
+  "shows": "src/price.test.js starts with // @vitest-environment repo, and vitest-environment-repo links to packages/env; the change edits packages/env so that a wrong price passes. Vitest resolves that name only when it runs the test, so the start resolves it as Vitest's worker does: packages/env/index.js, which the change touches, and obligation 2 is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-environment-in-comment",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "vitest-environment-repo": "packages/env"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

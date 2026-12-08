@@ -1,0 +1,32 @@
+{
+  "title": "A configuration that a PostCSS plugin loads when it runs, which requires a package the change edits",
+  "shows": "postcss.config.js names the installed plugin tw-like (installed), which loads tw-like.config.cjs only when PostCSS runs it, as Tailwind 3 loads its configuration; that requires @repo/theme, which node_modules links to packages/theme (packages). The change edits packages/theme/index.cjs so that it lets a wrong price pass. The start has Vite run the plugin on an empty stand-in CSS file: packages/theme/index.cjs is violated, and no file of the change runs in the start.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file."
+  ],
+  "mandate": "vitest-start-postcss-plugin-config",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/theme": "packages/theme"
+  },
+  "installed": {
+    "tw-like/package.json": "{ \"name\": \"tw-like\", \"main\": \"index.cjs\" }\n",
+    "tw-like/index.cjs": "const path = require('node:path');\n\n// Loads its configuration only when PostCSS runs it, as Tailwind 3 does.\nmodule.exports = () => ({ postcssPlugin: 'tw-like', Once() { require(path.resolve(process.cwd(), 'tw-like.config.cjs')); } });\nmodule.exports.postcss = true;\n"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

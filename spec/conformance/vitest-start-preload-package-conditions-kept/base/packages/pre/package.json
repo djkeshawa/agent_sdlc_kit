@@ -1,0 +1,5 @@
+{
+  "name": "@repo/pre",
+  "type": "module",
+  "exports": { ".": { "import": "./pre.mjs", "require": "./pre.cjs" } }
+}

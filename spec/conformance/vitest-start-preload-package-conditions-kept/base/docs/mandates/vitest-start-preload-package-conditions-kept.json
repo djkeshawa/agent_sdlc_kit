@@ -1,0 +1,27 @@
+{
+  "mandate": "v0",
+  "id": "vitest-start-preload-package-conditions-kept",
+  "intent": "Halving a number gives its half, rounded down",
+  "mustStayTrue": [
+    {
+      "is": "A price is the number times the rate",
+      "test": "src/price.test.js"
+    }
+  ],
+  "scope": {
+    "paths": [
+      "src/**",
+      "packages/**",
+      "web/**",
+      "tools/**"
+    ]
+  },
+  "oracle": {
+    "scenarios": [
+      "src/half.test.js#halves"
+    ],
+    "locked": {
+      "src/price.test.js": "ffc2fe4b390f745446331b92f7e430a69fa7a394"
+    }
+  }
+}

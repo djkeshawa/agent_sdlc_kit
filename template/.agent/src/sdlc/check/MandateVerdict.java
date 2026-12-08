@@ -28,7 +28,12 @@ final class MandateVerdict {
         }
     }
 
-    record Line(State state, String what, boolean independent, List<String> details) {}
+    // source: where the fact comes from, where it is not what independent says.
+    record Line(State state, String what, boolean independent, List<String> details, String source) {
+        Line(State state, String what, boolean independent, List<String> details) {
+            this(state, what, independent, details, null);
+        }
+    }
 
     record Result(String scope, List<String> outside, String approval, List<Line> lines, String unresolved) {
         boolean failed() {
@@ -39,8 +44,22 @@ final class MandateVerdict {
     // And Gradle build logic (GradleBuilds).
     private static final Pattern BUILD = Pattern.compile("(.*/)?(pom\\.xml|mvnw|mvnw\\.cmd|build\\.gradle[^/]*|settings\\.gradle[^/]*|gradle\\.properties|gradlew[^/]*"
             + "|package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc[^/]*"
-            + "|vite\\.config\\.[^/]+|vitest\\.config\\.[^/]+|vitest\\.workspace\\.[^/]+|jest\\.config\\.[^/]+|babel\\.config\\.[^/]+|\\.babelrc[^/]*|tsconfig[^/]*\\.json)"
-            + "|(.*/)?(\\.mvn|gradle)/.*");
+            + "|vite\\.config\\.[^/]+|vitest\\.config\\.[^/]+|vitest\\.workspace\\.[^/]+|vitest\\.projects\\.[^/]+|jest\\.config\\.[^/]+|babel\\.config\\.[^/]+|\\.babelrc[^/]*|tsconfig[^/]*\\.json"
+            + "|junit-platform\\.properties|\\.env|\\.env\\.[^/]*|postcss\\.config\\.[^/]+|\\.postcssrc[^/]*|\\.browserslistrc|browserslist|node_modules)"
+            + "|(.*/)?(\\.mvn|gradle|__mocks__|node_modules)/.*|(.*/)?META-INF/services/(org\\.junit\\.[^/]*|javax\\.annotation\\.processing\\.Processor)");
+
+    // A name of the list that Vite or Vitest also takes as a folder, as runs showed: tsconfck takes a folder src/tsconfig.json for the tsconfig.json of
+    // src and fails on each TypeScript file there; Vitest takes a folder vitest.workspace.ts (or vitest.projects.json) for its workspace file and cannot
+    // load it. A change that adds or removes such a folder, or puts one where a file of that name was or a file where one was, changes the build.
+    private static final Pattern AS_FOLDER = Pattern.compile("(?:.*/)?(?:tsconfig\\.json|vitest\\.workspace\\.[^/]+|vitest\\.projects\\.[^/]+)");
+    private static final String LOOKED_FOR = "where Vite and Vitest look for a file of the list";
+
+    // A folder of the list (Gradle's are GradleBuilds'): a changed link in its place counts wherever it leads. node_modules is on the list by its
+    // own name, so a link in its place is a build file already.
+    private static final Pattern FOLDER = Pattern.compile("(?:.*/)?(\\.mvn|META-INF(?:/services)?|__mocks__)");
+    private static final Pattern SHADOW = Pattern.compile("(?:.*/)?src/[^/]+/(?:java|kotlin|groovy|scala|resources)/"
+            + "(?:org/junit|junit/framework|org/opentest4j|org/hamcrest|org/assertj|org/mockito|org/testng)/.+");
+    static final String SHADOWS = "a class in the package of a test library, which stands before the library's own class in the test run";
 
     static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout) {
         String id = opt.get("mandate");
@@ -65,7 +84,10 @@ final class MandateVerdict {
     }
 
     // Obligations 1 and 2, read from git alone. build: the state of obligation 2; changed: a build file did change, not only may have.
-    record FromGit(List<Line> lines, State build, boolean changed) {}
+    // unreadOnly: obligation 2 is unknown only for values of a Vitest configuration that this check cannot read, so the tests still run.
+    record FromGit(List<Line> lines, State build, boolean changed, boolean unreadOnly) {}
+
+    static final String RESTS = "this result rests on a Vitest configuration that this check cannot read (see the line of build files and test configuration)";
 
     static FromGit fromGit(Mandate m, Change change) {
         List<Line> lines = new ArrayList<>();
@@ -80,20 +102,90 @@ final class MandateVerdict {
         else lines.add(new Line(broken.isEmpty() ? State.SATISFIED : State.VIOLATED, "locked tests are the files the mandate names (" + m.locked().size() + ")", true, broken));
 
         GradleBuilds.Logic gradle = GradleBuilds.of(change);
+        LinkedNames.Found linked = LinkedNames.of(change, n -> BUILD.matcher(n).matches() || SHADOW.matcher(n).matches(), n -> {
+            java.util.regex.Matcher at = FOLDER.matcher(n);
+            return at.matches() ? at.group(1) : null;
+        });
+        LinkedNames.Found named = NamedFiles.of(change);
         List<String> build = new ArrayList<>(), maybe = new ArrayList<>();
         for (Change.File f : change.files) {
             String p = f.path();
             GradleBuilds.Included in = gradle.including(p), perhaps = gradle.perhaps(p);
             GradleBuilds.Unread unread = gradle.mayHold(p);
             if (BUILD.matcher(p).matches() || GradleBuilds.NAMED.matcher(p).matches()) build.add(p);
+            else if (SHADOW.matcher(p).matches()) build.add(p + " (" + SHADOWS + ")");
             else if (in != null) build.add(p + " (" + in.why() + ")");
+            else if (linked.listed().containsKey(p)) build.add(linked.listed().get(p));
+            else if (named.listed().containsKey(p)) build.add(named.listed().get(p));
             else if (perhaps != null) maybe.add(p + " (" + perhaps.why() + ")");
             else if (unread != null) maybe.add(p + " (in a folder with a build of its own, which may be the build that " + unread.settings() + " includes with "
                     + unread.call() + ": this check cannot read that as a folder)");
+            else if (linked.maybe().containsKey(p)) maybe.add(linked.maybe().get(p));
+            else if (named.maybe().containsKey(p)) maybe.add(named.maybe().get(p));
         }
+        for (Map.Entry<String, String> e : folders(change).entrySet()) {
+            int at = build.indexOf(e.getKey());
+            if (at >= 0) build.set(at, e.getKey() + " (" + e.getValue() + ")");
+            else build.add(e.getKey() + " (" + e.getValue() + ")");
+        }
+        build.addAll(linked.others(true));
+        maybe.addAll(linked.others(false));
+        build.addAll(named.others(true));
+        maybe.addAll(named.others(false));
+        if (gradle.bounded()) maybe.add("links lead from Gradle build logic to more folders than this check follows (" + GradleBuilds.MAX_LINKS
+                + "): a changed file may be in one of them");
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
         lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
-        return new FromGit(lines, buildState, !build.isEmpty());
+        return new FromGit(lines, buildState, !build.isEmpty(), build.isEmpty() && !maybe.isEmpty() && named.unknown().containsAll(maybe));
+    }
+
+    // Each folder above a changed file whose name is one of AS_FOLDER and that is a folder in one commit and not in the other, with what the change
+    // made of it.
+    private static Map<String, String> folders(Change change) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        Set<String> seen = new java.util.HashSet<>();
+        for (Change.File f : change.files) {
+            String p = f.path();
+            for (int slash = p.indexOf('/'); slash > 0; slash = p.indexOf('/', slash + 1)) {
+                String folder = p.substring(0, slash);
+                if (!AS_FOLDER.matcher(folder).matches() || !seen.add(folder)) continue;
+                Entry before = entryAt(change.base, folder), after = entryAt(change.head, folder);
+                boolean was = before != null && before.type().equals("tree"), is = after != null && after.type().equals("tree");
+                if (was == is) continue;
+                String what = before == null ? "the change adds a folder of this name" : after == null ? "the change removes a folder of this name"
+                        : is ? "the change puts a folder of this name where " + before.kind() + " was"
+                        : "the change puts " + after.kind() + " of this name where a folder was";
+                out.put(folder, what + ", " + LOOKED_FOR);
+            }
+        }
+        return out;
+    }
+
+    static final String BUILD_LINE = "build files and test configuration are unchanged";
+
+    // Obligation 2 with what Vitest said of the code before the change (VitestStart), where tests run with Vitest: a file it reads that the change touches makes it violated, a doubt of the
+    // start unknown, and the tests then do not run; where the start found neither, it stays as git had it.
+    static FromGit started(FromGit git, VitestStart.Found found) {
+        if (found == null) return git;
+        List<Line> lines = new ArrayList<>(git.lines());
+        int at = 0;
+        while (!lines.get(at).what().equals(BUILD_LINE)) at++;
+        Line was = lines.get(at);
+        State state = was.state();
+        List<String> details = new ArrayList<>(was.details());
+        boolean unreadOnly = git.unreadOnly();
+        if (!found.violated().isEmpty()) {
+            state = State.VIOLATED;
+            details = found.violated();
+            unreadOnly = false;
+        } else if (!found.unknown().isEmpty()) {
+            state = State.UNKNOWN;
+            if (was.state() == State.SATISFIED) details.clear();
+            details.addAll(found.unknown());
+            unreadOnly = false;
+        }
+        lines.set(at, new Line(state, was.what(), true, details, VitestStart.SOURCE));
+        return new FromGit(lines, state, git.changed() || state == State.VIOLATED, unreadOnly);
     }
 
     static String buildWhy(boolean changed) {
@@ -117,13 +209,25 @@ final class MandateVerdict {
         String scope = !outside.isEmpty() ? "OUTSIDE" : inForce ? "INSIDE" : "AMENDED";
 
         FromGit git = fromGit(m, change);
+        Sides sides = new Sides(change, runners);
+        // Before anything of the change runs, and before the tests are let run: what Vitest reads, by its own account of the code before the change.
+        // Only where the tests would run on it: obligation 2 satisfied by git, or unknown only by Vitest values the text reading cannot read.
+        if (!noRun && (git.build() == State.SATISFIED || git.unreadOnly())) {
+            try {
+                git = started(git, VitestStart.ask(m, change, runners, sides, timeout));
+            } catch (RuntimeException e) {
+                sides.close();
+                throw e;
+            }
+        }
         List<Line> lines = new ArrayList<>(git.lines());
         State buildState = git.build();
 
         String unresolved = approved != null && inForce && m.failsIf() != null && approved.covers().isBlank()
                 ? "\"this fails if " + m.failsIf() + "\": the approver named no test that covers it" : null;
 
-        if (noRun || buildState != State.SATISFIED) {
+        if (noRun || buildState != State.SATISFIED && !git.unreadOnly()) {
+            sides.close();
             State s = noRun ? State.NOT_RUN : State.UNKNOWN;
             List<String> why = noRun ? List.of() : List.of(buildWhy(git.changed()));
             lines.add(new Line(s, SCENARIOS, false, why));
@@ -132,7 +236,8 @@ final class MandateVerdict {
             return new Result(scope, outside, approval, lines, unresolved);
         }
 
-        try (Sides sides = new Sides(change, runners)) {
+        int own = lines.size();
+        try (sides) {
             Set<String> wanted = new LinkedHashSet<>();
             for (Mandate.Scenario s : m.scenarios()) wanted.add(s.path());
             for (Mandate.Truth t : m.mustStayTrue()) wanted.add(t.test());
@@ -228,6 +333,14 @@ final class MandateVerdict {
                             + (wrong.isEmpty() ? "" : "; " + String.join("; ", wrong));
             State st = both + failing + notRun + takenAway > 0 ? State.VIOLATED : undecided > 0 || !w.unsupported().isEmpty() || sensitive == 0 ? State.UNKNOWN : State.SATISFIED;
             lines.add(new Line(st, what, false, detail));
+        }
+        if (git.unreadOnly()) {
+            for (int i = own; i < lines.size(); i++) {
+                Line l = lines.get(i);
+                List<String> details = new ArrayList<>(l.details());
+                details.add(RESTS);
+                lines.set(i, new Line(l.state(), l.what(), l.independent(), details, l.source()));
+            }
         }
         return new Result(scope, outside, approval, lines, unresolved);
     }
@@ -435,7 +548,8 @@ final class MandateVerdict {
         out.println();
         out.println("Evidence");
         for (Line l : r.lines()) {
-            out.println("  " + pad(l.state().word, 10) + safe(l.what()) + "   [" + (l.independent() ? "read from git" : "from the change's own test run") + "]");
+            String source = l.source() != null ? l.source() : l.independent() ? "read from git" : "from the change's own test run";
+            out.println("  " + pad(l.state().word, 10) + safe(l.what()) + "   [" + source + "]");
             for (String d : l.details()) out.println("              " + safe(d));
         }
         if (r.unresolved() != null) out.println("  unresolved " + safe(r.unresolved()));

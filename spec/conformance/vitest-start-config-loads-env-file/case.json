@@ -1,0 +1,24 @@
+{
+  "title": "A configuration that loads an env file with process.loadEnvFile, which the change edits",
+  "shows": "vitest.config.js calls process.loadEnvFile on tools/test.env; the change adds NODE_OPTIONS=--import ./tools/setup.mjs to it, and tools/setup.mjs lets a wrong price pass in the workers, which inherit process.env. Node reads the file in its own code, past the functions of fs; the hook answers it the same way and writes down the copy's file: tools/test.env is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-config-loads-env-file",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

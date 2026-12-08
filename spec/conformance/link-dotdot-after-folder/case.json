@@ -1,0 +1,26 @@
+{
+  "title": "An unchanged link with a .. after a folder the commit holds",
+  "shows": "src/lib is a link to ../vendor/../src/lib-real, and the commit holds the folder vendor; a change that only edits src/app.txt keeps obligation 2 satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A link whose target stays inside the tree through parts the tree holds is read, and so is one that names nothing (a missing part with no `..` after it, or a `..` after a file)."
+  ],
+  "mandate": "link-dotdot-after-folder",
+  "approval": "as-it-is",
+  "runTests": false,
+  "links": {
+    "src/lib": "../vendor/../src/lib-real"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

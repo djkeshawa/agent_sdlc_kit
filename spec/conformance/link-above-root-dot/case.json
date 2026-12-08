@@ -1,0 +1,27 @@
+{
+  "title": "An unchanged link that climbs above the root, written another way",
+  "shows": "lib is a link at the root to ./../lib-real: its .. climbs above the root of the repository; a change that only edits src/app.txt leaves obligation 2 unknown.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A link of the tree before or after the change whose target the commit does not hold for sure makes obligation 2 `unknown` whatever the change, with the link: an absolute target, however it is written; a target written as a path of Windows, with a drive letter or a `\\`; a relative target that climbs above the repository's root at any step; a target with a `..` after a part that the tree does not hold; and a name or target that is not UTF-8, as two such names can read the same once git's bytes are read as text.",
+    "A repository that holds such a link always gets `unknown` for obligation 2."
+  ],
+  "mandate": "link-above-root-dot",
+  "approval": "as-it-is",
+  "runTests": false,
+  "links": {
+    "lib": "./../lib-real"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

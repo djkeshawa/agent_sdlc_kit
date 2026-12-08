@@ -117,10 +117,64 @@ Two results, never merged into one.
 Each line also says where the fact comes from. **Read from git** needs no trust in the change.
 **From the change's own test run** is only as good as the change's own build: when a build file
 or the test configuration changed, those lines are `unknown`, because a changed build can make
-any test pass.
+any test pass. One case is softer: where the only doubt is a value of a Vitest configuration the
+check cannot read (below), the tests still run, and each of those lines gives its result with the
+note that it rests on that configuration. Where the check runs tests with Vitest, the line of build
+files says `[read from git and from Vitest, started on the code before the change]`: before it
+runs anything of the change, it asks Vitest itself which files it reads (below). That needs no
+trust in the change either, as no code of the change runs in it.
 
 The build files are listed in [the spec](../spec/mandate-v0.md) (the paragraph "Build files and
-runner configuration, for obligation 2"). For Gradle they are more than `build.gradle` and
+runner configuration, for obligation 2"). They include files that change how the tests run with
+no other build file changed: `junit-platform.properties`, a JUnit service file in a
+`META-INF/services` folder (a file there whose name starts with `org.junit.`, such as an extension
+JUnit detects by itself), the file `META-INF/services/javax.annotation.processing.Processor` in
+any folder (the Java compiler runs the annotation processors it names while it compiles the tests,
+and a processor can rewrite what the tests run), and the `.env` files Vite reads into the code under test (`.env`,
+`.env.local`, `.env.test`, `.env.test.local`, any name that starts with `.env.`). The match is by
+name, so a `.env` file that Vite never reads (say, one for Docker Compose in a Java project) is
+reported too. So is a file in a `__mocks__` folder: Vitest and Jest take `src/__mocks__/db.js`,
+found by its place, for `src/db.js` when a test mocks that module, so a new mock can make a locked
+test pass on broken code with no other file of the list changed. A mock that does not exist yet
+cannot be locked, so a change that adds or edits one there is reported, also where no test mocks
+that module. So is a file in the package folder of a test library right below a source root, such
+as `src/main/java/org/junit/jupiter/api/Assertions.java` (also `junit/framework/`,
+`org/opentest4j/`, `org/hamcrest/`, `org/assertj/`, `org/mockito/`, `org/testng/`): the project's
+own class of that name stands before the library's class in the test run, so it can make every
+assertion pass. Only the path is read. So are PostCSS's configuration (`postcss.config.*`, `.postcssrc*`), which Vite reads
+and which can run code, browserslist's (`.browserslistrc`, `browserslist`), which a PostCSS plugin such
+as autoprefixer reads, and anything committed in a `node_modules` folder, or a link named
+`node_modules`: the test run loads its packages from there. So is a folder named `tsconfig.json`,
+`vitest.workspace.*` or `vitest.projects.*` that the change adds or removes, or puts where a file of
+that name was (or the other way round): Vite takes a folder `src/tsconfig.json` for the
+`tsconfig.json` of `src` and fails on every TypeScript file there, and Vitest takes a folder
+`vitest.workspace.ts` for its workspace file and cannot load it. The line names the folder:
+`src/tsconfig.json (the change adds a folder of this name, ...)`. A folder of another name of the
+list (`src/package.json/`, `vitest.config.ts/`) is not reported: runs showed no effect of one. Builds follow links, and so does the
+check: when `src/test/resources/META-INF` is a link to `src/test/fixtures`, a change that adds
+`src/test/fixtures/services/org.junit...` is reported under the name the build reads,
+`META-INF/services/org.junit...`, with the link. A link that the change adds, edits or deletes
+counts for the files it puts at a name of the list, and a changed link in the place of `.mvn`,
+`META-INF`, `META-INF/services`, `__mocks__` or `node_modules` counts wherever it leads. Links are
+read the way the system reads them: in `a/b/../c`, where `a/b` is a link, the `..` goes up from
+where `a/b` leads. A link counts as changed when where it leads changes, even if the link itself
+does not: say `src/test/resources/META-INF` leads to `../hop/fx`, and the change only points the
+link `src/test/hop` from `fixtures` to `alt`; then `META-INF` now leads to `src/test/alt/fx`, and
+the line names `META-INF` and `src/test/hop`. Any other changed link makes the line `unknown`, not
+`satisfied`, and names it: a test run follows a link to its real path (Vitest looks for
+`__mocks__` beside the real file) and through folders the run puts in place itself, such as
+`node_modules`, which the check does not read. And a link anywhere in the repository whose target
+the commit does not hold for sure makes the line `unknown` for every change: an absolute target,
+however it is written (`/home/me/repo/lib`, `//home/me/repo/lib`, `/proc/self/cwd/lib`), as the
+tests run in a copy and such a link leads out of it, into your working folder or elsewhere; a
+target written as a path of Windows, with a drive letter or a `\` (`C:/repo/lib`, `..\lib`), which
+Windows reads in another way than git does; a relative target that climbs above the repository's
+root (`../../lib`); one with a `..` after a part the commit does not hold (`../node_modules/../src/lib`), as the run may put something there; and a
+name or target that is not UTF-8. So a repository that holds such a link always gets `unknown`:
+make the link relative and keep it inside the repository to have a verdict. A link that stays
+inside through parts the commit holds is read, and so is one that only names nothing. Where links
+give a file more names than the check follows (a link to a folder above itself), the line is
+`unknown`. For Gradle they are more than `build.gradle` and
 `settings.gradle`: everything in `buildSrc/`, every file named `*.gradle`, `*.gradle.kts` or
 `*.gradle.dcl` wherever it is (a script plugin such as `ci/tests.gradle`, a precompiled script
 plugin), every `*.versions.toml`, everything under `gradle/`, `gradlew`, and everything in a build
@@ -138,8 +192,315 @@ takes for part of a comment or a string, and that looks like a call (`// include
 still counts: a change to a file in the folder it names makes the line `unknown`, not `violated`.
 Delete such a comment, or write it without the quotes, to have a verdict. Links are followed as
 git holds them: an included folder that is a link includes the folder it leads to, and links in
-`buildSrc/` or in an included build, or with a build file's name, count where they lead. Folder
+`buildSrc/` or in an included build, or with a build file's name, count where they lead. Where they
+lead from build logic to more than 1,000 folders, the check stops there and the line is `unknown`. Folder
 names and Gradle's file names are compared without regard to case, as macOS and Windows do.
+
+Some files change how the tests run although their names say nothing, because a file of the list
+names them. The check reads two kinds, in the files as they are before the change and after it:
+
+- **Vitest setup files.** Vitest runs the files that its configuration names with `setupFiles` or
+  `globalSetup` before the tests. Say `vitest.config.js` holds
+  `test: { setupFiles: ['./src/setup.js'] }`. A change that breaks `src/price.js` and adds
+  `vi.mock('./db.js', ...)` to `src/setup.js` can make a locked test of the price pass on broken
+  code. So a change to `src/setup.js` makes the line `violated`, and says which configuration
+  names it: `src/setup.js (a setup file that vitest.config.js names with setupFiles)`. The check
+  reads the configuration as text, not by running it. It reads one string or a list of strings,
+  and the strings in a call such as `resolve(__dirname, 'test/setup.js')`, from the
+  configuration's folder (or the folder its `root` names); `/src/setup.js` is read from that
+  folder too, and `./src/setup` also names `src/setup.ts` and the other endings Vite tries. Where
+  it cannot read the value (`setupFiles: setups`, a spread, a call with no string in it, a
+  template with `${...}`), it cannot know which file is a setup file, and that file may be
+  anywhere: a change to any file makes the line `unknown`, and the line says once which
+  configuration and which key: `vitest.config.js (this check cannot read its setupFiles, which may
+  name any file of the change)`. The words `setupFiles` and `globalSetup` work as a net: where one
+  of them stands and the check does not read it as a key with a value it can read (in a comment,
+  in a string, as a computed key `['setupFiles']`), the line is `unknown` too. So a key left in a
+  comment, such as `// setupFiles: ['./old.js']`, makes every change `unknown`: delete it to get a
+  verdict. Where this is the only doubt, the tests still run: the lines of the test run give their
+  results, each with the note `this result rests on a Vitest configuration that this check cannot
+  read`, and a failing scenario still fails the command. Other strings of the configuration (`include`,
+  `alias`, `coverage`) name no setup file, and a project with `setupFiles` stays `satisfied` for a
+  change that leaves its setup files alone. What a setup file imports is not followed, as what a
+  locked test imports is not locked with it.
+- **The files a Vitest configuration reads.** A configuration is more than its file of the list.
+  Say `vitest.config.js` holds `import shared from './vitest.shared.js'`, or
+  `test: { projects: ['./vitest.unit.config.js'] }`, or a project `{ extends: './shared.js' }`.
+  Vitest reads that file too, and the setup files it names. So a change to `vitest.unit.config.js`
+  makes the line `violated` (`vitest.unit.config.js (a configuration that vitest.config.js names
+  with projects)`), and so does a change to a setup file it names. The check follows relative
+  imports (not packages), `extends`, and the entries of `projects` and `workspace` (a file of any
+  name, or a glob with `*`, `**` and `{a,b}`), in turn, up to 16 files deep. Where it is not
+  certain which folder a path is read from, the line is `unknown`, with the folder it may be read
+  from. Two examples: a configuration with a key `root`, which may not be Vitest's
+  (`const paths = { root: './dist' }`), and a `vitest.shared.js` at the top that the
+  configurations of two packages import, whose `./setup.js` may mean the file of either package.
+  A JSON file it imports is read too, and `vitest.projects.*` is a file of the list like
+  `vitest.workspace.*`.
+
+  This is text reading, not Vitest's own answer. With `--no-run` it is all the check reads, and it
+  does not see some layouts, so the line can say `satisfied` while a file Vitest reads changed: a
+  configuration Vitest finds in a folder above the one it runs in, a `root` given in another file,
+  `workspace` given as a path, a setup file or an import named by a package's name (or by a folder
+  whose `package.json` names a `main`), `createRequire`, and imports that start with `#`.
+- **What Vitest says it reads (the start).** When the check runs tests, and the text reading found
+  the line `satisfied` (or `unknown` only for values it cannot read), it first asks Vitest. For
+  each Vitest project it would run a test in, it starts Vitest once on a copy of the base commit
+  that holds nothing of the change, from a script of its own: the script reads the configuration as
+  Vitest's command line does (`createVitest`), writes what Vitest read and ends Vitest without
+  starting a run, so no test file is looked for and no test and no global setup runs. Vitest
+  reports its configuration file, the files that file imported, the workspace file, and the paths
+  it resolved for `setupFiles`, `globalSetup`, `snapshotSerializers`, `runner`,
+  `snapshotEnvironment`, `diff`, `workspace`, a custom `pool` or coverage provider,
+  the files the configuration loaded with `require`, and the modules its own loader holds. Say the
+  root `vitest.config.js` names `./src/setup.js` and your tests live in `web/`: Vitest, run in
+  `web/`, finds that configuration above it and loads `web/src/setup.js`, which the text reading
+  does not see. A change to `web/src/setup.js` now makes the line `violated`: `web/src/setup.js
+  (Vitest loads it with setupFiles, by Vitest's own account of the code before the change)`.
+
+  Some names Vitest resolves only when it runs a test, so no loader sees them while it starts: the
+  environment (`environment`, `environmentMatchGlobs`, and a comment `// @vitest-environment repo`
+  or `@jest-environment` in a test file), the pools of `poolMatchGlobs`, and what its workers load
+  first (`--import`, `--require`, `-r`, `--loader`, `--experimental-loader` in
+  `poolOptions.<pool>.execArgv`, in the configuration's `env.NODE_OPTIONS`, or in
+  `process.env.NODE_OPTIONS` as the configuration's own code leaves it, which Vitest's workers
+  inherit). The script resolves each without loading it; the check reads the comments from git,
+  from each test file it runs. Say `src/price.test.js` starts with `// @vitest-environment repo`,
+  and `vitest-environment-repo` is a package of the repository: a change to `packages/env/index.js`
+  makes the line `violated`: `packages/env/index.js (Vitest loads it with @vitest-environment in
+  src/price.test.js, ...)`. Vitest gives its workers conditions of its own (`--conditions
+  development`), so which file a package name gives is not the check's to guess. A file that the
+  workers load first by another package's name (`--import @repo/pre`) counts as the package's whole
+  folder, and as each file outside it that its `main` or `exports` name: a change to any file in
+  `packages/pre` makes the line `violated`. One loaded by your project's own package name, or by an
+  entry of its `imports` (`--import #pre`), counts as each file that the matching entry of
+  `exports` or `imports` names under any condition: with `"imports": { "#pre": "./tools/pre.mjs" }`,
+  a change to `tools/pre.mjs` makes the line `violated`, and a change elsewhere in your project
+  does not. A name that resolves to no file or package, an entry that names no file the check
+  finds, and a worker option that is not one of the harmless ones below, make the line `unknown`.
+  What such a file imports is not followed.
+
+  Vite, too, reads two configurations of its own only when it transforms a file in the test runs:
+  its PostCSS configuration, with what `postcss.config.js` imports and what its plugins load (a
+  Tailwind configuration and what that requires), when it transforms CSS; and the `tsconfig.json`
+  nearest to a TypeScript file, with each file it names in `extends`, when it transforms
+  TypeScript. The script has Vite read both while Vitest starts, under the gates, with Vite's own
+  functions and nothing written: `preprocessCSS` on an empty stand-in CSS file under each project's
+  root, and `transformWithEsbuild` on an empty stand-in TypeScript file in each folder of the base
+  commit that holds a `tsconfig.json` git tracks (inside a project's root or not), and in the
+  folder of each configuration file.
+  Say `postcss.config.js` imports `./tools/postcss-price.js` and the change edits that plugin: the
+  line is `violated`: `tools/postcss-price.js (Vite loads it with the PostCSS configuration, when it
+  transforms CSS in the test runs, ...)`. Say `tsconfig.json` extends `@repo/tsconfig/base.json`
+  and the change turns off `useDefineForClassFields` there: `packages/tsconfig/base.json (Vite
+  reads it as the tsconfig.json of a folder or what that extends, ...)`. For the CSS stand-in only
+  what Node loads counts, not what a plugin reads with `fs`: Tailwind and the like scan your
+  sources that way, and a change to a source is no change of the build. Where Vite fails on a
+  stand-in, the line is `unknown` with the first line of why, save where the chain of a
+  `tsconfig.json` is broken in the code before the change (tsconfck, which Vite bundles, says so by
+  its code; the check keeps only that code and the file, never the message, which can echo what a
+  file holds).
+
+  Which files a chain reads is decided only when Vite transforms TypeScript in your test runs, by
+  what each tree holds then, and the start's names cannot say it. Say `tsconfig.json` extends
+  `./config/tsbase` and the code before the change has `config/tsbase.json`: Node takes
+  `config/tsbase.js` before it, so where the change adds that file, every test run after the change
+  reads it, and the start, which read `config/tsbase.json`, saw no change. So the check measures
+  every chain the start read, broken or not: after the start and before any test runs, a probe of
+  its own (Node with a hook of the check's, Vite from where the start found it, nothing else loaded
+  once it reads) has Vite read the chain of each folder in your working folder and in each tree the
+  check will run a test in, as those test runs have it. For each it notes the result (read, or
+  tsconfck's code) and which files of that tree Vite resolved and read, with their hashes; a file
+  outside the tree or in `node_modules` is left out, as it is the same for every tree. Each tree
+  must read each chain as the code before the change does. Here the code after the change resolves
+  the extends to another file, and the line is `unknown`: `the top folder (...; the tsconfig.json
+  chain of this folder is not read the same in the code after the change as in the code before the
+  change: Vite resolves or reads other files there, or files that hold other things)`. A change of
+  the code alone leaves every chain as it was. A broken chain is measured the same way. Say
+  `test/fixtures/missing/tsconfig.json` extends `./does-not-exist.json`: where every tree fails on
+  it alike, the line stays as it was; where the change adds
+  `test/fixtures/missing/does-not-exist.json`, the line is `unknown`: `test/fixtures/missing (...: there Vite reads it without failing, before
+  the change Vite fails on it (EXTENDS_RESOLVE))`. Where your working folder reads a chain otherwise
+  than the code before the change (an install of its own in `apps/web`, the
+  `.svelte-kit/tsconfig.json` a framework generated there, or a link of `node_modules` to a package
+  of your repository, which every tree reads through the same link into your working folder), the
+  check reads it once more on the code before the change, with your working folder's `node_modules`
+  on the way of the chain (a link to a package of your repository then leads to that package as it
+  was before the change) and the generated files copied in, and compares. The same: the line stays
+  as it was. Different (the change edits a file of that chain, or adds `base.js` beside the
+  `base.json` that an `extends: "@repo/cfg/base"` named): `unknown`. The check does not ask whether
+  a test run reaches your working folder there: where the change edits
+  `packages/typescript-config/nextjs.json`, which only `apps/web/node_modules` links, the line is
+  `unknown` even when no test imports `apps/web`. A broken chain under your Vitest configuration
+  file, or under a file it imports, is always `unknown`: Vite bundles those with esbuild, which
+  reads that chain by itself and only warns, so the check cannot measure it. The measure is made
+  before the tests run (a test that writes into its tree could still change a chain), models Vite's
+  own transform only, does not compare files outside a tree or in `node_modules`, reads your working
+  folder as it stands then, and holds only the `node_modules` on the way of the chain. It runs on
+  every check of a Vitest project with a `tsconfig.json`: one short process (about an eighth of a
+  second for one folder, a second for 200, four for 1000), and a second one where your working
+  folder reads a chain otherwise, as in a workspace whose `node_modules` link a package of your
+  repository.
+
+  An `extends` that is a list has one more trap. tsconfck turns the list round in what it keeps of
+  the file each time a chain reaches it through `extends`, so it reads the list in one order and
+  then in the other.
+  Say `tsconfig.base.json` extends `["./config/recommended.json", "./config/node20.json"]`, which
+  set `target` to ES2016 and ES2022, and `src/tsconfig.json` and `lib/tsconfig.json` both extend
+  it: the folder Vite compiles first gets ES2022, the other ES2016, and which comes first depends
+  on the tests and how they are scheduled, which a change can alter. A file read without an
+  `extends` (as a folder's own `tsconfig.json`, or named in `references`) is read through a copy and
+  turns nothing, but it reads the list as the reaches before it left it: a `tsconfig.json` whose
+  `references` name `tsconfig.base.json`, which `src/tsconfig.json` extends, gets one order or the
+  other too. A list file that no `extends` reaches keeps its order however often it is read. The
+  check rests on this, as runs on Vite 7.3.8 show; a tsconfck that turned the list on a read would
+  not be seen. So where the probe's record of the code before the change shows a file that extends a
+  list, the check runs one more short process (about a tenth of a second for a few folders, a
+  second and a half for 1000). It first counts: it has Vite read the chain of each folder again,
+  each with a cache of its own, and counts each list file once where it is a folder's nearest
+  `tsconfig.json`, once for each `extends` that leads to it, and once where a folder's chain reads
+  it otherwise (`references`). Where a folder does not read its own `tsconfig.json`, its cache is
+  not its own, the check cannot count, and the line is `unknown`, saying so. A list file that at
+  least one `extends` leads to, and used at least twice, is then extended by two roots of the check's own, one after the other, and the check
+  compares, by hashes, the options Vite hands esbuild the first and the second time. The same:
+  nothing is said. Different: the line is `unknown` and names the file and the options that
+  differ, by name only: `tsconfig.base.json (tsconfck, which Vite bundles, turns round the list of
+  files this file extends each time it reaches the file, ...: the two orders give Vite other
+  compile options (target), so which options a folder gets depends on how often Vite reached the
+  file before it, ...)`. The way out: set that option in the list file itself (its own
+  `compilerOptions` win over what it extends, in either order); then both reaches agree and the
+  check is silent. The measure covers the options Vite hands esbuild, not `include`, `exclude` or
+  `files`; a plugin with a tsconfck of its own, and Vite's dependency optimiser (off in Vitest by
+  default), are outside it. The check does not know in which folders your tests compile
+  TypeScript, so such a list is `unknown` even where no TypeScript is compiled; and it counts the
+  reaches, not whether their order can change, so a chain that reaches the file twice by itself,
+  or a `tsconfig.json` whose `references` each extend it, is `unknown` too, though there each
+  folder gets the same options in every run.
+
+  Two gates keep the change's code out of the start, one in each loader: a hook of the check's own
+  in Node, and a plugin of the check's own in Vite, which reads files that Node does not see (a
+  configuration or a package written in TypeScript). Each writes down every file it is asked for.
+  When it is asked for a file of your working folder outside `node_modules`, it gives the file at
+  the same path in the copy, or refuses it when the copy has none; it never loads your working
+  folder's file, not even one equal to the copy's. Say an installed package `bridge`, written in
+  TypeScript, imports `@repo/b`, and the change edits `packages/b/index.js`: the install's link
+  leads into your working folder, the plugin gives Vitest the copy's `packages/b/index.js`, and the
+  line is `violated`: `packages/b/index.js (Vitest asked for it in the working folder while it
+  started, and the check gave it the copy's file, ...)`. The gates give the guarantee. The copy
+  also gets `node_modules` folders of its own: they link the packages you installed (`.pnpm` is
+  linked whole), but a package of the repository that `node_modules` links into your working
+  folder (`@repo/test-config` leading to `packages/test-config`) is linked to the same folder of
+  the copy. It gets them where the check's test runs get them, in your project's folder and the
+  folders above it, and nowhere else, so what the start reads of a `tsconfig.json` chain is what the
+  test runs read: an install of its own in `apps/web`, which the test runs of a project at the top
+  do not link, the start does not use either. Where that would take more than 1000 such folders,
+  the line is `unknown`. Say
+  `vitest.config.js` imports `@repo/test-config` and the change edits
+  `packages/test-config/index.js`: Vitest, started on the copy, loads that package as it was before
+  the change, and the line is `violated`: `packages/test-config/index.js (Node loaded it while
+  Vitest started, by Vitest's own account of the code before the change)`. The same goes for a
+  dynamic `import()` with a computed path, `workspace` given as a path, a `root` in another file,
+  an import through `#` or a folder's `main`, and `createRequire`. The check removes these folders
+  when Vitest ends; your test runs still use your own `node_modules`.
+
+  The rule behind the gates: every way the start can reach a file of your working folder outside
+  `node_modules` (Node's loader, Vite's loader, a read through `fs`) gets the copy's file or is
+  refused, and every way to leave the start's thread is refused, save what Vitest starts itself;
+  what those let-through processes read, they read by themselves, and no gate sees it.
+  So the hook also answers `fs` reads (`readFile`, `open`, `openAsBlob`, their sync and promise
+  forms, a read stream, the file read by `copyFile`, `cp`, `link` and `rename`, and the file that
+  `process.loadEnvFile` reads in Node's own code) with the copy's file, or refuses them; `stat`,
+  `readdir`, `realpath` and `exists` are left alone. Say `vitest.config.js` calls
+  `process.loadEnvFile('tools/test.env')` and the change adds `NODE_OPTIONS=--import
+  ./tools/setup.mjs` to that file: the line is `violated`: `tools/test.env (the configuration read it
+  while Vitest started, ...)`. Say an installed
+  package loads `@repo/b` with its own lookup and `readFileSync`: it reads the copy's
+  `packages/b/index.js`, and a change to it makes the line `violated`. Each file of the copy so read
+  counts: say `vitest.config.js` reads `tools/vitest.json` with `readFileSync` and spreads it into
+  `test`; a change to that file makes the line `violated`: `tools/vitest.json (the configuration
+  read it while Vitest started, ...)`. And the hook refuses a child process, a
+  `worker_threads.Worker`, `module.register`, `process.binding` (for every name: Node's internal
+  bindings go round the gates, and Vitest's own start uses none) and an inspector session or
+  `inspector.open` (a session reaches the same internals; Vitest opens the inspector, and coverage
+  its session, only in its workers), and lets through only esbuild's
+  service (with which Vite bundles the configuration) and the commands with which tinypool counts
+  the CPUs. A configuration that starts anything else while Vitest starts makes the line
+  `unknown`: `the top folder (its configuration starts a process (node tools/gen.mjs) while Vitest
+  starts, ...)`. Another version of tinypool or esbuild (or esbuild on Windows, which has no `bin`
+  folder) can do the same. The start passes Node, in the environment, the flag
+  `SDLC_VITEST_START=1`, `CI=1` and `ESBUILD_WORKER_THREADS=0`, and a temporary folder of its own
+  (`TMPDIR`, `TMP` and `TEMP`), empty, which it removes when Vitest ends; no other path. The last
+  flag makes esbuild's sync API (`transformSync`, `buildSync`) start its service as a process, which
+  is let through, and not on a thread of its own, which would be refused. The temporary folder keeps
+  out a cache that an earlier run left in the machine's: jiti, with which Tailwind 3 loads its
+  configuration, keeps compiled files in `node-jiti` there and runs one again where its name and
+  the hash it ends with match, and no gate sees it.
+
+  The line is `unknown`, and no test runs, where Vitest gives no account (not installed, it fails;
+  the line then gives the first line of Vitest's error), where a project has a loader of its own
+  that holds modules (the plugin stands on the configuration's own Vite server only),
+  where the configuration it took lies outside the copy (a `vitest.config.js` in the temporary
+  folder above the copy is not believed), where it names a folder and the change touches a file in
+  it, a file of your working folder that git does not track, or one the change does not touch (the
+  check cannot tell what else Vitest read there). Node reads `NODE_OPTIONS` before the hook, so the
+  check lets through only options that cannot name code: the sizes `--max-old-space-size=N`,
+  `--max-semi-space-size=N` and `--stack-trace-limit=N`, `--dns-result-order=ipv4first` (or
+  `ipv6first`, `verbatim`), `--enable-source-maps`, `--no-warnings`, `--no-deprecation`,
+  `--trace-warnings`, `--trace-deprecation`, `--openssl-legacy-provider` and
+  `--experimental-vm-modules`. Anything else in it (another option, a quote, a backslash, a tab)
+  makes the line `unknown` without a start. VS Code's debug terminal, for one, sets a quoted
+  `--require`: run the check in a plain terminal, or with `NODE_OPTIONS` unset. The line is also
+  `unknown`, without a start, when your temporary folder lies inside the repository. Under
+  `LANG=C` (a container with no locale set, say), Java names files in ASCII: a file the start
+  reports with another sign in its name, such as `packages/café/tsconfig.json`, makes the line
+  `unknown`, naming it as `packages/caf?/tsconfig.json`; run the check under a UTF-8 locale
+  (`LANG=C.UTF-8`) to have it read. The start only raises
+  the line: it never turns `violated` or `unknown` into `satisfied`.
+
+  What it promises: in the start, neither Node nor Vitest's own loader loads a file that git tracks
+  and that the change touches. What it does not see: a file that the change adds and that the
+  configuration would take up (a new project matched by a glob, a new file in the place of an
+  import), what a setup file imports, what a global setup file does when it runs (it may set
+  `NODE_OPTIONS` for the workers, say: the start never runs it), installed packages, a file in `node_modules` that git does
+  not track even where it holds the change's code (an install copied from your working folder, a
+  package of the repository hard-linked or copied in), files in the folders above the copy, where
+  Node and Vite also look, what a file that Vitest resolves late imports, and what a native addon
+  of an installed package reads or starts (it does not go through Node's `fs` or loader; Tailwind
+  4's scanner, say). Nor does it see what esbuild's service, which the start lets through, reads by
+  itself: a configuration that asks it for a file of your working folder (`esbuild.build` on a path
+  that leads there through a link under `node_modules`, say) gets the change's file, and no gate
+  sees it. Nor configuration that a CSS file names in its own text (Tailwind 4's `@config` and
+  `@plugin`), which Vite loads only when it transforms that file; nor configuration that a plugin
+  of the project loads only when it resolves or transforms a file (a Babel configuration, say);
+  nor a file of a name not on the list that a PostCSS plugin reads only with `fs`; nor a
+  `tsconfig.json` that git does not track or that lies above the copy, nor what a file that git does
+  not track sets or extends where a `tsconfig.json` extends it. A Node without
+  `module.registerHooks` and Yarn
+  Plug'n'Play (no `node_modules`) make the line `unknown`. It was proven with Vitest 3.2.4 and
+  Node 26.7 only.
+- **Parent and module POMs under another name.** Maven builds a project with its parent. Say
+  `pom.xml` holds `<parent>...<relativePath>build/parent.xml</relativePath></parent>`. A change to
+  `build/parent.xml` (one that adds a `testResource` that maps a folder of fixtures into
+  `META-INF/services`, say) changes the build as much as a change to `pom.xml` would. So it makes
+  the line `violated`: `build/parent.xml (the parent POM that pom.xml names with relativePath)`.
+  The same holds for a file that a `<module>` names, also in a profile, and for the parent of a
+  parent, read from that parent's own folder, up to 16 files deep; past that the line is
+  `unknown`. A `relativePath` that leaves the repository or names no file in it names nothing
+  (Maven then takes the parent from a repository), and a `relativePath` or `module` in an XML
+  comment is not read.
+- **The POM that `.mvn/maven.config` names.** Maven takes the lines of `.mvn/maven.config` as
+  its arguments. Say it holds the two lines `-f` and `project.xml`: then `project.xml` is the
+  POM, and a change to it changes the build as much as a change to `pom.xml` would. So it makes
+  the line `violated`: `project.xml (the POM that .mvn/maven.config names with -f)`, and the
+  parent and modules `project.xml` names count as a `pom.xml`'s do. Any other file the config
+  names (a settings file after `-s`, a file a `-D` property names) counts too. Where the check
+  cannot be sure what the config names (an `-f` file the commit does not hold, a folder, a line
+  with a quote, `$` or `\`), the line is `unknown` for every change, and the tests do not run.
+
+Both are read through links the way the names of the list are: when `lnk` is a link to `real`
+and the configuration names `./lnk/setup.js`, a change to `real/setup.js` counts, and so does a
+change that leaves `lnk` alone but points a link on its way elsewhere, so that `lnk/setup.js` is
+another file after the change.
 
 The line of the scenarios and the line of what must stay true read every run the check made of
 the test's file after the change: their own run, and the runs the last line made of a file the

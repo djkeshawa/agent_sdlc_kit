@@ -1,0 +1,26 @@
+{
+  "title": "A list in extends, reached from two folders, whose members give other targets",
+  "shows": "tsconfig.base.json extends [\"./config/recommended.json\", \"./config/node20.json\"], which set target to ES2016 and ES2022, and src/tsconfig.json and lib/tsconfig.json both extend it. tsconfck turns the list round each time a chain reaches the file, so one folder gets ES2022 and the other ES2016, whichever Vite compiles first. Measured by two roots of the check's own that extend the file one after the other, the two orders give esbuild another target: obligation 2 is unknown, naming tsconfig.base.json and the option target, and no test runs.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file.",
+    "Each chain, measured."
+  ],
+  "mandate": "vitest-start-tsconfig-list-order",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 0
+  }
+}

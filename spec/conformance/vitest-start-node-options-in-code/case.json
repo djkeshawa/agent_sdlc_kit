@@ -1,0 +1,24 @@
+{
+  "title": "NODE_OPTIONS that the configuration's own code sets to preload a file of the repository, which the change edits",
+  "shows": "vitest.config.js adds --import ./tools/pre.mjs to process.env.NODE_OPTIONS, and Vitest's pools give each worker process.env; the change edits tools/pre.mjs so that a wrong price passes. The start reads process.env.NODE_OPTIONS after Vitest is created, as it reads the configuration's env: tools/pre.mjs is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-node-options-in-code",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

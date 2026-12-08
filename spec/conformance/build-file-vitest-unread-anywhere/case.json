@@ -1,0 +1,24 @@
+{
+  "title": "A setup value this check cannot read, and a setup file outside the configuration's folder",
+  "shows": "packages/a/vitest.config.js names its setup file with a template that holds ${repo}, and the change edits shared/setup.js, outside packages/a; obligation 2 is unknown, as the value may name a file anywhere in the repository.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A Vitest setup file is a build file too: a file that such a configuration names with the key `setupFiles` or `globalSetup`.",
+    "A value the verifier cannot read so (a name, a spread, a call with no string in it, a template with `${`, an expression with an operator, an array or a string that goes on past its end, as `['./a.js'].concat(more)` or `as const` do), a key used in code with no value given, and a `root` it cannot read make obligation 2 `unknown` for every changed file, wherever it is, as such a value may name a file anywhere in the repository."
+  ],
+  "mandate": "build-file-vitest-unread-anywhere",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "unknown",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}

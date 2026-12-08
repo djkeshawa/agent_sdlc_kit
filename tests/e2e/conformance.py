@@ -48,8 +48,10 @@ SCOPES = ("INSIDE", "AMENDED", "OUTSIDE")
 RESULTS = ("satisfied", "violated", "unknown", "not run")
 APPROVALS = ("none", "as-it-is", "then-edited")
 PARTS = ("base", "change", "later", "uncommitted", "case.json")
-TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "runner": str, "delete": list, "alsoApproved": list, "links": dict, "expect": dict}
-TOP_OPTIONAL = {"runner", "delete", "alsoApproved", "links"}
+TOP = {"title": str, "shows": str, "spec": list, "mandate": str, "approval": str, "runTests": bool, "runner": str, "delete": list, "alsoApproved": list, "links": dict,
+       "packages": dict, "installed": dict, "nestedPackages": dict, "expect": dict}
+TOP_OPTIONAL = {"runner", "delete", "alsoApproved", "links", "packages", "installed", "nestedPackages"}
+PACKAGE = re.compile(r"(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
 LISTS = ("delete", "alsoApproved")
 # the runners a case with runTests may name, and the files of its project that each needs in base/: a file that each pattern matches.
 # Gradle's settings file is at the root, so that Gradle does not look above the repository for one; its build files may be in its projects.
@@ -287,6 +289,31 @@ def project(folder, case):
             raise Broken("base/package.json is not JSON: %s" % e) from e
         if not any(isinstance(pkg.get(k), dict) and "vitest" in pkg[k] for k in ("dependencies", "devDependencies")):
             raise Broken("runner vitest needs base/package.json to name vitest among its dependencies")
+    if "packages" in case:
+        if runner != "vitest" or not case["packages"]:
+            raise Broken("case.json: packages names one or more packages of the repository, and only for a case whose runner is vitest")
+        for name, rel in case["packages"].items():
+            if not PACKAGE.fullmatch(name) or not exact(rel, str) or not safe_rel(rel) or not (folder / "base" / rel / "package.json").is_file():
+                raise Broken("case.json: packages links %r to %r, which is not a folder of base/ with a package.json" % (name, rel))
+    if "nestedPackages" in case:
+        if runner != "vitest" or not case["nestedPackages"]:
+            raise Broken("case.json: nestedPackages names folders below the top with packages of the repository, and only for a case whose runner is vitest")
+        for under, links in case["nestedPackages"].items():
+            if not exact(under, str) or not safe_rel(under) or "node_modules" in under.split("/") or not (folder / "base" / under).is_dir() \
+                    or not exact(links, dict) or not links:
+                raise Broken("case.json: nestedPackages names %r, which is not a folder of base/ outside node_modules with one or more packages" % (under,))
+            for name, rel in links.items():
+                if exact(rel, dict) and PACKAGE.fullmatch(name) and rel and all(exact(f, str) and safe_rel(f) and exact(t, str) for f, t in rel.items()):
+                    continue
+                if not PACKAGE.fullmatch(name) or not exact(rel, str) or not safe_rel(rel) or not (folder / "base" / rel / "package.json").is_file():
+                    raise Broken("case.json: nestedPackages links %r in %r to %r, which is neither a folder of base/ with a package.json nor the files of an "
+                                 "installed copy" % (name, under, rel))
+    if "installed" in case:
+        if not ("packages" in case or "nestedPackages" in case) or not case["installed"]:
+            raise Broken("case.json: installed names files of an installed package, and only for a case with packages or nestedPackages, whose node_modules is its own")
+        for rel, text in case["installed"].items():
+            if not exact(rel, str) or not safe_rel(rel) or not exact(text, str):
+                raise Broken("case.json: installed writes %r, which is not a path inside node_modules with text" % (rel,))
     if not [rel for rel in files(folder / "base") + files(folder / "change") if TEST_FILE[runner].fullmatch(rel)]:
         raise Broken("runner %s needs a test file in base/ or change/ (%s)" % (runner, TEST_FILE[runner].pattern))
 
@@ -366,8 +393,8 @@ def approve(tool, repo, mandate):
         raise RuntimeError("the approval did not go through (exit %s):\n%s" % (p.returncode, text[-1500:]))
 
 
-def build_repo(folder, case, repo, tool):
-    """The steps of spec/conformance/README.md, "Replay a case by hand"."""
+def build_repo(folder, case, repo, tool, mark=None):
+    """The steps of spec/conformance/README.md, "Replay a case by hand"; with a mark, the change's code is marked (plant)."""
     repo.mkdir(parents=True)
     git(repo, "init", "-q", "-b", "main")
     git(repo, "config", "core.autocrlf", "false")
@@ -387,6 +414,8 @@ def build_repo(folder, case, repo, tool):
     overlay(folder / "change", repo)
     for rel in case.get("delete", []):
         (repo / rel).unlink()
+    if mark is not None:
+        plant(folder, case, repo, mark)
     if case["approval"] == "as-it-is":
         approve(tool, repo, case["mandate"])
     git(repo, "add", "-A")
@@ -412,7 +441,9 @@ LINE_OF = {
     "5": (r"the change's own tests fail before it and pass after it", r"the change's own tests: \d+ fails? before it and pass(es)? after it\b.*",
           r"the change adds or edits no test this version can run"),
 }
-SOURCE_OF = {"read from git": "independent", "from the change's own test run": "candidate-influenced"}
+# obligation 2, where tests run with Vitest, is read from git and from Vitest started on the code before the change: no code of the change runs
+SOURCE_OF = {"read from git": "independent", "read from git and from Vitest, started on the code before the change": "independent",
+             "from the change's own test run": "candidate-influenced"}
 DETAIL = " " * 14
 
 
@@ -428,7 +459,7 @@ def obligations(out):
             break
         if line.startswith(DETAIL) and line[len(DETAIL)] != " " or line.startswith("  unresolved "):
             continue
-        m = re.fullmatch(r"  (satisfied|violated|unknown|not run) +(\S.*?)   \[(read from git|from the change's own test run)\]", line)
+        m = re.fullmatch(r"  (satisfied|violated|unknown|not run) +(\S.*?)   \[(%s)\]" % "|".join(map(re.escape, SOURCE_OF)), line)
         if not m:
             raise RuntimeError("a line of the evidence that is no obligation and no detail of one: %r" % line)
         which = [k for k, forms in LINE_OF.items() if any(re.fullmatch(f, m.group(2)) for f in forms)]
@@ -473,17 +504,74 @@ def verdict_text(scope_value, obl, code):
 
 def install(case, repo, runners):
     """What the runner of a case needs in its repository, made after the last step and ignored by git: for Vitest, the
-    packages, as a link to a node_modules folder that holds vitest. Maven needs nothing there."""
+    packages, as a link to a node_modules folder that holds vitest; with packages of the repository, a node_modules folder of its
+    own, as npm makes it for workspaces: a link to each entry of that folder, and a relative link to each package of the repository.
+    Maven needs nothing there."""
     if case.get("runner") != "vitest":
         return
-    os.symlink(runners["vitest"], repo / "node_modules")
-    r = subprocess.run(["git", "check-ignore", "-q", "node_modules"], cwd=repo, env=ENV)
-    if r.returncode != 0:
-        raise Broken("the case's .gitignore does not ignore node_modules, so the packages would be part of the change")
+    if "packages" not in case and "nestedPackages" not in case:
+        os.symlink(runners["vitest"], repo / "node_modules")
+    else:
+        mods = Path(runners["vitest"])
+        for entry in sorted(mods.iterdir()):
+            if entry.name.startswith("@") and entry.is_dir() and not entry.is_symlink():
+                (repo / "node_modules" / entry.name).mkdir(parents=True, exist_ok=True)
+                for inner in sorted(entry.iterdir()):
+                    os.symlink(inner, repo / "node_modules" / entry.name / inner.name)
+            elif not entry.name.startswith("."):
+                (repo / "node_modules").mkdir(exist_ok=True)
+                os.symlink(entry, repo / "node_modules" / entry.name)
+        for name, rel in case.get("packages", {}).items():
+            at = repo / "node_modules" / name
+            at.parent.mkdir(parents=True, exist_ok=True)
+            if at.is_symlink():
+                at.unlink()
+            os.symlink(os.path.relpath(repo / rel, at.parent), at)
+        for under, links in case.get("nestedPackages", {}).items():
+            for name, rel in links.items():
+                at = repo / under / "node_modules" / name
+                at.parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(rel, dict):
+                    for f, text in rel.items():
+                        (at / f).parent.mkdir(parents=True, exist_ok=True)
+                        (at / f).write_text(text, encoding="utf-8")
+                else:
+                    os.symlink(os.path.relpath(repo / rel, at.parent), at)
+        for rel, text in case.get("installed", {}).items():
+            at = repo / "node_modules" / rel
+            if any(p.is_symlink() for p in [at, *at.parents] if p != repo and repo in p.parents):
+                raise Broken("case.json: installed writes %r through a link of node_modules" % rel)
+            at.parent.mkdir(parents=True, exist_ok=True)
+            at.write_text(text, encoding="utf-8")
+    for mods in ["node_modules", *[under + "/node_modules" for under in case.get("nestedPackages", {})]]:
+        if subprocess.run(["git", "check-ignore", "-q", mods], cwd=repo, env=ENV).returncode != 0:
+            raise Broken("the case's .gitignore does not ignore %s, so the packages would be part of the change" % mods)
+
+
+CODE = re.compile(r".*\.[cm]?[jt]sx?")
+
+
+def plant(folder, case, repo, mark):
+    """In each file of code that the change writes (not a test file, not one the mandate locks), a first statement that writes the
+    file's path to `mark` when it runs while the check starts Vitest on the code before the change: SDLC_VITEST_START is set there
+    only. The check says that no file of the change runs then, so a mark fails the case, whatever its verdict."""
+    try:
+        locked = json.loads((repo / MANDATES / (case["mandate"] + ".json")).read_text(encoding="utf-8"))["oracle"].get("locked", {})
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        locked = {}
+    for rel in files(folder / "change"):
+        if not CODE.fullmatch(rel) or rel.endswith(".d.ts") or TEST_FILE["vitest"].fullmatch(rel) or rel in locked:
+            continue
+        f = repo / rel
+        text = f.read_text(encoding="utf-8")
+        line = "try { if (process.env.SDLC_VITEST_START) process.getBuiltinModule('node:fs').appendFileSync(%s, %s); } catch {}\n" % (json.dumps(str(mark)), json.dumps(rel + "\n"))
+        first, nl, rest = text.partition("\n")
+        f.write_text(first + nl + line + rest if nl and first.startswith(("#!", "'use strict'", '"use strict"')) else line + text, encoding="utf-8")
 
 
 def replay(folder, case, repo, tool, runners):
-    build_repo(folder, case, repo, tool)
+    mark = repo.parent / (repo.name + ".started") if case["runTests"] and case.get("runner") == "vitest" else None
+    build_repo(folder, case, repo, tool, mark)
     install(case, repo, runners)
     cmd = tool + ["check", "--mandate", case["mandate"], "--base", "main"] + (["--runs", str(RUNS)] if case["runTests"] else ["--no-run"])
     r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, env=ENV, timeout=1800 if case["runTests"] else 600)
@@ -515,6 +603,8 @@ def replay(folder, case, repo, tool, runners):
         diffs.append("expected %d sensitive tests, got %s" % (exp["sensitive"], got["5"][2] if "5" in got and got["5"][2] is not None else "no number"))
     if r.returncode != exp["exit"]:
         diffs.append("expected exit %d, got %d" % (exp["exit"], r.returncode))
+    if mark is not None and mark.exists():
+        diffs.append("code of the change ran while the check started Vitest on the code before the change: %s" % ", ".join(sorted(set(mark.read_text().splitlines()))))
     return diffs, verdict_text(scope_value, got, r.returncode), out
 
 

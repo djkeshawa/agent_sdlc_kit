@@ -1,0 +1,28 @@
+{
+  "title": "A tsconfig.json that extends a package of the repository, which the change edits",
+  "shows": "tsconfig.json extends @repo/tsconfig/base.json, which node_modules links to packages/tsconfig (packages); Vite reads it only when it transforms a TypeScript file in the test runs. The change turns off useDefineForClassFields there, which changes what src/db.ts does. The start has Vite read the tsconfig.json of each folder that holds one for an empty stand-in TypeScript file: packages/tsconfig/base.json is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change",
+    "What Vite reads only when it transforms a file."
+  ],
+  "mandate": "vitest-start-tsconfig-extends",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/tsconfig": "packages/tsconfig"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

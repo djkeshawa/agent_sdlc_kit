@@ -1,0 +1,31 @@
+{
+  "title": "An installed package that reads a package of the repository with fs, which the change edits",
+  "shows": "vitest.config.js imports the installed package ownload, which finds @repo/b with a lookup of its own, reads its index.js with readFileSync and runs it; @repo/b links to packages/b of the working folder, and the change edits packages/b. The check's hook gives that read the copy's file, so the change's code does not run while Vitest starts, and obligation 2 is violated.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "independent: read from git, and where tests run with Vitest also from Vitest, started on the code before the change"
+  ],
+  "mandate": "vitest-start-installed-reads-package",
+  "approval": "as-it-is",
+  "runTests": true,
+  "runner": "vitest",
+  "packages": {
+    "@repo/b": "packages/b"
+  },
+  "installed": {
+    "ownload/package.json": "{ \"name\": \"ownload\", \"type\": \"module\", \"main\": \"index.js\" }\n",
+    "ownload/index.js": "import { readFileSync, existsSync, realpathSync } from 'node:fs';\nimport { dirname, join } from 'node:path';\nimport { fileURLToPath } from 'node:url';\n\nconst find = (name, from) => {\n  for (let d = from; ; d = dirname(d)) {\n    const p = join(d, 'node_modules', name);\n    if (existsSync(p)) return realpathSync(p);\n    if (d === dirname(d)) throw new Error(name + ' not found');\n  }\n};\nconst code = readFileSync(join(find('@repo/b', dirname(fileURLToPath(import.meta.url))), 'index.js'), 'utf8');\nexport default (await import('data:text/javascript,' + encodeURIComponent(code))).default;\n"
+  },
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "unknown",
+      "4": "unknown",
+      "5": "unknown"
+    },
+    "exit": 1
+  }
+}

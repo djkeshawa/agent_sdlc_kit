@@ -1,0 +1,26 @@
+{
+  "title": "A parent POM under another name edited",
+  "shows": "pom.xml names build/parent.xml as its parent with relativePath; a change that edits only build/parent.xml violates obligation 2, as Maven builds the project with its parent.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "Files that a build file names count as build files too, as the trees before and after the change hold them: a file named on either side counts.",
+    "A POM that a `pom.xml` names under another name is the other: the file that it names as its parent with `relativePath`, and a file that it names with `module` (or `subproject`, as Maven 4 writes it), also in a profile.",
+    "The path is read from the folder of the file that names it.",
+    "`violated` when one changed."
+  ],
+  "mandate": "build-file-parent-pom",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "violated",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 1
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "title": "A setup value read, and a change outside its configuration's folder",
+  "shows": "packages/a/vitest.config.js names ./setup.js with setupFiles, and the change edits shared/setup.js, outside packages/a; obligation 2 stays satisfied.",
+  "spec": [
+    "Build files and test-runner configuration are unchanged from the base",
+    "A configuration with no such key names no setup file: its other strings (`include`, `root`, `alias`, `coverage`) make no file runner configuration, nor does the `main` of a `package.json`."
+  ],
+  "mandate": "build-file-vitest-unread-anywhere-kept",
+  "approval": "as-it-is",
+  "runTests": false,
+  "expect": {
+    "scope": "INSIDE",
+    "outside": [],
+    "obligations": {
+      "1": "satisfied",
+      "2": "satisfied",
+      "3": "not run",
+      "4": "not run",
+      "5": "not run"
+    },
+    "exit": 0
+  }
+}
