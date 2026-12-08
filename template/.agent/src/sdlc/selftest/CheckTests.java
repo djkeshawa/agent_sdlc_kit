@@ -1070,13 +1070,20 @@ final class CheckTests {
     private static String model(String surefire, String more) {
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- comment -->\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion><artifactId>calc</artifactId>\n"
                 + "  <properties><junit.version>5.11.4</junit.version><surefire.version>3.5.2</surefire.version><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>"
-                + "</properties>\n  <build>\n" + layout("/w") + "    <plugins>\n      <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>\n"
+                + "</properties>\n  <build>\n" + layout("w") + "    <plugins>\n      <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>\n"
                 + "      <plugin>\n        <artifactId>maven-surefire-plugin</artifactId>\n" + surefire + "      </plugin>\n" + more + "    </plugins>\n  </build>\n</project>\n";
     }
 
     // The folders of a module at base as Maven gives them: its tests, its build, its compiled tests.
+    // A folder of that name at the root of the file system, as Maven names a module's folder (whole), though none is made.
+    private static Path rooted(String name) {
+        Path root = Path.of("").toAbsolutePath().getRoot();
+        if (root == null) throw new IllegalStateException("the working folder has no root");
+        return root.resolve(name);
+    }
+
     private static String layout(String base) {
-        Path w = Path.of(base).toAbsolutePath();
+        Path w = rooted(base);
         return "    <testSourceDirectory>" + w.resolve("src/test/java") + "</testSourceDirectory><directory>" + w.resolve("target") + "</directory><testOutputDirectory>"
                 + w.resolve("target/test-classes") + "</testOutputDirectory>\n";
     }
@@ -1154,7 +1161,7 @@ final class CheckTests {
                         .equals(c + "it loads build extensions, which can choose the tests)"));
         String body = model(plain, "").substring(model(plain, "").indexOf("<project "));
         check("effective model: a model of two projects, of which none is named as the module, an empty one, what is not XML, and a DOCTYPE are not read, and say so",
-                sdlc.check.Runners.mavenChosen("<projects>" + body + body.replace(layout("/w"), layout("/v")) + "</projects>")
+                sdlc.check.Runners.mavenChosen("<projects>" + body + body.replace(layout("w"), layout("v")) + "</projects>")
                         .equals(u + "its module is not among the projects of Maven's effective model)")
                 && sdlc.check.Runners.mavenChosen("<projects/>").equals(u + "Maven's effective model of it holds no project)")
                 && sdlc.check.Runners.mavenChosen("not xml").equals(u + "Maven's effective model of it is not XML that can be read)")
@@ -1179,11 +1186,11 @@ final class CheckTests {
                 && sdlc.check.Runners.mavenChosen(model(plain, jacoco.formatted("") + failsafe)).equals("default")
                 && sdlc.check.Runners.mavenChosen(model(plain, jacoco.formatted("<configuration><propertyName>surefire.excludesFile</propertyName></configuration>")))
                         .equals(c + "a step of its module calc (org.jacoco:jacoco-maven-plugin) runs before its tests, and may set what they run)"));
-        String other = body.replace(layout("/w"), layout("/w").replace(Path.of("/w").toAbsolutePath().resolve("target").toString() + "<",
-                Path.of("/v").toAbsolutePath().resolve("target").toString() + "<"));
-        String moved = model(plain, "").replace(Path.of("/w").toAbsolutePath().resolve("src/test/java").toString(), Path.of("/w").toAbsolutePath().resolve("test").toString());
+        String other = body.replace(layout("w"), layout("w").replace(rooted("w").resolve("target").toString() + "<",
+                rooted("v").resolve("target").toString() + "<"));
+        String moved = model(plain, "").replace(rooted("w").resolve("src/test/java").toString(), rooted("w").resolve("test").toString());
         check("effective model: a module that compiles the tests of another (its tests are the folder of another's), or tests from another folder than "
-                + "src/test/java, makes nothing be judged: another module may run the classes that extend the abstract class: " + other.contains("/v"),
+                + "src/test/java, makes nothing be judged: another module may run the classes that extend the abstract class",
                 sdlc.check.Runners.mavenChosen("<projects>" + body + other + "</projects>").equals(c + "its module calc compiles tests of another module, or to another "
                         + "folder than target/test-classes)")
                 && sdlc.check.Runners.mavenChosen(moved).equals(c + "its module calc compiles tests from another folder than src/test/java)"));

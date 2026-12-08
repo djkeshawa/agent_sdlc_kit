@@ -608,7 +608,9 @@ public final class Runners {
 
         // The scripts Maven's launchers run before Maven (mavenrc), where the system and the home folder have them.
         static List<Path> scripts() {
-            List<Path> out = new ArrayList<>(List.of(Path.of("/etc/mavenrc"), Path.of("/usr/local/etc/mavenrc")));
+            Path system = Path.of("").toAbsolutePath().getRoot();
+            List<Path> out = new ArrayList<>();
+            if (system != null) out.addAll(List.of(system.resolve("etc").resolve("mavenrc"), system.resolve("usr").resolve("local").resolve("etc").resolve("mavenrc")));
             String home = getenv.apply("HOME"), profile = getenv.apply("USERPROFILE"), data = getenv.apply("PROGRAMDATA");
             if (home != null) out.add(Path.of(home, ".mavenrc"));
             for (String dir : new String[] {home, profile}) {
@@ -674,7 +676,9 @@ public final class Runners {
                 }
                 if (tests.isEmpty() || !dir.isAbsolute() || !dir.endsWith(Path.of("src", "test", "java")))
                     return CHOOSES + "its module " + name + " compiles tests from another folder than src/test/java)";
-                Path base = dir.getParent().getParent().getParent();
+                Path base = dir;
+                for (int i = 0; i < 3 && base != null; i++) base = base.getParent();
+                if (base == null) return CHOOSES + "its module " + name + " compiles tests from another folder than src/test/java)";
                 if (!sources.add(dir.normalize()) || !text(child(build, "directory")).equals(base.resolve("target").toString())
                         || !text(child(build, "testOutputDirectory")).equals(base.resolve("target").resolve("test-classes").toString()))
                     return CHOOSES + "its module " + name + " compiles tests of another module, or to another folder than target/test-classes)";
