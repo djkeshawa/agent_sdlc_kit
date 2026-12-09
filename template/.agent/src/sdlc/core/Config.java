@@ -22,15 +22,22 @@ public final class Config {
     // The checkout's own rules are not valid: its message is the whole line for a person, with the file and what is wrong in it.
     // A line break the file puts in a value is shown as ?, so the file cannot add a line that reads like one of the tool's.
     // The file to fix and its line (0 when no line is named) are kept apart from the message, which holds text of the file.
+    // reason: what is wrong, without the file's name in front.
     public static final class Invalid extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
         public final String file;
         public final int line;
+        public final String reason;
 
-        Invalid(String file, int line, String message) {
-            super(String.valueOf(message).replace('\r', '?').replace('\n', '?'));
+        Invalid(String file, int line, String message, String reason) {
+            super(oneLine(message));
             this.file = file;
             this.line = line;
+            this.reason = oneLine(reason);
+        }
+
+        private static String oneLine(String s) {
+            return String.valueOf(s).replace('\r', '?').replace('\n', '?');
         }
     }
 
@@ -42,7 +49,7 @@ public final class Config {
         try {
             return fromLayers(org, user);
         } catch (IllegalArgumentException e) {
-            throw new Invalid(stackFile(user), 0, e.getMessage());
+            throw new Invalid(stackFile(user), 0, e.getMessage(), e.getMessage());
         }
     }
 
@@ -53,14 +60,21 @@ public final class Config {
 
     private static Map<String, Object> layer(Path file) throws IOException {
         if (!Files.exists(file)) return new LinkedHashMap<>();
-        String name = ".agent/" + file.getFileName();
         try {
-            return asMap(Yaml.parse(Files.readString(file)), String.valueOf(file.getFileName()));
+            return layer(Files.readString(file), ".agent/" + file.getFileName());
+        } catch (java.nio.charset.CharacterCodingException e) {
+            String name = ".agent/" + file.getFileName();
+            throw new Invalid(name, 0, name + " is not valid: it is not UTF-8 text", "it is not UTF-8 text");
+        }
+    }
+
+    // The text of a rules file; name: its path, as .agent/sdlc.yml.
+    private static Map<String, Object> layer(String text, String name) {
+        try {
+            return asMap(Yaml.parse(text), name.substring(name.lastIndexOf('/') + 1));
         } catch (IllegalArgumentException e) {
             java.util.regex.Matcher at = YAML_LINE.matcher(String.valueOf(e.getMessage()));
-            throw new Invalid(name, at.find() ? Integer.parseInt(at.group(1)) : 0, name + " is not valid: " + e.getMessage());
-        } catch (java.nio.charset.CharacterCodingException e) {
-            throw new Invalid(name, 0, name + " is not valid: it is not UTF-8 text");
+            throw new Invalid(name, at.find() ? Integer.parseInt(at.group(1)) : 0, name + " is not valid: " + e.getMessage(), e.getMessage());
         }
     }
 
@@ -82,9 +96,15 @@ public final class Config {
         return fromLayers(asMap(Yaml.parse(orgYaml), "org.yml"), asMap(Yaml.parse(repoYaml), "sdlc.yml"));
     }
 
+    // The rules as text, as at the tip of a branch: what is not valid is a Config.Invalid that names its file, sdlc.yml first, as load does.
     public static Config fromText(String orgYaml, String repoYaml) {
-        Map<String, Object> org = orgYaml == null || orgYaml.isBlank() ? new LinkedHashMap<>() : asMap(Yaml.parse(orgYaml), "org.yml");
-        return fromLayers(org, asMap(Yaml.parse(repoYaml), "sdlc.yml"));
+        Map<String, Object> user = layer(repoYaml, ".agent/sdlc.yml");
+        Map<String, Object> org = orgYaml == null || orgYaml.isBlank() ? new LinkedHashMap<>() : layer(orgYaml, ".agent/org.yml");
+        try {
+            return fromLayers(org, user);
+        } catch (IllegalArgumentException e) {
+            throw new Invalid(stackFile(user), 0, e.getMessage(), e.getMessage());
+        }
     }
 
     public static Config parse(String yaml) {

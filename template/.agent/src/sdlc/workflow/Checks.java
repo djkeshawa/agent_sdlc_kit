@@ -148,8 +148,11 @@ public final class Checks {
             sdlc.core.Config trusted;
             try {
                 trusted = Trusted.config(base);
+            } catch (sdlc.core.Config.Invalid e) {
+                fails.add("The rules on " + shown + " cannot be read: " + e.file + " is not valid: " + e.reason);
+                return new Result(passes, fails, warns);
             } catch (RuntimeException e) {
-                fails.add("The rules on " + shown + " (.agent/sdlc.yml) cannot be read: " + e.getMessage());
+                fails.add("The rules on " + shown + " cannot be read: " + e.getMessage());
                 return new Result(passes, fails, warns);
             }
             if (trusted == null) {

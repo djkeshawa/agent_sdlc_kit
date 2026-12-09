@@ -197,6 +197,10 @@ final class MultiRepoTests {
             Store.writeText(tmp.resolve("docs/catalog.yaml"), second);
             check("catalog: a problem names the catalog file set in sdlc.yml, with its line", Catalog.checkProblems().stream()
                     .anyMatch(x -> x.startsWith("docs/catalog.yaml: YAML line " + line(second, "  bad: [x") + ": ")));
+            Store.writeText(tmp.resolve("docs/catalog.yaml"), CATALOG);
+            String ok = printed(Catalog::check);
+            check("catalog: check names the catalog file set in sdlc.yml when it is complete" + (ok.startsWith("docs/catalog.yaml OK: ") ? "" : " (printed " + ok + ")"),
+                    ok.startsWith("docs/catalog.yaml OK: component payments-service"));
             Ctx.cfg = Config.parse(CONFIG + "github:\n  relatedRepos:\n    - {repo: acme/orders-service, name: orders}\n");
             String orders = ORDERS_CATALOG.replace("  name: orders-api\n", "  name: orders-api\n  name: again\n");
             Store.writeText(Ctx.work("repos", "orders", "catalog-info.yaml"), orders);
@@ -293,6 +297,15 @@ final class MultiRepoTests {
         check("scan: evidence has file and line", edges.stream().anyMatch(e -> e.target().equals("GET /orders/{id}") && e.file().endsWith("OrdersClient.java") && e.line() == 3));
         check("scan: the call resolves to the providing component", "orders-service".equals(CatalogScan.provider(c, "GET /orders/{id}")) && "orders-service".equals(CatalogScan.provider(c, "host orders-service.internal")));
         check("scan: declared use is not reported", CatalogScan.undeclared(c, edges).isEmpty());
+        Store.writeText(tmp.resolve("src/main/resources/application-dev.yml"), "a: 1\n---\nb: [x\n");
+        Store.writeText(tmp.resolve("src/main/resources/application-ci.yml"), "logging:\n  console: |\n    %d %msg%n");
+        List<String> problems = new java.util.ArrayList<>();
+        List<CatalogScan.Edge> again = CatalogScan.scan(tmp, "payments-service", c, problems);
+        check("scan: an application yml the reader refuses is named with its file and line, and the others still resolve" + (problems.size() == 1 ? "" : " (said " + problems + ")"),
+                problems.equals(List.of("src/main/resources/application-dev.yml: YAML line 3: expected , or ] in a list: b: [x (its values resolve no ${...})"))
+                        && again.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic refund-events")));
+        Files.delete(tmp.resolve("src/main/resources/application-dev.yml"));
+        Files.delete(tmp.resolve("src/main/resources/application-ci.yml"));
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replace("consumesApis: [orders-api]", "consumesApis: []"));
         check("scan: undeclared use is reported", CatalogScan.undeclared(Catalog.load(), edges).stream().anyMatch(x -> x.contains("uses orders-service")));
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);

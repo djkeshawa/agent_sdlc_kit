@@ -60,10 +60,12 @@ and numbers are compared as a reader of doubles compares them, so `9007199254740
 `9007199254740992` are one key); an empty key, also in quotes (`"": x`), a key that reads as null, a
 key over 1024 signs (in a block map counted as written, quotes too), `<<`, `? ` keys and keys that
 are a list or a map; lists and maps nested deeper than 1000; an unknown escape (`\q`) or one that is
-no character; a block with an indent number (`|2`); a `|` or `>` block (but `|-` and `>-`) that
-runs to the file's last line when no line break ends that line, as YAML readers keep a line break
-there or do not (end the file with a line break); and a value that starts with a sign YAML keeps
-for itself (`@`, `` ` ``, `%`).
+no character; a block with an indent number (`|2`); a `|` or `>` block whose last line, the file's
+last, holds only blanks and has no line break after it (in `|+` and `>+`, or in `|` and `>` where
+those blanks are the block's last text), as YAML readers keep a line break there or do not: end the
+file with a line break; and a value that starts with a sign YAML keeps for itself (`@`, `` ` ``,
+`%`). A block whose last line holds text and has no line break after it reads as YAML reads it, with
+no line break at its end.
 
 ## Stack and project
 

@@ -70,4 +70,14 @@ public final class Trusted {
         if (repo == null) return null;
         return Config.fromText(read(ref, ".agent/org.yml"), repo);
     }
+
+    // The rules at the tip of the base branch, for a command that cannot judge without them: text there that is not valid is a usage error that
+    // names the file and what is wrong.
+    public static Config rules(String ref) {
+        try {
+            return config(ref);
+        } catch (Config.Invalid e) {
+            throw new UsageException(e.file + " at the tip of the base branch " + shortName(ref) + " is not valid: " + e.reason);
+        }
+    }
 }

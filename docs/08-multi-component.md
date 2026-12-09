@@ -88,7 +88,7 @@ The entities are parted as YAML parts documents: at a line `---` (a comment may 
 block, is text of the block. Lines may end with LF or with CR LF.
 
 A problem in any entity names the file and the file's own line, as in
-`PROBLEM catalog-info.yaml: YAML line 12: the key 'name' a second time: name: again` (the file is the
+`PROBLEM catalog-info.yaml: YAML line 12: the key 'name' a second time in the same map: name: again` (the file is the
 one `catalog.file` names, if set). `catalog sync` prints a problem in another repository's file
 under that repository's line, with the repository in front of the file:
 `PROBLEM acme/orders-service/catalog-info.yaml: YAML line 4: ...`. An entity with a problem is
@@ -114,7 +114,9 @@ java .agent/Sdlc.java catalog graph          # .sdlc/catalog/graph.md: every com
 A call is matched to the component whose API file has that operation (method + path template,
 or topic). `catalog scan` warns about a use of another component that `catalog-info.yaml` does
 not declare. It is a regular-expression scan: it shows the file and line of every finding so a
-human can check it, and it misses calls built in unusual ways.
+human can check it, and it misses calls built in unusual ways. A document of an `application*.yml`
+that the kit's YAML reader refuses is named in a `WARN` line with its file and line; its values
+resolve no `${...}`, and the rest of the file and the other files still do.
 
 ### Lanes
 

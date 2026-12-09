@@ -15,6 +15,7 @@ import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Locks;
 import sdlc.core.Trusted;
+import sdlc.core.UsageException;
 import sdlc.util.Proc;
 import sdlc.workflow.Checks;
 
@@ -126,7 +127,28 @@ final class TrustTests {
         git(repo, "update-ref", "refs/remotes/origin/broken", "HEAD");
         env(Map.of("GITHUB_BASE_REF", "broken"));
         Checks.Result broken = Checks.prPolicy(null, false);
-        check("trust: rules that cannot be read on the base branch fail the check", broken.fails().stream().anyMatch(f -> f.contains("cannot be read")) && Ctx.cfg == own);
+        check("trust: rules that cannot be read on the base branch fail the check, naming the file and its line", broken.fails().stream()
+                .anyMatch(f -> f.startsWith("The rules on origin/broken cannot be read: .agent/sdlc.yml is not valid: YAML line 1: ")) && Ctx.cfg == own);
+        write(repo, ".agent/sdlc.yml", WEAK);
+        write(repo, ".agent/org.yml", "gates:\n  lld: [required\n");
+        commit(repo, "wip: broken org rules");
+        git(repo, "update-ref", "refs/remotes/origin/broken-org", "HEAD");
+        env(Map.of("GITHUB_BASE_REF", "broken-org"));
+        Checks.Result org = Checks.prPolicy(null, false);
+        check("trust: an org.yml that cannot be read on the base branch is the file named, with its line" + (org.fails().isEmpty() ? "" : " (said " + org.fails().get(0) + ")"),
+                org.fails().stream().anyMatch(f -> f.equals("The rules on origin/broken-org cannot be read: .agent/org.yml is not valid: YAML line 2: "
+                        + "expected , or ] in a list: lld: [required")));
+        String usage;
+        try {
+            Trusted.rules("refs/remotes/origin/broken-org");
+            usage = "read";
+        } catch (UsageException e) {
+            usage = e.getMessage();
+        }
+        check("trust: a command that needs the base branch's rules names the org.yml that is not valid there, with its line (said " + usage + ")",
+                usage.equals(".agent/org.yml at the tip of the base branch origin/broken-org is not valid: YAML line 2: expected , or ] in a list: lld: [required"));
+        Files.delete(repo.resolve(".agent/org.yml"));
+        commit(repo, "wip: no org rules");
         env(Map.of());
     }
 

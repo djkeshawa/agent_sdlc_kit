@@ -13,7 +13,7 @@ import java.util.Set;
 // It reads every value as a YAML 1.2 reader does, as text (a number or a boolean as written), or it refuses the file with the line: it never reads a
 // value otherwise. It refuses what it does not read: an anchor, an alias or a tag, a value in quotes or brackets over lines, a key twice, a second
 // document, a tab outside a value in quotes or a block but at a line's end, a character YAML does not allow or that some readers take as a line break,
-// and a | or > block that keeps its last line break and runs to a last line with no line break, where readers keep a break or do not.
+// and a | or > block that keeps its last line break and ends the file on a line of blanks with no line break, where readers keep a break or do not.
 public final class Yaml {
     private record Line(int indent, String text, String raw, int number, String fault) {
         Line with(int indent, String text) {
@@ -312,7 +312,7 @@ public final class Yaml {
             if (l.indent > indent) throw error(l, "bad indentation");
             if (isSeqItem(t)) return out;
             Entry e = entry(t, l);
-            if (e == null) throw error(l, "expected 'key: value'");
+            if (e == null) throw error(l, "expected 'key: value'" + wideBlank(t));
             if (out.containsKey(e.key) || !ids.add(e.id)) throw error(l, "the key '" + e.key + "' a second time in the same map");
             if (e.value.isEmpty()) {
                 pos++;
@@ -359,7 +359,7 @@ public final class Yaml {
         char c = v.charAt(0);
         if (c == '|' || c == '>') return block(v, l, indent);
         if (c == '[' || c == '{') {
-            Flow f = new Flow(v, l);
+            Flow f = new Flow(v, l, depth);
             Object o = f.value();
             f.ws();
             if (f.i != v.length()) throw error(l, "unexpected text after a [list] or {map}");
@@ -447,15 +447,19 @@ public final class Yaml {
             if (content) last = text.size() - 1;
         }
         char chomp = h.isEmpty() ? ' ' : h.charAt(0);
-        // A block that keeps its final line break and runs to a last line with no line break: YAML readers differ on the break it keeps there.
-        if (chomp != '-' && !body.isEmpty() && pos - 1 == unbroken) {
-            throw error(lines.get(pos - 1), "a | or > block that runs to the file's last line with no line break after it, which YAML readers read "
-                    + "differently: end the file with a line break");
+        // Each line of the block ends in a line break but the file's last line when none ends it: there YAML keeps no break ("a: |\n  x" is x).
+        // A last line of blanks only with no line break is refused where the block keeps its break (|+, or | when the line is the block's last text):
+        // YAML readers keep one there or do not.
+        boolean open = !body.isEmpty() && pos - 1 == unbroken;
+        if (open && isBlank(lines.get(pos - 1).raw) && (chomp == '+' || chomp == ' ' && last == body.size() - 1)) {
+            throw error(lines.get(pos - 1), "a | or > block whose last line holds only blanks and has no line break after it, at the end of the "
+                    + "file, which YAML readers read differently: end the file with a line break");
         }
-        if (last < 0) return chomp == '+' ? "\n".repeat(body.size()) : "";
+        int breaks = body.size() - (open ? 1 : 0);
+        if (last < 0) return chomp == '+' ? "\n".repeat(breaks) : "";
         String s = header.charAt(0) == '>' ? fold(text.subList(0, last + 1)) : String.join("\n", text.subList(0, last + 1));
         if (chomp == '-') return s;
-        return s + "\n".repeat(chomp == '+' ? body.size() - last : 1);
+        return s + "\n".repeat(chomp == '+' ? breaks - last : Math.min(1, breaks - last));
     }
 
     // The lines of a > block folded as YAML folds them: two lines of text with no empty line between are one, with a blank; each empty line
@@ -520,15 +524,30 @@ public final class Yaml {
         return new IllegalArgumentException("YAML line " + number + ": " + msg + ": " + shown);
     }
 
+    // Where a line that is not read as 'key: value' holds a sign that looks like a blank and is not one to YAML (U+00A0, U+3000, ...), it is named:
+    // the line looks right on screen.
+    private static String wideBlank(String t) {
+        for (int i = 0; i < t.length(); ) {
+            int c = t.codePointAt(i);
+            i += Character.charCount(c);
+            if (c != ' ' && c != '\t' && (Character.isSpaceChar(c) || Character.isWhitespace(c))) {
+                return String.format(" (the line holds U+%04X, which looks like a blank but is text to YAML: write a space)", c);
+            }
+        }
+        return "";
+    }
+
     // A [list] or a {map} on one line.
     private static final class Flow {
         final String s;
         final Line line;
         int i;
 
-        Flow(String s, Line line) {
+        // depth: the block lists and maps it is in, so that the limit counts both kinds of nesting together.
+        Flow(String s, Line line, int depth) {
             this.s = s;
             this.line = line;
+            this.depth = depth;
         }
 
         int depth;

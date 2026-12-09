@@ -321,24 +321,36 @@ final class YamlTests {
         return n < docs.size() ? refusal(() -> Yaml.parse(docs.get(n))) : "no document " + (n + 1);
     }
 
-    // A | or > block that keeps its last line break and runs to a last line with no line break: YAML readers keep a break there or do not.
+    // A | or > block on the file's last line with no line break after it: YAML keeps no break there. A last line of blanks only with no line break
+    // is refused where the block keeps its break, as YAML readers keep one there or do not (the yaml-test-suite's L24T/01 and JEF9/02).
     private static void unbrokenEnd() {
-        refuses("a | block on a last line with no line break", "a: |\n  x", "YAML line 2: a | or > block that runs to the file's last line with no line break");
-        refuses("a > block on a last line with no line break", "a: >\n  x\n  y", "YAML line 3: a | or > block that runs to the file's last line");
-        refuses("a |+ block on a last line of blanks with no line break", "a: |+\n  x\n  ",
-                "YAML line 3: a | or > block that runs to the file's last line with no line break after it, which YAML readers read differently: "
-                        + "end the file with a line break: a line of <space><space>");
-        check("yaml: a | block of a file's last document on a last line with no line break is refused with the file's line",
-                part("a: 1\n---\nb: |\n  x", 1).startsWith("YAML line 4: a | or > block that runs to the file's last line"));
+        refuses("a no-break space after a key's colon, named", "a:\u00A0b\n", "YAML line 1: expected 'key: value' (the line holds U+00A0, which looks like a blank but is text");
+        reads("a | block on a last line with no line break", "a: |\n  x", map("a", "x"));
+        reads("a |+ block on a last line with no line break", "a: |+\n  x", map("a", "x"));
+        reads("a > block on a last line with no line break", "a: >\n  x\n  y", map("a", "x y"));
         reads("a |- block on a last line with no line break", "a: |-\n  x", map("a", "x"));
+        reads("a | header on a last line with no line break", "a: 1\nb: |", map("a", "1", "b", ""));
+        reads("a | block and an empty last line of blanks with no line break", "a: |\n  x\n  ", map("a", "x\n"));
         reads("a | block and then a key on a last line with no line break", "a: |\n  x\nb: 1", map("a", "x\n", "b", "1"));
         reads("a |+ block at the end of a file with a line break", "a: |+\n  x\n\n", map("a", "x\n\n"));
+        refuses("a |+ block on a last line of blanks with no line break", "a: |+\n  x\n  ",
+                "YAML line 3: a | or > block whose last line holds only blanks and has no line break after it, at the end of the file, which YAML readers "
+                        + "read differently: end the file with a line break: a line of <space><space>");
+        refuses("a | block whose last text is blanks with no line break", "foo: |\n  x\n   ", "YAML line 3: a | or > block whose last line holds only blanks");
+        refuses("a |+ block of blanks only with no line break", "- |+\n  ", "YAML line 2: a | or > block whose last line holds only blanks");
+        check("yaml: a | block of a file's last document on a last line with no line break reads as YAML reads it",
+                parts("a: 1\n---\nb: |\n  x").equals(List.of(map("a", "1"), map("b", "x"))));
+        check("yaml: a |+ block of a file's last document on a last line of blanks with no line break is refused with the file's line",
+                part("a: 1\n---\nb: |+\n  x\n  ", 1).startsWith("YAML line 5: a | or > block whose last line holds only blanks"));
     }
 
     // A directive is named as one; lists and maps nested past 1000 are refused with the line, not with a full stack.
     private static void limits() {
         refuses("a directive", "%YAML 1.2\n---\na: b\n", "YAML line 1: a directive (%YAML, %TAG), which the kit does not read");
         refuses("brackets nested 20000 deep", "k: " + "[".repeat(20000) + "]".repeat(20000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
+        refuses("block lists 600 deep holding brackets 600 deep", "- ".repeat(600) + "[".repeat(600) + "]".repeat(600) + "\n",
+                "YAML line 1: lists and maps nested deeper than 1000");
+        reads("block lists 500 deep holding brackets 499 deep", "- ".repeat(500) + "[".repeat(499) + "]".repeat(499) + "\n", nested(500, nested(498, List.of())));
         refuses("maps in brackets nested 2000 deep", "k: " + "{a: ".repeat(2000) + "b" + "}".repeat(2000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
         StringBuilder deep = new StringBuilder();
         for (int i = 0; i < 1200; i++) deep.append(" ".repeat(i)).append("k:\n");
@@ -396,6 +408,12 @@ final class YamlTests {
         } catch (StackOverflowError e) {
             return "a StackOverflowError";
         }
+    }
+
+    private static Object nested(int n, Object in) {
+        Object o = in;
+        for (int i = 0; i < n; i++) o = List.of(o);
+        return o;
     }
 
     private static Map<String, Object> map(Object... kv) {

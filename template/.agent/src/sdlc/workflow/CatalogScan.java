@@ -54,7 +54,8 @@ public final class CatalogScan {
         Catalog c = Catalog.load();
         String self = Catalog.selfName();
         if (self.isBlank()) throw new UsageException("no component name: add catalog-info.yaml (or project.name in .agent/sdlc.yml)");
-        List<Edge> edges = scan(Ctx.root, self, c);
+        List<String> problems = new ArrayList<>();
+        List<Edge> edges = scan(Ctx.root, self, c, problems);
         Map<String, Object> doc = Store.map("component", self, "edges", edges.stream().map(e -> Store.map("kind", e.kind(), "target", e.target(), "file", e.file(), "line", e.line())).toList());
         Store.write(Catalog.dir().resolve("edges").resolve(self + ".json"), doc);
         if (write) Store.write(Ctx.root.resolve(Catalog.EDGES_FILE), doc);
@@ -64,6 +65,7 @@ public final class CatalogScan {
         }
         List<String> undeclared = undeclared(c, edges);
         undeclared.forEach(u -> System.out.println("WARN  " + u));
+        problems.forEach(p -> System.out.println("WARN  " + sdlc.util.SafeOut.clean(p)));
         System.out.println(edges.size() + " edge(s) for " + self + (write ? "; saved to " + Catalog.EDGES_FILE + " (commit it, so other repositories' catalog sync sees them)" : ""));
         return 0;
     }
@@ -129,6 +131,11 @@ public final class CatalogScan {
     }
 
     public static List<Edge> scan(Path root, String self, Catalog c) throws IOException {
+        return scan(root, self, c, new ArrayList<>());
+    }
+
+    // problems: each application*.yml document the reader refuses, with its file and line; its values resolve no ${...}.
+    public static List<Edge> scan(Path root, String self, Catalog c, List<String> problems) throws IOException {
         List<Edge> out = new ArrayList<>();
         Catalog.Component me = c.self();
         if (me != null) {
@@ -138,7 +145,7 @@ public final class CatalogScan {
                 if (spec != null) for (String op : spec.operations().keySet()) out.add(new Edge(self, "provides", op, a.definition(), 0));
             }
         }
-        Map<String, String> props = properties(root);
+        Map<String, String> props = properties(root, problems);
         List<String> tests = Ctx.cfg.list("paths.test");
         try (Stream<Path> s = Files.walk(root)) {
             for (Path f : s.filter(Files::isRegularFile).filter(p -> !skipped(root, p)).sorted().toList()) {
@@ -306,7 +313,7 @@ public final class CatalogScan {
         return sb.toString();
     }
 
-    static Map<String, String> properties(Path root) {
+    static Map<String, String> properties(Path root, List<String> problems) {
         Map<String, String> out = new LinkedHashMap<>();
         try (Stream<Path> s = Files.walk(root)) {
             for (Path f : s.filter(Files::isRegularFile).filter(p -> !skipped(root, p)).filter(p -> sdlc.util.Fs.name(p).matches("application[^/]*\\.(ya?ml|properties)")).sorted().toList()) {
@@ -321,6 +328,7 @@ public final class CatalogScan {
                         try {
                             flatten("", Yaml.parse(doc), out);
                         } catch (RuntimeException e) {
+                            problems.add(root.relativize(f).toString().replace('\\', '/') + ": " + e.getMessage() + " (its values resolve no ${...})");
                         }
                     }
                 }
