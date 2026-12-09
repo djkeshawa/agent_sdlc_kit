@@ -189,6 +189,47 @@ final class WriteRules {
     private Decision otherWriters(String name, List<String> args, List<String> plain, List<String> targets, List<Decision> asks) {
         Decision gone = packedAway(name, args, targets, asks);
         if (gone != null) return gone;
+        // link A B, fallocate (makes or resizes its files), mkfifo and mknod (make a node at the names)
+        if (name.equals("link")) plain.stream().filter(a -> !a.startsWith("-")).forEach(targets::add);
+        if (name.equals("fallocate")) targets.addAll(operands(plain, "lo", Set.of("--length", "--offset")));
+        if (name.equals("mkfifo")) targets.addAll(operands(plain, "mZ", Set.of("--mode", "--context")));
+        if (name.equals("mknod")) operands(plain, "mZ", Set.of("--mode", "--context")).stream().limit(1).forEach(targets::add);
+        // script writes what the session shows to its file (typescript when none is given) and its logs
+        if (name.equals("script")) {
+            List<String> files = operands(plain, "cEIOBTo", Set.of("--command", "--echo", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format",
+                    "--output-limit", "-c"));
+            targets.add(files.isEmpty() ? "typescript" : files.get(0));
+            for (int k = 0; k < plain.size(); k++) {
+                String a = plain.get(k);
+                for (String o : List.of("-I", "-O", "-B", "-T", "--log-in", "--log-out", "--log-io", "--log-timing", "--timing")) {
+                    if (a.equals(o) && k + 1 < plain.size()) targets.add(plain.get(k + 1));
+                    else if (a.startsWith(o + "=")) targets.add(a.substring(o.length() + 1));
+                }
+            }
+        }
+        // git bugreport and git diagnose leave their report in the folder of -o (else the one they run in)
+        if (name.equals("git")) {
+            int at = GitRules.subcommand(plain);
+            String sub = at < plain.size() ? plain.get(at) : "";
+            if (sub.equals("bugreport") || sub.equals("diagnose")) {
+                String dir = ".";
+                List<String> rest = plain.subList(at + 1, plain.size());
+                for (int k = 0; k < rest.size(); k++) {
+                    String a = rest.get(k);
+                    if ((a.equals("-o") || a.equals("--output-directory")) && k + 1 < rest.size()) dir = rest.get(++k);
+                    else if (a.startsWith("--output-directory=")) dir = a.substring(a.indexOf('=') + 1);
+                    else if (a.startsWith("-o") && a.length() > 2) dir = a.substring(2);
+                }
+                targets.add(dir.replaceAll("/+$", "") + "/git-" + (sub.equals("bugreport") ? "bugreport.txt" : "diagnostics.zip"));
+            }
+        }
+        // yq -i edits its files in place (after the expression, unless --from-file gives it)
+        if (name.equals("yq") && plain.stream().anyMatch(a -> a.equals("--inplace") || a.matches("^-[a-zA-Z]*i[a-zA-Z]*$"))) {
+            List<String> ops = operands(plain, "oIpe", Set.of("--output-format", "--input-format", "--indent", "--expression", "--from-file", "--front-matter",
+                    "--output-file", "--split-exp"));
+            boolean fromFile = plain.stream().anyMatch(a -> a.equals("--from-file") || a.startsWith("--from-file="));
+            targets.addAll(fromFile || ops.isEmpty() ? ops : ops.subList(1, ops.size()));
+        }
         // python -m json.tool INFILE OUTFILE writes OUTFILE
         if (name.matches("^python[0-9.]*$")) {
             int m = -1;
@@ -342,7 +383,7 @@ final class WriteRules {
             "rsync", "tar", "bsdtar", "gtar", "zip", "jar", "ar", "7z", "7za", "7zr", "ssh-keygen", "mktemp", "git", "sort", "uniq", "xxd", "find", "patch", "free", "w", "who", "vdir", "dir");
     private static final Set<String> OUTPUT_OPTIONS = Set.of("-o", "--output", "--output-file", "--outfile", "--out", "-out", "-output", "-keyout", "--output-document",
             "-outfile", "--log-file", "--logfile", "-MF");
-    private static final Set<String> OUTPUT_FOLDERS = Set.of("--outdir", "--output-dir", "--output-directory", "--out-dir", "-outdir", "--extract-media");
+    private static final Set<String> OUTPUT_FOLDERS = Set.of("--generate-module-info", "--generate-open-module", "--outdir", "--output-dir", "--output-directory", "--out-dir", "-outdir", "--extract-media");
 
     private void outputs(String name, List<String> args, List<String> targets, List<Decision> asks) {
         Decision settings = settings(name, args);

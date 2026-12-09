@@ -1454,6 +1454,23 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round nineteen: writers the rules did not know write into the home folder: link, fallocate, mkfifo, mknod, script's file and
+        // logs, git bugreport and diagnose, yq -i, jdeps --generate-module-info
+        for (String cmd : List.of("link README.md ~/.bashrc", "fallocate -l 10 ~/.bashrc", "fallocate -o 0 -l 1 ~/.gitconfig", "mkfifo ~/.bashrc", "mkfifo -m 600 ~/.bashrc",
+                "mknod ~/.bashrc p", "script -q -c 'cat x' ~/.bashrc", "script -q -c date ~/.gitconfig", "script --command=date ~/.bashrc", "script -q -O ~/.bashrc -c date log.txt",
+                "script ~/.bashrc", "trap 'link README.md ~/.bashrc' EXIT; true", "trap 'script -q -c date ~/.bashrc' EXIT; true", "git bugreport -o ~",
+                "git diagnose -o ~/", "git bugreport --output-directory=~", "yq -i '.a = 1' ~/.config/x.yml", "yq --inplace -o yaml '.a = 1' ~/.config/x.yml",
+                "jdeps --generate-module-info ~/m x.jar", "link README.md AGENTS.md", "fallocate -l 1 src/main/java/demo/other/Out.java", "script -q -c date AGENTS.md")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("link src/main/java/demo/pay/In.java src/main/java/demo/pay/In2.java", "fallocate -l 1M target/big.bin", "mkfifo /tmp/sdlc-selftest-fifo",
+                "script -q -c 'mvn -q test' typescript.log", "script -q -c 'mvn -q test' target/session.log", "script -q -c date /dev/null", "git bugreport -o target",
+                "git diagnose -o /tmp", "yq '.a' src/main/java/demo/pay/x.yml", "yq -i '.a = 1' src/main/java/demo/pay/x.yml", "yq -o json '.a' README.md",
+                "jdeps --generate-module-info target/m target/x.jar")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.
