@@ -651,6 +651,17 @@ final class WriteRules {
             String a = args.get(k);
             if (a.startsWith("-Wl,")) linker.addAll(List.of(a.substring(4).split(",")));
             else if (a.equals("-Xlinker") && k + 1 < args.size()) linker.add(args.get(++k));
+            else if (a.startsWith("-Wp,") || a.startsWith("-Wa,")) passed(List.of(a.substring(4).split(",")), targets);
+            else if ((a.equals("-Xpreprocessor") || a.equals("-Xassembler")) && k + 1 < args.size()) {
+                // the parts given one at a time: -Xpreprocessor -MD -Xpreprocessor FILE
+                List<String> parts = new ArrayList<>();
+                while (k + 1 < args.size() && (a.equals("-Xpreprocessor") || a.equals("-Xassembler"))) {
+                    parts.add(args.get(++k));
+                    if (k + 1 < args.size() && args.get(k + 1).equals(a)) k++;
+                    else break;
+                }
+                passed(parts, targets);
+            }
             else if ((a.equals("-dumpdir") || a.equals("-dumpbase")) && k + 1 < args.size()) {
                 String v = args.get(++k);
                 targets.add(a.equals("-dumpdir") ? v + "x.o" : v + ".x");
@@ -660,6 +671,18 @@ final class WriteRules {
             String l = linker.get(i);
             if (l.matches("^--?Map=.+$")) targets.add(l.substring(l.indexOf('=') + 1));
             else if (l.matches("^--?Map$") && i + 1 < linker.size()) targets.add(linker.get(i + 1));
+        }
+    }
+
+    // What a C compiler passes on to the preprocessor (-Wp,) or the assembler (-Wa,): the files they write. cpp writes the make
+    // rule of -MD/-MMD/-MF FILE and -o FILE; as writes -o FILE, its listing (-a...=FILE) and --MD FILE.
+    private static void passed(List<String> parts, List<String> targets) {
+        for (int i = 0; i < parts.size(); i++) {
+            String p = parts.get(i);
+            if (Set.of("-MD", "-MMD", "-MF", "-o", "--MD").contains(p) && i + 1 < parts.size()) targets.add(parts.get(++i));
+            else if (p.equals("-MQ") || p.equals("-MT")) i++;
+            else if (p.matches("^-(MF|o).+$")) targets.add(p.substring(p.startsWith("-MF") ? 3 : 2));
+            else if (p.matches("^-a[a-z]*=.+$")) targets.add(p.substring(p.indexOf('=') + 1));
         }
     }
 

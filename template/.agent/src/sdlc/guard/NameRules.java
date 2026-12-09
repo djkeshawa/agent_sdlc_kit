@@ -76,7 +76,7 @@ final class NameRules {
     // commands (~/.bashrc, ~/.gitconfig), and the guard cannot know every program's output options. The programs that only read,
     // echo and printf, and the builtins that take assignments are left out; so is the value of a variable set for the command.
     private static final Set<String> ASSIGNERS = Set.of("export", "declare", "local", "readonly", "typeset", "unset", "alias", "let");
-    private static final Pattern HOME_WORD = Pattern.compile("(^|[=:,])(~|\\$HOME|\\$\\{HOME\\})(/|$|[:,])");
+    private static final Pattern HOME_WORD = Pattern.compile("(^|[=:,{(\\s])(~|\\$HOME|\\$\\{HOME\\})(/|$|[:,}])");
 
     private Decision home(ShellCommand c, List<String> words) {
         if (ASSIGNERS.contains(c.name()) || TEXT.contains(c.name()) || readsOnly(c.name(), c.args())) return null;
@@ -87,10 +87,33 @@ final class NameRules {
         }
         for (String w : words) {
             if (!HOME_WORD.matcher(w).find() && homes.stream().noneMatch(home -> Pattern.compile(Pattern.quote(home) + "(/|$|[:,])").matcher(w).find())) continue;
-            return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(w) + "`, in the home folder, where programs keep their settings (~/.bashrc, "
-                    + "~/.gitconfig), and the guard cannot tell whether `" + c.name() + "` writes it. Approve only if it only reads it.");
+            return inHome(c, w);
+        }
+        // a relative name read from the folder the line is in: `../.bashrc` from a checkout in the home folder, `cd ~ && frob .bashrc`
+        boolean first = true;
+        for (String w : words) {
+            boolean command = first && w.equals(c.cmd());
+            first = false;
+            if (command || OUTPUT.matcher(w).matches()) continue;
+            String value = w.startsWith("-") ? w.contains("=") ? w.substring(w.indexOf('=') + 1) : "" : w;
+            for (String part : value.split("[:,]")) {
+                if (part.isEmpty() || part.startsWith("-") || ShellRules.filledIn(part)) continue;
+                try {
+                    Path p = Path.of(ShellRules.expandHome(part).replace('\\', '/'));
+                    Path abs = (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
+                    if (!abs.isAbsolute() || abs.startsWith(g.root)) continue;
+                    if (homes.stream().anyMatch(h -> abs.startsWith(Path.of(h)))) return inHome(c, w);
+                } catch (RuntimeException e) {
+                    // not a path
+                }
+            }
         }
         return null;
+    }
+
+    private static Decision inHome(ShellCommand c, String w) {
+        return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(w) + "`, in the home folder, where programs keep their settings (~/.bashrc, "
+                + "~/.gitconfig), and the guard cannot tell whether `" + c.name() + "` writes it. Approve only if it only reads it.");
     }
 
     // The scope rule, beside the name rule: with a task started, a program whose reading of its words the guard does not know,
