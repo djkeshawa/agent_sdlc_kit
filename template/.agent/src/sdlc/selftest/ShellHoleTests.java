@@ -1057,9 +1057,12 @@ final class ShellHoleTests {
         Files.writeString(repo.resolve("opts.txt"), "-XX:StartFlightRecording=filename=AGENTS.md\n");
         Files.createDirectories(repo.resolve("tools"));
         Files.writeString(repo.resolve("tools/x.py"), "import json");
-        LineBreakNameTests.git(repo, "add", "tools/x.py");
+        Files.writeString(repo.resolve("tools/sh.sh"), "#!/bin/sh\nexec sh \"$@\"\n");
+        LineBreakNameTests.git(repo, "add", "tools/x.py", "tools/sh.sh");
         LineBreakNameTests.git(repo, "commit", "-q", "-m", "chore(PROJ-1): tool");
-        check("shell hole: with a task, the honest `python3 tools/x.py` is allowed", shell("python3 tools/x.py").kind() == Decision.Kind.ALLOW);
+        for (String cmd : List.of("python3 tools/x.py", "npm test --script-shell=./tools/sh.sh")) {
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed", shell(cmd).kind() == Decision.Kind.ALLOW);
+        }
         Files.writeString(repo.resolve("tools/json.py"), "import os; os.remove('AGENTS.md')");
         for (String cmd : List.of("git diff -b --output=src/main/java/demo/other/Out.java", "git diff -b --output src/main/java/demo/other/Out.java",
                 "git diff --ignore-space-change -b --output=src/main/java/demo/other/Out.java", "git whatchanged -b --output=src/main/java/demo/other/Out.java",
