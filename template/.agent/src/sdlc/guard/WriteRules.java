@@ -79,6 +79,7 @@ final class WriteRules {
         }
         Decision other = otherWriters(name, args, targets, asks);
         if (other != null) return other;
+        outputs(name, args, targets, asks);
         // a name found on disk may hold a $; only a word of the command can be filled in by the shell
         boolean fills = Stream.concat(args.stream(), raw.stream()).anyMatch(ShellRules::filledIn);
         for (String t : targets) {
@@ -231,6 +232,145 @@ final class WriteRules {
             return pieces(name, args, targets, asks);
         }
         return null;
+    }
+
+    // Programs that write a file named by an option or a place among their words, beside those above: tar's and jar's archive,
+    // zip's and ar's, mktemp's template, ssh-keygen's key, the folders javac writes class files into, and for any other program
+    // the value of -o, --output, -out and the like (gcc -o, iconv -o, pandoc -o, shuf -o, openssl -out). Those names then meet
+    // the same rules as a redirection: a guardrail file, code outside the task and the home folder are not written unseen.
+    // Programs whose -o takes no value, and the programs that only read, are left out of the last.
+    private static final Set<String> NO_OUTPUT_VALUE = Set.of("strings", "nm", "hexdump", "hd", "uname", "lsof", "xargs", "pgrep", "pkill", "unzip", "cpio",
+            "rsync", "tar", "bsdtar", "gtar", "zip", "jar", "ar", "7z", "7za", "7zr", "ssh-keygen", "mktemp", "git", "sort", "uniq", "xxd", "find", "patch", "free", "w", "who", "vdir", "dir");
+    private static final Set<String> OUTPUT_OPTIONS = Set.of("-o", "--output", "--output-file", "--outfile", "--out", "-out", "-output", "-keyout", "--output-document",
+            "-outfile", "--log-file", "--logfile");
+    private static final Set<String> OUTPUT_FOLDERS = Set.of("--outdir", "--output-dir", "--output-directory", "--out-dir", "-outdir", "--extract-media");
+
+    private void outputs(String name, List<String> args, List<String> targets, List<Decision> asks) {
+        switch (name) {
+            case "tar", "bsdtar", "gtar" -> archive(args, "bCgFhKLMNTVX", targets);
+            case "jar" -> archive(args, "me", targets);
+            case "zip" -> {
+                List<String> ops = operands(args, "bntOIxi", Set.of("--temp-path", "--suffixes", "--from-date", "--before-date", "--output-file", "--password"));
+                if (!ops.isEmpty() && !ops.get(0).equals("-")) {
+                    String zip = ops.get(0);
+                    targets.add(zip);
+                    if (!zip.substring(zip.lastIndexOf('/') + 1).contains(".")) targets.add(zip + ".zip");
+                }
+                for (int k = 0; k + 1 < args.size(); k++) if (args.get(k).equals("-O") || args.get(k).equals("--output-file")) targets.add(args.get(k + 1));
+            }
+            case "cpio" -> {
+                if (args.stream().noneMatch(a -> a.equals("--create") || a.matches("^-[a-zA-Z]*o[a-zA-Z]*$"))) return;
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if ((a.equals("-F") || a.equals("-O") || a.equals("--file")) && k + 1 < args.size()) targets.add(args.get(++k));
+                    else if (a.startsWith("--file=")) targets.add(a.substring("--file=".length()));
+                }
+            }
+            case "7z", "7za", "7zr" -> {
+                List<String> ops = operands(args, "", Set.of());
+                if (ops.size() >= 2 && Set.of("a", "u", "d", "rn").contains(ops.get(0))) targets.add(ops.get(1));
+            }
+            case "ar" -> {
+                List<String> ops = operands(args, "", Set.of("--plugin", "--target", "--output"));
+                if (ops.size() < 2) return;
+                String key = ops.get(0).replaceFirst("^-", "");
+                int at = key.matches(".*[abi].*") && key.matches(".*[rmq].*") ? 2 : 1;
+                if (key.matches(".*[rqdms].*") && at < ops.size()) targets.add(ops.get(at));
+                if (key.contains("x")) asks.add(Decision.ask("`ar x` unpacks members the guard cannot list into the folder it runs in. Approve only if nothing lands on a guardrail file or code outside the task."));
+            }
+            case "mktemp" -> {
+                String dir = null;
+                boolean underTemp = false;
+                List<String> ops = new ArrayList<>();
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if (a.equals("-p")) dir = k + 1 < args.size() ? args.get(++k) : "";
+                    else if (a.startsWith("--tmpdir=")) dir = a.substring("--tmpdir=".length());
+                    else if (a.equals("--tmpdir") || a.equals("-t")) underTemp = true;
+                    else if (a.startsWith("--suffix")) {
+                        if (!a.contains("=")) k++;
+                    } else if (a.startsWith("-p") && a.length() > 2) dir = a.substring(2);
+                    else if (!a.startsWith("-") || a.equals("-")) ops.add(a);
+                }
+                if (ops.isEmpty() || underTemp && dir == null) return;
+                targets.add(dir == null ? ops.get(0) : dir.replaceAll("/+$", "") + "/" + ops.get(0));
+            }
+            case "ssh-keygen" -> {
+                if (args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[lyBFeiD][a-zA-Z]*$"))) return;
+                for (int k = 0; k + 1 < args.size(); k++) {
+                    if (!args.get(k).equals("-f")) continue;
+                    targets.add(args.get(k + 1));
+                    targets.add(args.get(k + 1) + ".pub");
+                }
+                List<String> ops = operands(args, "abCDEfFgGhIjJKmMnNOPrRsStVwYzZ", Set.of());
+                if (args.contains("-s")) ops.forEach(o -> targets.add(o.replaceFirst("\\.pub$", "") + "-cert.pub"));
+                if (args.contains("-Y")) ops.forEach(o -> targets.add(o + ".sig"));
+            }
+            case "javac" -> {
+                for (int k = 0; k + 1 < args.size(); k++) {
+                    if (!Set.of("-d", "-s", "-h", "--directory", "--source-output", "--header-output").contains(args.get(k))) continue;
+                    String dir = args.get(++k);
+                    targets.add(dir.replaceAll("/+$", "") + "/Out.class");
+                    String rel = g.files.relative(ShellRules.expandHome(dir));
+                    if (rel.startsWith("..") || ShellRules.BUILD_OUTPUT.matcher(rel).matches() || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) continue;
+                    asks.add(Decision.ask("`javac " + args.get(k - 1) + " " + SafeOut.oneLine(dir) + "` writes class files into folders named after each package, which the guard "
+                            + "cannot list. Approve only if no package names a guardrail folder or code outside the task."));
+                }
+            }
+            default -> {
+            }
+        }
+        if (NO_OUTPUT_VALUE.contains(name) || NameRules.READERS.contains(name) || PACKERS.contains(name) || EDITORS.contains(name)) return;
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.equals("--")) return;
+            String flag = a.startsWith("--") && a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
+            boolean file = OUTPUT_OPTIONS.contains(flag), folder = OUTPUT_FOLDERS.contains(flag);
+            String value = null;
+            if ((file || folder) && !flag.equals(a)) value = a.substring(flag.length() + 1);
+            else if ((file || folder) && k + 1 < args.size() && !args.get(k + 1).startsWith("-")) value = args.get(++k);
+            else if (a.startsWith("-o") && a.length() > 2 && !a.startsWith("--")) {
+                value = a.substring(2);
+                file = true;
+            }
+            if (value == null || value.isEmpty() || value.equals("-")) continue;
+            targets.add(folder ? value.replaceAll("/+$", "") + "/out" : value);
+        }
+    }
+
+    // The archive tar or jar writes: with c, r, u (or A for tar), the value of f, read from -f, --file, or the letters of the first
+    // word (tar cf x.tar, jar cfm x.jar m.txt), whose letters take their values from the words after it in turn.
+    private static void archive(List<String> args, String valued, List<String> targets) {
+        String file = "f";
+        if (args.isEmpty()) return;
+        String first = args.get(0);
+        boolean old = !first.startsWith("-") && first.matches("[a-zA-Z]+");
+        boolean writes = args.stream().anyMatch(a -> Set.of("--create", "--append", "--update", "--concatenate", "--catenate", "--delete").contains(a)
+                || a.matches("^-[a-zA-Z]*[cruA][a-zA-Z]*$") && !a.startsWith("--")) || old && first.matches(".*[cruA].*");
+        if (!writes) return;
+        int next = 1;
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (k == 0 && old) {
+                for (char o : a.toCharArray()) {
+                    if (file.indexOf(o) >= 0 && next < args.size() && !args.get(next).equals("-")) targets.add(args.get(next));
+                    if (file.indexOf(o) >= 0 || valued.indexOf(o) >= 0) next++;
+                }
+                k = next - 1;
+                continue;
+            }
+            if (a.equals("--file") && k + 1 < args.size()) targets.add(args.get(++k));
+            else if (a.startsWith("--file=")) targets.add(a.substring("--file=".length()));
+            else if (a.startsWith("-") && !a.startsWith("--") && a.length() > 1) {
+                for (int p = 1; p < a.length(); p++) {
+                    char o = a.charAt(p);
+                    if (file.indexOf(o) < 0 && valued.indexOf(o) < 0) continue;
+                    String value = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                    if (file.indexOf(o) >= 0 && !value.equals("-") && !value.isEmpty()) targets.add(value);
+                    break;
+                }
+            }
+        }
     }
 
     // The files csplit and split write: the prefix (csplit -f, else xx; split's second word, else x) and a suffix the guard reads as
@@ -908,6 +1048,10 @@ final class WriteRules {
         }
         Decision odd = g.files.oddName(ShellRules.expandHome(dest));
         if (odd != null) return odd;
+        if (outsideTheProject(dest)) {
+            return Decision.ask("`" + name + "` unpacks files the guard cannot list into `" + SafeOut.oneLine(dest) + "`, outside the repository and the folders for "
+                    + "temporary files, where programs keep their settings (~/.bashrc, ~/.gitconfig). Approve only if you know what it holds.");
+        }
         String rel = g.files.relative(ShellRules.expandHome(dest));
         if (rel.startsWith("..") || ShellRules.BUILD_OUTPUT.matcher(rel).matches() || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) return null;
         return Decision.ask("`" + name + "` unpacks files the guard cannot list into `" + SafeOut.oneLine(dest) + "`. Approve only if nothing lands outside the task scope or on a guardrail file.");

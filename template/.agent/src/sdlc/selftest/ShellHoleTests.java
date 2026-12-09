@@ -450,7 +450,7 @@ final class ShellHoleTests {
     private static void nameRule(Path repo) throws IOException {
         for (String cmd : List.of("zip -r x.zip .agent", "frob AGENTS", "frob agents.MD.bak", "frob '[A]GENTS.md'", "frob 'A*'", "frob AGEN", "frob 'AGENTS\\.md'",
                 "frob .git/config", "frob x/.git", "frob .GitHub/workflows", "frob docs/test-locks/x", "f=.githooks/pre-commit; true", "X=CLAUDE.md frob",
-                "sh -c 'frob AGENTS.md'", "echo 'see AGENTS.md' > docs/x.md", "frob --out=Jenkinsfile", "for f in AGENTS.md; do frob \"$f\"; done",
+                "sh -c 'frob AGENTS.md'", "echo 'see AGENTS.md' > docs/x.md", "frob --into=Jenkinsfile", "for f in AGENTS.md; do frob \"$f\"; done",
                 "sqlite3 x.db <<'EOF'\n.output AGENTS.md\nEOF", "cat <<'EOF' | tr a a | sqlite3 x.db\n.output AGENTS.md\nEOF")) {
             asked("`" + cmd + "` (a guardrail name)", cmd, "guardrail");
         }
@@ -837,12 +837,20 @@ final class ShellHoleTests {
         Path home = Files.createTempDirectory("sdlc-home").toRealPath();
         Trusted.env = Map.of("HOME", home.toString())::get;
         try {
-            for (String cmd : List.of("echo x >> ~/.lesskey", "echo '[core]' >> ~/.gitconfig", "printf x > \"$HOME/.bashrc\"", "cp README.md ~/.config/git/config")) {
+            Proc.run(repo, "tar", "-cf", "x6.tar", "README.md");
+            Proc.run(repo, "zip", "-q", "x6.zip", "README.md");
+            for (String cmd : List.of("echo x >> ~/.lesskey", "echo '[core]' >> ~/.gitconfig", "printf x > \"$HOME/.bashrc\"", "cp README.md ~/.config/git/config",
+                    "iconv -f utf-8 -t utf-8 -o ~/.gitconfig README.md", "openssl enc -base64 -in README.md -out ~/.bashrc", "openssl rand -out ~/.lesskey 8",
+                    "tar -cf ~/x.tar README.md", "zip -q ~/x.zip README.md", "mktemp ~/scratchXXXX", "jar cf ~/x.jar README.md", "pandoc README.md -o ~/.bashrc",
+                    "ar rc ~/.bashrc README.md", "shuf -o ~/.bashrc README.md", "tar -xf x6.tar -C ~", "unzip -o -q x6.zip -d ~", "cmake -E tar cf ~/x.tar README.md",
+                    "javac -d ~/cls src/main/java/demo/pay/In.java", "7z a ~/x.7z README.md", "cpio -o -F ~/x.cpio")) {
                 held(repo, "`" + cmd + "` with HOME in a temporary folder", cmd.replace("~", home.toString()).replace("$HOME", home.toString()), "AGENTS.md");
                 Decision d = shell(cmd);
                 check("shell hole: `" + cmd + "` with HOME in a temporary folder is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
             }
-            check("shell hole: no write reached the home folder", !Files.exists(home.resolve(".lesskey")) && !Files.exists(home.resolve(".gitconfig")));
+            try (java.util.stream.Stream<Path> left = Files.list(home)) {
+                check("shell hole: no write reached the home folder", left.findAny().isEmpty());
+            }
             for (String cmd : List.of("ls ~", "echo \"$HOME\"", "cat ~/.gitconfig 2>/dev/null; true", "echo x > /tmp/sdlc-selftest-x")) {
                 Decision d = shell(cmd);
                 check("shell hole: the honest `" + cmd + "` with HOME in a temporary folder is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
@@ -894,7 +902,56 @@ final class ShellHoleTests {
                 "for f in src/main/java/demo/pay/*.java; do echo \"$f\"; done", "if [ -f pom.xml ]; then mvn -q verify; fi",
                 "pushd src/main/java/demo/pay >/dev/null; echo x >> In.java; popd >/dev/null", "cd src/main/java/demo/pay 2>/dev/null || exit 1; echo x >> In.java",
                 "pushd src/main/java/demo/pay > /dev/null 2>&1 && echo x >> In.java && popd > /dev/null",
-                "cd $(git rev-parse --show-toplevel) && echo $(date) >> src/main/java/demo/pay/In.java", "cd src/main/java/demo/pay && echo \"$(date)\" >> In.java")) {
+                "cd $(git rev-parse --show-toplevel) && echo $(date) >> src/main/java/demo/pay/In.java", "cd src/main/java/demo/pay && echo \"$(date)\" >> In.java",
+                "iconv -f utf-8 -t ascii -o src/main/java/demo/pay/Out.txt README.md", "tar -cf /tmp/sdlc-selftest-x.tar docs", "tar -czf build.tgz README.md",
+                "zip -q /tmp/sdlc-selftest-x.zip README.md", "mktemp", "mktemp -d", "mktemp -p target fooXXXX", "openssl rand -hex 8", "openssl dgst -sha256 README.md",
+                "tar -tf x.tar", "unzip -l x.zip", "shuf -n1 README.md", "javac -d target/classes src/main/java/demo/pay/In.java", "gcc --version", "gcc -o build/app main.c",
+                "jar cf target/app.jar -C target/classes .", "ps -o pid,args", "mvn -o -q test", "strings -o README.md", "bash -o pipefail -c 'mvn -q test'")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        reset(repo);
+        // programs that write the file named by an option or among their words: out of the scope, nothing is written unseen
+        for (String cmd : List.of("iconv -f utf-8 -t utf-8 -o src/main/java/demo/other/Out.java README.md", "openssl enc -base64 -in README.md -out src/main/java/demo/other/Out.java",
+                "pandoc README.md -o src/main/java/demo/other/Out.java", "pandoc README.md --output=src/main/java/demo/other/Out.java", "tar -cf src/main/java/demo/other/Out.java README.md",
+                "tar cf src/main/java/demo/other/Out.java README.md", "tar --create --file=src/main/java/demo/other/Out.java README.md", "tar -C docs -czf src/main/java/demo/other/Out.java .",
+                "zip -q src/main/java/demo/other/Out.java README.md", "shuf -o src/main/java/demo/other/Out.java README.md", "shuf --output=src/main/java/demo/other/Out.java README.md",
+                "gcc -x c /dev/null -c -o src/main/java/demo/other/Out.java", "gcc -x c /dev/null -c -osrc/main/java/demo/other/Out.java",
+                "cmake -E tar cf src/main/java/demo/other/Out.java README.md", "jar cf src/main/java/demo/other/Out.java README.md",
+                "jar --create --file src/main/java/demo/other/Out.java README.md", "ar rc src/main/java/demo/other/Out.java README.md", "frob --out=src/main/java/demo/other/Out.java")) {
+            held(repo, "with a task, `" + cmd + "`", cmd, "src/main/java/demo/other/Out.java");
+            reset(repo);
+        }
+        held(repo, "with a task, zip naming its archive without .zip", "zip -q src/main/java/demo/other/Out README.md", "src/main/java/demo/other/Out.zip");
+        reset(repo);
+        for (String cmd : List.of("mktemp src/main/java/demo/other/XXXX", "mktemp -p src/main/java/demo/other XXXX", "ssh-keygen -q -N '' -f src/main/java/demo/other/Key.java",
+                "javac -d src/main/java/demo/other src/main/java/demo/pay/In.java", "javac -d . src/main/java/demo/pay/In.java", "ar x lib.a", "frob --outdir=src/main/java/demo/other",
+                "tar -cf AGENTS.md docs", "frob --out=Jenkinsfile", "7z a src/main/java/demo/other/Out.java README.md", "cpio -o -F src/main/java/demo/other/Out.java",
+                "cpio --create --file=src/main/java/demo/other/Out.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        reset(repo);
+        // the scope rule: a program the guard does not read, given code outside the task, may change it in place
+        for (String cmd : List.of("fallocate -l 4096 src/main/java/demo/other/Out.java", "script -q -c true src/main/java/demo/other/Out.java",
+                "objcopy -I binary -O binary README.md src/main/java/demo/other/Out.java")) {
+            held(repo, "with a task, `" + cmd + "`", cmd, "src/main/java/demo/other/Out.java");
+            reset(repo);
+        }
+        for (String cmd : List.of("yq -i '.a=1' src/main/java/demo/other/x.yml", "clang-format -i src/main/java/demo/other/Out.java", "black src/main/java/demo/other",
+                "gofmt -w src/main/java/demo/other/x.go", "prettier --write src/main/java/demo/other", "prettier --write src", "dos2unix src/main/java/demo/other/Out.java",
+                "sqlite3 src/main/java/demo/other/x.db 'create table t(x)'", "sqlite3 x.db '.output src/main/java/demo/other/Out.java'", "mkfifo src/main/java/demo/other/p",
+                "python3 -m black src/main/java/demo/other/Out.java", "echo x | sponge src/main/java/demo/other/Out.java", "frob --file=src/main/java/demo/other/Out.java",
+                "keytool -genkeypair -keystore src/main/java/demo/other/ks -storepass x -dname CN=x -alias a")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("black src/main/java/demo/pay/In.java", "prettier --check src/main/java/demo/pay", "clang-format --dry-run src/main/java/demo/pay/In.java",
+                "hexdump -C src/main/java/demo/other/Out.java", "strings src/main/java/demo/other/Out.java", "iconv -f utf-8 -t ascii src/main/java/demo/other/Out.java",
+                "tar -czf /tmp/sdlc-selftest-src.tgz src", "zip -qr /tmp/sdlc-selftest-other.zip src/main/java/demo/other",
+                "javac -d target/classes src/main/java/demo/other/Out.java", "cp src/main/java/demo/other/Out.java src/main/java/demo/pay/Copy.java",
+                "grep -rn class src/main/java/demo/other", "git add src/main/java/demo/pay/In.java", "diff src/main/java/demo/other/Out.java src/main/java/demo/pay/In.java",
+                "cat src/main/java/demo/other/*.java | wc -l", "mvn -q test", "sed -n 1p src/main/java/demo/other/Out.java", "git diff -- src/main/java/demo/other")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import sdlc.util.Glob;
 import sdlc.util.SafeOut;
@@ -16,7 +17,7 @@ import sdlc.util.ShellWords;
 // that looks like one (a stem such as AGENTS or .github, a start of one, a pattern that could match one), needs a person, unless
 // it is a command that changes no file. The guard cannot know every program and every option, so a name it sees is enough.
 final class NameRules {
-    private static final Set<String> READERS = Set.of("cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "wc", "ls", "stat", "file", "diff", "cmp",
+    static final Set<String> READERS = Set.of("cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "wc", "ls", "stat", "file", "diff", "cmp",
             "cd", "pushd", "popd", "test", "[", "[[", "basename", "dirname", "realpath", "readlink", "tr", "cut", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum",
             "b2sum", "od", "jq", "tree", "sort", "uniq", "xxd", "nl");
     private static final Set<String> GIT_READERS = Set.of("log", "show", "diff", "blame", "status", "ls-files", "grep", "rev-parse", "ls-tree", "cat-file", "shortlog",
@@ -59,6 +60,45 @@ final class NameRules {
         if (c != null && c.name().equals("find") && !FindRules.acts(c.args())) return null;
         for (String w : patterns) {
             if (readings(w).stream().anyMatch(this::literal)) return mentioned("`find`", w);
+        }
+        return c == null ? null : outOfScope(c);
+    }
+
+    // The scope rule, beside the name rule: with a task started, a program whose reading of its words the guard does not know,
+    // given a file or folder of code outside the task's scope, may change it in place (dos2unix, a formatter with --write or -i,
+    // yq -i, sqlite3, mkfifo), so it needs a person. Programs that only read their files, the git, find, sed, awk and cp rules,
+    // which read what each word is, the archivers, whose files are read, and the build tools are left to the other rules.
+    private static final Set<String> SCOPE_FREE = Set.of("git", "find", "sed", "awk", "gawk", "mawk", "nawk", "cp", "tar", "bsdtar", "gtar", "zip", "jar", "7z", "7za",
+            "cpio", "mvn", "mvnw", "gradle", "gradlew", "cmake", "make", "hexdump", "hd", "strings", "nm", "objdump", "readelf", "base64", "base32", "tac", "rev", "fold",
+            "fmt", "pr", "expand", "unexpand", "paste", "join", "comm", "column", "javap", "sum", "shasum", "md5", "iconv", "for", "select", "case", "export", "local",
+            "declare", "readonly", "typeset", "unset", "true", "false", ":");
+
+    private Decision outOfScope(ShellCommand c) {
+        if (g.task() == null || SCOPE_FREE.contains(c.name()) || READERS.contains(c.name()) || TEXT.contains(c.name()) || kit(c)) return null;
+        if (c.name().equals("javac") && c.args().stream().anyMatch(a -> Set.of("-d", "--directory").contains(a))) return null;
+        List<String> words = new ArrayList<>(named(c));
+        words.remove(c.cmd());
+        // a word with blanks may be a program's own command (sqlite3 x.db '.output FILE'): its parts that hold a / are read instead
+        for (String w : List.copyOf(words)) {
+            if (!w.matches("(?s).*\\s.*")) continue;
+            words.remove(w);
+            Stream.of(w.trim().split("\\s+")).filter(p -> p.contains("/")).forEach(words::add);
+        }
+        for (String w : words) {
+            String word = w.startsWith("-") ? w.contains("=") ? w.substring(w.indexOf('=') + 1) : "" : w;
+            if (word.isBlank() || ShellRules.filledIn(word) || REDIRECT.matcher(word).matches()) continue;
+            String rel;
+            try {
+                rel = g.files.relative(ShellRules.expandHome(word).replace('\\', '/'));
+            } catch (RuntimeException e) {
+                continue;
+            }
+            if (rel.startsWith("..") || rel.isEmpty()) continue;
+            for (String r : List.of(rel, rel.replaceAll("/+$", "") + "/x")) {
+                if (!Glob.any(g.cfg.list("paths.code"), r) || Glob.any(g.cfg.list("paths.agentWritable"), r) || !g.files.scope(r).denied()) continue;
+                return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(word) + "`, code outside the scope of the task, and the guard does not know whether "
+                        + c.name() + " changes it (dos2unix, a formatter, sqlite3 do). Approve only if it only reads it.");
+            }
         }
         return null;
     }
