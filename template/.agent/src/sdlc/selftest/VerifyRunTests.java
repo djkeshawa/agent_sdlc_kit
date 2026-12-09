@@ -169,6 +169,10 @@ final class VerifyRunTests {
         main(repo, refs(older), "git-hook", "pre-push", "origin");
         check("verify run: pre-push compares the pushed commit, not HEAD: an older commit is not what verify built (" + err.strip() + ")",
                 ready && code == 1 && err.contains("is not what verify built: src/main/java/demo/pay/New.java differ"));
+        String head = sdlc.util.Proc.run(repo, "git", "rev-parse", "HEAD").out().strip();
+        main(repo, refs(head) + "refs/heads/feature/PAY-1-old " + older + " refs/heads/feature/PAY-1-old " + "0".repeat(40) + "\n", "git-hook", "pre-push", "origin");
+        check("verify run: pre-push compares the tip of each pushed branch: HEAD and an older commit pushed together are blocked (" + err.strip() + ")",
+                code == 1 && err.contains("New.java differ"));
         // The executable bit: read where the user's git reads it, not where core.fileMode is false (Windows, NTFS or vfat mounts).
         Path in = repo.resolve(IN);
         boolean posix = true;
@@ -180,7 +184,7 @@ final class VerifyRunTests {
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean modeSeen = code == 1 && err.contains(IN + " differ");
-        git(repo, "config", "core.fileMode", "false");
+        git(repo, "config", "core.fileMode", "off");
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean modeless = code == 0;
@@ -223,13 +227,22 @@ final class VerifyRunTests {
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean size = code == 1 && err.contains(LOGO + " differ");
         git(repo, "update-index", "--no-skip-worktree", LOGO);
+        write(repo, LOGO, "version https://git-lfs.github.com/spec/v1\noid sha256:" + "a".repeat(64) + "\nsize 11\n");
+        git(repo, "add", LOGO);
+        staged(repo, "chore(PAY-2): a pointer to other bytes of that size");
+        git(repo, "update-index", "--skip-worktree", LOGO);
+        write(repo, LOGO, "logo bytes\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean oid = code == 1 && err.contains(LOGO + " differ");
+        git(repo, "update-index", "--no-skip-worktree", LOGO);
         write(repo, LOGO, "version https://git-lfs.github.com/spec/v1\noid sha256:" + LOGO_SHA + "\nsize 11\n");
         git(repo, "add", LOGO);
         staged(repo, "chore(PAY-2): the pointer of the right size");
         git(repo, "update-index", "--skip-worktree", LOGO);
         write(repo, LOGO, "logo bytes\n");
-        check("verify run: pre-push blocks a Git LFS pointer of a file .gitattributes gives no filter=lfs, and one of the wrong size",
-                fake && size);
+        check("verify run: pre-push blocks a Git LFS pointer of a file .gitattributes gives no filter=lfs, one of the wrong size, and one of other bytes",
+                fake && size && oid);
         // A .gitattributes the commit does not hold turns no bytes: an untracked one would make CRLF pass for the commit's LF.
         write(repo, "res/e.txt", "line\n");
         commit(repo, "test(PAY-2): expected text");
@@ -247,10 +260,17 @@ final class VerifyRunTests {
         commit(repo, "chore(PAY-2): ident");
         Files.delete(repo.resolve("res/v.txt"));
         git(repo, "checkout", "-q", "--", "res/v.txt");
-        boolean expanded = Files.readString(repo.resolve("res/v.txt")).startsWith("$Id: ");
+        boolean expanded = Files.readString(repo.resolve("res/v.txt")).startsWith("$" + "Id: ");
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean ident = expanded && code == 0;
+        String checkedOut = Files.readString(repo.resolve("res/v.txt"));
+        write(repo, "res/v.txt", "$" + "Id: text the commit drops $\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean dropped = code == 1 && err.contains("res/v.txt (git drops the text in its $Id$ on commit)");
+        String droppedMessage = err.strip();
+        Files.writeString(repo.resolve("res/v.txt"), checkedOut);
         write(repo, "res/s.txt", "plain\n");
         commit(repo, "chore(PAY-2): a file with a clean filter");
         String sealed = sdlc.util.Proc.runWithInput(repo, "sealed\n", 30, "git", "hash-object", "-w", "--stdin").out().strip();
@@ -272,6 +292,7 @@ final class VerifyRunTests {
         commit(repo, "chore(PAY-2): no filtered file");
         check("verify run: pre-push takes a file git's ident turns, names verify.ignore for one with a clean filter, and takes it once named there ("
                 + filtered + " / " + err.strip() + ")", ident && filter && ignored);
+        check("verify run: pre-push blocks a file whose $Id$ holds text git drops on commit, which the build read (" + droppedMessage + ")", dropped);
         // Files beyond a link to a folder are read by name: one changed there is not the commit's.
         boolean linked = true;
         try {
@@ -293,6 +314,23 @@ final class VerifyRunTests {
             commit(repo, "chore(PAY-2): no deep folder");
         }
         check("verify run: pre-push blocks a file beyond a link to a folder that is not the commit's (" + err.strip() + ")", !linked || beyond);
+        // A sparse checkout leaves files out of the work tree (skip-worktree): the build never saw them, and the commit holds them as
+        // they were. A tracked file deleted without it is still a change.
+        write(repo, "docs/far.md", "far\n");
+        commit(repo, "docs(PAY-2): a far document");
+        git(repo, "update-index", "--skip-worktree", "docs/far.md");
+        Files.delete(repo.resolve("docs/far.md"));
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean sparse = code == 0;
+        String sparseMessage = err.strip();
+        git(repo, "update-index", "--no-skip-worktree", "docs/far.md");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean deleted = code == 1 && err.contains("docs/far.md differ");
+        git(repo, "checkout", "-q", "--", "docs/far.md");
+        check("verify run: pre-push takes a commit from a sparse checkout, and blocks one whose file was deleted from the work tree ("
+                + sparseMessage + " / " + err.strip() + ")", sparse && deleted);
         // A submodule is the commit checked out in it: a pushed pointer to another commit is not what verify built.
         Path lib = repo.resolve("lib");
         git(repo, "init", "-q", "-b", "main", "lib");
@@ -315,6 +353,22 @@ final class VerifyRunTests {
         String before = Verify.fingerprint();
         git(lib, "checkout", "-q", bad);
         boolean seen = !before.equals(Verify.fingerprint());
+        // What the submodule's work tree holds beyond its commit: an edit moves the print, and the pushed pointer is not what the build saw.
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean atBad = code == 0;
+        write(lib, "lib.txt", "fixed in the work tree only\n");
+        String edited = Verify.fingerprint();
+        write(lib, "lib.txt", "fixed again\n");
+        String again = Verify.fingerprint();
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean dirty = code == 1 && err.contains("lib differ");
+        String dirtyMessage = err.strip();
+        write(lib, "extra.txt", "x\n");
+        boolean untracked = !again.equals(Verify.fingerprint());
+        check("verify run: an edit or a new file inside a submodule moves the print, and pre-push blocks its commit, which lacks them (" + dirtyMessage + ")",
+                atBad && !edited.equals(again) && !edited.startsWith("unknown") && dirty && untracked);
         git(repo, "rm", "-q", "--cached", "lib");
         delete(lib);
         commit(repo, "chore(PAY-2): no lib");
@@ -342,6 +396,31 @@ final class VerifyRunTests {
         Files.delete(repo.resolve("src/main/java/demo/pay/Hidden.java"));
         Files.writeString(repo.resolve(".git/info/exclude"), "");
         Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        // No code change, but a changed .gitignore (it decides what is a file), or a print that cannot be made: Stop looks.
+        main(repo, "", "verify");
+        main(repo, hook, "hook", "stop");
+        boolean calm = code == 0 && out.isEmpty();
+        Files.writeString(repo.resolve(".gitignore"), Files.readString(repo.resolve(".gitignore")) + "src/main/java/demo/pay/Gone.java\n");
+        main(repo, hook, "hook", "stop");
+        boolean ignoreSeen = code == 0 && out.contains("block");
+        git(repo, "checkout", "-q", "--", ".gitignore");
+        Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        write(repo, "pom.xml", "<project/>\n");
+        main(repo, hook, "hook", "stop");
+        boolean buildSeen = code == 0 && out.contains("block");
+        Files.delete(repo.resolve("pom.xml"));
+        Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        Path savedTemp = sdlc.workflow.Fingerprint.tempRoot;
+        sdlc.workflow.Fingerprint.tempRoot = repo.resolve("README.md");
+        try {
+            main(repo, hook, "hook", "stop");
+        } finally {
+            sdlc.workflow.Fingerprint.tempRoot = savedTemp;
+        }
+        boolean unknownSeen = code == 0 && out.contains("block") && out.contains("cannot be made");
+        Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        check("verify run: Stop looks at a changed .gitignore, a new build file and a print that cannot be made, on a branch with no code change ("
+                + out.strip() + ")", calm && ignoreSeen && buildSeen && unknownSeen);
         git(repo, "update-ref", "refs/remotes/origin/develop", develop);
         check("verify run: Stop looks at an untracked code file the user's excludes hide, on a branch with no other code change (" + out.strip() + ")",
                 ok && quiet && blocked);

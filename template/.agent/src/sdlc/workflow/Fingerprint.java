@@ -176,13 +176,15 @@ public final class Fingerprint {
             String[] f = w.split(" ");
             boolean file = t[0].startsWith("100");
             boolean mode = f.length == 3 && (f[0].equals(t[0]) || modeless && file && f[0].startsWith("100") && !f[0].equals("100000"));
-            if (w.equals(t[0] + " " + t[2] + " 0") || mode && f[1].equals(t[2]) && f[2].equals("0") || file && f[0].equals("read") && f[1].equals(t[2])) continue;
+            if (w.equals(t[0] + " " + t[2] + " 0") || mode && f[1].equals(t[2]) && f[2].equals("0") || file && f[0].equals("read") && f[1].equals(t[2])
+                    || w.equals("sparse " + t[2] + " " + t[0])) continue;
             if (file && (mode || f[0].equals("read"))) odd.add(name);
             else differ.add(GitQuote.name(name));
         }
         if (!odd.isEmpty()) {
-            Map<byte[], String> filters = filters(run, odd);
-            if (filters == null) return null;
+            Map<byte[], String> filters = attribute(run, odd, "filter");
+            Map<byte[], String> idents = attribute(run, odd, "ident");
+            if (filters == null || idents == null) return null;
             // A .gitattributes in the work tree that the commit does not hold would turn the bytes another way than the commit's own.
             List<String> stray = stray(run, tree);
             if (stray == null) return null;
@@ -210,7 +212,12 @@ public final class Fingerprint {
                 byte[] name = odd.get(k);
                 String blob = tree.get(name)[2];
                 String filter = filters.getOrDefault(name, "unspecified");
-                if (hashes[k].equals(blob) || filter.equals("lfs") && pointer(run, blob, path(name))) continue;
+                if (hashes[k].equals(blob) && !"set".equals(idents.get(name)) || filter.equals("lfs") && pointer(run, blob, path(name))) continue;
+                if (hashes[k].equals(blob)) {
+                    if (gitIds(path(name))) continue;
+                    differ.add(GitQuote.name(name) + " (git drops the text in its $Id$ on commit)");
+                    continue;
+                }
                 boolean program = !filter.equals("unspecified") && !filter.equals("unset") && !filter.equals("set") && !filter.equals("lfs");
                 differ.add(GitQuote.name(name) + (program ? " (its clean filter " + filter + " is a program pre-push does not run: name such files in verify.ignore)" : ""));
             }
@@ -232,15 +239,44 @@ public final class Fingerprint {
         return core;
     }
 
-    // The filter attribute of each name, as the work tree's .gitattributes give it (none of the user's or the system's), or null.
-    private static Map<byte[], String> filters(Run run, List<byte[]> names) throws IOException {
+    // Whether every expanded $Id$ in the file is one git writes on checkout (the blob's hash after "$Id: "): ident turns any text
+    // in it back into $Id$ on commit, so the build could read text the commit does not hold.
+    private static boolean gitIds(Path file) {
+        if (file == null) return false;
+        byte[] b;
+        try {
+            b = Files.readAllBytes(file);
+        } catch (IOException | OutOfMemoryError e) {
+            return false;
+        }
+        byte[] tag = ("$" + "Id:").getBytes(StandardCharsets.US_ASCII);
+        for (int at = indexOf(b, tag, 0); at >= 0; at = indexOf(b, tag, at + 1)) {
+            int end = at + tag.length;
+            while (end < b.length && b[end] != '$' && b[end] != '\n') end++;
+            if (end >= b.length || b[end] != '$') continue;
+            if (!new String(b, at + tag.length, end - at - tag.length, StandardCharsets.ISO_8859_1).matches(" [0-9a-f]{40}(?:[0-9a-f]{24})? ")) return false;
+        }
+        return true;
+    }
+
+    private static int indexOf(byte[] b, byte[] tag, int from) {
+        outer:
+        for (int i = from; i + tag.length <= b.length; i++) {
+            for (int j = 0; j < tag.length; j++) if (b[i + j] != tag[j]) continue outer;
+            return i;
+        }
+        return -1;
+    }
+
+    // An attribute of each name, as the work tree's .gitattributes give it (none of the user's or the system's), or null.
+    private static Map<byte[], String> attribute(Run run, List<byte[]> names, String attr) throws IOException {
         Files.writeString(run.own().resolve("info/attributes"), "");
         ByteArrayOutputStream in = new ByteArrayOutputStream();
         for (byte[] name : names) {
             in.writeBytes(name);
             in.write(0);
         }
-        Proc.Raw a = git(run, run.mine(), in.toByteArray(), "check-attr", "-z", "--stdin", "filter");
+        Proc.Raw a = git(run, run.mine(), in.toByteArray(), "check-attr", "-z", "--stdin", attr);
         if (a.code() != 0) return null;
         List<byte[]> parts = split0(a.out());
         if (parts.size() != 3 * names.size()) return null;
@@ -296,18 +332,25 @@ public final class Fingerprint {
         Files.writeString(own.resolve("info/attributes"), "* -text -eol -crlf -filter -ident -working-tree-encoding\n");
         String inside = inside(own);
         List<String> user = Ctx.cfg.list("verify.ignore");
-        TreeSet<byte[]> tracked = new TreeSet<>(Arrays::compareUnsigned);
-        Proc.Raw listed = git(run, run.real(), null, "ls-files", "-z", "-s");
+        Proc.Raw listed = git(run, run.real(), null, "ls-files", "-z", "-s", "-t");
         if (listed.code() != 0) return failed(run, "git ls-files", listed);
         TreeMap<byte[], String> gitlinks = new TreeMap<>(Arrays::compareUnsigned);
+        // Files a sparse checkout leaves out of the work tree (skip-worktree): the build saw none of them, and the commit holds the
+        // index's blob of each.
+        TreeMap<byte[], String> skipped = new TreeMap<>(Arrays::compareUnsigned);
+        TreeSet<byte[]> tracked = new TreeSet<>(Arrays::compareUnsigned);
         for (byte[] entry : split(listed.out())) {
             int tab = indexOf(entry, (byte) '\t', 0);
-            if (tab < 0) continue;
+            if (tab < 2) continue;
             byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
             String text = GitQuote.name(name);
             if (Glob.any(ALWAYS, text) || Glob.any(user, text)) continue;
-            if (startsWith(entry, 0, "160000 ")) gitlinks.put(name, new String(entry, 7, Math.max(0, tab - 7), StandardCharsets.US_ASCII).split(" ")[0]);
-            else tracked.add(name);
+            String stage = new String(entry, 2, tab - 2, StandardCharsets.US_ASCII);
+            if (stage.startsWith("160000 ")) gitlinks.put(name, stage.split(" ")[1]);
+            else {
+                tracked.add(name);
+                if (entry[0] == 'S') skipped.put(name, stage);
+            }
         }
         Map<String, String> empty = new HashMap<>(run.mine());
         empty.put("GIT_INDEX_FILE", own.resolve("none").toString());
@@ -323,7 +366,11 @@ public final class Fingerprint {
         }
         TreeSet<byte[]> untracked = new TreeSet<>(Arrays::compareUnsigned);
         TreeSet<byte[]> hidden = new TreeSet<>(Arrays::compareUnsigned);
-        for (byte[] name : split(all.out())) {
+        List<byte[]> listedNames = split(all.out());
+        List<byte[]> veiled = veiled(run, empty, tracked);
+        if (veiled == null) return failed(run, "git check-ignore", new Proc.Raw(1, new byte[0], "it could not say which .gitignore hides a file".getBytes(StandardCharsets.US_ASCII)));
+        listedNames.addAll(veiled);
+        for (byte[] name : listedNames) {
             String text = GitQuote.name(name);
             if (name[name.length - 1] == '/' || tracked.contains(name) || Glob.any(ALWAYS, text) || Glob.any(user, text) || output(name, text)) continue;
             if (inside == null || !text.startsWith(inside)) untracked.add(name);
@@ -350,6 +397,10 @@ public final class Fingerprint {
             else if (kind.equals("alone")) alone.add(name);
             else if (kind.equals("side")) side.add(name);
             else if (!kind.equals("gone")) lines.put(name, kind);
+            else if (skipped.containsKey(name)) {
+                String[] stage = skipped.get(name).split(" ");
+                lines.put(name, "sparse " + stage[1] + " " + stage[0]);
+            }
         }
         Path index = own.resolve("index");
         Path cache = Ctx.work("fingerprint.index");
@@ -389,7 +440,9 @@ public final class Fingerprint {
             keep(index, cache, start);
         }
         // A submodule is the commit checked out in it (one not checked out: the commit the index names), so a pushed pointer must be it.
-        for (Map.Entry<byte[], String> g : gitlinks.entrySet()) lines.put(g.getKey(), "160000 " + checkedOut(run, g.getKey(), g.getValue()) + " 0");
+        for (Map.Entry<byte[], String> g : gitlinks.entrySet()) {
+            lines.put(g.getKey(), "160000 " + checkedOut(run, g.getKey(), g.getValue()) + " " + dirt(run, g.getKey()));
+        }
         TreeSet<byte[]> built = new TreeSet<>(tracked);
         built.addAll(gitlinks.keySet());
         for (byte[] name : untracked) if (lines.containsKey(name) && read(GitQuote.name(name))) built.add(name);
@@ -409,6 +462,88 @@ public final class Fingerprint {
         Proc.Raw r = git(run, sub, null, "rev-parse", "--verify", "-q", "HEAD^{commit}");
         String head = new String(r.out(), StandardCharsets.US_ASCII).strip();
         return r.code() == 0 && head.matches("[0-9a-f]{40,64}") ? head : "unknown";
+    }
+
+    // What a submodule's work tree holds beyond its commit: "0" for nothing, else a hash of git status there and of the bytes of each
+    // file it names, so an edit inside the submodule moves the print and a pushed pointer never matches it. git runs on the
+    // submodule's own folder without its fsmonitor, the user's attributes or a work tree .gitattributes (git 2.40 and newer), so
+    // no program of the repository runs; "unknown" where git cannot say.
+    private static String dirt(Run run, byte[] name) {
+        Path dir = path(name);
+        if (dir == null) return "unknown";
+        Path dotGit = dir.resolve(".git");
+        if (!Files.exists(dotGit, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return "0";
+        Map<String, String> sub = env(Map.of("GIT_DIR", dotGit.toAbsolutePath().toString(), "GIT_WORK_TREE", dir.toAbsolutePath().toString(), "GIT_INDEX_FILE", "",
+                "GIT_COMMON_DIR", "", "GIT_OBJECT_DIRECTORY", "", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "", "GIT_NO_REPLACE_OBJECTS", "1",
+                "GIT_ATTR_SOURCE", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "GIT_OPTIONAL_LOCKS", "0"));
+        Proc.Raw st = git(run, sub, null, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.attributesFile=/dev/null",
+                "-c", "core.excludesFile=/dev/null", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none");
+        if (st.code() != 0) return "unknown";
+        if (st.out().length == 0) return "0";
+        try {
+            MessageDigest d = MessageDigest.getInstance("SHA-256");
+            d.update(st.out());
+            for (byte[] entry : split(st.out())) {
+                if (entry.length < 4 || entry[2] != ' ') continue;
+                Path file = path(Arrays.copyOfRange(entry, 3, entry.length));
+                if (file == null) return "unknown";
+                Path in = dir.resolve(Ctx.root.relativize(file));
+                if (!Files.isRegularFile(in, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+                try (java.io.InputStream s = Files.newInputStream(in)) {
+                    byte[] buf = new byte[1 << 16];
+                    for (int n; (n = s.read(buf)) > 0; ) d.update(buf, 0, n);
+                } catch (IOException e) {
+                    return "unknown";
+                }
+            }
+            return "changed-" + HexFormat.of().formatHex(d.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return "unknown";
+        }
+    }
+
+    // Untracked names that only an untracked .gitignore hides: a .gitignore the commit does not hold is no rule anyone reviewed, so
+    // what it hides is listed as if it were not there (a folder: every file in it). Null where git cannot say.
+    private static List<byte[]> veiled(Run run, Map<String, String> empty, Set<byte[]> tracked) {
+        List<byte[]> out = new ArrayList<>();
+        Proc.Raw ign = git(run, empty, null, "ls-files", "-z", "-o", "-i", "--directory", "--exclude-per-directory=.gitignore");
+        if (ign.code() != 0) return null;
+        List<byte[]> ignored = split(ign.out());
+        if (ignored.isEmpty()) return out;
+        ByteArrayOutputStream in = new ByteArrayOutputStream();
+        for (byte[] name : ignored) {
+            in.writeBytes(name);
+            in.write(0);
+        }
+        Proc.Raw why = git(run, empty, in.toByteArray(), "check-ignore", "-z", "-v", "-n", "--no-index", "--stdin");
+        if (why.code() != 0 && why.code() != 1) return null;
+        List<byte[]> f = split0(why.out());
+        if (f.size() % 4 == 1 && f.get(f.size() - 1).length == 0) f = f.subList(0, f.size() - 1);
+        if (f.size() % 4 != 0) return null;
+        List<String> folders = new ArrayList<>();
+        for (int k = 0; k + 3 < f.size(); k += 4) {
+            byte[] source = f.get(k);
+            byte[] name = f.get(k + 3);
+            String src = new String(source, StandardCharsets.UTF_8);
+            boolean gitignore = src.equals(".gitignore") || src.endsWith("/.gitignore");
+            if (!gitignore || tracked.contains(source)) continue;
+            if (name.length == 0 || name[name.length - 1] != '/') {
+                out.add(name);
+                continue;
+            }
+            // A folder of no code the build reads (a .venv or .pytest_cache with its own .gitignore of *, build output) is not listed.
+            String folder = GitQuote.name(Arrays.copyOf(name, name.length - 1));
+            String probe = folder + "/X.java";
+            if (!Glob.any(ALWAYS, probe) && read(probe) && !output(probe.getBytes(StandardCharsets.UTF_8), probe)) folders.add(folder);
+        }
+        if (!folders.isEmpty()) {
+            List<String> args = new ArrayList<>(List.of("ls-files", "-z", "-o", "--"));
+            for (String folder : folders) args.add(":(literal)" + folder + "/");
+            Proc.Raw inside = git(run, empty, null, args.toArray(new String[0]));
+            if (inside.code() != 0) return null;
+            out.addAll(split(inside.out()));
+        }
+        return out;
     }
 
     // Names this locale cannot spell: Java cannot look at them, so git takes them all at once, and where that fails, one at a time,
@@ -481,7 +616,7 @@ public final class Fingerprint {
     }
 
     // Whether a name hidden by the user's excludes is still read by the build: a build file, or code that is no editor's or tool's litter.
-    static boolean read(String name) {
+    public static boolean read(String name) {
         if (Glob.any(BUILD, name) || Glob.any(Ctx.cfg.list("paths.ask"), name)) return true;
         String[] parts = name.split("/");
         String base = parts[parts.length - 1];

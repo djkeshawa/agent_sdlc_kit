@@ -298,13 +298,13 @@ final class FingerprintTests {
         Files.delete(repo.resolve(".gitattributes"));
         check("fingerprint: a clean filter that gives every file the same text does not hide a change", !hidden.equals(shown));
         write(repo, ".gitattributes", "*.txt ident\n");
-        write(repo, "id.txt", "$Id: one $\n");
+        write(repo, "id.txt", "$" + "Id: one $\n");
         String one = Verify.fingerprint();
-        write(repo, "id.txt", "$Id: two $\n");
+        write(repo, "id.txt", "$" + "Id: two $\n");
         String two = Verify.fingerprint();
         Files.delete(repo.resolve("id.txt"));
         Files.delete(repo.resolve(".gitattributes"));
-        check("fingerprint: ident in .gitattributes does not hide an edit inside $Id: ... $", !one.equals(two) && !one.startsWith("unknown"));
+        check("fingerprint: ident in .gitattributes does not hide an edit inside an expanded $Id$", !one.equals(two) && !one.startsWith("unknown"));
         Path home = Files.createTempDirectory("sdlc-home").toRealPath();
         String user = Proc.ENV.get("HOME");
         try {
@@ -387,6 +387,20 @@ final class FingerprintTests {
         Files.writeString(repo.resolve(".git/info/exclude"), "");
         check("fingerprint: swap files, backups, bin/ and __pycache__/ the user's excludes name leave it as it was", base.equals(litter) && !base.startsWith("unknown"));
         check("fingerprint: the user's excludes hide no new source file, build file or file under src/ (" + missed + ")", missed.isEmpty() && counted);
+        // A .gitignore the commit does not hold, here one that ignores itself, is no rule anyone reviewed: what it hides counts.
+        write(repo, PAY + "veil/.gitignore", ".gitignore\nV.java\n");
+        String veiled = Verify.fingerprint();
+        write(repo, PAY + "veil/V.java", "class V {}\n");
+        String made = Verify.fingerprint();
+        write(repo, PAY + "veil/V.java", "class V { int a; }\n");
+        String edited = Verify.fingerprint();
+        write(repo, ".venv/.gitignore", "*\n");
+        write(repo, ".venv/lib/m.py", "x = 1\n");
+        String venv = Verify.fingerprint();
+        delete(repo.resolve(PAY + "veil"));
+        delete(repo.resolve(".venv"));
+        check("fingerprint: an untracked .gitignore hides no source file from it, and a .venv with its own .gitignore of * leaves it as it was",
+                !veiled.equals(made) && !made.equals(edited) && edited.equals(venv) && !venv.startsWith("unknown"));
     }
 
     // The fingerprint writes nothing into the repository: no object, and the index stays as it was.
@@ -426,7 +440,7 @@ final class FingerprintTests {
         String linked = Verify.fingerprint();
         long millis = (System.nanoTime() - start) / 1_000_000;
         Proc.watch(null);
-        check("fingerprint: 400 tracked files beyond a link to a folder cost no git run each (" + runs.size() + " runs, " + millis + " ms)", runs.size() <= 8
+        check("fingerprint: 400 tracked files beyond a link to a folder cost no git run each (" + runs.size() + " runs, " + millis + " ms)", runs.size() <= 10
                 && millis < 10000 && !linked.startsWith("unknown") && linked.equals(Verify.fingerprint()));
         write(repo, "real/f7.txt", "changed\n");
         check("fingerprint: an edit of a file beyond a link to a folder moves it", !linked.equals(Verify.fingerprint()));

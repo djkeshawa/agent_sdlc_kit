@@ -150,7 +150,8 @@ public final class Hooks {
         boolean code = hasCodeChanges();
         // The user's git status hides an untracked code file their excludes name; the print counts it, so Stop looks at it too.
         sdlc.workflow.Fingerprint.Print p = Verify.print();
-        if (!code && (!p.known() || p.hidden().isEmpty())) return 0;
+        // A print that cannot be made counts as a change: nothing shows the build is current.
+        if (!code && p.known() && p.hidden().isEmpty()) return 0;
         if (p.known() && p.hash().equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
         // A print that cannot be made is new each time; its blocks count under one name, so they too end after maxStopBlocks.
         String key = p.known() ? p.hash() : "unknown";
@@ -168,9 +169,12 @@ public final class Hooks {
         return 0;
     }
 
+    // Code, a file the build reads whatever the user's excludes say (a build file, paths.ask), or a file that tells git what is a file
+    // and how its bytes are turned (.gitignore, .gitattributes, .gitmodules) changed on the branch.
     private static boolean hasCodeChanges() {
         List<String> code = Ctx.cfg.list("paths.code");
-        return Git.branchFiles().stream().anyMatch(f -> Glob.any(code, f));
+        return Git.branchFiles().stream().anyMatch(f -> Glob.any(code, f) || sdlc.workflow.Fingerprint.read(f)
+                || f.matches("(.*/)?\\.git(ignore|attributes|modules)"));
     }
 
     private static void syncQuietly(Sync sync) {
