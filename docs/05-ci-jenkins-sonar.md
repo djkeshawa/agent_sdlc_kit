@@ -373,7 +373,9 @@ gives the same result). For the rest of the file it checks:
   takes out as GitHub's readers do. No line break but
   `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And no line `---` or `...`,
   also not inside a block: the check's reader drops such a line, where GitHub ends the document
-  (at the start of a line) or keeps it as a line of the block's text;
+  (at the start of a line) or keeps it as a line of the block's text. A `---` at the start of a
+  line before any key (after comments or blank lines only), as yamllint asks for, starts the
+  document for both readers and is allowed;
 - the file's text as written, comments too, is searched, and each name found is looked up where
   the check's reader puts it: no secret (`secrets`, in any case) anywhere, and no whole `github`
   context in a `${{ }}` (read to its end as GitHub reads it, over lines) or on an `if:` line; the
@@ -417,9 +419,10 @@ gives the same result). For the rest of the file it checks:
   goes without the wait sets none of `PATH`, `LD_*`, `DYLD_*`, `NODE_*`, `GIT_*`, `SSH_*`,
   `BASH_ENV`, `ENV`, `BASH_FUNC_*`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `IFS`,
   `CDPATH`, `HOME`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `XDG_*`, `TAR_*`, `TAPE`, `ZSTD_*`,
-  `TMPDIR`, `TEMP`, `TMP`, `RUNNER_*`, `ACTIONS_*`, `GITHUB_*` or `INPUT_*`, in any letter case
-  (`PATH: ${{ github.workspace }}/bin` would run the pull request's `bin/git` in the checkout's
-  post step). An action is known by its owner and
+  `TMPDIR`, `TEMP`, `TMP`, `RUNNER_*`, `ACTIONS_*`, `GITHUB_*`, `INPUT_*` or `OPENSSL_*` (node
+  loads a module that `OPENSSL_CONF` names), in any letter case (`PATH: ${{ github.workspace }}/bin`
+  would run the pull request's `bin/git` in the checkout's post step); and the `options` of its
+  container set no variable (no `-e`, `--env` or `--env-file`): set it in the container's `env`. An action is known by its owner and
   name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
 - every job and each of its steps is a map, every action is pinned by a full commit id, with
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's
@@ -476,7 +479,9 @@ gives the same result). For the rest of the file it checks:
   `PS1`, `PS2`, `TERMINFO*`, `RUSTC`, `RUSTC_*`, `RUSTDOC`, `UV_*`, `CGO_*`, `GOTOOLCHAIN`,
   `GOROOT`, `GOPATH`, `GOBIN`, `GOENV`, `GOSUMDB`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`,
   `GOINSECURE`, `CMAKE_*`, `BUNDLE_*`, `BUNDLER_*`, `COMPOSER*`, `PHPRC`, `PHP_INI_SCAN_DIR`,
-  `CONDA_*`, `POETRY_*`, `PDM_*`, `PIPENV_*`, `HATCH_*`, `DENO_*`, `BUN_*` and `PNPM_*`, in any letter case (a list, so not every such name: give
+  `CONDA_*`, `POETRY_*`, `PDM_*`, `PIPENV_*`, `HATCH_*`, `DENO_*`, `BUN_*`, `PNPM_*`, `MAKEFILES` (make reads
+  the makefiles it names first), `MAKE`, `TAR_*` (`TAR_OPTIONS` can run a command at a
+  checkpoint), `TAPE` and `OPENSSL_*`, in any letter case (a list, so not every such name: give
   the pull request's text a name of your own, as `TITLE`; `MAVEN_OPTS: -Xmx2g` written out is
   allowed); all of a `container:` or a
   service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),

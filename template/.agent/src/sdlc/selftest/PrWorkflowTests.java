@@ -76,12 +76,15 @@ final class PrWorkflowTests {
             + "|MVNW_.*|ANT_OPTS|ANT_ARGS|CLASSPATH|COREPACK_.*|PLAYWRIGHT_.*|PYTEST_.*|CARGO_.*|RUSTUP_.*|RUSTDOCFLAGS|CC|CXX|CPP|CFLAGS|CXXFLAGS"
             + "|CPPFLAGS|LDFLAGS|MAKEFLAGS|MFLAGS|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|EDITOR|VISUAL|PAGER|SHELL|PS1|PS2|TERMINFO.*"
             + "|RUSTC|RUSTC_.*|RUSTDOC|UV_.*|CGO_.*|GOTOOLCHAIN|GOROOT|GOPATH|GOBIN|GOENV|GOSUMDB|GONOSUMDB|GOPRIVATE|GONOPROXY|GOINSECURE|CMAKE_.*"
-            + "|BUNDLE_.*|BUNDLER_.*|COMPOSER.*|PHPRC|PHP_INI_SCAN_DIR|CONDA_.*|POETRY_.*|PDM_.*|PIPENV_.*|HATCH_.*|DENO_.*|BUN_.*|PNPM_.*");
+            + "|BUNDLE_.*|BUNDLER_.*|COMPOSER.*|PHPRC|PHP_INI_SCAN_DIR|CONDA_.*|POETRY_.*|PDM_.*|PIPENV_.*|HATCH_.*|DENO_.*|BUN_.*|PNPM_.*"
+            + "|MAKEFILES|MAKE|TAR_.*|TAPE|OPENSSL_.*");
     // Variables that steer any process (the shell, the loader, node, git, tar): set in the env of the tests job, of its container or of a step that
     // does not wait, they reach a checkout, a cache or a download, which run before the wait (PATH=${{ github.workspace }}/bin runs the pull
     // request's bin/git in the checkout's post step).
     static final Pattern RUN_ENV = Pattern.compile("(?i)PATH|LD_.*|DYLD_.*|NODE_.*|GIT_.*|SSH_.*|BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4"
-            + "|PROMPT_COMMAND|IFS|CDPATH|HOME|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|TAR_.*|TAPE|ZSTD_.*|TMPDIR|TEMP|TMP|RUNNER_.*|ACTIONS_.*|GITHUB_.*|INPUT_.*");
+            + "|PROMPT_COMMAND|IFS|CDPATH|HOME|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|TAR_.*|TAPE|ZSTD_.*|TMPDIR|TEMP|TMP|RUNNER_.*|ACTIONS_.*|GITHUB_.*|INPUT_.*|OPENSSL_.*");
+    // An option of docker create that sets a variable: -e, -eNAME=..., --env, --env=..., --env-file.
+    static final Pattern CONTAINER_ENV = Pattern.compile("(?:^|\\s)(?:-e|--env(?:-file)?)(?:[\\s=]|$)|(?:^|\\s)-e\\S");
     // What an expression may read where GitHub writes it into code or a command line (see codeFault): names that hold no text that the pull request's
     // author writes. <name> is a name of a step, a job or a matrix value. Not env.*: a script of the tests job can set any variable for the later
     // steps of its job through $GITHUB_ENV, and the env context then reads it. Not the outputs of a step or a job, nor inputs or vars.
@@ -131,7 +134,8 @@ final class PrWorkflowTests {
     static final Rule CHECKOUT = new Rule("the tests job keeps no credential in its checkout", PrWorkflowTests::testsCheckout);
     static final Rule UPLOAD = new Rule("the tests job keeps its reports also when the tests fail", PrWorkflowTests::uploadsAlways);
     static final Rule GATED = new Rule("in the tests job, every step but a checkout, a cache or a download of artifacts, the upload too, waits for SDLC_IMAGE to be set, its condition all inside one ${{ }} or with none; "
-            + "and no variable that steers a process (PATH, LD_*, NODE_*, GIT_*, ...) is set where those three run: in the env of the job, of its container or of such a step", PrWorkflowTests::gated);
+            + "and no variable that steers a process (PATH, LD_*, NODE_*, GIT_*, ...) is set where those three run: in the env of the job, of its container or of such a step, "
+            + "nor any variable in the options of its container", PrWorkflowTests::gated);
     static final Rule PINS = new Rule("every job and each of its steps is a map, every action is pinned by a full commit id, with its version in a comment, "
             + "and every image of a job's container or services by a sha256 digest", f -> pinsFault(f) == null);
     static final Rule BODY = new Rule("the pull request's text, title or branch (github.head_ref) is read only in a value of an env of a job or a step "
@@ -200,7 +204,9 @@ final class PrWorkflowTests {
                 && (breaks(flow, PINS) || said(dockerStep(parse(end)), PINS, ". It does not: the action docker://alpine:3 runs an image as a step: write it as a "
                         + "run step that waits for SDLC_IMAGE and runs docker"))
                 && (breaks(flow, GATED) || said(setUp(parse(end)), GATED, ". It does not: /jobs/" + TESTS + "/steps/1, the step of actions/setup-node@"
-                        + "a".repeat(40) + ", has no if: give it the kit's own")));
+                        + "a".repeat(40) + ", has no if: give it the kit's own"))
+                && (breaks(flow, GATED) || said(cacheEnv(parse(end)), GATED, ". It does not: /jobs/" + TESTS + "/steps/1/env sets HOME, which a checkout, a "
+                        + "cache or a download runs with before the wait")));
         check("pr workflow: a key of the workflow set anew in a copy of the file takes the place of the one the file has", setAnew(flow));
         check("pr workflow: a byte order mark at the start of the file is taken out as the file is read, so that the file reads as without it (CRLF line "
                 + "ends too) and a first key defaults: is seen", bomTakenOut(flow, end));
@@ -289,6 +295,12 @@ final class PrWorkflowTests {
     // The file with a step that sets up a tool and does not wait, after the checkout.
     private static Flow setUp(Flow f) {
         Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/setup-node@" + "a".repeat(40)));
+        return f;
+    }
+
+    // The file with a cache whose env sets HOME, after the checkout.
+    private static Flow cacheEnv(Flow f) {
+        Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/cache@" + "a".repeat(40), "env", Map.of("HOME", "/tmp/h")));
         return f;
     }
 
@@ -591,6 +603,22 @@ final class PrWorkflowTests {
                 new LinkedHashMap<>(Map.of("uses", "cypress-io/github-action@" + "a".repeat(40) + " # v6.7.0", "with", Map.of("build", "npm run build")))));
         fault(flow, GATED, "an action whose name starts as actions/cache does, with no wait", f -> Json.list(job(f, TESTS).get("steps")).add(1,
                 new LinkedHashMap<>(Map.of("uses", "actions/cache-builder@" + "a".repeat(40)))));
+        // Each name that RUN_ENV holds, written out here apart from its pattern, so that a part taken out is noticed.
+        for (String name : List.of(
+            "PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "GIT_SSH_COMMAND", "SSH_AUTH_SOCK", "BASH_ENV", "ENV", "BASH_FUNC_git%%",
+            "SHELLOPTS", "BASHOPTS", "PS4", "PROMPT_COMMAND", "IFS", "CDPATH", "HOME", "GCONV_PATH", "LOCPATH", "NLSPATH", "XDG_CONFIG_HOME",
+            "TAR_OPTIONS", "TAPE", "ZSTD_CLEVEL", "TMPDIR", "TEMP", "TMP", "RUNNER_TEMP", "ACTIONS_RUNTIME_URL", "GITHUB_PATH", "INPUT_PATH",
+            "OPENSSL_CONF")) {
+            fault(flow, GATED, name + " in the env of the tests job, written out", f -> job(f, TESTS).put("env", Map.of(name, "/x")));
+        }
+        fault(flow, GATED, "PATH set by --env in the options of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
+                + "ab".repeat(32), "options", "--cpus 2 --env PATH=/__w/app/app/node_modules/.bin:/usr/bin:/bin")));
+        fault(flow, GATED, "LD_PRELOAD set by -e in the options of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
+                + "ab".repeat(32), "options", "-e LD_PRELOAD=./build/libhook.so")));
+        fault(flow, GATED, "a file of variables in the options of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
+                + "ab".repeat(32), "options", "--env-file=ci/env.list")));
+        keeps(flow, "", GATED, "options of the tests job's container that set no variable", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
+                + "ab".repeat(32), "options", "--cpus 2 --memory 4g --entrypoint-x --user 1001 -v /tmp/cache:/cache")));
         fault(flow, GATED, "PATH in the env of the tests job, into the checkout, which the checkout's post step runs git with", f -> job(f, TESTS).put("env",
                 Map.of("PATH", "${{ github.workspace }}/bin:/usr/bin:/bin")));
         fault(flow, GATED, "node_options in the env of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "maven@sha256:"
@@ -676,6 +704,17 @@ final class PrWorkflowTests {
                 "- if: ${{ " + GATE + " }}", "  run: |", "    \u0001---", "        make", "    ${{ env.T }}"));
         fault(flow, in, PLAIN, "an if written as a | block", f -> tests(f, "- if: |", "    ${{ " + GATE + " }}", "  run: make"));
         fault(flow, in, PLAIN, "an if written as a > block, its key in quotes", f -> tests(f, "- run: make", "  \"if\": >", "    ${{ " + GATE + " }}"));
+        keeps(flow, in, PLAIN, "--- as the first line, after a comment, where it starts the document", f -> {
+            f.raw().add(0, "---");
+            f.raw().add(0, "# The report on a pull request");
+            reread(f);
+        });
+        fault(flow, in, PLAIN, "--- as a line after the first key", f -> {
+            int k = 0;
+            while (f.raw().get(k).isBlank() || f.raw().get(k).strip().startsWith("#") || f.raw().get(k).strip().equals("---")) k++;
+            f.raw().add(k + 1, "---");
+            reread(f);
+        });
         fault(flow, in, PLAIN, "a line --- inside a run block", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: |", "    echo a", "    ---", "    echo b"));
         fault(flow, in, PLAIN, "a control character of the C1 set in a value", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\u0090"));
         fault(flow, in, PLAIN, "an ideographic space in a comment", f -> tests(f, "# 注意\u3000テスト", "- if: ${{ " + GATE + " }}", "  run: make"));
@@ -825,7 +864,7 @@ final class PrWorkflowTests {
             "RUSTC_WORKSPACE_WRAPPER", "RUSTDOC", "UV_INDEX_URL", "CGO_LDFLAGS", "GOTOOLCHAIN", "GOROOT", "GOPATH", "GOBIN", "GOENV", "GOSUMDB",
             "GONOSUMDB", "GOPRIVATE", "GONOPROXY", "GOINSECURE", "CMAKE_TOOLCHAIN_FILE", "BUNDLE_GEMFILE", "BUNDLER_VERSION", "COMPOSER", "PHPRC",
             "PHP_INI_SCAN_DIR", "CONDA_PKGS_DIRS", "POETRY_REPOSITORIES_X_URL", "PDM_PYPI_URL", "PIPENV_PYPI_MIRROR", "HATCH_INDEX_URL", "DENO_DIR",
-            "BUN_INSTALL", "PNPM_HOME")) {
+            "BUN_INSTALL", "PNPM_HOME", "MAKEFILES", "MAKE", "TAR_OPTIONS", "TAPE", "OPENSSL_CONF")) {
             fault(flow, CODE, "the pull request's title in " + name + " of a step", f -> runStep(f).put("env", Map.of(name, "${{ github.event.pull_request.title }}")));
         }
         fault(flow, CODE, "the pull request's text in INPUT_SCRIPT of a step", f -> runStep(f).put("env", Map.of("INPUT_SCRIPT", "${{ github.event.pull_request.body }}")));
@@ -960,6 +999,7 @@ final class PrWorkflowTests {
             steps.add(1, new LinkedHashMap<>(Map.of("uses", "Actions/Cache@" + "a".repeat(40), "with", Map.of("path", "~/.m2/repository", "key", "m2"))));
             steps.add(1, new LinkedHashMap<>(Map.of("uses", "actions/cache/restore@" + "a".repeat(40), "with", Map.of("path", "~/.npm", "key", "npm"))));
             steps.add(1, new LinkedHashMap<>(Map.of("uses", "actions/download-artifact@" + "a".repeat(40))));
+            steps.add(new LinkedHashMap<>(Map.of("uses", "actions/cache/save@" + "a".repeat(40), "with", Map.of("path", "~/.npm", "key", "npm"))));
         });
         keeps(flow, in,GATED, "a team step that sets up a tool with an action, with the wait", f -> Json.list(job(f, TESTS).get("steps")).add(1,
                 new LinkedHashMap<>(Map.of("if", "${{ " + GATE + " }}", "uses", "gradle/actions/setup-gradle@" + "a".repeat(40)))));
@@ -1494,6 +1534,7 @@ final class PrWorkflowTests {
         int block = -1;
         List<String> raw = f.raw();
         String text = String.join("\n", raw);
+        boolean content = false;
         for (int n = 0, offset = 0; n < raw.size(); offset += raw.get(n).length() + 1, n++) {
             String original = raw.get(n), line = original.replace('\t', ' '), at = "line " + (n + 1);
             String odd = oddCharacter(original);
@@ -1513,6 +1554,9 @@ final class PrWorkflowTests {
             }
             boolean inBlock = block >= 0 && (line.isBlank() || indent(line) > block);
             String marker = line.strip();
+            // --- before any key, at the start of a line, starts the document for both readers (yamllint asks for it): only a later one differs.
+            if (marker.equals("---") && indent(line) == 0 && !content) continue;
+            if (!marker.isEmpty() && !marker.startsWith("#")) content = true;
             if (marker.equals("---") || marker.equals("...")) {
                 return at + " is " + marker + (indent(line) == 0 ? ", where GitHub's YAML reader ends the document; the check's reader drops the line and reads on: take it out"
                         : inBlock ? ", which the check's reader drops also inside a | or > block, where GitHub keeps it as a line of the text: write that line "
@@ -1909,6 +1953,10 @@ final class PrWorkflowTests {
         envs.put("/jobs/" + TESTS + "/env", job.get("env"));
         if (job.get("container") instanceof Map<?, ?> c) envs.put("/jobs/" + TESTS + "/container/env", c.get("env"));
         for (int i = 0; i < steps.size(); i++) if (fetchesOnly(steps.get(i).get("uses"))) envs.put("/jobs/" + TESTS + "/steps/" + i + "/env", steps.get(i).get("env"));
+        // The container's options can set a variable too (--env PATH=..., -e LD_PRELOAD=...): set it in the container's env, where it is checked.
+        if (job.get("container") instanceof Map<?, ?> c && c.get("options") != null && CONTAINER_ENV.matcher(String.valueOf(c.get("options"))).find()) {
+            return "/jobs/" + TESTS + "/container/options sets a variable (-e, --env or --env-file): set it in the container's env, where it is checked";
+        }
         for (Map.Entry<String, Object> e : envs.entrySet()) {
             if (!(e.getValue() instanceof Map<?, ?> env)) continue;
             for (Object name : env.keySet()) {
