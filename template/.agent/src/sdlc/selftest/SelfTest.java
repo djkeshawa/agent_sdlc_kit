@@ -38,6 +38,7 @@ public final class SelfTest {
             ParsingTests.run();
             JavaGuardTests.run(tmp);
             NodeGuardTests.run(tmp);
+            MustPassTests.run(savedRoot);
             TextTests.run();
             WorkflowTests.run(tmp);
             MultiRepoTests.run(tmp);
