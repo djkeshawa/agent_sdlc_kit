@@ -422,7 +422,9 @@ gives the same result). For the rest of the file it checks:
   `TMPDIR`, `TEMP`, `TMP`, `RUNNER_*`, `ACTIONS_*`, `GITHUB_*`, `INPUT_*` or `OPENSSL_*` (node
   loads a module that `OPENSSL_CONF` names), in any letter case (`PATH: ${{ github.workspace }}/bin`
   would run the pull request's `bin/git` in the checkout's post step); and the `options` of its
-  container set no variable (no `-e`, `--env` or `--env-file`): set it in the container's `env`. An action is known by its owner and
+  container set no variable (no `-e`, `--env` or `--env-file`, read as docker reads them: the
+  quotes taken out, so `--e""nv` is `--env`, and short flags joined, so `-ie PATH=...` is `-i -e`,
+  while `-v/tmp/e:/e` is a volume): set it in the container's `env`. An action is known by its owner and
   name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
 - every job and each of its steps is a map, every action is pinned by a full commit id, with
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's
@@ -481,7 +483,8 @@ gives the same result). For the rest of the file it checks:
   `GOINSECURE`, `CMAKE_*`, `BUNDLE_*`, `BUNDLER_*`, `COMPOSER*`, `PHPRC`, `PHP_INI_SCAN_DIR`,
   `CONDA_*`, `POETRY_*`, `PDM_*`, `PIPENV_*`, `HATCH_*`, `DENO_*`, `BUN_*`, `PNPM_*`, `MAKEFILES` (make reads
   the makefiles it names first), `MAKE`, `TAR_*` (`TAR_OPTIONS` can run a command at a
-  checkpoint), `TAPE` and `OPENSSL_*`, in any letter case (a list, so not every such name: give
+  checkpoint), `TAPE`, `OPENSSL_*` and `DOCKER_*` (`DOCKER_CONFIG` names the directory docker
+  runs its plugins from, `docker compose` among them), in any letter case (a list, so not every such name: give
   the pull request's text a name of your own, as `TITLE`; `MAVEN_OPTS: -Xmx2g` written out is
   allowed); all of a `container:` or a
   service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),
@@ -503,7 +506,9 @@ gives the same result). For the rest of the file it checks:
   outputs of a step or a job, `inputs`, `vars`, `github.head_ref` and the rest of the event.
   None of the names GitHub's guide to security hardening calls untrusted input is on the list
   (the self test checks that). Give anything else to the step through its `env:` and read the
-  variable.
+  variable. Each name in an `env:`, wherever it is, is the name of a variable: letters, digits
+  and `_`, not first a digit (the runner sets what is before an `=` in it, so
+  `BASH_ENV=x: ${{ ... }}` would set `BASH_ENV`).
 
 What it cannot check: it reads the file, it does not run GitHub. It reads the file with the
 kit's own YAML reader, which knows less of YAML than GitHub's: the text that reader is known to

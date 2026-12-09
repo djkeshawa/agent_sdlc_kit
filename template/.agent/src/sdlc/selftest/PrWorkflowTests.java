@@ -70,6 +70,7 @@ final class PrWorkflowTests {
     static final List<String> DATA_ACTIONS = List.of("actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache");
     // Variables that a shell, a runtime or a tool reads as code, options or where code comes from: an env holds them as a code place (see code).
     // A list, so not every such name: a variable of your own name is read as data.
+    static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     static final Pattern CODE_ENV = Pattern.compile("(?i)BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|CDPATH|PATH|HOME|LD_.*|DYLD_.*"
             + "|NODE_OPTIONS|NODE_PATH|NPM_CONFIG_.*|YARN_.*|PYTHON.*|PIP_.*|PERL5.*|PERLLIB|RUBYOPT|RUBYLIB|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS"
             + "|JDK_JAVA_OPTIONS|JAVA_OPTS|JAVA_HOME|MAVEN_.*|M2_HOME|GRADLE_.*|GIT_.*|SSH_.*|INPUT_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|DOTNET_.*|GOFLAGS|GOPROXY|SBT_OPTS|JVM_OPTS|RUSTC_WRAPPER|RUSTFLAGS"
@@ -77,14 +78,12 @@ final class PrWorkflowTests {
             + "|CPPFLAGS|LDFLAGS|MAKEFLAGS|MFLAGS|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|EDITOR|VISUAL|PAGER|SHELL|PS1|PS2|TERMINFO.*"
             + "|RUSTC|RUSTC_.*|RUSTDOC|UV_.*|CGO_.*|GOTOOLCHAIN|GOROOT|GOPATH|GOBIN|GOENV|GOSUMDB|GONOSUMDB|GOPRIVATE|GONOPROXY|GOINSECURE|CMAKE_.*"
             + "|BUNDLE_.*|BUNDLER_.*|COMPOSER.*|PHPRC|PHP_INI_SCAN_DIR|CONDA_.*|POETRY_.*|PDM_.*|PIPENV_.*|HATCH_.*|DENO_.*|BUN_.*|PNPM_.*"
-            + "|MAKEFILES|MAKE|TAR_.*|TAPE|OPENSSL_.*");
+            + "|MAKEFILES|MAKE|TAR_.*|TAPE|OPENSSL_.*|DOCKER_.*");
     // Variables that steer any process (the shell, the loader, node, git, tar): set in the env of the tests job, of its container or of a step that
     // does not wait, they reach a checkout, a cache or a download, which run before the wait (PATH=${{ github.workspace }}/bin runs the pull
     // request's bin/git in the checkout's post step).
     static final Pattern RUN_ENV = Pattern.compile("(?i)PATH|LD_.*|DYLD_.*|NODE_.*|GIT_.*|SSH_.*|BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4"
             + "|PROMPT_COMMAND|IFS|CDPATH|HOME|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|TAR_.*|TAPE|ZSTD_.*|TMPDIR|TEMP|TMP|RUNNER_.*|ACTIONS_.*|GITHUB_.*|INPUT_.*|OPENSSL_.*");
-    // An option of docker create that sets a variable: -e, -eNAME=..., --env, --env=..., --env-file.
-    static final Pattern CONTAINER_ENV = Pattern.compile("(?:^|\\s)(?:-e|--env(?:-file)?)(?:[\\s=]|$)|(?:^|\\s)-e\\S");
     // What an expression may read where GitHub writes it into code or a command line (see codeFault): names that hold no text that the pull request's
     // author writes. <name> is a name of a step, a job or a matrix value. Not env.*: a script of the tests job can set any variable for the later
     // steps of its job through $GITHUB_ENV, and the env context then reads it. Not the outputs of a step or a job, nor inputs or vars.
@@ -143,7 +142,8 @@ final class PrWorkflowTests {
             + ", by these names and no index", PrWorkflowTests::bodyThroughEnv);
     static final Rule CODE = new Rule("no run or shell holds an expression; and where GitHub writes an expression into code or a command line (each with of an "
             + "action that is not one of " + String.join(", ", DATA_ACTIONS) + "; the with of a job; the options of a container or a service) an expression "
-            + "reads only " + String.join(", ", SAFE_READS) + " (matrix.<name> only where the job's matrix holds no expression), by these names and no index",
+            + "reads only " + String.join(", ", SAFE_READS) + " (matrix.<name> only where the job's matrix holds no expression), by these names and no index; "
+            + "and each name in an env is the name of a variable (letters, digits and _)",
             f -> codeFault(f) == null);
     static final Rule HOST = new Rule("the report job may read pull requests, and its first step may fail without failing the job", PrWorkflowTests::hostFetch);
     static final Rule SHAPE = new Rule("the report job is as the kit ships it, but for runs-on", f -> reportDigest(f).equals(REPORT_DIGEST));
@@ -212,6 +212,8 @@ final class PrWorkflowTests {
                 + "ends too) and a first key defaults: is seen", bomTakenOut(flow, end));
         check("pr workflow: a change the guide allows that the file holds already, where the change writes it, is kept, not failed", keepsWhatItHolds(flow));
         check("pr workflow: a comment at the start of a line below on: does not hide pull_request: from the faults planted there", commentBelowOn(flow));
+        check("pr workflow: a comment at the start of a line in a list of branches is passed over where a fault writes the branches anew",
+                commentInList(flow));
         check("pr workflow: a change the guide allows is not reported as missed in a file that breaks its rule already, and is judged in one that keeps it",
                 breaks(flow, BODY) || keepsOnBroken(flow));
         check("pr workflow: a fault that cannot be planted, or that the file holds already, is said to be so, not to be caught or missed",
@@ -383,6 +385,35 @@ final class PrWorkflowTests {
                 if (!g.raw().get(keyLine(g, "pull_request")).strip().startsWith("pull_request")) return false;
             }
             return "pull_request".equals(parse(String.join("\n", trigger(forms.get(2), "on: pull_request")) + "\n").doc().get("on"));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    // The branches of the trigger as a team writes them, a branch commented out at the start of a line (in, between and before the items, a
+    // note at the start of a line, and a key commented out before branches:), then written anew as a fault writes them: the old list is gone
+    // whole, so that no item is left below the new key; and a comment above the next key is kept.
+    private static boolean commentInList(Flow flow) {
+        List<List<String>> forms = List.of(List.of("    branches:", "      - main", "#      - develop", "      - 'release/**'"),
+                List.of("    branches:", "    - main", "#    - develop", "    - 'release/**'"), List.of("    branches:", "#      - develop", "      - main"),
+                List.of("    branches:", "# the release branches too", "    - main"), List.of("#    types: [opened]", "    branches:", "      - main"));
+        try {
+            for (List<String> form : forms) {
+                List<String> raw = new ArrayList<>(List.of("on:", "  pull_request:"));
+                raw.addAll(form);
+                Flow p = parse(String.join("\n", trigger(new ArrayList<>(flow.raw()), raw.toArray(String[]::new))) + "\n");
+                Flow g = new Flow(p.doc(), new ArrayList<>(p.raw()));
+                replace(g, "pull_request", "branches: [main, dev]");
+                if (!(g.doc().get("on") instanceof Map<?, ?> on && on.get("pull_request") instanceof Map<?, ?> pr
+                        && List.of("main", "dev").equals(pr.get("branches")))) return false;
+            }
+            // A comment above the next key is that key's, and stays where it was.
+            Flow p = parse(String.join("\n", trigger(new ArrayList<>(flow.raw()), "on:", "  pull_request:", "    branches:", "      - main", "",
+                    "    # the kinds of change", "    types: [opened]")) + "\n");
+            Flow g = new Flow(p.doc(), new ArrayList<>(p.raw()));
+            replace(g, "pull_request", "branches: [main, dev]");
+            int note = g.raw().indexOf("    # the kinds of change");
+            return note > 0 && g.raw().get(note + 1).equals("    types: [opened]");
         } catch (RuntimeException e) {
             return false;
         }
@@ -617,8 +648,20 @@ final class PrWorkflowTests {
                 + "ab".repeat(32), "options", "-e LD_PRELOAD=./build/libhook.so")));
         fault(flow, GATED, "a file of variables in the options of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
                 + "ab".repeat(32), "options", "--env-file=ci/env.list")));
+        // As docker reads its options: the quotes taken out of a word, short flags joined in one word, a value joined to its flag.
+        for (String options : List.of("--cpus 2 -ePATH=/x", "--cpus 2 -ie PATH=/x", "-te LD_PRELOAD=./build/libhook.so", "--cpus 2 \"--env\" PATH=/x",
+                "--cpus 2 --e\"\"nv PATH=/x", "--env=PATH=/x")) {
+            fault(flow, GATED, "the options " + options + " of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
+                    + "ab".repeat(32), "options", options)));
+        }
         keeps(flow, "", GATED, "options of the tests job's container that set no variable", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
                 + "ab".repeat(32), "options", "--cpus 2 --memory 4g --entrypoint-x --user 1001 -v /tmp/cache:/cache")));
+        keeps(flow, "", GATED, "options of the tests job's container with short flags joined, and an e in the value of a flag", f -> job(f, TESTS).put("container",
+                Map.of("image", "node@sha256:" + "ab".repeat(32), "options", "-it --user 1001 -v/tmp/e:/e -we --label=env -hhost-e")));
+        fault(flow, GATED, "the wait joined with && to a condition whose string holds a (, then with || to true", f -> runStep(f).put("if",
+                "${{ " + GATE + " && github.actor != '(' || true }}"));
+        keeps(flow, "", GATED, "the wait joined with && to a condition whose string holds ||", f -> runStep(f).put("if",
+                "${{ github.actor != 'x || y' && " + GATE + " }}"));
         fault(flow, GATED, "PATH in the env of the tests job, into the checkout, which the checkout's post step runs git with", f -> job(f, TESTS).put("env",
                 Map.of("PATH", "${{ github.workspace }}/bin:/usr/bin:/bin")));
         fault(flow, GATED, "node_options in the env of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "maven@sha256:"
@@ -757,6 +800,8 @@ final class PrWorkflowTests {
         });
         keeps(flow, "", CODE, "an input of actions/cache that reads env.KEY and the output of a step, which the action takes as a value", f -> Json.list(
                 job(f, TESTS).get("steps")).add(1, Map.of("uses", "Actions/Cache" + pinned, "with", Map.of("key", "${{ env.KEY }}-${{ steps.v.outputs.version }}"))));
+        keeps(flow, "", CODE, "names in an env in small letters, with _ first and with digits", f -> runStep(f).put("env", Map.of("npm_config_cache", "/tmp/npm",
+                "_JAVA_TMP", "/tmp", "S3_BUCKET2", "b")));
         keeps(flow, "", CODE, "the options of a service that read runner.temp", f -> service(f, Map.of("image", image, "options", "-v ${{ runner.temp }}:/t")));
         for (String read : List.of("github.head_ref", "GitHub . Head_Ref", "env.BODY", "env.SDLC_IMAGE", "steps.build.outputs.name", "needs.lint.outputs.name",
                 "inputs.name", "vars.NAME", "github.event.pull_request.head.ref", "github.event.pull_request.labels.*.name", "github.actor", "github['sha']",
@@ -864,9 +909,15 @@ final class PrWorkflowTests {
             "RUSTC_WORKSPACE_WRAPPER", "RUSTDOC", "UV_INDEX_URL", "CGO_LDFLAGS", "GOTOOLCHAIN", "GOROOT", "GOPATH", "GOBIN", "GOENV", "GOSUMDB",
             "GONOSUMDB", "GOPRIVATE", "GONOPROXY", "GOINSECURE", "CMAKE_TOOLCHAIN_FILE", "BUNDLE_GEMFILE", "BUNDLER_VERSION", "COMPOSER", "PHPRC",
             "PHP_INI_SCAN_DIR", "CONDA_PKGS_DIRS", "POETRY_REPOSITORIES_X_URL", "PDM_PYPI_URL", "PIPENV_PYPI_MIRROR", "HATCH_INDEX_URL", "DENO_DIR",
-            "BUN_INSTALL", "PNPM_HOME", "MAKEFILES", "MAKE", "TAR_OPTIONS", "TAPE", "OPENSSL_CONF")) {
+            "BUN_INSTALL", "PNPM_HOME", "MAKEFILES", "MAKE", "TAR_OPTIONS", "TAPE", "OPENSSL_CONF", "DOCKER_CONFIG", "DOCKER_HOST")) {
             fault(flow, CODE, "the pull request's title in " + name + " of a step", f -> runStep(f).put("env", Map.of(name, "${{ github.event.pull_request.title }}")));
         }
+        fault(flow, CODE, "the branch in BASH_ENV=x of a step, which the runner sets as BASH_ENV", f -> runStep(f).put("env",
+                Map.of("BASH_ENV=x", "${{ steps.meta.outputs.branch }}")));
+        fault(flow, CODE, "PATH=... as a name in the env of the tests job", f -> job(f, TESTS).put("env", Map.of("PATH=/__w/app/app/bin:/usr/bin:/bin", "x")));
+        fault(flow, CODE, "a name with a blank in the env of the workflow", f -> f.doc().put("env", Map.of("LD_PRELOAD x", "y")));
+        fault(flow, CODE, "a name that starts with a digit in the env of a service", f -> job(f, TESTS).put("services", Map.of("db", Map.of("image",
+                "postgres@sha256:" + "ab".repeat(32), "env", Map.of("1X", "y")))));
         fault(flow, CODE, "the pull request's text in INPUT_SCRIPT of a step", f -> runStep(f).put("env", Map.of("INPUT_SCRIPT", "${{ github.event.pull_request.body }}")));
         keeps(flow, "", CODE, "MAVEN_OPTS written out and JAVA_TOOL_OPTIONS from a matrix written out, and the title in a variable of a name of one's own", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("tz", List.of("UTC", "CET"))));
@@ -1234,12 +1285,17 @@ final class PrWorkflowTests {
         for (String line : lines) {
             if (line.startsWith(" ")) continue;
             String name = line.substring(0, line.indexOf(':') + 1);
-            for (int i = at + 1; i < raw.size() && (raw.get(i).isBlank() || indent(raw.get(i)) >= depth); i++) {
+            // A comment may stand at any column (# - develop at the start of the line, below branches:): it ends no block.
+            for (int i = at + 1; i < raw.size() && (raw.get(i).isBlank() || raw.get(i).strip().startsWith("#") || indent(raw.get(i)) >= depth); i++) {
                 if (indent(raw.get(i)) == depth && raw.get(i).startsWith(name, depth)) {
                     raw.remove(i);
-                    while (i < raw.size() && (raw.get(i).isBlank() || indent(raw.get(i)) > depth
-                            || indent(raw.get(i)) == depth && raw.get(i).strip().startsWith("-"))) {
-                        raw.remove(i);
+                    // What is below the key, to the next line that does not go on with it; blanks and comments only where the block goes on below
+                    // them, so that a comment above the next key stays with it.
+                    while (i < raw.size()) {
+                        int next = i;
+                        while (next < raw.size() && (raw.get(next).isBlank() || raw.get(next).strip().startsWith("#"))) next++;
+                        if (next >= raw.size() || !(indent(raw.get(next)) > depth || indent(raw.get(next)) == depth && raw.get(next).strip().startsWith("-"))) break;
+                        raw.subList(i, next + 1).clear();
                     }
                     break;
                 }
@@ -1944,6 +2000,24 @@ final class PrWorkflowTests {
         return gatedFault(f) == null;
     }
 
+    // Whether the options of a container set a variable, as docker create reads them: the runner joins them into its command line, where the quotes
+    // are taken out (--e""nv is --env), and docker reads -ie X as -i -e X, a letter that takes a value ending the group (-ve is a volume named e).
+    // A quote or a backslash is taken out before the words are split, so that a word is never less of a flag than docker would read.
+    static boolean setsVariable(String options) {
+        for (String word : options.replace("\"", "").replace("\\", "").split("\\s+")) {
+            if (word.startsWith("--")) {
+                String name = word.substring(2).split("=", 2)[0];
+                if (name.equals("env") || name.equals("env-file")) return true;
+            } else if (word.startsWith("-")) {
+                for (char c : word.substring(1).toCharArray()) {
+                    if (c == 'e') return true;
+                    if ("achlmpuvw".indexOf(c) >= 0) break;
+                }
+            }
+        }
+        return false;
+    }
+
     // The first step of the tests job that GATED refuses, with what to write; or null.
     static String gatedFault(Flow f) {
         List<Map<String, Object>> steps = steps(f, TESTS);
@@ -1954,7 +2028,7 @@ final class PrWorkflowTests {
         if (job.get("container") instanceof Map<?, ?> c) envs.put("/jobs/" + TESTS + "/container/env", c.get("env"));
         for (int i = 0; i < steps.size(); i++) if (fetchesOnly(steps.get(i).get("uses"))) envs.put("/jobs/" + TESTS + "/steps/" + i + "/env", steps.get(i).get("env"));
         // The container's options can set a variable too (--env PATH=..., -e LD_PRELOAD=...): set it in the container's env, where it is checked.
-        if (job.get("container") instanceof Map<?, ?> c && c.get("options") != null && CONTAINER_ENV.matcher(String.valueOf(c.get("options"))).find()) {
+        if (job.get("container") instanceof Map<?, ?> c && c.get("options") != null && setsVariable(String.valueOf(c.get("options")))) {
             return "/jobs/" + TESTS + "/container/options sets a variable (-e, --env or --env-file): set it in the container's env, where it is checked";
         }
         for (Map.Entry<String, Object> e : envs.entrySet()) {
@@ -2106,6 +2180,8 @@ final class PrWorkflowTests {
     // shell holds no expression at all; each with of an action that is not one of DATA_ACTIONS, the with of a job (a workflow it calls), and the
     // options of a container or a service hold only expressions of SAFE. An allow-list, so that a name it does not know is refused. The first fault, or null.
     static String codeFault(Flow f) {
+        String name = envName(f.doc(), "");
+        if (name != null) return name;
         for (Str s : strings(f.doc())) {
             List<String> p = s.path();
             String last = p.get(p.size() - 1), at = "/" + String.join("/", p);
@@ -2124,6 +2200,32 @@ final class PrWorkflowTests {
                             + "a workflow it calls, options of docker), where an expression may read only the names this rule lists. Give anything else to the step as "
                             + "NAME: ${{ ... }} in its env and read the variable (process.env.NAME in actions/github-script)";
                 }
+            }
+        }
+        return null;
+    }
+
+    // The first name in an env that is not the name of a variable, with what to write; or null. The runner sets NAME=value as it is, so that
+    // BASH_ENV=x: ${{ ... }} sets BASH_ENV, a name the checks of CODE_ENV and RUN_ENV would not see.
+    static String envName(Object node, String at) {
+        if (node instanceof Map<?, ?> m) {
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                String key = String.valueOf(e.getKey()), path = at + "/" + key;
+                if (key.equals("env") && e.getValue() instanceof Map<?, ?> env) {
+                    for (Object name : env.keySet()) {
+                        if (!ENV_NAME.matcher(String.valueOf(name)).matches()) {
+                            return path + " sets " + name + ", which is not the name of a variable: write a name of letters, digits and _ that does not "
+                                    + "start with a digit (the runner sets what is before an = in it)";
+                        }
+                    }
+                }
+                String inner = envName(e.getValue(), path);
+                if (inner != null) return inner;
+            }
+        } else if (node instanceof List<?> l) {
+            for (int i = 0; i < l.size(); i++) {
+                String inner = envName(l.get(i), at + "/" + i);
+                if (inner != null) return inner;
             }
         }
         return null;
