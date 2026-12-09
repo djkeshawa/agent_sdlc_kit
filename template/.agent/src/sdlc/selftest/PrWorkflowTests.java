@@ -77,6 +77,11 @@ final class PrWorkflowTests {
             + "|CPPFLAGS|LDFLAGS|MAKEFLAGS|MFLAGS|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|EDITOR|VISUAL|PAGER|SHELL|PS1|PS2|TERMINFO.*"
             + "|RUSTC|RUSTC_.*|RUSTDOC|UV_.*|CGO_.*|GOTOOLCHAIN|GOROOT|GOPATH|GOBIN|GOENV|GOSUMDB|GONOSUMDB|GOPRIVATE|GONOPROXY|GOINSECURE|CMAKE_.*"
             + "|BUNDLE_.*|BUNDLER_.*|COMPOSER.*|PHPRC|PHP_INI_SCAN_DIR|CONDA_.*|POETRY_.*|PDM_.*|PIPENV_.*|HATCH_.*|DENO_.*|BUN_.*|PNPM_.*");
+    // Variables that steer any process (the shell, the loader, node, git, tar): set in the env of the tests job, of its container or of a step that
+    // does not wait, they reach a checkout, a cache or a download, which run before the wait (PATH=${{ github.workspace }}/bin runs the pull
+    // request's bin/git in the checkout's post step).
+    static final Pattern RUN_ENV = Pattern.compile("(?i)PATH|LD_.*|DYLD_.*|NODE_.*|GIT_.*|SSH_.*|BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4"
+            + "|PROMPT_COMMAND|IFS|CDPATH|HOME|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|TAR_.*|TAPE|ZSTD_.*|TMPDIR|TEMP|TMP|RUNNER_.*|ACTIONS_.*|GITHUB_.*|INPUT_.*");
     // What an expression may read where GitHub writes it into code or a command line (see codeFault): names that hold no text that the pull request's
     // author writes. <name> is a name of a step, a job or a matrix value. Not env.*: a script of the tests job can set any variable for the later
     // steps of its job through $GITHUB_ENV, and the env context then reads it. Not the outputs of a step or a job, nor inputs or vars.
@@ -125,7 +130,8 @@ final class PrWorkflowTests {
             + "while nothing else of that job names a token; no key holds an expression; and no job inherits secrets", PrWorkflowTests::noSecrets);
     static final Rule CHECKOUT = new Rule("the tests job keeps no credential in its checkout", PrWorkflowTests::testsCheckout);
     static final Rule UPLOAD = new Rule("the tests job keeps its reports also when the tests fail", PrWorkflowTests::uploadsAlways);
-    static final Rule GATED = new Rule("in the tests job, every step but a checkout, a cache or a download of artifacts, the upload too, waits for SDLC_IMAGE to be set, its condition all inside one ${{ }} or with none", PrWorkflowTests::gated);
+    static final Rule GATED = new Rule("in the tests job, every step but a checkout, a cache or a download of artifacts, the upload too, waits for SDLC_IMAGE to be set, its condition all inside one ${{ }} or with none; "
+            + "and no variable that steers a process (PATH, LD_*, NODE_*, GIT_*, ...) is set where those three run: in the env of the job, of its container or of such a step", PrWorkflowTests::gated);
     static final Rule PINS = new Rule("every job and each of its steps is a map, every action is pinned by a full commit id, with its version in a comment, "
             + "and every image of a job's container or services by a sha256 digest", f -> pinsFault(f) == null);
     static final Rule BODY = new Rule("the pull request's text, title or branch (github.head_ref) is read only in a value of an env of a job or a step "
@@ -349,16 +355,22 @@ final class PrWorkflowTests {
         }
     }
 
-    // A comment at column 0 between on: and pull_request: (# push: taken out): the faults planted below pull_request: still find its line.
+    // A comment at column 0 between on: and pull_request: (# push: taken out): the faults planted below pull_request: still find its line, in the
+    // file and with its trigger a list of lines, as deep as on: or deeper. And a trigger as deep as on: is taken out whole when the trigger is
+    // written anew.
     private static boolean commentBelowOn(Flow flow) {
         try {
-            List<String> raw = new ArrayList<>(flow.raw());
-            int on = 0;
-            while (on < raw.size() && !raw.get(on).matches("[\"']?on[\"']?\\s*:.*")) on++;
-            if (on >= raw.size() || !raw.get(on).matches("[\"']?on[\"']?\\s*:\\s*(#.*)?")) return true;
-            raw.add(on + 1, "# push:");
-            Flow g = parse(String.join("\n", raw) + "\n");
-            return g.raw().get(keyLine(g, "pull_request")).strip().startsWith("pull_request");
+            List<List<String>> forms = List.of(new ArrayList<>(flow.raw()), trigger(new ArrayList<>(flow.raw()), "on:", "  - pull_request"),
+                    trigger(new ArrayList<>(flow.raw()), "on:", "- pull_request"));
+            for (List<String> raw : forms) {
+                int on = 0;
+                while (on < raw.size() && !raw.get(on).matches("[\"']?on[\"']?\\s*:.*")) on++;
+                if (on >= raw.size() || !raw.get(on).matches("[\"']?on[\"']?\\s*:\\s*(#.*)?")) continue;
+                raw.add(on + 1, "# push:");
+                Flow p = parse(String.join("\n", raw) + "\n"), g = new Flow(p.doc(), new ArrayList<>(p.raw()));
+                if (!g.raw().get(keyLine(g, "pull_request")).strip().startsWith("pull_request")) return false;
+            }
+            return "pull_request".equals(parse(String.join("\n", trigger(forms.get(2), "on: pull_request")) + "\n").doc().get("on"));
         } catch (RuntimeException e) {
             return false;
         }
@@ -579,8 +591,22 @@ final class PrWorkflowTests {
                 new LinkedHashMap<>(Map.of("uses", "cypress-io/github-action@" + "a".repeat(40) + " # v6.7.0", "with", Map.of("build", "npm run build")))));
         fault(flow, GATED, "an action whose name starts as actions/cache does, with no wait", f -> Json.list(job(f, TESTS).get("steps")).add(1,
                 new LinkedHashMap<>(Map.of("uses", "actions/cache-builder@" + "a".repeat(40)))));
+        fault(flow, GATED, "PATH in the env of the tests job, into the checkout, which the checkout's post step runs git with", f -> job(f, TESTS).put("env",
+                Map.of("PATH", "${{ github.workspace }}/bin:/usr/bin:/bin")));
+        fault(flow, GATED, "node_options in the env of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "maven@sha256:"
+                + "ab".repeat(32), "env", Map.of("node_options", "--require ./hook.js"))));
+        fault(flow, GATED, "LD_PRELOAD in the env of a checkout", f -> Json.list(job(f, TESTS).get("steps")).add(1, new LinkedHashMap<>(Map.of(
+                "uses", "actions/checkout@" + "a".repeat(40), "env", Map.of("LD_PRELOAD", "./build/libhook.so")))));
+        fault(flow, GATED, "GIT_CONFIG_GLOBAL in the env of a cache", f -> Json.list(job(f, TESTS).get("steps")).add(1, new LinkedHashMap<>(Map.of(
+                "uses", "actions/cache@" + "a".repeat(40), "env", Map.of("GIT_CONFIG_GLOBAL", "x")))));
+        keeps(flow, "", GATED, "MAVEN_OPTS in the env of the tests job, and PATH and NODE_OPTIONS in the env of a step that waits", f -> {
+            job(f, TESTS).put("env", Map.of("MAVEN_OPTS", "-Xmx2g"));
+            runStep(f).put("env", Map.of("PATH", "/opt/tool/bin:/usr/bin:/bin", "NODE_OPTIONS", "--max-old-space-size=4096"));
+        });
         fault(flow, GATED, "a team step that sets up a tool with an action, with no wait", f -> Json.list(job(f, TESTS).get("steps")).add(1,
                 new LinkedHashMap<>(Map.of("uses", "gradle/actions/setup-gradle@" + "a".repeat(40)))));
+        fault(flow, GATED, "a condition that starts with text and ends with ${{ }}, the wait in between", f -> runStep(f).put("if",
+                "true && " + GATE + " && ${{ github.event.pull_request.draft == false }}"));
         fault(flow, GATED, "the wait in ${{ }} and one more } after it", f -> runStep(f).put("if", "${{ " + GATE + " }}}"));
         fault(flow, GATED, "the wait in a second ${{ }} joined with &&", f -> runStep(f).put("if", "${{ github.actor != 'me' }} && ${{ " + GATE + " }}"));
         fault(flow, PINS, "an action named by a tag", f -> step(f, TESTS, "actions/checkout@").put("uses", "actions/checkout@v7"));
@@ -635,6 +661,8 @@ final class PrWorkflowTests {
         // reader cuts off the first characters of that line, ${{ among them.
         fault(flow, in, PLAIN, "a run block with an indentation indicator, which hides an expression from the check's reader", f -> tests(f,
                 "- if: ${{ " + GATE + " }}", "  run: |2", "        echo checking", "    ${{ env.TITLE }}"));
+        fault(flow, in, PLAIN, "a run block with an indentation indicator and then a sign", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: |2-",
+                "        echo checking", "    ${{ env.TITLE }}"));
         fault(flow, in, PLAIN, "a folded block with a sign and an indentation indicator", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: >-4",
                 "        make"));
         // A line of an em space first in a | block: the check's reader takes it as blank and cuts the block's lines as deep as the next line, which
@@ -693,7 +721,8 @@ final class PrWorkflowTests {
         keeps(flow, "", CODE, "the options of a service that read runner.temp", f -> service(f, Map.of("image", image, "options", "-v ${{ runner.temp }}:/t")));
         for (String read : List.of("github.head_ref", "GitHub . Head_Ref", "env.BODY", "env.SDLC_IMAGE", "steps.build.outputs.name", "needs.lint.outputs.name",
                 "inputs.name", "vars.NAME", "github.event.pull_request.head.ref", "github.event.pull_request.labels.*.name", "github.actor", "github['sha']",
-                "toJSON(runner)", "github.event", "format('{0}', github.event.pull_request.head.repo.full_name)", "github.event.pull_request.number[0]")) {
+                "toJSON(runner)", "github.event", "format('{0}', github.event.pull_request.head.repo.full_name)", "github.event.pull_request.number[0]",
+                "steps.prep.outputs.outcome")) {
             fault(flow, CODE, "a script of actions/github-script that reads " + read, f -> script(f, read));
         }
         fault(flow, CODE, "the pull request's text from the env of the step, in its script of actions/github-script", f -> {
@@ -718,6 +747,10 @@ final class PrWorkflowTests {
                 "with", Map.of("t", "${{ env.T }}"))));
         fault(flow, CODE, "env in the options of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", image,
                 "options", "--label ${{ env.T }}")));
+        fault(flow, CODE, "env in the volumes of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", image,
+                "volumes", List.of("${{ env.V }}:/data"))));
+        fault(flow, CODE, "env in the user name of the credentials of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", image,
+                "credentials", Map.of("username", "${{ env.U }}", "password", "x"))));
         fault(flow, CODE, "env in the options of a service", f -> job(f, TESTS).put("services", Map.of("db", Map.of("image", image,
                 "options", "--label ${{ env.T }}"))));
         fault(flow, IMAGE, "the env of the tests job's container written as one expression", f -> job(f, TESTS).put("container", Map.of("image", image,
@@ -1276,7 +1309,9 @@ final class PrWorkflowTests {
     // The line after the lines below this one: the next that is not blank nor a comment and is as deep or less, or the end of the file.
     private static int blockEnd(List<String> raw, int at) {
         int end = at + 1;
-        while (end < raw.size() && (raw.get(end).isBlank() || raw.get(end).strip().startsWith("#") || indent(raw.get(end)) > indent(raw.get(at)))) end++;
+        // at is the line of a key, never of a list item: the key's list may be as deep as the key (on: then - pull_request at the start of the line).
+        while (end < raw.size() && (raw.get(end).isBlank() || raw.get(end).strip().startsWith("#") || indent(raw.get(end)) > indent(raw.get(at))
+                || indent(raw.get(end)) == indent(raw.get(at)) && raw.get(end).stripLeading().startsWith("- "))) end++;
         return end;
     }
 
@@ -1869,6 +1904,20 @@ final class PrWorkflowTests {
     static String gatedFault(Flow f) {
         List<Map<String, Object>> steps = steps(f, TESTS);
         if (steps.isEmpty()) return "/jobs/" + TESTS + " has no steps";
+        Map<String, Object> job = job(f, TESTS);
+        Map<String, Object> envs = new TreeMap<>();
+        envs.put("/jobs/" + TESTS + "/env", job.get("env"));
+        if (job.get("container") instanceof Map<?, ?> c) envs.put("/jobs/" + TESTS + "/container/env", c.get("env"));
+        for (int i = 0; i < steps.size(); i++) if (fetchesOnly(steps.get(i).get("uses"))) envs.put("/jobs/" + TESTS + "/steps/" + i + "/env", steps.get(i).get("env"));
+        for (Map.Entry<String, Object> e : envs.entrySet()) {
+            if (!(e.getValue() instanceof Map<?, ?> env)) continue;
+            for (Object name : env.keySet()) {
+                if (RUN_ENV.matcher(String.valueOf(name)).matches()) {
+                    return e.getKey() + " sets " + name + ", which a checkout, a cache or a download runs with before the wait: set it in the env of the "
+                            + "steps that wait";
+                }
+            }
+        }
         for (int i = 0; i < steps.size(); i++) {
             Map<String, Object> s = steps.get(i);
             // Every step but a checkout, a cache or a download of artifacts, which run no code of the pull request and set no variable: an action

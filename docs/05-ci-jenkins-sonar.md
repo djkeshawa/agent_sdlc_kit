@@ -307,7 +307,10 @@ Not confirmed on a real host yet:
    add copies it, also one that only sets up a tool with an action (an action can run your
    build, or set `SDLC_IMAGE` for the later steps through `$GITHUB_ENV`). Only a checkout,
    `actions/cache` (and its `restore` and `save`) and `actions/download-artifact` may go without
-   it. A condition of your own is joined to it with `&&` inside the same `${{ }}`, on the line of
+   it; as these run before the wait, the env of the `tests` job, of its container and of such a
+   step sets no variable that steers a process (`PATH`, `LD_*`, `NODE_*`, `GIT_*`, `HOME`, the
+   shell's, ...): set such a variable in the env of the steps that wait. `MAVEN_OPTS` in the
+   job's env is allowed. A condition of your own is joined to it with `&&` inside the same `${{ }}`, on the line of
    `if:` (not as a `|` or `>` block, whose line break is text outside the braces):
    `${{ github.event.pull_request.draft == false && !endsWith(...) }}`. Text outside the braces,
    as `${{ github.event.pull_request.draft == false }} && !endsWith(...)`, makes GitHub read the
@@ -410,7 +413,13 @@ gives the same result). For the rest of the file it checks:
   condition all inside one `${{ }}` with no blank around it, or with none (GitHub reads
   `${{ a }} && b`, ` ${{ a }}` or `${{ a }}` and a line break as always true). The wait is found
   as a part joined with `&&` at the top of the condition, not inside `( )` or `[ ]`, and with its
-  string of zeros as the kit writes it. An action is known by its owner and
+  string of zeros as the kit writes it. The env of `tests`, of its container and of a step that
+  goes without the wait sets none of `PATH`, `LD_*`, `DYLD_*`, `NODE_*`, `GIT_*`, `SSH_*`,
+  `BASH_ENV`, `ENV`, `BASH_FUNC_*`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `IFS`,
+  `CDPATH`, `HOME`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `XDG_*`, `TAR_*`, `TAPE`, `ZSTD_*`,
+  `TMPDIR`, `TEMP`, `TMP`, `RUNNER_*`, `ACTIONS_*`, `GITHUB_*` or `INPUT_*`, in any letter case
+  (`PATH: ${{ github.workspace }}/bin` would run the pull request's `bin/git` in the checkout's
+  post step). An action is known by its owner and
   name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
 - every job and each of its steps is a map, every action is pinned by a full commit id, with
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's
