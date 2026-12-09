@@ -77,4 +77,6 @@
 # tests. Chunk 5.11 added 36, the time budget (loops.time.maxMinutes) with a clock the tests set;
 # none needs node: 3553 measured as root with LANG=C.UTF-8 on 2026-12-09 (3517 on main). One line
 # with digits only.
-4445
+# With chunk 5.1 (27, gap G5) and chunk 5.11 (36, the time budget) joined in: 4511 measured not as root with
+# LANG=C.UTF-8 on 2026-12-09; the floor is that count as root, 3 less.
+4508
