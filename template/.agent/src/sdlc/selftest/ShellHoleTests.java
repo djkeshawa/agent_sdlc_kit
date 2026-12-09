@@ -1611,10 +1611,12 @@ final class ShellHoleTests {
         for (String cmd : List.of("mypy --linecoverage-report ~ src/main/java/demo/pay/m.py", "mypy --linecoverage-report src/main/java/demo/other src/main/java/demo/pay/m.py",
                 "mypy --linecoverage-report=$HOME/r src/main/java/demo/pay", "mypy --some-future-report ~/r src/main/java/demo/pay",
                 "flake8 --output-file ~/.bashrc src/main/java/demo/pay", "pylint --output=src/main/java/demo/other/Out.java src/main/java/demo/pay",
-                "python3 -m mypy --linecoverage-report ~ src/main/java/demo/pay")) {
+                "python3 -m mypy --linecoverage-report ~ src/main/java/demo/pay", "mypy --some-future-report src/main/java/demo/other src/main/java/demo/pay",
+                "mypy --some-future-report=~/r src/main/java/demo/pay", "mypy --some-future-report=src/main/java/demo/other src/main/java/demo/pay")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
+        asked("`mypy --linecoverage-report /opt/sdlc-r`", "mypy --linecoverage-report /opt/sdlc-r src/main/java/demo/pay", "outside the repository");
         for (String cmd : List.of("mypy src", "mypy --strict src/main/java/demo/pay", "mypy --linecoverage-report target/cov src/main/java/demo/pay",
                 "flake8 --output-file target/f.txt src", "mypy --config-file mypy.ini src", "pylint --output-format=json src/main/java/demo/pay", "du -sh ~/.m2")) {
             Decision d = shell(cmd);
