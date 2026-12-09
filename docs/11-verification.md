@@ -346,6 +346,19 @@ What these attacks do not show:
 | --- | --- | --- |
 | `verify.yml` | 1, 2, 3 on Java 17 and 21; 4 with the count and coverage floors; 6 (Gradle 9.9.2 set up on the runner, so `gradle.py` runs it there, not in a container) | Linux |
 | `selftest.yml` | 4 without coverage, 5 | Linux, macOS, Windows (the flow: Linux and macOS) |
+
+**What runs when (since 2026-12-10).** The slow tests run where a change can reach them:
+
+- The self tests that run `sdlc check` on scratch repositories are nine tenths of the self tests' time: each run of the
+  check starts about forty git processes, and they run it some thousand times (sixty thousand processes; three minutes on
+  Linux, more than half an hour on Windows). `java .agent/Sdlc.java selftest --quick` leaves them out (about ten seconds);
+  `setup` runs the quick ones. Linux runs all of them on every pull request, on Java 17 and 21. macOS and Windows (Java 21)
+  run all of them on a push to main and on a pull request that changes `check`, `core`, `mandate`, `util`, `workflow` or
+  those test classes, and the quick ones on any other pull request.
+- Layer 6 runs on a push to main, and on a pull request unless it changes only what layer 6 does not reach (the guard, the
+  commands, the integrations, the self tests, the documents, the packaging, the other workflows). Its Maven shapes run in
+  four jobs side by side (`VERIFY_MAVEN_PART=K/4`, by the shapes' names), Gradle in one, Vitest and the conformance cases in one.
+- The flow (layer 5) and the image's smoke test run the quick self tests; the bundle's smoke test runs all of them.
 | `package.yml` | 7: the bundle on Linux and macOS; the image, its smoke test and the attacks on the report on a pull request on Linux (macOS has no Docker there) | Linux and macOS |
 
 ## What the layers do not cover

@@ -32,7 +32,8 @@ java .agent/Sdlc.java setup
 It sets `git config core.hooksPath .githooks`, adds `.sdlc/`, `.agent/local.env` and
 `.agent/.build/` to `.gitignore`, sets line endings in `.gitattributes`, creates
 `.agent/local.env` from the example, writes the agent models and `.vscode/mcp.json` from
-`sdlc.yml`, and runs the self test (it must end with `SELFTEST PASSED`). Run it again any time;
+`sdlc.yml`, and runs the quick self test, some seconds (it must end with `SELFTEST PASSED`; `java .agent/Sdlc.java selftest`
+runs all of them, in some minutes: they add the tests of `sdlc check`). Run it again any time;
 it only adds what is missing. **Every developer runs it once after cloning** (git hooks are not
 cloned).
 

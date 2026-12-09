@@ -91,7 +91,7 @@ agent_sdlc_kit/
 ```bash
 cp -r agent_sdlc_kit/template/. /path/to/your-java-repo/
 cd /path/to/your-java-repo
-java .agent/Sdlc.java setup          # git hooks, ignores, MCP config, self test (2 to 3 minutes)
+java .agent/Sdlc.java setup          # git hooks, ignores, MCP config, quick self test (seconds)
 # edit .agent/sdlc.yml (Jira, Confluence, CI) and .agent/local.env (tokens), then:
 java .agent/Sdlc.java doctor
 git switch -c chore/PROJ-1-agent-kit && git add -A && git commit -m "chore(PROJ-1): add agent kit"

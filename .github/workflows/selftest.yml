@@ -9,12 +9,42 @@ permissions:
   contents: read
 
 jobs:
+  # The self tests that run `sdlc check` on scratch repositories start some sixty thousand git processes: three minutes on
+  # Linux, more than half an hour on Windows. Linux runs them on every pull request. macOS and Windows run them on a push to
+  # main, and on a pull request that changes what they test; on any other pull request they run the quick self tests.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      all: ${{ steps.diff.outputs.all }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          all=true
+          reach='^(template/\.agent/src/sdlc/(check|core|mandate|util|workflow)/|template/\.agent/src/sdlc/Main\.java$|template/\.agent/(Sdlc\.java$|bin/)|template/\.agent/src/sdlc/selftest/((Check|VitestStart|NamedFiles|PrReport|LinkedNames|MandateFlow|Landed|BuildLogic|Approval|Integrity|Trust|OtherCase|QuotedName|Gradle)Tests|SelfTest|Asserts|Fakes)\.java$|\.github/workflows/selftest\.yml$)'
+          if [ "$EVENT" = pull_request ]; then
+            if ! git diff --name-only "$BASE...HEAD" | grep -Eq "$reach"; then all=false; fi
+          fi
+          echo "all=$all" >> "$GITHUB_OUTPUT"
+
   selftest:
+    needs: changes
     strategy:
       fail-fast: false
+      # Java 17 and 21 on Linux; the other systems on 21 only. A fault of the Java version shows on Linux,
+      # a fault of the system shows on 21: the two cells left out cost an hour a run and showed neither.
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        java: ['17', '21']
+        include:
+          - {os: ubuntu-latest, java: '17'}
+          - {os: ubuntu-latest, java: '21'}
+          - {os: macos-latest, java: '21'}
+          - {os: windows-latest, java: '21'}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -30,7 +60,12 @@ jobs:
           git -C "$RUNNER_TEMP/repo" init -q -b develop
       - name: Self test
         shell: bash
-        run: cd "$RUNNER_TEMP/repo" && java .agent/Sdlc.java selftest
+        env:
+          QUICK: ${{ (matrix.os != 'ubuntu-latest' && needs.changes.outputs.all != 'true') && '--quick' || '' }}
+        run: |
+          cd "$RUNNER_TEMP/repo"
+          # shellcheck disable=SC2086  # empty, or the one flag
+          java .agent/Sdlc.java selftest $QUICK
 
   flow:
     strategy:

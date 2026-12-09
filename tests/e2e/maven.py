@@ -1,6 +1,6 @@
 """`sdlc check` against real Maven, Surefire and JUnit (4 and 5).
 
-    python3 tests/e2e/maven.py BUILD WORKDIR [--show] [--only NAME[,NAME...]] [--both]
+    python3 tests/e2e/maven.py BUILD WORKDIR [--show] [--only NAME[,NAME...]] [--part K/N] [--both]
 
 BUILD is a folder of the tool's compiled classes (a copy of a self-test repository's
 .agent/.build). WORKDIR is emptied and used for the test repositories and for the tool's
@@ -20,6 +20,7 @@ import struct
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 RESULTS = []
@@ -147,6 +148,21 @@ def rmtree(path):
     shutil.rmtree(path, onerror=again)
 
 
+class Part:
+    """The shapes of part K of N, by their names: it stands where the set of --only stands. A shape and the checks that read it
+    go by one name, so they fall in one part. The checks on the hang shapes that name no shape run in part 0."""
+
+    def __init__(self, k, n):
+        assert 0 <= k < n, "--part K/N needs 0 <= K < N"
+        self.k, self.n = k, n
+
+    def __contains__(self, name):
+        return zlib.crc32(name.encode()) % self.n == self.k
+
+    def __iter__(self):
+        return iter(["hang"] if self.k == 0 else [])
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     show = "--show" in sys.argv
@@ -155,6 +171,11 @@ def main():
     if only_arg:
         args.remove(only_arg)
     only = set(only_arg.split(",")) if only_arg else None
+    if "--part" in sys.argv:
+        # K/N: the shapes whose name falls in part K of N, so that N runs side by side make every shape once
+        part_arg = sys.argv[sys.argv.index("--part") + 1]
+        args.remove(part_arg)
+        only = Part(*(int(x) for x in part_arg.split("/")))
     build, work = Path(args[0]).resolve(), Path(args[1]).resolve()
     if work.exists():
         rmtree(work)

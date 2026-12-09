@@ -542,7 +542,8 @@ d, _ = hook("shell", {"command": ["bash", "-lc", "cat .agent/local.env"]}, fmt="
 check("Codex argv command: secret read refused", d == "deny")
 gen = json.loads((PROJ / ".claude/settings.json").read_text())
 check("Claude settings wire PreToolUse to the guard", "PreToolUse" in json.dumps(gen) and "hook pre-tool-use" in json.dumps(gen))
-code, out = run("sh", ".agent/bin/sdlc", "selftest", timeout=1800)
+# the quick ones: all of them run in the workflow selftest and in the layer selftest, and here they were half of this flow's time
+code, out = run("sh", ".agent/bin/sdlc", "selftest", "--quick", timeout=1800)
 check("selftest in the project", code == 0 and "SELFTEST PASSED" in out, out[-400:])
 SELFTEST_OUT = out
 
