@@ -185,6 +185,29 @@ final class WriteRules {
         if ((name.equals("python") || name.equals("python3")) && args.size() > 2 && args.get(0).equals("-m") && args.get(1).equals("venv")) {
             for (String dir : operands(args.subList(2, args.size()), "", Set.of("--prompt"))) targets.add(dir + "/pyvenv.cfg");
         }
+        // uv venv and virtualenv make the folder they are given (uv: .venv when none)
+        boolean uvVenv = name.equals("uv") && !args.isEmpty() && args.get(0).equals("venv");
+        if (uvVenv || name.equals("virtualenv")) {
+            List<String> dirs = operands(args.subList(uvVenv ? 1 : 0, args.size()), "p", Set.of("--prompt", "--python", "--seed", "--index-url", "--extra-index-url",
+                    "--cache-dir", "--activators", "--creator", "--discovery", "--app-data", "--extra-search-dir", "--pip", "--setuptools", "--wheel"));
+            if (dirs.isEmpty() && uvVenv) dirs = List.of(".venv");
+            for (String dir : dirs) targets.add(dir + "/pyvenv.cfg");
+        }
+        // go test writes the profiles it is asked for, in -outputdir when given
+        if (name.equals("go") && !args.isEmpty() && args.get(0).equals("test")) {
+            String outDir = null;
+            List<String> profiles = new ArrayList<>();
+            for (int k = 1; k < args.size(); k++) {
+                String a = args.get(k).replaceFirst("^--", "-").replaceFirst("^-test\\.", "-");
+                String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
+                if (!Set.of("-coverprofile", "-cpuprofile", "-memprofile", "-blockprofile", "-mutexprofile", "-trace", "-outputdir").contains(flag)) continue;
+                String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                if (flag.equals("-outputdir")) outDir = value;
+                else profiles.add(value);
+            }
+            for (String p : profiles) targets.add(outDir == null || p.startsWith("/") ? p : outDir + "/" + p);
+            if (outDir != null && profiles.isEmpty()) targets.add(outDir + "/x.out");
+        }
         if (name.equals("sort")) {
             for (int k = 0; k < args.size(); k++) {
                 String a = args.get(k);

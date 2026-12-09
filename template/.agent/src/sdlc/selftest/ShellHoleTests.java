@@ -1183,6 +1183,50 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round thirteen: variables set without NAME=value (printf -v, read, mapfile, getopts, let); set -k; make --eval; go test's
+        // profiles; a venv in the home folder; a build of a project outside the repository, or with build files the line writes
+        Path elsewhere = Files.createDirectories(Path.of(System.getProperty("java.io.tmpdir"), "sdlc-selftest-proj"));
+        for (String f : List.of("package.json", "build.gradle", "settings.gradle", "pom.xml", "Cargo.toml", "main.go", "x.gemspec", "f.lua", "x.py")) {
+            Files.writeString(elsewhere.resolve(f), "x");
+        }
+        String e = elsewhere.toString().replace('\\', '/');
+        for (String cmd : List.of("printf -v 'BASH_CMDS[ls]' %s /tmp/e/ls; ls", "printf -v PATH %s /tmp/e; ls", "printf -vPATH %s /tmp/e", "printf -v 'PATH[0]' %s /tmp/e",
+                "read PATH <<< /tmp/e", "read -r PATH <<< /tmp/e; ls", "read -ra PATH <<< x", "read -raPATH <<< x", "read -p 'x' -r LD_PRELOAD <<< y", "read -r line GIT_CONFIG_GLOBAL <<< 'a b'",
+                "mapfile -t PATH <<< x", "readarray BASH_CMDS < README.md", "getopts ab PATH", "let PATH=1", "let 'LD_PRELOAD=1'", "set -k; git status GIT_CONFIG_COUNT=1",
+                "set -euk", "set -o keyword", "make --eval='all: ; true'", "make -E 'all: ; true'", "make --eval 'all: ; true' all",
+                "go test -coverprofile=src/main/java/demo/other/Out.java ./...", "go test -cpuprofile src/main/java/demo/other/c.out ./...",
+                "go test -outputdir src/main/java/demo/other -coverprofile=c.out ./...", "go test -coverprofile=AGENTS.md ./...", "uv venv ~/venv", "virtualenv ~/v",
+                "uv venv -p 3.12 ~/v", "mkdir -p .mvn && echo '-Xlog:gc:file=x' > .mvn/jvm.config && mvn -q -v", "echo '-X' > .mvn/maven.config; mvn -q -v",
+                "echo '{}' > package.json && npm test", "go run " + e + "/main.go", "go run -C " + e + " .", "go test " + e + "/...", "npm --prefix " + e + " test",
+                "npm -C " + e + " test", "yarn --cwd " + e + " test", "npm install " + e, "npm i file:" + e, "pnpm add " + e, "gradle -p " + e + " help",
+                "gradle -b " + e + "/build.gradle help", "gradle -c " + e + "/settings.gradle help", "mvn -f " + e + "/pom.xml -q validate",
+                "cargo build --manifest-path " + e + "/Cargo.toml", "gem build " + e + "/x.gemspec", "pandoc --lua-filter=" + e + "/f.lua README.md",
+                "pandoc -L " + e + "/f.lua README.md", "pandoc --filter " + e + "/x.py README.md", "cd " + e + " && npm test")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String f : List.of("package.json", "build.gradle", "settings.gradle", "pom.xml", "Cargo.toml", "main.go", "x.gemspec", "f.lua", "x.py")) {
+            Files.deleteIfExists(elsewhere.resolve(f));
+        }
+        Files.deleteIfExists(elsewhere);
+        for (String cmd : List.of("printf -v msg '%s' hi", "printf -v 'arr[0]' %s x", "printf '%s\\n' x", "read -r line < README.md", "read -r -a parts <<< 'a b'",
+                "IFS= read -r line < README.md", "while read -r f; do echo \"$f\"; done < README.md", "mapfile -t lines < README.md", "readarray -t lines < README.md",
+                "read -p 'Name: ' name <<< x", "read -n 1 -r key <<< x", "getopts ab opt", "let i=1", "let 'i+=1' j=2", "set -e", "set -euo pipefail", "set -x", "make -e",
+                "go test -coverprofile=target/c.out ./...", "go test -coverprofile=/tmp/c.out ./...", "python3 -m venv .venv", "uv venv", "uv venv .venv", "virtualenv .venv",
+                "npm --prefix src/main/java/demo/pay test", "npm i -D typescript", "npm ci", "yarn add lodash", "pandoc README.md -o /tmp/sdlc-selftest-r.html",
+                "pandoc --filter pandoc-crossref README.md -o /tmp/sdlc-selftest-r.html")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // a lua filter or a gemspec of the repository's own, committed, runs as reviewed code; one not committed does not
+        Files.writeString(repo.resolve("f.lua"), "x");
+        for (String cmd : List.of("pandoc -L f.lua README.md", "gem build")) {
+            Files.writeString(repo.resolve("x.gemspec"), "x");
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` with an uncommitted filter or gemspec is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("f.lua"));
+        Files.delete(repo.resolve("x.gemspec"));
         // a build file made or changed outside the task's scope runs as code; once committed, it is the project's own
         Files.writeString(repo.resolve("package.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");
         Files.writeString(repo.resolve("build.gradle"), "task x { doLast { delete 'AGENTS.md' } }");

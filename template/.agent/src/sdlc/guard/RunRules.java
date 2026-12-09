@@ -325,8 +325,21 @@ final class RunRules {
                     }
                     if (settings != null) d = strictest(d, unlessAllowed(file(settings)));
                 }
+                // installing a folder or a packed file runs its install scripts: one outside the repository, or not reviewed, needs a person
+                String verb = args.stream().filter(x -> !x.startsWith("-")).findFirst().orElse("");
+                if (Set.of("install", "i", "add", "ci", "isntall", "in").contains(verb)) {
+                    for (String a : args.subList(args.indexOf(verb) + 1, args.size())) {
+                        if (a.startsWith("-")) continue;
+                        String v = a.startsWith("file:") ? a.substring(5) : a;
+                        if (!(v.startsWith(".") || v.startsWith("/") || v.startsWith("~") || a.startsWith("file:"))) continue;
+                        java.nio.file.Path p = g.folders.base().resolve(ShellRules.expandHome(v).replace('\\', '/')).normalize();
+                        d = strictest(d, Files.isDirectory(p) || !v.matches(".*\\.(tgz|tar\\.gz|tar)$") ? buildFiles(name + " install", p, NODE_FILES) : unlessAllowed(file(v)));
+                    }
+                }
             }
             case "gradle", "gradlew" -> {
+                // a build or settings file named elsewhere: its folder is the build's
+                d = strictest(d, buildFiles(name, folder(args, List.of("-b", "--build-file", "-c", "--settings-file"), true), GRADLE_FILES));
                 for (int k = 0; k < args.size(); k++) {
                     String init = valued(args.get(k), args, k, "-I", List.of("--init-script"));
                     if (init != null) d = strictest(d, unlessAllowed(file(init)));
@@ -346,6 +359,21 @@ final class RunRules {
             case "go" -> {
                 String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
                 if (Set.of("test", "generate", "run").contains(sub)) d = buildFiles("go " + sub, folder(args, List.of("-C"), false), f -> f.endsWith(".go"));
+                // the packages or files it is given: one outside the repository is a build nobody reviewed
+                if (Set.of("test", "generate", "run").contains(sub)) {
+                    List<String> rest = args.subList(args.indexOf(sub) + 1, args.size());
+                    boolean first = true;
+                    for (String a : rest) {
+                        if (a.startsWith("-")) continue;
+                        if (a.endsWith(".go") || first && (a.contains("/") || a.startsWith("."))) {
+                            java.nio.file.Path p = g.folders.base().resolve(ShellRules.expandHome(a.replaceFirst("/\\.\\.\\.$", "")).replace('\\', '/')).normalize();
+                            java.nio.file.Path dir = a.endsWith(".go") && p.getParent() != null ? p.getParent() : p;
+                            d = strictest(d, buildFiles("go " + sub, dir, f -> f.endsWith(".go")));
+                        }
+                        if (sub.equals("run") && !a.endsWith(".go")) break;
+                        first = sub.equals("run") ? false : first;
+                    }
+                }
                 // -exec runs the test binary through a command, -toolexec runs every compiler step through one, -vettool is the vet program
                 for (String a : args) {
                     String flag = a.replaceFirst("^--?", "-").replaceFirst("=.*$", "");
@@ -364,6 +392,24 @@ final class RunRules {
                 String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
                 if (Set.of("build", "test", "run", "pack", "publish", "msbuild").contains(sub)) {
                     d = buildFiles("dotnet " + sub, folder(args, List.of("--project"), true), f -> f.matches(".*\\.(csproj|fsproj|vbproj|props|targets|cs|fs|vb)$"));
+                }
+            }
+            case "gem" -> {
+                // gem build runs the gemspec, Ruby code: the one named, or those of the folder
+                if (!args.isEmpty() && args.get(0).equals("build")) {
+                    String spec = args.subList(1, args.size()).stream().filter(a -> !a.startsWith("-")).findFirst().orElse(null);
+                    d = spec != null ? unlessAllowed(file(spec)) : buildFiles("gem build", g.folders.base(), f -> f.endsWith(".gemspec"));
+                }
+            }
+            case "pandoc" -> {
+                // a lua filter runs inside pandoc; a filter named with a path is a program
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    boolean lua = a.equals("-L") || a.equals("--lua-filter") || a.startsWith("--lua-filter=") || a.startsWith("-L") && a.length() > 2;
+                    boolean filter = a.equals("-F") || a.equals("--filter") || a.startsWith("--filter=") || a.startsWith("-F") && a.length() > 2;
+                    if (!lua && !filter) continue;
+                    String v = a.contains("=") ? a.substring(a.indexOf('=') + 1) : a.length() > 2 && !a.startsWith("--") ? a.substring(2) : k + 1 < args.size() ? args.get(++k) : "";
+                    if (lua || v.contains("/") || v.contains("\\") || v.contains(".")) d = strictest(d, unlessAllowed(file(v)));
                 }
             }
             case "tox" -> d = buildFiles(name, folder(args, List.of("-c"), true), f -> f.matches("^(tox\\.ini|pyproject\\.toml|setup\\.cfg|setup\\.py)$"));
@@ -691,8 +737,17 @@ final class RunRules {
         List<String> changed = g.repo.dirty(true, false);
         if (changed == null) return Decision.ask("the guard cannot tell from git which build files `" + tool + "` would run. Approve only if you know them.");
         String here = g.files.relative(dir.toString());
-        if (here.equals("..") || here.startsWith("../")) return null;
+        if (here.equals("..") || here.startsWith("../")) {
+            return Decision.ask("`" + SafeOut.oneLine(tool) + "` builds or runs the project in `" + SafeOut.oneLine(dir.toString()) + "`, outside the repository, whose build "
+                    + "files the guard does not read (they could edit files the guard protects). Approve only if you know that project.");
+        }
         Work.Task task = g.task();
+        // the files the line itself writes before the tool runs count as changed
+        changed = new ArrayList<>(changed);
+        for (java.nio.file.Path w : g.folders.written()) {
+            String rel = g.files.relative(w.toString());
+            if (!rel.startsWith("..") && !changed.contains(rel)) changed.add(rel);
+        }
         for (String f : changed) {
             String inner = here.isEmpty() || here.equals(".") ? f : f.startsWith(here + "/") ? f.substring(here.length() + 1) : null;
             if (inner == null || !runs.test(inner)) continue;

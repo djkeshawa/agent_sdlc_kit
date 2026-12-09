@@ -522,6 +522,19 @@ public final class ShellRules {
                 if (d != null) return d;
             }
         }
+        // read, mapfile, printf -v, getopts and let set the variables they name without NAME=value, which the rules for variables
+        // read: PATH, BASH_CMDS, LD_PRELOAD and their kin set that way change what later commands run. A plain lowercase name of the
+        // line's own is free.
+        for (String set : setNames(name, args)) {
+            String base = set.replaceFirst("\\[.*$", "");
+            if (base.matches("^[a-z][a-z0-9]*(_[a-z0-9]+)?$") && !base.endsWith("_proxy")) continue;
+            return Decision.ask("`" + name + "` sets `" + sdlc.util.SafeOut.oneLine(base) + "`, a variable the shell or a program reads, in a form the guard does not "
+                    + "follow. Set it plainly (NAME=value), or use a lowercase name of your own.");
+        }
+        // set -k reads NAME=value after a command's name as its environment, which the guard reads as arguments
+        if (name.equals("set") && (args.stream().anyMatch(a -> a.matches("^-[A-Za-z]*k[A-Za-z]*$")) || args.contains("keyword"))) {
+            return Decision.ask("`set -k` makes NAME=value words after a command's name its environment, which the guard does not follow. Set them before the command.");
+        }
         // hash -p PATH NAME makes NAME run PATH for the rest of the line, as an alias would; -r, -d, -t and -l only clear or show
         // the table. A word the shell fills in may be -p, so it fails closed.
         if (name.equals("enable") && args.stream().anyMatch(a -> a.startsWith("-") && !a.startsWith("--") && a.contains("f"))) {
@@ -541,6 +554,9 @@ public final class ShellRules {
             return Decision.ask("`" + name + " -n` makes a name stand for another, which the guard does not follow. Use the name itself.");
         }
         if (Set.of("make", "gmake", "bmake").contains(name)) {
+            if (args.stream().anyMatch(a -> a.equals("-E") || a.startsWith("--eval") || a.matches("^-[A-Za-z]*E.*$") && !a.startsWith("--"))) {
+                return Decision.ask("`" + name + " --eval` reads makefile text from the line, whose recipes run commands the guard does not read. Write the makefile.");
+            }
             for (int k = 0; k < args.size(); k++) {
                 String a = args.get(k);
                 String file = a.equals("-f") || a.equals("--file") || a.equals("--makefile") ? (k + 1 < args.size() ? args.get(k + 1) : "")
@@ -551,6 +567,60 @@ public final class ShellRules {
             }
         }
         return null;
+    }
+
+    // The names read, mapfile, readarray, printf -v, getopts and let set.
+    static List<String> setNames(String name, List<String> args) {
+        List<String> out = new ArrayList<>();
+        String var = "[A-Za-z_][A-Za-z0-9_]*(\\[.*\\])?";
+        switch (name) {
+            case "read", "mapfile", "readarray" -> {
+                Set<Character> valued = name.equals("read") ? Set.of('d', 'i', 'n', 'N', 'p', 't', 'u') : Set.of('d', 'n', 'O', 's', 'u', 'C', 'c');
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if (a.equals("--")) {
+                        args.subList(k + 1, args.size()).stream().filter(w -> w.matches(var)).forEach(out::add);
+                        break;
+                    }
+                    if (a.startsWith("-") && a.length() > 1) {
+                        for (int p = 1; p < a.length(); p++) {
+                            char ch = a.charAt(p);
+                            if (ch == 'a' && name.equals("read")) {
+                                String v = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                                if (v.matches(var)) out.add(v);
+                                break;
+                            }
+                            if (valued.contains(ch)) {
+                                if (p + 1 == a.length()) k++;
+                                break;
+                            }
+                        }
+                    } else if (a.matches(var)) {
+                        out.add(a);
+                    }
+                }
+            }
+            case "printf" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if (a.equals("-v") && k + 1 < args.size()) out.add(args.get(++k));
+                    else if (a.startsWith("-v") && a.length() > 2) out.add(a.substring(2));
+                    else if (!a.startsWith("-") || a.equals("--")) break;
+                }
+            }
+            case "getopts" -> {
+                List<String> words = args.stream().filter(a -> !a.startsWith("-")).toList();
+                if (words.size() > 1) out.add(words.get(1));
+            }
+            case "let" -> {
+                for (String a : args) {
+                    java.util.regex.Matcher m = Pattern.compile("^\\s*(" + var + ")\\s*([-+*/%&|^]|<<|>>)?=").matcher(a);
+                    if (m.find()) out.add(m.group(1));
+                }
+            }
+            default -> { }
+        }
+        return out;
     }
 
     private static final Pattern ELEMENT = Pattern.compile("^([A-Za-z_][A-Za-z0-9_]*)\\[.*\\]\\+?=.*$", Pattern.DOTALL);
