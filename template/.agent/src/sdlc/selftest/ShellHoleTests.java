@@ -1479,7 +1479,8 @@ final class ShellHoleTests {
                 "cd(){ :; }; cd src/main/java/demo/pay && echo x > Out.java", "pytest -q --junitxml=$HOME/.gitconfig", "pytest -q --junit-xml ~/.bashrc", "pytest -q --debug=$HOME/.bashrc",
                 "pytest -q --basetemp=$HOME/.config", "pytest -q --basetemp src/main/java/demo/pay", "pytest -q -o cache_dir=$HOME/.config", "pytest -q --override-ini=cache_dir=.github",
                 "python3 -m pytest -q --report-log=AGENTS.md", "pytest -q --cov-report=xml:$HOME/.bashrc", "pytest -q --junitxml=src/main/java/demo/other/Out.java",
-                "HISTFILE=$HOME/.bashrc; history -w", "HISTFILE=src/main/java/demo/other/Out.java; history -a", "history -w")) {
+                "HISTFILE=$HOME/.bashrc; history -w", "HISTFILE=src/main/java/demo/other/Out.java; history -a", "history -w",
+                "trap -- 'cd ~' DEBUG; echo x >> .bashrc", "pytest -q -ocache_dir=$HOME/.config", "python3 -m pytest -q --junitxml=$HOME/.gitconfig")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
