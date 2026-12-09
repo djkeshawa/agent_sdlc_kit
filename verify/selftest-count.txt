@@ -28,11 +28,14 @@
 # (names that are not plain ASCII, committed attributes), and 25 of the Vitest start on Windows
 # (pull request 30). Without node 3353 run (3171 before chunks 1.11a and 1.15a); how many of the
 # tests of chunk 1.15a need node was not measured
+# (pull request 30). Then 72 of the must-pass list (chunk 5.2a, MustPassTests: 62 ordinary
+# commands through the guard, 2 checks of the list, 8 of its judge and format; none needs node or
+# runs only as root): 3517 + 72 = 3589. Without node 3425 run (3171 before chunk 1.11a)
 # (computed: 2489 before, and the 9 tests of the
 # used-up wording, the 66 of the label for an edited tool, the 62 of the names in config apply,
 # the 5 of a link to a path of Windows, the 177 of the approval rule, the 53 of the report with the host's files, the 131 of the review mode
 # and the part of a change, the 88 of check --landed, the 23 of a build file's name in another
-# letter case, the 10 of the fetch step and the 10 of the report's wiring, and the 182 of the changed lines, which need no node), below the floor: the floor
+# letter case, the 10 of the fetch step and the 10 of the report's wiring, and the 182 of the changed lines and the 72 of the must-pass list, which need no node), below the floor: the floor
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
 # tests. One line with digits only.
 # On 2026-12-08 the base 1618d0f measured 3646 and the YAML reader and the hooks' names 3783, not as
