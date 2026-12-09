@@ -176,12 +176,12 @@ final class TimeBudgetTests {
         Work.save("PROJ-9", state(null, "new", "new", "new", "new"));
 
         check("time budget flow: the first task start starts the clock at the clock's time", w.tasks.start("PROJ-9/T1") == 0
-                && T0.toString().equals(Json.obj(Work.state("PROJ-9").get("timeBudget")).get("startedAt"))
+                && T0.toString().equals(startedAt())
                 && said.out.contains("Time budget: time used: 0 min, left: 60 min of 60 (since " + T0 + ")"));
         clock.now = T0.plus(Duration.ofMinutes(30));
         said.out.clear();
         check("time budget flow: a later task start keeps the first start and shows the time left", w.tasks.start("PROJ-9/T2") == 0
-                && T0.toString().equals(Json.obj(Work.state("PROJ-9").get("timeBudget")).get("startedAt"))
+                && T0.toString().equals(startedAt())
                 && said.out.stream().anyMatch(l -> l.contains("time used: 30 min, left: 30 min")));
         said.out.clear();
         w.tasks.list("PROJ-9");
@@ -241,6 +241,11 @@ final class TimeBudgetTests {
         check("time budget flow: with no budget a task starts at any time, nothing is written or shown", w.tasks.start("PROJ-9/T1") == 0
                 && !Work.state("PROJ-9").containsKey("timeBudget") && said.out.stream().noneMatch(l -> l.contains("Time budget"))
                 && !status().contains("Time budget") && TimeBudget.hookNote(clock.now.plus(Duration.ofDays(1))).isEmpty());
+    }
+
+    // The recorded start, or "" when there is none: a fault that writes no record fails a check, not the whole run.
+    private static String startedAt() {
+        return Work.state("PROJ-9").get("timeBudget") instanceof Map<?, ?> m ? String.valueOf(m.get("startedAt")) : "";
     }
 
     private static String status() {
