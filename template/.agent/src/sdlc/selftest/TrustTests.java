@@ -144,6 +144,8 @@ final class TrustTests {
             usage = "read";
         } catch (UsageException e) {
             usage = e.getMessage();
+        } catch (RuntimeException e) {
+            usage = e.getClass().getSimpleName() + ": " + e.getMessage();
         }
         check("trust: a command that needs the base branch's rules names the org.yml that is not valid there, with its line (said " + usage + ")",
                 usage.equals(".agent/org.yml at the tip of the base branch origin/broken-org is not valid: YAML line 2: expected , or ] in a list: lld: [required"));
