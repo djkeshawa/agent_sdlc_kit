@@ -420,7 +420,7 @@ final class WriteRules {
                 }
             }
         } else if (name.equals("uniq")) {
-            List<String> ops = operands(args, "fsw", Set.of("--skip-fields", "--skip-chars", "--check-chars", "--group", "--all-repeated"));
+            List<String> ops = operands(args, "fsw", Set.of("--skip-fields", "--skip-chars", "--check-chars"));
             if (ops.size() >= 2) targets.add(ops.get(1));
         } else if (name.equals("xxd")) {
             List<String> ops = operands(args, "cglosCn", Set.of("-cols", "-groupsize", "-len", "-seek", "-name"));
@@ -624,7 +624,8 @@ final class WriteRules {
             String a = args.get(k);
             // dmypy run -- passes the rest to mypy
             if (a.equals("--") && !name.equals("dmypy")) return;
-            String flag = a.startsWith("--") && a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
+            // -o=FILE as go's flags read it, as well as --output=FILE
+            String flag = a.startsWith("-") && a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
             String key = flag.startsWith("--") ? flag.toLowerCase(java.util.Locale.ROOT) : flag;
             boolean file = OUTPUT_OPTIONS.contains(key), folder = OUTPUT_FOLDERS.contains(key);
             String value = null;
@@ -965,7 +966,7 @@ final class WriteRules {
             if (a.startsWith("--")) {
                 String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
                 String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
-                if (flag.length() > 3 && "--target-directory".startsWith(flag)) dir = value != null ? value : k + 1 < args.size() ? args.get(++k) : "";
+                if (flag.length() >= 3 && "--target-directory".startsWith(flag)) dir = value != null ? value : k + 1 < args.size() ? args.get(++k) : "";
                 else if (flag.length() > 5 && "--no-target-directory".startsWith(flag)) noDir = true;
                 else if (flag.length() > 4 && ("--recursive".startsWith(flag) || "--archive".startsWith(flag))) tree |= name.equals("cp");
                 else if (flag.equals("--directory")) makeDirs = name.equals("install");

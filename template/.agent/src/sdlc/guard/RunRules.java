@@ -408,6 +408,14 @@ final class RunRules {
             // linters and formatters load the plugins their settings name: Python modules, JavaScript files
             case "mypy", "dmypy", "flake8", "pylint" -> d = buildFiles(name, g.folders.base(), PY_LINT_FILES);
             case "eslint", "prettier", "stylelint" -> d = buildFiles(name, g.folders.base(), JS_LINT_FILES);
+            // golangci-lint's settings name where it writes its reports (output.formats.*.path), and --config names another settings file
+            case "golangci-lint" -> {
+                d = buildFiles(name, g.folders.base(), GO_LINT_FILES);
+                for (int k = 0; k < args.size(); k++) {
+                    String config = valued(args.get(k), args, k, "-c", List.of("--config"));
+                    if (config != null && !config.isEmpty() && !config.equals("/dev/null")) d = strictest(d, unlessAllowed(file(config)));
+                }
+            }
             // composer runs the scripts of composer.json (composer test, run-script, the install hooks)
             case "composer" -> d = buildFiles(name, folder(args, List.of("-d", "--working-dir"), false), f -> f.matches("^composer\\.json$"));
             case "rake" -> d = buildFiles(name, folder(args, List.of("-C", "--directory"), false), RAKE_FILES);
@@ -805,6 +813,7 @@ final class RunRules {
     private static final java.util.function.Predicate<String> PY_PROJECT = f -> f.matches("^(.*/)?(pyproject\\.toml|setup\\.py|setup\\.cfg|hatch\\.toml|pdm\\.toml|Pipfile)$|.*\\.py$");
     private static final java.util.function.Predicate<String> PY_LINT_FILES = f -> f.matches("^(.*/)?(mypy\\.ini|\\.mypy\\.ini|setup\\.cfg|tox\\.ini|pyproject\\.toml|\\.flake8|"
             + "\\.pylintrc|pylintrc)$|.*\\.py$");
+    private static final java.util.function.Predicate<String> GO_LINT_FILES = f -> f.matches("^(.*/)?\\.golangci\\.(ya?ml|toml|json)$");
     private static final java.util.function.Predicate<String> JS_LINT_FILES = f -> f.matches("^(.*/)?(package\\.json|\\.(eslintrc|prettierrc|stylelintrc)(\\.[a-z0-9]+)?)$|.*\\.[cm]?[jt]sx?$");
 
     // pip install, wheel and download of a folder build it: they run its setup.py or the build its pyproject.toml names

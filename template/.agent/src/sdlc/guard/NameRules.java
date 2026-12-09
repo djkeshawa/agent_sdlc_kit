@@ -25,6 +25,8 @@ final class NameRules {
             "describe", "check-ignore");
     private static final Set<String> TEXT = Set.of("echo", "printf");
     private static final Set<String> FIND_TESTS = Set.of("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-lname", "-ilname");
+    private static final Pattern INPUT = Pattern.compile("^[0-9]*<$");
+    private static final Set<String> CLOSERS = Set.of("done", "fi", "esac", "}", ")");
     private static final Pattern OUTPUT = Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&)$");
     private static final Pattern GIT_SEGMENT = Pattern.compile("(^|[^a-z0-9_.-])\\.git($|[^a-z0-9_-])");
     private static final Pattern VALUE = Pattern.compile("^[0-9]+(\\.[0-9]+)?[smhd]?$");
@@ -81,11 +83,19 @@ final class NameRules {
     private static final Pattern LAST_ARG = Pattern.compile("\\$(_|\\{_\\})(?![A-Za-z0-9_])");
 
     private Decision home(ShellCommand c, List<String> words) {
-        if (ASSIGNERS.contains(c.name()) || text(c.name(), c.args())) return null;
+        // the words of a keyword that closes a block are its redirections (done < ~/.profile reads it), which the write rules check
+        if (ASSIGNERS.contains(c.name()) || CLOSERS.contains(c.name()) || text(c.name(), c.args())) return null;
         if (readsOnly(c.name(), c.args())) {
             words = readerOutputs(c.name(), c.args());
             if (words.isEmpty()) return null;
         }
+        // the file after < is only read (while read -r l; do ...; done < ~/.profile)
+        List<String> read = new ArrayList<>();
+        for (int k = 0; k < words.size(); k++) {
+            if (INPUT.matcher(words.get(k)).matches()) k++;
+            else read.add(words.get(k));
+        }
+        words = read;
         for (String w : words) {
             if (!LAST_ARG.matcher(w).find()) continue;
             return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(w) + "`: `$_` is the last word of the command before, which the guard "
@@ -264,8 +274,9 @@ final class NameRules {
     }
 
     // The values of a folder reader's options that name what it writes: mypy's reports (--linecoverage-report DIR, --junit-xml FILE),
-    // a cache folder, flake8 --output-file, cloc --report-file. Its other words are read only.
-    private static final Pattern OUTPUT_OPTION = Pattern.compile("(?i)^--?[a-z0-9-]*(report|output|out|junit|xml|html|json|cache|log|dump|prof|save|export|dest)[a-z0-9-]*$");
+    // a cache folder, flake8 --output-file, cloc --report-file, golangci-lint --output.text.path and --trace-path. Its other words are
+    // read only.
+    private static final Pattern OUTPUT_OPTION = Pattern.compile("(?i)^--?[a-z0-9.-]*(report|output|out|junit|xml|html|json|cache|log|dump|prof|save|export|dest|path|trace|file|dir)[a-z0-9.-]*$");
 
     static List<String> readerOutputs(String program, List<String> args) {
         List<String> out = new ArrayList<>();
@@ -345,7 +356,10 @@ final class NameRules {
     // cp only reads the files it copies, unless it links them (-l, -s), which the write rules then count as written.
     private static List<String> copied(List<String> all, List<String> args) {
         boolean links = args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[ls][a-zA-Z]*$") || a.startsWith("--l") || a.startsWith("--sy"));
-        boolean into = args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*t.*$") || a.startsWith("--ta"));
+        // a long option may be cut short while it stays unique: --t is --target-directory, --su --suffix
+        args = args.stream().map(a -> a.length() >= 3 && !a.contains("=") && "--target-directory".startsWith(a) ? "--target-directory"
+                : a.length() >= 4 && !a.contains("=") && "--suffix".startsWith(a) ? "--suffix" : a).toList();
+        boolean into = args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*t.*$") || a.startsWith("--t"));
         List<String> ops = WriteRules.operands(args, "St", Set.of("--suffix", "--target-directory"));
         if (links || ops.isEmpty() || args.stream().anyMatch(ShellRules::filledIn)) return all;
         List<String> out = new ArrayList<>(all);
@@ -403,7 +417,8 @@ final class NameRules {
     // uniq IN OUT and xxd IN OUT write OUT
     private static boolean writesSecond(String name, List<String> args) {
         return switch (name) {
-            case "uniq" -> WriteRules.operands(plain(args), "fsw", Set.of("--skip-fields", "--skip-chars", "--check-chars", "--group", "--all-repeated")).size() > 1;
+            // --group and --all-repeated take their method only after =
+            case "uniq" -> WriteRules.operands(plain(args), "fsw", Set.of("--skip-fields", "--skip-chars", "--check-chars")).size() > 1;
             case "xxd" -> WriteRules.operands(plain(args), "cglosCn", Set.of("-cols", "-groupsize", "-len", "-seek", "-name")).size() > 1;
             default -> false;
         };

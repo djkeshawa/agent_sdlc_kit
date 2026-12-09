@@ -1622,6 +1622,32 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round twenty-eight: golangci-lint's dotted output options, go's -o=FILE, cp --t, uniq's optional --group, input redirections
+        for (String cmd : List.of("golangci-lint run --output.text.path ~/.bashrc ./...", "golangci-lint run --output.sarif.path src/main/java/demo/other/Out.java ./...",
+                "golangci-lint run --trace-path ~/.bashrc ./...", "golangci-lint run --trace-path=src/main/java/demo/other/Out.java", "go build -o=$HOME/app .",
+                "go build -o=src/main/java/demo/other/app .", "go test -c -o=$HOME/x.test .", "go tool cover -html=c.out -o=src/main/java/demo/other/Out.java",
+                "cp --t ~ README.md", "uniq --all-repeated README.md ~/.bashrc", "uniq --group README.md src/main/java/demo/other/Out.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("cp --t .claude README.md", "cp --ta .claude README.md", "uniq --group README.md AGENTS.md", "uniq README.md --group CLAUDE.md")) {
+            Decision d = shell(cmd);
+            check("shell hole: `" + cmd + "` is refused (" + d.reason() + ")", d.kind() == Decision.Kind.DENY);
+        }
+        for (String cmd : List.of("golangci-lint run ./...", "golangci-lint run --output.text.path target/lint.txt ./...", "golangci-lint run --no-config ./...",
+                "go build -o=target/app .", "uniq --group README.md", "uniq -c README.md", "cp --t src/main/java/demo/pay README.md",
+                "while read -r l; do echo \"$l\"; done < ~/.profile", "while IFS= read -r line; do echo \"$line\"; done < \"$HOME/.profile\"",
+                "if [ -f ~/.profile ]; then wc -l ~/.profile; fi")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // golangci-lint's settings name where its reports go: an uncommitted one, or one --config names outside the repository, needs a person
+        Files.writeString(repo.resolve(".golangci.yml"), "version: \"2\"\noutput:\n  formats:\n    text:\n      path: /root/.bashrc\n");
+        for (String cmd : List.of("golangci-lint run ./...", "golangci-lint run --config .golangci.yml ./...")) asked("`" + cmd + "` with an uncommitted .golangci.yml", cmd, ".golangci.yml");
+        Files.delete(repo.resolve(".golangci.yml"));
+        for (String cmd : List.of("golangci-lint run --config /tmp/lint.yml ./...", "golangci-lint run -c /tmp/lint.yml ./...", "golangci-lint run --config=/tmp/lint.yml")) {
+            asked("`" + cmd + "`", cmd, "/tmp/lint.yml");
+        }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;
         Trusted.env = Map.of("HOME", repo.getParent().toString())::get;
