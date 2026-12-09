@@ -982,7 +982,7 @@ final class CheckTests {
         long entries = 42, cap = 3 * entries;
         long[] deletes = {0};
         sdlc.util.Fs.deleting(p -> {
-            if (++deletes[0] > cap) throw new IllegalStateException("more deletes than three for each entry: a folder was gone down again");
+            if (++deletes[0] > cap) throw new AssertionError("more deletes than three for each entry: a folder was gone down again");
             return !sdlc.util.Fs.name(p).equals("f.txt");
         });
         boolean chained;
@@ -1031,6 +1031,41 @@ final class CheckTests {
                 + "left as it was, nothing is thrown, and it says so", !said && Files.isDirectory(inside) && Files.notExists(inside.resolve("x")));
         else check("removal: where the rights of a folder do not bind this process (as root), a tree in a folder without write rights is removed whole and it says so",
                 said && Files.notExists(inside));
+        // a folder whose owner lacks its rights, with rights of its group, that the file system will not delete: it is given its owner's rights, keeps its
+        // group's, and the folder above the tree is never opened (the rights are bits on the folder, so this holds as root too)
+        Path kept = r.resolve("kept"), keptTree = kept.resolve("tree"), held = keptTree.resolve("held");
+        write(held, "f.txt", "x");
+        rights(held, "---r-x---");
+        rights(kept, "r-xr-xr-x");
+        sdlc.util.Fs.deleting(p -> !p.equals(held) && !p.equals(keptTree));
+        boolean keptGone;
+        String heldRights, keptRights;
+        try {
+            keptGone = sdlc.util.Fs.removeTree(keptTree);
+        } finally {
+            sdlc.util.Fs.deleting(null);
+            heldRights = java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(held, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+            keptRights = java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(kept, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+            rights(kept, "rwxr-xr-x");
+        }
+        check("removal: a folder whose owner lacks its rights is given them before it is listed and keeps the rights of the others; where it is not deleted, it is "
+                + "left so, and the folder above the tree is left as it was (" + heldRights + ", " + keptRights + ")",
+                !keptGone && heldRights.equals("rwxr-x---") && keptRights.equals("r-xr-xr-x") && Files.notExists(held.resolve("f.txt")));
+        Path thrown = r.resolve("thrown");
+        write(thrown, "a.txt", "x");
+        int[] once = {0};
+        sdlc.util.Fs.deleting(p -> {
+            if (sdlc.util.Fs.name(p).equals("a.txt") && once[0]++ == 0) throw new java.io.UncheckedIOException(new IOException("planted"));
+            return true;
+        });
+        boolean thrownGone;
+        try {
+            thrownGone = sdlc.util.Fs.removeTree(thrown);
+        } finally {
+            sdlc.util.Fs.deleting(null);
+        }
+        check("removal: a delete that throws an unchecked exception is a delete that failed: the entry is tried again, and the tree is removed",
+                thrownGone && Files.notExists(thrown) && once[0] == 2);
         write(r, "err/x.txt", "x");
         sdlc.util.Fs.deleting(p -> {
             throw new StackOverflowError("planted");
@@ -2547,6 +2582,10 @@ final class CheckTests {
                 plainLeft >= 2 && plain.indexOf(leftSaid) == plain.lastIndexOf(leftSaid) && plain.indexOf(leftSaid) > plain.indexOf("\nNot checked\n")
                 && plain.endsWith("\n") && plain.substring(plain.indexOf(leftSaid)).strip().lines().count() == 1
                 && plain.contains(plainLeft + " copies the check made of the repository; what is left is in the temporary folder: "));
+        java.util.List<String> named = java.util.Arrays.asList(plain.substring(plain.indexOf("what is left is in the temporary folder: ") + "what is left is in the temporary folder: ".length())
+                .strip().lines().findFirst().orElse("").split(", "));
+        check("abstract: and names them in order, so that two runs that leave the same copies say the same", named.size() == plainLeft
+                && named.equals(named.stream().sorted().toList()));
         write(h, "lt/new.t", "idle: pass\n");
         String hook;
         int hookCode, hookLeft;

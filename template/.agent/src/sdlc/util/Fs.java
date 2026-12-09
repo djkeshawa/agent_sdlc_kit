@@ -117,7 +117,7 @@ public final class Fs {
         }
     }
 
-    // A seam of the self tests: asked before each delete, it may refuse it (false), or throw, as a file system may.
+    // A seam of the self tests: asked before each delete, in its place, it may refuse it (false), or throw, as a file system may.
     private static java.util.function.Predicate<Path> deleting = p -> true;
 
     public static void deleting(java.util.function.Predicate<Path> seam) {
@@ -143,8 +143,8 @@ public final class Fs {
             OVER.incrementAndGet();
             throw new IllegalStateException("more than " + cap + " deletes in one removal");
         }
-        if (!deleting.test(p)) return false;
         try {
+            if (!deleting.test(p)) return false;
             Files.deleteIfExists(p);
             return true;
         } catch (IOException | RuntimeException e) {
