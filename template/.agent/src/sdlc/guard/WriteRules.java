@@ -483,6 +483,19 @@ final class WriteRules {
         if (name.equals("corepack") && Set.of("enable", "disable").contains(sub) || name.equals("corepack") && sub.equals("install") && (args.contains("-g") || args.contains("--global"))) {
             return Decision.ask("`corepack " + sub + "` changes the programs in the folder node is installed in, outside the repository. Approve only if that is meant.");
         }
+        // a program installed for the user (~/go/bin, ~/.cargo/bin, ~/.local/bin, ~/.gem), outside the repository, where it then runs as a command
+        if (name.equals("go") && sub.equals("install") && !args.contains("-n")
+                || name.equals("cargo") && Set.of("install", "uninstall").contains(sub) && !args.contains("--list")
+                || name.equals("pipx") && Set.of("install", "upgrade", "upgrade-all", "inject", "uninject", "reinstall", "reinstall-all", "uninstall", "uninstall-all",
+                        "runpip", "install-all", "pin", "unpin").contains(sub)
+                || name.equals("uv") && sub.equals("tool") && Set.of("install", "upgrade", "uninstall").contains(sub2)
+                || name.equals("gem") && Set.of("install", "i", "uninstall", "update", "pristine", "cleanup").contains(sub)
+                || Set.of("dotnet", "deno").contains(name) && Set.of("tool", "install", "uninstall").contains(sub)
+                    && (args.contains("-g") || args.contains("--global") || args.stream().anyMatch(a -> a.startsWith("--tool-path")))) {
+            return Decision.ask("`" + name + " " + String.join(" ", words.subList(0, Math.min(words.size(), name.equals("uv") ? 2 : 1))) + "` installs or removes a "
+                    + "program in the home folder (~/go/bin, ~/.cargo/bin, ~/.local/bin, ~/.gem), outside the repository, where it then runs as a command. Approve only if "
+                    + "that is meant.");
+        }
         if (name.equals("go") && sub.equals("telemetry") && words.size() > 1) {
             return Decision.ask("`go telemetry " + sub2 + "` changes go's own settings in the home folder. Approve only if that is meant.");
         }

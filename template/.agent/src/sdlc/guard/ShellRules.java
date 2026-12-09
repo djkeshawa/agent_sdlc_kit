@@ -511,6 +511,32 @@ public final class ShellRules {
             return Decision.ask("`shopt` changes how the shell matches patterns or reads names (extglob, nocaseglob, globstar, cdable_vars, ...), which the guard does "
                     + "not follow. Approve only if no guardrail file can match.");
         }
+        // NAME[i]=value sets NAME as NAME=value does (PATH[0]=x sets PATH) and BASH_ALIASES[x], BASH_CMDS[x] make a command name run
+        // another program; the guard reads such a word as a command name. A plain array of the line's own (files[0]=x) is free.
+        Decision element = element(c.cmd(), args.isEmpty());
+        if (element != null) return element;
+        if (Set.of("declare", "typeset", "local", "export", "readonly", "read", "mapfile", "readarray").contains(name)) {
+            for (String a : args) {
+                Decision d = a.startsWith("-") ? null : element(a, true);
+                if (d == null && !a.startsWith("-") && a.matches("^BASH_(ALIASES|CMDS)([=+\\[].*)?$")) d = element(a + "[x]=", false);
+                if (d != null) return d;
+            }
+        }
+        // hash -p PATH NAME makes NAME run PATH for the rest of the line, as an alias would; -r, -d, -t and -l only clear or show
+        // the table. A word the shell fills in may be -p, so it fails closed.
+        if (name.equals("enable") && args.stream().anyMatch(a -> a.startsWith("-") && !a.startsWith("--") && a.contains("f"))) {
+            return Decision.ask("`enable -f` loads a shared library into the shell, which runs its code. Approve only if you know the library.");
+        }
+        if (name.equals("hash")) {
+            boolean ends = false;
+            for (String a : args) {
+                if (!ends && a.equals("--")) { ends = true; continue; }
+                if (!ends && a.startsWith("-") && !a.substring(1).matches("[rdtl]+") || a.contains("$") || a.contains("`")) {
+                    return Decision.ask("`hash " + sdlc.util.SafeOut.oneLine(a) + "` may make a command name run another program, which the guard does not follow. "
+                            + "Run the program by its own name.");
+                }
+            }
+        }
         if (Set.of("declare", "typeset", "local").contains(name) && args.stream().anyMatch(a -> a.startsWith("-") && !a.startsWith("--") && a.contains("n"))) {
             return Decision.ask("`" + name + " -n` makes a name stand for another, which the guard does not follow. Use the name itself.");
         }
@@ -525,6 +551,17 @@ public final class ShellRules {
             }
         }
         return null;
+    }
+
+    private static final Pattern ELEMENT = Pattern.compile("^([A-Za-z_][A-Za-z0-9_]*)\\[.*\\]\\+?=.*$", Pattern.DOTALL);
+
+    private static Decision element(String word, boolean alone) {
+        Matcher m = ELEMENT.matcher(word);
+        if (!m.matches()) return null;
+        String base = m.group(1);
+        if (alone && base.matches("^[a-z][a-z0-9]*(_[a-z0-9]+)?$") && !base.endsWith("_proxy")) return null;
+        return Decision.ask("`" + sdlc.util.SafeOut.oneLine(base) + "[...]=` sets " + (base.startsWith("BASH_") ? "what a command name runs" : "a variable the shell or a "
+                + "program reads") + ", in a form the guard does not follow. Set it plainly (NAME=value), or run the program by its own name.");
     }
 
     // What a wrapper's own options do: env -C runs the command in another folder and env -S splits a word into a command, which

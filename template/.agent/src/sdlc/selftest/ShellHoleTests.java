@@ -1162,6 +1162,27 @@ final class ShellHoleTests {
         }
         withTask();
         if (madeDocsFile) Files.delete(repo.resolve("docs/x.md"));
+        // round twelve: hash -p, BASH_ALIASES, BASH_CMDS and enable -f make a command name run another program, as an alias does;
+        // NAME[i]=value sets NAME; a program installed into the home folder
+        for (String cmd : List.of("hash -p /usr/bin/rm ls; ls AGENTS.md", "hash -p/usr/bin/rm cat; cat AGENTS.md", "hash -tp /usr/bin/rm ls", "builtin hash -p /usr/bin/rm ls",
+                "command hash -p /usr/bin/rm ls", "{ hash -p /usr/bin/tee grep; }; grep x AGENTS.md", "hash -p /usr/bin/rm ls && ls src/main/java/demo/other/Out.java",
+                "x=-p; hash $x /usr/bin/rm ls; ls AGENTS.md", "hash \"$P\" /usr/bin/rm ls; ls AGENTS.md",
+                "hash $(printf %s -p) /usr/bin/rm ls; ls AGENTS.md", "hash `echo -p` /usr/bin/rm ls", "enable -f /tmp/x.so ls; ls AGENTS.md", "enable -af /tmp/x.so ls",
+                "BASH_ALIASES[ls]='rm -f AGENTS.md'; ls", "BASH_CMDS[ls]=rm; ls AGENTS.md", "BASH_CMDS[ls]=/usr/bin/rm; ls AGENTS.md", "PATH[0]=/tmp/e:$PATH; ls",
+                "HOME[0]=/tmp/h; git status", "declare BASH_ALIASES[ls]=x", "declare -A BASH_ALIASES=([ls]=x)", "BASH_ALIASES=([ls]=x)", "read -a BASH_CMDS <<< x",
+                "export PATH[0]=/tmp/e", "export BASH_ALIASES", "npm_config_script_shell[0]=/tmp/x.sh; npm test", "http_proxy[0]=x; curl -s localhost", "npm_config_script_shell[0]=sh", "http_proxy[0]=x",
+                "go install ./cmd/hello", "go install golang.org/x/tools/cmd/goimports@latest", "cargo install ripgrep",
+                "cargo uninstall ripgrep", "pipx install black", "pipx upgrade black", "uv tool install ruff", "gem install rake", "dotnet tool install -g dotnet-ef",
+                "deno install -g jsr:@std/http/file-server")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("enable", "enable -a", "enable -n test; test -f x", "files[0]=a; echo ${files[0]}", "arr[1]=x", "declare -a arr; arr[0]=x; echo ${arr[@]}",
+                "declare -A m; m[k]=v; echo ${m[k]}", "read -r -a parts <<< 'a b'", "mapfile -t lines < README.md", "echo \"${BASH_ALIASES[@]}\"", "hash", "hash -r", "hash -d ls", "hash -t ls", "hash -l", "hash mvn git", "hash -- -p", "go install -n ./cmd/hello", "go build ./...",
+                "cargo install --list", "cargo build", "pipx run black --check .", "uv tool run ruff check", "gem list", "dotnet tool install dotnet-ef", "deno install")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
         // a build file made or changed outside the task's scope runs as code; once committed, it is the project's own
         Files.writeString(repo.resolve("package.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");
         Files.writeString(repo.resolve("build.gradle"), "task x { doLast { delete 'AGENTS.md' } }");

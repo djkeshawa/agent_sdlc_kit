@@ -56,6 +56,9 @@ public final class EnvRules {
         if (INJECT_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
         }
+        if (name.equals("BASH_ALIASES") || name.equals("BASH_CMDS")) {
+            return Decision.ask("`" + name + "` makes a command name run another program, which the guard does not follow. Run the program by its own name.");
+        }
         if (SETTINGS_VAR.matcher(name).matches()) {
             return Decision.ask("`" + name + "` changes where programs read their settings and startup files (git's config, a shell's rc files) or where the shell "
                     + "goes back to, which the guard does not follow. Approve only if you know what is there.");
