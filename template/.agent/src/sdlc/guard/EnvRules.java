@@ -198,9 +198,8 @@ public final class EnvRules {
         String v = value.trim().replaceAll("^[\"']|[\"']$", "");
         try {
             if (!v.contains("$") && !v.contains("`") && !ShellRules.filledIn(v)) {
-                String path = ShellRules.expandHome(v).replace('\\', '/');
-                boolean absolute = path.startsWith("/") || path.matches("^[A-Za-z]:/.*");
-                if (absolute && g.files.relative(path).startsWith("..") && new WriteRules(g).outsideTheProject(path + "/bin/java")) return null;
+                // a folder in the repository or a temporary one is no place outside the project
+                if (new WriteRules(g).outsideTheProject(ShellRules.expandHome(v).replace('\\', '/') + "/bin/java")) return null;
             }
         } catch (RuntimeException e) {
             // read as unclear below

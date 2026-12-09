@@ -192,7 +192,7 @@ final class RunRules {
     // that change its patterns (-O extglob), the commands tar, zip and man run (--to-command, -I, -TT, -P), and what python -m runs.
     Decision programFiles(ShellCommand c) {
         String name = c.name();
-        List<String> args = c.args();
+        List<String> args = c.plainArgs();
         Decision d = null;
         switch (name) {
             case "make", "gmake", "bmake" -> {

@@ -79,7 +79,7 @@ final class WriteRules {
             Decision d = gitPaths(args, targets, asks);
             if (d != null) return d;
         }
-        Decision other = otherWriters(name, args, targets, asks);
+        Decision other = otherWriters(name, args, c.plainArgs(), targets, asks);
         if (other != null) return other;
         outputs(name, args, targets, asks);
         // a name found on disk may hold a $; only a word of the command can be filled in by the shell
@@ -178,12 +178,12 @@ final class WriteRules {
             "compress", "uncompress", "lzip", "pigz", "unpigz");
     private static final Set<String> EDITORS = Set.of("ed", "red", "ex", "vi", "vim", "nvim", "view", "vimdiff", "nano", "emacs", "pico", "joe", "mcedit");
 
-    private Decision otherWriters(String name, List<String> args, List<String> targets, List<Decision> asks) {
+    private Decision otherWriters(String name, List<String> args, List<String> plain, List<String> targets, List<Decision> asks) {
         Decision gone = packedAway(name, args, targets, asks);
         if (gone != null) return gone;
         // python -m venv makes the folders it is given
-        if ((name.equals("python") || name.equals("python3")) && args.size() > 2 && args.get(0).equals("-m") && args.get(1).equals("venv")) {
-            for (String dir : operands(args.subList(2, args.size()), "", Set.of("--prompt"))) targets.add(dir + "/pyvenv.cfg");
+        if ((name.equals("python") || name.equals("python3")) && plain.size() > 2 && plain.get(0).equals("-m") && plain.get(1).equals("venv")) {
+            for (String dir : operands(plain.subList(2, plain.size()), "", Set.of("--prompt"))) targets.add(dir + "/pyvenv.cfg");
         }
         // uv venv and virtualenv make the folder they are given (uv: .venv when none)
         // uv's own options may come first (uv --directory DIR venv), and --directory/--project move the folder the names are read from
@@ -191,9 +191,9 @@ final class WriteRules {
         String uvDir = null;
         if (name.equals("uv")) {
             Set<String> uvValued = Set.of("--directory", "--project", "--cache-dir", "--config-file", "--color", "--python", "-p", "--allow-insecure-host");
-            for (int k = 0; k < args.size(); k++) {
-                String a = args.get(k);
-                if (a.equals("--directory") || a.equals("--project")) uvDir = k + 1 < args.size() ? args.get(k + 1) : uvDir;
+            for (int k = 0; k < plain.size(); k++) {
+                String a = plain.get(k);
+                if (a.equals("--directory") || a.equals("--project")) uvDir = k + 1 < plain.size() ? plain.get(k + 1) : uvDir;
                 else if (a.startsWith("--directory=") || a.startsWith("--project=")) uvDir = a.substring(a.indexOf('=') + 1);
                 if (uvValued.contains(a)) k++;
                 else if (!a.startsWith("-")) {
@@ -205,7 +205,7 @@ final class WriteRules {
         boolean uvVenv = venvAt >= 0;
         if (uvVenv || name.equals("virtualenv")) {
             // --seed, --clear, --relocatable, --system-site-packages, --allow-existing and their kin take no value
-            List<String> dirs = new ArrayList<>(operands(args.subList(uvVenv ? venvAt + 1 : 0, args.size()), uvVenv ? "pf" : "p", Set.of("--prompt", "--python",
+            List<String> dirs = new ArrayList<>(operands(plain.subList(uvVenv ? venvAt + 1 : 0, plain.size()), uvVenv ? "pf" : "p", Set.of("--prompt", "--python",
                     "--index-url", "--extra-index-url", "--find-links", "--cache-dir", "--directory", "--project", "--config-file", "--link-mode", "--index-strategy",
                     "--keyring-provider", "--exclude-newer", "--color", "--allow-insecure-host", "--activators", "--creator", "--discovery", "--app-data",
                     "--extra-search-dir", "--pip", "--setuptools", "--wheel", "--seeder")));

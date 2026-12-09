@@ -1300,10 +1300,11 @@ final class ShellHoleTests {
                 "npm i -g=true x", "npm link --global=true", "pnpm add --global=yes x", "uv venv --seed ~/.venv-x", "uv venv --clear ~/v", "uv venv --relocatable ~/v",
                 "uv --directory ~ venv", "uv --directory=/root venv", "uv venv --directory ~ x", "uv --project ~ venv", "virtualenv --clear ~/v", "virtualenv --no-seed ~/v",
                 "JAVA_HOME=/tmp/jdk mvn -q -version", "export JAVA_HOME=/tmp/jdk; mvn -q test", "JAVA_HOME=target/jdk gradle -q help", "JAVA_HOME=./jdk mvn -q test", "JAVA_HOME=" + repo.toString().replace('\\', '/') + "/jdk mvn -q test",
-                "JAVACMD=/tmp/jdk/bin/java mvn -q test", "JAVA_HOME=\"$PWD/jdk\" mvn -q test", "M2_HOME=/var/tmp/m mvn -q test", "read -r JAVA_HOME <<< /tmp/jdk",
+                "JAVACMD=/tmp/jdk/bin/java mvn -q test", "JAVA_HOME=\"$PWD/jdk\" mvn -q test", "M2_HOME=/var/tmp/m mvn -q test", "read -r JAVA_HOME <<< /tmp/jdk", "read -r JAVACMD <<< /tmp/jdk/bin/java", "JAVA_HOME=jdk mvn -q test",
                 "pytest -q /tmp/sdlc-selftest-t/test_x.py", "python3 -m pytest -q /tmp/sdlc-selftest-t/test_x.py", "pytest --rootdir /tmp/sdlc-selftest-t",
                 "pytest -c /tmp/sdlc-selftest-t/pytest.ini", "pytest ../t/test_x.py::test_a", "python3 -m unittest discover -s /tmp/sdlc-selftest-t",
-                "cd /tmp && pytest -q", "cd /tmp && python3 -m pytest")) {
+                "cd /tmp && pytest -q", "cd /tmp && python3 -m pytest", "pytest -q /tmp/sdlc-selftest-t/test_x.py 2>/dev/null", "uv venv ~/v 2>/dev/null",
+                "pytest /tmp/sdlc-selftest-t/test_x.py < /dev/null", "go test /tmp/sdlc-selftest-t/... > /tmp/sdlc-o.txt", "pip wheel /tmp/sdlc-selftest-t 2>/dev/null")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
@@ -1313,7 +1314,12 @@ final class ShellHoleTests {
                 "JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -q test", "JAVA_HOME=/opt/jdk-21 ./mvnw -q test", "JAVA_HOME=~/.sdkman/candidates/java/21 mvn -q test",
                 "pytest", "pytest -q", "pytest tests", "pytest -q tests/test_x.py::test_a", "pytest -k 'pay and not slow' -m unit tests", "pytest --basetemp=/tmp/sdlc-pt",
                 "pytest --junitxml /tmp/sdlc-r.xml -q", "pytest -o cache_dir=/tmp/sdlc-c", "pytest -p no:cacheprovider", "pytest -c pytest.ini", "pytest --rootdir=. -x",
-                "python3 -m pytest -q tests", "python3 -m unittest discover -s tests", "python3 -m unittest -v")) {
+                "python3 -m pytest -q tests", "python3 -m unittest discover -s tests", "python3 -m unittest -v",
+                // a redirection is the shell's, not a word of the program's: its target is no project, test or venv folder
+                "python3 -m pytest -q --co 2>/dev/null", "pytest -q > /tmp/sdlc-out.txt", "pytest -q < /dev/null", "go test ./... 2>/dev/null",
+                "go test ./... > /tmp/sdlc-go.txt", "go test ./... < /dev/null", "pip download requests -d /tmp/sdlc-d > /tmp/sdlc-log.txt",
+                "pip wheel -w /tmp/sdlc-w requests 2>/dev/null", "npm install > /tmp/sdlc-npm.txt", "uv venv 2>/dev/null", "python3 -m venv .venv 2>/dev/null",
+                "virtualenv .venv > /tmp/sdlc-v.txt")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }

@@ -15,6 +15,19 @@ record ShellCommand(List<String> raw, List<String> words) {
         return words.subList(1, words.size());
     }
 
+    private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&|<&|<<<|<<-?|<)$");
+
+    // The words after the name less the shell's redirections and their targets (2> /dev/null, > out.txt), and /dev/null, which is
+    // no program's code or project (the words keep the file of `< FILE` without its `<`).
+    List<String> plainArgs() {
+        List<String> args = args(), out = new java.util.ArrayList<>();
+        for (int k = 0; k < args.size(); k++) {
+            if (REDIRECT.matcher(args.get(k)).matches()) k++;
+            else if (!args.get(k).equals("/dev/null")) out.add(args.get(k));
+        }
+        return out;
+    }
+
     String firstArg() {
         return words.size() > 1 ? words.get(1) : "";
     }
