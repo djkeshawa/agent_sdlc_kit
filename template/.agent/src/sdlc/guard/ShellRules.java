@@ -199,8 +199,9 @@ public final class ShellRules {
             String w = c.get(at);
             if (FOLDER_CHANGES.contains(baseName(w))) moves = true;
             if (w.equals("function") && at + 1 < c.size()) functions.add(c.get(at + 1).replaceFirst("\\(\\)$", ""));
-            else if (c.size() == at + 1 && k + 1 < commands.size() && !commands.get(k + 1).isEmpty() && Set.of("{", "(").contains(commands.get(k + 1).get(0))
-                    && Pattern.compile("(^|[^A-Za-z0-9_$.:-])" + Pattern.quote(w) + "\\s*\\(\\s*\\)").matcher(line).find()) functions.add(w);
+            // NAME() takes any compound command for its body ({ }, ( ), if, for, while, case, (( )), [[ ]]), on the same line or the next;
+            // the words read it as a command of the one word NAME, so that word with "()" after it on the line is a definition
+            else if (c.size() == at + 1 && Pattern.compile("(^|[^A-Za-z0-9_$.:-])" + Pattern.quote(w) + "\\s*\\(\\s*\\)").matcher(line).find()) functions.add(w);
             if (w.equals("trap")) {
                 List<String> args = c.subList(at + 1, c.size());
                 int i = 0;

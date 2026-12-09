@@ -1480,7 +1480,10 @@ final class ShellHoleTests {
                 "pytest -q --basetemp=$HOME/.config", "pytest -q --basetemp src/main/java/demo/pay", "pytest -q -o cache_dir=$HOME/.config", "pytest -q --override-ini=cache_dir=.github",
                 "python3 -m pytest -q --report-log=AGENTS.md", "pytest -q --cov-report=xml:$HOME/.bashrc", "pytest -q --junitxml=src/main/java/demo/other/Out.java",
                 "HISTFILE=$HOME/.bashrc; history -w", "HISTFILE=src/main/java/demo/other/Out.java; history -a", "history -w",
-                "trap -- 'cd ~' DEBUG; echo x >> .bashrc", "pytest -q -ocache_dir=$HOME/.config", "python3 -m pytest -q --junitxml=$HOME/.gitconfig")) {
+                "trap -- 'cd ~' DEBUG; echo x >> .bashrc", "pytest -q -ocache_dir=$HOME/.config", "python3 -m pytest -q --junitxml=$HOME/.gitconfig",
+                "f() if true; then echo x > Out.java; fi; cd src/main/java/demo/other && f", "f()\nif true; then echo x > Out.java; fi\ncd src/main/java/demo/other && f",
+                "f() (( 1 )); echo x > Out.java; cd src/main/java/demo/other && f", "f() [[ 1 ]]; cd src/main/java/demo/other && f",
+                "pwd() if true; then echo src/main/java/demo/other; fi; cd \"$(pwd)\"; echo x > Out.java", "pwd() (echo src/main/java/demo/other); cp README.md \"$(pwd)/Out.java\"")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
@@ -1492,6 +1495,13 @@ final class ShellHoleTests {
                 check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
             }
             asked("a function named as a program on the path", "mktemp(){ :; }; mktemp", "runs in place of the command");
+            // round twenty-one: NAME() with a body other than { } (if, for, while, ( ), (( )), [[ ]], or on the next line)
+            for (String cmd : List.of("mktemp() if true; then echo .codex/config.toml; fi; f=$(mktemp); echo x > \"$f\"", "mktemp() (echo AGENTS.md); f=$(mktemp); echo x >> \"$f\"",
+                    "mktemp() for x in src/main/java/demo/other/Out.java; do echo $x; done; f=$(mktemp); echo x > \"$f\"",
+                    "mktemp ( ) while false; do :; done; f=$(mktemp); echo x > \"$f\"", "mktemp()\nif true; then echo .github/x; fi\nf=$(mktemp); echo x > \"$f\"")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
         } finally {
             Trusted.env = before;
         }
@@ -1500,7 +1510,8 @@ final class ShellHoleTests {
         asked("history -w with no file", "history -w", "$HISTFILE");
         for (String cmd : List.of("f(){ mvn -q test; }; f", "function build { mvn -q verify; }; build", "trap 'echo done' EXIT; mvn -q test", "trap 'rm -f target/x' EXIT; mvn -q test",
                 "trap - EXIT", "pytest -q --junitxml=target/r.xml", "pytest -q --basetemp=/tmp/pyt", "pytest -q --basetemp=target/pt", "pytest -q --cov-report=html:target/cov",
-                "python3 -m pytest -q -o cache_dir=target/pc", "pytest -q -o log_cli=true", "history -w target/h.txt", "history 20", "cd src && git status")) {
+                "python3 -m pytest -q -o cache_dir=target/pc", "pytest -q -o log_cli=true", "history -w target/h.txt", "history 20", "cd src && git status",
+                "build() if [ -f pom.xml ]; then mvn -q verify; fi; build", "echo \"$(date)\" > target/when.txt", "git log --format='%h f()' -1")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
