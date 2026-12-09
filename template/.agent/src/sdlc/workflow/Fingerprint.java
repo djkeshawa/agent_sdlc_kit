@@ -322,6 +322,10 @@ public final class Fingerprint {
     // edit before a commit leaves it): ident turns any text in it back into $Id$ on commit, so the build could read text the commit
     // does not hold.
     private static boolean gitIds(Run run, Path file, String blob) {
+        return gitIds(run, run.real(), file, blob);
+    }
+
+    private static boolean gitIds(Run run, Map<String, String> env, Path file, String blob) {
         if (file == null) return false;
         byte[] b;
         try {
@@ -342,7 +346,7 @@ public final class Fingerprint {
         }
         if (other.isEmpty()) return true;
         if (other.size() > 64) return false;
-        Proc.Raw c = git(run, run.real(), (String.join("\n", other) + "\n").getBytes(StandardCharsets.US_ASCII), "cat-file", "--batch-check");
+        Proc.Raw c = git(run, env, (String.join("\n", other) + "\n").getBytes(StandardCharsets.US_ASCII), "cat-file", "--batch-check");
         if (c.code() != 0) return false;
         String[] lines = new String(c.out(), StandardCharsets.US_ASCII).split("\n");
         if (lines.length != other.size()) return false;
@@ -447,7 +451,7 @@ public final class Fingerprint {
                 if (entry[0] == 'S') skipped.put(name, stage);
             }
         }
-        if (!sparse(run, skipped)) return unknown("git could not say which files the sparse checkout leaves out");
+        if (!sparse(run, run.real(), Ctx.root, skipped)) return unknown("git could not say which files the sparse checkout leaves out");
         Map<String, String> empty = new HashMap<>(run.mine());
         empty.put("GIT_INDEX_FILE", own.resolve("none").toString());
         Proc.Raw all = git(run, empty, null, "ls-files", "-z", "-o", "--exclude-per-directory=.gitignore");
@@ -571,9 +575,9 @@ public final class Fingerprint {
     // Keeps of the skip-worktree files only those a sparse checkout leaves out: the bit alone (git update-index --skip-worktree) is
     // no sparse checkout, and a file its rules take in was in the work tree for the build. git 2.41 and newer say which by the rules;
     // an older git keeps them all while the sparse checkout is on. False where git cannot say.
-    private static boolean sparse(Run run, TreeMap<byte[], String> skipped) {
+    private static boolean sparse(Run run, Map<String, String> env, Path base, TreeMap<byte[], String> skipped) {
         if (skipped.isEmpty()) return true;
-        Proc.Raw c = git(run, run.real(), null, "config", "-z", "--type=bool", "--get-regexp", "^core\\.sparsecheckout(cone)?$");
+        Proc.Raw c = git(run, env, null, "config", "-z", "--type=bool", "--get-regexp", "^core\\.sparsecheckout(cone)?$");
         Map<String, String> on = new HashMap<>();
         for (byte[] entry : split(c.out())) {
             String e = new String(entry, StandardCharsets.UTF_8);
@@ -585,12 +589,12 @@ public final class Fingerprint {
             skipped.clear();
             return true;
         }
-        Proc.Raw f = git(run, run.real(), null, "rev-parse", "--git-path", "info/sparse-checkout");
+        Proc.Raw f = git(run, env, null, "rev-parse", "--git-path", "info/sparse-checkout");
         String rules = new String(f.out(), StandardCharsets.UTF_8).strip();
         if (f.code() != 0 || rules.isEmpty() || rules.contains("\n")) return false;
         Path file;
         try {
-            file = Ctx.root.resolve(rules).toAbsolutePath();
+            file = base.resolve(rules).toAbsolutePath();
         } catch (java.nio.file.InvalidPathException e) {
             return false;
         }
@@ -599,10 +603,11 @@ public final class Fingerprint {
             return true;
         }
         // The rules as git sparse-checkout list gives them: in cone mode the folders, which is what check-rules --cone reads.
-        Proc.Raw listed = git(run, run.real(), null, "sparse-checkout", "list");
+        Proc.Raw listed = git(run, env, null, "sparse-checkout", "list");
         if (listed.code() != 0) return false;
-        Path given = run.own().resolve("sparse-rules");
+        Path given;
         try {
+            given = Files.createTempFile(run.own(), "sparse", ".rules");
             Files.write(given, listed.out());
         } catch (IOException e) {
             return false;
@@ -661,7 +666,8 @@ public final class Fingerprint {
             Files.writeString(g.resolve("objects/info/alternates"), Ctx.root.resolve(objects).toAbsolutePath() + "\n");
             Files.writeString(g.resolve("HEAD"), "ref: refs/heads/fingerprint\n");
             Files.writeString(g.resolve("config"), OWN_CONFIG);
-            Files.writeString(g.resolve("info/attributes"), "* -filter -ident -working-tree-encoding\n");
+            // git's own conversions (ident, working-tree-encoding) as the commit's .gitattributes give them; no filter program.
+            Files.writeString(g.resolve("info/attributes"), "* -filter\n");
             mine = ownEnv(g);
         } catch (IOException | RuntimeException e) {
             return "unknown";
@@ -708,14 +714,51 @@ public final class Fingerprint {
             if (dirt.startsWith("unknown")) return dirt;
             if (!at.equals(f[1]) || !dirt.equals("0")) nested.add(at + " " + dirt + "\t" + GitQuote.name(name));
         }
+        Map<byte[], String> blobs = new TreeMap<>(Arrays::compareUnsigned);
+        for (byte[] entry : split(held.out())) {
+            int tab = indexOf(entry, (byte) '\t', 0);
+            String[] f = new String(entry, 0, tab, StandardCharsets.US_ASCII).split(" ");
+            if (f[0].startsWith("100")) blobs.put(Arrays.copyOfRange(entry, tab + 1, entry.length), f[1]);
+        }
+        // A file the submodule's own sparse checkout leaves out of its work tree counts as its commit holds it, as in the repository.
+        if (!changed.isEmpty()) {
+            Proc.Raw own = git(run, sub, null, "ls-files", "-z", "-s", "-t");
+            if (own.code() != 0) return "unknown";
+            TreeMap<byte[], String> skipped = new TreeMap<>(Arrays::compareUnsigned);
+            for (byte[] entry : split(own.out())) {
+                int tab = indexOf(entry, (byte) '\t', 0);
+                if (tab < 2 || entry[0] != 'S') continue;
+                byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+                if (changed.contains(name)) skipped.put(name, new String(entry, 2, tab - 2, StandardCharsets.US_ASCII));
+            }
+            if (!skipped.isEmpty() && !sparse(run, sub, dir, skipped)) return "unknown";
+            for (Map.Entry<byte[], String> e : skipped.entrySet()) {
+                String[] stage = e.getValue().split(" ");
+                Path file = path(dir, e.getKey());
+                if (stage.length > 1 && stage[1].equals(blobs.get(e.getKey())) && file != null
+                        && !Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) changed.remove(e.getKey());
+            }
+        }
+        // ident: git takes any text in an expanded $Id$ for $Id$, so each must be one a checkout writes, as in the repository.
+        List<byte[]> same = new ArrayList<>();
+        for (byte[] name : blobs.keySet()) if (!changed.contains(name)) same.add(name);
+        if (!same.isEmpty()) {
+            ByteArrayOutputStream ask = new ByteArrayOutputStream();
+            for (byte[] name : same) {
+                ask.writeBytes(name);
+                ask.write(0);
+            }
+            Proc.Raw a = git(run, mine, ask.toByteArray(), "check-attr", "-z", "--stdin", "ident");
+            List<byte[]> parts = split0(a.out());
+            if (a.code() != 0 || parts.size() < 3 * same.size()) return "unknown";
+            for (int k = 0; k + 2 < parts.size(); k += 3) {
+                byte[] name = parts.get(k);
+                if (new String(parts.get(k + 2), StandardCharsets.UTF_8).equals("set") && blobs.containsKey(name)
+                        && !gitIds(run, sub, path(dir, name), blobs.get(name))) changed.add(name);
+            }
+        }
         // A Git LFS file whose commit holds a pointer to exactly its bytes, where the commit's .gitattributes give it filter=lfs.
         if (!changed.isEmpty()) {
-            Map<byte[], String> blobs = new TreeMap<>(Arrays::compareUnsigned);
-            for (byte[] entry : split(held.out())) {
-                int tab = indexOf(entry, (byte) '\t', 0);
-                String[] f = new String(entry, 0, tab, StandardCharsets.US_ASCII).split(" ");
-                if (f[0].startsWith("100")) blobs.put(Arrays.copyOfRange(entry, tab + 1, entry.length), f[1]);
-            }
             List<byte[]> held2 = new ArrayList<>();
             for (byte[] name : changed) if (blobs.containsKey(name)) held2.add(name);
             if (!held2.isEmpty()) {
@@ -728,7 +771,7 @@ public final class Fingerprint {
                 try {
                     Files.writeString(g.resolve("info/attributes"), "");
                     a = git(run, mine, ask.toByteArray(), "check-attr", "-z", "--stdin", "filter");
-                    Files.writeString(g.resolve("info/attributes"), "* -filter -ident -working-tree-encoding\n");
+                    Files.writeString(g.resolve("info/attributes"), "* -filter\n");
                 } catch (IOException e) {
                     return "unknown";
                 }

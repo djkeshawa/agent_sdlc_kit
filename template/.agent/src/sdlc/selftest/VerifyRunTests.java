@@ -682,6 +682,42 @@ final class VerifyRunTests {
         check("verify run: a Git LFS file in a submodule that holds the bytes its pointer names counts as its commit, other bytes and a file without filter=lfs do not ("
                 + lfsMessage + ")", lfs.equals(lfsBase) && !lfs.startsWith("unknown") && lfsPush && !lfsOther.equals(lfs) && !lfsOther.startsWith("unknown")
                 && !unfiltered.equals(lfs) && !unfiltered.startsWith("unknown"));
+        // git's own conversions in a submodule (ident, working-tree-encoding) and its own sparse checkout: an honest checkout is clean,
+        // and text git's ident drops on commit is not.
+        write(lib, ".gitattributes", "*.id ident\n*.u16 working-tree-encoding=UTF-16LE\n");
+        write(lib, "v.id", "$Id$\n");
+        Files.write(lib.resolve("w.u16"), "wide\n".getBytes(StandardCharsets.UTF_16LE));
+        write(lib, "far.txt", "far\n");
+        git(lib, "add", ".gitattributes", "v.id", "w.u16", "far.txt");
+        staged(lib, "conversions");
+        for (String f : java.util.List.of("v.id", "w.u16")) Files.delete(lib.resolve(f));
+        git(lib, "checkout", "-q", "--", "v.id", "w.u16");
+        boolean expanded = Files.readString(lib.resolve("v.id")).startsWith("$" + "Id: ");
+        boolean wide = Files.size(lib.resolve("w.u16")) == 10;
+        String convCommit = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
+        git(repo, "update-index", "--cacheinfo", "160000," + convCommit + ",lib");
+        String converted = lineOf(Verify.print(), "lib");
+        String checkedOutId = Files.readString(lib.resolve("v.id"));
+        write(lib, "v.id", "$" + "Id: text the commit drops $\n");
+        String forged = lineOf(Verify.print(), "lib");
+        Files.writeString(lib.resolve("v.id"), checkedOutId);
+        git(lib, "config", "core.sparseCheckout", "true");
+        Files.writeString(lib.resolve(".git/info/sparse-checkout"), "/*\n!/far.txt\n");
+        git(lib, "update-index", "--skip-worktree", "far.txt");
+        Files.delete(lib.resolve("far.txt"));
+        String sparseSub = lineOf(Verify.print(), "lib");
+        git(lib, "config", "--unset", "core.sparseCheckout");
+        String bitOnly = lineOf(Verify.print(), "lib");
+        git(lib, "update-index", "--no-skip-worktree", "far.txt");
+        Files.delete(lib.resolve(".git/info/sparse-checkout"));
+        git(lib, "checkout", "-q", "--", "far.txt");
+        git(lib, "checkout", "-q", good);
+        git(repo, "update-index", "--cacheinfo", "160000," + good + ",lib");
+        boolean rules = sdlc.util.Proc.runWithInput(lib, "", 30, "git", "sparse-checkout", "check-rules", "--no-cone", "--rules-file", "/dev/null").code() != 129;
+        check("verify run: a submodule with ident and working-tree-encoding checked out by git, and a file its own sparse checkout leaves out, "
+                + "is clean; text in its $Id$ git drops on commit, or the skip-worktree bit alone, is not (" + converted + " / " + forged + " / " + sparseSub
+                + " / " + bitOnly + ")", expanded && wide && converted.endsWith(" 0") && !forged.endsWith(" 0") && !forged.contains("unknown")
+                && (!rules || sparseSub.endsWith(" 0")) && !bitOnly.endsWith(" 0"));
         // A folder in the submodule its git cannot open: the print cannot be made, and the reason names the folder.
         Path shut = lib.resolve("vol");
         Files.createDirectories(shut);
@@ -782,6 +818,12 @@ final class VerifyRunTests {
         git(repo, "branch", "-q", "-D", "feature/PAY-4-lib");
         git(repo, "update-ref", "refs/remotes/origin/develop", develop);
         delete(lib);
+    }
+
+    // The print's line of a name, or what made the print unknown.
+    private static String lineOf(sdlc.workflow.Fingerprint.Print p, String name) {
+        if (!p.known()) return "unknown: " + p.problem();
+        return String.valueOf(p.lines().get(name.getBytes(StandardCharsets.UTF_8)));
     }
 
     private static byte[] sha256(byte[] bytes) {
