@@ -422,8 +422,10 @@ final class WriteRules {
     private static final Set<String> NO_OUTPUT_VALUE = Set.of("strings", "nm", "hexdump", "hd", "uname", "lsof", "xargs", "pgrep", "pkill", "unzip", "cpio",
             "rsync", "tar", "bsdtar", "gtar", "zip", "jar", "ar", "7z", "7za", "7zr", "ssh-keygen", "mktemp", "git", "sort", "uniq", "xxd", "find", "patch", "free", "w", "who", "vdir", "dir");
     private static final Set<String> OUTPUT_OPTIONS = Set.of("-o", "--output", "--output-file", "--outfile", "--out", "-out", "-output", "-keyout", "--output-document",
-            "-outfile", "--log-file", "--logfile", "-MF");
-    private static final Set<String> OUTPUT_FOLDERS = Set.of("--generate-module-info", "--generate-open-module", "--outdir", "--output-dir", "--output-directory", "--out-dir", "-outdir", "--extract-media");
+            "-outfile", "--log-file", "--logfile", "-MF", "--tsbuildinfofile", "--generatecpuprofile", "--redirect-warnings", "--trace-event-file-pattern");
+    // long options are matched in lower case: tsc spells them --outFile, --outDir, --declarationDir (and takes any case)
+    private static final Set<String> OUTPUT_FOLDERS = Set.of("--generate-module-info", "--generate-open-module", "--outdir", "--output-dir", "--output-directory", "--out-dir", "-outdir", "--extract-media",
+            "--declarationdir", "--generatetrace", "--cpu-prof-dir", "--heap-prof-dir", "--diagnostic-dir", "--report-directory", "--report-dir", "--pack-destination", "--target-dir");
 
     private void outputs(String name, List<String> args, List<String> targets, List<Decision> asks) {
         Decision settings = settings(name, args);
@@ -558,12 +560,14 @@ final class WriteRules {
             }
         }
         if (JDK_TOOLS.contains(name)) jvmFiles(args, targets);
+        if (name.matches("^(gcc|g\\+\\+|cc|c\\+\\+|clang|clang\\+\\+)(-[0-9.]+)?$")) compilerFiles(args, targets);
         if (NO_OUTPUT_VALUE.contains(name) || NameRules.READERS.contains(name) || PACKERS.contains(name) || EDITORS.contains(name)) return;
         for (int k = 0; k < args.size(); k++) {
             String a = args.get(k);
             if (a.equals("--")) return;
             String flag = a.startsWith("--") && a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
-            boolean file = OUTPUT_OPTIONS.contains(flag), folder = OUTPUT_FOLDERS.contains(flag);
+            String key = flag.startsWith("--") ? flag.toLowerCase(java.util.Locale.ROOT) : flag;
+            boolean file = OUTPUT_OPTIONS.contains(key), folder = OUTPUT_FOLDERS.contains(key);
             String value = null;
             if ((file || folder) && !flag.equals(a)) value = a.substring(flag.length() + 1);
             else if ((file || folder) && k + 1 < args.size() && !args.get(k + 1).startsWith("-")) value = args.get(++k);
@@ -576,6 +580,27 @@ final class WriteRules {
             }
             if (value == null || value.isEmpty() || value.equals("-")) continue;
             targets.add(folder ? value.replaceAll("/+$", "") + "/out" : value);
+        }
+    }
+
+    // A C compiler's other files: the linker's map (-Wl,-Map=FILE, -Wl,-Map,FILE, -Xlinker -Map=FILE), and the prefix of its dumps,
+    // temporary and coverage files (-dumpdir PREFIX, -dumpbase NAME).
+    private static void compilerFiles(List<String> args, List<String> targets) {
+        // what the linker is given, in order: the parts of -Wl,A,B and the word after each -Xlinker
+        List<String> linker = new ArrayList<>();
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.startsWith("-Wl,")) linker.addAll(List.of(a.substring(4).split(",")));
+            else if (a.equals("-Xlinker") && k + 1 < args.size()) linker.add(args.get(++k));
+            else if ((a.equals("-dumpdir") || a.equals("-dumpbase")) && k + 1 < args.size()) {
+                String v = args.get(++k);
+                targets.add(a.equals("-dumpdir") ? v + "x.o" : v + ".x");
+            }
+        }
+        for (int i = 0; i < linker.size(); i++) {
+            String l = linker.get(i);
+            if (l.matches("^--?Map=.+$")) targets.add(l.substring(l.indexOf('=') + 1));
+            else if (l.matches("^--?Map$") && i + 1 < linker.size()) targets.add(linker.get(i + 1));
         }
     }
 

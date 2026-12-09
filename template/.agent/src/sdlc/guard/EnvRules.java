@@ -35,7 +35,8 @@ public final class EnvRules {
     // JVM options that write a file they name (a flight recording, a log, a heap dump, an archive) or read options from one
     static final Pattern JVM_FILES = Pattern.compile("(?i)^(-J)?(-XX:(StartFlightRecording|FlightRecorderOptions|HeapDumpPath|ErrorFile|LogFile|ReplayDataFile"
             + "|PerfDataSaveFile|ArchiveClassesAtExit|DumpLoadedClassList|SharedArchiveFile|CRaCCheckpointTo|VMOptionsFile|Flags)\\b|-Xlog:|-Xloggc:).*");
-    private static final Pattern TRACE_VAR = Pattern.compile("^(GIT_TRACE[A-Z0-9_]*|SSLKEYLOGFILE|GIT_REDACT_COOKIES_FILE)$");
+    // with the folders and files programs write their coverage, build output or warnings to
+    private static final Pattern TRACE_VAR = Pattern.compile("^(GIT_TRACE[A-Z0-9_]*|SSLKEYLOGFILE|GIT_REDACT_COOKIES_FILE|NODE_V8_COVERAGE|NODE_REDIRECT_WARNINGS|GOCOVERDIR|CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR)$");
     private static final Pattern NODE_INJECT = Pattern.compile("^(-r|--require|--import|--loader|--experimental-loader)(=.*)?$");
     private static final Pattern PROXY_VAR = Pattern.compile("(?i)^(https?_proxy|all_proxy)$");
     // the programs a build tool runs for each compile or each test: a bare name (sccache, clang) is an installed program; a path,
@@ -138,6 +139,11 @@ public final class EnvRules {
         if (name.equals("NODE_OPTIONS") && options.stream().anyMatch(o -> NODE_INJECT.matcher(o).matches())) {
             return Decision.deny("`NODE_OPTIONS` loads a script into every Node program the command starts.");
         }
+        if (name.equals("NODE_OPTIONS") && options.stream().anyMatch(o -> o.matches("^--(redirect-warnings|cpu-prof-dir|cpu-prof-name|heap-prof-dir|heap-prof-name|diagnostic-dir|report-directory|"
+                + "report-dir|report-filename|logfile|trace-event-file-pattern|test-reporter-destination|prof|cpu-prof|heap-prof|heapsnapshot-signal|heapsnapshot-near-heap-limit)(=.*)?$"))) {
+            return Decision.ask("`NODE_OPTIONS` gives every Node program the command starts an option that writes a file, which the guard does not check. "
+                    + "Give the option on the command line.");
+        }
         String build = buildEnvProblem(g.cfg, name, value);
         if (build != null) return Decision.deny(build);
         if (PROXY_VAR.matcher(name).matches() && !value.isBlank()) {
@@ -198,7 +204,7 @@ public final class EnvRules {
         } catch (RuntimeException e) {
             // read as unclear below
         }
-        return Decision.ask("`" + name + "=" + sdlc.util.SafeOut.oneLine(value) + "` makes the program write its trace to that file, which the guard does not check "
+        return Decision.ask("`" + name + "=" + sdlc.util.SafeOut.oneLine(value) + "` makes the program write its trace or output to that file or folder, which the guard does not check "
                 + "(it may be code outside the task, a guardrail file or a file in the home folder). Write it to build output or /tmp, or approve if you know the file.");
     }
 

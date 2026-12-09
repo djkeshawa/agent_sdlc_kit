@@ -1515,6 +1515,26 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round twenty-two: output options and variables the rules did not know: tsc's camelCase options, node's profile, report and
+        // warning files, NODE_V8_COVERAGE and its kin, npm pack's destination, cargo's target folder, a C compiler's linker map and dumps
+        for (String cmd : List.of("tsc --outFile ~/.bashrc x.ts", "tsc --outDir ~/.config/x x.ts", "tsc --outDir=src/main/java/demo/other x.ts", "tsc --incremental --tsBuildInfoFile ~/.bashrc x.ts",
+                "tsc --declaration --declarationDir ~/.config/d x.ts", "tsc --generateCpuProfile ~/.bashrc x.ts", "tsc --generateTrace .github x.ts", "tsc --OUTFILE AGENTS.md x.ts",
+                "node --redirect-warnings=$HOME/.bashrc src/main/java/demo/pay/w.js", "node --cpu-prof --cpu-prof-dir=$HOME/prof src/main/java/demo/pay/w.js",
+                "node --heap-prof --heap-prof-dir=src/main/java/demo/other src/main/java/demo/pay/w.js", "node --diagnostic-dir=$HOME/d --cpu-prof src/main/java/demo/pay/w.js",
+                "node --report-on-fatalerror --report-directory=$HOME/r src/main/java/demo/pay/w.js", "NODE_V8_COVERAGE=$HOME/cov node src/main/java/demo/pay/w.js",
+                "cd src/main/java/demo/pay && NODE_V8_COVERAGE=../other node w.js", "NODE_REDIRECT_WARNINGS=$HOME/.bashrc node src/main/java/demo/pay/w.js",
+                "NODE_OPTIONS=--redirect-warnings=$HOME/.bashrc node src/main/java/demo/pay/w.js", "GOCOVERDIR=$HOME/cov go version", "npm pack --pack-destination ~/p",
+                "cargo build --target-dir ~/t", "CARGO_TARGET_DIR=~/t cargo build", "gcc -Wl,-Map=$HOME/.bashrc -o /tmp/a /tmp/a.c", "gcc -o /tmp/a /tmp/a.c -Wl,-Map,$HOME/.profile",
+                "gcc -Xlinker -Map -Xlinker $HOME/.bashrc -o /tmp/a /tmp/a.c", "gcc -save-temps=obj -dumpdir $HOME/ -c /tmp/a.c -o /tmp/a.o", "gcc -fdump-tree-all -dumpbase $HOME/x -c /tmp/a.c")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("tsc --outDir target/js /tmp/p.ts", "tsc --noEmit -p tsconfig.json", "tsc --outFile /tmp/out.js /tmp/p.ts", "node --redirect-warnings=/tmp/w.txt --version",
+                "NODE_V8_COVERAGE=target/cov mvn -q test", "NODE_OPTIONS=--max-old-space-size=4096 node --version", "npm pack --pack-destination target", "cargo build --target-dir target/rs",
+                "CARGO_TARGET_DIR=/tmp/t cargo build", "gcc -o /tmp/p /tmp/p.c -Wl,-Map=/tmp/p.map", "gcc -c /tmp/p.c -o /tmp/p.o -dumpdir /tmp/", "GOCOVERDIR=/tmp/gc go version")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.
