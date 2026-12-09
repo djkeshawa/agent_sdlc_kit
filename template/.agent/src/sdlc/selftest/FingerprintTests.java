@@ -76,11 +76,12 @@ final class FingerprintTests {
         check("fingerprint: a renamed file with the same content moves it (mv In.java In2.java)", !renamed.equals(base) && base.equals(Verify.fingerprint()));
         boolean x = posix && sh(repo, "chmod +x " + PAY + "In.java");
         String mode = Verify.fingerprint();
-        sh(repo, "chmod -x " + PAY + "In.java");
+        if (x) sh(repo, "chmod -x " + PAY + "In.java");
         check("fingerprint: a file made executable moves it", !x || !mode.equals(base) && base.equals(Verify.fingerprint()));
         boolean link = posix && sh(repo, "ln -sfn Same.java " + PAY + "Link.java");
         String retarget = Verify.fingerprint();
-        sh(repo, "ln -sfn In.java " + PAY + "Link.java");
+        // Only where the link was made: git for Windows' ln -s copies the file, and the copy would move every print after it.
+        if (link) sh(repo, "ln -sfn In.java " + PAY + "Link.java");
         check("fingerprint: a link pointed at another file of the same content moves it", !link || !retarget.equals(base) && base.equals(Verify.fingerprint()));
         // Its bytes as they were: a checkout where git's system config turns line ends (Windows) wrote CRLF.
         sdlc.workflow.Fingerprint.Print before = Verify.print();
