@@ -14,6 +14,10 @@
 # test file of the change, as the check judges them (pass B), with round 6.
 # Chunk 1.11a alone: 3517 on 2026-12-08 as root in a container
 # with node and LANG=C.UTF-8, after the measurement of the changed lines (182 self
+# with the reason written here. 3544 on 2026-12-09: the 3517 below and 27 of gap G5 (a review round, a failed QA
+# round or a failed CI round on the same commit as the round before it is refused and uses up no round;
+# none of them needs node). The measured count was 3517 on 2026-12-08 as root in a container
+# with node and LANG=C.UTF-8, after the measurement of the changed lines (chunk 1.11a: 182 self
 # tests, none of them needs node); not as root it is 3 more (two self tests of a rules file and one
 # of a folder nobody can walk do not run as root), and with an empty LANG 14 less (Java then writes
 # names in ASCII, and 14 self tests of names with other letters do not run; 3492 was first written
@@ -35,6 +39,7 @@
 # of fetch, pull, clone, ls-remote, archive, fetch-pack, send-pack and push, clone -u, the
 # remote.*.uploadpack/receivepack and protocol.allow of -c, GIT_ALLOW_PROTOCOL with ext, and the
 # plain transfers beside them). Without node 3380 run (3171 before chunk 1.11a)
+# (pull request 30). Without node 3380 run (3353 before gap G5, 3171 before chunk 1.11a)
 # (computed: 2489 before, and the 9 tests of the
 # used-up wording, the 66 of the label for an edited tool, the 62 of the names in config apply,
 # the 5 of a link to a path of Windows, the 177 of the approval rule, the 53 of the report with the host's files, the 131 of the review mode

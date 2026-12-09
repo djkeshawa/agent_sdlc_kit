@@ -42,6 +42,7 @@ public final class SelfTest {
             MustPassTests.run(savedRoot);
             TextTests.run();
             WorkflowTests.run(tmp);
+            RoundTests.run();
             MultiRepoTests.run(tmp);
             TrustTests.run();
             CheckTests.run();

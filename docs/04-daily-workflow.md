@@ -108,7 +108,9 @@ then `sdlc verify` (green) and commits `feat(PAY-10): add refund window policy`.
 The reviewer gets only the task key, reads the LLD, test design, profile and the diff, and
 files a report ending in `VERDICT:` and `REVIEWED_COMMIT:`. `sdlc review record` refuses a
 report for another commit than HEAD, an APPROVE with BLOCKING findings, uncommitted changes, a
-copy of the previous round's report, and rounds past `loops.review.max`. A real round 1:
+copy of the previous round's report, a second round on the commit the round before it reviewed
+(commit the fix first; the one confirmation round after an approval is allowed while below
+`loops.review.min`), and rounds past `loops.review.max`. A real round 1:
 
 ```
 VERDICT: CHANGES_REQUESTED

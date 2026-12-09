@@ -26,7 +26,7 @@ public final class Ci {
 
     private Ci() {}
 
-    record Check(String name, String bucket, String link, String description) {}
+    public record Check(String name, String bucket, String link, String description) {}
 
     static List<Check> checks(String pr) {
         Proc p = Proc.run(Ctx.root, "gh", "pr", "checks", pr, "--json", "name,state,bucket,link,description");
@@ -84,7 +84,7 @@ public final class Ci {
         return 0;
     }
 
-    private static int digest(IssueTracker issues, String pr, List<Check> cs, boolean record) {
+    public static int digest(IssueTracker issues, String pr, List<Check> cs, boolean record) {
         List<Check> failed = cs.stream().filter(c -> c.bucket().equals("fail") || c.bucket().equals("cancel")).toList();
         StringBuilder sb = new StringBuilder("# CI result for PR #" + pr + " at " + Git.shortHead() + "\n\n");
         for (Check c : cs) sb.append("- ").append(c.bucket().toUpperCase(Locale.ROOT)).append(" ").append(c.name()).append(c.link().isBlank() ? "" : " - " + c.link()).append('\n');
@@ -102,10 +102,19 @@ public final class Ci {
         if (record && !story.isEmpty()) {
             Map<String, Object> state = Work.state(story);
             List<Object> rounds = Work.list(state, "ci");
+            String head = Git.head();
+            // Failed rounds count against loops.ci.max, so a second failed round for the commit of the round before it is a duplicate.
+            if (!green && !rounds.isEmpty() && Loops.sameCommit(Json.obj(rounds.get(rounds.size() - 1)), head)) {
+                sb.append("\n(Not recorded: CI round ").append(rounds.size()).append(" was already recorded for this commit (").append(Git.shortHead())
+                        .append("). A failed round is for a new commit: fix the causes, get the fix reviewed and pushed, then wait for CI again. This did not use up a round; failed rounds used: ")
+                        .append(rounds.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count()).append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
+                System.out.println(sb);
+                return 1;
+            }
             int round = rounds.size() + 1;
             Path file = Work.storyDir(story).resolve("inbox").resolve("ci-round-" + round + ".md");
             Store.writeText(file, sb.toString());
-            rounds.add(Store.map("round", round, "commit", Git.shortHead(), "result", green ? "green" : "failed", "pr", pr, "file", Ctx.rel(file), "at", Instant.now().toString()));
+            rounds.add(Store.map("round", round, "commit", Git.shortHead(), "commitId", head, "result", green ? "green" : "failed", "pr", pr, "file", Ctx.rel(file), "at", Instant.now().toString()));
             Work.save(story, state);
             for (String[] m : mistakes) Mistakes.found(story, "", m[0].startsWith("sonar") ? "sonar" : "ci", round, m[1], m[2], m[3]);
             if (green) Mistakes.fixAll(story, null, List.of("ci", "sonar"));
