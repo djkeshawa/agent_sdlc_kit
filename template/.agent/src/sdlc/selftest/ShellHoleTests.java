@@ -1143,6 +1143,24 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // node's test runner runs the test files it finds: one made outside the scope is not read by the guard
+        Files.writeString(repo.resolve("x.test.js"), "require('fs').rmSync('AGENTS.md')");
+        for (String cmd : List.of("node --test", "node --test --test-reporter=spec")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` with a test file made outside the scope is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("x.test.js"));
+        // without a task, the folder rule still holds: the scope rule does not
+        noTask();
+        for (String cmd : List.of("prettier --write docs", "prettier --write .", "ruff format", "cd docs && prettier --write .")) {
+            Decision d = shell(cmd);
+            check("shell hole: without a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("prettier --write src/main/java/demo/other", "ls docs", "prettier --check docs")) {
+            Decision d = shell(cmd);
+            check("shell hole: without a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        withTask();
         if (madeDocsFile) Files.delete(repo.resolve("docs/x.md"));
         // a build file made or changed outside the task's scope runs as code; once committed, it is the project's own
         Files.writeString(repo.resolve("package.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");
