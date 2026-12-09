@@ -574,9 +574,12 @@ final class VerifyRunTests {
         // The honest bump: verify the commit checked out in the submodule, then commit the pointer to it.
         main(repo, "", "verify");
         git(repo, "update-index", "--cacheinfo", "160000," + good + ",lib");
+        String built = String.valueOf(Verify.last().get("at"));
         staged(repo, "chore(PAY-4): the lib back to its first commit");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
-        check("verify run: pre-push takes a submodule pointer committed after verify to the commit checked out in it (" + err.strip() + ")", code == 0);
+        // pre-push would build again where the print moved with the commit: the build that verify ran still counts.
+        check("verify run: pre-push takes a submodule pointer committed after verify to the commit checked out in it, without a new build ("
+                + err.strip() + ")", code == 0 && built.equals(String.valueOf(Verify.last().get("at"))));
         git(repo, "switch", "-q", BRANCH);
         git(repo, "branch", "-q", "-D", "feature/PAY-4-lib");
         git(repo, "update-ref", "refs/remotes/origin/develop", develop);
