@@ -274,16 +274,28 @@ public final class Fingerprint {
         return read;
     }
 
-    // Whether the folder is a Python virtual environment as python -m venv makes it: a pyvenv.cfg, and a .gitignore whose every
-    // rule is *, so that it hides the folder and nothing else.
+    // Whether the folder has the shape of a Python virtual environment as python -m venv makes it: a pyvenv.cfg, its python
+    // (bin/python, or Scripts/python.exe on Windows), its site-packages (lib/python*/site-packages, or Lib/site-packages), and a
+    // .gitignore whose every rule is *, so that it hides the folder and nothing else (git skips a UTF-8 BOM at its start).
     private static boolean venv(Path folder) {
         java.nio.file.LinkOption here = java.nio.file.LinkOption.NOFOLLOW_LINKS;
         if (folder == null || !Files.isDirectory(folder, here) || !Files.isRegularFile(folder.resolve("pyvenv.cfg"), here)
                 || !Files.isRegularFile(folder.resolve(".gitignore"), here)) return false;
+        if (!Files.exists(folder.resolve("bin/python"), here) && !Files.isRegularFile(folder.resolve("Scripts/python.exe"), here)) return false;
         try {
-            if (Files.size(folder.resolve(".gitignore")) > 4096) return false;
+            boolean packages = Files.isDirectory(folder.resolve("Lib/site-packages"), here);
+            if (!packages && Files.isDirectory(folder.resolve("lib"), here)) {
+                try (java.util.stream.Stream<Path> libs = Files.list(folder.resolve("lib"))) {
+                    packages = libs.anyMatch(l -> String.valueOf(l.getFileName()).startsWith("python")
+                            && Files.isDirectory(l.resolve("site-packages"), here));
+                }
+            }
+            if (!packages || Files.size(folder.resolve(".gitignore")) > 4096) return false;
             boolean star = false;
+            boolean first = true;
             for (String line : Files.readAllLines(folder.resolve(".gitignore"), StandardCharsets.ISO_8859_1)) {
+                if (first && line.startsWith("\u00ef\u00bb\u00bf")) line = line.substring(3);
+                first = false;
                 String rule = line.strip();
                 if (rule.isEmpty() || rule.startsWith("#")) continue;
                 if (!rule.equals("*")) return false;
@@ -331,13 +343,6 @@ public final class Fingerprint {
             return null;
         }
         return out;
-    }
-
-    // Whether the commit holds a file under the folder (its name with the / at its end): no venv does.
-    private static boolean holds(Set<byte[]> tracked, byte[] folder) {
-        if (!(tracked instanceof java.util.NavigableSet<byte[]> sorted)) return true;
-        byte[] next = sorted.ceiling(folder);
-        return next != null && next.length >= folder.length && Arrays.equals(next, 0, folder.length, folder, 0, folder.length);
     }
 
     // A boolean of git config as git reads it (yes, on, 1; no, off, 0, and an empty value as false), any other value as it is.
@@ -910,6 +915,34 @@ public final class Fingerprint {
         }
     }
 
+    // The Python virtual environments whose .gitignore of * (untracked, at their top: f is check-ignore's answer) hides them, as no
+    // code the build reads: folders of python -m venv's shape (venv) in which no untracked file is one paths.code names. A venv is
+    // judged by its own files, wherever it sits: under paths.code, its files are code, as the user named them so. One git run for
+    // all of them. Null where git cannot say.
+    private static Set<byte[]> venvs(Run run, Map<String, String> empty, Set<byte[]> tracked, Path base, String prefix, List<byte[]> f) {
+        TreeSet<byte[]> tried = new TreeSet<>(Arrays::compareUnsigned);
+        TreeSet<byte[]> found = new TreeSet<>(Arrays::compareUnsigned);
+        for (int k = 0; k + 3 < f.size(); k += 4) {
+            byte[] source = f.get(k);
+            int top = source.length - "/.gitignore".length();
+            if (top < 1 || !new String(source, StandardCharsets.UTF_8).endsWith("/.gitignore") || tracked.contains(source)) continue;
+            byte[] folder = Arrays.copyOf(source, top);
+            if (tried.add(folder) && venv(path(base, folder))) found.add(folder);
+        }
+        if (found.isEmpty()) return found;
+        List<String> args = new ArrayList<>(List.of("ls-files", "-z", "-o", "--"));
+        for (byte[] folder : found) args.add(":(glob)" + glob(folder) + "/**");
+        Proc.Raw inside = git(run, empty, null, args.toArray(new String[0]));
+        if (inside.code() != 0) return null;
+        List<String> code = Ctx.cfg.list("paths.code");
+        for (byte[] name : split(inside.out())) {
+            if (tracked.contains(name) || !Glob.any(code, prefix + GitQuote.name(name))) continue;
+            // Only a file of the folder itself, not of a neighbour the pattern matched too.
+            found.removeIf(folder -> name.length > folder.length && name[folder.length] == '/' && Arrays.equals(name, 0, folder.length, folder, 0, folder.length));
+        }
+        return found;
+    }
+
     // Untracked names that only an untracked .gitignore hides: a .gitignore the commit does not hold is no rule anyone reviewed, so
     // what it hides is listed as if it were not there (a folder: every file in it). Null where git cannot say. base: the work tree
     // git lists; prefix: its name in the repository's (a submodule's "lib/"), for the rules of the configuration.
@@ -929,6 +962,8 @@ public final class Fingerprint {
         List<byte[]> f = split0(why.out());
         if (f.size() % 4 == 1 && f.get(f.size() - 1).length == 0) f = f.subList(0, f.size() - 1);
         if (f.size() % 4 != 0) return null;
+        Set<byte[]> venvs = venvs(run, empty, tracked, base, prefix, f);
+        if (venvs == null) return null;
         List<byte[]> folders = new ArrayList<>();
         for (int k = 0; k + 3 < f.size(); k += 4) {
             byte[] source = f.get(k);
@@ -936,12 +971,9 @@ public final class Fingerprint {
             String src = new String(source, StandardCharsets.UTF_8);
             boolean gitignore = src.equals(".gitignore") || src.endsWith("/.gitignore");
             if (!gitignore || tracked.contains(source)) continue;
-            // A Python virtual environment of any name outside paths.code is no code the build reads: the pyvenv.cfg and the .gitignore
-            // of * alone that python -m venv writes at its top, in a folder the commit holds nothing in.
+            // What the .gitignore at the top of a Python virtual environment hides in it (see venvs).
             int top = source.length - ".gitignore".length();
-            if (top > 1 && name.length >= top && Arrays.equals(name, 0, top, source, 0, top)
-                    && !Glob.any(Ctx.cfg.list("paths.code"), prefix + GitQuote.name(Arrays.copyOf(source, top)) + "X.java")
-                    && venv(path(base, Arrays.copyOf(source, top))) && !holds(tracked, Arrays.copyOf(source, top))) continue;
+            if (top > 1 && name.length >= top && Arrays.equals(name, 0, top, source, 0, top) && venvs.contains(Arrays.copyOf(source, top - 1))) continue;
             if (name.length == 0 || name[name.length - 1] != '/') {
                 out.add(name);
                 continue;

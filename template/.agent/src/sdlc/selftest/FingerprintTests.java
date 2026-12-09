@@ -404,26 +404,60 @@ final class FingerprintTests {
         write(repo, ".venv/.gitignore", "*\n");
         write(repo, ".venv/lib/m.py", "x = 1\n");
         String venv = Verify.fingerprint();
-        // A Python virtual environment of any other name: python -m venv writes a pyvenv.cfg and a .gitignore of * at its top.
-        write(repo, "tools/env/.gitignore", "# Created by venv; see https://docs.python.org/3/library/venv.html\n*\n");
-        write(repo, "tools/env/pyvenv.cfg", "home = /usr/bin\n");
-        write(repo, "tools/env/lib/python3.13/site-packages/pip/__init__.py", "x = 1\n");
+        // A Python virtual environment of any other name, in python -m venv's shape: a pyvenv.cfg, its python, its site-packages and a
+        // .gitignore of * at its top.
+        venvAt(repo, "tools/env", "# Created by venv; see https://docs.python.org/3/library/venv.html\n*\n");
         String named = Verify.fingerprint();
-        // A pyvenv.cfg anyone can write is no venv: beside a .gitignore of other rules, or in a folder of paths.code, what it hides counts.
-        write(repo, PAY + "fake/pyvenv.cfg", "");
-        write(repo, PAY + "fake/.gitignore", "*\n");
+        // Beside a file the commit holds (a requirements.txt added with -f), and with a UTF-8 BOM in its .gitignore, as git reads it.
+        write(repo, "tools/env/requirements.txt", "pip\n");
+        git(repo, "add", "-f", "tools/env/requirements.txt");
+        String held = Verify.fingerprint();
+        write(repo, "tools/env/lib/python3.13/site-packages/pip/more.py", "y = 2\n");
+        String heldMore = Verify.fingerprint();
+        git(repo, "rm", "-q", "--cached", "tools/env/requirements.txt");
+        venvAt(repo, "tools/bom", "\uFEFF*\n");
+        String bom = Verify.fingerprint();
+        delete(repo.resolve("tools/bom"));
+        check("fingerprint: a Python virtual environment beside a file the commit holds, or with a BOM in its .gitignore, leaves it as it was ("
+                + held.equals(heldMore) + " " + bom.equals(Verify.fingerprint()) + ")", held.equals(heldMore) && !held.startsWith("unknown")
+                && bom.equals(named) && named.equals(Verify.fingerprint()));
+        // A venv is judged by its own files: one paths.code names counts, in a folder of paths.code or out of it (tools/env3/src/ is
+        // one of **/src/**), and so does what a folder without the shape hides.
+        venvAt(repo, PAY + "fake", "*\n");
         String fakeBare = Verify.fingerprint();
         write(repo, PAY + "fake/F.java", "class F {}\n");
         String fakeCode = Verify.fingerprint();
-        write(repo, "tools/odd/pyvenv.cfg", "");
-        write(repo, "tools/odd/.gitignore", "O.java\npyvenv.cfg\n.gitignore\n");
+        venvAt(repo, "tools/env3", "*\n");
+        String outBare = Verify.fingerprint();
+        write(repo, "tools/env3/src/Gen.java", "class Gen {}\n");
+        String outCode = Verify.fingerprint();
+        // The venv beside it stays hidden: each is judged by its own files.
+        write(repo, "tools/env/lib/python3.13/site-packages/pip/beside.py", "z = 3\n");
+        String beside = Verify.fingerprint();
+        delete(repo.resolve("tools/env/lib/python3.13/site-packages/pip/beside.py"));
+        write(repo, "tools/half/pyvenv.cfg", "home = /usr/bin\n");
+        write(repo, "tools/half/.gitignore", "*\n");
+        write(repo, "tools/half/lib/python3.13/site-packages/m.py", "x = 1\n");
+        String half = Verify.fingerprint();
+        delete(repo.resolve("tools/half"));
+        write(repo, "tools/half/pyvenv.cfg", "home = /usr/bin\n");
+        write(repo, "tools/half/.gitignore", "*\n");
+        write(repo, "tools/half/bin/python", "");
+        write(repo, "tools/half/lib/m.py", "x = 1\n");
+        String halfTwo = Verify.fingerprint();
+        venvAt(repo, "tools/odd", "O.java\npyvenv.cfg\n.gitignore\n");
         String oddBare = Verify.fingerprint();
         write(repo, "tools/odd/O.java", "class O {}\n");
         String oddRules = Verify.fingerprint();
         delete(repo.resolve(PAY + "fake"));
+        delete(repo.resolve("tools/env3"));
+        delete(repo.resolve("tools/half"));
         delete(repo.resolve("tools/odd"));
-        check("fingerprint: a pyvenv.cfg in a folder of paths.code, or beside a .gitignore of other rules than *, hides nothing from it (" + fakeBare.equals(fakeCode) + " " + oddBare.equals(oddRules) + ")",
-                !fakeBare.equals(fakeCode) && !oddBare.equals(oddRules) && !fakeCode.startsWith("unknown") && !oddRules.startsWith("unknown"));
+        check("fingerprint: a venv holding a file paths.code names, a folder without a venv's shape, or a .gitignore of other rules than * hides nothing from it ("
+                + fakeBare.equals(fakeCode) + " " + outBare.equals(outCode) + " " + beside.equals(outCode) + " " + half.equals(fakeCode) + " " + halfTwo.equals(fakeCode)
+                + " " + oddBare.equals(oddRules) + ")", !fakeBare.equals(fakeCode) && !outBare.equals(outCode) && beside.equals(outCode) && !half.equals(outCode)
+                && !halfTwo.equals(outCode) && !half.equals(halfTwo) && !oddBare.equals(oddRules) && !fakeCode.startsWith("unknown")
+                && !outCode.startsWith("unknown") && !half.startsWith("unknown") && !oddRules.startsWith("unknown"));
         // An untracked git repository in the work tree: git lists its folder alone, and the build reads its files.
         Path inner = repo.resolve(PAY + "inner");
         Files.createDirectories(inner);
@@ -776,6 +810,14 @@ final class FingerprintTests {
 
     // A sparse checkout: thousands of files left out of the work tree cost no git run each (three to read its rules), and a file that
     // comes back moves the print.
+    // A folder in the shape python -m venv makes, with the .gitignore given.
+    private static void venvAt(Path repo, String dir, String gitignore) throws IOException {
+        write(repo, dir + "/pyvenv.cfg", "home = /usr/bin\n");
+        write(repo, dir + "/bin/python", "");
+        write(repo, dir + "/lib/python3.13/site-packages/pip/__init__.py", "x = 1\n");
+        Files.write(repo.resolve(dir + "/.gitignore"), gitignore.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     private static void sparse(Path repo, boolean posix) throws IOException {
         for (int i = 0; i < 3000; i++) write(repo, "mod/f" + i + ".txt", i + "\n");
         commit(repo, "chore(PROJ-1): many files");
