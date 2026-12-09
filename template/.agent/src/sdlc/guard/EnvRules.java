@@ -60,6 +60,9 @@ public final class EnvRules {
             return Decision.ask("`" + name + "` changes where programs read their settings and startup files (git's config, a shell's rc files) or where the shell "
                     + "goes back to, which the guard does not follow. Approve only if you know what is there.");
         }
+        if (name.equals("GIT_ALLOW_PROTOCOL") && value.toLowerCase(Locale.ROOT).matches("(?s).*\\bext\\b.*")) {
+            return Decision.deny("`GIT_ALLOW_PROTOCOL` lets git use ext:: addresses, which run a command the guard cannot check.");
+        }
         if (TRACE_VAR.matcher(name).matches() && !value.isBlank() && !value.trim().matches("(?i)^([0-9]|true|false|yes|no|on|off)$")) {
             Decision trace = traceFile(name, value);
             if (trace != null) return trace;

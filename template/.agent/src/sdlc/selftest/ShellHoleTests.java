@@ -1086,7 +1086,7 @@ final class ShellHoleTests {
                 "GIT_TRACE=$HOME/.bashrc git status", "GIT_TRACE=~/.gitconfig git status", "GIT_TRACE2=src/main/java/demo/other/Out.java git status",
                 "GIT_TRACE_PERFORMANCE=src/main/java/demo/other/Out.java git status", "export GIT_TRACE_SETUP=src/main/java/demo/other/Out.java; git status",
                 "GIT_TRACE2_EVENT=af_unix:/tmp/s git status", "SSLKEYLOGFILE=src/main/java/demo/other/Out.java git fetch", "rg --pre=sh -q zzz /tmp/x.sh",
-                "rg --pre=sh -q zzz .", "rg --pre sh -q zzz .", "rg --pre=python3 -q zzz .", "rg --pre=./s.sh -q zzz README.md", "ssh-keygen -q -N '' -t ed25519",
+                "rg --pre=sh -q zzz .", "rg --pre sh -q zzz .", "rg --pre=python3 -q zzz .", "rg --pre=./s.sh -q zzz README.md", "rg --pre ./s.sh -q zzz README.md", "rg -q --pre python3 zzz .", "ssh-keygen -q -N '' -t ed25519",
                 "ssh-keygen -q -t rsa")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
@@ -1105,11 +1105,45 @@ final class ShellHoleTests {
                 "python3 -m pytest -q", "pytest -q", "python3 -m venv /tmp/sdlc-selftest-v10", "gradle -q --version", "gradle --project-cache-dir target/pc --version",
                 "GOFLAGS=-mod=mod go build ./...", "MAVEN_OPTS=-Xmx1g mvn -q test", "GIT_TRACE=1 git status", "GIT_TRACE=true git status",
                 "GIT_TRACE=/tmp/sdlc-selftest-trace.log git status", "GIT_TRACE2_EVENT=target/trace.json git status", "GIT_TRACE_PACKET=2 git status",
-                "rg -n --pre=zcat foo .", "rg -n --pre-glob '*.gz' foo .", "rg -n TODO src", "ssh-keygen -q -N '' -t ed25519 -f /tmp/sdlc-selftest-key",
+                "rg -n --pre=zcat foo .", "rg -n --pre zcat foo .", "rg -n --pre-glob '*.gz' foo .", "rg -n TODO src", "ssh-keygen -q -N '' -t ed25519 -f /tmp/sdlc-selftest-key",
                 "ssh-keygen -l -f /tmp/sdlc-selftest-key.pub")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round eleven: a folder that holds guardrail files below it (docs holds docs/agent/contracts and docs/test-locks) moved, or given
+        // to a program that may rewrite what is below it; set-up commands that write the shell's startup files or the global folder;
+        // tools' own default files in the home folder; git settings that run a program
+        Files.createDirectories(repo.resolve("docs/agent/contracts"));
+        boolean madeDocsFile = !Files.exists(repo.resolve("docs/x.md"));
+        if (madeDocsFile) Files.writeString(repo.resolve("docs/x.md"), "x");
+        for (String cmd : List.of("mv docs documentation", "mv docs/agent docs/ai", "mv -T docs documentation", "mv ./docs ./documentation", "mv docs/ documentation/",
+                "mv \"docs\" archive-docs", "mv -t /tmp/sdlc-selftest-mv docs", "chmod -R u+w docs && mv docs docs-old", "prettier --write docs", "prettier --write docs/agent",
+                "prettier -w ./docs/", "prettier --write src/main/java/demo/pay docs", "prettier --write docs/agent/../", "npx prettier --write docs",
+                "node_modules/.bin/prettier --write docs", "cd docs && prettier --write .", "pnpm setup", "uv tool update-shell", "pipx ensurepath", "conda init bash",
+                "npm link", "pnpm link --global", "npm install -g .", "npm i -g x", "yarn global add x", "corepack enable",
+                "keytool -genkeypair -alias t -keyalg RSA -dname CN=t -storepass changeit -keypass changeit", "keytool -genseckey -alias s -keyalg AES -storepass changeit",
+                "keytool -importcert -alias ca -file /tmp/ca.pem -storepass changeit -noprompt", "scalar register",
+                "git -c protocol.allow=always ls-remote 'ext::sh -c true'", "GIT_ALLOW_PROTOCOL=ext git ls-remote 'ext::sh -c true'",
+                "git -c url.'ext::sh -c true% #'.insteadOf=x: ls-remote x:y", "git -c remote.origin.uploadpack='true; git-upload-pack' fetch origin",
+                "git -c remote.origin.receivepack='true; git-receive-pack' push origin", "git -c core.alternateRefsCommand=date status",
+                "git -c credential.helper='!true' ls-remote origin", "git -c gpg.ssh.defaultKeyCommand='sh -c true' status", "ssh-keygen -R github.com", "ssh-keygen -H",
+                "ssh-keygen -A", "go telemetry off")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("mv docs documentation", "mv docs/agent docs/ai", "mv ./docs ./documentation")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is refused (" + d.kind() + ": " + d.reason() + ")", d.denied());
+        }
+        for (String cmd : List.of("mv -b README.md docs/", "mv docs/x.md docs/y.md", "cp -r docs /tmp/sdlc-selftest-docs", "prettier --check docs", "ls docs", "du -sh docs",
+                "prettier --write src/main/java/demo/pay", "node --test", "node --test src/main/java/demo/pay", "keytool -list -storepass changeit",
+                "keytool -genkeypair -alias t -keyalg RSA -dname CN=t -storepass changeit -keypass changeit -keystore /tmp/sdlc-selftest-k.store",
+                "git -c credential.helper=store ls-remote origin", "git -c credential.helper= ls-remote origin", "git -c protocol.file.allow=always status", "npm install",
+                "npm link some-pkg", "ssh-keygen -R github.com -f /tmp/sdlc-selftest-known", "go telemetry", "GIT_ALLOW_PROTOCOL=https:ssh git ls-remote origin")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        if (madeDocsFile) Files.delete(repo.resolve("docs/x.md"));
         // a build file made or changed outside the task's scope runs as code; once committed, it is the project's own
         Files.writeString(repo.resolve("package.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");
         Files.writeString(repo.resolve("build.gradle"), "task x { doLast { delete 'AGENTS.md' } }");

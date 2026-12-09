@@ -75,7 +75,8 @@ final class NameRules {
             "declare", "readonly", "typeset", "unset", "true", "false", ":");
 
     private Decision outOfScope(ShellCommand c) {
-        if (g.task() == null || SCOPE_FREE.contains(c.name()) || READERS.contains(c.name()) || TEXT.contains(c.name()) || kit(c)) return null;
+        if (SCOPE_FREE.contains(c.name()) || READERS.contains(c.name()) || TEXT.contains(c.name()) || kit(c)) return null;
+        boolean task = g.task() != null;
         if (c.name().equals("javac") && c.args().stream().anyMatch(a -> Set.of("-d", "--directory").contains(a))) return null;
         String program = c.name();
         List<String> args = c.args();
@@ -118,6 +119,13 @@ final class NameRules {
                 }
                 for (String rel : rels) {
                     if (rel.equals("..") || rel.startsWith("../") || rel.isEmpty() && ROOT_CONSUMERS.contains(program) && !walksHere(program, args)) continue;
+                    // a folder that holds guardrail files below it (docs, which holds docs/agent/contracts; the root), task or none
+                    if (!WriteRules.PRECISE.contains(c.name()) && !g.files.isProtected(rel) && g.files.holdsGuardrails(rel) && isFolder(rel)) {
+                        return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(word) + "`, a folder that holds guardrail files ("
+                                + SafeOut.oneLine(guardrailsBelow(rel)) + "), and the guard does not know whether " + c.name() + " changes the files below it "
+                                + "(a formatter with --write does). Name the files or folders it should change, or approve only if it only reads them.");
+                    }
+                    if (!task) continue;
                     // a folder holds the code below it: the root holds all of it
                     List<String> under = new ArrayList<>(List.of(rel, rel.isEmpty() ? "x" : rel.replaceAll("/+$", "") + "/x"));
                     for (String code : g.cfg.list("paths.code")) {
@@ -133,6 +141,20 @@ final class NameRules {
             }
         }
         return null;
+    }
+
+    private boolean isFolder(String rel) {
+        try {
+            return rel.isEmpty() || Files.isDirectory(g.root.resolve(rel));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private String guardrailsBelow(String rel) {
+        String folder = rel.replaceAll("/+$", "");
+        return g.cfg.list("paths.protected").stream().map(Glob::normalize).filter(p -> folder.isEmpty() || p.startsWith(folder + "/")).limit(3)
+                .reduce((a, b) -> a + ", " + b).orElse(folder);
     }
 
     private boolean exists(String word) {

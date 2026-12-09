@@ -165,6 +165,8 @@ final class RunRules {
             }
             if (a.equals("-")) return true;
             if (Set.of("-V", "--version", "-v", "-h", "--help", "-?", "-VV", "--help-env", "--help-xoptions", "--help-all").contains(a)) return false;
+            // node's own test runner and package scripts: they run files the run rules check, not the input
+            if (a.equals("--test") || a.startsWith("--test=") || a.equals("--run") || a.startsWith("--run=")) return false;
             if (!a.startsWith("-")) return false;
         }
         return true;
@@ -286,6 +288,10 @@ final class RunRules {
                 }
             }
             case "pytest", "py.test" -> d = tests("pytest");
+            case "node" -> {
+                if (args.stream().anyMatch(a -> a.equals("--test") || a.startsWith("--test="))) d = buildFiles("node --test", g.folders.base(), NODE_FILES.or(f -> f.matches("^(.*/)?(test|tests)/.*\\.[cm]?[jt]sx?$|.*[-_.]test\\.[cm]?[jt]sx?$")));
+                if (args.stream().anyMatch(a -> a.equals("--run") || a.startsWith("--run="))) d = strictest(d, buildFiles("node --run", g.folders.base(), NODE_FILES));
+            }
             case "rg" -> {
                 // --pre runs a program on every file rg searches: a file of the agent's, or a shell or interpreter, which then runs
                 // each file searched as a script

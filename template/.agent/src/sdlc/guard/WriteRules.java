@@ -25,6 +25,8 @@ final class WriteRules {
     private static final Set<String> REMOVERS = Set.of("rm", "remove-item", "ri", "rd", "rmdir", "del");
     // cp, mv, ln and install put a file in the folder given with -t (or --target-directory), or in the last word when it is a folder
     private static final Set<String> LANDERS = Set.of("cp", "mv", "ln", "install");
+    // The programs whose every write the rules here read (what they remove, move, link or touch), which the name rule leaves to them
+    static final Set<String> PRECISE = Set.of("rm", "rmdir", "mv", "ln", "install", "unlink", "touch", "tee", "truncate", "mkdir");
     private static final Set<String> GIT_WRITES = Set.of("rm", "mv", "checkout", "restore");
     private static final Pattern BASE64 = Pattern.compile("(?im)^content-transfer-encoding:\\s*base64\\s*$");
     private static final Pattern QUOTED_PRINTABLE = Pattern.compile("(?im)^content-transfer-encoding:\\s*quoted-printable\\s*$");
@@ -330,6 +332,10 @@ final class WriteRules {
                 targets.add(dir == null ? template : dir.replaceAll("/+$", "") + "/" + template);
             }
             case "ssh-keygen" -> {
+                // -R and -H change the known hosts of the user, -A makes the host keys of the machine
+                boolean namedFile = args.stream().anyMatch(a -> a.equals("-f") || a.matches("^-[a-zA-Z]*f.*$"));
+                if (!namedFile && args.stream().anyMatch(a -> a.equals("-R") || a.equals("-H"))) targets.add("~/.ssh/known_hosts");
+                if (args.contains("-A")) targets.add("/etc/ssh/ssh_host_ed25519_key");
                 if (args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[lyBFeiD][a-zA-Z]*$"))) return;
                 // with no -f it makes a key in the home folder of the user (~/.ssh/id_<type>)
                 if (args.stream().noneMatch(a -> a.equals("-f") || a.matches("^-[a-zA-Z]*f.*$")) && args.stream().noneMatch(a -> Set.of("-s", "-Y", "-A", "-R", "-H", "-k", "-r", "-G", "-T", "-M").contains(a))) {
@@ -355,6 +361,21 @@ final class WriteRules {
                 for (int k = 0; k < args.size(); k++) {
                     if (args.get(k).equals("--project-cache-dir") && k + 1 < args.size()) targets.add(args.get(++k).replaceAll("/+$", "") + "/out");
                     else if (args.get(k).startsWith("--project-cache-dir=")) targets.add(args.get(k).substring(20).replaceAll("/+$", "") + "/out");
+                }
+            }
+            case "keytool" -> {
+                // with no -keystore, the commands that change a keystore write ~/.keystore
+                boolean changes = args.stream().anyMatch(a -> Set.of("-genkeypair", "-genkey", "-genseckey", "-importcert", "-import", "-importkeystore", "-importpass",
+                        "-storepasswd", "-keypasswd", "-delete", "-changealias", "-keyclone", "-selfcert").contains(a));
+                boolean named = args.stream().anyMatch(a -> Set.of("-keystore", "-destkeystore", "-cacerts").contains(a));
+                if (changes && !named) targets.add("~/.keystore");
+            }
+            case "scalar" -> {
+                // scalar register, clone, reconfigure and the rest write the user's ~/.gitconfig and the repository's .git/config
+                String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
+                if (!sub.isEmpty() && !Set.of("list", "help", "version", "diagnose").contains(sub)) {
+                    targets.add("~/.gitconfig");
+                    targets.add(".git/config");
                 }
             }
             case "javadoc" -> {
@@ -444,6 +465,27 @@ final class WriteRules {
         if (python) words = args.subList(2, args.size()).stream().filter(a -> !a.startsWith("-")).toList();
         boolean tool = python || Set.of("npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "gh", "poetry", "pdm", "uv", "conda", "rustup", "cargo", "go", "gem", "bundle",
                 "composer", "dotnet", "nuget", "helm", "gcloud", "az", "aws", "docker").contains(name);
+        // set-up commands that write the shell's startup files (~/.bashrc, ~/.profile), which every shell then runs
+        String sub = words.isEmpty() ? "" : words.get(0), sub2 = words.size() > 1 ? words.get(1) : "";
+        if (name.equals("pnpm") && sub.equals("setup") || name.equals("uv") && sub.equals("tool") && sub2.equals("update-shell") || name.equals("pipx") && sub.equals("ensurepath")
+                || Set.of("conda", "mamba", "micromamba").contains(name) && Set.of("init", "shell").contains(sub) && !args.contains("--dry-run") || name.equals("volta") && sub.equals("setup")
+                || name.equals("rustup") && sub.equals("self") && sub2.equals("update") || name.equals("sdk") && sub.equals("install") && sub2.equals("sdkman")) {
+            return Decision.ask("`" + name + " " + String.join(" ", words.subList(0, Math.min(words.size(), 2))) + "` writes the startup files of your shell in the home "
+                    + "folder (~/.bashrc, ~/.profile), which every shell then runs. Approve only if that is meant.");
+        }
+        // a package installed for the whole machine, or the project linked into the global folder: outside the repository
+        if (Set.of("npm", "pnpm", "yarn", "bun").contains(name) && (sub.equals("link") && (words.size() == 1 || args.contains("-g") || args.contains("--global"))
+                || name.equals("yarn") && sub.equals("global") || Set.of("install", "i", "add", "uninstall", "remove", "rm", "un", "update", "up").contains(sub)
+                && (args.contains("-g") || args.contains("--global") || args.contains("--location=global")))) {
+            return Decision.ask("`" + name + " " + sub + "` installs into the global folder of " + name + ", outside the repository (in the home folder with nvm or a "
+                    + "prefix there), where its programs then run as commands. Approve only if that is meant.");
+        }
+        if (name.equals("corepack") && Set.of("enable", "disable").contains(sub) || name.equals("corepack") && sub.equals("install") && (args.contains("-g") || args.contains("--global"))) {
+            return Decision.ask("`corepack " + sub + "` changes the programs in the folder node is installed in, outside the repository. Approve only if that is meant.");
+        }
+        if (name.equals("go") && sub.equals("telemetry") && words.size() > 1) {
+            return Decision.ask("`go telemetry " + sub2 + "` changes go's own settings in the home folder. Approve only if that is meant.");
+        }
         if (!tool || words.isEmpty()) return null;
         int at = words.get(0).equals("config") ? 1 : 0;
         boolean sets = at == 1 && at < words.size() && SETTERS.contains(words.get(at)) || at == 0 && words.get(0).equals("set") && Set.of("npm", "pnpm").contains(name)
@@ -733,6 +775,18 @@ final class WriteRules {
         }
         boolean into = dir || !noDir && (files.size() > 1 || dest.endsWith("/") || isFolder(dest));
         for (String s : files) {
+            // mv takes the files below a folder away with it: a folder that holds guardrail files (docs, docs/agent, the root) is refused
+            if (name.equals("mv")) {
+                String rel;
+                try {
+                    rel = g.files.relative(ShellRules.expandHome(s).replace('\\', '/'));
+                } catch (RuntimeException e) {
+                    return Decision.deny("`mv` moves `" + SafeOut.oneLine(s) + "`, a name the guard cannot read. Name the files.");
+                }
+                if (!rel.startsWith("..") && g.files.holdsGuardrails(rel.replaceAll("/+$", ""))) {
+                    return Decision.deny("`mv` takes `" + SafeOut.oneLine(rel.isEmpty() ? "." : rel) + "` away with the guardrail files below it. Move the other files by name.");
+                }
+            }
             String land = into ? dest.replaceAll("/+$", "") + "/" + baseName(s) : dest;
             targets.add(land);
             if (!tree) continue;

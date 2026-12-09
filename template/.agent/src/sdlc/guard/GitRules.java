@@ -127,7 +127,10 @@ final class GitRules {
     private static Decision configKey(String spec) {
         String key = spec.split("=", 2)[0].toLowerCase(Locale.ROOT);
         if (key.startsWith("core.hookspath")) return Decision.deny("changes where git hooks run from.");
-        if (runsProgram(key) && !harmlessProgram(spec.contains("=") ? spec.substring(spec.indexOf('=') + 1) : "true")) {
+        String value = spec.contains("=") ? spec.substring(spec.indexOf('=') + 1) : "true";
+        // git's own credential helpers, named without ! (which runs a shell command)
+        if (key.matches("^credential\\.(.+\\.)?helper$") && value.strip().matches("^(store|cache|manager|manager-core|osxkeychain|libsecret|wincred)( --?[a-z-]+(=\\S*)?)*$")) return null;
+        if (runsProgram(key) && !harmlessProgram(value)) {
             return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` makes git run a program the guard cannot check.");
         }
         if (key.startsWith("alias.") || key.startsWith("include.") || key.startsWith("includeif.")) {
@@ -150,7 +153,8 @@ final class GitRules {
     private static final java.util.regex.Pattern PROGRAM_KEY = java.util.regex.Pattern.compile("^(core\\.(fsmonitor|pager|editor|sshcommand|askpass|gitproxy|worktree)|sequence\\.editor"
             + "|diff\\.external|diff\\..+\\.(textconv|command)|difftool\\..+|mergetool\\..+|merge\\..+\\.driver|filter\\..+|gpg\\.program|gpg\\..+\\.program|pager\\..+"
             + "|uploadpack\\.packobjectshook|sendemail\\..+|browser\\..+\\.cmd|man\\..+\\.cmd|trailer\\..+\\.(command|cmd)|interactive\\.difffilter|init\\.templatedir"
-            + "|submodule\\..+\\.update|protocol\\.ext\\.allow)$");
+            + "|submodule\\..+\\.update|protocol\\.ext\\.allow|protocol\\.allow|remote\\..+\\.(uploadpack|receivepack|vcs)|url\\..+\\.(insteadof|pushinsteadof)"
+            + "|core\\.alternaterefscommand|credential\\.helper|credential\\..+\\.helper|gpg\\.ssh\\.defaultkeycommand)$");
 
     static boolean runsProgram(String key) {
         return PROGRAM_KEY.matcher(key.toLowerCase(Locale.ROOT)).matches();
