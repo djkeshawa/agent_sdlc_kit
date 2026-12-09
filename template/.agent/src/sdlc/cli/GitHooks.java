@@ -12,6 +12,7 @@ import sdlc.core.Git;
 import sdlc.guard.FileRules;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
+import sdlc.util.SafeOut;
 import sdlc.workflow.Checks;
 import sdlc.workflow.Gates;
 import sdlc.workflow.Verify;
@@ -42,15 +43,19 @@ public final class GitHooks {
         List<String> guardrails = new ArrayList<>();
         FileRules files = Gates.guard(null).files;
         for (String f : staged) {
-            Path p = Ctx.root.resolve(f);
-            if (Files.isRegularFile(p) && Files.size(p) > maxKb * 1024L) errors.add("File too large (> " + maxKb + " KB): " + f);
-            if (files.isCredential(f)) errors.add("Credential file staged: " + f);
-            if (f.startsWith(".sdlc/")) errors.add("Local state staged: " + f + " (add .sdlc/ to .gitignore)");
+            String shown = SafeOut.oneLine(f);
+            if (SafeOut.breaksLine(f)) errors.add("File name with a line break or a control character (shown as ?): " + shown + " (give it a name of printable characters)");
+            Path p = file(f);
+            if (p != null && Files.isRegularFile(p) && Files.size(p) > maxKb * 1024L) errors.add("File too large (> " + maxKb + " KB): " + shown);
+            if (files.isCredential(f)) errors.add("Credential file staged: " + shown);
+            if (f.startsWith(".sdlc/")) errors.add("Local state staged: " + shown + " (add .sdlc/ to .gitignore)");
             if (Glob.any(Ctx.cfg.list("paths.protected"), f)) guardrails.add(f);
         }
         if (!guardrails.isEmpty()) warnings.add(guardrails.size() + " guardrail file(s) changed; a tech lead reviews them (CODEOWNERS)");
         List<String> deleted = staged("D");
-        for (String b : stagedLockProblems(staged, deleted)) errors.add("Locked acceptance test " + b + ". The code must pass it as QE locked it; if the test is wrong, QE changes it and runs tests lock again.");
+        for (String b : stagedLockProblems(staged, deleted)) {
+            errors.add("Locked acceptance test " + SafeOut.oneLine(b) + ". The code must pass it as QE locked it; if the test is wrong, QE changes it and runs tests lock again.");
+        }
         if (Checks.testsMissing(staged)) warnings.add("Main code changed without a test change in this commit.");
         String quick = Ctx.WINDOWS ? Ctx.cfg.str("build.preCommitWindows", Ctx.cfg.str("build.preCommit")) : Ctx.cfg.str("build.preCommit");
         if (errors.isEmpty() && !quick.isBlank()) {
@@ -60,9 +65,18 @@ public final class GitHooks {
         return report("pre-commit", errors, warnings);
     }
 
-    // --no-renames: git mv of a locked test is its deletion plus an addition.
+    // A name Windows does not take as a path (a control character in it) is refused by name above.
+    private static Path file(String rel) {
+        try {
+            return Ctx.root.resolve(rel);
+        } catch (java.nio.file.InvalidPathException e) {
+            return null;
+        }
+    }
+
+    // --no-renames: git mv of a locked test is its deletion plus an addition. -z: a name as git holds it, not quoted.
     public static List<String> staged(String filter) {
-        return Git.lines(Proc.run(Ctx.root, "git", "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=" + filter).out());
+        return Git.names("diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=" + filter);
     }
 
     public static List<String> stagedLockProblems(List<String> staged, List<String> deleted) {

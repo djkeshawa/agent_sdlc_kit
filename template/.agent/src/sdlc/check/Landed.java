@@ -304,15 +304,8 @@ final class Landed {
     private static Config rules(String ref, String name) {
         try {
             return Trusted.config(ref);
-        } catch (IllegalArgumentException e) {
-            String file = ".agent/org.yml";
-            try {
-                String repo = Trusted.read(ref, ".agent/sdlc.yml");
-                if (repo != null) Config.parse(repo);
-            } catch (IllegalArgumentException again) {
-                file = ".agent/sdlc.yml";
-            }
-            throw new UsageException(file + " at the tip of the base branch " + name + " is not valid: " + e.getMessage());
+        } catch (Config.Invalid e) {
+            throw new UsageException(e.file + " at the tip of the base branch " + name + " is not valid: " + e.reason);
         }
     }
 

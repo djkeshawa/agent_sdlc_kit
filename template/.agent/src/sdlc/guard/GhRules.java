@@ -41,7 +41,7 @@ final class GhRules {
         }
         if (group.equals("config")) return Set.of("get", "list").contains(action) ? Decision.allow() : Decision.ask("changes gh settings.");
         if (!group.isEmpty() && !group.startsWith("-") && !KNOWN.contains(group)) {
-            return Decision.ask("`gh " + group + "` is an alias or extension the guard does not know. Approve only if you know what it runs.");
+            return Decision.ask("`gh " + sdlc.util.SafeOut.oneLine(group) + "` is an alias or extension the guard does not know. Approve only if you know what it runs.");
         }
         return Decision.allow();
     }

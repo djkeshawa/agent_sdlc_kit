@@ -57,7 +57,7 @@ public final class Check {
         int runs = number(opt, "runs", 3);
         int timeout = number(opt, "timeout", 900);
         if (sdlc.core.Trusted.inCi()) {
-            sdlc.core.Config trusted = sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) ? sdlc.core.Trusted.config(sdlc.core.Trusted.baseRef()) : null;
+            sdlc.core.Config trusted = sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) ? sdlc.core.Trusted.rules(sdlc.core.Trusted.baseRef()) : null;
             sdlc.core.Ctx.cfg = trusted != null ? trusted : sdlc.core.Config.parse("stack: java-maven\n");
         }
         if (opt.containsKey("mandate")) return MandateVerdict.run(opt, runners(opt), runs, timeout);

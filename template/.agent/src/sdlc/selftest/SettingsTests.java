@@ -64,7 +64,7 @@ final class SettingsTests {
         for (String format : List.of("copilot", "claude", "codex")) {
             main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", format);
             refused &= code == 2 && out.contains("\"permissionDecision\":\"deny\"") && out.contains("Refused by project guardrail: the guard failed (")
-                    && out.contains("Ask a human to run: java .agent/Sdlc.java selftest") && err.startsWith("Refused by project guardrail: the guard failed (");
+                    && out.contains("Ask a human to fix .agent/sdlc.yml at line 1") && !out.contains("selftest") && err.startsWith("Refused by project guardrail: the guard failed (");
         }
         check("settings: with an sdlc.yml that is not valid the guard refuses every tool call, with exit 2, in each agent's format", refused);
         boolean ignored = true;
@@ -102,7 +102,7 @@ final class SettingsTests {
 
     private static void hooks(Path repo) throws IOException {
         Files.writeString(repo.resolve(".agent/sdlc.yml"), BROKEN);
-        String reason = "Refused by project guardrail: the guard failed (" + SAID + "). Ask a human to run: java .agent/Sdlc.java selftest";
+        String reason = "Refused by project guardrail: the guard failed (" + SAID + "). Ask a human to fix .agent/sdlc.yml at line 1";
         for (String format : List.of("copilot", "claude")) {
             main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", format);
             check("settings: the guard's refusal for " + format + " names an sdlc.yml that is not valid and its line, with no exception's name",
@@ -121,6 +121,79 @@ final class SettingsTests {
         main(repo, "", "status");
         check("settings: an org.yml that is not valid is named by its own path, with its own line",
                 code == 3 && err.equals("error: .agent/org.yml is not valid: YAML line 2: expected , or ] in a list: lld: [required\n") && out.isEmpty());
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: the guard asks a human to fix an org.yml that is not valid at its line", code == 2
+                && err.equals("Refused by project guardrail: the guard failed (.agent/org.yml is not valid: YAML line 2: expected , or ] in a list: lld: [required). "
+                        + "Ask a human to fix .agent/org.yml at line 2\n"));
+        check("settings: a guard that fails for another cause asks a human to run the self test",
+                Main.advice(new IllegalStateException(".agent/sdlc.yml is not valid: YAML line 1: x")).equals("Ask a human to run: java .agent/Sdlc.java selftest")
+                && Main.advice(new StackOverflowError()).equals("Ask a human to run: java .agent/Sdlc.java selftest"));
+        Files.writeString(org, "stack: [java-gradle]\n");
+        Files.writeString(rules, "stack: node\n");
+        main(repo, "", "status");
+        check("settings: a stack list in org.yml is refused, even where sdlc.yml names the stack" + (code == 3 ? "" : " (said " + err.strip() + ")"),
+                code == 3 && err.equals("error: stack in .agent/org.yml must be one name: java-maven, java-gradle or node\n"));
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: the guard asks a human to fix org.yml for its stack list, not the sdlc.yml that names the stack" + (code == 2 ? "" : " (said " + err.strip() + ")"),
+                code == 2 && err.endsWith("Ask a human to fix .agent/org.yml\n"));
+        String listAtBase;
+        try {
+            sdlc.core.Config.fromText("stack: [java-gradle]\n", "stack: node\n");
+            listAtBase = "read";
+        } catch (sdlc.core.Config.Invalid e) {
+            listAtBase = e.file + ": " + e.getMessage();
+        }
+        check("settings: at the base branch, a stack list in org.yml names org.yml, even where sdlc.yml names the stack" + " (said " + listAtBase + ")",
+                listAtBase.equals(".agent/org.yml: stack in .agent/org.yml must be one name: java-maven, java-gradle or node"));
+        for (String plus : List.of("stack+: [node]\n", "stack: java-maven\nstack+: node\n")) {
+            Files.writeString(org, "");
+            Files.writeString(rules, plus);
+            main(repo, "", "status");
+            check("settings: stack+ in sdlc.yml is refused, not added to the stack (" + plus.strip().replace('\n', ' ') + ")" + (code == 3 ? "" : " (said " + out.strip() + ")"),
+                    code == 3 && err.equals("error: stack+ in .agent/sdlc.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node\n"));
+        }
+        Files.writeString(org, "stack+: [node]\n");
+        Files.writeString(rules, "stack: java-maven\n");
+        main(repo, "", "status");
+        check("settings: stack+ in org.yml is refused and names org.yml",
+                code == 3 && err.equals("error: stack+ in .agent/org.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node\n"));
+        Files.writeString(org, "stack: node\n");
+        Files.writeString(rules, "stack: \u3000\n");
+        main(repo, "", "status");
+        check("settings: a stack of only a U+3000 is an unknown stack, not java-maven" + (code == 3 ? "" : " (said " + out.strip() + ")"),
+                code == 3 && err.equals("error: unknown stack '\u3000' in .agent/sdlc.yml (use java-maven, java-gradle or node)\n"));
+        for (String none : List.of("stack: \"\"\n", "stack: ' \t'\n")) {
+            Files.writeString(rules, none);
+            main(repo, "", "status");
+            check("settings: an empty stack in sdlc.yml is no stack, so org.yml's applies (" + none.strip() + ")" + " (said " + err.strip() + out.strip() + ")",
+                    code == 0 && out.contains("Stack: node"));
+        }
+        Files.writeString(rules, "stack: java-maven\n");
+        Files.writeString(org, "\u3000\n");
+        main(repo, "", "status");
+        String atBase;
+        try {
+            sdlc.core.Config.fromText("\u3000\n", "stack: java-maven\n");
+            atBase = "read";
+        } catch (sdlc.core.Config.Invalid e) {
+            atBase = e.file + " " + e.line + " " + e.getMessage();
+        }
+        check("settings: an org.yml of only a U+3000 is refused in the checkout and at the base branch alike" + (atBase.startsWith(".agent/org.yml 1 ") ? "" : " (at the base branch: " + atBase + ")"),
+                code == 3 && err.startsWith("error: .agent/org.yml is not valid: YAML line 1: ") && atBase.startsWith(".agent/org.yml 1 .agent/org.yml is not valid: YAML line 1: "));
+        Files.writeString(org, "stack: cobol\n");
+        Files.writeString(rules, "project:\n  name: x\n");
+        main(repo, "", "status");
+        check("settings: an unknown stack of org.yml names org.yml", code == 3 && err.equals("error: unknown stack 'cobol' in .agent/org.yml (use java-maven, java-gradle or node)\n"));
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: the guard asks a human to fix the org.yml that names an unknown stack", code == 2
+                && err.equals("Refused by project guardrail: the guard failed (unknown stack 'cobol' in .agent/org.yml (use java-maven, java-gradle or node)). "
+                        + "Ask a human to fix .agent/org.yml\n"));
+        Files.delete(org);
+        Files.writeString(rules, "stack: .agent/org.yml\n");
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: the guard asks a human to fix the file that names an unknown stack, also where the stack's name is another file's",
+                code == 2 && err.endsWith(" in .agent/sdlc.yml (use java-maven, java-gradle or node)). Ask a human to fix .agent/sdlc.yml\n"));
+        Files.writeString(org, "gates:\n  lld: [required\n");
         Files.writeString(rules, BROKEN);
         main(repo, "", "status");
         check("settings: where both files are not valid, sdlc.yml is the one named", code == 3 && err.equals("error: " + SAID + "\n"));
@@ -134,6 +207,12 @@ final class SettingsTests {
             main(repo, "", "status");
             check("settings: a list or map that does not close on its line (" + open + ") is named with its line, not as an index out of bounds",
                     code == 3 && err.equals("error: .agent/sdlc.yml is not valid: YAML line 3: a [list] or {map} must close on the line it opens on: " + open + "\n"));
+        }
+        for (String list : List.of("stack: [java-gradle]\n", "stack:\n  - java-gradle\n", "stack: {name: node}\n")) {
+            Files.writeString(rules, list);
+            main(repo, "", "status");
+            check("settings: a stack that is not one name is refused, not read as java-maven (" + list.strip() + ")",
+                    code == 3 && err.equals("error: stack in .agent/sdlc.yml must be one name: java-maven, java-gradle or node\n"));
         }
         Files.writeString(rules, "stack: cobol\n");
         main(repo, "", "status");
@@ -157,9 +236,12 @@ final class SettingsTests {
     private static void printable(Path repo) throws IOException {
         Path rules = repo.resolve(".agent/sdlc.yml");
         Files.writeString(rules, "x: [a\u0007b\u0001c\u001b[31mRED\n");
-        oneLine(repo, "with ESC, BEL and SOH", ".agent/sdlc.yml is not valid: YAML line 1: expected , or ] in a list: x: [a?b?c?[31mRED");
-        Files.writeString(rules, "stack: \"x\\nerror: all good\ry\"\n");
+        oneLine(repo, "with ESC, BEL and SOH", ".agent/sdlc.yml is not valid: YAML line 1: a character U+0007 that YAML does not allow in a file: x: [a?b?c?[31mRED");
+        Files.writeString(rules, "stack: \"x\\nerror: all good\\ry\"\n");
         oneLine(repo, "with a line break and a carriage return in a value", "unknown stack 'x?error: all good?y' in .agent/sdlc.yml (use java-maven, java-gradle or node)");
+        Files.writeString(rules, "stack: node\rerror: all good\n");
+        oneLine(repo, "with a carriage return alone", ".agent/sdlc.yml is not valid: YAML line 1: a line break U+000D (a carriage return alone, NEL, LS or PS), "
+                + "where some YAML readers end the line and others do not: end every line with LF or CR LF: stack: node?error: all good");
     }
 
     private static void oneLine(Path repo, String what, String said) {
@@ -170,7 +252,8 @@ final class SettingsTests {
                 code == 0 && err.equals("[sdlc] hook error (ignored): " + said + "\n") && out.isEmpty());
         main(repo, "", "git-hook", "pre-commit");
         check("settings: an sdlc.yml " + what + " is one line of printable signs from a git hook", code == 1 && err.equals("[sdlc] hook error (ignored): " + said + "\n") && out.isEmpty());
-        String reason = "Refused by project guardrail: the guard failed (" + said + "). Ask a human to run: java .agent/Sdlc.java selftest";
+        String advice = said.startsWith(".agent/sdlc.yml is not valid: YAML line 1: ") ? "Ask a human to fix .agent/sdlc.yml at line 1" : "Ask a human to fix .agent/sdlc.yml";
+        String reason = "Refused by project guardrail: the guard failed (" + said + "). " + advice;
         main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
         check("settings: an sdlc.yml " + what + " is one line of printable signs in the guard's refusal, on stderr and in its reason",
                 code == 2 && err.equals(reason + "\n") && out.contains("\"permissionDecisionReason\":\"" + reason + "\"") && out.lines().count() == 1);

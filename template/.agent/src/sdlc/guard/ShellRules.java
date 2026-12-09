@@ -220,7 +220,7 @@ public final class ShellRules {
     private Decision secretsAndToolCopy(ShellCommand c) {
         for (String w : c.words()) {
             if (w.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
-            if (g.files.isSecretWord(w)) return Decision.deny("`" + w + "` holds credentials or hidden test data. Agents never read it.");
+            if (g.files.isSecretWord(w)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(w) + "` holds credentials or hidden test data. Agents never read it.");
             if (w.replace('\\', '/').contains(".agent/.build") || !w.startsWith("-") && (g.files.relative(w).startsWith(".agent/.build")
                     || g.files.otherReadings(w).stream().anyMatch(r -> r.startsWith(".agent/.build")))) return Decision.deny("the compiled tool copy is managed by the tool only.");
         }
@@ -340,7 +340,7 @@ public final class ShellRules {
         for (String w : words) {
             if (ASSIGNMENT.matcher(w).matches()) continue;
             if (VAR_REF.matcher(w).find() && (w.contains("/") || w.contains("\\") || w.contains(".") || FileRules.isGlob(w))) {
-                return Decision.ask("`" + w + "` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.");
+                return Decision.ask("`" + sdlc.util.SafeOut.oneLine(w) + "` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.");
             }
         }
         return Decision.allow();
@@ -362,7 +362,7 @@ public final class ShellRules {
     }
 
     static String brief(String text) {
-        String t = text.strip().replaceAll("\\s+", " ");
+        String t = sdlc.util.SafeOut.oneLine(text.strip().replaceAll("\\s+", " "));
         return t.length() > 60 ? t.substring(0, 57) + "..." : t;
     }
 

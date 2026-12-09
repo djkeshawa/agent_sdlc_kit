@@ -85,8 +85,9 @@ public final class GitHub {
         return m.find() && !r.out().strip().startsWith("/") && !r.out().strip().startsWith("file:") ? m.group(1) : "";
     }
 
-    public static String file(String repo, String path) {
-        Proc r = Proc.run(Ctx.root, "gh", "api", "-H", "Accept: application/vnd.github.raw", "repos/" + repo + "/contents/" + path);
+    // The bytes of a file of another repository on GitHub, as they are, or null when it cannot be read.
+    public static byte[] file(String repo, String path) {
+        Proc.Raw r = Proc.raw(Ctx.root, null, 120, "gh", "api", "-H", "Accept: application/vnd.github.raw", "repos/" + repo + "/contents/" + path);
         return r.code() == 0 ? r.out() : null;
     }
 }

@@ -20,6 +20,7 @@ import sdlc.core.Work;
 import sdlc.util.Glob;
 import sdlc.util.Json;
 import sdlc.util.Proc;
+import sdlc.util.SafeOut;
 
 public final class TestLocks {
     private TestLocks() {}
@@ -30,9 +31,14 @@ public final class TestLocks {
         Set<String> files = new LinkedHashSet<>();
         if (Files.isDirectory(draft)) {
             try (Stream<Path> s = Files.walk(draft)) {
-                for (Path f : s.filter(Files::isRegularFile).sorted().toList()) {
+                List<Path> drafted = s.filter(Files::isRegularFile).sorted().toList();
+                for (Path f : drafted) { // every draft is judged before the first one is copied: a refusal leaves the work tree as it was
                     String rel = draft.relativize(f).toString().replace('\\', '/');
+                    oddName(rel);
                     if (!Glob.any(tests, rel)) throw new UsageException("drafted file " + rel + " is not test code (paths.test): acceptance tests only");
+                }
+                for (Path f : drafted) {
+                    String rel = draft.relativize(f).toString().replace('\\', '/');
                     Path to = Ctx.root.resolve(rel);
                     sdlc.util.Fs.makeParent(to);
                     Files.copy(f, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -47,6 +53,7 @@ public final class TestLocks {
                     String rel = Ctx.root.relativize(f).toString().replace('\\', '/');
                     if (rel.startsWith(".git/") || rel.startsWith(".sdlc/")) continue;
                     if (Glob.any(globs, rel)) {
+                        oddName(rel);
                         if (!Glob.any(tests, rel)) throw new UsageException(rel + " is not test code (paths.test): only tests are locked");
                         files.add(rel);
                     }
@@ -65,6 +72,14 @@ public final class TestLocks {
         hashes.keySet().forEach(f -> System.out.println("  " + f));
         System.out.println("Commit them with the lock file. Agents can no longer change them; the code must pass them.");
         return 0;
+    }
+
+    // The guard and check-pr read a locked test by its name; one with a line break or a control character is refused, not skipped.
+    private static void oddName(String rel) {
+        if (SafeOut.breaksLine(rel)) {
+            throw new UsageException(SafeOut.oneLine(rel) + " has a line break or a control character in its name (shown as ?), so nothing was locked. "
+                    + "Give it a name of printable characters, then lock again.");
+        }
     }
 
     public static int status(String story) {

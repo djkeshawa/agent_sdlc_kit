@@ -19,6 +19,7 @@ import sdlc.core.Work;
 import sdlc.util.Glob;
 import sdlc.util.Json;
 import sdlc.util.Proc;
+import sdlc.util.SafeOut;
 
 public final class Checks {
     private Checks() {}
@@ -116,10 +117,16 @@ public final class Checks {
     public static Result prPolicy(String title, boolean withTrace, String declaredStory) {
         sdlc.core.Config own = Ctx.cfg;
         try {
-            return policy(title, withTrace, declaredStory);
+            Result r = policy(title, withTrace, declaredStory);
+            // Each line on one line of printable signs: a changed file's name, a commit subject or the title may hold a line break.
+            return new Result(oneLine(r.passes()), oneLine(r.fails()), oneLine(r.warns()));
         } finally {
             Ctx.cfg = own;
         }
+    }
+
+    private static List<String> oneLine(List<String> lines) {
+        return new ArrayList<>(lines.stream().map(SafeOut::oneLine).toList());
     }
 
     private static Result policy(String title, boolean withTrace, String declaredStory) {
@@ -141,8 +148,11 @@ public final class Checks {
             sdlc.core.Config trusted;
             try {
                 trusted = Trusted.config(base);
+            } catch (sdlc.core.Config.Invalid e) {
+                fails.add("The rules on " + shown + " cannot be read: " + e.file + " is not valid: " + e.reason);
+                return new Result(passes, fails, warns);
             } catch (RuntimeException e) {
-                fails.add("The rules on " + shown + " (.agent/sdlc.yml) cannot be read: " + e.getMessage());
+                fails.add("The rules on " + shown + " cannot be read: " + e.getMessage());
                 return new Result(passes, fails, warns);
             }
             if (trusted == null) {
@@ -170,6 +180,11 @@ public final class Checks {
         check(bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format" + (bad.isEmpty() ? "" : ": bad -> " + bad), passes, fails);
         List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
         List<String> everyChange = Git.changed(base + "...HEAD");
+        // A name a reader of lines cuts in two (git without -z, a message, a list) is never judged by the rules below: it fails here.
+        // Only a name the change leaves behind counts, so a pull request may delete such a file or give it a plain name.
+        List<String> odd = Git.changed("--diff-filter=d", base + "...HEAD").stream().filter(SafeOut::breaksLine).map(SafeOut::oneLine).toList();
+        check(odd.isEmpty(), "No changed file has a line break or a control character in its name" + (odd.isEmpty() ? ""
+                : ": " + odd + " (shown as ?; give them names of printable characters)"), passes, fails);
         check(!testsMissing(files), "Main code changes come with test changes", passes, fails);
         Map<String, List<String>> added = Git.addedLines(Git.patch(base + "...HEAD"));
         Set<String> disabled = new LinkedHashSet<>();

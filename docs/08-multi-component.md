@@ -83,6 +83,18 @@ hold what a scan cannot know:
 The `kind: API` entries name the contract files (`spec.definition.$text`). Those files are the
 component's **contract files**: lanes and (phase 2) the PR checks watch them.
 
+The entities are parted as YAML parts documents: at a line `---` (a comment may follow it, as in
+`--- # the API`) and after a line `...`. A `---` that is indented, as in a `description: |`
+block, is text of the block. Lines may end with LF or with CR LF.
+
+A problem in any entity names the file and the file's own line, as in
+`PROBLEM catalog-info.yaml: YAML line 12: the key 'name' a second time in the same map: name: again` (the file is the
+one `catalog.file` names, if set). `catalog sync` prints a problem in another repository's file
+under that repository's line, with the repository in front of the file:
+`PROBLEM acme/orders-service/catalog-info.yaml: YAML line 4: ...`. An entity with a problem is
+left out of the catalog; the others are read. A catalog file must be UTF-8 text: `catalog check`
+stops on one that is not, and `catalog sync` names it in a `PROBLEM` line and reads none of it.
+
 ```bash
 java .agent/Sdlc.java catalog check          # this repository's file is complete; its API files exist
 java .agent/Sdlc.java catalog sync           # copies github.relatedRepos' (and catalog.repos') catalog files and API specs into .sdlc/catalog/
@@ -103,7 +115,11 @@ java .agent/Sdlc.java catalog graph          # .sdlc/catalog/graph.md: every com
 A call is matched to the component whose API file has that operation (method + path template,
 or topic). `catalog scan` warns about a use of another component that `catalog-info.yaml` does
 not declare. It is a regular-expression scan: it shows the file and line of every finding so a
-human can check it, and it misses calls built in unusual ways.
+human can check it, and it misses calls built in unusual ways. A document of an `application*.yml`
+that the kit's YAML reader refuses is named in a `WARN` line with its file and line; its values
+resolve no `${...}`, and the rest of the file and the other files still do. An `application*.yml`
+that is not UTF-8 text is named in a `WARN` line and none of it is read. An `application*.properties`
+file that is not UTF-8 is read as ISO-8859-1, as `java.util.Properties` reads it.
 
 ### Lanes
 

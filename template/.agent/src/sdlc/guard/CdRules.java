@@ -37,7 +37,8 @@ final class CdRules {
         return i >= 0 && i + 1 < words.size() && words.get(i + 1).equals("-");
     }
 
-    Path target(List<String> words) {
+    // The folder cd names, as written; null where this is no cd, or the folder is in a variable or a command's output.
+    private static String arg(List<String> words) {
         int i = index(words);
         if (i < 0) return null;
         String arg = null;
@@ -45,7 +46,12 @@ final class CdRules {
             if (!words.get(k).startsWith("-") && !words.get(k).equalsIgnoreCase("/d")) arg = words.get(k);
         }
         if (arg == null) arg = "~";
-        if (arg.contains("$") || arg.contains("`")) return null;
+        return arg.contains("$") || arg.contains("`") ? null : arg;
+    }
+
+    Path target(List<String> words) {
+        String arg = arg(words);
+        if (arg == null) return null;
         try {
             Path p = Path.of(ShellRules.expandHome(arg).replace('\\', '/'));
             return (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
@@ -57,11 +63,15 @@ final class CdRules {
     Decision check(ShellCommand c) {
         if (!CD.contains(c.name())) return null;
         Path to = target(c.words());
+        String arg = arg(c.words());
+        // No path is made of a name with a NUL, nor on Windows of one with a line break: what such a folder holds is not known, so the guard fails closed.
+        if (to == null && arg != null) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(arg) + "` is no folder name this system takes, so the guard cannot tell"
+                + " whether it holds guardrail or state files. Run commands from the repository root and name the file's full path.");
         List<String> readings = new ArrayList<>();
         if (to != null && to.startsWith(g.root)) readings.add(g.root.relativize(to).toString().replace('\\', '/'));
         for (String a : c.args()) if (!a.startsWith("-")) readings.addAll(g.files.otherReadings(a));
         for (String rel : readings) {
-            if (guardFolder(rel)) return Decision.deny("`" + rel + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
+            if (guardFolder(rel)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(rel) + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
         }
         return Decision.allow();
     }

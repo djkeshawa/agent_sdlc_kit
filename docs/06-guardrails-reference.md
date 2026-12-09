@@ -19,7 +19,8 @@ layer-1 and layer-2 rules (532 checks, with the multi-component ones).
 | Relative paths are read from the folder the shell is in: the hook's `cwd`, a tool call's `workdir`, and every `cd` / `pushd` / `Set-Location` in the line (`cd src/main/java && echo x > A.java` is a code edit). For secrets and guardrail files the same words are also read from the repository root and from every folder the line names, so a subshell or a function cannot hide a `cd`; a path that climbs with `../` is also read as if it came back inside | deny | - | - | - |
 | `cd` into a guardrail folder (`.agent`, `.github`, `.githooks`, `.git`, `.vscode`, `.claude`, `.codex`, `.sdlc` except drafts and inbox) | deny | - | - | - |
 | Symbolic links are followed: a link in a folder agents may write to (`.sdlc/*/drafts`) that leads to code, a guardrail file or a secret is treated as that file, for edits, shell writes and reads | deny | - | - | - |
-| Patches (`git apply`, `git am`, `patch`): every file the patch names is checked like an edit; a patch the guard cannot read needs approval. `--check` / `--stat` are free | deny / ask | pre-push: changed code outside the tasks' paths | - | - |
+| A file name with a line break or another control character (LF, CR, tab, NEL, U+2028, U+2029) is refused: agents never write, create, move or delete such a file, by tools or shell writes, whatever the task, and running such a script needs approval. The name is read as the shell and git read it: `$'a\cJb'`, `$'\x{2e}'` and the other `$'...'` escapes as bash decodes them, a backslash at a line end joins the two lines, and a name git quotes in a patch (`"b/docs/a\nb.md"`, `\163` for `s`) is decoded first. A name whose bytes are not UTF-8 (`$'\xff'`, `"\377"` in a patch, a file named so on disk) counts as one with a control character, and so does a name holding U+FFFD, the sign Java reads such bytes as; `Café.java` in UTF-8 is a plain name. A link to such a name is refused as well. `config apply` and `tests lock` refuse such a file too, and change nothing. check-pr fails only a name the change leaves behind, so a pull request may rename or delete one. A message shows the character as `?` | deny | commit refused (pre-commit, for an added, changed or renamed file) | check-pr: FAIL | - |
+| Patches (`git apply`, `git am`, `patch`): every file the patch names is checked like an edit, as git reads the patch: the `diff --git` line, `---`/`+++`, `rename`/`copy` lines, names in quotes, and `-p`; a patch the guard cannot read needs approval. `--check` / `--stat` are free | deny / ask | pre-push: changed code outside the tasks' paths | - | - |
 | Archives unpacked into the repository (`tar -x`, `unzip`, `7z x`, `jar x`, `cpio -i`), except into build output or the drafts folder | ask | pre-push: changed code outside the tasks' paths | - | - |
 | Build, dependency and schema files (`pom.xml`, `.mvn/`, migrations, lint configs) | ask | - | - | review |
 | No edits on a protected branch | deny | commit refused | - | - |
@@ -141,7 +142,14 @@ GitHub Enterprise and SonarQube servers in read-only mode.
   checks branch, commits, tests and secrets but not scopes or scenario links. Human review of
   the PR is the backstop.
 - **Git hooks run on developer machines**; anyone can skip them with `--no-verify`. CI and
-  branch protection cannot be skipped.
+  branch protection cannot be skipped. The hooks, the stop hook and `analyse` read the names git
+  lists with `-z`, as git holds their bytes, so a credential file, local state or a locked test
+  named `Größe.key` is matched by the same rules as a plain name.
+- **The rules files are read by the kit's own YAML reader.** It reads a part of YAML 1.2 and
+  refuses the rest with the file and the line, so it never reads a value other than a YAML reader
+  would: anchors, aliases and tags, a value in quotes or a `[list]`/`{map}` over more than one
+  line, a tab in the indentation, a carriage return alone, a second document, a key twice, and
+  the escapes and block forms listed in [docs/03](03-configuration.md#the-yaml-the-kit-reads).
 - **The disabled-test check reads text.** The git hook and `check-pr` look for the usual ways of
   writing a skip, a to-do mark or a focus on the lines a change adds. That catches mistakes and
   plain attempts, not a switch written so that it does not read as one, and not an empty test.

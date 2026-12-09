@@ -144,7 +144,7 @@ public final class Main {
         } catch (Throwable e) { // also StackOverflowError and OutOfMemoryError: the guard fails closed
             String what = e instanceof Config.Invalid ? e.getMessage() : e.toString();
             if (guard) {
-                code = Hooks.emit(Decision.deny(sdlc.util.SafeOut.clean("the guard failed (" + what + "). Ask a human to run: java .agent/Sdlc.java selftest")), hookFormat(args));
+                code = Hooks.emit(Decision.deny(sdlc.util.SafeOut.clean("the guard failed (" + what + "). " + advice(e))), hookFormat(args));
             } else if (hook) {
                 System.err.println(sdlc.util.SafeOut.clean("[sdlc] hook error (ignored): " + what));
                 code = args[0].equals("git-hook") ? 1 : 0;
@@ -154,6 +154,12 @@ public final class Main {
             }
         }
         return code;
+    }
+
+    // What a human does when the guard fails: a rules file that is not valid is fixed, at the line named; anything else is a fault of the kit.
+    public static String advice(Throwable e) {
+        if (!(e instanceof Config.Invalid i)) return "Ask a human to run: java .agent/Sdlc.java selftest";
+        return "Ask a human to fix " + i.file + (i.line > 0 ? " at line " + i.line : "");
     }
 
     // sdlc check --pr-report and --landed read their settings at the tip of the base branch only, never the checkout's.

@@ -13,13 +13,15 @@ import java.util.regex.Pattern;
 
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.GitQuote;
 import sdlc.util.Glob;
+import sdlc.util.SafeOut;
 import sdlc.util.ShellWords;
 
 public final class FileRules {
     private static final Set<String> PATH_KEYS = Set.of("filePath", "file_path", "path", "filename", "file", "target_file", "targetFile", "uri", "dirPath", "directory", "notebook_path", "notebookPath");
-    private static final Pattern PATCH_FILE = Pattern.compile("^\\*\\*\\* (?:Update|Add|Delete) File: (.+)$", Pattern.MULTILINE);
-    private static final Pattern MOVE_FILE = Pattern.compile("^\\*\\*\\* Move to: (.+)$", Pattern.MULTILINE);
+    private static final Pattern PATCH_FILE = Pattern.compile("^\\*\\*\\* (?:Update|Add|Delete) File: (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
+    private static final Pattern MOVE_FILE = Pattern.compile("^\\*\\*\\* Move to: (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
 
     private final Guard g;
 
@@ -59,7 +61,7 @@ public final class FileRules {
         if (node instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> e : map.entrySet()) {
                 Object v = e.getValue();
-                if (PATH_KEYS.contains(String.valueOf(e.getKey())) && v instanceof String s && !s.isBlank()) out.add(s.startsWith("file://") ? s.substring(7) : s);
+                if (PATH_KEYS.contains(String.valueOf(e.getKey())) && v instanceof String s && (!s.isBlank() || SafeOut.breaksLine(s))) out.add(s.startsWith("file://") ? s.substring(7) : s);
                 else if (v instanceof String s && s.contains("*** ")) patchPaths(s, out);
                 else collect(v, out);
             }
@@ -126,23 +128,103 @@ public final class FileRules {
     }
 
     private static final Pattern DIFF_PAIR = Pattern.compile("^--- ([^\\t\\n]+)[^\\n]*\\n\\+\\+\\+ ([^\\t\\n]+)", Pattern.MULTILINE);
-    private static final Pattern DIFF_RENAME = Pattern.compile("^(?:rename|copy) (?:from|to) (.+)$", Pattern.MULTILINE);
+    private static final Pattern DIFF_RENAME = Pattern.compile("^(?:rename (?:from|to|old|new)|copy (?:from|to)) (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
+    // The lines git reads after "diff --git" until the first line it does not know (apply.c, parse_git_diff_header).
+    private static final List<String> GIT_HEADER = List.of("--- ", "+++ ", "old mode ", "new mode ", "deleted file mode ", "new file mode ", "copy from ", "copy to ",
+            "rename old ", "rename new ", "rename from ", "rename to ", "similarity index ", "dissimilarity index ", "index ");
 
+    // Every name a patch may write: each name as git reads it (quoted names decoded, a CR at the line end dropped), and as the guard read it before.
     public static List<String> diffTargets(String patch, int strip) {
         Set<String> out = new LinkedHashSet<>();
         Matcher m = DIFF_PAIR.matcher(patch);
         while (m.find()) {
-            for (int g = 1; g <= 2; g++) {
-                String f = m.group(g).trim();
-                if (f.equals("/dev/null")) continue;
-                int n = strip >= 0 ? strip : f.startsWith("a/") || f.startsWith("b/") ? 1 : 0;
-                for (int i = 0; i < n && f.contains("/"); i++) f = f.substring(f.indexOf('/') + 1);
-                out.add(f);
-            }
+            for (int g = 1; g <= 2; g++) out.addAll(diffNames(m.group(g), strip, true));
         }
         Matcher r = DIFF_RENAME.matcher(patch);
-        while (r.find()) out.add(r.group(1).trim());
+        while (r.find()) {
+            out.addAll(diffNames(r.group(1), 0, false));
+            if (strip > 1) out.addAll(diffNames(r.group(1), strip - 1, false));
+        }
+        String[] lines = patch.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (!lines[i].startsWith("diff --git ")) continue;
+            out.addAll(headerNames(noCr(lines[i].substring("diff --git ".length())), strip >= 0 ? strip : 1));
+            for (int j = i + 1; j < lines.length; j++) {
+                String line = noCr(lines[j]);
+                String key = GIT_HEADER.stream().filter(line::startsWith).findFirst().orElse(null);
+                if (key == null) break;
+                String value = line.substring(key.length());
+                if (key.startsWith("---") || key.startsWith("+++")) out.addAll(diffNames(value.startsWith("\"") || !value.contains("\t") ? value : value.substring(0, value.indexOf('\t')), strip, true));
+                else if (key.startsWith("rename") || key.startsWith("copy")) out.addAll(diffNames(value, strip > 0 ? strip - 1 : 0, false));
+            }
+        }
         return new ArrayList<>(out);
+    }
+
+    private static List<String> diffNames(String raw, int strip, boolean prefixed) {
+        List<String> names = new ArrayList<>();
+        if (raw.startsWith("\"")) {
+            String name = GitQuote.unquote(raw);
+            names.add(name == null ? raw.trim() : name);
+        } else {
+            names.add(noCr(raw));
+            names.add(raw.trim());
+        }
+        List<String> out = new ArrayList<>();
+        for (String f : names) {
+            if (f.equals("/dev/null")) continue;
+            int n = strip >= 0 ? strip : prefixed && (f.startsWith("a/") || f.startsWith("b/")) ? 1 : 0;
+            for (int i = 0; i < n && f.contains("/"); i++) f = f.substring(f.indexOf('/') + 1);
+            out.add(f);
+        }
+        return out;
+    }
+
+    // The name of "diff --git A B", read as git reads it (apply.c, git_header_name): both sides must name one path.
+    private static List<String> headerNames(String rest, int strip) {
+        List<String> out = new ArrayList<>();
+        if (rest.startsWith("\"")) {
+            int end = GitQuote.end(rest);
+            String first = treePath(GitQuote.unquote(rest), strip);
+            if (end < 0 || first == null) return out;
+            out.add(first);
+            String second = rest.substring(end).stripLeading();
+            String other = treePath(second.startsWith("\"") ? GitQuote.unquote(second) : second, strip);
+            if (other != null) out.add(other);
+            return out;
+        }
+        String name = treePath(rest, strip);
+        if (name == null) return out;
+        int quote = name.indexOf('"');
+        if (quote >= 0) {
+            String other = treePath(GitQuote.unquote(name.substring(quote)), strip);
+            if (other != null) out.add(other);
+            return out;
+        }
+        for (int len = 0; len < name.length(); len++) {
+            if (name.charAt(len) != ' ' && name.charAt(len) != '\t') continue;
+            int slash = name.indexOf('/', len);
+            for (int k = 1; slash >= 0 && k < strip; k++) slash = name.indexOf('/', slash + 1);
+            if (slash >= 0 && name.substring(slash + 1).equals(name.substring(0, len))) out.add(name.substring(0, len));
+        }
+        return out;
+    }
+
+    private static String treePath(String path, int strip) {
+        if (path == null) return null;
+        if (strip == 0) return path.startsWith("/") ? null : path;
+        int at = -1;
+        for (int k = 0; k < strip; k++) {
+            at = path.indexOf('/', at + 1);
+            if (at <= 0) return null;
+        }
+        return path.substring(at + 1);
+    }
+
+    private static String noCr(String line) {
+        int end = line.length();
+        while (end > 0 && line.charAt(end - 1) == '\r') end--;
+        return line.substring(0, end);
     }
 
     public boolean isCredential(String path) {
@@ -335,9 +417,20 @@ public final class FileRules {
         return out;
     }
 
+    // A name with a line break or a control character is refused before any rule reads it: git output read by lines, a message and
+    // a list of names cut it in two, so no rule could be sure which file it names.
+    Decision oddName(String path) {
+        String root = g.root.toString();
+        String own = path.startsWith(root) ? path.substring(root.length()) : path;
+        String rule = "has a line break or a control character in its name (shown as ?). Agents never write, move or delete such a file: give it a name of printable characters.";
+        if (SafeOut.breaksLine(own)) return Decision.deny("`" + SafeOut.oneLine(path) + "` " + rule);
+        String target = writeTargets(path).stream().filter(SafeOut::breaksLine).findFirst().orElse(null);
+        return target == null ? null : Decision.deny("`" + SafeOut.oneLine(path) + "` is a link to `" + SafeOut.oneLine(target) + "`, which " + rule);
+    }
+
     public Decision checkRead(List<String> paths) {
         for (String path : paths) {
-            if (isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret)) return Decision.deny("`" + path + "` holds credentials or hidden test data. Agents never read it.");
+            if (isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret)) return Decision.deny("`" + SafeOut.oneLine(path) + "` holds credentials or hidden test data. Agents never read it.");
         }
         return Decision.allow();
     }
@@ -345,6 +438,10 @@ public final class FileRules {
     public Decision checkEdit(List<String> paths) {
         Decision result = Decision.allow();
         String branch = g.branch();
+        for (String path : paths) {
+            Decision odd = oddName(path);
+            if (odd != null) return odd;
+        }
         for (String path : paths) {
             for (String alt : otherReadings(path)) {
                 if (isProtected(alt)) return Decision.deny("`" + path + "` may name `" + alt + "`, a guardrail or state file. Use a path from the repository root.");

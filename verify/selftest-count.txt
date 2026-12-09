@@ -35,4 +35,27 @@
 # letter case, the 10 of the fetch step and the 10 of the report's wiring, and the 182 of the changed lines, which need no node), below the floor: the floor
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
 # tests. One line with digits only.
-3732
+# On 2026-12-08 the base 1618d0f measured 3646 and the YAML reader and the hooks' names 3783, not as
+# root: 137 more, 22 of the names the git hooks, the stop hook and analyse read with -z, and 115 of
+# the YAML reader (its own tests, the rules file's one-line errors and the workflow lint's new
+# cases). The floor was 3781, that count as root. Its second round measured 3826: 43 more, 40 of the
+# YAML reader (16 signs Java takes for blanks in 22 places, number keys, empty keys in quotes, a
+# key's length as written, a directive, nesting past 1000) and 3 of the names (a copy entry, U+FFFD).
+# The floor was 3824, that count as root. Its third round measured 3858: 32 more, 27 of the YAML
+# reader (signs past U+FFFF, the signs Java takes for blanks in | and > blocks, number and padded
+# keys, tabs at a line's end, the documents of a file), 4 of the names (a rename in the work tree,
+# the names in pre-commit's and review record's messages) and 1 of the catalog's documents.
+# The floor was 3856, that count as root. Its fourth round measured 3867: 9 more, 4 of the
+# documents of a file (CR LF, a --- with a tab, the file's line in a message), 3 of the catalog
+# (CR LF, the file's line of an error in the second and third entity) and 2 of the guard's advice.
+# The floor was 3865, that count as root. With the fixes of four QE rounds it measured 3933 as root
+# (3935 not root): 66 more, of the rules files' and catalogs' messages naming the file and line
+# (org.yml, the tip of the base branch, CI), files that are not UTF-8, a stack of one name, the
+# cases in [ ] and { } that YAML readers do not read alike, the nesting limit, and the documents of
+# a file (a directive, a refused document among others). The floor was 3933, that count as root.
+# Merged with main's measurement of the changed lines (its 195 more as measured here: 3220 at the
+# merge base, 3415 at main) it measured 4128 as root, 3933 + 195, so none was lost in the merge.
+# The floor was 4128, that count as root. CI on Windows and in the bundle (an empty LANG) found self tests that
+# crashed on names those systems hold no file of; with npx's and cd's checks of such a name it measured 4131.
+# The floor is 4131, that count as root.
+4131

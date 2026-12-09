@@ -57,6 +57,7 @@ final class LandedTests {
             runsNothing(records, away);
             replaced(repo, records);
             settings(repo, records);
+            brokenBase(repo, records);
             max(records);
             moved(repo, records);
         } finally {
@@ -434,6 +435,29 @@ final class LandedTests {
         }
         check("landed: run as a command, it does not read the checkout's sdlc.yml", code == 0 && o.toString(StandardCharsets.UTF_8).contains("- walked: 1 commit of `origin/main`"));
         Ctx.root = repo;
+    }
+
+    // Rules at the tip of the base branch that are not valid: the file named is the one at fault, with its line.
+    private static void brokenBase(Path repo, Path records) throws IOException {
+        Path rules = repo.resolve(".agent/org.yml");
+        String kept = Files.exists(rules) ? Files.readString(rules) : null;
+        git(repo, "branch", "-f", "broken-org", "refs/remotes/origin/main");
+        git(repo, "worktree", "add", "-q", repo.resolveSibling(repo.getFileName() + "-broken").toString(), "broken-org");
+        Path other = repo.resolveSibling(repo.getFileName() + "-broken");
+        try {
+            write(other, ".agent/org.yml", "gates:\n  lld: [required\n");
+            commit(other, "broken org rules");
+            git(repo, "update-ref", "refs/remotes/origin/broken-org", "broken-org");
+            check("landed: a base branch whose org.yml is not valid names org.yml and its line",
+                    usage(Map.of("SDLC_BASE_BRANCH", "broken-org"), Map.of("records", records.toString()))
+                            && error.equals(".agent/org.yml at the tip of the base branch origin/broken-org is not valid: YAML line 2: expected , or ] in a list: lld: [required"));
+        } finally {
+            git(repo, "worktree", "remove", "--force", other.toString());
+            git(repo, "update-ref", "-d", "refs/remotes/origin/broken-org");
+            git(repo, "branch", "-D", "broken-org");
+            if (kept != null) Files.writeString(rules, kept);
+            Ctx.root = repo;
+        }
     }
 
     private static void max(Path records) {

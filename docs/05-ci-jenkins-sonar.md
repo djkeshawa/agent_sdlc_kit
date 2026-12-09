@@ -76,7 +76,7 @@ own checkout, so in CI the tool does not take its rules from there:
 | The contract allowance (`docs/agent/contracts/<STORY>.json`) | The tip of the base branch. An allowance is merged first, in a pull request of its own that architects review; the copy in the pull request that changes the contract is not used |
 | The story | `check-pr --story <KEY>` when you pass it; else the key in the branch name, with a warning, because the author chooses that name |
 | Local state (`.sdlc/`) | Not read. A pull request that commits files under `.sdlc/` fails |
-| The diff | Read as text whatever `.gitattributes` says, with file names exactly as git holds them. A checkout with no commit in common with the base branch (a shallow clone) fails; it does not pass on an empty diff |
+| The diff | Read as text whatever `.gitattributes` says, with file names exactly as git holds them. A checkout with no commit in common with the base branch (a shallow clone) fails; it does not pass on an empty diff. A changed file whose name holds a line break or another control character fails the check, named with `?` for that character; deleting such a file, or renaming it to a plain name, passes |
 
 On a developer's machine none of these variables is set and the checkout's own rules apply, as
 before.
@@ -238,7 +238,7 @@ folder read-only in the container and passes the files it finds.
 `actions/checkout`, in `$RUNNER_TEMP`, so nothing of the pull request is on disk while the token
 is in its environment. The token is in that step's `env:` as `GH_TOKEN`, and a step's `env:` is
 its own: no later step has it, and the container never gets it. `sdlc selftest` checks this order:
-the token may be named there and nowhere else, and only while no other part of the job names a
+the token may be named there and nowhere else, not even in a comment, and only while no other part of the job names a
 token. The job's `runs-on` is not counted as such a part: it holds names of runners, which are
 yours to choose (an expression in it is still read like any other).
 
@@ -321,18 +321,46 @@ reads this file where it is installed and fails when any other part of that job 
 the kit's (it compares a digest of the job, with line ends made the same, so a Windows checkout
 gives the same result). For the rest of the file it checks:
 
-- GitHub reads the file as the check reads it: outside a `|` or `>` block, no line holds a
-  backslash after a double quote, as in `"${{ github.\x74oken }}"` (the check does not decode
-  such escapes, GitHub does: write the value in a `|` block, in single quotes, or without the
-  escape); no line ends with a carriage return alone or another line break than `\n`; and no
-  line `---` or `...` starts a second document;
+- the file holds none of the text that the check's YAML reader reads otherwise than GitHub.
+  Outside a `|` or `>` block, no line holds a backslash after a double quote, as in
+  `"${{ github.\x74oken }}"`: GitHub decodes the escapes of a double-quoted value, while the
+  check's reader turns `\n` and `\t` into characters and drops the backslash of any other, so it
+  reads `x74oken` there. The check refuses such a backslash anywhere on the line, also in a value
+  in single quotes or in a comment after the value. And no key or value in quotes opens without
+  closing on its own line: GitHub reads such a value on over the next lines, also a line that
+  starts with `#`, which the check's reader takes as a comment. Write such a value as a `|`
+  block. No anchor, alias or tag (`&name`, `*name`, `!tag`, `!!str`) where a value or a key
+  starts, also in `[ ]` and `{ }`: GitHub resolves them, so that `run: *r` runs a value anchored
+  elsewhere and `&c uses:` is the key `uses`, while the check's reader takes them as text. Write
+  the value out where it is used; put a value that starts with `&`, `*` or `!` in quotes, and a
+  condition such as `!cancelled()` in `${{ }}`. A `*` or `&` inside a value, as in
+  `labels.*.name` or `'**/target/*.xml'`, is not one. No key in quotes right after `-`, as in
+  `- 'uses': x` (the check's reader reads the item as one text), and no key in single quotes with
+  `''` in it. No `#` after a quote in plain text, as in `- name: Run the team's tests # a note`:
+  GitHub starts a comment at the `#`, while the check's reader takes the `'` as opening a quote
+  and reads the note as part of the name; put the note on a line of its own. No line break but
+  `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And no line `---` or `...`,
+  also not inside a block: the check's reader drops such a line, where GitHub ends the document
+  (at the start of a line) or keeps it as a line of the block's text;
+- the file's text as written, comments too, is searched, and each name found is looked up where
+  the check's reader puts it: no secret (`secrets`, in any case) anywhere, and no whole `github`
+  context in a `${{ }}` (read to its end as GitHub reads it, over lines) or on an `if:` line; the
+  token (`github.token`, `github['token']`) only on the line `GH_TOKEN: ${{ github.token }}` that
+  the reader reads as the `env:` of the report job's first step; `GH_TOKEN` and `GITHUB_TOKEN`
+  in no comment, and in the report job only on that line, as its key, and in its `runs-on`; the
+  pull request's text or title (`pull_request.body`, `pull_request.title`, in any case) only as
+  the value of a variable of the `env:` of the workflow, of a job or of a step (not an `env:`
+  under a `with:`, a container or a service); and the event read only as the last rule below
+  allows. A name in a comment, on a line the reader drops, or in a value it reads otherwise than
+  GitHub is refused, with its line: reword the comment. The word GitHub in a comment is not such
+  a name;
 - it runs on `pull_request` only, never on `pull_request_target`;
 - the token is `contents: read` and nothing more, and no job asks for more than read;
 - the workflow's `env:` holds `SDLC_IMAGE` only, pinned by a `sha256` digest, and no `defaults:`;
 - no expression names a secret (`secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case),
   `github.token`, or the whole `github` context, which holds the token (`toJSON(github)`,
   `github.*`, `github[...]`); an expression is read to its end as GitHub reads it, also past a
-  `}}` inside a 'string'. No job has `secrets: inherit`. One exception: `GH_TOKEN: ${{ github.token }}`
+  `}}` inside a 'string'. No key holds a `${{ }}` expression. No job has `secrets: inherit`. One exception: `GH_TOKEN: ${{ github.token }}`
   in the `env:` of the report job's first step, only while that step is a script, the job's
   checkout comes after it, and no other part of the report job but its `runs-on` names a token
   (`GH_TOKEN`, `GITHUB_TOKEN`, `github.token`);
@@ -344,14 +372,25 @@ gives the same result). For the rest of the file it checks:
 - every action is pinned by a full commit id, with its version in a comment (`# v6`,
   `# v6.3` or `# v6.3.0`);
 - no `run:` script holds a `${{ }}` expression, and the pull request's text or title reaches a
-  step only through `env:`.
+  step only as the value of a variable of the `env:` of the workflow, a job or a step. Anywhere
+  else (a `with:`, an `if:`, a name) an expression reads of the event only
+  `github.event.action`, `github.event.number`, and of `github.event.pull_request` only
+  `number`, `draft`, `head.sha`, `base.sha`, `base.ref` and `labels.*.name`, by these names:
+  no index (`github.event['pull_request'].title`), no `*` but in `labels.*.name`, and not the
+  event or the pull request whole (`toJSON(github.event.pull_request)`). Within the value of
+  such an `env:` variable any of it may be read, as the step gets it as data.
 
-What it cannot check: it reads the file, it does not run GitHub. Whether the pinned commits
+What it cannot check: it reads the file, it does not run GitHub. It reads the file with the
+kit's own YAML reader, which knows less of YAML than GitHub's: the text that reader is known to
+read otherwise is refused by the first two rules above, not read as GitHub reads it. Whether the pinned commits
 exist, whether the runner and the image are what the file names, what your own test command
 does, and anything set outside the file (repository settings, rulesets) are not seen by it.
 An action of the tests job can get the token without the file naming it: `actions/github-script`,
 for example, takes `github.token` as the default of its input `github-token`. What bounds that
-token is the job's read-only permissions, the rule above on `contents: read`.
+token is the job's read-only permissions, the rule above on `contents: read`. The rules that
+name `tests` (its checkout without a credential, its upload, the wait for `SDLC_IMAGE`) are not
+applied to a third job, and what a reusable workflow of another repository does is not seen:
+keep the file to the two jobs.
 `sdlc upgrade` does not overwrite the file, as it holds your edits: take a newer version from
 the kit by hand, and build a new image for a new version of the tool.
 

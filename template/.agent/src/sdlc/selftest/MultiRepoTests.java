@@ -175,6 +175,59 @@ final class MultiRepoTests {
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);
         Store.writeText(tmp.resolve("api/events.yaml"), ASYNCAPI);
         check("catalog: complete file has no problems", Catalog.checkProblems().isEmpty());
+        Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replaceFirst("\n---\n", "\n--- # the API\n")
+                .replace("  name: payments-service\n", "  name: payments-service\n  description: |\n    Takes payments.\n    ---\n    Refunds too.\n"));
+        check("catalog: a --- with a comment parts the entities, and a --- inside a | block does not", Catalog.checkProblems().isEmpty() && Catalog.load().apis.size() == 2);
+        Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replace("\n", "\r\n"));
+        check("catalog: a file with CR LF line ends parts its entities", Catalog.checkProblems().isEmpty() && Catalog.load().apis.size() == 2);
+        String second = CATALOG.replace("  name: payments-api\n", "  name: payments-api\n  bad: [x\n");
+        Store.writeText(tmp.resolve("catalog-info.yaml"), second);
+        check("catalog: an error in the second entity names the file's line", Catalog.checkProblems().stream().anyMatch(x -> x.startsWith("catalog-info.yaml: YAML line " + line(second, "  bad: [x") + ": ")));
+        String third = CATALOG.replace("  name: refund-events\n", "  name: refund-events\n  name: again\n");
+        Store.writeText(tmp.resolve("catalog-info.yaml"), third);
+        check("catalog: a key twice in the third entity names the file's line", Catalog.checkProblems().stream()
+                .anyMatch(x -> x.startsWith("catalog-info.yaml: YAML line " + line(third, "  name: again") + ": the key 'name' a second time")));
+        Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replace("  name: payments-api\n", "  name: payments-api\n  description: a\u001B[2Jb\n"));
+        String said = printed(Catalog::check);
+        check("catalog: check prints a problem's text of the file with a control sign as ?" + (said.contains("PROBLEM ") ? "" : " (printed " + said + ")"),
+                said.contains("PROBLEM catalog-info.yaml: YAML line ") && said.contains("description: a?[2Jb") && said.indexOf('\u001B') < 0);
+        Config cfg = Ctx.cfg;
+        try {
+            Ctx.cfg = Config.parse(CONFIG + "catalog:\n  file: docs/catalog.yaml\n");
+            Store.writeText(tmp.resolve("docs/catalog.yaml"), second);
+            check("catalog: a problem names the catalog file set in sdlc.yml, with its line", Catalog.checkProblems().stream()
+                    .anyMatch(x -> x.startsWith("docs/catalog.yaml: YAML line " + line(second, "  bad: [x") + ": ")));
+            Store.writeText(tmp.resolve("docs/catalog.yaml"), CATALOG);
+            String ok = printed(Catalog::check);
+            check("catalog: check names the catalog file set in sdlc.yml when it is complete" + (ok.startsWith("docs/catalog.yaml OK: ") ? "" : " (printed " + ok + ")"),
+                    ok.startsWith("docs/catalog.yaml OK: component payments-service"));
+            Ctx.cfg = Config.parse(CONFIG + "github:\n  relatedRepos:\n    - {repo: acme/orders-service, name: orders}\n");
+            String orders = ORDERS_CATALOG.replace("  name: orders-api\n", "  name: orders-api\n  name: again\n");
+            Store.writeText(Ctx.work("repos", "orders", "catalog-info.yaml"), orders);
+            String synced = printed(Catalog::sync);
+            check("catalog: sync names a problem in another repository's catalog with its file and line" + (synced.contains("  PROBLEM ") ? "" : " (printed " + synced + ")"),
+                    synced.contains("- acme/orders-service: component orders-service, 0 API definition(s)\n  PROBLEM acme/orders-service/catalog-info.yaml: YAML line "
+                            + line(orders, "  name: again") + ": the key 'name' a second time"));
+            Files.write(Ctx.work("repos", "orders", "catalog-info.yaml"), latin1(ORDERS_CATALOG + "  description: caf", new byte[] {(byte) 0xe9}, "\n"));
+            String notText = printed(Catalog::sync);
+            check("catalog: sync names another repository's catalog file that is not UTF-8, and reads none of it" + (notText.contains("not read") ? "" : " (printed " + notText + ")"),
+                    notText.contains("- acme/orders-service: not read\n  PROBLEM acme/orders-service/catalog-info.yaml: it is not UTF-8 text, so it is not read: save it as UTF-8\n")
+                            && notText.contains("0 of 1 repositories synced"));
+        } finally {
+            Ctx.cfg = cfg;
+            Files.deleteIfExists(tmp.resolve("docs/catalog.yaml"));
+            Files.deleteIfExists(Ctx.work("repos", "orders", "catalog-info.yaml"));
+            for (String f : List.of("orders-service.yaml", "orders-service.yaml.json")) Files.deleteIfExists(Ctx.work("catalog", "repos", f));
+        }
+        Files.write(tmp.resolve("catalog-info.yaml"), latin1(CATALOG + "# caf", new byte[] {(byte) 0xe9}, "\n"));
+        String latin = "";
+        try {
+            Catalog.checkProblems();
+        } catch (sdlc.core.UsageException e) {
+            latin = e.getMessage();
+        }
+        check("catalog: check names its file that is not UTF-8 (said " + latin + ")", latin.equals("catalog-info.yaml is not valid: it is not UTF-8 text: save it as UTF-8"));
+        Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);
         Catalog c = Catalog.load();
         check("catalog: this repo's component with owner, owns and invariants", c.self() != null && c.self().name().equals("payments-service") && c.self().owner().equals("team-payments")
                 && c.self().owns().equals(List.of("payment", "refund")) && c.self().invariants().size() == 2);
@@ -189,6 +242,30 @@ final class MultiRepoTests {
         String graph = c.graphText();
         check("catalog: graph lists components, owns and operations", graph.contains("| orders-service | acme/orders-service |") && graph.contains("POST /orders/{orderId}/refunds")
                 && graph.contains("message RefundRequested on refund-events") && graph.contains("GET /orders/{id}"));
+    }
+
+    private static byte[] latin1(String a, byte[] mid, String b) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.writeBytes(a.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        out.writeBytes(mid);
+        out.writeBytes(b.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return out.toByteArray();
+    }
+
+    private static String printed(java.util.function.IntSupplier run) {
+        java.io.PrintStream out = System.out;
+        java.io.ByteArrayOutputStream sink = new java.io.ByteArrayOutputStream();
+        System.setOut(new java.io.PrintStream(sink, true, java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            run.getAsInt();
+        } finally {
+            System.setOut(out);
+        }
+        return sink.toString(java.nio.charset.StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
+
+    private static long line(String text, String at) {
+        return text.substring(0, text.indexOf(at)).chars().filter(ch -> ch == '\n').count() + 1;
     }
 
     private static void contracts() {
@@ -241,6 +318,43 @@ final class MultiRepoTests {
         check("scan: evidence has file and line", edges.stream().anyMatch(e -> e.target().equals("GET /orders/{id}") && e.file().endsWith("OrdersClient.java") && e.line() == 3));
         check("scan: the call resolves to the providing component", "orders-service".equals(CatalogScan.provider(c, "GET /orders/{id}")) && "orders-service".equals(CatalogScan.provider(c, "host orders-service.internal")));
         check("scan: declared use is not reported", CatalogScan.undeclared(c, edges).isEmpty());
+        Store.writeText(tmp.resolve("src/main/resources/application-dev.yml"), "a: 1\n---\nb: [x\n---\ntopics:\n  later: later-events\n");
+        Store.writeText(tmp.resolve("src/main/java/com/acme/pay/Later.java"), "class Later {\n  @KafkaListener(topics = {\"${topics.later}\"}, groupId = \"pay\")\n  void on(String m) {}\n}\n");
+        Store.writeText(tmp.resolve("src/main/resources/application-ci.yml"), "logging:\n  console: |\n    %d %msg%n");
+        List<String> problems = new java.util.ArrayList<>();
+        List<CatalogScan.Edge> again = CatalogScan.scan(tmp, "payments-service", c, problems);
+        check("scan: an application yml the reader refuses is named with its file and line, and the others still resolve" + (problems.size() == 1 ? "" : " (said " + problems + ")"),
+                problems.equals(List.of("src/main/resources/application-dev.yml: YAML line 3: expected , or ] in a list: b: [x (its values resolve no ${...})"))
+                        && again.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic refund-events")));
+        check("scan: the documents after a refused one in the same application yml still resolve",
+                again.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic later-events")));
+        Files.delete(tmp.resolve("src/main/resources/application-dev.yml"));
+        Files.delete(tmp.resolve("src/main/java/com/acme/pay/Later.java"));
+        Store.writeText(tmp.resolve("src/main/resources/application-dir.yml"), "%YAML 1.2\n---\ntopics:\n  d: delta-events\n");
+        Store.writeText(tmp.resolve("src/main/java/com/acme/pay/Dir.java"), "class Dir {\n  @KafkaListener(topics = {\"${topics.d}\"}, groupId = \"pay\")\n  void on(String m) {}\n}\n");
+        problems.clear();
+        List<CatalogScan.Edge> dir = CatalogScan.scan(tmp, "payments-service", c, problems);
+        check("scan: a document headed by a directive is refused whole, as its WARN says, and none of its values resolve" + " (said " + problems + ")",
+                problems.equals(List.of("src/main/resources/application-dir.yml: YAML line 1: a directive (%YAML, %TAG), which the kit does not read: %YAML 1.2 (its values resolve no ${...})"))
+                        && dir.stream().noneMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic delta-events"))
+                        && dir.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic refund-events")));
+        Files.delete(tmp.resolve("src/main/resources/application-dir.yml"));
+        Files.delete(tmp.resolve("src/main/java/com/acme/pay/Dir.java"));
+        Files.delete(tmp.resolve("src/main/resources/application-ci.yml"));
+        byte[] e9 = {(byte) 0xe9};
+        Files.write(tmp.resolve("src/main/resources/application-aa.yml"), latin1("topics:\n  refunds: caf", e9, "\n"));
+        Files.write(tmp.resolve("src/main/resources/application-ab.properties"), latin1("topics.latin=caf", e9, "-events\n"));
+        Files.write(tmp.resolve("src/main/java/com/acme/pay/Latin.java"), latin1("// caf", e9, "\nclass Latin {\n  @KafkaListener(topics = {\"${topics.latin}\"}, groupId = \"pay\")\n  void on(String m) {}\n}\n"));
+        problems.clear();
+        List<CatalogScan.Edge> latin = CatalogScan.scan(tmp, "payments-service", c, problems);
+        check("scan: an application yml that is not UTF-8 is named and the files after it still resolve" + (problems.size() == 1 ? "" : " (said " + problems + ")"),
+                problems.equals(List.of("src/main/resources/application-aa.yml: it is not UTF-8 text (its values resolve no ${...})"))
+                        && latin.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic refund-events")));
+        check("scan: a .properties file in ISO-8859-1 is read as java.util.Properties reads it, and code that is not UTF-8 is still scanned",
+                latin.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic caf\u00e9-events") && e.file().endsWith("Latin.java")));
+        Files.delete(tmp.resolve("src/main/resources/application-aa.yml"));
+        Files.delete(tmp.resolve("src/main/resources/application-ab.properties"));
+        Files.delete(tmp.resolve("src/main/java/com/acme/pay/Latin.java"));
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replace("consumesApis: [orders-api]", "consumesApis: []"));
         check("scan: undeclared use is reported", CatalogScan.undeclared(Catalog.load(), edges).stream().anyMatch(x -> x.contains("uses orders-service")));
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);

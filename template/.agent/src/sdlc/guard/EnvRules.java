@@ -56,7 +56,7 @@ public final class EnvRules {
             return Decision.ask("`" + name + "` sends the tools' network traffic through `" + ShellRules.brief(value) + "`. Approve only if that is your company's proxy.");
         }
         if (name.equalsIgnoreCase("PATH") && writablePathEntry(value) != null) {
-            return Decision.ask("`PATH` puts `" + writablePathEntry(value) + "` first, a folder agents can write to: `git`, `mvn` or `java` could then be another program. "
+            return Decision.ask("`PATH` puts `" + sdlc.util.SafeOut.oneLine(writablePathEntry(value)) + "` first, a folder agents can write to: `git`, `mvn` or `java` could then be another program. "
                     + "Approve only if you know what is in it.");
         }
         return null;

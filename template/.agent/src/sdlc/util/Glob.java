@@ -24,6 +24,7 @@ public final class Glob {
         return CACHE.computeIfAbsent(glob, Glob::toRegex);
     }
 
+    // DOTALL: ** takes a line break in a name as * does. Without it src/** would not take src/a<LF>b.java, while *.java does.
     private static Pattern toRegex(String glob) {
         String s = normalize(glob);
         if (s.endsWith("/**")) s = s.substring(0, s.length() - 3);
@@ -51,6 +52,6 @@ public final class Glob {
                 re.append(Pattern.quote(String.valueOf(c)));
             }
         }
-        return Pattern.compile(re + "(?:/.*)?");
+        return Pattern.compile(re + "(?:/.*)?", Pattern.DOTALL);
     }
 }
