@@ -148,7 +148,8 @@ public final class Hooks {
     static int stop(HookFormat format, Sync sync) {
         syncQuietly(sync);
         boolean code = hasCodeChanges();
-        // The user's git status hides an untracked code file their excludes name; the print counts it, so Stop looks at it too.
+        // The user's git status hides an untracked code file their excludes name, and names a changed submodule outside paths.code by
+        // its folder alone; the print counts both, so Stop looks at them too.
         sdlc.workflow.Fingerprint.Print p = Verify.print();
         // A print that cannot be made counts as a change: nothing shows the build is current.
         if (!code && p.known() && p.hidden().isEmpty()) return 0;

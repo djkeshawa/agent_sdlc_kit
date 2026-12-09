@@ -82,11 +82,12 @@ final class FingerprintTests {
         String retarget = Verify.fingerprint();
         sh(repo, "ln -sfn In.java " + PAY + "Link.java");
         check("fingerprint: a link pointed at another file of the same content moves it", !link || !retarget.equals(base) && base.equals(Verify.fingerprint()));
+        // Its bytes as they were: a checkout where git's system config turns line ends (Windows) wrote CRLF.
+        byte[] was = Files.readAllBytes(repo.resolve(PAY + "Out.java"));
         git(repo, "update-index", "--assume-unchanged", PAY + "Out.java");
         write(repo, PAY + "Out.java", "package demo.pay;\nclass Out { int changed; }\n");
         String trusted = Verify.fingerprint();
-        git(repo, "checkout", "-q", "--", PAY + "Out.java");
-        write(repo, PAY + "Out.java", "package demo.pay;\nclass Out {}\n");
+        Files.write(repo.resolve(PAY + "Out.java"), was);
         git(repo, "update-index", "--no-assume-unchanged", PAY + "Out.java");
         check("fingerprint: a change to a file marked assume-unchanged moves it", !trusted.equals(base) && base.equals(Verify.fingerprint()));
     }
@@ -321,7 +322,7 @@ final class FingerprintTests {
             delete(home);
         }
         check("fingerprint: a clean filter in the user's git config does not hide a change", !hidden.equals(shown) && !hidden.startsWith("unknown"));
-        excludes(repo);
+        excludes(repo, posix);
         if (!posix) {
             for (int i = 0; i < 2; i++) check("fingerprint: core.fileMode=false, in config or in GIT_CONFIG_*, leaves a mode change seen", true);
             return;
@@ -351,7 +352,7 @@ final class FingerprintTests {
 
     // The user's excludes (core.excludesFile, .git/info/exclude) leave out editor and tool litter, but never code or a build file:
     // an agent cannot hide a new source file by excluding it.
-    private static void excludes(Path repo) throws IOException {
+    private static void excludes(Path repo, boolean posix) throws IOException {
         Path list = repo.resolve(".git/hide");
         Files.writeString(list, "*.java\n*.swp\nbin/\n__pycache__/\npom.xml\nnotes.md\nMakefile\ngo.mod\n");
         git(repo, "config", "core.excludesFile", list.toString());
@@ -397,10 +398,28 @@ final class FingerprintTests {
         write(repo, ".venv/.gitignore", "*\n");
         write(repo, ".venv/lib/m.py", "x = 1\n");
         String venv = Verify.fingerprint();
+        // A Python virtual environment of any other name: python -m venv writes a pyvenv.cfg and a .gitignore of * at its top.
+        write(repo, "tools/env/.gitignore", "# Created by venv; see https://docs.python.org/3/library/venv.html\n*\n");
+        write(repo, "tools/env/pyvenv.cfg", "home = /usr/bin\n");
+        write(repo, "tools/env/lib/python3.13/site-packages/pip/__init__.py", "x = 1\n");
+        String named = Verify.fingerprint();
+        // A folder that an untracked .gitignore hides whole: the files in it count, also where its name is no UTF-8.
+        write(repo, PAY + "veil/.gitignore", ".gitignore\ngen*/\n");
+        String bare = Verify.fingerprint();
+        write(repo, PAY + "veil/gen/G.java", "class G {}\n");
+        String folder = Verify.fingerprint();
+        boolean odd = !posix || System.getProperty("os.name").startsWith("Mac")
+                || sh(repo.resolve(PAY + "veil"), "mkdir \"gen$(printf '\\377')\" && printf 'class H {}' > \"gen$(printf '\\377')/H.java\"");
+        String oddFolder = Verify.fingerprint();
         delete(repo.resolve(PAY + "veil"));
         delete(repo.resolve(".venv"));
+        delete(repo.resolve("tools"));
         check("fingerprint: an untracked .gitignore hides no source file from it, and a .venv with its own .gitignore of * leaves it as it was",
                 !veiled.equals(made) && !made.equals(edited) && edited.equals(venv) && !venv.startsWith("unknown"));
+        check("fingerprint: a Python virtual environment of any name leaves it as it was (" + named.equals(venv) + ")", named.equals(venv));
+        check("fingerprint: the files of a folder an untracked .gitignore hides whole count, one whose name is no UTF-8 too",
+                !bare.equals(folder) && !bare.startsWith("unknown") && odd && (!posix || System.getProperty("os.name").startsWith("Mac") || !oddFolder.equals(folder))
+                        && !oddFolder.startsWith("unknown"));
     }
 
     // The fingerprint writes nothing into the repository: no object, and the index stays as it was.
@@ -688,7 +707,8 @@ final class FingerprintTests {
         }
     }
 
-    // A sparse checkout: thousands of files left out of the work tree cost no git run each, and a file that comes back moves the print.
+    // A sparse checkout: thousands of files left out of the work tree cost no git run each (three to read its rules), and a file that
+    // comes back moves the print.
     private static void sparse(Path repo, boolean posix) throws IOException {
         for (int i = 0; i < 3000; i++) write(repo, "mod/f" + i + ".txt", i + "\n");
         commit(repo, "chore(PROJ-1): many files");
@@ -711,7 +731,7 @@ final class FingerprintTests {
         long millis = (System.nanoTime() - start) / 1_000_000;
         Proc.watch(null);
         check("fingerprint: 3000 files left out by a sparse checkout cost no git run each (" + runs.size() + " runs, " + fullRuns + " with them there, " + millis
-                + " ms)", runs.size() <= fullRuns + 1 && runs.size() <= 8 && millis < 15000 && sparse.equals(Verify.fingerprint()));
+                + " ms)", runs.size() <= fullRuns + 3 && runs.size() <= 10 && millis < 15000 && sparse.equals(Verify.fingerprint()));
         write(repo, PAY + "In.java", "package demo.pay;\nclass In { int sparse; }\n");
         String changed = Verify.fingerprint();
         git(repo, "checkout", "-q", "--", "src");

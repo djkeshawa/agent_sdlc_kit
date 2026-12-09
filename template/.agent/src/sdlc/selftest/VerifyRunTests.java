@@ -69,6 +69,7 @@ final class VerifyRunTests {
             push(repo);
             shapes(repo);
             hidden(repo);
+            submodules(repo);
         } finally {
             sdlc.core.Trusted.env = System::getenv;
             Verify.gitSeconds = savedSeconds;
@@ -192,8 +193,10 @@ final class VerifyRunTests {
         if (posix) Files.setPosixFilePermissions(in, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
         check("verify run: pre-push blocks a commit without the executable bit the build saw, and takes it where core.fileMode is false",
                 !posix || modeSeen && modeless);
-        // Line ends: CRLF in the work tree and LF in the commit, taken only where the user's git stores them so (core.autocrlf).
+        // Line ends: CRLF in the work tree and LF in the commit, taken only where the user's git stores them so (core.autocrlf; the
+        // system config of git for Windows turns it on, so the repository says false first).
         write(repo, IN, "package demo.pay;\r\nclass In { int a; }\r\n");
+        git(repo, "config", "core.autocrlf", "false");
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean crlfSeen = code == 1 && err.contains(IN + " differ");
@@ -270,6 +273,11 @@ final class VerifyRunTests {
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean dropped = code == 1 && err.contains("res/v.txt (git drops the text in its $Id$ on commit)");
         String droppedMessage = err.strip();
+        // A hash in it, but not the blob's: the build read a $Id$ a checkout of the commit does not hold.
+        write(repo, "res/v.txt", "$" + "Id: " + "1".repeat(40) + " $\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        dropped &= code == 1 && err.contains("res/v.txt (git drops the text in its $Id$ on commit)");
         Files.writeString(repo.resolve("res/v.txt"), checkedOut);
         write(repo, "res/s.txt", "plain\n");
         commit(repo, "chore(PAY-2): a file with a clean filter");
@@ -292,7 +300,8 @@ final class VerifyRunTests {
         commit(repo, "chore(PAY-2): no filtered file");
         check("verify run: pre-push takes a file git's ident turns, names verify.ignore for one with a clean filter, and takes it once named there ("
                 + filtered + " / " + err.strip() + ")", ident && filter && ignored);
-        check("verify run: pre-push blocks a file whose $Id$ holds text git drops on commit, which the build read (" + droppedMessage + ")", dropped);
+        check("verify run: pre-push blocks a file whose $Id$ holds text git drops on commit, another hash than the blob's too, which the build read ("
+                + droppedMessage + ")", dropped);
         // Files beyond a link to a folder are read by name: one changed there is not the commit's.
         boolean linked = true;
         try {
@@ -315,15 +324,33 @@ final class VerifyRunTests {
         }
         check("verify run: pre-push blocks a file beyond a link to a folder that is not the commit's (" + err.strip() + ")", !linked || beyond);
         // A sparse checkout leaves files out of the work tree (skip-worktree): the build never saw them, and the commit holds them as
-        // they were. A tracked file deleted without it is still a change.
+        // they were. The bit alone is no sparse checkout, nor is a file its rules take in; a tracked file deleted without it is a change.
         write(repo, "docs/far.md", "far\n");
         commit(repo, "docs(PAY-2): a far document");
         git(repo, "update-index", "--skip-worktree", "docs/far.md");
         Files.delete(repo.resolve("docs/far.md"));
+        // Rules that leave the file out, but no sparse checkout on.
+        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/docs/far.md\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean bit = code == 1 && err.contains("docs/far.md differ");
+        String bitMessage = err.strip();
+        git(repo, "config", "core.sparseCheckout", "true");
+        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n");
+        // git 2.41 and newer say which files the rules take in; an older one has no check-rules (exit 129).
+        boolean rules = sdlc.util.Proc.runWithInput(repo, "", 30, "git", "sparse-checkout", "check-rules", "--no-cone", "--rules-file", ".git/info/sparse-checkout").code() != 129;
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean takenIn = !rules || code == 1 && err.contains("docs/far.md differ");
+        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/docs/far.md\n");
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean sparse = code == 0;
         String sparseMessage = err.strip();
+        git(repo, "config", "--unset", "core.sparseCheckout");
+        Files.delete(repo.resolve(".git/info/sparse-checkout"));
+        check("verify run: pre-push blocks a deleted file whose skip-worktree bit no sparse checkout set, or whose rules take it in (" + bitMessage + ")",
+                bit && takenIn);
         git(repo, "update-index", "--no-skip-worktree", "docs/far.md");
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
@@ -424,6 +451,130 @@ final class VerifyRunTests {
         git(repo, "update-ref", "refs/remotes/origin/develop", develop);
         check("verify run: Stop looks at an untracked code file the user's excludes hide, on a branch with no other code change (" + out.strip() + ")",
                 ok && quiet && blocked);
+    }
+
+    // A submodule's work tree is read by the print's own git folder: neither the submodule's index (assume-unchanged), its excludes
+    // and untracked .gitignore files, nor its config and attributes (a clean filter) hide an edit or run a program; a nested
+    // submodule and a link in it count; Stop looks at a submodule outside paths.code on a branch with no code change.
+    private static void submodules(Path repo) throws IOException {
+        String develop = sdlc.util.Proc.run(repo, "git", "rev-parse", "refs/remotes/origin/develop").out().strip();
+        Path lib = repo.resolve("lib");
+        git(repo, "init", "-q", "-b", "main", "lib");
+        Path nest = lib.resolve("nest");
+        git(lib, "init", "-q", "-b", "main", "nest");
+        write(nest, "N.txt", "nested\n");
+        commit(nest, "nested");
+        String nested = sdlc.util.Proc.run(nest, "git", "rev-parse", "HEAD").out().strip();
+        write(lib, "Lib.java", "class Lib { int a; }\n");
+        write(lib, "Other.java", "class Other {}\n");
+        boolean linked = true;
+        try {
+            Files.createSymbolicLink(lib.resolve("L.java"), Path.of("Lib.java"));
+        } catch (UnsupportedOperationException | IOException e) {
+            linked = false;
+        }
+        git(lib, "add", "-A");
+        git(lib, "update-index", "--add", "--cacheinfo", "160000," + nested + ",nest");
+        staged(lib, "one");
+        String good = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
+        git(repo, "update-index", "--add", "--cacheinfo", "160000," + good + ",lib");
+        staged(repo, "chore(PAY-4): the lib");
+        git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
+        git(repo, "switch", "-q", "-c", "feature/PAY-4-lib");
+        String hook = "{\"hook_event_name\":\"Stop\",\"cwd\":\"" + repo.toString().replace("\\", "\\\\") + "\"}";
+        main(repo, "", "verify");
+        String base = Verify.fingerprint();
+        main(repo, hook, "hook", "stop");
+        boolean calm = code == 0 && out.isEmpty() && !base.startsWith("unknown");
+        // An edit in a submodule outside paths.code: Stop looks.
+        write(lib, "Lib.java", "class Lib { broken\n");
+        main(repo, hook, "hook", "stop");
+        boolean edited = code == 0 && out.contains("block");
+        git(lib, "checkout", "-q", "--", "Lib.java");
+        Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        // Neither the submodule's assume-unchanged bit, nor a .gitignore that ignores itself, nor its info/exclude hides an edit.
+        git(lib, "update-index", "--assume-unchanged", "Lib.java");
+        write(lib, "Lib.java", "class Lib { assumed\n");
+        String assumed = Verify.fingerprint();
+        git(lib, "update-index", "--no-assume-unchanged", "Lib.java");
+        git(lib, "checkout", "-q", "--", "Lib.java");
+        write(lib, ".gitignore", "*\n");
+        write(lib, "Evil.java", "class Evil {}\n");
+        String veiled = Verify.fingerprint();
+        Files.delete(lib.resolve(".gitignore"));
+        Files.writeString(lib.resolve(".git/info/exclude"), "Evil.java\n");
+        String excluded = Verify.fingerprint();
+        Files.delete(lib.resolve("Evil.java"));
+        Files.writeString(lib.resolve(".git/info/exclude"), "");
+        check("verify run: Stop looks at an edit in a submodule outside paths.code, and neither its assume-unchanged bit, an untracked .gitignore nor "
+                + "its info/exclude hides one from the print (" + out.strip() + ")", calm && edited && !assumed.equals(base) && !veiled.equals(base)
+                && !excluded.equals(base) && !assumed.startsWith("unknown") && !veiled.startsWith("unknown") && !excluded.startsWith("unknown"));
+        // A nested submodule edited again while it is already changed, and a link pointed elsewhere, move the print.
+        write(nest, "N.txt", "changed\n");
+        String once = Verify.fingerprint();
+        write(nest, "N.txt", "changed again\n");
+        String twice = Verify.fingerprint();
+        git(nest, "checkout", "-q", "--", "N.txt");
+        String repointed = "linkless";
+        if (linked) {
+            Files.delete(lib.resolve("L.java"));
+            Files.createSymbolicLink(lib.resolve("L.java"), Path.of("Other.java"));
+            repointed = Verify.fingerprint();
+            Files.delete(lib.resolve("L.java"));
+            Files.createSymbolicLink(lib.resolve("L.java"), Path.of("Lib.java"));
+        }
+        check("verify run: a nested submodule edited twice and a link in a submodule pointed elsewhere move the print",
+                !once.equals(base) && !twice.equals(once) && !twice.startsWith("unknown") && (!linked || !repointed.equals(base) && !repointed.startsWith("unknown"))
+                        && base.equals(Verify.fingerprint()));
+        // The submodule's own config and attributes name a clean filter: reading its work tree runs no program.
+        Path ran = repo.resolve("filter-ran");
+        git(lib, "config", "filter.x.clean", "sh -c 'echo ran > \"" + ran.toString().replace("\\", "/") + "\"; cat'");
+        Files.writeString(lib.resolve(".git/info/attributes"), "* filter=x\n");
+        write(lib, "Lib.java", "class Lib { filtered\n");
+        String filtered = Verify.fingerprint();
+        git(lib, "checkout", "-q", "--", "Lib.java");
+        Files.deleteIfExists(ran);
+        boolean noProgram = !Files.exists(ran) && !filtered.startsWith("unknown");
+        String quiet = Verify.fingerprint();
+        noProgram &= !Files.exists(ran);
+        git(lib, "config", "--unset", "filter.x.clean");
+        Files.delete(lib.resolve(".git/info/attributes"));
+        // A name in the submodule this locale cannot spell (no UTF-8) does not hold the print still: an edit next to it moves it.
+        boolean odd = java.io.File.separatorChar == '/' && !System.getProperty("os.name").startsWith("Mac")
+                && sdlc.util.Proc.run(lib, "sh", "-c", "printf x > \"n$(printf '\\377').txt\"").ok();
+        String withOdd = Verify.fingerprint();
+        write(lib, "Lib.java", "class Lib { next to it\n");
+        String nextToIt = Verify.fingerprint();
+        git(lib, "checkout", "-q", "--", "Lib.java");
+        if (odd) sdlc.util.Proc.run(lib, "sh", "-c", "rm -f \"n$(printf '\\377').txt\"");
+        check("verify run: reading a submodule runs no clean filter of its config, and a name it cannot spell does not hold the print still",
+                noProgram && quiet.equals(base) && (!odd || !withOdd.equals(nextToIt) && !nextToIt.startsWith("unknown")));
+        // pre-push: the submodule's commit is broken and the fix sits in its work tree behind assume-unchanged; a checkout moved.
+        write(lib, "Lib.java", "class Lib { BROKEN }\n");
+        git(lib, "add", "Lib.java");
+        staged(lib, "two");
+        String bad = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
+        git(repo, "update-index", "--cacheinfo", "160000," + bad + ",lib");
+        staged(repo, "chore(PAY-4): the lib moved");
+        git(lib, "update-index", "--assume-unchanged", "Lib.java");
+        write(lib, "Lib.java", "class Lib { int a; }\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean hiddenFix = code == 1 && err.contains("lib differ");
+        String fixMessage = err.strip();
+        git(lib, "update-index", "--no-assume-unchanged", "Lib.java");
+        git(lib, "checkout", "-q", "--", "Lib.java");
+        main(repo, "", "verify");
+        git(lib, "checkout", "-q", good);
+        main(repo, hook, "hook", "stop");
+        boolean moved = code == 0 && out.contains("block");
+        Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        check("verify run: pre-push blocks a submodule commit whose fix only its work tree holds behind assume-unchanged, and Stop looks at a "
+                + "submodule moved to another commit (" + fixMessage + ")", hiddenFix && moved);
+        git(repo, "switch", "-q", BRANCH);
+        git(repo, "branch", "-q", "-D", "feature/PAY-4-lib");
+        git(repo, "update-ref", "refs/remotes/origin/develop", develop);
+        delete(lib);
     }
 
     // A commit of the index as it stands, without adding the work tree.

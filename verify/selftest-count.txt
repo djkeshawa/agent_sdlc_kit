@@ -24,6 +24,10 @@
 # after the first QE round (pre-push with the user's autocrlf, fileMode and submodules, Git LFS only
 # under filter=lfs, a stray .gitattributes, hidden code at Stop, a folder git cannot open, the kept
 # index's spoil, the sweep's owner) raised it to 3623 as root on 2026-12-09, with node and
-# LANG=C.UTF-8 (not as root the two of a rules file also run); the floor is 3623.
+# LANG=C.UTF-8 (not as root the two of a rules file also run); the floor is 3623. The second and
+# third QE rounds (a submodule's work tree read by the print's own git folder, nested submodules,
+# code an untracked .gitignore hides, ident's own hash, sparse checkout rules, Python venvs, Stop on
+# build files, .git* files, changed submodules and an unknown print) raised it to 3636 as root on
+# 2026-12-09, with node and LANG=C.UTF-8; the floor is 3636.
 # One line with digits only.
-3623
+3636
