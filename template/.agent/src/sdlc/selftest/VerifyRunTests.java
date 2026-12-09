@@ -655,11 +655,31 @@ final class VerifyRunTests {
         String pointerText = "version https://git-lfs.github.com/spec/v1\noid sha256:" + oid + "\nsize " + bytes.length() + "\n";
         write(lib, "big.bin", pointerText);
         write(lib, "big.dat", pointerText);
-        git(lib, "add", ".gitattributes", "big.bin", "big.dat");
+        // Many more, to see that each costs no git run of its own.
+        java.util.List<String> manyBytes = new java.util.ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            String b = "large file " + i + "\n";
+            manyBytes.add(b);
+            write(lib, "m/a" + i + ".bin", "version https://git-lfs.github.com/spec/v1\noid sha256:"
+                    + java.util.HexFormat.of().formatHex(sha256(b.getBytes(StandardCharsets.UTF_8))) + "\nsize " + b.length() + "\n");
+        }
+        git(lib, "add", ".gitattributes", "big.bin", "big.dat", "m");
         staged(lib, "lfs");
         String lfsCommit = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
         git(repo, "update-index", "--cacheinfo", "160000," + lfsCommit + ",lib");
         staged(repo, "chore(PAY-4): the lib with a large file");
+        java.util.List<java.util.List<String>> runs = new java.util.ArrayList<>();
+        sdlc.util.Proc.watch(runs::add);
+        String asPointers = Verify.fingerprint();
+        int pointerRuns = runs.size();
+        for (int i = 0; i < 60; i++) write(lib, "m/a" + i + ".bin", manyBytes.get(i));
+        runs.clear();
+        String asBytes = Verify.fingerprint();
+        int byteRuns = runs.size();
+        sdlc.util.Proc.watch(null);
+        // Four more in all, not two a file: the submodule's own index, the filter attribute, and the size and text of the pointers.
+        check("verify run: 60 Git LFS files in a submodule that hold their bytes cost no git run each (" + byteRuns + " runs, " + pointerRuns
+                + " as pointers)", byteRuns <= pointerRuns + 4 && asBytes.equals(asPointers) && !asBytes.startsWith("unknown"));
         write(lib, "big.bin", bytes);
         main(repo, "", "verify");
         String lfs = Verify.fingerprint();
@@ -674,7 +694,7 @@ final class VerifyRunTests {
         write(lib, "big.dat", bytes);
         String unfiltered = Verify.fingerprint();
         git(lib, "checkout", "-q", "--", "big.dat");
-        git(lib, "checkout", "-q", "--", "big.bin");
+        git(lib, "checkout", "-q", "--", "big.bin", "m");
         git(lib, "checkout", "-q", good);
         git(repo, "update-index", "--cacheinfo", "160000," + good + ",lib");
         staged(repo, "chore(PAY-4): the lib without the large file");

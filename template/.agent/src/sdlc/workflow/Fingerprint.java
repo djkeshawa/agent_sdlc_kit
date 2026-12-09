@@ -10,7 +10,9 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -214,11 +216,24 @@ public final class Fingerprint {
             Proc.Raw h = odd.isEmpty() ? new Proc.Raw(0, new byte[0], new byte[0]) : git(run, run.mine(), in.toByteArray(), args.toArray(new String[0]));
             String[] hashes = new String(h.out(), StandardCharsets.US_ASCII).split("\n");
             if (h.code() != 0 || !odd.isEmpty() && hashes.length != odd.size()) return null;
+            List<Integer> lfsAt = new ArrayList<>();
+            List<String> lfsBlobs = new ArrayList<>();
+            List<Path> lfsFiles = new ArrayList<>();
+            for (int k = 0; k < odd.size(); k++) {
+                if (!filters.getOrDefault(odd.get(k), "unspecified").equals("lfs") || hashes[k].equals(tree.get(odd.get(k))[2])) continue;
+                lfsAt.add(k);
+                lfsBlobs.add(tree.get(odd.get(k))[2]);
+                lfsFiles.add(path(odd.get(k)));
+            }
+            Set<Integer> held = pointers(run, run.real(), lfsBlobs, lfsFiles);
+            if (held == null) return null;
+            Set<Integer> pointed = new HashSet<>();
+            for (int j : held) pointed.add(lfsAt.get(j));
             for (int k = 0; k < odd.size(); k++) {
                 byte[] name = odd.get(k);
                 String blob = tree.get(name)[2];
                 String filter = filters.getOrDefault(name, "unspecified");
-                if (hashes[k].equals(blob) && !"set".equals(idents.get(name)) || filter.equals("lfs") && pointer(run, blob, path(name))) continue;
+                if (hashes[k].equals(blob) && !"set".equals(idents.get(name)) || pointed.contains(k)) continue;
                 if (hashes[k].equals(blob)) {
                     if (gitIds(run, path(name), blob)) continue;
                     differ.add(GitQuote.name(name) + " (git drops the text in its $Id$ on commit)");
@@ -402,19 +417,47 @@ public final class Fingerprint {
         return parts;
     }
 
-    // Whether the blob is a Git LFS pointer to exactly the bytes of the file: its sha256 and size.
-    private static boolean pointer(Run run, String blob, Path file) {
-        return pointer(run, run.real(), blob, file);
+    private static final java.util.regex.Pattern LFS = java.util.regex.Pattern.compile(
+            "version https://git-lfs\\.github\\.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize ([0-9]{1,18})\n");
+
+    // Which blobs are Git LFS pointers to exactly the bytes of their file (sha256 and size): two git processes for all of them, as
+    // a submodule or a work tree can hold thousands of LFS files with their real bytes; null where git could not say.
+    private static Set<Integer> pointers(Run run, Map<String, String> env, List<String> blobs, List<Path> files) {
+        Set<Integer> ok = new HashSet<>();
+        if (blobs.isEmpty()) return ok;
+        Proc.Raw c = git(run, env, (String.join("\n", blobs) + "\n").getBytes(StandardCharsets.US_ASCII), "cat-file", "--batch-check");
+        String[] heads = new String(c.out(), StandardCharsets.US_ASCII).split("\n");
+        if (c.code() != 0 || heads.length != blobs.size()) return null;
+        LinkedHashSet<String> small = new LinkedHashSet<>();
+        for (String h : heads) if (h.matches("[0-9a-f]{40,64} blob [0-9]{1,3}")) small.add(h.substring(0, h.indexOf(' ')));
+        Map<String, java.util.regex.Matcher> lfs = new HashMap<>();
+        if (!small.isEmpty()) {
+            Proc.Raw b = git(run, env, (String.join("\n", small) + "\n").getBytes(StandardCharsets.US_ASCII), "cat-file", "--batch");
+            if (b.code() != 0) return null;
+            byte[] out = b.out();
+            int at = 0;
+            for (String want : small) {
+                int nl = indexOf(out, (byte) '\n', at);
+                if (nl < 0) return null;
+                String[] h = new String(out, at, nl - at, StandardCharsets.US_ASCII).split(" ");
+                if (h.length != 3 || !h[0].equals(want)) return null;
+                int n = Integer.parseInt(h[2]);
+                if (nl + 1 + n > out.length) return null;
+                java.util.regex.Matcher m = LFS.matcher(new String(out, nl + 1, n, StandardCharsets.US_ASCII));
+                if (m.matches()) lfs.put(want, m);
+                at = nl + 1 + n + 1;
+            }
+        }
+        for (int k = 0; k < blobs.size(); k++) {
+            java.util.regex.Matcher m = lfs.get(blobs.get(k));
+            if (m != null && matches(files.get(k), m)) ok.add(k);
+        }
+        return ok;
     }
 
-    private static boolean pointer(Run run, Map<String, String> env, String blob, Path file) {
+    // Whether the file holds exactly the bytes the pointer names.
+    private static boolean matches(Path file, java.util.regex.Matcher m) {
         if (file == null) return false;
-        Proc.Raw size = git(run, env, null, "cat-file", "-s", blob);
-        if (size.code() != 0 || !new String(size.out(), StandardCharsets.US_ASCII).strip().matches("[0-9]{1,3}")) return false;
-        Proc.Raw r = git(run, env, null, "cat-file", "blob", blob);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("version https://git-lfs\\.github\\.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize ([0-9]{1,18})\n")
-                .matcher(new String(r.out(), StandardCharsets.US_ASCII));
-        if (r.code() != 0 || !m.matches()) return false;
         try (java.io.InputStream s = Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.size(file) != Long.parseLong(m.group(2))) return false;
             MessageDigest d = MessageDigest.getInstance("SHA-256");
@@ -777,11 +820,19 @@ public final class Fingerprint {
                 }
                 List<byte[]> parts = split0(a.out());
                 if (a.code() != 0 || parts.size() < 3 * held2.size()) return "unknown";
+                List<byte[]> lfsNames = new ArrayList<>();
+                List<String> lfsBlobs = new ArrayList<>();
+                List<Path> lfsFiles = new ArrayList<>();
                 for (int k = 0; k + 2 < parts.size(); k += 3) {
                     byte[] name = parts.get(k);
-                    if (new String(parts.get(k + 2), StandardCharsets.UTF_8).equals("lfs") && blobs.containsKey(name)
-                            && pointer(run, sub, blobs.get(name), path(dir, name))) changed.remove(name);
+                    if (!new String(parts.get(k + 2), StandardCharsets.UTF_8).equals("lfs") || !blobs.containsKey(name)) continue;
+                    lfsNames.add(name);
+                    lfsBlobs.add(blobs.get(name));
+                    lfsFiles.add(path(dir, name));
                 }
+                Set<Integer> pointed = pointers(run, sub, lfsBlobs, lfsFiles);
+                if (pointed == null) return "unknown";
+                for (int j : pointed) changed.remove(lfsNames.get(j));
             }
         }
         // Untracked files, as the print finds them in the repository.
