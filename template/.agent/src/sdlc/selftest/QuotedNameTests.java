@@ -256,6 +256,11 @@ final class QuotedNameTests {
         }
         check("quoted name: npx of a package whose name no file can have is a package not installed, asked about (said " + oneLineOf(nul.reason()) + ")",
                 nul.kind() == Decision.Kind.ASK && nul.reason().startsWith("`npx evil?pkg` downloads and runs a package that is not installed"));
+        for (String to : List.of(".agent/x\u0000y", "docs/x\u0000y")) {
+            Decision cd = shell("cd " + to + " && ls");
+            check("quoted name: cd into a folder no file can have, " + oneLineOf(to) + ", is refused, as what it holds is not known (said " + oneLineOf(cd.reason()) + ")",
+                    cd.denied() && oneLine(cd.reason()) && cd.reason().startsWith("`" + oneLineOf(to) + "` is no folder name this system takes"));
+        }
     }
 
     // What the first round left unchecked: a TAB, a link to such a name, *** Move to: with a CR, and the message for a glob too big to check.
@@ -283,7 +288,7 @@ final class QuotedNameTests {
             refused("apply_patch may not move a file to a name with " + b.getKey(),
                     patch("*** Begin Patch\n*** Update File: README.md\n*** Move to: notes/a" + b.getValue() + "b.txt\n@@\n-# demo\n+# d\n*** End Patch"), "notes/a?b.txt");
         }
-        boolean linked = link(repo.resolve("docs/link"), Path.of("a\nb"));
+        boolean linked = link(repo.resolve("docs/link"), "a\nb");
         if (!linked) NOTE.println("  (quoted name: this file system takes no link to a name with a line break, so writes through one are not checked)");
         for (Decision d : List.of(edit("Write", "docs/link"), shell("echo x > docs/link"))) {
             check("quoted name: a write through a link to a name with a line break is refused, and the message says the link points there",
@@ -291,7 +296,7 @@ final class QuotedNameTests {
         }
         // 40 links to their own folder: -loop/*/*/* names 64,000 paths. A word that starts with - is no file to the secret rule, so the redirect meets the write rule.
         boolean loops = true;
-        for (int i = 0; i < 40 && loops; i++) loops = link(repo.resolve("-loop/l" + i), Path.of("."));
+        for (int i = 0; i < 40 && loops; i++) loops = link(repo.resolve("-loop/l" + i), ".");
         if (!loops) NOTE.println("  (quoted name: this file system takes no links, so a glob too big to check is not checked)");
         Decision big = loops ? shell("echo x > -{loop,$'\\n'}/*/*/*/x.md") : null;
         check("quoted name: a glob too big to check is refused in one line", !loops || big.denied() && big.reason().contains("matches too many files") && oneLine(big.reason())
@@ -300,10 +305,10 @@ final class QuotedNameTests {
         delete(repo.resolve("docs"));
     }
 
-    private static boolean link(Path at, Path to) {
-        try {
+    private static boolean link(Path at, String to) {
+        try { // Windows makes no path of a name with a line break
             sdlc.util.Fs.makeParent(at);
-            Files.createSymbolicLink(at, to);
+            Files.createSymbolicLink(at, Path.of(to));
             return true;
         } catch (IOException | UnsupportedOperationException | InvalidPathException | SecurityException e) {
             return false;
