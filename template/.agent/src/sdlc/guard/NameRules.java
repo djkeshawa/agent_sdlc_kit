@@ -62,7 +62,35 @@ final class NameRules {
         for (String w : patterns) {
             if (readings(w).stream().anyMatch(this::literal)) return mentioned("`find`", w);
         }
+        if (c != null) {
+            List<String> own = VALUE.matcher(c.cmd()).matches() ? new ArrayList<>() : new ArrayList<>(named(c));
+            own.removeAll(patterns);
+            Decision home = home(c, own);
+            if (home != null) return home;
+        }
         return c == null ? null : outOfScope(c);
+    }
+
+    // The home rule, beside the name rule: a file or folder in the home folder (~/..., $HOME/..., also after = in an option) given to
+    // a program that may write the words it is given needs a person. The home folder holds the settings that make programs run
+    // commands (~/.bashrc, ~/.gitconfig), and the guard cannot know every program's output options. The programs that only read,
+    // echo and printf, and the builtins that take assignments are left out; so is the value of a variable set for the command.
+    private static final Set<String> ASSIGNERS = Set.of("export", "declare", "local", "readonly", "typeset", "unset", "alias", "let");
+    private static final Pattern HOME_WORD = Pattern.compile("(^|[=:,])(~|\\$HOME|\\$\\{HOME\\})(/|$|[:,])");
+
+    private Decision home(ShellCommand c, List<String> words) {
+        if (ASSIGNERS.contains(c.name()) || TEXT.contains(c.name()) || readsOnly(c.name(), c.args())) return null;
+        // ~ is read from the hook's environment and $HOME from the shell's: both readings count
+        Set<String> homes = new LinkedHashSet<>();
+        for (String h : new String[] {ShellRules.expandHome("~"), System.getenv("HOME")}) {
+            if (h != null && h.replaceAll("/+$", "").length() > 1) homes.add(h.replaceAll("/+$", ""));
+        }
+        for (String w : words) {
+            if (!HOME_WORD.matcher(w).find() && homes.stream().noneMatch(home -> w.contains(home + "/") || w.endsWith(home))) continue;
+            return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(w) + "`, in the home folder, where programs keep their settings (~/.bashrc, "
+                    + "~/.gitconfig), and the guard cannot tell whether `" + c.name() + "` writes it. Approve only if it only reads it.");
+        }
+        return null;
     }
 
     // The scope rule, beside the name rule: with a task started, a program whose reading of its words the guard does not know,

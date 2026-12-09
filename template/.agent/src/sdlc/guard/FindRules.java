@@ -69,6 +69,10 @@ final class FindRules {
                 if (odd != null) return odd;
                 Decision d = write.path(file);
                 if (d != null) return d;
+                if (write.outsideTheProject(file)) {
+                    result = result.strictest(Decision.ask("`find " + a + " " + SafeOut.oneLine(file) + "` writes a file outside the repository and the folders for "
+                            + "temporary files, where programs keep their settings (~/.bashrc, ~/.gitconfig). Write it to build output or /tmp."));
+                }
             } else if (a.equals("-delete")) {
                 for (Found f : found) {
                     Decision d = write.path(f.abs);
