@@ -1434,6 +1434,26 @@ final class ShellHoleTests {
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
         Files.delete(repo.resolve("src/main/java/demo/pay/x.py"));
+        // round eighteen: a trap's action runs later in the same shell and is checked as a command; json.tool's output file, history -w
+        // and node's test reporter destination are written files; a build folder inside code outside the scope is code
+        for (String cmd : List.of("trap 'npm install -g leftpad' EXIT; :", "trap 'cp README.md ~/.bashrc' EXIT", "trap -- 'cp README.md ~/.bashrc' ERR; false",
+                "trap 'cp README.md ~/.bashrc' DEBUG; :", "trap 'npm config set script-shell /bin/sh' EXIT; :", "trap 'go install example.com/x@latest' EXIT",
+                "trap 'rm -f AGENTS.md' EXIT", "python3 -m json.tool src/main/java/demo/pay/d.json ~/.gitconfig", "python3 -mjson.tool a.json ~/.config/x.json",
+                "python3 -m json.tool --indent 2 a.json ~/.bashrc", "python3 -m json.tool a.json AGENTS.md", "history -w ~/.bashrc", "history -a ~/.bashrc",
+                "node --test --test-reporter-destination=~/.bashrc", "node --test --test-reporter=spec --test-reporter-destination ~/.bashrc",
+                "node --test --test-reporter-destination=src/main/java/demo/other/r.txt", "tar -xf " + tt + "/x.tar -C src/main/java/demo/other/build",
+                "unzip -q " + tt + "/x.zip -d src/main/java/demo/other/target", "javac -d src/main/java/demo/other/build src/main/java/demo/pay/In.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("trap 'rm -rf build/tmp' EXIT; mvn -q test", "trap 'echo done' EXIT", "trap - EXIT", "trap '' INT", "trap -p", "trap -l", "trap EXIT",
+                "trap -p EXIT", "trap -p EXIT INT", "trap -lp", "python3 -m json.tool src/main/java/demo/pay/d.json src/main/java/demo/pay/d2.json", "python3 -m json.tool src/main/java/demo/pay/d.json",
+                "python3 -m json.tool --indent 2 README.md build/y.json", "python3 -m json.tool README.md -", "history", "node --test --test-reporter-destination=stdout",
+                "node --test --test-reporter=junit --test-reporter-destination=build/junit.xml", "tar -xf " + tt + "/x.tar -C build", "tar -xf " + tt + "/x.tar -C target/x",
+                "tar -xf " + tt + "/x.tar -C src/main/java/demo/pay/build", "javac -d target/classes src/main/java/demo/pay/In.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.

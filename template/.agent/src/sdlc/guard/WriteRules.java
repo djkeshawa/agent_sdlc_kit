@@ -132,6 +132,14 @@ final class WriteRules {
     }
 
     // A path outside the repository and outside the folders for temporary files (and /dev/null and the like).
+    // A build output folder (target/, build/, dist/) the agent fills freely: not one inside code outside the task's scope, whose
+    // files are code like any other there (src/main/java/demo/other/build/X.java).
+    boolean freeOutput(String rel) {
+        if (!ShellRules.BUILD_OUTPUT.matcher(rel).matches()) return false;
+        String inner = rel.replaceAll("/+$", "") + "/x";
+        return !Glob.any(g.cfg.list("paths.code"), inner) || Glob.any(g.cfg.list("paths.agentWritable"), inner) || !g.files.scope(inner).denied();
+    }
+
     boolean outsideTheProject(String t) {
         if (t.isBlank() || ShellRules.filledIn(t)) return false;
         try {
@@ -181,6 +189,32 @@ final class WriteRules {
     private Decision otherWriters(String name, List<String> args, List<String> plain, List<String> targets, List<Decision> asks) {
         Decision gone = packedAway(name, args, targets, asks);
         if (gone != null) return gone;
+        // python -m json.tool INFILE OUTFILE writes OUTFILE
+        if (name.matches("^python[0-9.]*$")) {
+            int m = -1;
+            for (int k = 0; k < plain.size() && m < 0; k++) {
+                if (plain.get(k).equals("-m") && k + 1 < plain.size() && plain.get(k + 1).equals("json.tool")) m = k + 2;
+                else if (plain.get(k).equals("-mjson.tool")) m = k + 1;
+                else if (!plain.get(k).startsWith("-")) break;
+            }
+            if (m >= 0) {
+                List<String> files = operands(plain.subList(m, plain.size()), "", Set.of("--indent"));
+                if (files.size() >= 2 && !files.get(1).equals("-")) targets.add(files.get(1));
+            }
+        }
+        // history -w and -a write the shell's history to the file given (else $HISTFILE)
+        if (name.equals("history") && plain.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[wa][a-zA-Z]*$"))) {
+            plain.stream().filter(a -> !a.startsWith("-")).forEach(targets::add);
+        }
+        // node's test reporter writes where --test-reporter-destination points (stdout and stderr are none)
+        if (name.equals("node")) {
+            for (int k = 0; k < plain.size(); k++) {
+                String a = plain.get(k);
+                String v = a.startsWith("--test-reporter-destination=") ? a.substring(a.indexOf('=') + 1)
+                        : a.equals("--test-reporter-destination") && k + 1 < plain.size() ? plain.get(k + 1) : null;
+                if (v != null && !Set.of("stdout", "stderr").contains(v)) targets.add(v);
+            }
+        }
         // python -m venv makes the folders it is given
         if ((name.equals("python") || name.equals("python3")) && plain.size() > 2 && plain.get(0).equals("-m") && plain.get(1).equals("venv")) {
             for (String dir : operands(plain.subList(2, plain.size()), "", Set.of("--prompt"))) if (!dir.equals("/dev/null")) targets.add(dir + "/pyvenv.cfg");
@@ -434,7 +468,7 @@ final class WriteRules {
                     String dir = args.get(++k);
                     targets.add(dir.replaceAll("/+$", "") + "/Out.class");
                     String rel = g.files.relative(ShellRules.expandHome(dir));
-                    if (rel.startsWith("..") || ShellRules.BUILD_OUTPUT.matcher(rel).matches() || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) continue;
+                    if (rel.startsWith("..") || freeOutput(rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) continue;
                     asks.add(Decision.ask("`javac " + args.get(k - 1) + " " + SafeOut.oneLine(dir) + "` writes class files into folders named after each package, which the guard "
                             + "cannot list. Approve only if no package names a guardrail folder or code outside the task."));
                 }
@@ -918,7 +952,7 @@ final class WriteRules {
             return null;
         }
         String landing = g.files.relative(land);
-        if (landing.startsWith("..") || ShellRules.BUILD_OUTPUT.matcher(landing).matches() && !g.files.holdsGuardrails(landing)) return null;
+        if (landing.startsWith("..") || freeOutput(landing) && !g.files.holdsGuardrails(landing)) return null;
         for (Path w : g.folders.written()) {
             if (w.startsWith(from) && !w.equals(from)) targets.add(land + "/" + from.relativize(w).toString().replace('\\', '/'));
         }
@@ -1495,7 +1529,7 @@ final class WriteRules {
                     + "temporary files, where programs keep their settings (~/.bashrc, ~/.gitconfig). Approve only if you know what it holds.");
         }
         String rel = g.files.relative(ShellRules.expandHome(dest));
-        if (rel.startsWith("..") || ShellRules.BUILD_OUTPUT.matcher(rel).matches() || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) return null;
+        if (rel.startsWith("..") || freeOutput(rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) return null;
         return Decision.ask("`" + name + "` unpacks files the guard cannot list into `" + SafeOut.oneLine(dest) + "`. Approve only if nothing lands outside the task scope or on a guardrail file.");
     }
 

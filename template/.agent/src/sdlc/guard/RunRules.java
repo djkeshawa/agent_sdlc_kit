@@ -59,6 +59,19 @@ final class RunRules {
             return Decision.allow();
         }
         if (name.equals("eval")) return shell.check(String.join(" ", args));
+        // trap ACTION SIGNAL...: the action runs later in the same shell (at EXIT, on ERR, before each command for DEBUG), as eval does;
+        // one word alone names a signal to reset, - resets, -l and -p print
+        if (name.equals("trap")) {
+            int k = 0;
+            for (; k < args.size() && args.get(k).startsWith("-") && !args.get(k).equals("-"); k++) {
+                if (args.get(k).equals("--")) {
+                    k++;
+                    break;
+                }
+                if (args.get(k).contains("l") || args.get(k).contains("p")) return null;
+            }
+            return args.size() - k >= 2 && !args.get(k).equals("-") ? shell.check(args.get(k)) : null;
+        }
         if (name.equals("script")) return pseudoTerminal(args);
         if (name.equals("expect")) return expect(args);
         if (name.equals("socat")) return socat(args);
