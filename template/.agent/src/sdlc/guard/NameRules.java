@@ -262,9 +262,21 @@ final class NameRules {
     private static Set<String> readings(String word) {
         String w = word.chars().anyMatch(Character::isWhitespace) ? KIT_RUN.matcher(word).replaceAll("$1$2sdlc") : word;
         Set<String> readings = new LinkedHashSet<>(List.of(w, w.replace('\\', '/'), w.replace("\\", "")));
+        // a word another program may run as a command line (tar --to-command, zip -TT, a pager's setting): its words as a shell
+        // reads them, quotes taken out (rm -f AG""ENTS.md names AGENTS.md)
+        if (SHELL_SIGNS.matcher(w).find()) {
+            try {
+                for (List<String> command : ShellWords.commands(w)) readings.addAll(command);
+            } catch (RuntimeException e) {
+                readings.add(w.replaceAll("[\"'\\\\]", ""));
+            }
+            readings.add(w.replaceAll("[\"'\\\\]", ""));
+        }
         for (String r : List.copyOf(readings)) readings.addAll(ShellWords.braces(r));
         return readings;
     }
+
+    private static final Pattern SHELL_SIGNS = Pattern.compile("[\\s;&|`$()<>\"']");
 
     private boolean agentWritable(String r) {
         if (r.contains("..")) return false;
@@ -278,13 +290,9 @@ final class NameRules {
     private boolean literal(String r) {
         String low = r.toLowerCase(Locale.ROOT);
         for (String s : stems()) {
-            if (s.equals(".git") ? low.contains(".git/") || GIT_SEGMENT.matcher(low).find() : low.contains(s)) return true;
+            if (s.equals(".git") ? low.contains(".git/") || GIT_SEGMENT.matcher(low).find() : stemIn(low, s, s.contains("/") || isFolderPattern(s))) return true;
         }
-        String last = low.replaceAll("/+$", "");
-        last = last.substring(last.lastIndexOf('/') + 1);
-        if (last.length() >= 4) {
-            for (String s : stems()) if (!s.contains("/") && s.startsWith(last)) return true;
-        }
+        if (startOfGuardrail(r)) return true;
         try {
             // the root holds every guardrail file, which makes no word for it a name of one
             String rel = g.files.relative(r);
@@ -292,6 +300,45 @@ final class NameRules {
             for (String alt : g.files.otherReadings(r)) if (!alt.isEmpty() && g.files.isProtected(alt)) return true;
         } catch (RuntimeException e) {
             return true;
+        }
+        return false;
+    }
+
+    // A stem as a word of its own: not inside a longer name (AgentService, ClaudeClient name no guardrail file). Letters, digits,
+    // _ and - join a name; a dot, a quote or a blank end it, and a slash too, but after the stem of a file (AGENTS of AGENTS.md)
+    // a slash makes it a folder of that name (s/Agents/Agent/, src/agents/x), which is no guardrail.
+    static boolean stemIn(String low, String stem, boolean folder) {
+        for (int at = low.indexOf(stem); at >= 0; at = low.indexOf(stem, at + 1)) {
+            int end = at + stem.length();
+            boolean left = at == 0 || !nameChar(low.charAt(at - 1)) && !(stem.startsWith(".") && low.charAt(at - 1) == '.');
+            boolean right = end == low.length() || !nameChar(low.charAt(end)) && (folder || low.charAt(end) != '/');
+            if (left && right) return true;
+        }
+        return false;
+    }
+
+    private static boolean nameChar(char ch) {
+        return Character.isLetterOrDigit(ch) || ch == '_' || ch == '-';
+    }
+
+    // A word that names, at the repository's root, the start of a guardrail file or folder there (agent, CLAUDE, catal, .gith): a
+    // program may add the rest (csplit -f AGENTS, mktemp AGENTS.XXX). Four letters at least, as a shorter start is in too many words;
+    // a start deeper down (docs/test) is the write rules' to check where a program adds to a name.
+    private boolean startOfGuardrail(String r) {
+        String plain = r.replace('\\', '/').replaceAll("/+$", "");
+        String last = plain.substring(plain.lastIndexOf('/') + 1);
+        if (last.length() < 4) return false;
+        List<String> names = new ArrayList<>();
+        try {
+            names.add(g.files.relative(plain));
+            names.addAll(g.files.otherReadings(r));
+        } catch (RuntimeException e) {
+            return true;
+        }
+        for (String n : names) {
+            String low = n.toLowerCase(Locale.ROOT);
+            if (low.length() < 4) continue;
+            for (String s : stems()) if (!s.contains("/") && s.startsWith(low)) return true;
         }
         return false;
     }

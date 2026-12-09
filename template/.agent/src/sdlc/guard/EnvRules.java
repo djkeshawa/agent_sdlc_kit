@@ -16,7 +16,12 @@ public final class EnvRules {
     private static final Pattern IDENTITY_VAR = Pattern.compile("^(JIRA_|CONFLUENCE_|ATLASSIAN_|JENKINS_|SONAR_|GH_TOKEN|GITHUB_TOKEN|GH_HOST|GH_CONFIG_DIR|COPILOT_)");
     private static final Pattern PS_ENV = Pattern.compile("(?is)^\\$env:([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$");
     private static final Pattern PROGRAM_VAR = Pattern.compile("^(GIT_SSH|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_EXEC_PATH"
-            + "|GIT_TEMPLATE_DIR|GIT_PROXY_COMMAND|PAGER|EDITOR|VISUAL)$");
+            + "|GIT_TEMPLATE_DIR|GIT_PROXY_COMMAND|PAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE|MANPAGER|BROWSER|SYSTEMD_PAGER|PERLDOC_PAGER)$");
+    // where programs read their settings and startup files (git's config, a shell's rc files), and what cd - and the folder stack
+    // and the shell's patterns go by
+    private static final Pattern SETTINGS_VAR = Pattern.compile("^(HOME|XDG_[A-Z_]+|ZDOTDIR|OLDPWD|DIRSTACK|GLOBIGNORE|INPUTRC)$");
+    // options a program reads from the environment, some of which run commands or write files (tar --to-command, zip -TT, make -f)
+    private static final Pattern OPTIONS_VAR = Pattern.compile("^(TAR_OPTIONS|ZIPOPT|ZIP|UNZIP|MAKEFLAGS|MFLAGS|GNUMAKEFLAGS|LESS|MORE|MANOPT|GREP_OPTIONS|RIPGREP_CONFIG_PATH)$");
     private static final Pattern BUILD_ENV = Pattern.compile("^(MAVEN_OPTS|MAVEN_ARGS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS|NODE_OPTIONS)$");
     private static final Pattern NPM_CONFIG = Pattern.compile("(?i)^npm_config_(.+)$");
     private static final Pattern INJECT_VAR = Pattern.compile("^(LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_[A-Z_]+|BASH_ENV|ENV|PROMPT_COMMAND|PERL5OPT|RUBYOPT|PYTHONSTARTUP)$");
@@ -42,6 +47,14 @@ public final class EnvRules {
         }
         if (INJECT_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
+        }
+        if (SETTINGS_VAR.matcher(name).matches()) {
+            return Decision.ask("`" + name + "` changes where programs read their settings and startup files (git's config, a shell's rc files) or where the shell "
+                    + "goes back to, which the guard does not follow. Approve only if you know what is there.");
+        }
+        if (OPTIONS_VAR.matcher(name).matches() && !value.isBlank()) {
+            return Decision.ask("`" + name + "` passes options to a program from the environment, which the guard does not read (some run commands or write files). "
+                    + "Give the options on the command line.");
         }
         List<String> options = List.of(value.trim().split("\\s+"));
         if (JVM_VAR.matcher(name).matches() && options.stream().anyMatch(o -> JVM_INJECT.matcher(o).matches())) {

@@ -42,6 +42,11 @@ public final class ShellRules {
     private static final int MAX_ROUNDS = 64;
     private static final Set<String> TEXT_SINKS = Set.of("cat", "tee", "read", "mapfile", "readarray", "grep", "head", "tail", "wc", "sort", "uniq", "diff", "git", "gh",
             "apply_patch", "echo", "printf", "base64", "tr", "cut", "column", "less", "more", "true", ":");
+    private static final Set<String> SETTERS = Set.of("read", "mapfile", "readarray", "unset", "export", "declare", "typeset", "local", "readonly", "printf");
+    private static final String SETTINGS = "(HOME|XDG_[A-Z_]+|ZDOTDIR|OLDPWD|DIRSTACK|GLOBIGNORE)";
+    private static final Pattern SETTING_NAME = Pattern.compile("^(-v)?" + SETTINGS + "$");
+    private static final Pattern SETTING_WORD = Pattern.compile("^" + SETTINGS + "(\\[.*\\])?\\+?=");
+    private static final Pattern SETTING_DEFAULT = Pattern.compile("\\$\\{" + SETTINGS + ":?[=]");
     private static final Pattern GIT_SETTING = Pattern.compile("(?i)GIT_(ICASE|GLOB|NOGLOB|LITERAL)_PATHSPECS|core\\.ignorecase");
     private static final Set<String> CD_WORDS = Set.of("cd", "pushd");
     private static final Pattern BLANKS = Pattern.compile("[ \\t\\n]+");
@@ -62,6 +67,7 @@ public final class ShellRules {
     private final Guard g;
     private final EnvRules env;
     private final CdRules cd;
+    private final GitMoves moves;
     private final BuildRules build;
     private final RunRules run;
     private final WriteRules write;
@@ -77,6 +83,7 @@ public final class ShellRules {
         this.g = g;
         this.env = new EnvRules(g);
         this.cd = new CdRules(g);
+        this.moves = new GitMoves(g);
         this.build = new BuildRules(g);
         this.run = new RunRules(g, this, build);
         this.write = new WriteRules(g);
@@ -271,6 +278,21 @@ public final class ShellRules {
         if (home && commands.stream().anyMatch(c -> !c.isEmpty() && c.stream().anyMatch(CD_WORDS::contains) && c.indexOf("cd") == c.size() - 1)) {
             result = result.strictest(Decision.ask("the line sets HOME and runs `cd` with no folder, which goes there. Name the folder."));
         }
+        // HOME, XDG_CONFIG_HOME and the like set another way than NAME=value (read, printf -v, local, ${NAME:=x}); NAME=value the
+        // rules for variables read
+        for (List<String> line : commands) {
+            int at = 0;
+            while (at < line.size() && RESERVED.contains(line.get(at))) at++;
+            boolean setter = at < line.size() && SETTERS.contains(line.get(at));
+            for (int k = at; k < line.size(); k++) {
+                String w = line.get(k);
+                java.util.regex.Matcher m = SETTING_WORD.matcher(w);
+                if (setter && k > at && (SETTING_NAME.matcher(w).matches() || m.find()) || SETTING_DEFAULT.matcher(w).find()) {
+                    return result.strictest(Decision.ask("the line sets `" + sdlc.util.SafeOut.oneLine(brief(w)) + "`, which changes where programs read their settings and startup files "
+                            + "(git's config, a shell's rc files) or where cd - goes, which the guard does not follow. Approve only if you know what is there."));
+                }
+            }
+        }
         for (List<String> line : commands) {
             int at = 0;
             while (at < line.size() && RESERVED.contains(line.get(at))) at++;
@@ -292,7 +314,13 @@ public final class ShellRules {
     private Decision commands(List<List<String>> commands, Map<String, String> vars) {
         Decision result = Decision.allow();
         Path lineStart = g.folders.cd();
-        if (depth == 1) g.folders.written().clear();
+        // a nested line (sh -c) runs in a shell of its own: its cd, pushd and popd leave this one's as they were
+        Path previous = g.folders.previous();
+        List<Path> stack = new ArrayList<>(g.folders.stack());
+        if (depth == 1) {
+            g.folders.written().clear();
+            g.folders.forgetGit();
+        }
         // a loop runs its commands again: the second time round, a patch an earlier command wrote may be the one applied
         List<List<String>> runs = new ArrayList<>(commands);
         if (commands.stream().anyMatch(c -> !c.isEmpty() && LOOPS.contains(c.get(0)))) runs.addAll(commands);
@@ -315,9 +343,11 @@ public final class ShellRules {
                     result = result.strictest(d).strictest(unresolved(split));
                 }
                 cd.follow(words, lineStart);
+                g.folders.commandDone();
             }
         } finally {
             g.folders.returnTo(lineStart);
+            g.folders.restoreCds(previous, stack);
         }
         return result;
     }
@@ -365,7 +395,7 @@ public final class ShellRules {
     private Decision beyond(ShellCommand c, List<String> assigned) {
         Decision d = write.questions(c);
         if (d != null && d.denied()) return d;
-        return Decision.allow().strictest(d).strictest(shellForms(c)).strictest(named(c, assigned));
+        return Decision.allow().strictest(d).strictest(shellForms(c)).strictest(run.programFiles(c)).strictest(named(c, assigned));
     }
 
     private Decision named(ShellCommand c, List<String> assigned) {
@@ -379,6 +409,10 @@ public final class ShellRules {
         List<String> args = c.args();
         if (name.equals("alias") && !args.isEmpty() || name.equals("shopt") && args.contains("expand_aliases")) {
             return Decision.ask("the line defines or turns on aliases, which the guard does not expand. Write the commands out.");
+        }
+        if (name.equals("shopt") && args.stream().anyMatch(a -> a.startsWith("-") && (a.contains("s") || a.contains("u")))) {
+            return Decision.ask("`shopt` changes how the shell matches patterns or reads names (extglob, nocaseglob, globstar, cdable_vars, ...), which the guard does "
+                    + "not follow. Approve only if no guardrail file can match.");
         }
         if (Set.of("declare", "typeset", "local").contains(name) && args.stream().anyMatch(a -> a.startsWith("-") && !a.startsWith("--") && a.contains("n"))) {
             return Decision.ask("`" + name + " -n` makes a name stand for another, which the guard does not follow. Use the name itself.");
@@ -617,7 +651,7 @@ public final class ShellRules {
 
     private Decision gitAndPatches(ShellCommand c) {
         Decision unseen = write.patchOrArchive(c);
-        return c.name().equals("git") ? g.git.check(c.args()).strictest(unseen) : unseen;
+        return c.name().equals("git") ? g.git.check(c.args()).strictest(unseen).strictest(moves.check(c.args())) : unseen;
     }
 
     private Decision gh(ShellCommand c) {

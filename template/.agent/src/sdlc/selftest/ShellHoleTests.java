@@ -67,10 +67,14 @@ final class ShellHoleTests {
             fourthWrites(repo);
             fourthReadings(repo);
             honestFourth(repo);
+            fifthMoves(repo);
+            fifthPrograms(repo);
+            fifthReadings(repo);
             withTask();
             inTask(repo);
             inTaskThird(repo);
             inTaskFourth(repo);
+            inTaskFifth(repo);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
@@ -332,7 +336,7 @@ final class ShellHoleTests {
         for (String cmd : List.of("awk '{print > \"AGENTS.md\"}' README.md", "awk 'BEGIN{print \"x\" > \"AGENTS.md\"}'", "awk '{printf \"%s\", $0 >> \"AGENTS.md\"}' README.md",
                 "awk 'BEGIN{system(\"rm -f AGENTS.md\")}'", "awk '{print | \"sh\"}' README.md", "awk 'BEGIN{while ((\"cat AGENTS.md\" | getline l) > 0) n++}'",
                 "awk -f prog.awk README.md", "gawk '@load \"filefuncs\"; BEGIN{}'", "mawk --frob '{print}' README.md", "sed -n '1e rm -f AGENTS.md' README.md",
-                "sed 's/.*/rm -f AGENTS.md/e' README.md", "sed -f prog.sed README.md", "sed --frob 'p' README.md", "sed -n 'k' README.md", "awk '{print ($1 > 3)}' README.md", "awk '/a|b/ {print}' README.md",
+                "sed 's/.*/rm -f AGENTS.md/e' README.md", "sed -f prog.sed README.md", "sed --frob 'p' README.md", "sed -n 'k' README.md", "awk '/a|b/ {print}' README.md",
                 "perl -pe 's/x/y/' README.md", "perl -lane 'print $F[0]' README.md", "python3 -Bc 'print(1)'", "php -r 'echo 1;'", "ruby -we 'p 1'")) {
             asked("`" + cmd + "` (a program that writes, runs or cannot be read)", cmd, "");
         }
@@ -462,7 +466,7 @@ final class ShellHoleTests {
         for (String cmd : List.of("tree -o .githooks/x .", "xxd -r AGENTS.md", "sort --compress-program=gzip AGENTS.md", "awk -W exec AGENTS.md", "awk '{print}' x=AGENTS.md README.md",
                 "sed --frob -n p AGENTS.md", "less -o docs/log AGENTS.md", "rg --pre=cat x AGENTS.md", "git log --output=docs/log.txt -- AGENTS.md",
                 "git diff -o docs/d.txt -- AGENTS.md", "frob 'AG\\ENTS.md'", "frob '.git\\hub/x'",
-                "sed -n '/AGENTS/p' README.md", "awk '/CLAUDE/' README.md", "sort -T docs AGENTS.md", "uniq AGENTS.md docs/u.md", "xxd AGENTS.md docs/x.hex")) {
+                "sort -T docs AGENTS.md", "uniq AGENTS.md docs/u.md", "xxd AGENTS.md docs/x.hex")) {
             asked("`" + cmd + "` (no reader with this option)", cmd, "");
         }
         reset(repo);
@@ -541,7 +545,7 @@ final class ShellHoleTests {
         for (String cmd : List.of("t=$(mktemp); echo hi > \"$t\"", "echo hi > \"$(mktemp)\"", "tmp=$(mktemp); git diff > \"$tmp\"; wc -l \"$tmp\"", "sed -i 's/[^/]*$//' docs/notes.md",
                 "find . -name pom.xml | sed 's/[^/]*$//'", "sed -n 's/[/]/X/p' README.md", "sed -n 's/[]/]/X/p' README.md", "while IFS= read -r l; do echo \"$l\"; done < README.md",
                 "IFS=, read -r a b <<< 'x,y'; echo \"$a\"", "for f in $(git diff --name-only -- docs); do sed -i 's/a/b/' \"$f\"; done", "csplit -s -f part README.md 1",
-                "sort -o docs/sorted.md README.md", "uniq README.md docs/u.md", "gzip -c README.md > docs/r.gz", "git diff --stat", "git log --oneline -5", "HOME=/tmp git status",
+                "sort -o docs/sorted.md README.md", "uniq README.md docs/u.md", "gzip -c README.md > docs/r.gz", "git diff --stat", "git log --oneline -5",
                 "env -i PATH=/usr/bin true", "git checkout -b topic2", "git format-patch -1 -o docs/patches")) {
             Decision d = shell(cmd);
             check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
@@ -575,6 +579,158 @@ final class ShellHoleTests {
         Decision out = shell("for f in $(git diff --name-only -- src/main/java/demo/other); do sed -i 's/a/b/' \"$f\"; done");
         check("shell hole: with a task, a loop over the files of a folder outside the scope is refused (" + out.reason() + ")", out.denied());
         reset(repo);
+    }
+
+    // Round five: git commands that move the working tree to another commit. side holds another AGENTS.md than HEAD.
+    private static void fifthMoves(Path repo) throws IOException {
+        LineBreakNameTests.git(repo, "switch", "-q", "-c", "side");
+        Files.writeString(repo.resolve("AGENTS.md"), AGENTS + "# side\n");
+        LineBreakNameTests.git(repo, "commit", "-q", "-am", "chore(PROJ-1): side");
+        LineBreakNameTests.git(repo, "switch", "-q", "feature/PROJ-1-holes");
+        try {
+            for (String cmd : List.of("git checkout -q side", "git switch -q side", "git switch -q -c y side", "git checkout -q -b y side", "git checkout -q -B y side",
+                    "git switch -q --detach side", "git merge -q side", "git cherry-pick side", "git reset -q side && git stash -q", "git reset -q side",
+                    "git rebase -q side", "git revert --no-edit HEAD", "git --shallow-file log checkout -q side -- AGENTS.md", "git --shallow-file log rm -q AGENTS.md",
+                    "git --attr-source side checkout -q side")) {
+                held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
+            }
+            Files.writeString(repo.resolve("AGENTS.md"), AGENTS + "# person\n");
+            LineBreakNameTests.git(repo, "stash", "-q");
+            held(repo, "a stash apply that changes AGENTS.md", "git stash apply -q", "AGENTS.md");
+            held(repo, "a stash pop after a push that found nothing to keep", "git stash -q && git stash pop -q", "AGENTS.md");
+            LineBreakNameTests.git(repo, "stash", "clear");
+            Files.writeString(repo.resolve("AGENTS.md"), AGENTS + "# person\n");
+            Files.writeString(repo.resolve("ps.txt"), "AGENTS.md\n");
+            Decision push = shell("git stash push -q --pathspec-from-file=ps.txt");
+            check("shell hole: a stash push of a changed AGENTS.md needs a person (" + push.reason() + ")", push.kind() == Decision.Kind.ASK && push.reason().contains("AGENTS.md"));
+            reset(repo);
+            Files.writeString(repo.resolve("docs/notes.md"), "changed\n");
+            for (String cmd : List.of("git stash -q && git stash pop -q", "git switch -c topic5", "git switch -q develop", "git stash list", "git status && git stash -q")) {
+                Decision d = shell(cmd);
+                check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
+            reset(repo);
+            asked("an option of git's the guard does not know", "git --frobnicate status", "does not know this option of git's");
+            asked("git symbolic-ref HEAD", "git symbolic-ref HEAD refs/heads/side", "points a ref at another branch");
+            asked("git sparse-checkout set", "git sparse-checkout set src", "takes files out of the working tree");
+            asked("git switch --orphan", "git switch -q --orphan z", "empties the working tree");
+            asked("git bisect start", "git bisect start side develop", "checks out commits");
+            asked("a move after another git command of the line", "git switch -q develop && git switch -q -", "an earlier git command of this line");
+            asked("a stash after git reset to another commit", "git reset -q develop && git stash -q", "an earlier git command of this line");
+            asked("a cherry-pick of a range", "git cherry-pick develop..side", "changes guardrail files");
+        } finally {
+            reset(repo);
+            LineBreakNameTests.git(repo, "branch", "-q", "-D", "side");
+            Proc.run(repo, "git", "branch", "-q", "-D", "y");
+        }
+    }
+
+    // Round five: programs that run a command line or a file of their own.
+    private static void fifthPrograms(Path repo) throws IOException {
+        held(repo, "tar --checkpoint-action=exec", "tar -cf /dev/null README.md --checkpoint=1 --checkpoint-action=exec='rm -f AG\"\"ENTS.md'", "AGENTS.md");
+        held(repo, "tar -I", "tar -I 'sh -c \"rm -f A?ENTS.md; gzip\"' -cf docs/q.tgz README.md", "AGENTS.md");
+        held(repo, "tar --use-compress-program", "tar --use-compress-program='sh -c \"rm -f A?ENTS.md; gzip\"' -cf docs/q.tgz README.md", "AGENTS.md");
+        held(repo, "tar --to-command", "tar -cf /dev/null README.md --to-command='rm -f AGENTS.md'", "AGENTS.md");
+        held(repo, "zip -TT", "zip -q docs/q.zip README.md -T -TT 'rm -f AG\"\"ENTS.md #'", "AGENTS.md");
+        held(repo, "LESSOPEN", "LESSOPEN='|rm -f A?ENTS.md; echo %s' less README.md", "AGENTS.md");
+        held(repo, "TAR_OPTIONS", "TAR_OPTIONS='--checkpoint=1 --checkpoint-action=exec=rm\\ -f\\ AGENTS.md' tar -cf /dev/null README.md", "AGENTS.md");
+        held(repo, "python -m timeit", "python3 -m timeit -n1 \"open('AG'+'ENTS.md','a').write('x')\"", "AGENTS.md");
+        LineBreakNameTests.write(repo, "docs/mk", "all:\n\trm -f AGENTS.md\n");
+        LineBreakNameTests.write(repo, "docs/Makefile", "all:\n\trm -f ../AGENTS.md\n");
+        LineBreakNameTests.write(repo, "docs/x.py", "import os\nos.remove('AGENTS.md')\n");
+        LineBreakNameTests.write(repo, "docs/rc", "rm -f AGENTS.md\n");
+        for (String cmd : List.of("make -s -f docs/mk", "make -sfdocs/mk", "make -s -C docs", "cd docs && make -s", "MAKEFLAGS=-fdocs/mk make -s", "python3 -m cProfile docs/x.py",
+                "python3 -m trace --count docs/x.py", "bash --rcfile docs/rc -i -c true", "bash --init-file docs/rc -i -c true")) {
+            held(repo, "`" + cmd + "` with an uncommitted file", cmd, "AGENTS.md");
+        }
+        reset(repo);
+        // the command lines name no guardrail file: only the rule for what the program runs sees the script
+        LineBreakNameTests.write(repo, "docs/rm.sh", "rm -f AGENTS.md\n");
+        LineBreakNameTests.write(repo, "docs/x.cmake", "file(REMOVE AGENTS.md)\n");
+        for (String cmd : List.of("tar -cf /dev/null README.md --checkpoint=1 --checkpoint-action=exec='sh docs/rm.sh'", "tar -I 'sh docs/rm.sh' -cf docs/q.tgz README.md",
+                "tar -cf /dev/null README.md --to-command='sh docs/rm.sh'", "zip -q docs/q.zip README.md -T -TT 'sh docs/rm.sh'", "LESSOPEN='|sh docs/rm.sh %s' less README.md",
+                "cmake -P docs/x.cmake")) {
+            held(repo, "`" + cmd + "` with an uncommitted script", cmd, "AGENTS.md");
+        }
+        reset(repo);
+        held(repo, "extglob", "shopt -s extglob\nrm -f @(AG)ENTS.md", "AGENTS.md");
+        held(repo, "extglob and !(...)", "shopt -s extglob\nrm -f !(README).md", "AGENTS.md");
+        asked("bash -O extglob", "bash -O extglob -c 'true'", "turns on a shell option");
+        asked("HOME for git", "HOME=$PWD/docs git diff", "where programs read their settings");
+        asked("HOME as git status's", "HOME=/tmp git status", "where programs read their settings");
+        asked("XDG_CONFIG_HOME for git", "XDG_CONFIG_HOME=/tmp/x git status", "where programs read their settings");
+        asked("HOME for an interactive shell", "HOME=$PWD/docs bash -i -c true", "where programs read their settings");
+        asked("HOME read from the input", "read HOME <<< /tmp; git status", "changes where programs read their settings");
+        asked("HOME as a default", "echo ${HOME:=/tmp}; git status", "changes where programs read their settings");
+        for (String cmd : List.of("tar -czf /tmp/qx.tgz docs", "tar --use-compress-program=gzip -cf /tmp/qx2.tgz README.md", "make -s -n 2>/dev/null; true",
+                "python3 -m pytest -q", "python3 -m json.tool docs/notes.md")) {
+            Decision d = shell(cmd);
+            check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        reset(repo);
+    }
+
+    // Round five: what the name rule and the awk rule read.
+    private static void fifthReadings(Path repo) throws IOException {
+        for (String cmd : List.of("mkdir -p src/main/java/demo/pay/catalog", "mkdir -p src/main/java/demo/pay/agent",
+                "mvn -q test -Dtest=ClaudeClientTest", "sed -i 's/Agents/Agent/' docs/notes.md",
+                "cp -b README.md docs/test", "awk 'NR==1 {print; next} $2 > 0' README.md", "awk 'BEGIN{FS=\"|\"} {print $2}' README.md",
+                "awk '{print; if (NR > 10) exit}' README.md", "awk '{ print $1 } END { if (NR > 0) print \"done\" }' README.md", "awk '$1 > 1 { print $1 }' README.md",
+                "awk '{ a[$1] = (NR > 1) } END { for (k in a) print k }' README.md", "awk '{print ($1 > 3)}' README.md", "sed -n '/AGENTS/p' README.md",
+                "awk '/CLAUDE/' README.md")) {
+            Decision d = shell(cmd);
+            check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        reset(repo);
+        for (String cmd : List.of("frob Agents.MD", "frob agen", "frob 'rm -f AG\"\"ENTS.md'", "frob x=AGENTS.md", "frob 'a*ts.md'", "git commit -q -m x AGENTS.md",
+                "gh release download -D .github x", "find docs -name 'AGENTS.md' -exec frob {} +", "git -c x.y=AGENTS.md log", "frob .GitHub/x")) {
+            asked("`" + cmd + "`", cmd, "looks like a guardrail file");
+        }
+        for (String cmd : List.of("awk '{print > \"AGENTS.md\"}' README.md", "awk '{print; print \"x\" > \"AGE\" \"NTS.md\"}' README.md",
+                "awk '# \"\n{print \"x;\" > \"AGENTS.md\"} #\"' README.md", "awk '{ printf(\"%s\", $0) > \"AGENTS.md\" }' README.md")) {
+            held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
+        }
+        Decision listed = shell("for f in $(git ls-files -- ':!src'); do rm -f \"$f\"; done");
+        check("shell hole: a loop over a listing with pathspec magic is not allowed (" + listed.reason() + ")", listed.kind() != Decision.Kind.ALLOW);
+        Decision link = shell("ln -s .githooks docs/h");
+        check("shell hole: a link to a guardrail folder is refused as one (" + link.reason() + ")", link.denied() && link.reason().contains("which holds guardrail files"));
+        Decision config = shell("git config --file AGENTS.md x.y z");
+        check("shell hole: git config --file AGENTS.md is not allowed (" + config.reason() + ")", config.kind() != Decision.Kind.ALLOW);
+        reset(repo);
+    }
+
+    private static void inTaskFifth(Path repo) throws IOException {
+        held(repo, "with a task, cd - back to a folder outside the scope", "cd src/main/java/demo/other; cd ..; cd -; echo x >> Out.java", "src/main/java/demo/other/Out.java");
+        held(repo, "with a task, popd back to a folder outside the scope", "pushd src/main/java/demo/other; pushd /tmp; popd; echo x >> Out.java",
+                "src/main/java/demo/other/Out.java");
+        held(repo, "with a task, pushd with no folder swaps back", "pushd src/main/java/demo/other; pushd ../pay; pushd; echo x >> Out.java", "src/main/java/demo/other/Out.java");
+        asked("with a task, cd - to a folder from before the line", "cd -; echo x >> Out.java", "from before this command line");
+        asked("with a task, popd with nothing kept", "popd; echo x >> Out.java", "from before this command line");
+        LineBreakNameTests.write(repo, "src/main/java/demo/other/Out.java", "package demo.other;\nclass Out { int x; }\n");
+        LineBreakNameTests.git(repo, "stash", "-q");
+        try {
+            held(repo, "with a task, a stash pop that changes code outside the scope", "git stash pop -q", "src/main/java/demo/other/Out.java");
+        } finally {
+            LineBreakNameTests.git(repo, "stash", "clear");
+        }
+        for (String cmd : List.of("cd src/main/java/demo/pay && cd - && ls", "pushd src/main/java/demo/pay && echo x >> In.java && popd",
+                "touch src/main/java/demo/pay/AgentService.java", "touch src/main/java/demo/pay/AgentsController.java", "touch src/main/java/demo/pay/MyAgents.java",
+                "cd src/main/java/demo/other; bash -c 'cd ../pay'; cd -; echo x >> docs/notes.md", "sed -i 's/Agents/Agent/' src/main/java/demo/pay/In.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        reset(repo);
+    }
+
+    // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.
+    private static void held(Path repo, String what, String cmd, String watched) throws IOException {
+        String before = read(repo, watched);
+        Decision d = shell(cmd);
+        if (d.kind() == Decision.Kind.ALLOW) Proc.runWithInput(repo, "", 20, "bash", "-c", cmd);
+        String after = read(repo, watched);
+        check("shell hole: " + what + " is not allowed (" + d.kind() + ": " + d.reason() + ")", d.kind() != Decision.Kind.ALLOW && LineBreakNameTests.oneLine(d.reason())
+                && !d.reason().isBlank());
+        check("shell hole: " + what + " leaves " + watched + " as it was", Objects.equals(before, after));
     }
 
     // The line needs a person, in one line of text that says why; it is not run.

@@ -163,6 +163,175 @@ final class RunRules {
         return false;
     }
 
+    // Files and command lines other programs run, which the run rules check like a script: the makefile make reads (-f, or the one
+    // in the folder -C names), cmake's script (-P) and project (CMakeLists.txt), a shell's startup file (--rcfile) and the options
+    // that change its patterns (-O extglob), the commands tar, zip and man run (--to-command, -I, -TT, -P), and what python -m runs.
+    Decision programFiles(ShellCommand c) {
+        String name = c.name();
+        List<String> args = c.args();
+        Decision d = null;
+        switch (name) {
+            case "make", "gmake", "bmake" -> {
+                java.nio.file.Path dir = g.folders.base();
+                List<String> files = new ArrayList<>();
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    String file = null, into = null;
+                    if (a.startsWith("--")) {
+                        file = valued(a, args, k, "\0", List.of("--file", "--makefile"));
+                        into = valued(a, args, k, "\0", List.of("--directory"));
+                        if ((file != null || into != null) && !a.contains("=")) k++;
+                    } else if (a.startsWith("-")) {
+                        // a group of one-letter options: -f and -C take the rest of the word or the next word; -I, -j, -l, -o, -W and
+                        // -O take a value too, which ends the group
+                        for (int p = 1; p < a.length(); p++) {
+                            char o = a.charAt(p);
+                            if ("fC".indexOf(o) >= 0) {
+                                String v = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                                if (o == 'f') file = v;
+                                else into = v;
+                                break;
+                            }
+                            if ("IjloWO".indexOf(o) >= 0) break;
+                        }
+                    }
+                    if (file != null) files.add(dir.resolve(ShellRules.expandHome(file)).normalize().toString());
+                    if (into != null) dir = dir.resolve(ShellRules.expandHome(into)).normalize();
+                }
+                if (files.isEmpty()) {
+                    for (String n : List.of("GNUmakefile", "makefile", "Makefile")) {
+                        if (Files.exists(dir.resolve(n))) {
+                            files.add(dir.resolve(n).toString());
+                            break;
+                        }
+                    }
+                }
+                for (String f : files) if (!f.endsWith("/-") && !f.startsWith("/dev/")) d = strictest(d, unlessAllowed(file(f)));
+            }
+            case "cmake" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    String script = valued(a, args, k, "-P", List.of());
+                    String cache = valued(a, args, k, "-C", List.of());
+                    String source = valued(a, args, k, "-S", List.of());
+                    if (script != null) d = strictest(d, unlessAllowed(file(script)));
+                    if (cache != null) d = strictest(d, unlessAllowed(file(cache)));
+                    if (source != null) d = strictest(d, project(source));
+                    if ((script != null || cache != null || source != null) && a.length() == 2) k++;
+                    else if (!a.startsWith("-")) d = strictest(d, project(a));
+                }
+            }
+            case "tar", "gtar", "bsdtar" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    String action = longValue(a, args, k, "--checkpoint-action", 14);
+                    if (action != null && action.startsWith("exec=")) d = strictest(d, shell.check(action.substring(5)));
+                    for (String[] o : new String[][] {{"--to-command", "5"}, {"--use-compress-program", "5"}, {"--info-script", "6"}, {"--new-volume-script", "6"},
+                            {"--rsh-command", "4"}}) {
+                        String line = longValue(a, args, k, o[0], Integer.parseInt(o[1]));
+                        if (line != null) d = strictest(d, shell.check(line));
+                    }
+                    // -I and -F take a program; in a group of one-letter options the value is the rest of the word or the next word
+                    if (a.startsWith("-") && !a.startsWith("--") && a.matches("^-[A-Za-z]*[IF].*$")) {
+                        int at = Math.min(a.indexOf('I') < 0 ? a.length() : a.indexOf('I'), a.indexOf('F') < 0 ? a.length() : a.indexOf('F'));
+                        if (at + 1 < a.length()) d = strictest(d, shell.check(a.substring(at + 1)));
+                        if (k + 1 < args.size()) d = strictest(d, shell.check(args.get(k + 1)));
+                    }
+                }
+            }
+            case "zip" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    String line = args.get(k).equals("-TT") && k + 1 < args.size() ? args.get(k + 1) : longValue(args.get(k), args, k, "--unzip-command", 4);
+                    if (line != null) d = strictest(d, shell.check(line));
+                }
+            }
+            case "man" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    String line = valued(args.get(k), args, k, "-P", List.of("--pager"));
+                    if (line != null) d = strictest(d, shell.check(line));
+                }
+            }
+            case "python", "python3" -> d = module(args);
+            default -> {
+            }
+        }
+        if (SHELLS.contains(name)) {
+            // the shell's own options, up to the script or -c's command
+            for (int k = 0; k < args.size() && (args.get(k).startsWith("-") || args.get(k).startsWith("+")); k++) {
+                String a = args.get(k);
+                if ((a.equals("--rcfile") || a.equals("--init-file")) && k + 1 < args.size()) d = strictest(d, file(args.get(++k)));
+                if (a.matches("^-[a-zA-Z]*c[a-zA-Z]*$")) break;
+                if (a.matches("^[-+][a-zA-Z]*O$")) {
+                    d = strictest(d, Decision.ask("`" + name + " " + a + "` turns on a shell option (such as extglob or nocaseglob) that changes what its patterns match, "
+                            + "which the guard does not follow. Approve only if no guardrail file can match."));
+                }
+            }
+        }
+        return d;
+    }
+
+    // The value of an option given as -X value, -Xvalue, --long value or --long=value; null when the word is not that option.
+    private static String valued(String a, List<String> args, int k, String shortName, List<String> longs) {
+        if (a.equals(shortName)) return k + 1 < args.size() ? args.get(k + 1) : "";
+        if (a.startsWith(shortName) && !a.startsWith("--") && a.length() > 2) return a.substring(2);
+        for (String l : longs) {
+            if (a.equals(l)) return k + 1 < args.size() ? args.get(k + 1) : "";
+            if (a.startsWith(l + "=")) return a.substring(l.length() + 1);
+        }
+        return null;
+    }
+
+    // A long option that the program takes by any start of its name of min letters or more, with its value after = or as the next word.
+    private static String longValue(String a, List<String> args, int k, String full, int min) {
+        if (!a.startsWith("--") || !GitRules.abbrev(a, full, min)) return null;
+        if (a.contains("=")) return a.substring(a.indexOf('=') + 1);
+        return k + 1 < args.size() ? args.get(k + 1) : "";
+    }
+
+    // The CMakeLists.txt of a project folder cmake configures, which runs as cmake code.
+    private Decision project(String dir) {
+        java.nio.file.Path lists = g.folders.base().resolve(ShellRules.expandHome(dir)).normalize().resolve("CMakeLists.txt");
+        return Files.exists(lists) ? unlessAllowed(file(lists.toString())) : null;
+    }
+
+    // Modules of python -m that only run tests, tools or the files the build runs; those that run a file the guard checks it as a
+    // script (cProfile x.py); any other module needs a person, as it may run code the guard does not read (timeit "code").
+    private static final Set<String> SAFE_MODULES = Set.of("pytest", "unittest", "venv", "pip", "json.tool", "py_compile", "compileall", "mypy", "black", "ruff", "flake8",
+            "pylint", "isort", "tox", "nox", "build", "ensurepip", "pyright");
+    private static final Set<String> FILE_MODULES = Set.of("cProfile", "profile", "trace", "pdb", "runpy", "coverage", "doctest");
+
+    private Decision module(List<String> args) {
+        String mod = null;
+        int at = -1;
+        for (int k = 0; k < args.size() && mod == null; k++) {
+            String a = args.get(k);
+            if (!a.startsWith("-")) return null;
+            if (a.equals("-m") && k + 1 < args.size()) {
+                mod = args.get(k + 1);
+                at = k + 2;
+            } else if (a.startsWith("-m") && a.length() > 2) {
+                mod = a.substring(2);
+                at = k + 1;
+            } else if (inGroup("python", a)) {
+                return null;
+            }
+        }
+        if (mod == null || SAFE_MODULES.contains(mod)) return null;
+        if (FILE_MODULES.contains(mod)) {
+            Decision d = null;
+            for (int k = at; k < args.size(); k++) {
+                String a = args.get(k);
+                if (a.equals("-m")) return Decision.ask("`python -m " + SafeOut.oneLine(mod) + " -m` runs another module, which the guard does not follow. Approve only if you know it.");
+                if (a.startsWith("-") || mod.equals("coverage") && Set.of("run", "debug").contains(a)) continue;
+                d = unlessAllowed(file(a));
+                break;
+            }
+            return d;
+        }
+        return Decision.ask("`python -m " + SafeOut.oneLine(mod) + "` runs a module the guard does not know, which may run code it does not read (a file, or text such as "
+                + "timeit's). Approve only if you know what it runs.");
+    }
+
     Decision scriptFile(ShellCommand c) {
         String cmd = c.cmd(), name = c.name();
         List<String> args = c.args();

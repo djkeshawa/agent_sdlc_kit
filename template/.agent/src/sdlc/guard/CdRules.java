@@ -17,24 +17,63 @@ final class CdRules {
         this.g = g;
     }
 
+    // cd, pushd and popd as the shell follows them: cd - goes back to where the last cd of the line left (OLDPWD), pushd keeps the
+    // folder it leaves and popd goes back to it. Where the folder is one from before the line (cd - first, popd with nothing kept,
+    // pushd +N), the guard does not follow, and check asks.
     void follow(List<String> words, Path lineStart) {
-        if (back(words)) {
-            g.folders.returnTo(lineStart);
-            return;
+        Path to = destination(words);
+        int i = index(words);
+        if (to == null || to == UNKNOWN || i < 0) return;
+        String name = ShellRules.baseName(words.get(i));
+        if (name.equals("popd")) {
+            g.folders.stack().pop();
+        } else if (name.equals("pushd")) {
+            if (operands(words, i).isEmpty()) g.folders.stack().pop();
+            g.folders.stack().push(g.folders.base());
         }
-        Path to = target(words);
-        if (to != null) g.folders.enter(to);
+        g.folders.change(to);
+    }
+
+    // compared by reference: a folder of the line the guard does not know
+    private static final Path UNKNOWN = Path.of("unknown folder");
+
+    // Where a cd, pushd or popd goes; UNKNOWN: a folder from before the line; null: none (no such command, or cd $X, which the
+    // rules for filled-in words read).
+    private Path destination(List<String> words) {
+        int i = index(words);
+        if (i < 0) return null;
+        String name = ShellRules.baseName(words.get(i));
+        List<String> ops = operands(words, i);
+        boolean stackOption = words.subList(i + 1, words.size()).stream().anyMatch(w -> w.matches("^[+-][0-9]+$") || w.equals("-n"));
+        if (name.equals("popd")) {
+            if (stackOption || !ops.isEmpty()) return UNKNOWN;
+            Path kept = g.folders.stack().peek();
+            return kept == null ? UNKNOWN : kept;
+        }
+        if (name.equals("pushd") && stackOption) return UNKNOWN;
+        if (name.equals("pushd") && ops.isEmpty()) {
+            Path kept = g.folders.stack().peek();
+            return kept == null ? UNKNOWN : kept;
+        }
+        if (!ops.isEmpty() && ops.get(0).equals("-")) return g.folders.previous() == null ? UNKNOWN : g.folders.previous();
+        return target(words);
+    }
+
+    private static List<String> operands(List<String> words, int i) {
+        List<String> out = new ArrayList<>();
+        for (int k = i + 1; k < words.size(); k++) {
+            String w = words.get(k);
+            if (w.equals("-") || !w.startsWith("-") && !w.startsWith("+") && !w.equalsIgnoreCase("/d")) out.add(w);
+        }
+        return out;
     }
 
     private static int index(List<String> words) {
         int i = 0;
         while (i < words.size() && BEFORE_COMMAND.contains(words.get(i))) i++;
-        return i < words.size() && CD.contains(ShellRules.baseName(words.get(i))) ? i : -1;
-    }
-
-    private static boolean back(List<String> words) {
-        int i = index(words);
-        return i >= 0 && i + 1 < words.size() && words.get(i + 1).equals("-");
+        if (i >= words.size()) return -1;
+        String name = ShellRules.baseName(words.get(i));
+        return CD.contains(name) || name.equals("popd") ? i : -1;
     }
 
     Path target(List<String> words) {
@@ -55,8 +94,12 @@ final class CdRules {
     }
 
     Decision check(ShellCommand c) {
-        if (!CD.contains(c.name())) return null;
-        Path to = target(c.words());
+        if (!CD.contains(c.name()) && !c.name().equals("popd")) return null;
+        Path to = destination(c.words());
+        if (to == UNKNOWN) {
+            return Decision.ask("`" + sdlc.util.SafeOut.oneLine(String.join(" ", c.words())) + "` goes back to a folder from before this command line, which the guard "
+                    + "does not know, so it cannot tell what the names after it mean. Use cd with the folder's path.");
+        }
         List<String> readings = new ArrayList<>();
         if (to != null && to.startsWith(g.root)) readings.add(g.root.relativize(to).toString().replace('\\', '/'));
         for (String a : c.args()) if (!a.startsWith("-")) readings.addAll(g.files.otherReadings(a));

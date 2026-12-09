@@ -20,6 +20,7 @@ final class GitRules {
 
     private Decision check(List<String> args, int depth) {
         int i = 0;
+        String unknown = null;
         while (i < args.size() && args.get(i).startsWith("-")) {
             String a = args.get(i);
             if (a.equals("-c") && i + 1 < args.size()) {
@@ -33,9 +34,13 @@ final class GitRules {
             if (noVerify(a)) return Decision.deny("skips the git hooks.");
             if (a.startsWith("--git-dir") || a.startsWith("--work-tree")) return Decision.deny("points git at another repository or working tree; the guard checks this one.");
             if (a.startsWith("--exec-path=")) return Decision.deny("makes git run its commands from another folder.");
+            if (!knownGlobal(a)) unknown = a;
             i += VALUED.contains(a) ? 2 : 1;
         }
-        if (i >= args.size()) return Decision.allow();
+        // an option the guard does not know may take the next word as its value, which moves where the subcommand stands
+        Decision global = unknown == null ? Decision.allow() : Decision.ask("`git " + sdlc.util.SafeOut.oneLine(unknown) + "`: the guard does not know this option of git's, "
+                + "so it cannot tell which word is the command git runs. Approve only if you know what it does.");
+        if (i >= args.size()) return global;
         String sub = args.get(i);
         List<String> rest = args.subList(i + 1, args.size());
         if (rest.stream().anyMatch(GitRules::noVerify)) return Decision.deny("skips the git hooks. Fix what the hook reports instead.");
@@ -43,6 +48,10 @@ final class GitRules {
         String branch = g.branch();
         boolean onProtected = g.cfg.isProtectedBranch(branch);
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
+        return global.strictest(sub(sub, rest, first, branch, onProtected, depth));
+    }
+
+    private Decision sub(String sub, List<String> rest, String first, String branch, boolean onProtected, int depth) {
         return switch (sub) {
             case "push" -> push(rest, branch);
             case "commit" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*n[a-zA-Z]*$")) ? Decision.deny("`-n` skips the git hooks.")
@@ -81,8 +90,18 @@ final class GitRules {
         };
     }
 
-    // git's own options before the subcommand that take the next word as their value
-    static final Set<String> VALUED = Set.of("-C", "-c", "--git-dir", "--work-tree", "--config-env", "--namespace");
+    // git's own options before the subcommand that take the next word as their value (git 2.43)
+    static final Set<String> VALUED = Set.of("-C", "-c", "--git-dir", "--work-tree", "--config-env", "--namespace", "--attr-source", "--shallow-file", "--super-prefix");
+    // and those that take none, or only after =
+    private static final Set<String> FLAGS = Set.of("-p", "--paginate", "-P", "--no-pager", "--no-replace-objects", "--no-lazy-fetch", "--bare", "--literal-pathspecs",
+            "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--html-path", "--man-path", "--info-path", "--exec-path", "-v",
+            "--version", "-h", "--help", "--no-advice");
+
+    private static boolean knownGlobal(String a) {
+        if (VALUED.contains(a) || FLAGS.contains(a)) return true;
+        int eq = a.indexOf('=');
+        return eq > 0 && (VALUED.contains(a.substring(0, eq)) || a.startsWith("--list-cmds=") || a.startsWith("--exec-path="));
+    }
 
     // Where the subcommand stands in the words after git: git --no-pager -C x rm ... has its options first.
     static int subcommand(List<String> args) {

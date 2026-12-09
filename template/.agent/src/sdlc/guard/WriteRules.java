@@ -684,7 +684,11 @@ final class WriteRules {
         if (sub.equals("merge-file") && !ops.isEmpty() && rest.stream().noneMatch(a -> a.equals("-p") || a.equals("--stdout"))) targets.add(ops.get(0));
     }
 
-    private record GitArgs(List<String> before, List<String> after, boolean dashes, Set<String> flags, String source, String unknown) {}
+    record GitArgs(List<String> before, List<String> after, boolean dashes, Set<String> flags, Map<String, String> values, String unknown) {
+        String source() {
+            return values.get("source");
+        }
+    }
 
     // The options of git rm, mv, restore and checkout (git 2.43): a name that ends in = takes a value, attached or as the next word;
     // one that ends in ? takes one only after =. The one-letter options, which group (-qf), are read as the long name after the colon.
@@ -704,12 +708,17 @@ final class WriteRules {
             "checkout", "q:quiet f:force 2:ours 3:theirs b:b= B:B= t:track? l:l d:detach m:merge p:patch U:unified=");
 
     private static GitArgs gitArgs(String sub, List<String> rest) {
-        List<String> longs = GIT_LONG.get(sub);
+        return gitArgs(GIT_LONG.get(sub), GIT_SHORT.get(sub), rest);
+    }
+
+    // A git command's words read with its table of options (as GIT_LONG and GIT_SHORT give them).
+    static GitArgs gitArgs(List<String> longs, String shortTable, List<String> rest) {
         Map<Character, String> shorts = new java.util.HashMap<>();
-        for (String s : GIT_SHORT.get(sub).split(" ")) shorts.put(s.charAt(0), s.substring(2));
+        for (String s : shortTable.split(" ")) if (s.length() > 2) shorts.put(s.charAt(0), s.substring(2));
         List<String> before = new ArrayList<>(), after = new ArrayList<>();
         Set<String> flags = new LinkedHashSet<>();
-        String source = null, unknown = null;
+        Map<String, String> values = new java.util.HashMap<>();
+        String unknown = null;
         boolean dashes = false;
         for (int k = 0; k < rest.size(); k++) {
             String a = rest.get(k);
@@ -737,7 +746,7 @@ final class WriteRules {
                 if (takes && value == null) value = k + 1 < rest.size() ? rest.get(++k) : "";
                 if (negated) flags.remove(name);
                 else flags.add(name);
-                if (name.equals("source")) source = value;
+                if (value != null) values.put(name, value);
             } else {
                 for (int p = 1; p < a.length(); p++) {
                     String option = shorts.get(a.charAt(p));
@@ -749,12 +758,12 @@ final class WriteRules {
                     if (option.endsWith("=")) value = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < rest.size() ? rest.get(++k) : "";
                     else if (option.endsWith("?") && p + 1 < a.length()) value = a.substring(p + 1);
                     flags.add(name);
-                    if (name.equals("source")) source = value;
+                    if (value != null) values.put(name, value);
                     if (value != null) break;
                 }
             }
         }
-        return new GitArgs(before, after, dashes, flags, source, unknown);
+        return new GitArgs(before, after, dashes, flags, values, unknown);
     }
 
     // A long option as git takes it: its whole name, or a start of it that fits no other. Null: unknown, or a start of more than one.
@@ -1369,21 +1378,71 @@ final class WriteRules {
     private static final Pattern AWK_PRINT = Pattern.compile("\\bprintf?\\b");
 
     // What an awk program does beyond reading its input and printing: running or reading a command or file (system, getline, |),
-    // writing a file (a > after print), loading code (@). The text is read as it stands, with no comment, string or regex left
-    // out, as awks do not all read those alike; a " the guard cannot pair needs a person too. Null when it does none of that.
+    // writing a file (a > after print), loading code (@). Strings ("...") are read alike by every awk; comments (#) and regexes
+    // (/.../, which one awk may read as a division where another reads a regex) are not, and can hide where a string starts. So
+    // when, with its strings taken out, a program holds no / and no #, that reading is the program's own: a | or > inside a string
+    // is text, and a > counts only within the statement of a print, outside parentheses. Otherwise the text is read as it stands,
+    // with no comment, string or regex left out: any | is a pipe and any > after a print a write. A " the guard cannot pair needs a
+    // person too. Null when it does none of that.
     static String awkEffects(String p) {
         java.util.regex.Matcher runs = AWK_RUNS.matcher(p);
         if (runs.find()) return "runs a command or reads a file (" + runs.group(1) + ")";
         if (p.indexOf('@') >= 0) return "loads code or calls a function by name (@)";
-        if (p.replace("||", "").indexOf('|') >= 0) return "pipes into or out of a command (|)";
-        java.util.regex.Matcher print = AWK_PRINT.matcher(p);
-        if (print.find() && p.indexOf('>', print.start()) >= 0) return "may write to a file (a > after print)";
-        int quotes = 0;
+        String code = awkCode(p);
+        boolean exact = code != null && code.indexOf('/') < 0 && code.indexOf('#') < 0;
+        String text = exact ? code : p;
+        if (text.replace("||", "").indexOf('|') >= 0) return "pipes into or out of a command (|)";
+        if (exact ? printWrites(code) : naivePrintWrites(p)) return "may write to a file (a > after print)";
+        return code != null ? null : "has a \" the guard cannot pair, so it cannot tell the program's text from its code";
+    }
+
+    // The program with each string's text taken out (""), and a line that goes on after a \ joined; null when a " is not paired.
+    private static String awkCode(String p) {
+        StringBuilder out = new StringBuilder();
         for (int i = 0; i < p.length(); i++) {
-            if (p.charAt(i) == '\\') i++;
-            else if (p.charAt(i) == '"') quotes++;
+            char ch = p.charAt(i);
+            if (ch == '\\') {
+                if (i + 1 < p.length() && (p.charAt(i + 1) == '\n' || p.charAt(i + 1) == '\r')) {
+                    out.append(' ');
+                    i++;
+                    continue;
+                }
+                if (i + 1 < p.length() && p.charAt(i + 1) == '"') return null;
+                out.append(ch);
+                continue;
+            }
+            if (ch != '"') {
+                out.append(ch);
+                continue;
+            }
+            int k = i + 1;
+            while (k < p.length() && p.charAt(k) != '"') k += p.charAt(k) == '\\' ? 2 : 1;
+            if (k >= p.length()) return null;
+            out.append("\"\"");
+            i = k;
         }
-        return quotes % 2 == 0 ? null : "has a \" the guard cannot pair, so it cannot tell the program's text from its code";
+        return out.toString();
+    }
+
+    // A > after print or printf in the same statement (up to ; { or }; a line break may go on with it), outside parentheses.
+    private static boolean printWrites(String code) {
+        java.util.regex.Matcher print = AWK_PRINT.matcher(code);
+        while (print.find()) {
+            int depth = 0;
+            for (int i = print.end(); i < code.length(); i++) {
+                char ch = code.charAt(i);
+                if (ch == '(' || ch == '[') depth++;
+                else if (ch == ')' || ch == ']') depth--;
+                if (depth < 0 || depth == 0 && (ch == ';' || ch == '{' || ch == '}')) break;
+                if (depth == 0 && ch == '>') return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean naivePrintWrites(String p) {
+        java.util.regex.Matcher print = AWK_PRINT.matcher(p);
+        return print.find() && p.indexOf('>', print.start()) >= 0;
     }
 
     Decision remove(ShellCommand c) {
