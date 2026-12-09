@@ -647,7 +647,11 @@ run the files that extend it (`-Dtest=...`, `-Dsurefire.failIfNoSpecifiedTests=f
 `-DfailIfNoTests=false`). It stands down where:
 
 - the two models differ: a profile turned on by those properties (one keyed on `test`, say) would
-  run the files otherwise than the build does;
+  run the files otherwise than the build does. Where they differ, a third call, as the build runs
+  again, shows the lines that change from call to call by themselves (the time of the build,
+  `${maven.build.timestamp}`, in a property or a manifest): a difference only there, and only in
+  digits, is not the properties' doing. Where the two plain calls differ in more than digits, the
+  models cannot be compared, and the check stands down too;
 - Surefire's configuration in the module sets which classes or tests run: `includes`, `excludes`
   (or their files), `test`, `groups`, `excludedGroups`, `dependenciesToScan`, test source or class
   folders, `skip`/`skipTests`/`skipExec`, JUnit 5 engines, TestNG suites, `properties` (where
@@ -668,11 +672,17 @@ run the files that extend it (`-Dtest=...`, `-Dsurefire.failIfNoSpecifiedTests=f
 - a module of the reactor compiles tests from another folder than its own `src/test/java` (the
   tests of another module, say), or to another folder than its own `target/test-classes`;
 - `.mvn/maven.config` or `.mvn/jvm.config` (from the module up to the root of the repository) sets
-  such a property, or reads arguments from a file (`@file`), or `.mvn/extensions.xml` adds
-  extensions;
+  such a property, or reads arguments from a file (`@file`, or a file of JVM options,
+  `-XX:VMOptionsFile=`), or `.mvn/extensions.xml` adds extensions, or one of the property files
+  Maven 4 reads is there (`.mvn/maven-user.properties`, `.mvn/maven.properties`,
+  `.mvn/maven-system.properties`, which no model shows; Maven 3 ignores them, but the check cannot
+  tell which Maven a wrapper fetches);
 - a variable that Maven's launchers or the JVM read for arguments (`MAVEN_OPTS`, `MAVEN_ARGS`,
   `MAVEN_CONFIG`, `MAVEN_DEBUG_OPTS`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`) sets
   such a property or reads arguments from a file;
+- a file of the home folder that Maven 4 reads properties or extensions from is there
+  (`~/.m2/maven-user.properties`, `~/.m2/maven.properties`, `~/.m2/maven-system.properties`,
+  `~/.m2/extensions.xml`);
 - a script the launcher runs before Maven is there (`/etc/mavenrc`, `/usr/local/etc/mavenrc`,
   `~/.mavenrc`, and on Windows `mavenrc_pre`/`mavenrc_post` in the home folder and
   `%PROGRAMDATA%\mavenrc.cmd`): the check does not read a script;
@@ -688,7 +698,7 @@ not judged`), and the answer is the one the check gives without this section. A 
 property file (`junit-platform.properties`) among the test resources is not read: a tag or class
 filter there applies to a class named with `-Dtest=` as to every other, so it can only keep a test
 from running, never run one the build does not. The cost: two Maven calls more after the change,
-and two in the copy as it was, of a few seconds each once the help plugin is in the local
+and two in the copy as it was (three where the first two differ), of a few seconds each once the help plugin is in the local
 repository. A reactor whose modules run other plugins before their tests is common (an Apache
 parent binds several), and there the check judges no file that extends an abstract file: it gives
 main's answer rather than guess what those steps set.
@@ -696,7 +706,14 @@ main's answer rather than guess what those steps set.
 **How they are judged.** Each such file is judged as an edited test file, by the rules and the code
 that judge the files of the change: it fails after the change; it fails before and passes after; a
 new test passes on both sides; tests that ran before do not run now (removed, switched off, renamed
-while switched off, fewer); the fourth run. Its report is its own: the cases Surefire reports under
+while switched off, fewer); the fourth run. One exception: a test that the file declares itself (or
+an abstract class between it and the file of the change does), which fails after the change and
+failed in every run of the files as they were before it, is not judged, and Not checked says so
+(`TwoCalcTest.java: mode fails after the change, and it failed as the files were before it too: the
+change touches neither the test nor its file, so it is not judged`). The change touches neither
+that test nor its file, and it failed without the change: a test that needs a database the agent's
+machine lacks, say. A test of the abstract file that fails both ways, and a test of the file's own
+that passed before and fails after, still fail the check. Its report is its own: the cases Surefire reports under
 its class's name. Such files run in Maven calls of their own that name only them, on every side, in
 the fourth run and in each repeat; the abstract files are on disk beside them as that side has them:
 after the change; before it (the change's test files on the code before it); as it was; and, in the

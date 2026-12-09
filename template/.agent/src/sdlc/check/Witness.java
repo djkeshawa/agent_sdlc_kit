@@ -374,7 +374,7 @@ final class Witness {
             }
             // a verdict is said only of runs that were all made: where the time ran out before one, or cut one, no file of pass B is judged
             cut = cut();
-            if (!cut) mine = complete(elsewhere(judged, heirs, with, suite, below, beside.seen, names), through, found, notJudged);
+            if (!cut) mine = complete(elsewhere(own(judged, heirs, below, beside.seen, notJudged), heirs, with, suite, below, beside.seen, names), through, found, notJudged);
             else {
                 mine = new ArrayList<>();
                 for (String h : heirs) mine.add(new Verdict(h, "", Kind.UNKNOWN, "the file was not judged: " + limits.until() + " ran out before every run of it was made", runner.name(),
@@ -411,6 +411,33 @@ final class Witness {
         }
         out.addAll(mine);
         return out;
+    }
+
+    // A test a file of pass B declares itself (or a class between it and the files of the change does), which fails after the change and failed in
+    // every run of the files as they were before it, is not the change's to answer for: the change touches neither it nor its file, and it failed
+    // without the change. Its verdict is not given; Not checked says why. Main judges no file of pass B, so this is never looser than main.
+    private static List<Verdict> own(List<Verdict> verdicts, List<String> heirs, Map<String, Set<String>> below, Seen seen, List<String> notJudged) {
+        List<Verdict> out = new ArrayList<>();
+        for (Verdict v : verdicts) {
+            String k = v.kind() == Kind.FAILS_AFTER && !v.name().isEmpty() && heirs.contains(v.file()) ? keyOf(seen, v) : null;
+            List<FileRun> olds = k == null ? List.of() : seen.of(Side.OLD, v.file());
+            boolean before = !olds.isEmpty() && olds.stream().allMatch(r -> status(r, k) != null && failed(status(r, k)));
+            if (k == null || !before || !below.getOrDefault(v.file(), Set.of()).contains(TestNames.plain(".java", name(k)))) {
+                out.add(v);
+                continue;
+            }
+            notJudged.add(v.file() + ": " + v.name() + " fails after the change, and it failed as the files were before it too: the change touches neither the test nor "
+                    + "its file, so it is not judged");
+        }
+        return out;
+    }
+
+    // The one key of the runs after the change that a verdict's name shows; null where none or more than one does.
+    private static String keyOf(Seen seen, Verdict v) {
+        Map<String, String> sh = shownAll(seen, v.file(), true);
+        Set<String> keys = new java.util.TreeSet<>();
+        for (FileRun r : seen.of(Side.AFTER, v.file())) if (gave(r)) for (JUnitXml.Case c : r.cases()) if (shown(sh, key(c)).equals(v.name())) keys.add(key(c));
+        return keys.size() == 1 ? keys.iterator().next() : null;
     }
 
     // A test of an abstract file notices the change where it fails before in at least one class that runs it. Where a class that extends the file was

@@ -1194,6 +1194,20 @@ final class CheckTests {
                 sdlc.check.Runners.mavenChosen("<projects>" + body + other + "</projects>").equals(c + "its module calc compiles tests of another module, or to another "
                         + "folder than target/test-classes)")
                 && sdlc.check.Runners.mavenChosen(moved).equals(c + "its module calc compiles tests from another folder than src/test/java)"));
+        String t1 = "<project>\n  <properties>\n    <stamp>2026-12-08T23:40:04Z</stamp>\n    <x>1</x>\n  </properties>\n</project>\n";
+        String t2 = t1.replace("23:40:04", "23:40:07"), t3 = t1.replace("23:40:04", "23:40:09");
+        String profile = c + "its effective model changes with the properties the check gives Maven to name the classes it runs (test), as a profile may)";
+        String unstable = u + "its effective model changes from one call of Maven to the next, in more than the digits of a line)";
+        check("models: one with the time of the build in it differs from call to call only there, so the call with the properties is the same; one that differs where "
+                + "the plain calls agree, in letters where they differ only in digits, or by a line more, is changed by them; one whose plain calls differ in more than "
+                + "digits cannot be compared",
+                sdlc.check.Runners.mavenMoves(t1, t1, t1).equals("same") && sdlc.check.Runners.mavenMoves(t1, t2, t3).equals("same")
+                && sdlc.check.Runners.mavenMoves(t1, t2.replace("<x>1</x>", "<x>2</x>"), t3).equals(profile)
+                && sdlc.check.Runners.mavenMoves(t1, t1.replace("<x>1</x>", "<x>2</x>"), t1).equals(profile)
+                && sdlc.check.Runners.mavenMoves(t1, t2.replace("Z</stamp>", "Y</stamp>"), t3).equals(profile)
+                && sdlc.check.Runners.mavenMoves(t1, t1.replace("</properties>", "<test>A</test>\n  </properties>"), t1).equals(profile)
+                && sdlc.check.Runners.mavenMoves(t1, t1, t1.replace("<x>1</x>", "<y>1</y>")).equals(unstable)
+                && sdlc.check.Runners.mavenMoves(t1, t1, t1 + "\n").equals(unstable));
         check("arguments: -Dtest, --define groups=, -D surefire.x, -Djunit.jupiter.x and one in quotes are found; others (-Dstyle.color, a version, -B) are not",
                 "test".equals(sdlc.check.Runners.filterArg("-B -Dtest=CalcCheck")) && "groups".equals(sdlc.check.Runners.filterArg("--define groups=fast"))
                 && "surefire.excludesFile".equals(sdlc.check.Runners.filterArg("-D surefire.excludesFile=x.txt"))
@@ -1221,6 +1235,30 @@ final class CheckTests {
         write(r, ".mvn/jvm.config", "-Xmx2g\n@.mvn/args\n");
         String jvmFile = sdlc.check.Runners.mavenChooses(r, "m", none);
         Files.delete(r.resolve(".mvn/jvm.config"));
+        write(r, ".mvn/jvm.config", "-Xmx1g -XX:VMOptionsFile=.mvn/vm.options\n");
+        String vmFile = sdlc.check.Runners.mavenChooses(r, "m", none);
+        Files.delete(r.resolve(".mvn/jvm.config"));
+        String vmOpts = sdlc.check.Runners.mavenChooses(r, "m", k -> k.equals("MAVEN_OPTS") ? "-XX:VMOptionsFile=/tmp/vm.options" : null);
+        java.util.List<String> m4 = new java.util.ArrayList<>();
+        for (String f : java.util.List.of("maven-user.properties", "maven.properties", "maven-system.properties")) {
+            write(r, ".mvn/" + f, "surefire.excludesFile=.mvn/quarantine.txt\n");
+            m4.add(sdlc.check.Runners.mavenChooses(r, "m", none));
+            Files.delete(r.resolve(".mvn/" + f));
+        }
+        Path m2 = r.resolve("m2home");
+        write(m2, ".m2/maven-user.properties", "surefire.excludesFile=/tmp/quarantine.txt\n");
+        String userProps = sdlc.check.Runners.mavenChooses(r, "m", k -> k.equals("HOME") ? m2.toString() : null);
+        Files.delete(m2.resolve(".m2/maven-user.properties"));
+        write(m2, ".m2/extensions.xml", "<extensions/>\n");
+        String userExt = sdlc.check.Runners.mavenChooses(r, "m", k -> k.equals("USERPROFILE") ? m2.toString() : null);
+        check("settings: a file of JVM options (-XX:VMOptionsFile=) in .mvn/jvm.config or MAVEN_OPTS, the property files of .mvn and of ~/.m2 that Maven 4 reads, and "
+                + "~/.m2/extensions.xml are not read: nothing is judged, and each says why: " + m4 + " " + userProps,
+                vmFile.equals(u + ".mvn/jvm.config reads arguments from a file)") && vmOpts.equals(u + "the environment variable MAVEN_OPTS reads arguments from a file)")
+                && m4.equals(java.util.List.of(u + ".mvn/maven-user.properties may give Maven properties (Maven 4 reads it), which the check does not read)",
+                        u + ".mvn/maven.properties may give Maven properties (Maven 4 reads it), which the check does not read)",
+                        u + ".mvn/maven-system.properties may give Maven properties (Maven 4 reads it), which the check does not read)"))
+                && userProps.equals(u + "Maven 4 reads " + m2.resolve(".m2").resolve("maven-user.properties") + ", which may give it properties or extensions the check does not read)")
+                && userExt.equals(u + "Maven 4 reads " + m2.resolve(".m2").resolve("extensions.xml") + ", which may give it properties or extensions the check does not read)"));
         Path home = r.resolve("home");
         write(home, ".mavenrc", "MAVEN_OPTS=\"$MAVEN_OPTS -Dsurefire.excludesFile=skip.txt\"\n");
         String rc = sdlc.check.Runners.mavenChooses(r, "m", k -> k.equals("HOME") ? home.toString() : null);
@@ -2022,6 +2060,7 @@ final class CheckTests {
     // over those of a file above it of the same name.
     private static final Map<String, String> FAMILIES = Map.ofEntries(Map.entry("prod.txt", "v1\n"),
             Map.entry("abs/base.t", "abstract\nzero: pass\n"), Map.entry("abs/one.t", "extends: abs/base.t\nimport one;\nown: pass\n"), Map.entry("abs/two.t", "extends: abs/base.t\n"),
+            Map.entry("of/base.t", "abstract\nzero: pass\n"), Map.entry("of/one.t", "extends: of/base.t\nmode: fail\n"), Map.entry("of/two.t", "extends: of/base.t\nlate: fails-with fixed\n"),
             Map.entry("cn/base.t", "abstract\nzero: pass\n"), Map.entry("cn/broken.t", "extends: cn/base.t\n"), Map.entry("cn/mid.t", "abstract\nextends: cn/base.t\n"),
             Map.entry("cn/sound.t", "extends: cn/mid.t\nimport fixed;\n"),
             Map.entry("pt/base.t", "abstract\nzero: pass\n"), Map.entry("pt/x.t", "extends: pt/base.t\nimport fixed;\nimport one;\n"), Map.entry("pt/y.t", "extends: pt/base.t\n"),
@@ -2158,6 +2197,13 @@ final class CheckTests {
     }
 
     private static void abstractMore(Path h, String fixed, String via) throws IOException {
+        String own = heirsReport(h, "1", "prod.txt", fixed, "of/base.t", "abstract\nzero: pass\nhalves: needs fixed\nbroken: fail\n");
+        check("abstract: a test a file that extends the abstract file declares itself, which fails after the change and failed as the files were before it, is not "
+                + "judged: Not checked says why; one of the changed abstract file that fails both ways, and one of the file's own that passed before, still fail the check",
+                code == 1 && own.contains("  - of/one.t: mode fails after the change, and it failed as the files were before it too: the change touches neither the test nor its "
+                + "file, so it is not judged\n") && !own.contains("        mode: fails")
+                && own.contains("      of/one.t  [self test]  (runs the tests of base.t)\n        broken: fails: expected something else\n")
+                && own.contains("      of/two.t  [self test]  (runs the tests of base.t)\n        broken: fails: expected something else\n        late: fails: expected something else\n"));
         String beside = heirsReport(h, "1", "prod.txt", fixed, "fb/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "fb/plain.t", "zero: pass\nidle: pass\n");
         check("abstract: where the files of the change fail the check already (an idle new test), the files that extend an abstract file are not run: the check ends as "
                 + "main's, and Not checked says so", code == 1 && beside.contains("so it does not test the change\n      fb/plain.t  [self test]\n") && !beside.contains("fb/one.t")

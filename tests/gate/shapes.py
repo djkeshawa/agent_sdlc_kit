@@ -1071,3 +1071,21 @@ NESTED_HEIR = "    @Nested class %s extends AbstractCalcTest {\n        int half
 shape("q1-dollar-nested", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "other", NESTED_HEIR % "$1More")}, {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES})
 shape("q1-dollar-nested-control", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", A: impl("ACalcTest", "other", NESTED_HEIR % "MoreTest")},
       {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES})
+
+# --- round 2 of the fresh tester (q2): what the build reads beyond the model, a model that changes with the clock, a test of a file's own
+# Maven 4 reads .mvn/maven-user.properties (Maven 3 ignores it, so the build here runs BCalcTest: the check gives main's answer, not a guess)
+shape("q2-maven4-user-properties", dict(FAILING_BASE, **SKIP_B, **{".mvn/maven-user.properties": "surefire.excludesFile=skip.txt\n"}), FAILING_CHANGE)
+# .mvn/jvm.config reads a file of JVM options, which gives the property
+shape("q2-jvm-vmoptions", dict(FAILING_BASE, **SKIP_B, **{".mvn/jvm.config": "-XX:VMOptionsFile=.mvn/vm.options\n", ".mvn/vm.options": "-Dsurefire.excludesFile=skip.txt\n"}),
+      FAILING_CHANGE)
+# the time of the build in a property: the model differs from call to call by the clock alone, so pass B still runs BCalcTest (the build is right to fail)
+STAMP_POM = (POM % "").replace("<properties>", "<properties>\n    <stamp>${maven.build.timestamp}</stamp>")
+shape("q2-build-timestamp", dict(FAILING_BASE, **{"pom.xml": STAMP_POM}), FAILING_CHANGE, pom=STAMP_POM)
+# a test of TwoCalcTest's own fails before and after the change, which touches neither: it is not judged, so the check passes as main does
+OWN = "    @Test void own() { assertEquals(3, Calc.half(4)); }\n"
+shape("q2-heir-own-fails", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", ONE: impl("OneCalcTest", "half"), TWO: impl("TwoCalcTest", "half", OWN)},
+      {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES})
+# the control: the own test passed before and fails after the change (the change broke it, as half(6) is 3 now), and fails the check
+OWN_BROKEN = "    @Test void own() { assertEquals(2, Calc.half(6)); }\n"
+shape("q2-heir-own-broken", {MAIN: ONE_BROKEN, HEIR: CONTRACT % "", ONE: impl("OneCalcTest", "half"), TWO: impl("TwoCalcTest", "half", OWN_BROKEN)},
+      {MAIN: ALL_FIXED, HEIR: CONTRACT % C_HALVES})

@@ -36,6 +36,11 @@ public final class Runners {
         return why == null ? "default" : why;
     }
 
+    public static String mavenMoves(String plain, String asked, String again) {
+        String why = Maven.moves(plain, asked, again);
+        return why == null ? "same" : why;
+    }
+
     public static String mavenChooses(Path checkout, String module, java.util.function.UnaryOperator<String> env) {
         java.util.function.UnaryOperator<String> was = Maven.getenv;
         Maven.getenv = env;
@@ -545,6 +550,9 @@ public final class Runners {
                 if (!Files.exists(mvn, NOFOLLOW)) continue;
                 String at = oneLine(checkout.relativize(mvn).toString().replace('\\', '/'));
                 if (Files.exists(mvn.resolve("extensions.xml"), NOFOLLOW)) return CHOOSES + "it may load core extensions (" + at + "/extensions.xml), which can choose the tests)";
+                for (String f : MAVEN4_PROPERTIES) {
+                    if (Files.exists(mvn.resolve(f), NOFOLLOW)) return UNREAD + at + "/" + f + " may give Maven properties (Maven 4 reads it), which the check does not read)";
+                }
                 for (String f : List.of("maven.config", "jvm.config")) {
                     Path config = mvn.resolve(f);
                     if (!Files.exists(config, NOFOLLOW)) continue;
@@ -568,6 +576,9 @@ public final class Runners {
             for (Path rc : scripts()) {
                 if (Files.exists(rc)) return UNREAD + "Maven's launcher runs " + oneLine(rc.toString()) + " first, a script the check does not read)";
             }
+            for (Path f : userFiles()) {
+                if (Files.exists(f)) return UNREAD + "Maven 4 reads " + oneLine(f.toString()) + ", which may give it properties or extensions the check does not read)";
+            }
             if (!module.isEmpty() && !PLAIN.matcher(module).matches()) return UNREAD + "its module folder has characters that cannot be passed to Maven safely)";
             if (!tests.isEmpty() && !PLAIN.matcher(tests.replace(",", "")).matches()) return UNREAD + "a class that extends it has a name that cannot be passed to Maven safely)";
             List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v");
@@ -577,8 +588,35 @@ public final class Runners {
             String asked = effectivePom(checkout, root, launcher, List.of("-Dtest=" + (tests.isEmpty() ? "SdlcCheck" : tests), "-Dsurefire.failIfNoSpecifiedTests=false",
                     "-DfailIfNoTests=false"), timeoutSeconds);
             if (!asked.startsWith("<")) return asked;
-            if (!asked.equals(plain)) return CHOOSES + "its effective model changes with the properties the check gives Maven to name the classes it runs (test), as a profile may)";
+            if (!asked.equals(plain)) {
+                // a model can differ from call to call by itself, as one with the time of the build in it (maven.build.timestamp) does: a third call, plain
+                // again, shows which lines do; where the call with the properties differs only there, and only in digits, the properties did not change it
+                String again = effectivePom(checkout, root, launcher, List.of(), timeoutSeconds);
+                if (!again.startsWith("<")) return again;
+                String moves = moves(plain, asked, again);
+                if (moves != null) return moves;
+            }
             return chosen(plain, checkout.resolve(module));
+        }
+
+        // Why the model with the properties (asked), made between two plain ones, says the properties change it; null where it differs from the first plain
+        // one only in lines that differ between the two plain ones too, and there only in digits, as the time of the build does.
+        static String moves(String plain, String asked, String again) {
+            String[] p = plain.split("\n", -1), a = asked.split("\n", -1), g = again.split("\n", -1);
+            if (p.length != g.length) return UNREAD + "its effective model changes from one call of Maven to the next, in more than the digits of a line)";
+            String profile = CHOOSES + "its effective model changes with the properties the check gives Maven to name the classes it runs (test), as a profile may)";
+            if (a.length != p.length) return profile;
+            for (int i = 0; i < p.length; i++) {
+                if (p[i].equals(g[i]) ? a[i].equals(p[i]) : digitless(p[i]).equals(digitless(g[i])) && digitless(a[i]).equals(digitless(p[i]))) continue;
+                if (!p[i].equals(g[i]) && !digitless(p[i]).equals(digitless(g[i]))) return UNREAD + "its effective model changes from one call of Maven to the next, in more than "
+                        + "the digits of a line)";
+                return profile;
+            }
+            return null;
+        }
+
+        private static String digitless(String line) {
+            return line.replaceAll("[0-9]", "0");
         }
 
         // Maven's effective model of the whole reactor at root, with these properties given; or why it could not be had, which starts otherwise than with "<".
@@ -621,9 +659,23 @@ public final class Runners {
             return out;
         }
 
-        // Whether a text of arguments names a file of more arguments (@file), which the java launcher reads in their place.
+        // The files of a .mvn folder that Maven 4 reads properties from (its conf/maven-user.properties and conf/maven-system.properties include them).
+        static final List<String> MAVEN4_PROPERTIES = List.of("maven-user.properties", "maven.properties", "maven-system.properties");
+
+        // The files of the home folder that Maven 4 reads properties or core extensions from.
+        static List<Path> userFiles() {
+            List<Path> out = new ArrayList<>();
+            for (String dir : new String[] {getenv.apply("HOME"), getenv.apply("USERPROFILE")}) {
+                if (dir == null) continue;
+                for (String f : List.of("maven-user.properties", "maven.properties", "maven-system.properties", "extensions.xml")) out.add(Path.of(dir, ".m2", f));
+            }
+            return out;
+        }
+
+        // Whether a text of arguments names a file of more arguments, which the java launcher reads in their place: @file, or a file of JVM options
+        // (-XX:VMOptionsFile=), which may hold -D properties too.
         static boolean argFile(String text) {
-            return text != null && Pattern.compile("(?:^|\\s)[\"']?@\\S").matcher(text).find();
+            return text != null && Pattern.compile("(?:^|\\s)[\"']?(?:@\\S|-XX:VMOptionsFile=)").matcher(text).find();
         }
 
         static final String ABSTRACT = "it declares an abstract class, whose tests run only in the classes that extend it, and ";
