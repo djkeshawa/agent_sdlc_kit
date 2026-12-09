@@ -69,17 +69,12 @@ final class PrWorkflowTests {
     // workloads to dotnet as arguments, actions/setup-java writes mvn-mirrors into Maven's settings.xml, actions/setup-python and actions/setup-go
     // download the tool from a mirror an input names), and such inputs are added from one version to the next.
     static final List<String> DATA_ACTIONS = List.of("actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache");
-    // Variables that a shell, a runtime or a tool reads as code, options or where code comes from: an env holds them as a code place (see code).
-    // A list, so not every such name: a variable of your own name is read as data.
     static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
-    static final Pattern CODE_ENV = Pattern.compile("(?i)BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|CDPATH|PATH|HOME|LD_.*|DYLD_.*"
-            + "|NODE_OPTIONS|NODE_PATH|NPM_CONFIG_.*|YARN_.*|PYTHON.*|PIP_.*|PERL5.*|PERLLIB|RUBYOPT|RUBYLIB|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS"
-            + "|JDK_JAVA_OPTIONS|JAVA_OPTS|JAVA_HOME|MAVEN_.*|M2_HOME|GRADLE_.*|GIT_.*|SSH_.*|INPUT_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|DOTNET_.*|GOFLAGS|GOPROXY|SBT_OPTS|JVM_OPTS|RUSTC_WRAPPER|RUSTFLAGS"
-            + "|MVNW_.*|ANT_OPTS|ANT_ARGS|CLASSPATH|COREPACK_.*|PLAYWRIGHT_.*|PYTEST_.*|CARGO_.*|RUSTUP_.*|RUSTDOCFLAGS|CC|CXX|CPP|CFLAGS|CXXFLAGS"
-            + "|CPPFLAGS|LDFLAGS|MAKEFLAGS|MFLAGS|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|EDITOR|VISUAL|PAGER|SHELL|PS1|PS2|TERMINFO.*"
-            + "|RUSTC|RUSTC_.*|RUSTDOC|UV_.*|CGO_.*|GOTOOLCHAIN|GOROOT|GOPATH|GOBIN|GOENV|GOSUMDB|GONOSUMDB|GOPRIVATE|GONOPROXY|GOINSECURE|CMAKE_.*"
-            + "|BUNDLE_.*|BUNDLER_.*|COMPOSER.*|PHPRC|PHP_INI_SCAN_DIR|CONDA_.*|POETRY_.*|PDM_.*|PIPENV_.*|HATCH_.*|DENO_.*|BUN_.*|PNPM_.*"
-            + "|MAKEFILES|MAKE|TAR_.*|TAPE|OPENSSL_.*|DOCKER_.*");
+    // The names of the variables that may hold what CODE does not allow in code (the pull request's text, an output, ...): PR_ and a name. A guest
+    // list: every other variable of an env is a code place (see code), as a shell, a runtime or a tool may read it as code, options or where code
+    // comes from (BASH_ENV, NODE_OPTIONS, MVNW_REPOURL, DOCKER_CONFIG, ...), and a list of such names is never whole.
+    // SDLC_PR_BODY is the kit's own, which the report job hands to the sdlc tool, which reads it as data.
+    static final Pattern PR_ENV = Pattern.compile("PR_[A-Za-z0-9_]+|SDLC_PR_BODY");
     // Variables that steer any process (the shell, the loader, node, git, tar): set in the env of the tests job, of its container or of a step that
     // does not wait, they reach a checkout, a cache or a download, which run before the wait (PATH=${{ github.workspace }}/bin runs the pull
     // request's bin/git in the checkout's post step).
@@ -143,7 +138,8 @@ final class PrWorkflowTests {
             + "(not of the workflow, which the report job gets too), in the if of a job or a step, in a concurrency group or in the run-name; and elsewhere an expression reads of the event only github.event." + String.join(", ", new java.util.TreeSet<>(EVENT_READS))
             + ", by these names and no index", PrWorkflowTests::bodyThroughEnv);
     static final Rule CODE = new Rule("no run or shell holds an expression; and where GitHub writes an expression into code or a command line (each with of an "
-            + "action that is not one of " + String.join(", ", DATA_ACTIONS) + "; the with of a job; the options of a container or a service) an expression "
+            + "action that is not one of " + String.join(", ", DATA_ACTIONS) + "; the with of a job; the options of a container or a service; a variable "
+            + "of an env, but one named PR_<name> or SDLC_PR_BODY, and but github.token) an expression "
             + "reads only " + String.join(", ", SAFE_READS) + " (matrix.<name> only where the job's matrix holds no expression), by these names and no index; "
             + "and each name in an env is the name of a variable (letters, digits and _)",
             f -> codeFault(f) == null);
@@ -199,6 +195,8 @@ final class PrWorkflowTests {
                 (breaks(flow, TEXT) || said(parse(end + "# needs secrets.NPM_TOKEN\n"), TEXT, ". It does not: line " + last + " names the secrets"))
                 && (breaks(flow, PLAIN) || said(parse(end + "...\n"), PLAIN, ". It does not: line " + last + " is ..."))
                 && (breaks(flow, CODE) || said(shell(parse(end)), CODE, ". It does not: /jobs/" + TESTS + "/defaults/run/shell holds an expression"))
+                && (breaks(flow, CODE) || said(titled(parse(end)), CODE, ". It does not: /jobs/" + TESTS + "/env/TITLE reads github.event.pull_request.title "
+                        + "into TITLE, a variable that a tool may read as code: give it a name that starts with PR_ (PR_TITLE)"))
                 && (breaks(flow, PINS) || said(tagged(parse(end)), PINS, ". It does not: /jobs/" + TESTS + "/services/sdlc-db/image is postgres:16, not pinned "
                         + "by a digest: write it as postgres@sha256:<64 hex>"))
                 && (breaks(flow, PINS) || said(local(parse(end)), PINS, ". It does not: the action ./.github/actions/prepare is a local action: it runs the "
@@ -311,6 +309,12 @@ final class PrWorkflowTests {
     // The file with a cache whose env sets HOME, after the checkout.
     private static Flow cacheEnv(Flow f) {
         Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/cache@" + "a".repeat(40), "env", Map.of("HOME", "/tmp/h")));
+        return f;
+    }
+
+    // The file with the pull request's title in TITLE of the tests job, as GitHub's guide names it.
+    private static Flow titled(Flow f) {
+        job(f, TESTS).put("env", Map.of("TITLE", "${{ github.event.pull_request.title }}"));
         return f;
     }
 
@@ -906,7 +910,7 @@ final class PrWorkflowTests {
                 job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/setup-dotnet" + pinned, "with", Map.of("workloads", "${{ steps.w.outputs.list }}"))));
         keeps(flow, "", CODE, "ports of a service written out and from a matrix written out, and an env of a service that reads the output of a job", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("port", List.of("5432", "5433"))));
-            service(f, Map.of("image", image, "ports", List.of("5432:5432", "${{ matrix.port }}:5432"), "env", Map.of("DB", output)));
+            service(f, Map.of("image", image, "ports", List.of("5432:5432", "${{ matrix.port }}:5432"), "env", Map.of("PR_DB", output)));
         });
         keeps(flow, "", CODE, "a working-directory written out, of the workspace and of a matrix written out", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("module", List.of("api", "web"))));
@@ -929,24 +933,25 @@ final class PrWorkflowTests {
                 Map.of("MVNW_REPOURL", "${{ github.event.pull_request.title }}")));
         fault(flow, CODE, "the output of a step in COREPACK_NPM_REGISTRY of the tests job", f -> job(f, TESTS).put("env",
                 Map.of("COREPACK_NPM_REGISTRY", "${{ steps.r.outputs.url }}")));
-        keeps(flow, "", CODE, "an env of the container of the tests job that reads the output of a job", f -> job(f, TESTS).put("container",
-                Map.of("image", image, "env", Map.of("DB", output))));
-        // Each name that CODE_ENV holds, written out here apart from its pattern (a name for each of its parts), so that a part taken out is noticed.
-        for (String name : List.of(
-            "BASH_ENV", "ENV", "BASH_FUNC_make%%", "SHELLOPTS", "BASHOPTS", "PS4", "PROMPT_COMMAND", "IFS", "CDPATH", "PATH", "HOME", "LD_PRELOAD",
-            "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "NODE_PATH", "NPM_CONFIG_REGISTRY", "YARN_NPM_REGISTRY_SERVER", "PYTHONPATH", "PIP_INDEX_URL",
-            "PERL5OPT", "PERLLIB", "RUBYOPT", "RUBYLIB", "GEM_HOME", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS",
-            "JAVA_HOME", "MAVEN_OPTS", "M2_HOME", "GRADLE_OPTS", "GIT_SSH_COMMAND", "SSH_AUTH_SOCK", "INPUT_SCRIPT", "GITHUB_PATH", "RUNNER_TEMP",
-            "ACTIONS_RUNTIME_URL", "DOTNET_ROOT", "GOFLAGS", "GOPROXY", "SBT_OPTS", "JVM_OPTS", "RUSTC_WRAPPER", "RUSTFLAGS", "MVNW_REPOURL",
-            "ANT_OPTS", "ANT_ARGS", "CLASSPATH", "COREPACK_NPM_REGISTRY", "PLAYWRIGHT_DOWNLOAD_HOST", "PYTEST_ADDOPTS", "CARGO_BUILD_RUSTC_WRAPPER",
-            "RUSTUP_DIST_SERVER", "RUSTDOCFLAGS", "CC", "CXX", "CPP", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "MAKEFLAGS", "MFLAGS",
-            "GCONV_PATH", "LOCPATH", "NLSPATH", "XDG_CONFIG_HOME", "EDITOR", "VISUAL", "PAGER", "SHELL", "PS1", "PS2", "TERMINFO_DIRS", "RUSTC",
-            "RUSTC_WORKSPACE_WRAPPER", "RUSTDOC", "UV_INDEX_URL", "CGO_LDFLAGS", "GOTOOLCHAIN", "GOROOT", "GOPATH", "GOBIN", "GOENV", "GOSUMDB",
-            "GONOSUMDB", "GOPRIVATE", "GONOPROXY", "GOINSECURE", "CMAKE_TOOLCHAIN_FILE", "BUNDLE_GEMFILE", "BUNDLER_VERSION", "COMPOSER", "PHPRC",
-            "PHP_INI_SCAN_DIR", "CONDA_PKGS_DIRS", "POETRY_REPOSITORIES_X_URL", "PDM_PYPI_URL", "PIPENV_PYPI_MIRROR", "HATCH_INDEX_URL", "DENO_DIR",
-            "BUN_INSTALL", "PNPM_HOME", "MAKEFILES", "MAKE", "TAR_OPTIONS", "TAPE", "OPENSSL_CONF", "DOCKER_CONFIG", "DOCKER_HOST")) {
+        keeps(flow, "", CODE, "an env of the container of the tests job that reads the output of a job into a PR_ variable", f -> job(f, TESTS)
+                .put("container", Map.of("image", image, "env", Map.of("PR_DB", output))));
+        keeps(flow, "", CODE, "the job's token in GH_TOKEN of a step, which gh reads", f -> runStep(f).put("env", Map.of("GH_TOKEN", "${{ github.token }}")));
+        fault(flow, CODE, "the job's token and the title in one expression in GH_TOKEN of a step", f -> runStep(f).put("env", Map.of("GH_TOKEN",
+                "${{ format('{0}{1}', github.token, github.event.pull_request.title) }}")));
+        fault(flow, CODE, "the job's token in the options of a service, which docker's command line shows", f -> service(f, Map.of("image", image,
+                "options", "--label t=${{ github.token }}")));
+        // The guest list of PR_ENV: the title is refused in any other name, the one GitHub's guide gives it (TITLE) too, and in a name that only
+        // looks like one (pr_title, PR_, XPR_TITLE).
+        for (String name : List.of("TITLE", "BASH_ENV", "NODE_OPTIONS", "DOCKER_CONFIG", "pr_title", "Pr_TITLE", "PR_", "XPR_TITLE", "PRTITLE")) {
             fault(flow, CODE, "the pull request's title in " + name + " of a step", f -> runStep(f).put("env", Map.of(name, "${{ github.event.pull_request.title }}")));
         }
+        keeps(flow, "", CODE, "the pull request's text, its branch, the output of a step and of a job in PR_ variables of a step, the job and its container",
+                f -> {
+                    runStep(f).put("env", Map.of("PR_TITLE", "${{ github.event.pull_request.title }}", "PR_BRANCH", "${{ github.head_ref }}", "PR_HIT",
+                            "${{ steps.cache.outputs.cache-hit }}", "PR_lower_2", "${{ github.event.pull_request.body }}"));
+                    job(f, TESTS).put("env", Map.of("PR_BODY", "${{ github.event.pull_request.body }}"));
+                    job(f, TESTS).put("container", Map.of("image", image, "env", Map.of("PR_DB", output)));
+                });
         fault(flow, CODE, "the branch in BASH_ENV=x of a step, which the runner sets as BASH_ENV", f -> runStep(f).put("env",
                 Map.of("BASH_ENV=x", "${{ steps.meta.outputs.branch }}")));
         fault(flow, CODE, "PATH=... as a name in the env of the tests job", f -> job(f, TESTS).put("env", Map.of("PATH=/__w/app/app/bin:/usr/bin:/bin", "x")));
@@ -954,9 +959,9 @@ final class PrWorkflowTests {
         fault(flow, CODE, "a name that starts with a digit in the env of a service", f -> job(f, TESTS).put("services", Map.of("db", Map.of("image",
                 "postgres@sha256:" + "ab".repeat(32), "env", Map.of("1X", "y")))));
         fault(flow, CODE, "the pull request's text in INPUT_SCRIPT of a step", f -> runStep(f).put("env", Map.of("INPUT_SCRIPT", "${{ github.event.pull_request.body }}")));
-        keeps(flow, "", CODE, "MAVEN_OPTS written out and JAVA_TOOL_OPTIONS from a matrix written out, and the title in a variable of a name of one's own", f -> {
+        keeps(flow, "", CODE, "MAVEN_OPTS written out and JAVA_TOOL_OPTIONS from a matrix written out, and the title in a PR_ variable", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("tz", List.of("UTC", "CET"))));
-            runStep(f).put("env", Map.of("MAVEN_OPTS", "-Xmx2g", "JAVA_TOOL_OPTIONS", "-Duser.timezone=${{ matrix.tz }}", "BASH_ENV_NOTE", "${{ github.event.pull_request.title }}"));
+            runStep(f).put("env", Map.of("MAVEN_OPTS", "-Xmx2g", "JAVA_TOOL_OPTIONS", "-Duser.timezone=${{ matrix.tz }}", "PR_TITLE", "${{ github.event.pull_request.title }}"));
         });
         keeps(flow, "", CODE, "a with of actions/setup-java and actions/setup-python written out and from a matrix written out", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("java", List.of("17", "21"))));
@@ -1855,7 +1860,7 @@ final class PrWorkflowTests {
 
     // A value that GitHub only evaluates and writes into no code: an env of a job or a step (envValue), the workflow's run-name, the if of a job or a
     // step, and the group of the workflow's concurrency or a job's (written as group: or as the concurrency's own value). Any of the event may be read
-    // there, but for a variable that CODE holds as code (CODE_ENV).
+    // there, but for a variable that CODE holds as code (any name but PR_..., see PR_ENV).
     static boolean dataPlace(Place place) {
         if (place == null || place.key()) return false;
         List<String> p = place.path();
@@ -2294,18 +2299,25 @@ final class PrWorkflowTests {
             String last = p.get(p.size() - 1), at = "/" + String.join("/", p);
             if ((last.equals("run") || last.equals("shell")) && s.value().contains("${{")) {
                 return at + " holds an expression, which GitHub writes into the script before the script runs: give the value to the step as "
-                        + "NAME: ${{ ... }} in its env, and read it as \"$NAME\"";
+                        + "PR_NAME: ${{ ... }} in its env, and read it as \"$PR_NAME\"";
             }
             if (p.size() < 3 || !p.get(0).equals("jobs") || !(jobs(f).get(p.get(1)) instanceof Map<?, ?> m)) continue;
             Map<String, Object> job = Json.map(m);
             if (!code(job, p.subList(2, p.size()))) continue;
             boolean matrix = strings(job.getOrDefault("strategy", "")).stream().noneMatch(x -> x.value().contains("${{"));
+            boolean env = p.size() >= 2 && p.get(p.size() - 2).equals("env");
             for (String e : expressions(p, s.value())) {
-                String read = unsafeRead(e, matrix);
+                // github.token in an env of any name: no text of the pull request, and the name a tool reads it from is the tool's (GH_TOKEN).
+                String read = unsafeRead(env ? TOKEN.matcher(e).replaceAll("''") : e, matrix);
+                if (read != null && env) {
+                    return at + " reads " + read + " into " + last + ", a variable that a tool may read as code: give it a name that starts with PR_ (PR_"
+                            + last.toUpperCase(Locale.ROOT).replaceFirst("^PR_?", "") + "), the names that may hold what this rule does not list, and "
+                            + "read it as \"$PR_...\" (process.env.PR_... in actions/github-script)";
+                }
                 if (read != null) {
                     return at + " reads " + read + ", where GitHub writes the expression into code or a command line (an input of an action that may run it, "
                             + "a workflow it calls, options of docker), where an expression may read only the names this rule lists. Give anything else to the step as "
-                            + "NAME: ${{ ... }} in its env and read the variable (process.env.NAME in actions/github-script)";
+                            + "PR_NAME: ${{ ... }} in its env and read the variable (process.env.PR_NAME in actions/github-script)";
                 }
             }
         }
@@ -2313,7 +2325,7 @@ final class PrWorkflowTests {
     }
 
     // The first name in an env that is not the name of a variable, with what to write; or null. The runner sets NAME=value as it is, so that
-    // BASH_ENV=x: ${{ ... }} sets BASH_ENV, a name the checks of CODE_ENV and RUN_ENV would not see.
+    // BASH_ENV=x: ${{ ... }} sets BASH_ENV, and PR_X=y: ${{ ... }} would set PR_X to y=... while the check of PR_ENV saw the whole.
     static String envName(Object node, String at) {
         if (node instanceof Map<?, ?> m) {
             for (Map.Entry<?, ?> e : m.entrySet()) {
@@ -2345,7 +2357,7 @@ final class PrWorkflowTests {
     static boolean code(Map<String, Object> job, List<String> p) {
         String first = p.get(0);
         int n = p.size();
-        if (n >= 2 && p.get(n - 2).equals("env") && CODE_ENV.matcher(p.get(n - 1)).matches()) return true;
+        if (n >= 2 && p.get(n - 2).equals("env")) return !PR_ENV.matcher(p.get(n - 1)).matches();
         if (first.equals("with")) return true;
         if (first.equals("container")) return !(p.size() >= 2 && p.get(1).equals("env"));
         if (first.equals("services")) return p.size() >= 2 && !(p.size() >= 3 && p.get(2).equals("env"));

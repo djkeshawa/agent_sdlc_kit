@@ -456,8 +456,8 @@ gives the same result). For the rest of the file it checks:
   `number`, `draft`, `head.sha`, `base.sha`, `base.ref` and `labels.*.name`, by these names:
   no index (`github.event['pull_request'].title`), no `*` but in `labels.*.name`, and not the
   event or the pull request whole (`toJSON(github.event.pull_request)`). Within the value of
-  such an `env:` variable any of it may be read: a script that reads the variable (`"$TITLE"`
-  in a shell, `process.env.TITLE` in `actions/github-script`) gets it as data. `${{ env.TITLE }}`
+  such an `env:` variable named `PR_...` any of it may be read: a script that reads the variable (`"$PR_TITLE"`
+  in a shell, `process.env.PR_TITLE` in `actions/github-script`) gets it as data. `${{ env.PR_TITLE }}`
   does not: GitHub writes the value into the text before the step runs, and the next rule
   refuses it where that text is code;
 - where GitHub writes an expression into code or a command line, an expression may read only
@@ -474,28 +474,15 @@ gives the same result). For the rest of the file it checks:
   writes `mvn-mirrors` into Maven's `settings.xml`, `actions/setup-python` and `actions/setup-go`
   fetch the tool from the `mirror` or `go-download-base-url` an input names). Write their inputs
   out or from a matrix written out: `java-version: ${{ matrix.java }}` is allowed. So do the
-  `with:` of a job that calls a workflow; a variable of an `env:` (of a job, a step, a container
-  or a service) whose name a shell, a runtime or a tool reads as code, options or where code
-  comes from: `BASH_ENV` (bash runs the file it names, after expanding `$( )` in it, before the
-  script), `ENV`, `BASH_FUNC_*`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `PROMPT_COMMAND`, `IFS`,
-  `CDPATH`, `PATH`, `HOME`, `LD_*`, `DYLD_*`, `NODE_OPTIONS`, `NODE_PATH`, `NPM_CONFIG_*`,
-  `YARN_*`, `PYTHON*`, `PIP_*`, `PERL5*`, `PERLLIB`, `RUBYOPT`, `RUBYLIB`, `GEM_*`,
-  `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `JAVA_OPTS`, `JAVA_HOME`, `MAVEN_*`,
-  `M2_HOME`, `GRADLE_*`, `GIT_*`, `SSH_*`, `INPUT_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`,
-  `DOTNET_*`, `GOFLAGS`, `GOPROXY`, `SBT_OPTS`, `JVM_OPTS`, `RUSTC_WRAPPER`, `RUSTFLAGS`,
-  `MVNW_*` (`MVNW_REPOURL` names where the Maven wrapper fetches the Maven it runs), `ANT_OPTS`,
-  `ANT_ARGS`, `CLASSPATH`, `COREPACK_*`, `PLAYWRIGHT_*`, `PYTEST_*`, `CARGO_*`, `RUSTUP_*`,
-  `RUSTDOCFLAGS`, `CC`, `CXX`, `CPP`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `MAKEFLAGS`,
-  `MFLAGS`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `XDG_*`, `EDITOR`, `VISUAL`, `PAGER`, `SHELL`,
-  `PS1`, `PS2`, `TERMINFO*`, `RUSTC`, `RUSTC_*`, `RUSTDOC`, `UV_*`, `CGO_*`, `GOTOOLCHAIN`,
-  `GOROOT`, `GOPATH`, `GOBIN`, `GOENV`, `GOSUMDB`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`,
-  `GOINSECURE`, `CMAKE_*`, `BUNDLE_*`, `BUNDLER_*`, `COMPOSER*`, `PHPRC`, `PHP_INI_SCAN_DIR`,
-  `CONDA_*`, `POETRY_*`, `PDM_*`, `PIPENV_*`, `HATCH_*`, `DENO_*`, `BUN_*`, `PNPM_*`, `MAKEFILES` (make reads
-  the makefiles it names first), `MAKE`, `TAR_*` (`TAR_OPTIONS` can run a command at a
-  checkpoint), `TAPE`, `OPENSSL_*` and `DOCKER_*` (`DOCKER_CONFIG` names the directory docker
-  runs its plugins from, `docker compose` among them), in any letter case (a list, so not every such name: give
-  the pull request's text a name of your own, as `TITLE`; `MAVEN_OPTS: -Xmx2g` written out is
-  allowed); all of a `container:` or a
+  `with:` of a job that calls a workflow; every variable of an `env:` (of a job, a step, a
+  container or a service) but one named `PR_` and a name (`PR_TITLE`, `PR_BRANCH`), and but
+  the kit's own `SDLC_PR_BODY`: a shell, a runtime or a tool reads many names as code, options
+  or where code comes from (`BASH_ENV`, `NODE_OPTIONS`, `MVNW_REPOURL`, `DOCKER_CONFIG`, ...),
+  and a list of them is never whole, so the names that may hold anything else are a guest list
+  instead. Give the pull request's text, an output of a step or a job, or anything else this
+  rule does not list, a `PR_` name (`PR_TITLE: ${{ github.event.pull_request.title }}`, not
+  `TITLE` as GitHub's guide writes it); `MAVEN_OPTS: -Xmx2g` written out is allowed, and so is
+  `github.token` in a variable of any name (`GH_TOKEN`, which `gh` reads); all of a `container:` or a
   service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),
   which the runner joins into the command line of `docker create`, `options`, `ports` and
   `command` without quotes; and the `working-directory` of a step or of a job's
