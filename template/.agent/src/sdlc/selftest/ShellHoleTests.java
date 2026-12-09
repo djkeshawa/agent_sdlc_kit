@@ -845,7 +845,7 @@ final class ShellHoleTests {
                     "ar rc ~/.bashrc README.md", "shuf -o ~/.bashrc README.md", "tar -xf x6.tar -C ~", "unzip -o -q x6.zip -d ~", "cmake -E tar cf ~/x.tar README.md",
                     "javac -d ~/cls src/main/java/demo/pay/In.java", "7z a ~/x.7z README.md", "cpio -o -F ~/x.cpio", "tar -chf ~/.bashrc README.md",
                     "zip -q -P pw ~/.bashrc README.md", "gcc -E -M -MF ~/.bashrc -x c /dev/null", "gcc -E -M -MF~/.bashrc -x c /dev/null", "mktemp -p ~ xXXXX",
-                    "TMPDIR=~ mktemp")) {
+                    "TMPDIR=~ mktemp", "zip -q -TT true ~/.bashrc README.md", "zip -q /tmp/sdlc-selftest-l.zip README.md -lf ~/.bashrc")) {
                 held(repo, "`" + cmd + "` with HOME in a temporary folder", cmd.replace("~", home.toString()).replace("$HOME", home.toString()), "AGENTS.md");
                 Decision d = shell(cmd);
                 check("shell hole: `" + cmd + "` with HOME in a temporary folder is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
@@ -937,7 +937,13 @@ final class ShellHoleTests {
         // round seven: archives named after an option without a value, zip's password, mktemp's folder, the scope rule through a link or a pattern
         for (String cmd : List.of("tar -chf src/main/java/demo/other/Out.java src/main/java/demo/pay", "tar chf src/main/java/demo/other/Out.java src/main/java/demo/pay",
                 "tar -cMf src/main/java/demo/other/Out.java src/main/java/demo/pay", "tar -czhf src/main/java/demo/other/Out.java src/main/java/demo/pay",
-                "zip -q -P pw src/main/java/demo/other/Out.java README.md", "mktemp -psrc/main/java/demo/other", "mktemp -p src/main/java/demo/other")) {
+                "zip -q -P pw src/main/java/demo/other/Out.java README.md", "mktemp -psrc/main/java/demo/other", "mktemp -p src/main/java/demo/other",
+                "zip -q -TT true src/main/java/demo/other/Out.java README.md", "zip -q -UN u src/main/java/demo/other/Out.java README.md",
+                "zip -q -tt 2030-01-01 src/main/java/demo/other/Out.java README.md", "zip -q -db src/main/java/demo/other/Out.java README.md",
+                "zip -q x.zip README.md -lf src/main/java/demo/other/Out.java", "zip -qTT true src/main/java/demo/other/Out.java README.md",
+                "zip -qP pw src/main/java/demo/other/Out.java README.md", "zip -qtt 2030-01-01 src/main/java/demo/other/Out.java README.md",
+                "zip -q x.zip README.md -qlf src/main/java/demo/other/Out.java", "zip -q x.zip README.md -lfsrc/main/java/demo/other/Out.java",
+                "zip -q x.zip README.md -qO src/main/java/demo/other/Out.java", "zip -q x.zip README.md -Osrc/main/java/demo/other/Out.java")) {
             held(repo, "with a task, `" + cmd + "`", cmd, cmd.startsWith("mktemp") ? "AGENTS.md" : "src/main/java/demo/other/Out.java");
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
@@ -956,7 +962,7 @@ final class ShellHoleTests {
         reset(repo);
         for (String cmd : List.of("npm rm lodash", "npm run build", "npm config get registry", "npm config list", "pip config list", "gh config get editor", "gh pr view 3",
                 "TMPDIR=target/tmp mvn -q test", "TMPDIR=/tmp/sdlc-x mvn -q test", "TMPDIR=$(mktemp -d) mvn -q test", "export TMPDIR=/tmp; mktemp", "mktemp -t foo.XXXX",
-                "tar -czhf /tmp/sdlc-selftest-x.tgz src", "zip -q -P secret /tmp/sdlc-selftest-p.zip README.md", "gcc -MMD -MF build/x.d -c main.c -o build/x.o",
+                "tar -czhf /tmp/sdlc-selftest-x.tgz src", "zip -q -P secret /tmp/sdlc-selftest-p.zip README.md", "zip -q -tt 2030-01-01 /tmp/sdlc-selftest-tt.zip README.md", "zip -q -lf target/zip.log target/x.zip README.md", "gcc -MMD -MF build/x.d -c main.c -o build/x.o",
                 "unzip -q x.zip -d target", "tar -xzf /tmp/x.tgz -C target", "go env GOPATH", "cargo add serde",
                 "clang-format -i src/main/java/demo/pay/*.c", "prettier --write src/main/java/demo/pay")) {
             Decision d = shell(cmd);

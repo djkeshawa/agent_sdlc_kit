@@ -252,18 +252,26 @@ final class WriteRules {
             case "tar", "bsdtar", "gtar" -> archive(args, "bCgFHIKLNTVX", targets);
             case "jar" -> archive(args, "me", targets);
             case "zip" -> {
-                // the archive is the first word that is no option; read both with the options that take a value and as if none did,
-                // as an option the guard does not know may take one or not (-P pw, -Z bzip2)
+                // the archive is the first word that is no option, read two ways: letter by letter (-qP pw) and as zip reads its options,
+                // some of which are two letters (-TT cmd, -tt date, -qUN u); a word read as a value one way is the archive the other way
                 Set<String> zips = new java.util.LinkedHashSet<>();
                 for (List<String> ops : List.of(operands(args, "bntOPZs", Set.of("--temp-path", "--suffixes", "--from-date", "--before-date", "--output-file", "--password",
-                        "--compression-method", "--split-size")), operands(args, "", Set.of()))) {
+                        "--compression-method", "--split-size")), zipOperands(args))) {
                     if (!ops.isEmpty() && !ops.get(0).equals("-")) zips.add(ops.get(0));
                 }
                 for (String zip : zips) {
                     targets.add(zip);
                     if (!zip.substring(zip.lastIndexOf('/') + 1).contains(".")) targets.add(zip + ".zip");
                 }
-                for (int k = 0; k + 1 < args.size(); k++) if (args.get(k).equals("-O") || args.get(k).equals("--output-file")) targets.add(args.get(k + 1));
+                // the archive written with -O and the log file of -lf: the next word, or the rest of the word (-Onew.zip, -lflog.txt)
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if (a.equals("--")) break;
+                    if (a.startsWith("--output-file=") || a.startsWith("--logfile-path=")) targets.add(a.substring(a.indexOf('=') + 1));
+                    else if (a.equals("--output-file") || a.equals("--logfile-path") || a.matches("^-[A-Za-z]*(O|lf)$")) {
+                        if (k + 1 < args.size()) targets.add(args.get(k + 1));
+                    } else if (a.matches("^-(O|lf).+")) targets.add(a.substring(a.startsWith("-O") ? 2 : 3));
+                }
             }
             case "cpio" -> {
                 if (args.stream().noneMatch(a -> a.equals("--create") || a.matches("^-[a-zA-Z]*o[a-zA-Z]*$"))) return;
@@ -484,6 +492,23 @@ final class WriteRules {
     }
 
     // The words that are no option nor an option's value: shortValued holds the one-letter options with a value (-m 644 or -m644).
+    // zip's own reading: some of its options are two letters, and these take the next word, alone or at the end of a group (-qTT cmd)
+    private static final Set<String> ZIP_VALUED = Set.of("-b", "-n", "-t", "-tt", "-O", "-P", "-Z", "-s", "-ds", "-lf", "-TT", "-UN",
+            "--temp-path", "--suffixes", "--from-date", "--before-date", "--output-file", "--password", "--compression-method", "--split-size",
+            "--dot-size", "--logfile-path", "--unzip-command", "--unicode");
+
+    static List<String> zipOperands(List<String> args) {
+        List<String> out = new ArrayList<>();
+        boolean ended = false;
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (ended || !a.startsWith("-") || a.equals("-")) out.add(a);
+            else if (a.equals("--")) ended = true;
+            else if (ZIP_VALUED.contains(a) || a.matches("^-[A-Za-z]*(tt|TT|UN|lf|ds)$")) k++;
+        }
+        return out;
+    }
+
     static List<String> operands(List<String> args, String shortValued, Set<String> longValued) {
         List<String> out = new ArrayList<>();
         boolean ended = false;
