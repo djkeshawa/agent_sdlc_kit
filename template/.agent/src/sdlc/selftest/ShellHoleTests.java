@@ -1552,6 +1552,10 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
+        for (String cmd : List.of("git lfs track '*.bin'", "git lfs untrack '*.psd'", "git-lfs track --filename x.bin")) {
+            Decision d = shell(cmd);
+            check("shell hole: `" + cmd + "` writes .gitattributes and is refused (" + d.reason() + ")", d.denied() && d.reason().contains(".gitattributes"));
+        }
         for (String cmd : List.of("mypy --junit-xml target/m.xml src/main/java/demo/pay/m.py", "mypy --html-report target/mypy src/main/java/demo/pay/m.py", "mypy src/main/java/demo/pay/m.py",
                 "dmypy run -- src/main/java/demo/pay/m.py", "ruff check --cache-dir .ruff_cache src/main/java/demo/pay", "eslint --cache --cache-location node_modules/.cache/eslint src/main/java/demo/pay/a.js",
                 "cmake -S . -B build", "cmake -B build", "cmake --build build", "cmake --install build --prefix /tmp/inst", "cmake -B build -DCMAKE_INSTALL_PREFIX=/tmp/inst", "git lfs version",
