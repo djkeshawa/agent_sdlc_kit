@@ -89,8 +89,10 @@ final class Scratch implements AutoCloseable {
                 if (!Files.isSymbolicLink(p)) p.toFile().setWritable(true);
                 Files.deleteIfExists(p); // a link is removed, never followed
             }
-        } catch (IOException e) {
-            System.err.println("[sdlc] could not remove " + dir + ": " + e.getMessage());
+        } catch (IOException | RuntimeException e) {
+            // Files.walk throws an UncheckedIOException for a folder it cannot read
+            Throwable why = e instanceof java.io.UncheckedIOException u && u.getCause() != null ? u.getCause() : e;
+            System.err.println("[sdlc] could not remove " + dir + ": " + why.getMessage());
         }
     }
 }

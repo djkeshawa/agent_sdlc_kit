@@ -66,7 +66,7 @@ public final class Main {
 
             tasks create|list <STORY>            Jira sub-tasks from the approved LLD's work breakdown
             task start <TASK> | task finish      scope edits to the task, move Jira
-            check [--base REF] [--runs N] [--no-run]   the change in front of you, nothing to configure: its tests before and after it
+            check [--base REF] [--runs N] [--timeout S] [--no-run] [--no-lines]   the change in front of you, nothing to configure: its tests before and after it
             check --mandate <ID>                 the change against its mandate: inside it or not, and what is known
             check --pr-report [--mandate <ID>] [--reports DIR] [--out FILE]   in CI: an advisory report on a pull request; runs nothing of it
                   [--pull FILE --reviews FILE [--events FILE] [--commits FILE]]   the host's files: whether a review approved the mandate
