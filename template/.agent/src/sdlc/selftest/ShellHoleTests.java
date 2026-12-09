@@ -1020,9 +1020,15 @@ final class ShellHoleTests {
                 "zip -qr /tmp/sdlc-selftest-a.zip .", "tar -czf /tmp/sdlc-selftest-b.tgz .", "gzip -r /tmp/sdlc-selftest-none", "git init -q /tmp/sdlc-selftest-new",
                 "git clone -q . /tmp/sdlc-selftest-clone", "git maintenance run --task=gc", "python3 -m pytest -q .", "java -cp . Main", "bunzip2 -f x.bz2",
                 "go fmt ./src/main/java/demo/pay/...", "gofmt -w ./src/main/java/demo/pay", "python3 -m venv .venv", "python3 -m venv /tmp/sdlc-selftest-venv",
+                "git -C /tmp/sdlc-selftest-g init -q", "git -C /tmp clone -q " + repo + " sdlc-selftest-c2",
                 "npm test", "mvn -q test", "gzip -df x.gz", "zip -qm /tmp/sdlc-selftest-q.zip src/main/java/demo/pay/In.java")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // walking a folder that holds guardrail files is refused outright, beside the scope rule's question
+        for (String cmd : List.of("gzip -r .", "gzip -r -- .", "zstd -r --rm -q .", "zip -qrm /tmp/sdlc-selftest-m.zip .", "tar cf /tmp/sdlc-selftest-r.tar --remove-files .")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is refused (" + d.kind() + ": " + d.reason() + ")", d.denied());
         }
         // a build file made or changed outside the task's scope runs as code; once committed, it is the project's own
         Files.writeString(repo.resolve("package.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");

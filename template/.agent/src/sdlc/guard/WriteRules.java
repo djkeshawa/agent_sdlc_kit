@@ -996,6 +996,16 @@ final class WriteRules {
     private static final Set<String> CLONE_VALUED = Set.of("-o", "--origin", "-u", "--upload-pack", "--reference", "--reference-if-able", "--depth", "-c", "--config",
             "-j", "--jobs", "--filter", "--shallow-since", "--shallow-exclude", "--server-option", "--bundle-uri", "--branch", "--revision");
 
+    // A folder as an absolute name, read from the folder the command runs in: a relative ./.git/config would also be read from the
+    // other folders of the line, the root among them.
+    private String here(String folder) {
+        try {
+            return g.folders.base().resolve(ShellRules.expandHome(folder).replace('\\', '/')).normalize().toString().replace('\\', '/');
+        } catch (RuntimeException e) {
+            return folder;
+        }
+    }
+
     // The folder git clone makes when none is named: the last part of the source, less /.git and .git.
     private String cloneFolder(String source) {
         String s = source.replace('\\', '/').replaceAll("/+$", "").replaceAll("/\\.git$", "").replaceAll("\\.git$", "");
@@ -1062,8 +1072,8 @@ final class WriteRules {
         if (sub.equals("checkout-index")) targets.addAll(ops);
         // init and clone write the git folder of their folder (the one they run in, or -C's): the repository's own, the home folder's,
         // or one in code outside the task; maintenance register and start write the settings of the user (~/.gitconfig) or --config-file
-        if (sub.equals("init")) targets.add(under(base, ops.isEmpty() ? "." : ops.get(0)) + "/.git/config");
-        if (sub.equals("clone") && !ops.isEmpty()) targets.add(under(base, ops.size() >= 2 ? ops.get(1) : cloneFolder(ops.get(0))) + "/.git/config");
+        if (sub.equals("init")) targets.add(here(under(base, ops.isEmpty() ? "." : ops.get(0))) + "/.git/config");
+        if (sub.equals("clone") && !ops.isEmpty()) targets.add(here(under(base, ops.size() >= 2 ? ops.get(1) : cloneFolder(ops.get(0)))) + "/.git/config");
         if (sub.equals("maintenance") && !ops.isEmpty() && Set.of("register", "unregister", "start", "stop").contains(ops.get(0))) {
             String file = "~/.gitconfig";
             for (int k = 0; k < rest.size(); k++) {
@@ -1071,7 +1081,7 @@ final class WriteRules {
                 else if (rest.get(k).startsWith("--config-file=")) file = rest.get(k).substring("--config-file=".length());
             }
             targets.add(under(base, file));
-            targets.add(under(base, ".git/config"));
+            targets.add(here(under(base, ".")) + "/.git/config");
         }
         if (sub.equals("bundle") && ops.size() >= 2 && ops.get(0).equals("create")) targets.add(ops.get(1));
         if (sub.equals("merge-file") && !ops.isEmpty() && rest.stream().noneMatch(a -> a.equals("-p") || a.equals("--stdout"))) targets.add(ops.get(0));
