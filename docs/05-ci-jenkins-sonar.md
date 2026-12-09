@@ -304,7 +304,11 @@ Not confirmed on a real host yet:
 5. Edit the lines marked `EDIT` in the `tests` job: the set-up step, the test command, and where
    its reports are. Every step of `tests` that runs a command, and the upload, keeps the
    condition that waits for `SDLC_IMAGE` (`!endsWith(env.SDLC_IMAGE, format(...))`); a step you
-   add copies it, and a condition of your own is joined to it with `&&`.
+   add copies it, and a condition of your own is joined to it with `&&` inside the same `${{ }}`:
+   `${{ github.event.pull_request.draft == false && !endsWith(...) }}`. Text outside the braces,
+   as `${{ github.event.pull_request.draft == false }} && !endsWith(...)`, makes GitHub read the
+   whole condition as a text that is never empty, so true whatever the wait says: the check
+   refuses it.
 
    | Build | Test command | Reports |
    | --- | --- | --- |
@@ -397,7 +401,8 @@ gives the same result). For the rest of the file it checks:
   so that a host that does not answer leaves the report without the host's files and does not
   fail the job;
 - the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
-  step of `tests` that runs a command waits for `SDLC_IMAGE`. An action is known by its owner and
+  step of `tests` that runs a command waits for `SDLC_IMAGE`, its condition all inside one
+  `${{ }}` or with none (GitHub reads `${{ a }} && b` as always true). An action is known by its owner and
   name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
 - every job and each of its steps is a map, every action is pinned by a full commit id, with
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's
@@ -446,7 +451,12 @@ gives the same result). For the rest of the file it checks:
   `YARN_*`, `PYTHON*`, `PIP_*`, `PERL5*`, `PERLLIB`, `RUBYOPT`, `RUBYLIB`, `GEM_*`,
   `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `JAVA_OPTS`, `JAVA_HOME`, `MAVEN_*`,
   `M2_HOME`, `GRADLE_*`, `GIT_*`, `SSH_*`, `INPUT_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`,
-  `DOTNET_*`, `GOFLAGS`, `GOPROXY`, `SBT_OPTS`, `JVM_OPTS`, `RUSTC_WRAPPER` and `RUSTFLAGS`, in any letter case (a list, so not every such name: give
+  `DOTNET_*`, `GOFLAGS`, `GOPROXY`, `SBT_OPTS`, `JVM_OPTS`, `RUSTC_WRAPPER`, `RUSTFLAGS`,
+  `MVNW_*` (`MVNW_REPOURL` names where the Maven wrapper fetches the Maven it runs), `ANT_OPTS`,
+  `ANT_ARGS`, `CLASSPATH`, `COREPACK_*`, `PLAYWRIGHT_*`, `PYTEST_*`, `CARGO_*`, `RUSTUP_*`,
+  `RUSTDOCFLAGS`, `CC`, `CXX`, `CPP`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `MAKEFLAGS`,
+  `MFLAGS`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `XDG_*`, `EDITOR`, `VISUAL`, `PAGER`, `SHELL`,
+  `PS1`, `PS2` and `TERMINFO*`, in any letter case (a list, so not every such name: give
   the pull request's text a name of your own, as `TITLE`; `MAVEN_OPTS: -Xmx2g` written out is
   allowed); all of a `container:` or a
   service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),
@@ -493,7 +503,9 @@ faults written into the text in each form too. A fault that cannot be written in
 that lands elsewhere than where it is meant to (the copy then differs in more than that place),
 or that your file holds already, gets a FAIL line that says so: "could not be planted in a copy
 of this file" or "is in this file already". Such a line does not mean the rule missed the fault;
-the rule's own line says whether your file keeps it.
+the rule's own line says whether your file keeps it. A change the guide allows that your file
+holds already, where the check would write it (the fork skip above as the first key of `tests`),
+passes: "is in this file already, which keeps the rule".
 `sdlc upgrade` does not overwrite the file, as it holds your edits: take a newer version from
 the kit by hand, and build a new image for a new version of the tool.
 

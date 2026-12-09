@@ -71,7 +71,9 @@ final class PrWorkflowTests {
     // A list, so not every such name: a variable of your own name is read as data.
     static final Pattern CODE_ENV = Pattern.compile("(?i)BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|CDPATH|PATH|HOME|LD_.*|DYLD_.*"
             + "|NODE_OPTIONS|NODE_PATH|NPM_CONFIG_.*|YARN_.*|PYTHON.*|PIP_.*|PERL5.*|PERLLIB|RUBYOPT|RUBYLIB|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS"
-            + "|JDK_JAVA_OPTIONS|JAVA_OPTS|JAVA_HOME|MAVEN_.*|M2_HOME|GRADLE_.*|GIT_.*|SSH_.*|INPUT_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|DOTNET_.*|GOFLAGS|GOPROXY|SBT_OPTS|JVM_OPTS|RUSTC_WRAPPER|RUSTFLAGS");
+            + "|JDK_JAVA_OPTIONS|JAVA_OPTS|JAVA_HOME|MAVEN_.*|M2_HOME|GRADLE_.*|GIT_.*|SSH_.*|INPUT_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|DOTNET_.*|GOFLAGS|GOPROXY|SBT_OPTS|JVM_OPTS|RUSTC_WRAPPER|RUSTFLAGS"
+            + "|MVNW_.*|ANT_OPTS|ANT_ARGS|CLASSPATH|COREPACK_.*|PLAYWRIGHT_.*|PYTEST_.*|CARGO_.*|RUSTUP_.*|RUSTDOCFLAGS|CC|CXX|CPP|CFLAGS|CXXFLAGS"
+            + "|CPPFLAGS|LDFLAGS|MAKEFLAGS|MFLAGS|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|EDITOR|VISUAL|PAGER|SHELL|PS1|PS2|TERMINFO.*");
     // What an expression may read where GitHub writes it into code or a command line (see codeFault): names that hold no text that the pull request's
     // author writes. <name> is a name of a step, a job or a matrix value. Not env.*: a script of the tests job can set any variable for the later
     // steps of its job through $GITHUB_ENV, and the env context then reads it. Not the outputs of a step or a job, nor inputs or vars.
@@ -120,7 +122,7 @@ final class PrWorkflowTests {
             + "while nothing else of that job names a token; no key holds an expression; and no job inherits secrets", PrWorkflowTests::noSecrets);
     static final Rule CHECKOUT = new Rule("the tests job keeps no credential in its checkout", PrWorkflowTests::testsCheckout);
     static final Rule UPLOAD = new Rule("the tests job keeps its reports also when the tests fail", PrWorkflowTests::uploadsAlways);
-    static final Rule GATED = new Rule("in the tests job, every step that runs a command, and the upload, waits for SDLC_IMAGE to be set", PrWorkflowTests::gated);
+    static final Rule GATED = new Rule("in the tests job, every step that runs a command, and the upload, waits for SDLC_IMAGE to be set, its condition all inside one ${{ }} or with none", PrWorkflowTests::gated);
     static final Rule PINS = new Rule("every job and each of its steps is a map, every action is pinned by a full commit id, with its version in a comment, "
             + "and every image of a job's container or services by a sha256 digest", f -> pinsFault(f) == null);
     static final Rule BODY = new Rule("the pull request's text, title or branch (github.head_ref) is read only in a value of an env of a job or a step "
@@ -159,7 +161,7 @@ final class PrWorkflowTests {
         if (!Files.isRegularFile(file)) return;
         // A byte order mark at the start of the file, which an editor may write: GitHub's YAML readers take it out (PyYAML, actionlint), and so does
         // the check, so that the first key is read by its name (a BOM kept would make \uFEFFdefaults: a key that DEFAULTS does not know).
-        String text = withoutBom(Files.readString(file));
+        String text = read(file);
         Flow flow;
         try {
             flow = parse(text);
@@ -189,8 +191,9 @@ final class PrWorkflowTests {
                 && (breaks(flow, PINS) || said(dockerStep(parse(end)), PINS, ". It does not: the action docker://alpine:3 runs an image as a step: write it as a "
                         + "run step that waits for SDLC_IMAGE and runs docker")));
         check("pr workflow: a key of the workflow set anew in a copy of the file takes the place of the one the file has", setAnew(flow));
-        check("pr workflow: a byte order mark at the start of the file is taken out, so that the file reads as without it and a first key defaults: is seen",
-                bomTakenOut(flow, end));
+        check("pr workflow: a byte order mark at the start of the file is taken out as the file is read, so that the file reads as without it (CRLF line "
+                + "ends too) and a first key defaults: is seen", bomTakenOut(flow, end));
+        check("pr workflow: a change the guide allows that the file holds already, where the change writes it, is kept, not failed", keepsWhatItHolds(flow));
         check("pr workflow: a change the guide allows is not reported as missed in a file that breaks its rule already, and is judged in one that keeps it",
                 breaks(flow, BODY) || keepsOnBroken(flow));
         check("pr workflow: a fault that cannot be planted, or that the file holds already, is said to be so, not to be caught or missed",
@@ -315,13 +318,41 @@ final class PrWorkflowTests {
         return results(f).stream().anyMatch(r -> r.rule() == rule && !r.ok());
     }
 
+    // The file as an editor on Windows may save it, read as run reads it.
     private static boolean bomTakenOut(Flow flow, String end) {
         try {
-            return results(parse(withoutBom("\uFEFF" + end))).equals(results(parse(end)))
-                    && (breaks(flow, DEFAULTS) || breaks(parse(withoutBom("\uFEFFdefaults:\n  run:\n    shell: bash\n" + end)), DEFAULTS));
+            Path dir = Files.createTempDirectory("sdlc-bom");
+            Path crlf = dir.resolve("crlf.yml"), first = dir.resolve("first.yml");
+            try {
+                Files.writeString(crlf, "\uFEFF" + end.replace("\n", "\r\n"));
+                Files.writeString(first, "\uFEFFdefaults:\n  run:\n    shell: bash\n" + end);
+                return results(parse(read(crlf))).equals(results(parse(end))) && (breaks(flow, DEFAULTS) || breaks(parse(read(first)), DEFAULTS));
+            } finally {
+                Files.deleteIfExists(crlf);
+                Files.deleteIfExists(first);
+                Files.deleteIfExists(dir);
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    // The guide's fork skip written as the first key of the tests job, where the change of the check writes it, then the change made again.
+    private static boolean keepsWhatItHolds(Flow flow) {
+        if (breaks(flow, BODY)) return true;
+        Consumer<Flow> skip = f -> replace(f, TESTS, "if: github.event.pull_request.head.repo.full_name == github.repository");
+        try {
+            Flow g = new Flow(Json.map(copy(flow.doc())), new ArrayList<>(flow.raw()));
+            skip.accept(g);
+            Result r = keep(g, "", BODY, "a fork skip", skip);
+            return r.ok() && r.line().contains(" is in this file already, which keeps the rule");
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    static String read(Path file) throws IOException {
+        return withoutBom(Files.readString(file));
     }
 
     static String withoutBom(String text) {
@@ -503,6 +534,13 @@ final class PrWorkflowTests {
         fault(flow, GATED, "a step the team adds that runs before the image is set", f -> Json.list(job(f, TESTS).get("steps")).add(2, Map.of("run", "./gradlew compileJava")));
         fault(flow, GATED, "the wait joined to another condition with ||", f -> runStep(f).put("if", "${{ github.actor == 'me' || " + GATE + " }}"));
         fault(flow, GATED, "the wait turned round", f -> runStep(f).put("if", "${{ !(" + GATE + ") }}"));
+        // Text outside the ${{ }}: GitHub reads the condition as format(...), never empty, so always true.
+        fault(flow, GATED, "the wait joined with && to a condition in ${{ }}, outside the braces", f -> runStep(f).put("if",
+                "${{ github.event.pull_request.draft == false }} && " + GATE));
+        fault(flow, GATED, "a condition in ${{ }}, then the wait with && and }} at the end, so that the text starts with ${{ and ends with }}", f -> runStep(f)
+                .put("if", "${{ github.event.pull_request.draft == false }} && " + GATE + " }}"));
+        fault(flow, GATED, "the wait in ${{ }} and one more } after it", f -> runStep(f).put("if", "${{ " + GATE + " }}}"));
+        fault(flow, GATED, "the wait in a second ${{ }} joined with &&", f -> runStep(f).put("if", "${{ github.actor != 'me' }} && ${{ " + GATE + " }}"));
         fault(flow, PINS, "an action named by a tag", f -> step(f, TESTS, "actions/checkout@").put("uses", "actions/checkout@v7"));
         fault(flow, PINS, "a pin with no version in its comment", f -> f.raw().replaceAll(l -> USES_LINE.matcher(l).matches() ? l.replaceAll("\\s#.*", "") : l));
         fault(flow, BODY, "the pull request's text in a run script of the tests job", f -> runStep(f).put("run", "echo \"${{ github.event.pull_request.body }}\""));
@@ -566,6 +604,8 @@ final class PrWorkflowTests {
         // line and the $ cut off the third; GitHub's reader keeps the line as text, and the expression in the script.
         fault(flow, in, PLAIN, "a control character before --- first in a run block, which hides an expression from the check's reader", f -> tests(f,
                 "- if: ${{ " + GATE + " }}", "  run: |", "    \u0001---", "        make", "    ${{ env.T }}"));
+        fault(flow, in, PLAIN, "a control character of the C1 set in a value", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\u0090"));
+        fault(flow, in, PLAIN, "an ideographic space in a comment", f -> tests(f, "# 注意\u3000テスト", "- if: ${{ " + GATE + " }}", "  run: make"));
         fault(flow, in, PLAIN, "a delete character in a value", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\u007f"));
         fault(flow, in, PLAIN, "a byte order mark inside the file", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\uFEFF"));
         fault(flow, in, PLAIN, "a tab after the indentation of the first line of a run block, which hides an expression from the check's reader", f -> tests(f,
@@ -688,6 +728,12 @@ final class PrWorkflowTests {
         fault(flow, CODE, "the output of a job in LD_PRELOAD of a service", f -> service(f, Map.of("image", image, "env", Map.of("LD_PRELOAD", output))));
         fault(flow, CODE, "the pull request's title in SBT_OPTS of a step, which sbt hands to the JVM as options", f -> runStep(f).put("env",
                 Map.of("SBT_OPTS", "${{ github.event.pull_request.title }}")));
+        fault(flow, CODE, "the pull request's title in MVNW_REPOURL of a step, where the Maven wrapper fetches the Maven it runs", f -> runStep(f).put("env",
+                Map.of("MVNW_REPOURL", "${{ github.event.pull_request.title }}")));
+        fault(flow, CODE, "the output of a step in COREPACK_NPM_REGISTRY of the tests job", f -> job(f, TESTS).put("env",
+                Map.of("COREPACK_NPM_REGISTRY", "${{ steps.r.outputs.url }}")));
+        keeps(flow, "", CODE, "an env of the container of the tests job that reads the output of a job", f -> job(f, TESTS).put("container",
+                Map.of("image", image, "env", Map.of("DB", output))));
         fault(flow, CODE, "the pull request's text in INPUT_SCRIPT of a step", f -> runStep(f).put("env", Map.of("INPUT_SCRIPT", "${{ github.event.pull_request.body }}")));
         keeps(flow, "", CODE, "MAVEN_OPTS written out and JAVA_TOOL_OPTIONS from a matrix written out, and the title in a variable of a name of one's own", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("tz", List.of("UTC", "CET"))));
@@ -811,6 +857,8 @@ final class PrWorkflowTests {
         });
         keeps(flow, in,GATED, "a team step with its own condition joined by &&", f -> Json.list(job(f, TESTS).get("steps")).add(2,
                 new LinkedHashMap<>(Map.of("if", "${{ github.event.pull_request.draft == false && " + GATE + " }}", "run", "./gradlew compileJava"))));
+        keeps(flow, in,GATED, "conditions with }} in a string in quotes, and with no braces", f -> tests(f, "- if: ${{ !contains(github.event.pull_request.title, "
+                + "'}}') && " + GATE + " }}", "  run: make", "- if: github.event.pull_request.draft == false && " + GATE, "  run: make"));
         keeps(flow, in,GATED, "a team step that sets up a tool with an action", f -> Json.list(job(f, TESTS).get("steps")).add(1,
                 new LinkedHashMap<>(Map.of("uses", "gradle/actions/setup-gradle@" + "a".repeat(40)))));
         keeps(flow, in,PLAIN, "another build command in a run block, with quotes and backslashes of the shell", f -> tests(f,
@@ -894,9 +942,12 @@ final class PrWorkflowTests {
             return new Result(rule, "pr workflow: " + what + in + " is not checked, as this file breaks the rule already: its own line says where ("
                     + rule.name() + ")", true);
         }
+        // A change the file holds already, where the change would write it (the guide's fork skip as the first key of the tests job): the file
+        // keeps the rule, as checked above, so it keeps the rule with the change.
         Outcome o = outcome(flow, change, rule);
-        return new Result(rule, o == Outcome.BROKEN || o == Outcome.HOLDS ? "pr workflow: " + what + in + " is allowed (" + rule.name() + ")"
-                : notMade(what + in, "made", o, rule), o == Outcome.HOLDS);
+        return new Result(rule, o == Outcome.SAME ? "pr workflow: " + what + in + " is in this file already, which keeps the rule (" + rule.name() + ")"
+                : o == Outcome.BROKEN || o == Outcome.HOLDS ? "pr workflow: " + what + in + " is allowed (" + rule.name() + ")"
+                : notMade(what + in, "made", o, rule), o == Outcome.HOLDS || o == Outcome.SAME);
     }
 
     private static String notMade(String what, String done, Outcome o, Rule rule) {
@@ -1750,7 +1801,12 @@ final class PrWorkflowTests {
     static boolean waits(Object condition) {
         if (condition == null) return false;
         String c = String.valueOf(condition).strip();
-        if (c.startsWith("${{") && c.endsWith("}}") && c.indexOf("${{", 3) < 0) c = c.substring(3, c.length() - 2);
+        // GitHub reads a condition with text outside its ${{ }} as format(...) of the parts, a string that is never empty, so true whatever the
+        // wait says (actionlint: if-cond): ${{ a }} && <wait> runs always. So all of it inside one ${{ }}, or none of it.
+        if (c.contains("${{")) {
+            if (!c.startsWith("${{") || closesAt(c) != c.length() - 1) return false;
+            c = c.substring(3, c.length() - 2);
+        }
         List<String> parts = new ArrayList<>();
         int depth = 0, start = 0;
         char quote = 0;
@@ -1774,6 +1830,16 @@ final class PrWorkflowTests {
         }
         parts.add(c.substring(start));
         return parts.stream().anyMatch(p -> p.replaceAll("\\s+", "").equals(GATE));
+    }
+
+    // Where GitHub's reader ends the ${{ that a text starts with: the last } of the first }} outside a string in single quotes; or -1.
+    static int closesAt(String c) {
+        boolean inString = false;
+        for (int i = 3; i < c.length(); i++) {
+            if (c.charAt(i) == '\'') inString = !inString;
+            else if (!inString && c.charAt(i) == '}' && c.charAt(i - 1) == '}') return i;
+        }
+        return -1;
     }
 
     // The first job, step, action or image that PINS refuses, with what to write instead; or null.
