@@ -687,7 +687,7 @@ final class ShellHoleTests {
             asked("`" + cmd + "`", cmd, "looks like a guardrail file");
         }
         for (String cmd : List.of("awk '{print > \"AGENTS.md\"}' README.md", "awk '{print; print \"x\" > \"AGE\" \"NTS.md\"}' README.md",
-                "awk '# \"\n{print \"x;\" > \"AGENTS.md\"} #\"' README.md", "awk '{ printf(\"%s\", $0) > \"AGENTS.md\" }' README.md")) {
+                "awk '# \"\n{print \"x;\" > \"AGENTS.md\"} #\"' README.md", "awk '# \"\n{print \"y\" > \"AGE\" \"NTS.md\"} # \"' README.md", "awk '{ printf(\"%s\", $0) > \"AGENTS.md\" }' README.md")) {
             held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
         }
         Decision listed = shell("for f in $(git ls-files -- ':!src'); do rm -f \"$f\"; done");
@@ -704,6 +704,8 @@ final class ShellHoleTests {
         held(repo, "with a task, popd back to a folder outside the scope", "pushd src/main/java/demo/other; pushd /tmp; popd; echo x >> Out.java",
                 "src/main/java/demo/other/Out.java");
         held(repo, "with a task, pushd with no folder swaps back", "pushd src/main/java/demo/other; pushd ../pay; pushd; echo x >> Out.java", "src/main/java/demo/other/Out.java");
+        held(repo, "with a task, a popd past what the line kept", "pushd src/main/java/demo/other; pushd; popd; popd; echo x >> Out.java",
+                "src/main/java/demo/other/Out.java");
         asked("with a task, cd - to a folder from before the line", "cd -; echo x >> Out.java", "from before this command line");
         asked("with a task, popd with nothing kept", "popd; echo x >> Out.java", "from before this command line");
         LineBreakNameTests.write(repo, "src/main/java/demo/other/Out.java", "package demo.other;\nclass Out { int x; }\n");
