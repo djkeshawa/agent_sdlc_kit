@@ -324,12 +324,15 @@ final class VerifyRunTests {
 
     // An untracked code file only the user's excludes hide: their git status shows no code change, and Stop still looks at it.
     private static void hidden(Path repo) throws IOException {
-        git(repo, "switch", "-q", "-c", "feature/PAY-3-hidden", "refs/remotes/origin/develop");
+        // The branch holds no code change against its base: only the hidden file differs.
+        String develop = sdlc.util.Proc.run(repo, "git", "rev-parse", "refs/remotes/origin/develop").out().strip();
+        git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
+        git(repo, "switch", "-q", "-c", "feature/PAY-3-hidden");
         Files.writeString(repo.resolve(".git/info/exclude"), "Hidden.java\n");
-        write(repo, IN, "package demo.pay;\nclass In { int a; }\n");
         write(repo, "src/main/java/demo/pay/Hidden.java", "class Hidden {}\n");
+        boolean clean = sdlc.util.Proc.run(repo, "git", "status", "--porcelain").out().isBlank();
         main(repo, "", "verify");
-        boolean ok = code == 0;
+        boolean ok = code == 0 && clean;
         String hook = "{\"hook_event_name\":\"Stop\",\"cwd\":\"" + repo.toString().replace("\\", "\\\\") + "\"}";
         main(repo, hook, "hook", "stop");
         boolean quiet = code == 0 && out.isEmpty();
@@ -339,6 +342,7 @@ final class VerifyRunTests {
         Files.delete(repo.resolve("src/main/java/demo/pay/Hidden.java"));
         Files.writeString(repo.resolve(".git/info/exclude"), "");
         Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        git(repo, "update-ref", "refs/remotes/origin/develop", develop);
         check("verify run: Stop looks at an untracked code file the user's excludes hide, on a branch with no other code change (" + out.strip() + ")",
                 ok && quiet && blocked);
     }
