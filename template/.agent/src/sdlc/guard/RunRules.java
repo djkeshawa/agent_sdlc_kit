@@ -286,6 +286,21 @@ final class RunRules {
                 }
             }
             case "pytest", "py.test" -> d = tests("pytest");
+            case "rg" -> {
+                // --pre runs a program on every file rg searches: a file of the agent's, or a shell or interpreter, which then runs
+                // each file searched as a script
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if (a.equals("--")) break;
+                    String pre = a.equals("--pre") ? (k + 1 < args.size() ? args.get(k + 1) : "") : a.startsWith("--pre=") ? a.substring(6) : null;
+                    if (pre == null || pre.isEmpty()) continue;
+                    if (pre.contains("/") || pre.contains("\\")) d = strictest(d, unlessAllowed(file(pre)));
+                    else if (!Set.of("cat", "zcat", "gzcat", "bzcat", "xzcat", "zstdcat", "lz4cat", "pdftotext", "gunzip", "unxz", "unzstd", "bunzip2").contains(ShellRules.baseName(pre))) {
+                        d = strictest(d, Decision.ask("`rg --pre " + SafeOut.oneLine(pre) + "` runs that program on every file it searches (a shell or an interpreter runs "
+                                + "each as a script), which the guard does not read. Approve only if you know it."));
+                    }
+                }
+            }
             case "npm", "pnpm", "yarn", "bun" -> {
                 d = buildFiles(name, folder(args, List.of("--prefix", "-C", "--dir", "--cwd"), false), NODE_FILES);
                 // the shell the scripts run in, the options node starts with, and a settings file that can name either
@@ -609,11 +624,11 @@ final class RunRules {
     Decision besideModules(java.nio.file.Path folder, String what) {
         List<java.nio.file.Path> there = new ArrayList<>();
         try (java.util.stream.Stream<java.nio.file.Path> list = Files.list(folder)) {
-            list.filter(p -> p.getFileName().toString().endsWith(".py") || Files.isRegularFile(p.resolve("__init__.py"))).forEach(there::add);
+            list.filter(p -> String.valueOf(p.getFileName()).endsWith(".py") || Files.isRegularFile(p.resolve("__init__.py"))).forEach(there::add);
         } catch (java.io.IOException | RuntimeException e) {
             return null;
         }
-        g.folders.written().stream().filter(p -> folder.equals(p.getParent()) && p.getFileName().toString().endsWith(".py")).forEach(there::add);
+        g.folders.written().stream().filter(p -> folder.equals(p.getParent()) && String.valueOf(p.getFileName()).endsWith(".py")).forEach(there::add);
         for (java.nio.file.Path p : there) {
             java.nio.file.Path f = Files.isDirectory(p) ? p.resolve("__init__.py") : p;
             boolean written = g.folders.written().contains(p);

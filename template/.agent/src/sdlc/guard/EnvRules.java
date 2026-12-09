@@ -35,6 +35,7 @@ public final class EnvRules {
     // JVM options that write a file they name (a flight recording, a log, a heap dump, an archive) or read options from one
     static final Pattern JVM_FILES = Pattern.compile("(?i)^(-J)?(-XX:(StartFlightRecording|FlightRecorderOptions|HeapDumpPath|ErrorFile|LogFile|ReplayDataFile"
             + "|PerfDataSaveFile|ArchiveClassesAtExit|DumpLoadedClassList|SharedArchiveFile|CRaCCheckpointTo|VMOptionsFile|Flags)\\b|-Xlog:|-Xloggc:).*");
+    private static final Pattern TRACE_VAR = Pattern.compile("^(GIT_TRACE[A-Z0-9_]*|SSLKEYLOGFILE|GIT_REDACT_COOKIES_FILE)$");
     private static final Pattern NODE_INJECT = Pattern.compile("^(-r|--require|--import|--loader|--experimental-loader)(=.*)?$");
     private static final Pattern PROXY_VAR = Pattern.compile("(?i)^(https?_proxy|all_proxy)$");
 
@@ -58,6 +59,10 @@ public final class EnvRules {
         if (SETTINGS_VAR.matcher(name).matches()) {
             return Decision.ask("`" + name + "` changes where programs read their settings and startup files (git's config, a shell's rc files) or where the shell "
                     + "goes back to, which the guard does not follow. Approve only if you know what is there.");
+        }
+        if (TRACE_VAR.matcher(name).matches() && !value.isBlank() && !value.trim().matches("(?i)^([0-9]|true|false|yes|no|on|off)$")) {
+            Decision trace = traceFile(name, value);
+            if (trace != null) return trace;
         }
         if (Set.of("TMPDIR", "TMP", "TEMP").contains(name) && !value.isBlank() && !ShellRules.filledIn(value) && !value.contains("$") && !value.contains("`")) {
             Decision temp = temporary(name, value);
@@ -134,6 +139,26 @@ public final class EnvRules {
 
     // TMPDIR and its kin name the folder the temporary files programs make go to (mktemp, sort, compilers): inside the repository
     // only build output, outside it only a folder for temporary files, may take them unseen.
+    // A file a program writes its trace or keys to, named by a variable (GIT_TRACE=/path, GIT_TRACE2_EVENT=/dir, SSLKEYLOGFILE): it may
+    // land on code outside the task, a guardrail file or the home folder, so outside build output and the temporary folders it asks.
+    private Decision traceFile(String name, String value) {
+        String v = value.trim().replaceAll("^[\"']|[\"']$", "");
+        if (v.startsWith("af_unix:")) return Decision.ask("`" + name + "` sends git's trace to a socket the guard does not know. Approve only if you know it.");
+        try {
+            if (!v.contains("$") && !v.contains("`")) {
+                String path = ShellRules.expandHome(v).replace('\\', '/');
+                String rel = g.files.relative(path);
+                boolean inside = !rel.startsWith("..");
+                if (inside ? ShellRules.BUILD_OUTPUT.matcher(rel).matches() || sdlc.util.Glob.any(g.cfg.list("paths.agentWritable"), rel)
+                        : !new WriteRules(g).outsideTheProject(path)) return null;
+            }
+        } catch (RuntimeException e) {
+            // read as unclear below
+        }
+        return Decision.ask("`" + name + "=" + sdlc.util.SafeOut.oneLine(value) + "` makes the program write its trace to that file, which the guard does not check "
+                + "(it may be code outside the task, a guardrail file or a file in the home folder). Write it to build output or /tmp, or approve if you know the file.");
+    }
+
     private Decision temporary(String name, String value) {
         try {
             String path = ShellRules.expandHome(value).replace('\\', '/');

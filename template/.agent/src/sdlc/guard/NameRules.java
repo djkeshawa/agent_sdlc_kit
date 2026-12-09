@@ -262,7 +262,7 @@ final class NameRules {
         return switch (name) {
             // -o and -O write a log; -k and --lesskey-* read key bindings, whose #env section sets LESSOPEN; + runs a command of less's
             case "less", "more" -> a.matches("^-[^-]*[oOk].*$") || a.startsWith("--log") || a.startsWith("--LOG") || a.startsWith("--lesskey") || a.startsWith("+");
-            case "rg" -> a.startsWith("--pre");
+            case "rg" -> a.equals("--pre") || a.startsWith("--pre=");
             case "file" -> a.equals("-C") || a.startsWith("--comp");
             // sort -o and -T write, --compress-program runs a program; uniq and xxd write their second file; tree -o writes
             case "sort" -> a.matches("^-[^-]*[oT].*$") || a.startsWith("--o") || a.startsWith("--t") || a.startsWith("--c");

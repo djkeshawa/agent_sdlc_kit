@@ -1082,7 +1082,12 @@ final class ShellHoleTests {
                 "PYTEST_PLUGINS=evilplug python3 -m pytest -q", "PYTEST_ADDOPTS='-p evilplug' python3 -m pytest -q", "PYTEST_PLUGINS=evilplug pytest -q",
                 "PYTEST_ADDOPTS='-p evilplug' pytest -q", "python3 -m pytest -q", "python3 -m unittest",
                 "python3 tools/x.py", "gradle -q -g src/main/java/demo/other/gh --version", "GRADLE_USER_HOME=src/main/java/demo/other/gh gradle -q --version",
-                "gradle --project-cache-dir src/main/java/demo/other/pc --version")) {
+                "gradle --project-cache-dir src/main/java/demo/other/pc --version", "GIT_TRACE=\"$PWD/src/main/java/demo/other/Out.java\" git status",
+                "GIT_TRACE=$HOME/.bashrc git status", "GIT_TRACE=~/.gitconfig git status", "GIT_TRACE2=src/main/java/demo/other/Out.java git status",
+                "GIT_TRACE_PERFORMANCE=src/main/java/demo/other/Out.java git status", "export GIT_TRACE_SETUP=src/main/java/demo/other/Out.java; git status",
+                "GIT_TRACE2_EVENT=af_unix:/tmp/s git status", "SSLKEYLOGFILE=src/main/java/demo/other/Out.java git fetch", "rg --pre=sh -q zzz /tmp/x.sh",
+                "rg --pre=sh -q zzz .", "rg --pre sh -q zzz .", "rg --pre=python3 -q zzz .", "rg --pre=./s.sh -q zzz README.md", "ssh-keygen -q -N '' -t ed25519",
+                "ssh-keygen -q -t rsa")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
@@ -1098,7 +1103,10 @@ final class ShellHoleTests {
                 "javadoc -quiet -d target/apidocs src/main/java/demo/pay/In.java", "javac @target/sources.txt", "go test ./...", "go vet ./...", "make", "make -j4 V=1",
                 "make CFLAGS=\"-O2 -g\" CC=clang", "make PREFIX=/usr/local install", "npm test --script-shell=bash", "npm test --script-shell bash",
                 "python3 -m pytest -q", "pytest -q", "python3 -m venv /tmp/sdlc-selftest-v10", "gradle -q --version", "gradle --project-cache-dir target/pc --version",
-                "GOFLAGS=-mod=mod go build ./...", "MAVEN_OPTS=-Xmx1g mvn -q test")) {
+                "GOFLAGS=-mod=mod go build ./...", "MAVEN_OPTS=-Xmx1g mvn -q test", "GIT_TRACE=1 git status", "GIT_TRACE=true git status",
+                "GIT_TRACE=/tmp/sdlc-selftest-trace.log git status", "GIT_TRACE2_EVENT=target/trace.json git status", "GIT_TRACE_PACKET=2 git status",
+                "rg -n --pre=zcat foo .", "rg -n --pre-glob '*.gz' foo .", "rg -n TODO src", "ssh-keygen -q -N '' -t ed25519 -f /tmp/sdlc-selftest-key",
+                "ssh-keygen -l -f /tmp/sdlc-selftest-key.pub")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }

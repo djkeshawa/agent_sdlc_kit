@@ -331,6 +331,10 @@ final class WriteRules {
             }
             case "ssh-keygen" -> {
                 if (args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[lyBFeiD][a-zA-Z]*$"))) return;
+                // with no -f it makes a key in the home folder of the user (~/.ssh/id_<type>)
+                if (args.stream().noneMatch(a -> a.equals("-f") || a.matches("^-[a-zA-Z]*f.*$")) && args.stream().noneMatch(a -> Set.of("-s", "-Y", "-A", "-R", "-H", "-k", "-r", "-G", "-T", "-M").contains(a))) {
+                    targets.add("~/.ssh/id_key");
+                }
                 for (int k = 0; k + 1 < args.size(); k++) {
                     if (!args.get(k).equals("-f")) continue;
                     targets.add(args.get(k + 1));
