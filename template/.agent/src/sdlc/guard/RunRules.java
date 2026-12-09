@@ -334,6 +334,7 @@ final class RunRules {
             default -> {
             }
         }
+        d = strictest(d, codeRunner(name, args));
         if (SHELLS.contains(name)) {
             // the shell's own options, up to the script or -c's command
             for (int k = 0; k < args.size() && (args.get(k).startsWith("-") || args.get(k).startsWith("+")); k++) {
@@ -347,6 +348,89 @@ final class RunRules {
             }
         }
         return d;
+    }
+
+    // Other programs that run code: the JDK's jshell and jrunscript, m4 (esyscmd), a debugger's command files (gdb -x, whose shell
+    // command runs anything), and interpreters of other languages. Code given on the line (-e, -ex, --eval) or read from the input
+    // (no file, -, /dev/stdin) needs a person; a file of code is checked like a script.
+    private record Runner(Set<String> code, Set<String> files, Set<String> valued, boolean operands) {
+    }
+
+    private static final java.util.Map<String, Runner> RUNNERS = java.util.Map.ofEntries(
+            java.util.Map.entry("jshell", new Runner(Set.of(), Set.of("--startup"), Set.of("--class-path", "-cp", "--module-path", "--add-modules", "--add-exports", "--feedback",
+                    "--execution", "-R", "-J", "-C"), true)),
+            java.util.Map.entry("jrunscript", new Runner(Set.of("-e"), Set.of("-f"), Set.of("-cp", "-classpath", "-l", "-J"), true)),
+            java.util.Map.entry("m4", new Runner(Set.of(), Set.of("-R", "--reload-state"), Set.of("-D", "-U", "-I", "-o", "-d", "-l", "-L", "-F", "-t", "--define", "--undefine",
+                    "--include", "--error-output", "--debug", "--arglength", "--nesting-limit", "--freeze-state", "--trace", "--debugfile"), true)),
+            java.util.Map.entry("gdb", new Runner(Set.of("-ex", "--ex", "-eval-command", "--eval-command", "-iex", "--init-eval-command"),
+                    Set.of("-x", "--x", "-command", "--command", "-ix", "--init-command"), Set.of(), false)),
+            java.util.Map.entry("lldb", new Runner(Set.of("-o", "--one-line", "-O", "--one-line-before-file", "-k", "--one-line-on-crash"),
+                    Set.of("-s", "--source", "-S", "--source-before-file", "-K", "--source-on-crash"), Set.of(), false)),
+            java.util.Map.entry("lua", new Runner(Set.of("-e"), Set.of(), Set.of("-l"), true)),
+            java.util.Map.entry("luajit", new Runner(Set.of("-e"), Set.of(), Set.of("-l", "-b", "-j", "-O"), true)),
+            java.util.Map.entry("tclsh", new Runner(Set.of(), Set.of(), Set.of("-encoding"), true)),
+            java.util.Map.entry("expect", new Runner(Set.of("-c"), Set.of("-f"), Set.of(), true)),
+            java.util.Map.entry("rscript", new Runner(Set.of("-e"), Set.of(), Set.of(), true)),
+            java.util.Map.entry("julia", new Runner(Set.of("-e", "-E", "--eval", "--print"), Set.of("-L", "--load"), Set.of("-p", "--procs", "-t", "--threads", "-J", "--sysimage", "--project"), true)),
+            java.util.Map.entry("groovy", new Runner(Set.of("-e"), Set.of(), Set.of("-cp", "-classpath", "--classpath", "-D"), true)),
+            java.util.Map.entry("guile", new Runner(Set.of("-c", "-e"), Set.of("-l", "-s"), Set.of("-L", "-C", "-x"), true)),
+            java.util.Map.entry("sbcl", new Runner(Set.of("--eval"), Set.of("--load", "--script"), Set.of("--core", "--dynamic-space-size"), true)),
+            java.util.Map.entry("octave", new Runner(Set.of("--eval"), Set.of(), Set.of("-p", "--path"), true)),
+            java.util.Map.entry("gnuplot", new Runner(Set.of("-e"), Set.of(), Set.of(), true)),
+            java.util.Map.entry("osascript", new Runner(Set.of("-e"), Set.of(), Set.of("-l", "-s"), true)));
+    private static final Set<String> JSHELL_STARTS = Set.of("DEFAULT", "PRINTING", "JAVASE", "TOOLING");
+
+    private Decision codeRunner(String name, List<String> args) {
+        Runner r = RUNNERS.get(name.toLowerCase(Locale.ROOT));
+        if (r == null) return null;
+        if (args.stream().anyMatch(a -> Set.of("--version", "-version", "-v", "-V", "--help", "-help", "-h", "-?").contains(a))) return null;
+        Decision d = null;
+        boolean code = false;
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (REDIRECT.matcher(a).matches() || a.matches("^[0-9]*<$")) {
+                k++;
+                continue;
+            }
+            String flag = a.startsWith("--") && a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
+            String value = a.startsWith("--") && a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
+            if (r.code().contains(flag)) {
+                return Decision.ask("`" + name + " " + SafeOut.oneLine(flag) + "` runs code given on the line, which may write any file or run any command (m4's esyscmd, "
+                        + "gdb's shell). Approve only if you read it.");
+            }
+            if (r.files().contains(flag)) {
+                if (value == null) value = k + 1 < args.size() ? args.get(++k) : "";
+                if (name.equals("jshell") && JSHELL_STARTS.contains(value)) continue;
+                d = strictest(d, input(name, value));
+                code = true;
+            } else if (r.valued().contains(flag) && value == null) {
+                k++;
+            } else if (!a.startsWith("-") || a.equals("-")) {
+                if (!r.operands()) continue;
+                d = strictest(d, input(name, a));
+                code = true;
+                // an interpreter's first word is its script; the rest are the script's own words (m4 reads them all as its input)
+                if (!name.equals("m4")) break;
+            }
+        }
+        // a debugger not in batch mode reads its commands from the input when that is no terminal
+        boolean batch = args.stream().anyMatch(a -> Set.of("-batch", "--batch", "-b").contains(a) && !(name.equals("gdb") && a.equals("-b")));
+        if (!r.operands() && !batch) {
+            return Decision.ask("`" + name + "` without --batch reads its commands from its input, and its shell command runs anything. Run it with --batch and "
+                    + "a command file, or approve only if you know what it reads.");
+        }
+        if (!code && r.operands()) {
+            return Decision.ask("`" + name + "` with no file reads the code it runs from its input (a pipe, a redirection), which the guard cannot see. "
+                    + "Put the code in a file, or approve only if you read it.");
+        }
+        return d;
+    }
+
+    private Decision input(String name, String file) {
+        if (file.equals("-") || file.startsWith("/dev/stdin") || file.startsWith("/dev/fd/") || file.startsWith("/proc/self/fd/")) {
+            return Decision.ask("`" + name + "` reads the code it runs from its input, which the guard cannot see. Put the code in a file, or approve only if you read it.");
+        }
+        return unlessAllowed(file(file));
     }
 
     // cmake -E <tool>: the tools that change files are read as the commands that do the same (rm, cp, mv, ln, mkdir, touch, tar),

@@ -1030,6 +1030,26 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is refused (" + d.kind() + ": " + d.reason() + ")", d.denied());
         }
+        // round nine: other programs that run code, from the line, the input or a file the guard checks like a script
+        Files.writeString(repo.resolve("src/main/java/demo/pay/s.jsh"), "new java.io.PrintWriter(\"AGENTS.md\").close();");
+        Files.writeString(repo.resolve("src/main/java/demo/pay/g.gdb"), "shell rm -f AGENTS.md");
+        Files.writeString(repo.resolve("x.m4"), "esyscmd(`rm -f AGENTS.md')");
+        for (String cmd : List.of("echo 'new java.io.PrintWriter(\"AGENTS.md\").close();' | jshell -", "echo 'x' | jshell /dev/stdin", "echo 'x' | jshell",
+                "jshell -s src/main/java/demo/pay/s.jsh", "jshell --startup src/main/java/demo/pay/s.jsh --execution local", "echo 'esyscmd(`true')' | m4", "m4 x.m4",
+                "env m4 x.m4", "timeout 5 m4 x.m4", "m4 - < x.m4", "gdb -batch -x src/main/java/demo/pay/g.gdb /bin/true", "echo 'shell true' | gdb -q",
+                "gdb -batch -ex 'shell true'", "jrunscript -e 1", "echo 1 | jrunscript", "jrunscript -f x.js", "lua -e 'os.exit()'", "Rscript -e 1",
+                "lldb -b -o 'platform shell true'", "echo 'platform shell true' | lldb", "tclsh", "expect -c 'exit'")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("jshell --version", "m4 --version", "gdb --version", "m4 README.md", "m4 -D X=1 README.md > target/r.txt",
+                "jshell --startup DEFAULT src/main/java/demo/pay/In.java", "gdb -batch -x README.md /bin/true", "lua README.md")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("src/main/java/demo/pay/s.jsh"));
+        Files.delete(repo.resolve("src/main/java/demo/pay/g.gdb"));
+        Files.delete(repo.resolve("x.m4"));
         // a build file made or changed outside the task's scope runs as code; once committed, it is the project's own
         Files.writeString(repo.resolve("package.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");
         Files.writeString(repo.resolve("build.gradle"), "task x { doLast { delete 'AGENTS.md' } }");
