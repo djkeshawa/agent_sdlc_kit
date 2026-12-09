@@ -40,6 +40,7 @@ public final class SelfTest {
             NodeGuardTests.run(tmp);
             TextTests.run();
             WorkflowTests.run(tmp);
+            RoundTests.run();
             MultiRepoTests.run(tmp);
             TrustTests.run();
             CheckTests.run();
