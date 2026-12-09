@@ -76,10 +76,17 @@ final class NameRules {
     // commands (~/.bashrc, ~/.gitconfig), and the guard cannot know every program's output options. The programs that only read,
     // echo and printf, and the builtins that take assignments are left out; so is the value of a variable set for the command.
     private static final Set<String> ASSIGNERS = Set.of("export", "declare", "local", "readonly", "typeset", "unset", "alias", "let");
-    private static final Pattern HOME_WORD = Pattern.compile("(^|[=:,{(\\s])(~|\\$HOME|\\$\\{HOME\\})(/|$|[:,}])");
+    private static final Pattern HOME_WORD = Pattern.compile("(^|[=:,{(\\s])(~[^/:,}\\s]*|\\$HOME|\\$\\{HOME\\})(/|$|[:,}])");
+    // $_ is the last word of the command before, which the guard does not carry over (ls AGENTS.md; frob "$_")
+    private static final Pattern LAST_ARG = Pattern.compile("\\$(_|\\{_\\})(?![A-Za-z0-9_])");
 
     private Decision home(ShellCommand c, List<String> words) {
-        if (ASSIGNERS.contains(c.name()) || TEXT.contains(c.name()) || readsOnly(c.name(), c.args())) return null;
+        if (ASSIGNERS.contains(c.name()) || text(c.name(), c.args()) || readsOnly(c.name(), c.args())) return null;
+        for (String w : words) {
+            if (!LAST_ARG.matcher(w).find()) continue;
+            return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(w) + "`: `$_` is the last word of the command before, which the guard "
+                    + "does not carry over, so it cannot tell what `" + c.name() + "` writes. Write the name out.");
+        }
         // ~ is read from the hook's environment and $HOME from the shell's: both readings count
         Set<String> homes = new LinkedHashSet<>();
         for (String h : new String[] {ShellRules.expandHome("~"), ShellRules.shellVar("HOME")}) {
@@ -126,7 +133,7 @@ final class NameRules {
             "declare", "readonly", "typeset", "unset", "true", "false", ":");
 
     private Decision outOfScope(ShellCommand c) {
-        if (SCOPE_FREE.contains(c.name()) || READERS.contains(c.name()) || TEXT.contains(c.name()) || kit(c)) return null;
+        if (SCOPE_FREE.contains(c.name()) || READERS.contains(c.name()) && !readerWrites(c.name(), c.args()) || text(c.name(), c.args()) || kit(c)) return null;
         boolean task = g.task() != null;
         if (c.name().equals("javac") && c.args().stream().anyMatch(a -> Set.of("-d", "--directory").contains(a))) return null;
         String program = c.name();
@@ -287,7 +294,7 @@ final class NameRules {
         List<String> args = c.args();
         List<String> all = c.words();
         boolean redirects = all.stream().anyMatch(w -> OUTPUT.matcher(w).matches());
-        boolean reader = READERS.contains(name) && args.stream().noneMatch(a -> unsafeOption(name, a)) && !writesSecond(name, args) || TEXT.contains(name) && !redirects || kit(c)
+        boolean reader = reads(name, args) || text(name, args) && !redirects || kit(c)
                 || name.equals("find") && !FindRules.acts(args);
         if (name.equals("git")) {
             int at = GitRules.subcommand(args);
@@ -329,6 +336,26 @@ final class NameRules {
         }
         if (rest.stream().anyMatch(a -> a.equals("--list") || a.equals("-l") || a.startsWith("--get") || a.startsWith("--show"))) return keys.size() <= 2;
         return keys.size() == 1 || !keys.isEmpty() && (keys.get(0).equals("get") || keys.get(0).equals("list")) && keys.size() <= 2;
+    }
+
+    // a reader given none of its options that write (less -o, tree -o, file -C, sort -o)
+    private static boolean reads(String name, List<String> args) {
+        return READERS.contains(name) && args.stream().noneMatch(a -> unsafeOption(name, a)) && !writesSecond(name, args);
+    }
+
+    // a reader given an option that writes a file (less -o, tree -o, file -C, sort -o, xxd -r, uniq IN OUT); rg --pre and less -k run
+    // or read code, which their own rules check
+    private static boolean readerWrites(String name, List<String> args) {
+        return writesSecond(name, args) || args.stream().anyMatch(a -> switch (name) {
+            case "less", "more" -> a.matches("^-[^-]*[oO].*$") || a.startsWith("--log") || a.startsWith("--LOG");
+            case "rg" -> false;
+            default -> unsafeOption(name, a);
+        });
+    }
+
+    // echo and printf, which only print their words; printf -v sets a variable to them, which a later word may name
+    private static boolean text(String name, List<String> args) {
+        return TEXT.contains(name) && ShellRules.setNames(name, args).isEmpty();
     }
 
     private static boolean unsafeOption(String name, String a) {
