@@ -961,9 +961,9 @@ final class PrReportTests {
         check("pr report: a base branch whose org.yml is not valid names org.yml and its line",
                 usage(Map.of("GITHUB_BASE_REF", "broken-org", "SDLC_PR_BODY", "Mandate: fix"), Map.of())
                         && error.equals(".agent/org.yml at the tip of the base branch origin/broken-org is not valid: YAML line 2: expected , or ] in a list: lld: [required"));
+        boolean stackUsage = usage(Map.of("GITHUB_BASE_REF", "unknown-stack", "SDLC_PR_BODY", "Mandate: fix"), Map.of());
         check("pr report: an unknown stack of the base branch's org.yml names org.yml (said " + error + ")",
-                usage(Map.of("GITHUB_BASE_REF", "unknown-stack", "SDLC_PR_BODY", "Mandate: fix"), Map.of())
-                        && error.startsWith(".agent/org.yml at the tip of the base branch origin/unknown-stack is not valid: unknown stack 'nodejs' in .agent/org.yml"));
+                stackUsage && error.startsWith(".agent/org.yml at the tip of the base branch origin/unknown-stack is not valid: unknown stack 'nodejs' in .agent/org.yml"));
         Trusted.env = Map.of("GITHUB_BASE_REF", "broken-org")::get;
         String said;
         try {
