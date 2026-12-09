@@ -412,8 +412,7 @@ final class RunRules {
         String top = mod.contains(".") ? mod.substring(0, mod.indexOf('.')) : mod;
         java.nio.file.Path here = g.folders.base();
         boolean there = Files.exists(here.resolve(top + ".py")) || Files.isDirectory(here.resolve(top))
-                || g.folders.written().stream().anyMatch(p -> here.equals(p.getParent()) && p.getFileName() != null
-                        && (p.getFileName().toString().equals(top + ".py") || p.getFileName().toString().equals(top)));
+                || g.folders.written().stream().anyMatch(p -> here.equals(p.getParent()) && Set.of(top + ".py", top).contains(String.valueOf(p.getFileName())));
         if (!there) return null;
         return Decision.ask("`python -m " + SafeOut.oneLine(mod) + "` would run `" + SafeOut.oneLine(top) + "` from this folder, not the module, as python imports from the "
                 + "folder it runs in first. Approve only if you know that file.");
