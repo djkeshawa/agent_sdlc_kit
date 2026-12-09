@@ -66,4 +66,6 @@
 # crashed on names those systems hold no file of; with npx's and cd's checks of such a name it measured 4131.
 # The floor is 4131, that count as root.
 # letter case, the 10 of the fetch step and the 10 of the report's wiring, the 182 of the changed lines and the 27 of a transfer's programs, which need no node), below the floor: the floor
-4131
+# Joined on 2026-12-09 (1.15a, the YAML reader round 4, the must-pass list and the git transfer rule on main): 4448
+# measured not as root with LANG=C.UTF-8; the floor is that count as root, 3 less.
+4445
