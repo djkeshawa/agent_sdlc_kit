@@ -473,7 +473,7 @@ public final class ShellRules {
     // launcher of the project's): each such word is read as the start of a command too.
     private static final Set<String> RUNNABLE = Set.of("git", "sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "rbash", "python", "python3", "python2", "node", "perl",
             "ruby", "php", "rm", "mv", "cp", "ln", "tee", "sed", "awk", "mawk", "gawk", "nawk", "find", "xargs", "chmod", "truncate", "dd", "install", "make", "cmake",
-            "tar", "zip", "unzip", "rsync", "java", "mvn", "gradle", "npm", "npx", "env", "patch", "touch", "mkdir", "rmdir", "unlink", "shred", "git-lfs");
+            "tar", "zip", "unzip", "rsync", "java", "mvn", "gradle", "npm", "npx", "env", "printenv", "patch", "touch", "mkdir", "rmdir", "unlink", "shred", "git-lfs");
     // Programs whose words are no command they run, or whose commands the rules read themselves.
     private static final Set<String> NO_TAILS = Set.of("which", "type", "whereis", "man", "help", "apropos", "info", "command", "hash", "compgen", "complete", "ls", "stat",
             "file", "mkdir", "rmdir", "touch", "cp", "mv", "rm", "ln", "chmod", "git", "gh", "find", "apt", "apt-get", "brew", "yum", "dnf", "pip", "pip3", "npm", "npx", "yarn",

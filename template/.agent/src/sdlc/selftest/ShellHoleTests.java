@@ -1338,10 +1338,12 @@ final class ShellHoleTests {
                 "cargo --config net.retry=2 --config 'target.x.linker=\"/tmp/l\"' build", "npm init -y --init-module=" + tt + "/x.js",
                 "uv venv --python " + tt + "/py .venv", "uv venv -p ./py .venv", "virtualenv -p " + tt + "/py .venv", "uv run --python " + tt + "/py pytest",
                 "ctest -S " + tt + "/s.cmake", "ctest --test-dir " + tt, "ctest --build-and-test a b", "cpack --config " + tt + "/c.cmake", "ninja -f " + tt + "/b.ninja",
-                "uv run sh -c 'rm -f AGENTS.md'", "poetry run rm -f AGENTS.md", "conda run -n x rm -f AGENTS.md", "uv --directory . run rm -f AGENTS.md")) {
+                "uv run sh -c 'rm -f AGENTS.md'", "poetry run rm -f AGENTS.md", "conda run -n x rm -f AGENTS.md", "uv --directory . run rm -f AGENTS.md",
+                "uv run env", "poetry run printenv", "uv run git reset --hard", "pdm run node -e 1", "poetry run bash", "uv run make -f " + tt + "/x.mk")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
+        asked("cargo --config naming a wrapper", "cargo --config 'build.rustc-wrapper=\"/tmp/w\"' build", "cargo's settings");
         Files.deleteIfExists(t);
         for (String cmd : List.of("echo '>' x", "printf '%s\\n' '<'", "go env", "go env GOPATH", "GOENV=off go env", "GOFLAGS=-mod=mod go build ./...",
                 "RUSTFLAGS='-C target-cpu=native' cargo build", "RUSTFLAGS=-Dwarnings cargo clippy", "cargo --config net.git-fetch-with-cli=true fetch",
