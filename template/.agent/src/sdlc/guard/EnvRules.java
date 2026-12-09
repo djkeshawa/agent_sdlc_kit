@@ -42,7 +42,11 @@ public final class EnvRules {
     // or a value the shell fills in, may be a script of the agent's
     private static final Pattern TOOL_PROGRAM_VAR = Pattern.compile("^(RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTC|RUSTDOC|CARGO_BUILD_RUSTC(_WRAPPER|_WORKSPACE_WRAPPER)?"
             + "|CARGO_BUILD_RUSTDOC|CARGO_TARGET_[A-Z0-9_]+_(RUNNER|LINKER)|CARGO_HOME|CC|CXX|CPP|LD|AR|FC|PKG_CONFIG|CMAKE_[A-Z_]*COMPILER_LAUNCHER|CMAKE_[A-Z_]*COMPILER"
-            + "|GOROOT|GOTOOLCHAIN|GOBIN)$");
+            + "|GOROOT|GOTOOLCHAIN|GOBIN|GOENV)$");
+
+    // the flags rustc is given for each crate: a linker, a link argument or a codegen backend is a program or a library it runs
+    private static final Pattern RUST_FLAGS_VAR = Pattern.compile("^(RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_BUILD_RUSTDOCFLAGS"
+            + "|CARGO_TARGET_[A-Z0-9_]+_RUSTFLAGS|CARGO_HOST_RUSTFLAGS)$");
 
     // the Java a build runs (mvn, gradle and the JDK's tools run $JAVA_HOME/bin/java): a JDK installed on the machine is free; one
     // in a folder the agent may write unseen (the repository, the temporary folders) may be a script of the agent's
@@ -55,7 +59,7 @@ public final class EnvRules {
         return GUARD_VAR.matcher(a).find() || IDENTITY_VAR.matcher(a).find() || PROGRAM_VAR.matcher(name).matches() || SETTINGS_VAR.matcher(name).matches()
                 || MODULE_VAR.matcher(name).matches() || OPTIONS_VAR.matcher(name).matches() || BUILD_ENV.matcher(name).matches() || NPM_CONFIG.matcher(name).matches()
                 || INJECT_VAR.matcher(name).matches() || JVM_VAR.matcher(name).matches() || TRACE_VAR.matcher(name).matches() || PROXY_VAR.matcher(name).matches()
-                || TOOL_PROGRAM_VAR.matcher(name).matches() || JAVA_PROGRAM_VAR.matcher(name).matches() || Set.of("GIT_ALLOW_PROTOCOL", "GOFLAGS", "TMPDIR", "TMP", "TEMP", "PATH", "BASH_ALIASES", "BASH_CMDS").contains(name)
+                || TOOL_PROGRAM_VAR.matcher(name).matches() || JAVA_PROGRAM_VAR.matcher(name).matches() || RUST_FLAGS_VAR.matcher(name).matches() || Set.of("GIT_ALLOW_PROTOCOL", "GOFLAGS", "TMPDIR", "TMP", "TEMP", "PATH", "BASH_ALIASES", "BASH_CMDS").contains(name)
                 || name.toLowerCase(Locale.ROOT).matches("^(no|ftp)_proxy$|^(yarn|pnpm|bun)_config_.*");
     }
 
@@ -77,9 +81,13 @@ public final class EnvRules {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
         }
         if (TOOL_PROGRAM_VAR.matcher(name).matches() && !value.isBlank() && (value.contains("/") || value.contains("\\") || value.contains("$") || value.contains("`")
-                || value.strip().contains(" ") || name.equals("CARGO_HOME") || name.equals("GOROOT") || name.equals("GOBIN"))) {
+                || value.strip().contains(" ") || name.equals("CARGO_HOME") || name.equals("GOROOT") || name.equals("GOBIN") || name.equals("GOENV") && !value.trim().equals("off"))) {
             return Decision.ask("`" + name + "` makes the build run `" + ShellRules.brief(value) + "` (or the tools of that folder) for each step, which the guard does "
                     + "not read. Approve only if you know it.");
+        }
+        if (RUST_FLAGS_VAR.matcher(name).matches() && value.matches("(?is).*(linker|link-arg|link-args|codegen-backend|plugin|\\$|`).*")) {
+            return Decision.ask("`" + name + "` gives rustc a linker, link arguments or a backend (`" + ShellRules.brief(value) + "`), a program it runs for each "
+                    + "build, which the guard does not read. Approve only if you know it.");
         }
         if (JAVA_PROGRAM_VAR.matcher(name).matches() && !value.isBlank()) {
             Decision java = javaHome(name, value);

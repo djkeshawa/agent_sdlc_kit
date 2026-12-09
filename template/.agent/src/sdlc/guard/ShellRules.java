@@ -480,13 +480,22 @@ public final class ShellRules {
             "pnpm", "mvn", "gradle", "java", "python", "python3", "node", "perl", "ruby", "php", "sh", "bash", "dash", "zsh", "ksh", "sed", "awk", "mawk", "gawk", "tar", "zip",
             "make", "cmake", "test", "[", "[[", "export", "local", "declare", "unset", "readonly", "typeset", "set", "cd", "pushd", "popd", "dirs", "for", "case", "select",
             "function", "alias", "trap", "kill", "pkill", "killall", "wait", "jobs", "fg", "bg", "exit", "return", "source", ".", "eval", "exec", "time", "docker", "podman",
-            "kubectl", "ssh", "scp", "rsync", "curl", "wget");
+            "kubectl", "ssh", "scp", "rsync", "curl", "wget", "go", "virtualenv");
+    // Package managers that run a command only after a run verb (uv run, poetry run, conda run -n x, pdm run, hatch run): the words
+    // before it are options and their values (uv venv --python python3, poetry env use python3, go env).
+    private static final Set<String> RUN_VERB = Set.of("uv", "poetry", "pdm", "conda", "mamba", "micromamba", "hatch", "pipenv", "rye", "pixi");
 
     private Decision tails(ShellCommand c) {
         if (NO_TAILS.contains(c.name()) || TEXT_SINKS.contains(c.name()) || WRAPPERS.contains(c.name())) return null;
         List<String> words = c.words();
         Decision result = null;
-        for (int k = 1; k < words.size(); k++) {
+        int from = 1;
+        if (RUN_VERB.contains(c.name())) {
+            from = -1;
+            for (int k = 1; k < words.size() && from < 0; k++) if (Set.of("run", "exec", "x").contains(words.get(k))) from = k + 1;
+            if (from < 0) return null;
+        }
+        for (int k = from; k < words.size(); k++) {
             if (!RUNNABLE.contains(baseName(words.get(k)))) continue;
             Decision d = command(words.subList(k, words.size()));
             if (d.denied()) return d;

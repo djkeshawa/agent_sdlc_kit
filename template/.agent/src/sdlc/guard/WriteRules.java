@@ -183,7 +183,7 @@ final class WriteRules {
         if (gone != null) return gone;
         // python -m venv makes the folders it is given
         if ((name.equals("python") || name.equals("python3")) && plain.size() > 2 && plain.get(0).equals("-m") && plain.get(1).equals("venv")) {
-            for (String dir : operands(plain.subList(2, plain.size()), "", Set.of("--prompt"))) targets.add(dir + "/pyvenv.cfg");
+            for (String dir : operands(plain.subList(2, plain.size()), "", Set.of("--prompt"))) if (!dir.equals("/dev/null")) targets.add(dir + "/pyvenv.cfg");
         }
         // uv venv and virtualenv make the folder they are given (uv: .venv when none)
         // uv's own options may come first (uv --directory DIR venv), and --directory/--project move the folder the names are read from
@@ -211,6 +211,7 @@ final class WriteRules {
                     "--extra-search-dir", "--pip", "--setuptools", "--wheel", "--seeder")));
             if (dirs.isEmpty() && uvVenv) dirs.add(".venv");
             for (String dir : dirs) {
+                if (dir.equals("/dev/null")) continue;
                 String d = uvDir != null && !ShellRules.expandHome(dir).startsWith("/") ? uvDir.replaceAll("/+$", "") + "/" + dir : dir;
                 targets.add(d + "/pyvenv.cfg");
             }

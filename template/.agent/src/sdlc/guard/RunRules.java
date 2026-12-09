@@ -324,6 +324,9 @@ final class RunRules {
                                 + "Approve only if you read it."));
                     }
                     if (settings != null) d = strictest(d, unlessAllowed(file(settings)));
+                    // npm init runs the file of --init-module to make package.json
+                    String init = valued(args.get(k), args, k, "\0", List.of("--init-module", "--init.module"));
+                    if (init != null) d = strictest(d, unlessAllowed(file(init)));
                 }
                 // installing a folder or a packed file runs its install scripts: one outside the repository, or not reviewed, needs a person
                 String verb = args.stream().filter(x -> !x.startsWith("-")).findFirst().orElse("");
@@ -353,7 +356,37 @@ final class RunRules {
                 d = strictest(d, buildFiles(name, folder(args, List.of("-p", "--project-dir"), false), GRADLE_FILES));
             }
             case "mvn", "mvnw" -> d = buildFiles(name, folder(args, List.of("-f", "--file"), true), MAVEN_FILES);
-            case "ninja" -> d = buildFiles(name, folder(args, List.of("-C"), false), f -> f.endsWith(".ninja"));
+            case "ninja" -> {
+                d = buildFiles(name, folder(args, List.of("-C"), false), f -> f.endsWith(".ninja"));
+                // the build file of -f holds the commands ninja runs
+                for (int k = 0; k < args.size(); k++) {
+                    String build = valued(args.get(k), args, k, "-f", List.of());
+                    if (build != null) d = strictest(d, unlessAllowed(file(build)));
+                }
+            }
+            // ctest runs the tests its CTestTestfile.cmake lists (in --test-dir) and the script of -S; cpack the config of --config
+            case "ctest", "cpack" -> {
+                java.util.function.Predicate<String> cmakeFiles = f -> f.endsWith(".cmake") || f.matches("^(.*/)?CMakeLists\\.txt$");
+                d = buildFiles(name, folder(args, List.of("--test-dir"), false), cmakeFiles);
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    // ctest's --config (-C) is a build configuration (Release), cpack's a file
+                    String script = valued(a, args, k, "\0", name.equals("ctest") ? List.of("--script", "--script-new-process") : List.of("--config"));
+                    if (script == null && name.equals("ctest") && a.matches("^-S[PR]?$") && k + 1 < args.size()) script = args.get(k + 1);
+                    if (name.equals("ctest") && a.equals("--build-and-test")) {
+                        d = strictest(d, Decision.ask("`ctest --build-and-test` configures and builds a project and runs a command of its own, which the guard does "
+                                + "not read. Run cmake and ctest in steps, or approve if you know the project."));
+                    }
+                    if (script != null) d = strictest(d, unlessAllowed(file(script.replaceFirst(",.*$", ""))));
+                }
+            }
+            // the interpreter a venv or a uv run is made with: an installed one is free; one in a folder the agent may write unseen runs as code
+            case "uv", "virtualenv" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    String python = valued(args.get(k), args, k, "-p", List.of("--python"));
+                    if (python != null && (python.contains("/") || python.contains("\\") || python.contains("$") || python.contains("`"))) d = strictest(d, interpreter(name, python));
+                }
+            }
             case "rake" -> d = buildFiles(name, folder(args, List.of("-C", "--directory"), false), RAKE_FILES);
             case "bundle" -> d = buildFiles(name, folder(args, List.of("--gemfile"), true), RAKE_FILES.or(f -> f.matches("^(Gemfile|gems\\.rb|\\.bundle/.*)$")));
             case "go" -> {
@@ -386,7 +419,7 @@ final class RunRules {
                 // -exec runs the test binary through a command, -toolexec runs every compiler step through one, -vettool is the vet program
                 for (String a : args) {
                     String flag = a.replaceFirst("^--?", "-").replaceFirst("=.*$", "");
-                    if (Set.of("-exec", "-toolexec", "-vettool").contains(flag)) {
+                    if (Set.of("-exec", "-toolexec", "-vettool", "-overlay", "-modfile").contains(flag)) {
                         d = strictest(d, Decision.ask("`go " + flag + "` runs a command the guard does not read around the build or its tests. Approve only if you know it."));
                     }
                 }
@@ -395,6 +428,19 @@ final class RunRules {
                 String sub = args.stream().filter(a -> !a.startsWith("-") && !a.startsWith("+")).findFirst().orElse("");
                 if (Set.of("build", "b", "test", "t", "run", "r", "check", "c", "bench", "clippy", "doc", "d", "install").contains(sub)) {
                     d = buildFiles("cargo " + sub, folder(args, List.of("--manifest-path"), true), f -> f.endsWith(".rs") || f.matches("^(.*/)?Cargo\\.toml$|^\\.cargo/.*"));
+                }
+                // --config KEY=VALUE can name the compiler, its wrapper, a linker or a runner; --config FILE is such settings in a file
+                for (int k = 0; k < args.size(); k++) {
+                    String config = valued(args.get(k), args, k, "\0", List.of("--config"));
+                    if (config == null) continue;
+                    // net.*, http.* and term.* name no program
+                    if (config.contains("=") && config.trim().matches("(?s)^(net|http|term)\\.[A-Za-z0-9_.-]+\\s*=.*") && !config.contains("$") && !config.contains("`")) continue;
+                    if (config.contains("=")) {
+                        d = strictest(d, Decision.ask("`cargo --config " + SafeOut.oneLine(config) + "` sets cargo's settings on the line, which can name a program it runs "
+                                + "(rustc-wrapper, linker, runner). Approve only if you know the setting."));
+                    } else {
+                        d = strictest(d, unlessAllowed(file(config)));
+                    }
                 }
             }
             case "dotnet" -> {
@@ -750,6 +796,7 @@ final class RunRules {
     private Decision buildFiles(String tool, java.nio.file.Path dir, java.util.function.Predicate<String> runs) {
         List<String> changed = g.repo.dirty(true, false);
         if (changed == null) return Decision.ask("the guard cannot tell from git which build files `" + tool + "` would run. Approve only if you know them.");
+        if (dir.normalize().toString().replace('\\', '/').equals("/dev/null")) return null;
         String here = g.files.relative(dir.toString());
         if (here.equals("..") || here.startsWith("../")) {
             return Decision.ask("`" + SafeOut.oneLine(tool) + "` builds or runs the project in `" + SafeOut.oneLine(dir.toString()) + "`, outside the repository, whose build "
@@ -796,6 +843,7 @@ final class RunRules {
         if (g.files.relative(base.toString()).startsWith("..")) return buildFiles(runner, base, f -> true);
         for (String in : inputs) {
             String v = in.replaceFirst("::.*$", "");
+            if (v.equals("/dev/null")) continue;
             if (!(v.contains("/") || v.contains("\\") || v.startsWith("~") || v.startsWith(".") || v.endsWith(".py"))) continue;
             java.nio.file.Path at;
             try {
@@ -864,6 +912,16 @@ final class RunRules {
 
     private static Decision unlessAllowed(Decision d) {
         return d.kind() == Decision.Kind.ALLOW ? null : d;
+    }
+
+    private Decision interpreter(String tool, String python) {
+        try {
+            if (!python.contains("$") && !python.contains("`") && new WriteRules(g).outsideTheProject(ShellRules.expandHome(python).replace('\\', '/'))) return null;
+        } catch (RuntimeException e) {
+            // read as unclear below
+        }
+        return Decision.ask("`" + tool + " --python " + SafeOut.oneLine(python) + "` runs that program as python, one the agent may have written (the repository, a "
+                + "temporary folder). Use an installed python, or approve if you know it.");
     }
 
     Decision file(String word) {

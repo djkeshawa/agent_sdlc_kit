@@ -264,8 +264,12 @@ public final class ShellWords {
         return parts;
     }
 
+    // An unquoted < or > never reaches a word's text (it is read as a redirection), so a word that reads as one came from quotes or
+    // a backslash ('>', \>): it is kept quoted, an argument like any other, so no rule takes it, and the word after it, for a redirection.
+    private static final Pattern OPERATOR_TEXT = Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&|<&|<<<|<<-?|<)$");
+
     private static void flush(List<String> words, StringBuilder w, boolean inWord) {
-        if (inWord) words.add(w.toString());
+        if (inWord) words.add(OPERATOR_TEXT.matcher(w).matches() ? "'" + w + "'" : w.toString());
         w.setLength(0);
     }
 

@@ -1323,6 +1323,36 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round sixteen: /dev/null as an option's value keeps the words after it in place; a quoted '>' is a word, not a redirection;
+        // go -overlay, GOENV, rustc's linker flags, cargo --config, npm init --init-module, a venv's python, ctest/cpack scripts and
+        // ninja -f; the words of a package manager before its run verb, and go's, are no command
+        Path t = Files.createDirectories(Path.of(System.getProperty("java.io.tmpdir"), "sdlc-selftest-t"));
+        String tt = t.toString().replace('\\', '/');
+        for (String cmd : List.of("pytest -q --junitxml /dev/null " + tt + "/test_x.py", "python3 -m pytest -q --deselect /dev/null " + tt + "/test_x.py",
+                "pytest -q -k /dev/null " + tt + "/test_x.py", "pytest -q --basetemp /dev/null " + tt + "/test_x.py", "go test -o /dev/null " + tt + "/x_test.go",
+                "go test -coverprofile /dev/null " + tt + "/x_test.go", "python3 -m venv --prompt /dev/null ~/v", "uv venv -q --prompt /dev/null ~/v",
+                "make '>' -f " + tt + "/evil.mk", "make \\> -f " + tt + "/evil.mk", "npm test '>' --prefix=" + tt, "pytest '>' " + tt + "/test_x.py",
+                "go test -overlay=" + tt + "/o.json ./...", "go build -modfile=" + tt + "/go.mod ./...", "GOENV=" + tt + "/env go build ./...", "export GOENV=x; go vet ./...",
+                "RUSTFLAGS='-C linker=" + tt + "/l.sh' cargo build", "CARGO_BUILD_RUSTFLAGS='-C link-arg=-fuse-ld=" + tt + "/ld' cargo build",
+                "RUSTFLAGS=\"$F\" cargo build", "cargo --config 'build.rustc-wrapper=\"" + tt + "/w\"' build", "cargo --config " + tt + "/c.toml build",
+                "cargo --config net.retry=2 --config 'target.x.linker=\"/tmp/l\"' build", "npm init -y --init-module=" + tt + "/x.js",
+                "uv venv --python " + tt + "/py .venv", "uv venv -p ./py .venv", "virtualenv -p " + tt + "/py .venv", "uv run --python " + tt + "/py pytest",
+                "ctest -S " + tt + "/s.cmake", "ctest --test-dir " + tt, "ctest --build-and-test a b", "cpack --config " + tt + "/c.cmake", "ninja -f " + tt + "/b.ninja",
+                "uv run sh -c 'rm -f AGENTS.md'", "poetry run rm -f AGENTS.md", "conda run -n x rm -f AGENTS.md", "uv --directory . run rm -f AGENTS.md")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.deleteIfExists(t);
+        for (String cmd : List.of("echo '>' x", "printf '%s\\n' '<'", "go env", "go env GOPATH", "GOENV=off go env", "GOFLAGS=-mod=mod go build ./...",
+                "RUSTFLAGS='-C target-cpu=native' cargo build", "RUSTFLAGS=-Dwarnings cargo clippy", "cargo --config net.git-fetch-with-cli=true fetch",
+                "cargo --config 'http.timeout=30' fetch", "npm init -y", "uv venv -p 3.12", "uv venv --python python3.12 .venv", "uv venv --python python3 .venv",
+                "uv venv --python /usr/bin/python3 .venv", "virtualenv -p python3 .venv", "virtualenv -p /usr/bin/python3 .venv", "uv run --python 3.12 pytest -q",
+                "ctest --test-dir build --output-on-failure", "ctest -C Release", "ctest --config Release -j4", "cpack -G TGZ", "ninja", "ninja -C build -t targets",
+                "conda env list", "poetry env use python3", "poetry env info", "poetry run pytest -q", "pdm run pytest", "uv run pytest -q", "uv tool run ruff check src/main/java/demo/pay",
+                "uv venv < /dev/null", "python3 -m venv .venv < /dev/null")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.
