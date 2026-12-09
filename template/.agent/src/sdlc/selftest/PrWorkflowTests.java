@@ -71,7 +71,7 @@ final class PrWorkflowTests {
     // A list, so not every such name: a variable of your own name is read as data.
     static final Pattern CODE_ENV = Pattern.compile("(?i)BASH_ENV|ENV|BASH_FUNC_.*|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|IFS|CDPATH|PATH|HOME|LD_.*|DYLD_.*"
             + "|NODE_OPTIONS|NODE_PATH|NPM_CONFIG_.*|YARN_.*|PYTHON.*|PIP_.*|PERL5.*|PERLLIB|RUBYOPT|RUBYLIB|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS"
-            + "|JDK_JAVA_OPTIONS|JAVA_OPTS|JAVA_HOME|MAVEN_.*|M2_HOME|GRADLE_.*|GIT_.*|SSH_.*|INPUT_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|DOTNET_.*|GOFLAGS|GOPROXY");
+            + "|JDK_JAVA_OPTIONS|JAVA_OPTS|JAVA_HOME|MAVEN_.*|M2_HOME|GRADLE_.*|GIT_.*|SSH_.*|INPUT_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|DOTNET_.*|GOFLAGS|GOPROXY|SBT_OPTS|JVM_OPTS|RUSTC_WRAPPER|RUSTFLAGS");
     // What an expression may read where GitHub writes it into code or a command line (see codeFault): names that hold no text that the pull request's
     // author writes. <name> is a name of a step, a job or a matrix value. Not env.*: a script of the tests job can set any variable for the later
     // steps of its job through $GITHUB_ENV, and the env context then reads it. Not the outputs of a step or a job, nor inputs or vars.
@@ -135,7 +135,7 @@ final class PrWorkflowTests {
     static final Rule PLAIN = new Rule("the file holds none of the text that the check's YAML reader reads otherwise than GitHub: outside a | or > block no backslash "
             + "after a double quote, no value in quotes that runs over lines, no anchor, alias or tag (&a, *a, !t) where a value or a key starts, no key in quotes "
             + "after - or with '' in it, and no # after a quote in plain text; no map in braces { }, and a list in brackets [ ] only as the value of a key outside "
-            + "steps, with no list, map or key in it; no | or > block with an indentation indicator (|2); no blank but a space or a tab (U+00A0, U+2003, ...); no line break but \\n or \\r\\n; and no line --- or ...",
+            + "steps, with no list, map or key in it; no | or > block with an indentation indicator (|2); no blank but a space or a tab (U+00A0, U+2003, ...), no tab among the blanks a line starts with, no control character but the tab and no byte order mark but at the start of the file; no line break but \\n or \\r\\n; and no line --- or ...",
             f -> plainFault(f) == null);
     static final Rule TEXT = new Rule("in the file's text as written, comments too, no secret and no whole github context is named; the token only on the line "
             + TOKEN_LINE + " that is the env of the report job's first step; GH_TOKEN and GITHUB_TOKEN in no comment, and in the report job only there and in its "
@@ -157,7 +157,9 @@ final class PrWorkflowTests {
     static void run(Path kit) throws IOException {
         Path file = kit.resolve(FILE);
         if (!Files.isRegularFile(file)) return;
-        String text = Files.readString(file);
+        // A byte order mark at the start of the file, which an editor may write: GitHub's YAML readers take it out (PyYAML, actionlint), and so does
+        // the check, so that the first key is read by its name (a BOM kept would make \uFEFFdefaults: a key that DEFAULTS does not know).
+        String text = withoutBom(Files.readString(file));
         Flow flow;
         try {
             flow = parse(text);
@@ -187,6 +189,8 @@ final class PrWorkflowTests {
                 && (breaks(flow, PINS) || said(dockerStep(parse(end)), PINS, ". It does not: the action docker://alpine:3 runs an image as a step: write it as a "
                         + "run step that waits for SDLC_IMAGE and runs docker")));
         check("pr workflow: a key of the workflow set anew in a copy of the file takes the place of the one the file has", setAnew(flow));
+        check("pr workflow: a byte order mark at the start of the file is taken out, so that the file reads as without it and a first key defaults: is seen",
+                bomTakenOut(flow, end));
         check("pr workflow: a change the guide allows is not reported as missed in a file that breaks its rule already, and is judged in one that keeps it",
                 breaks(flow, BODY) || keepsOnBroken(flow));
         check("pr workflow: a fault that cannot be planted, or that the file holds already, is said to be so, not to be caught or missed",
@@ -196,6 +200,8 @@ final class PrWorkflowTests {
                 && faultLine("x", TRIGGER, Outcome.SAME).contains(" is in this file already"));
         check("pr workflow: lines planted elsewhere than where they are meant to land are told apart from lines that land there", guards());
         check("pr workflow: CODE allows none of the names that GitHub calls untrusted input", UNTRUSTED.stream().allMatch(n -> unsafeRead(n, true) != null));
+        check("pr workflow: BODY allows outside an env, an if, a concurrency group and the run-name none of the names that GitHub calls untrusted input",
+                UNTRUSTED.stream().allMatch(n -> !n.startsWith("github.event.") || eventRead(n) != null || PR_TEXT.matcher(n).find()));
         planted(flow);
         allowed(flow, "");
         variants(flow);
@@ -307,6 +313,19 @@ final class PrWorkflowTests {
 
     private static boolean breaks(Flow f, Rule rule) {
         return results(f).stream().anyMatch(r -> r.rule() == rule && !r.ok());
+    }
+
+    private static boolean bomTakenOut(Flow flow, String end) {
+        try {
+            return results(parse(withoutBom("\uFEFF" + end))).equals(results(parse(end)))
+                    && (breaks(flow, DEFAULTS) || breaks(parse(withoutBom("\uFEFFdefaults:\n  run:\n    shell: bash\n" + end)), DEFAULTS));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    static String withoutBom(String text) {
+        return text.startsWith("\uFEFF") ? text.substring(1) : text;
     }
 
     static Flow parse(String text) {
@@ -543,6 +562,16 @@ final class PrWorkflowTests {
         fault(flow, in, PLAIN, "a run block whose first line is an em space, which hides an expression from the check's reader", f -> tests(f,
                 "- if: ${{ " + GATE + " }}", "  run: |", "    \u2003", "      make", "    ${{ steps.meta.outputs.branch }}"));
         fault(flow, in, PLAIN, "a no-break space in a value", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\u00a0verify"));
+        // A line \u0001--- first in a | block: Java's trim makes it ---, which the check's reader drops, so that the block is cut as deep as the next
+        // line and the $ cut off the third; GitHub's reader keeps the line as text, and the expression in the script.
+        fault(flow, in, PLAIN, "a control character before --- first in a run block, which hides an expression from the check's reader", f -> tests(f,
+                "- if: ${{ " + GATE + " }}", "  run: |", "    \u0001---", "        make", "    ${{ env.T }}"));
+        fault(flow, in, PLAIN, "a delete character in a value", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\u007f"));
+        fault(flow, in, PLAIN, "a byte order mark inside the file", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\uFEFF"));
+        fault(flow, in, PLAIN, "a tab after the indentation of the first line of a run block, which hides an expression from the check's reader", f -> tests(f,
+                "- if: ${{ " + GATE + " }}", "  run: |", "    \tmake", "    ${{ env.T }}"));
+        keeps(flow, in, PLAIN, "a tab inside a line of a run block and a comment with letters beyond ASCII", f -> tests(f, "# Prüft die Tests, é à ü",
+                "- if: ${{ " + GATE + " }}", "  run: |", "    echo a\tb", "    make\tverify"));
         keeps(flow, in, PLAIN, "run blocks with |- and >, and one-line scripts that pipe into a command with a digit", f -> tests(f, "- if: ${{ " + GATE + " }}",
                 "  run: |-", "    ls | head -2", "- if: ${{ " + GATE + " }}", "  run: >", "    echo |2", "- if: ${{ " + GATE + " }}",
                 "  run: make 2>&1 | tee log-1", "- if: ${{ " + GATE + " }}", "  run: ls -1 | head -2"));
@@ -657,6 +686,8 @@ final class PrWorkflowTests {
         fault(flow, CODE, "the output of a step in node_options of the tests job, in small letters", f -> job(f, TESTS).put("env",
                 Map.of("node_options", "${{ steps.o.outputs.v }}")));
         fault(flow, CODE, "the output of a job in LD_PRELOAD of a service", f -> service(f, Map.of("image", image, "env", Map.of("LD_PRELOAD", output))));
+        fault(flow, CODE, "the pull request's title in SBT_OPTS of a step, which sbt hands to the JVM as options", f -> runStep(f).put("env",
+                Map.of("SBT_OPTS", "${{ github.event.pull_request.title }}")));
         fault(flow, CODE, "the pull request's text in INPUT_SCRIPT of a step", f -> runStep(f).put("env", Map.of("INPUT_SCRIPT", "${{ github.event.pull_request.body }}")));
         keeps(flow, "", CODE, "MAVEN_OPTS written out and JAVA_TOOL_OPTIONS from a matrix written out, and the title in a variable of a name of one's own", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("tz", List.of("UTC", "CET"))));
@@ -1281,12 +1312,36 @@ final class PrWorkflowTests {
     // The kit's YAML reader turns \n and \t of a double-quoted value into characters and drops the backslash of any other escape, ends a line only
     // at \n, drops every line --- or ..., and reads a value in quotes on its own line only: GitHub reads such text otherwise, so the file may not
     // hold it. Read from the lines as written, outside the bodies of | and > blocks, which hold text as it is. The first fault, or null.
+    // What PLAIN says of a character of the line, as written, that the check's reader reads otherwise than GitHub's, or null. A control character
+    // (but the tab): Java's trim drops it, so that a line \u0001--- is dropped as ---, where GitHub keeps it as text. A U+FEFF but at the start of
+    // the file, which run takes out. A tab before the first character of the line that is not a blank: YAML never indents with a tab, and the
+    // readers differ on one after the indentation, where the check's reader counts it as one more column of the block's depth.
+    private static String oddCharacter(String line) {
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c != '\t' && Character.isISOControl(c) || c == '\uFEFF') {
+                return " holds " + String.format("U+%04X", (int) c) + ", a control character or a byte order mark inside the file: the check's reader drops "
+                        + "it where it ends or starts a line (a line \\u0001--- is dropped as ---), where GitHub keeps it as text. Take it out";
+            }
+        }
+        int first = 0;
+        while (first < line.length() && (line.charAt(first) == ' ' || line.charAt(first) == '\t')) first++;
+        if (line.substring(0, first).indexOf('\t') >= 0) {
+            return " starts with a tab among its blanks: YAML does not indent with a tab, and GitHub's reader and the check's read a tab after the "
+                    + "indentation of a | block otherwise (the check's reader cuts one more character off the block's lines, and can cut the $ off a ${{). "
+                    + "Write spaces";
+        }
+        return null;
+    }
+
     static String plainFault(Flow f) {
         int block = -1;
         List<String> raw = f.raw();
         String text = String.join("\n", raw);
         for (int n = 0, offset = 0; n < raw.size(); offset += raw.get(n).length() + 1, n++) {
-            String line = raw.get(n).replace('\t', ' '), at = "line " + (n + 1);
+            String original = raw.get(n), line = original.replace('\t', ' '), at = "line " + (n + 1);
+            String odd = oddCharacter(original);
+            if (odd != null) return at + odd;
             Matcher br = BREAK.matcher(line);
             if (br.find()) {
                 return at + " holds a line break " + String.format("U+%04X", (int) br.group().charAt(0)) + " (a carriage return alone, NEL, LS or PS), where GitHub's "

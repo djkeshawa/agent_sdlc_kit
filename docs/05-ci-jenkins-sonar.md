@@ -352,7 +352,13 @@ gives the same result). For the rest of the file it checks:
   `|-` with each line as deep as the first. No blank but a space or a tab, anywhere, also in a
   block or a comment (no no-break space U+00A0, em space U+2003, ...): GitHub's reader reads it
   as text, the check's reader as a blank, so that a line of it at the top of a `|` block sets
-  how deep the block is cut and can cut the `$` off a later `${{ }}`; write a space. No line break but
+  how deep the block is cut and can cut the `$` off a later `${{ }}`; write a space. No tab
+  among the blanks a line starts with: YAML does not indent with tabs, and GitHub's reader and
+  the check's differ on a tab after the indentation of a block; write spaces (a tab later in a
+  line is fine). No control character but the tab (U+0001, U+007F, ...): the check's reader
+  drops it where a line starts or ends, so that a line `\u0001---` is dropped as `---`, where
+  GitHub keeps it as text. A byte order mark only at the start of the file, which the check
+  takes out as GitHub's readers do. No line break but
   `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And no line `---` or `...`,
   also not inside a block: the check's reader drops such a line, where GitHub ends the document
   (at the start of a line) or keeps it as a line of the block's text;
@@ -440,7 +446,7 @@ gives the same result). For the rest of the file it checks:
   `YARN_*`, `PYTHON*`, `PIP_*`, `PERL5*`, `PERLLIB`, `RUBYOPT`, `RUBYLIB`, `GEM_*`,
   `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, `JAVA_OPTS`, `JAVA_HOME`, `MAVEN_*`,
   `M2_HOME`, `GRADLE_*`, `GIT_*`, `SSH_*`, `INPUT_*`, `GITHUB_*`, `RUNNER_*`, `ACTIONS_*`,
-  `DOTNET_*`, `GOFLAGS` and `GOPROXY`, in any letter case (a list, so not every such name: give
+  `DOTNET_*`, `GOFLAGS`, `GOPROXY`, `SBT_OPTS`, `JVM_OPTS`, `RUSTC_WRAPPER` and `RUSTFLAGS`, in any letter case (a list, so not every such name: give
   the pull request's text a name of your own, as `TITLE`; `MAVEN_OPTS: -Xmx2g` written out is
   allowed); all of a `container:` or a
   service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),
