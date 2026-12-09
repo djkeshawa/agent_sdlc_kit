@@ -330,6 +330,15 @@ final class MultiRepoTests {
                 again.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic later-events")));
         Files.delete(tmp.resolve("src/main/resources/application-dev.yml"));
         Files.delete(tmp.resolve("src/main/java/com/acme/pay/Later.java"));
+        Store.writeText(tmp.resolve("src/main/resources/application-dir.yml"), "%YAML 1.2\n---\ntopics:\n  d: delta-events\n");
+        Store.writeText(tmp.resolve("src/main/java/com/acme/pay/Dir.java"), "class Dir {\n  @KafkaListener(topics = {\"${topics.d}\"}, groupId = \"pay\")\n  void on(String m) {}\n}\n");
+        problems.clear();
+        List<CatalogScan.Edge> dir = CatalogScan.scan(tmp, "payments-service", c, problems);
+        check("scan: a document headed by a directive is refused whole, as its WARN says, and none of its values resolve" + " (said " + problems + ")",
+                problems.equals(List.of("src/main/resources/application-dir.yml: YAML line 1: a directive (%YAML, %TAG), which the kit does not read: %YAML 1.2 (its values resolve no ${...})"))
+                        && dir.stream().noneMatch(e -> e.target().equals("delta-events")));
+        Files.delete(tmp.resolve("src/main/resources/application-dir.yml"));
+        Files.delete(tmp.resolve("src/main/java/com/acme/pay/Dir.java"));
         Files.delete(tmp.resolve("src/main/resources/application-ci.yml"));
         byte[] e9 = {(byte) 0xe9};
         Files.write(tmp.resolve("src/main/resources/application-aa.yml"), latin1("topics:\n  refunds: caf", e9, "\n"));

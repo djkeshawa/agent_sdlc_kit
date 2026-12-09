@@ -57,7 +57,7 @@ public final class Config {
 
     // The rules file that names the stack: sdlc.yml when it does, else org.yml.
     private static String stackFile(Map<String, Object> user) {
-        return user.get("stack") != null ? ".agent/sdlc.yml" : ".agent/org.yml";
+        return named(user.get("stack")) ? ".agent/sdlc.yml" : ".agent/org.yml";
     }
 
     private static Map<String, Object> layer(Path file) throws IOException {
@@ -88,12 +88,19 @@ public final class Config {
         Map<String, Object> merged = asMap(Yaml.parse(Defaults.COMMON), "defaults");
         oneStack(user, ".agent/sdlc.yml");
         oneStack(org, ".agent/org.yml");
-        Object st = user.get("stack") != null ? user.get("stack") : org.get("stack");
-        String stack = st == null || ((String) st).isBlank() ? "java-maven" : (String) st;
+        Object st = named(user.get("stack")) ? user.get("stack") : org.get("stack");
+        String stack = named(st) ? (String) st : "java-maven";
         merge(merged, asMap(Yaml.parse(Defaults.preset(stack, stackFile(user))), "preset"));
         merge(merged, org);
         merge(merged, user);
+        // the stack shown and used is the one whose preset applies, not an empty stack: of sdlc.yml that left org.yml's
+        merged.put("stack", stack);
         return new Config(merged);
+    }
+
+    // A stack that is named: empty or only blanks (the reader's: space and tab, not U+3000) is no stack.
+    private static boolean named(Object st) {
+        return st instanceof String s && !s.replace(" ", "").replace("\t", "").isEmpty();
     }
 
     // stack names the one preset a rules file takes: a list, a map or stack+ (which adds to a list) is refused in either file, even where the other file names the stack.

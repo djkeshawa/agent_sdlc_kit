@@ -307,6 +307,10 @@ final class YamlTests {
                 .startsWith("YAML line 6: the key 'c' a second time"));
         check("yaml: a value after the --- of a document names the file's line", part("a: 1\n--- b\n", 1).startsWith("YAML line 2: a document marker with a value on its line"));
         check("yaml: a character YAML does not allow, in the second document, names the file's line", part("a: 1\n---\nb: x\u0001\n", 1).startsWith("YAML line 3: a character U+0001"));
+        check("yaml: a directive stays with the document after its ---, so that document is refused whole, not read without it",
+                Yaml.documents("%YAML 1.2\n# c\n---\na: 1\n").equals(List.of(new Yaml.Document("%YAML 1.2\n# c\n---\na: 1\n", 1)))
+                        && part("a: 1\n...\n%YAML 1.2\n---\nb: 1\n", 1).startsWith("YAML line 3: a directive")
+                        && Yaml.documents("# c\n---\na: 1\n").size() == 2);
         check("yaml: a directive after ..., in the second document, names the file's line", part("a: 1\n...\n%YAML 1.2\n---\nb: 1\n", 1).startsWith("YAML line 3: a directive"));
     }
 

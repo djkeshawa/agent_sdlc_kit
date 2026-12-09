@@ -69,19 +69,25 @@ public final class Yaml {
     }
 
     // The documents of a file that holds more than one, each to parse alone: one starts at a line --- (alone, or a blank and a comment after it)
-    // and one ends after a line ...; a --- that is indented, as in a | block, is text. A marker line stays with its document.
+    // and one ends after a line ...; a --- that is indented, as in a | block, is text. A marker line stays with its document,
+    // and so does a directive (%YAML) before its ---, so that the document it heads is refused whole, not read without it.
     public static List<Document> documents(String text) {
         List<Document> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         String[] lines = text.replace("\r\n", "\n").split("\n", -1);
         int first = 1;
+        boolean directive = false, body = false;
         for (int n = 0; n < lines.length; n++) {
             String line = lines[n];
-            if (line.startsWith("---") && marker(line) && !cur.isEmpty()) {
+            if (line.startsWith("---") && marker(line) && !cur.isEmpty() && !(directive && !body)) {
                 out.add(new Document(cur.toString(), first));
                 cur.setLength(0);
                 first = n + 1;
+                directive = body = false;
             }
+            String t = trim(line);
+            if (line.startsWith("%")) directive = true;
+            else if (!t.isEmpty() && !t.startsWith("#")) body = true;
             // the file's last line keeps its end as it is: with no line break after it, none is added
             cur.append(line);
             if (n < lines.length - 1) cur.append('\n');
@@ -89,6 +95,7 @@ public final class Yaml {
                 out.add(new Document(cur.toString(), first));
                 cur.setLength(0);
                 first = n + 2;
+                directive = body = false;
             }
         }
         out.add(new Document(cur.toString(), first));

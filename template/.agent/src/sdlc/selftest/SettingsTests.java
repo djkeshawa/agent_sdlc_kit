@@ -157,6 +157,18 @@ final class SettingsTests {
         main(repo, "", "status");
         check("settings: stack+ in org.yml is refused and names org.yml",
                 code == 3 && err.equals("error: stack+ in .agent/org.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node\n"));
+        Files.writeString(org, "stack: node\n");
+        Files.writeString(rules, "stack: \u3000\n");
+        main(repo, "", "status");
+        check("settings: a stack of only a U+3000 is an unknown stack, not java-maven" + (code == 3 ? "" : " (said " + out.strip() + ")"),
+                code == 3 && err.equals("error: unknown stack '\u3000' in .agent/sdlc.yml (use java-maven, java-gradle or node)\n"));
+        for (String none : List.of("stack: \"\"\n", "stack: ' \t'\n")) {
+            Files.writeString(rules, none);
+            main(repo, "", "status");
+            check("settings: an empty stack in sdlc.yml is no stack, so org.yml's applies (" + none.strip() + ")" + " (said " + err.strip() + out.strip() + ")",
+                    code == 0 && out.contains("Stack: node"));
+        }
+        Files.writeString(rules, "stack: java-maven\n");
         Files.writeString(org, "\u3000\n");
         main(repo, "", "status");
         String atBase;
