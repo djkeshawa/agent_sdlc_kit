@@ -793,18 +793,26 @@ public final class Fingerprint {
             for (byte[] folder : folders) args.add(":(glob)" + glob(folder) + "/**");
             Proc.Raw inside = git(run, empty, null, args.toArray(new String[0]));
             if (inside.code() != 0) return null;
-            out.addAll(split(inside.out()));
+            // Only the files of the folders themselves, not of a neighbour the pattern matched too.
+            for (byte[] name : split(inside.out())) {
+                for (byte[] folder : folders) {
+                    if (name.length > folder.length && name[folder.length] == '/' && Arrays.equals(name, 0, folder.length, folder, 0, folder.length)) {
+                        out.add(name);
+                        break;
+                    }
+                }
+            }
         }
         return out;
     }
 
     // A pathspec of glob magic for the bytes of a name, in ASCII only: a byte of any other kind matches as ?, so a name this locale
-    // cannot spell (or that is no UTF-8) is still found, with at most a few more of its neighbours.
+    // cannot spell (or that is no UTF-8) is still found, with at most a few more of its neighbours (left out after). A glob's own
+    // characters match as ? too: git for Windows reads a backslash in a pathspec as a folder's end, not as an escape.
     private static String glob(byte[] name) {
         StringBuilder b = new StringBuilder();
         for (byte c : name) {
-            if (c < 0x20 || c > 0x7e) b.append('?');
-            else if ("*?[]\\".indexOf(c) >= 0) b.append('\\').append((char) c);
+            if (c < 0x20 || c > 0x7e || "*?[]\\".indexOf(c) >= 0) b.append('?');
             else b.append((char) c);
         }
         return b.toString();

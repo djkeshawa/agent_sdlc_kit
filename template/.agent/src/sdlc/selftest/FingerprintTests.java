@@ -83,15 +83,17 @@ final class FingerprintTests {
         sh(repo, "ln -sfn In.java " + PAY + "Link.java");
         check("fingerprint: a link pointed at another file of the same content moves it", !link || !retarget.equals(base) && base.equals(Verify.fingerprint()));
         // Its bytes as they were: a checkout where git's system config turns line ends (Windows) wrote CRLF.
+        sdlc.workflow.Fingerprint.Print before = Verify.print();
         byte[] was = Files.readAllBytes(repo.resolve(PAY + "Out.java"));
         git(repo, "update-index", "--assume-unchanged", PAY + "Out.java");
         write(repo, PAY + "Out.java", "package demo.pay;\nclass Out { int changed; }\n");
         String trusted = Verify.fingerprint();
         Files.write(repo.resolve(PAY + "Out.java"), was);
         git(repo, "update-index", "--no-assume-unchanged", PAY + "Out.java");
-        String back = Verify.fingerprint();
+        sdlc.workflow.Fingerprint.Print after = Verify.print();
+        String back = after.hash();
         check("fingerprint: a change to a file marked assume-unchanged moves it (" + !trusted.equals(base) + " " + base.equals(back) + " "
-                + trusted.startsWith("unknown") + " " + Arrays.equals(was, Files.readAllBytes(repo.resolve(PAY + "Out.java"))) + ")",
+                + trusted.startsWith("unknown") + " " + Arrays.equals(was, Files.readAllBytes(repo.resolve(PAY + "Out.java"))) + " " + differ(before, after) + ")",
                 !trusted.equals(base) && base.equals(back));
     }
 
@@ -443,6 +445,20 @@ final class FingerprintTests {
         check("fingerprint: the files of a folder an untracked .gitignore hides whole count, deeper in it, in one named with [ ], and one whose name is no UTF-8 too",
                 !folder.equals(deeper) && !deeper.equals(globbed) && !globbed.startsWith("unknown") && !bare.equals(folder) && !bare.startsWith("unknown") && odd && (!posix || System.getProperty("os.name").startsWith("Mac") || !oddFolder.equals(folder))
                         && !oddFolder.startsWith("unknown"));
+    }
+
+    // The lines two prints do not share, for a message.
+    private static String differ(sdlc.workflow.Fingerprint.Print a, sdlc.workflow.Fingerprint.Print b) {
+        List<String> out = new java.util.ArrayList<>();
+        java.util.Set<byte[]> names = new java.util.TreeSet<>(Arrays::compareUnsigned);
+        names.addAll(a.lines().keySet());
+        names.addAll(b.lines().keySet());
+        for (byte[] name : names) {
+            String x = a.lines().get(name);
+            String y = b.lines().get(name);
+            if (!java.util.Objects.equals(x, y)) out.add(new String(name, java.nio.charset.StandardCharsets.UTF_8) + ": " + x + " -> " + y);
+        }
+        return out.size() > 6 ? String.join("; ", out.subList(0, 6)) + " ..." : String.join("; ", out);
     }
 
     // The fingerprint writes nothing into the repository: no object, and the index stays as it was.
