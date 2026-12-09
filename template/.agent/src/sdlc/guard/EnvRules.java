@@ -56,6 +56,10 @@ public final class EnvRules {
             return Decision.ask("`" + name + "` changes where programs read their settings and startup files (git's config, a shell's rc files) or where the shell "
                     + "goes back to, which the guard does not follow. Approve only if you know what is there.");
         }
+        if (Set.of("TMPDIR", "TMP", "TEMP").contains(name) && !value.isBlank() && !ShellRules.filledIn(value) && !value.contains("$") && !value.contains("`")) {
+            Decision temp = temporary(name, value);
+            if (temp != null) return temp;
+        }
         if (MODULE_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.ask("`" + name + "` makes an interpreter load the modules a program imports from another folder first, where a file of the agent's runs in "
                     + "place of the module. Approve only if you know what is there.");
@@ -111,6 +115,22 @@ public final class EnvRules {
             }
         }
         return null;
+    }
+
+    // TMPDIR and its kin name the folder the temporary files programs make go to (mktemp, sort, compilers): inside the repository
+    // only build output, outside it only a folder for temporary files, may take them unseen.
+    private Decision temporary(String name, String value) {
+        try {
+            String path = ShellRules.expandHome(value).replace('\\', '/');
+            String rel = g.files.relative(path);
+            boolean inside = !rel.startsWith("..");
+            if (inside ? ShellRules.BUILD_OUTPUT.matcher(rel).matches() || sdlc.util.Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")
+                    : !new WriteRules(g).outsideTheProject(path + "/x")) return null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+        return Decision.ask("`" + name + "=" + sdlc.util.SafeOut.oneLine(value) + "` sends the temporary files programs make (mktemp, sort, compilers) to a folder that is neither build "
+                + "output nor one for temporary files, where they may land on code or settings. Approve only if you know the folder.");
     }
 
     Decision powershellAssignment(ShellCommand c) {

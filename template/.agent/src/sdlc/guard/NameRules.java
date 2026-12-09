@@ -87,17 +87,31 @@ final class NameRules {
         for (String w : words) {
             String word = w.startsWith("-") ? w.contains("=") ? w.substring(w.indexOf('=') + 1) : "" : w;
             if (word.isBlank() || ShellRules.filledIn(word) || REDIRECT.matcher(word).matches()) continue;
-            String rel;
-            try {
-                rel = g.files.relative(ShellRules.expandHome(word).replace('\\', '/'));
-            } catch (RuntimeException e) {
-                continue;
+            // the names as the program meets them: a pattern's matches, and each through the links on its way (lnk/x.json)
+            List<String> names = new ArrayList<>();
+            for (String b : ShellWords.braces(word)) {
+                String home = ShellRules.expandHome(b).replace('\\', '/');
+                names.add(home);
+                if (!FileRules.isGlob(b)) continue;
+                List<Path> hits = g.files.expandGlob(home);
+                if (hits == null) return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(word) + "`, which matches too many files to check. Approve only if you know what it changes.");
+                hits.forEach(h -> names.add(h.toString()));
             }
-            if (rel.startsWith("..") || rel.isEmpty()) continue;
-            for (String r : List.of(rel, rel.replaceAll("/+$", "") + "/x")) {
-                if (!Glob.any(g.cfg.list("paths.code"), r) || Glob.any(g.cfg.list("paths.agentWritable"), r) || !g.files.scope(r).denied()) continue;
-                return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(word) + "`, code outside the scope of the task, and the guard does not know whether "
-                        + c.name() + " changes it (dos2unix, a formatter, sqlite3 do). Approve only if it only reads it.");
+            for (String n : names) {
+                List<String> rels;
+                try {
+                    rels = g.files.writeTargets(n);
+                } catch (RuntimeException e) {
+                    continue;
+                }
+                for (String rel : rels) {
+                    if (rel.startsWith("..") || rel.isEmpty()) continue;
+                    for (String r : List.of(rel, rel.replaceAll("/+$", "") + "/x")) {
+                        if (!Glob.any(g.cfg.list("paths.code"), r) || Glob.any(g.cfg.list("paths.agentWritable"), r) || !g.files.scope(r).denied()) continue;
+                        return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(word) + "`, code outside the scope of the task, and the guard does not know "
+                                + "whether " + c.name() + " changes it (dos2unix, a formatter, sqlite3 do). Approve only if it only reads it.");
+                    }
+                }
             }
         }
         return null;

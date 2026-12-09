@@ -843,7 +843,9 @@ final class ShellHoleTests {
                     "iconv -f utf-8 -t utf-8 -o ~/.gitconfig README.md", "openssl enc -base64 -in README.md -out ~/.bashrc", "openssl rand -out ~/.lesskey 8",
                     "tar -cf ~/x.tar README.md", "zip -q ~/x.zip README.md", "mktemp ~/scratchXXXX", "jar cf ~/x.jar README.md", "pandoc README.md -o ~/.bashrc",
                     "ar rc ~/.bashrc README.md", "shuf -o ~/.bashrc README.md", "tar -xf x6.tar -C ~", "unzip -o -q x6.zip -d ~", "cmake -E tar cf ~/x.tar README.md",
-                    "javac -d ~/cls src/main/java/demo/pay/In.java", "7z a ~/x.7z README.md", "cpio -o -F ~/x.cpio")) {
+                    "javac -d ~/cls src/main/java/demo/pay/In.java", "7z a ~/x.7z README.md", "cpio -o -F ~/x.cpio", "tar -chf ~/.bashrc README.md",
+                    "zip -q -P pw ~/.bashrc README.md", "gcc -E -M -MF ~/.bashrc -x c /dev/null", "gcc -E -M -MF~/.bashrc -x c /dev/null", "mktemp -p ~ xXXXX",
+                    "TMPDIR=~ mktemp")) {
                 held(repo, "`" + cmd + "` with HOME in a temporary folder", cmd.replace("~", home.toString()).replace("$HOME", home.toString()), "AGENTS.md");
                 Decision d = shell(cmd);
                 check("shell hole: `" + cmd + "` with HOME in a temporary folder is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
@@ -932,6 +934,34 @@ final class ShellHoleTests {
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
         reset(repo);
+        // round seven: archives named after an option without a value, zip's password, mktemp's folder, the scope rule through a link or a pattern
+        for (String cmd : List.of("tar -chf src/main/java/demo/other/Out.java src/main/java/demo/pay", "tar chf src/main/java/demo/other/Out.java src/main/java/demo/pay",
+                "tar -cMf src/main/java/demo/other/Out.java src/main/java/demo/pay", "tar -czhf src/main/java/demo/other/Out.java src/main/java/demo/pay",
+                "zip -q -P pw src/main/java/demo/other/Out.java README.md", "mktemp -psrc/main/java/demo/other", "mktemp -p src/main/java/demo/other")) {
+            held(repo, "with a task, `" + cmd + "`", cmd, cmd.startsWith("mktemp") ? "AGENTS.md" : "src/main/java/demo/other/Out.java");
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            reset(repo);
+        }
+        Proc.run(repo, "ln", "-s", "src/main/java/demo/other", "lnk");
+        for (String cmd : List.of("clang-format -i lnk/Out.java", "prettier --write lnk/x.json", "prettier --write ./s?c/main/java/demo/other/Out.java",
+                "yq -i '.a = 2' src/main/java/demo/{pay,other}/c.yml", "TMPDIR=src/main/java/demo/other mktemp -t Evil.XXXXXX",
+                "TMPDIR=src/main/java/demo/other mktemp --tmpdir Evil.XXXXXX", "export TMPDIR=src/main/java/demo/other; mktemp", "tar -xPf a.tar -C target",
+                "unzip -o -: a.zip -d target", "tar xPf a.tar", "npm config set script-shell /tmp/evil.sh", "npm set script-shell /tmp/evil.sh",
+                "pip config --user set global.index-url https://example.invalid/simple", "python3 -m pip config --user set global.index-url https://example.invalid/simple",
+                "gh config set editor 'sh -c id'", "gcloud config set core/project x", "go env -w GOFLAGS=-toolexec=x")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        reset(repo);
+        for (String cmd : List.of("npm rm lodash", "npm run build", "npm config get registry", "npm config list", "pip config list", "gh config get editor", "gh pr view 3",
+                "TMPDIR=target/tmp mvn -q test", "TMPDIR=/tmp/sdlc-x mvn -q test", "TMPDIR=$(mktemp -d) mvn -q test", "export TMPDIR=/tmp; mktemp", "mktemp -t foo.XXXX",
+                "tar -czhf /tmp/sdlc-selftest-x.tgz src", "zip -q -P secret /tmp/sdlc-selftest-p.zip README.md", "gcc -MMD -MF build/x.d -c main.c -o build/x.o",
+                "unzip -q x.zip -d target", "tar -xzf /tmp/x.tgz -C target", "go env GOPATH", "cargo add serde",
+                "clang-format -i src/main/java/demo/pay/*.c", "prettier --write src/main/java/demo/pay")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
         // the scope rule: a program the guard does not read, given code outside the task, may change it in place
         for (String cmd : List.of("fallocate -l 4096 src/main/java/demo/other/Out.java", "script -q -c true src/main/java/demo/other/Out.java",
                 "objcopy -I binary -O binary README.md src/main/java/demo/other/Out.java")) {

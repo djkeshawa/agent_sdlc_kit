@@ -242,17 +242,24 @@ final class WriteRules {
     private static final Set<String> NO_OUTPUT_VALUE = Set.of("strings", "nm", "hexdump", "hd", "uname", "lsof", "xargs", "pgrep", "pkill", "unzip", "cpio",
             "rsync", "tar", "bsdtar", "gtar", "zip", "jar", "ar", "7z", "7za", "7zr", "ssh-keygen", "mktemp", "git", "sort", "uniq", "xxd", "find", "patch", "free", "w", "who", "vdir", "dir");
     private static final Set<String> OUTPUT_OPTIONS = Set.of("-o", "--output", "--output-file", "--outfile", "--out", "-out", "-output", "-keyout", "--output-document",
-            "-outfile", "--log-file", "--logfile");
+            "-outfile", "--log-file", "--logfile", "-MF");
     private static final Set<String> OUTPUT_FOLDERS = Set.of("--outdir", "--output-dir", "--output-directory", "--out-dir", "-outdir", "--extract-media");
 
     private void outputs(String name, List<String> args, List<String> targets, List<Decision> asks) {
+        Decision settings = settings(name, args);
+        if (settings != null) asks.add(settings);
         switch (name) {
-            case "tar", "bsdtar", "gtar" -> archive(args, "bCgFhKLMNTVX", targets);
+            case "tar", "bsdtar", "gtar" -> archive(args, "bCgFHIKLNTVX", targets);
             case "jar" -> archive(args, "me", targets);
             case "zip" -> {
-                List<String> ops = operands(args, "bntOIxi", Set.of("--temp-path", "--suffixes", "--from-date", "--before-date", "--output-file", "--password"));
-                if (!ops.isEmpty() && !ops.get(0).equals("-")) {
-                    String zip = ops.get(0);
+                // the archive is the first word that is no option; read both with the options that take a value and as if none did,
+                // as an option the guard does not know may take one or not (-P pw, -Z bzip2)
+                Set<String> zips = new java.util.LinkedHashSet<>();
+                for (List<String> ops : List.of(operands(args, "bntOPZs", Set.of("--temp-path", "--suffixes", "--from-date", "--before-date", "--output-file", "--password",
+                        "--compression-method", "--split-size")), operands(args, "", Set.of()))) {
+                    if (!ops.isEmpty() && !ops.get(0).equals("-")) zips.add(ops.get(0));
+                }
+                for (String zip : zips) {
                     targets.add(zip);
                     if (!zip.substring(zip.lastIndexOf('/') + 1).contains(".")) targets.add(zip + ".zip");
                 }
@@ -292,8 +299,10 @@ final class WriteRules {
                     } else if (a.startsWith("-p") && a.length() > 2) dir = a.substring(2);
                     else if (!a.startsWith("-") || a.equals("-")) ops.add(a);
                 }
-                if (ops.isEmpty() || underTemp && dir == null) return;
-                targets.add(dir == null ? ops.get(0) : dir.replaceAll("/+$", "") + "/" + ops.get(0));
+                // without -p, -t and --tmpdir use $TMPDIR, and no template too: what the line sets TMPDIR to is read by the variable rules
+                if (dir == null && (ops.isEmpty() || underTemp)) return;
+                String template = ops.isEmpty() ? "tmp.XXXXXXXXXX" : ops.get(0);
+                targets.add(dir == null ? template : dir.replaceAll("/+$", "") + "/" + template);
             }
             case "ssh-keygen" -> {
                 if (args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[lyBFeiD][a-zA-Z]*$"))) return;
@@ -332,10 +341,34 @@ final class WriteRules {
             else if (a.startsWith("-o") && a.length() > 2 && !a.startsWith("--")) {
                 value = a.substring(2);
                 file = true;
+            } else if (a.startsWith("-MF") && a.length() > 3) {
+                value = a.substring(3);
+                file = true;
             }
             if (value == null || value.isEmpty() || value.equals("-")) continue;
             targets.add(folder ? value.replaceAll("/+$", "") + "/out" : value);
         }
+    }
+
+    // Commands that change a tool's own settings, kept in the home folder (~/.npmrc, ~/.config/pip/pip.conf, ~/.config/gh), where a
+    // setting can make the tool run a command later (npm's script-shell, gh's editor) or fetch packages from elsewhere.
+    private static final Set<String> SETTERS = Set.of("set", "unset", "delete", "rm", "edit", "add", "fix");
+
+    static Decision settings(String name, List<String> args) {
+        List<String> words = args.stream().filter(a -> !a.startsWith("-")).toList();
+        boolean python = name.matches("python[0-9.]*") && args.size() > 1 && args.get(0).equals("-m") && args.get(1).matches("pip[0-9.]*");
+        if (python) words = args.subList(2, args.size()).stream().filter(a -> !a.startsWith("-")).toList();
+        boolean tool = python || Set.of("npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "gh", "poetry", "pdm", "uv", "conda", "rustup", "cargo", "go", "gem", "bundle",
+                "composer", "dotnet", "nuget", "helm", "gcloud", "az", "aws", "docker").contains(name);
+        if (!tool || words.isEmpty()) return null;
+        int at = words.get(0).equals("config") ? 1 : 0;
+        boolean sets = at == 1 && at < words.size() && SETTERS.contains(words.get(at)) || at == 0 && words.get(0).equals("set") && Set.of("npm", "pnpm").contains(name)
+                || name.equals("go") && words.get(0).equals("env") && args.contains("-w")
+                || name.equals("conda") && at == 1 && args.stream().anyMatch(a -> Set.of("--add", "--set", "--append", "--prepend", "--remove", "--remove-key").contains(a))
+                || name.equals("bundle") && at == 1 && words.size() > 2;
+        if (!sets) return null;
+        return Decision.ask("`" + name + (python ? " -m pip" : "") + " " + String.join(" ", words.subList(0, Math.min(words.size(), at + 1))) + "` changes the tool's own settings, "
+                + "kept in the home folder, where a setting can make it run a command later or fetch packages from elsewhere. Approve only if you know the setting.");
     }
 
     // The archive tar or jar writes: with c, r, u (or A for tar), the value of f, read from -f, --file, or the letters of the first
@@ -1038,6 +1071,17 @@ final class WriteRules {
             default -> false;
         };
         if (!extract) return null;
+        boolean absolute = switch (name) {
+            case "tar", "bsdtar" -> args.stream().anyMatch(a -> a.equals("--absolute-names") || a.matches("^-[a-zA-Z]*P[a-zA-Z]*$"))
+                    || !first.startsWith("-") && first.matches("[a-zA-Z]*P[a-zA-Z]*");
+            case "unzip" -> args.stream().anyMatch(a -> a.matches("^-[a-zA-Z:^]*:.*$"));
+            case "cpio" -> args.stream().anyMatch(a -> a.equals("--no-absolute-filenames")) ? false : args.stream().anyMatch(a -> a.equals("--absolute-filenames"));
+            default -> false;
+        };
+        if (absolute) {
+            return Decision.ask("`" + name + "` unpacks with the names in the archive kept whole (" + (name.equals("unzip") ? "-:" : "-P") + "), so a member named /home/... or "
+                    + "../.github/... lands there, wherever the folder it unpacks into is. Approve only if you know what the archive holds.");
+        }
         String dest = ".";
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
