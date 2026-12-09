@@ -1039,7 +1039,7 @@ public final class ShellRules {
         StringBuilder sb = new StringBuilder();
         while (m.find()) {
             String name = m.group(1) != null ? m.group(1) : m.group(2);
-            String value = vars.containsKey(name) ? vars.get(name) : SAFE_ENV.contains(name) ? System.getenv(name) : null;
+            String value = vars.containsKey(name) ? vars.get(name) : shellVar(name);
             m.appendReplacement(sb, Matcher.quoteReplacement(value == null ? m.group() : value));
         }
         m.appendTail(sb);
@@ -1194,6 +1194,11 @@ public final class ShellRules {
     }
 
     // bash fills in ~ from $HOME, which may differ from the home Java reads from the user's account
+    // a variable of the environment the shell fills in, as the guard reads it (only those in SAFE_ENV; null for the others)
+    static String shellVar(String name) {
+        return SAFE_ENV.contains(name) ? System.getenv(name) : null;
+    }
+
     static String expandHome(String word) {
         if (!word.startsWith("~")) return word;
         String home = sdlc.core.Trusted.env.apply("HOME");

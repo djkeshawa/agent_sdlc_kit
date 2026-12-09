@@ -82,7 +82,7 @@ final class NameRules {
         if (ASSIGNERS.contains(c.name()) || TEXT.contains(c.name()) || readsOnly(c.name(), c.args())) return null;
         // ~ is read from the hook's environment and $HOME from the shell's: both readings count
         Set<String> homes = new LinkedHashSet<>();
-        for (String h : new String[] {ShellRules.expandHome("~"), System.getenv("HOME")}) {
+        for (String h : new String[] {ShellRules.expandHome("~"), ShellRules.shellVar("HOME")}) {
             if (h != null && h.replaceAll("/+$", "").length() > 1) homes.add(h.replaceAll("/+$", ""));
         }
         for (String w : words) {
