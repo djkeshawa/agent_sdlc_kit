@@ -1564,6 +1564,27 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round twenty-four: the home rule (a file in the home folder given to a program that may write it) and find's -fprint family
+        for (String cmd : List.of("ctest -O ~/.bashrc", "ctest --output-log ~/ctest.log", "ctest --output-junit $HOME/.bashrc", "cmake --graphviz=$HOME/.bashrc -S . -B /tmp/b",
+                "pip --log ~/.bashrc list", "python3 -m pip --log ~/.bashrc list", "rustc --emit=dep-info=$HOME/.bashrc x.rs", "rustc --emit link=$HOME/x -o /tmp/r x.rs",
+                "cargo test -q -- --logfile $HOME/.bashrc", "jdeps --dot-output ~/dot x.jar", "cmake -E make_directory ~/.config/x", "uv init --vcs none ~/proj", "poetry new ~/proj",
+                "frob --out=${HOME}/.profile", "frob -o:~/x", "tool --files=a,~/.bashrc")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        asked("a home file given to a program the guard does not read", "ctest -O ~/.bashrc", "in the home folder");
+        for (String cmd : List.of("find . -maxdepth 1 -name README.md -fprint ~/.bashrc", "find . -name README.md -fprint0 ~/x", "find src -name '*.java' -fprintf ~/m.txt '%p'",
+                "find src -type f -fls ~/l.txt")) {
+            asked("`" + cmd + "`", cmd, "outside the repository");
+        }
+        for (String cmd : List.of("ls ~", "echo \"$HOME\"", "cd ~ && ls", "grep -r foo ~/notes", "JAVA_HOME=$HOME/jdk mvn -q -v", "diff ~/a.txt README.md",
+                "cp ~/data.csv src/main/java/demo/pay/data.csv", "find ~ -name '*.jar' -maxdepth 1", "du -sh ~/.m2", "wc -l ~/x.txt", "[ -d \"$HOME/.m2\" ] && echo yes",
+                "head -5 $HOME/x.txt", "jq . ~/x.json", "echo ~/x", "printf '%s\\n' ~/x", "stat ~/.bashrc", "sort ~/x.txt", "git -C ~/other log --oneline",
+                "find src -name '*.java' -fprint /tmp/list.txt", "ctest -O target/ctest.log", "pip --log /tmp/pip.log list",
+                "export GOPATH=$HOME/go", "declare -x M2_REPO=~/.m2/repository", "readonly CACHE=~/.cache/x")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.
