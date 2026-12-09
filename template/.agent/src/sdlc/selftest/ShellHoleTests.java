@@ -1593,6 +1593,20 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round twenty-six: a name passed on by $_ or printf -v, the tilde forms other than ~ and ~/, a reader given an option that writes
+        for (String cmd : List.of("ls AGENTS.md >/dev/null; pip --log \"$_\" list", "test -f ~/.bashrc && pip --log \"$_\" list", "cat CLAUDE.md >/dev/null; ctest -O ${_}",
+                "printf -v p %s AGENTS.md; pip --log \"$p\" list", "printf -v h %s ~/.gitconfig; ctest -O \"$h\"", "printf -vp '%s' .github/workflows/ci.yml",
+                "cd ~ && cd - >/dev/null && pip --log ~-/.bashrc list", "pip --log ~1/x list", "pip --log ~root/.bashrc list",
+                "mkdir -p ~-/.config/zz", "tree -o src/main/java/demo/other/Out.java docs", "file -C -m src/main/java/demo/other/magic",
+                "cat README.md | less -o src/main/java/demo/other/Out.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("ls src >/dev/null; echo \"$_\"", "printf -v ts '%s' \"$(date +%s)\"; echo \"$ts\"", "printf -v f %s README.md; cat \"$f\"",
+                "printf '%s\\n' AGENTS.md", "tree -o target/tree.txt src/main/java/demo/pay", "file -b README.md", "ls ~-")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;
         Trusted.env = Map.of("HOME", repo.getParent().toString())::get;
