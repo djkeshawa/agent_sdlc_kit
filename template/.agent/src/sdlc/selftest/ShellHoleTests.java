@@ -1258,9 +1258,9 @@ final class ShellHoleTests {
         Files.writeString(other.resolve("setup.py"), "x");
         String o = other.toString().replace('\\', '/');
         for (String cmd : List.of("pip wheel " + o, "pip download " + o, "pip wheel -w /tmp/w " + o, "pip3 download -d /tmp/d " + o,
-                "unshare --wd=src/main/java/demo/other true", "unshare -w /tmp true", "unshare -Uw /tmp true", "go test -v " + o + "/...", "go test -count 1 -v " + o + "/...", "unshare --root=/tmp true", "unshare -R /tmp true",
+                "unshare --wd=src/main/java/demo/other true", "unshare -w /tmp true", "unshare -Uw src/main/java/demo/other true", "unshare -Uw/tmp true", "go test -v " + o + "/...", "go test -count 1 -v " + o + "/...", "unshare --root=/tmp true", "unshare -R /tmp true",
                 "nsenter --wd=/tmp -t 1 true", "nsenter -w/tmp -t 1 true", "proot -w /tmp true", "proot --cwd=/tmp true", "proot -b /tmp:/x true",
-                "firejail --private-cwd=/tmp true", "firejail --chroot=/tmp true", "systemd-run --working-directory=/tmp true", "chpst -/ /tmp true",
+                "firejail --private-cwd=/tmp true", "firejail --chroot=/tmp true", "systemd-run --working-directory=/tmp true", "chpst -/ src/main/java/demo/other true", "chpst -/src true",
                 "RUSTC_WRAPPER=/tmp/w cargo build", "RUSTC_WRAPPER=./w cargo build", "RUSTC=/tmp/rustc cargo build", "CC=/tmp/cc make", "CC='ccache gcc' make",
                 "CARGO_HOME=x cargo build", "GOROOT=/tmp/go go build ./...", "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/tmp/r cargo test",
                 "read -r JAVA_TOOL_OPTIONS <<< x", "read GOFLAGS <<< x", "read -r CC <<< /tmp/cc", "read RUSTC_WRAPPER <<< /tmp/w", "read LANG <<< x",
