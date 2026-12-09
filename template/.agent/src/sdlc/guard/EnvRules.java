@@ -19,7 +19,11 @@ public final class EnvRules {
             + "|GIT_TEMPLATE_DIR|GIT_PROXY_COMMAND|PAGER|EDITOR|VISUAL|LESSOPEN|LESSCLOSE|MANPAGER|BROWSER|SYSTEMD_PAGER|PERLDOC_PAGER)$");
     // where programs read their settings and startup files (git's config, a shell's rc files), and what cd - and the folder stack
     // and the shell's patterns go by
-    private static final Pattern SETTINGS_VAR = Pattern.compile("^(HOME|XDG_[A-Z_]+|ZDOTDIR|OLDPWD|DIRSTACK|GLOBIGNORE|INPUTRC)$");
+    private static final Pattern SETTINGS_VAR = Pattern.compile("^(HOME|XDG_[A-Z_]+|ZDOTDIR|OLDPWD|DIRSTACK|GLOBIGNORE|INPUTRC|LESSKEY|LESSKEYIN|LESSKEY_SYSTEM"
+            + "|LESSKEYIN_SYSTEM|LESSKEY_CONTENT|LESSHISTFILE)$");
+    // where an interpreter finds the modules a program imports, before its own: a file there runs in place of the module
+    private static final Pattern MODULE_VAR = Pattern.compile("^(PYTHONPATH|PYTHONHOME|PYTHONUSERBASE|PYTHONPYCACHEPREFIX|NODE_PATH|PERL5LIB|PERLLIB|RUBYLIB|GEM_HOME"
+            + "|GEM_PATH|LUA_PATH|LUA_CPATH|CLASSPATH)$");
     // options a program reads from the environment, some of which run commands or write files (tar --to-command, zip -TT, make -f)
     private static final Pattern OPTIONS_VAR = Pattern.compile("^(TAR_OPTIONS|ZIPOPT|ZIP|UNZIP|MAKEFLAGS|MFLAGS|GNUMAKEFLAGS|LESS|MORE|MANOPT|GREP_OPTIONS|RIPGREP_CONFIG_PATH)$");
     private static final Pattern BUILD_ENV = Pattern.compile("^(MAVEN_OPTS|MAVEN_ARGS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS|NODE_OPTIONS)$");
@@ -51,6 +55,10 @@ public final class EnvRules {
         if (SETTINGS_VAR.matcher(name).matches()) {
             return Decision.ask("`" + name + "` changes where programs read their settings and startup files (git's config, a shell's rc files) or where the shell "
                     + "goes back to, which the guard does not follow. Approve only if you know what is there.");
+        }
+        if (MODULE_VAR.matcher(name).matches() && !value.isBlank()) {
+            return Decision.ask("`" + name + "` makes an interpreter load the modules a program imports from another folder first, where a file of the agent's runs in "
+                    + "place of the module. Approve only if you know what is there.");
         }
         if (OPTIONS_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.ask("`" + name + "` passes options to a program from the environment, which the guard does not read (some run commands or write files). "

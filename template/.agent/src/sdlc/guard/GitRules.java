@@ -70,6 +70,11 @@ final class GitRules {
             case "lfs" -> Set.of("install", "uninstall", "update").contains(first) ? Decision.ask("`git lfs " + first + "` rewrites git hooks.") : Decision.allow();
             case "difftool", "mergetool" -> rest.stream().anyMatch(a -> a.startsWith("-x") || abbrev(a, "--extcmd", 5))
                     ? Decision.ask("runs a program of the command's choosing on the files.") : Decision.allow();
+            case "grep" -> rest.stream().takeWhile(a -> !a.equals("--")).anyMatch(a -> abbrev(a, "--open-files-in-pager", 4) || a.matches("^-[^-]*O.*$"))
+                    ? Decision.ask("`git grep -O` runs a program of the command's choosing on the files it finds, which the guard cannot check.") : Decision.allow();
+            case "fetch", "pull", "ls-remote", "clone", "archive" -> rest.stream().anyMatch(a -> abbrev(a, "--upload-pack", 5) || abbrev(a, "--exec", 4)
+                    || !sub.equals("fetch") && !sub.equals("pull") && a.matches("^-[^-]*u.*$"))
+                    ? Decision.ask("`git " + sub + " --upload-pack` or `--exec` runs a program of the command's choosing, which the guard cannot check.") : Decision.allow();
             case "daemon", "instaweb" -> Decision.deny("serves the repository on the network.");
             case "send-email" -> Decision.ask("sends commits by e-mail.");
             case "tag" -> rest.isEmpty() || rest.contains("-l") || rest.contains("--list") ? Decision.allow() : Decision.deny("tags are made by the release process.");

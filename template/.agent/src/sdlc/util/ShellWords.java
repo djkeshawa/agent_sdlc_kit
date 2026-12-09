@@ -21,8 +21,24 @@ public final class ShellWords {
         return commands(line, false);
     }
 
+    // Where a command stands in the line: how many subshells hold it (( ) and $(...)), the operator after it (";", "&&", "||", "|",
+    // "&", a line break "\n", "(" or ")", or "" at the end), and whether a ( opened just before it.
+    public record Link(int level, String after, boolean opens) {}
+
+    public static List<Link> links(String line, boolean posix) {
+        List<Link> links = new ArrayList<>();
+        split(line, posix, links);
+        return links;
+    }
+
     public static List<List<String>> commands(String line, boolean posix) {
+        return split(line, posix, null);
+    }
+
+    private static List<List<String>> split(String line, boolean posix, List<Link> links) {
         List<List<String>> out = new ArrayList<>();
+        int level = 0;
+        boolean opens = false;
         List<String> words = new ArrayList<>();
         StringBuilder w = new StringBuilder();
         boolean inWord = false;
@@ -67,7 +83,20 @@ public final class ShellWords {
                 }
                 flush(words, w, inWord);
                 inWord = false;
-                if (!words.isEmpty()) out.add(words);
+                if (!words.isEmpty()) {
+                    out.add(words);
+                    if (links != null) {
+                        boolean twice = (c == '&' || c == '|') && i + 1 < line.length() && line.charAt(i + 1) == c;
+                        links.add(new Link(level, twice ? "" + c + c : String.valueOf(c), opens));
+                    }
+                    opens = false;
+                }
+                if (c == '(') {
+                    level++;
+                    opens = true;
+                } else if (c == ')') {
+                    level = Math.max(0, level - 1);
+                }
                 words = new ArrayList<>();
             } else if (c == '>' || c == '<') {
                 String digit = inWord && w.toString().matches("[0-9]") ? w.toString() : "";
@@ -97,7 +126,10 @@ public final class ShellWords {
             }
         }
         flush(words, w, inWord);
-        if (!words.isEmpty()) out.add(words);
+        if (!words.isEmpty()) {
+            out.add(words);
+            if (links != null) links.add(new Link(level, "", opens));
+        }
         return out;
     }
 

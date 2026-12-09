@@ -33,7 +33,7 @@ final class ReadRules {
         boolean namedFolder = false;
         for (String a : args.stream().flatMap(x -> ShellWords.braces(x).stream()).toList()) {
             if (a.startsWith("-") || a.isBlank()) continue;
-            String home = a.replace("~", System.getProperty("user.home"));
+            String home = ShellRules.expandHome(a);
             List<Path> candidates;
             if (FileRules.isGlob(home)) {
                 candidates = g.files.expandGlob(home);

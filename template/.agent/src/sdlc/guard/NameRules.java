@@ -27,7 +27,6 @@ final class NameRules {
     private static final Pattern GIT_SEGMENT = Pattern.compile("(^|[^a-z0-9_.-])\\.git($|[^a-z0-9_-])");
     private static final Pattern VALUE = Pattern.compile("^[0-9]+(\\.[0-9]+)?[smhd]?$");
     // the kit's tool by its path (.agent\bin\sdlc.cmd read by a POSIX shell is .agentbinsdlc.cmd, which runs nothing)
-    private static final Pattern KIT = Pattern.compile("(?i)^((.*/)?\\.agent/bin/sdlc(\\.cmd)?|\\.agentbinsdlc(\\.cmd)?|sdlc)$");
     // the kit's tool run where a command starts, in a word that is a command line (sh -c '...', script -c '...'): no name of a
     // file it changes
     private static final Pattern KIT_RUN = Pattern.compile("(?i)(^|[;&|(\\n]|\\bjava)(\\s*)(\\./)?\\.agent/(Sdlc\\.java|bin/sdlc(\\.cmd)?)(?=$|[\\s;&|)])");
@@ -132,7 +131,8 @@ final class NameRules {
 
     private static boolean unsafeOption(String name, String a) {
         return switch (name) {
-            case "less", "more" -> a.startsWith("-o") || a.startsWith("-O") || a.startsWith("--log") || a.startsWith("--LOG");
+            // -o and -O write a log; -k and --lesskey-* read key bindings, whose #env section sets LESSOPEN; + runs a command of less's
+            case "less", "more" -> a.matches("^-[^-]*[oOk].*$") || a.startsWith("--log") || a.startsWith("--LOG") || a.startsWith("--lesskey") || a.startsWith("+");
             case "rg" -> a.startsWith("--pre");
             case "file" -> a.equals("-C") || a.startsWith("--comp");
             // sort -o and -T write, --compress-program runs a program; uniq and xxd write their second file; tree -o writes
@@ -152,16 +152,23 @@ final class NameRules {
         };
     }
 
-    // The kit's own tool, which checks what it is asked to do itself.
-    private static boolean kit(ShellCommand c) {
-        if (KIT.matcher(c.cmd().replace('\\', '/')).matches()) return true;
+    // The kit's own tool, which checks what it is asked to do itself: this repository's .agent/Sdlc.java or .agent/bin/sdlc as the
+    // shell finds it from the folder it is in, or sdlc on the PATH. A file by that name elsewhere is any other program.
+    private boolean kit(ShellCommand c) {
+        if (kitPath(c.cmd())) return true;
         if (!Set.of("java", "sh", "bash").contains(c.name())) return false;
         for (String a : c.args()) {
             if (a.startsWith("-")) continue;
-            String n = a.replace('\\', '/');
-            return n.equals(".agent/Sdlc.java") || n.endsWith("/.agent/Sdlc.java") || KIT.matcher(n).matches();
+            return kitPath(a);
         }
         return false;
+    }
+
+    private boolean kitPath(String word) {
+        String n = word.replace('\\', '/');
+        if (n.equals("sdlc")) return true;
+        if (!(n.endsWith(".agent/Sdlc.java") || n.endsWith(".agent/bin/sdlc") || n.endsWith(".agent/bin/sdlc.cmd"))) return false;
+        return Set.of(".agent/Sdlc.java", ".agent/bin/sdlc", ".agent/bin/sdlc.cmd").contains(g.files.relative(n));
     }
 
     private static final Pattern REDIRECT = Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&|<&|<<<|<<-?|<)$");

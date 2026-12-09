@@ -145,7 +145,29 @@ final class RunRules {
                 || inGroup(name, a))) {
             return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.");
         }
+        if (INLINE.contains(name) && readsProgram(c.args())) {
+            return Decision.ask("`" + name + "` with no script reads the code it runs from its input (a pipe, a redirection), which the guard cannot see. "
+                    + "Put the code in a file, or approve only if you read it.");
+        }
         return null;
+    }
+
+    private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&|<&)$");
+
+    // An interpreter given no script (or - as its script) and nothing that ends it early (--version, --help) runs what it reads
+    // from its input.
+    private static boolean readsProgram(List<String> args) {
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (REDIRECT.matcher(a).matches()) {
+                k++;
+                continue;
+            }
+            if (a.equals("-")) return true;
+            if (Set.of("-V", "--version", "-v", "-h", "--help", "-?", "-VV", "--help-env", "--help-xoptions", "--help-all").contains(a)) return false;
+            if (!a.startsWith("-")) return false;
+        }
+        return true;
     }
 
     // One-letter options in a group (perl -ne, python3 -Bc, php -r): the letters that run code, and those whose value is the rest
@@ -209,6 +231,10 @@ final class RunRules {
                 for (String f : files) if (!f.endsWith("/-") && !f.startsWith("/dev/")) d = strictest(d, unlessAllowed(file(f)));
             }
             case "cmake" -> {
+                if (!args.isEmpty() && args.get(0).equals("-E")) {
+                    d = cmakeTool(args.subList(1, args.size()));
+                    break;
+                }
                 for (int k = 0; k < args.size(); k++) {
                     String a = args.get(k);
                     String script = valued(a, args, k, "-P", List.of());
@@ -252,6 +278,13 @@ final class RunRules {
                 }
             }
             case "python", "python3" -> d = module(args);
+            case "less", "more" -> {
+                if (args.stream().anyMatch(a -> a.startsWith("--lesskey") || a.matches("^-[^-]*k.*$"))) {
+                    d = Decision.ask("`" + name + "` reads key bindings from a file (-k, --lesskey-src), whose #env section can set LESSOPEN, a command less runs. "
+                            + "Approve only if you read that file.");
+                }
+            }
+            case "pytest", "py.test" -> d = tests("pytest");
             default -> {
             }
         }
@@ -268,6 +301,45 @@ final class RunRules {
             }
         }
         return d;
+    }
+
+    // cmake -E <tool>: the tools that change files are read as the commands that do the same (rm, cp, mv, ln, mkdir, touch, tar),
+    // those that run a command as that command; the rest only show or compare. A tool the guard does not know needs a person.
+    private static final Set<String> CMAKE_READERS = Set.of("cat", "compare_files", "echo", "echo_append", "environment", "capabilities", "md5sum", "sha1sum",
+            "sha224sum", "sha256sum", "sha384sum", "sha512sum", "sleep", "true", "false", "help");
+
+    private Decision cmakeTool(List<String> args) {
+        if (args.isEmpty()) return null;
+        String tool = args.get(0);
+        List<String> ops = args.subList(1, args.size());
+        if (CMAKE_READERS.contains(tool)) return null;
+        List<String> as = new ArrayList<>();
+        switch (tool) {
+            case "rm", "remove" -> as.add("rm");
+            case "remove_directory" -> as.addAll(List.of("rm", "-rf"));
+            case "make_directory" -> as.addAll(List.of("mkdir", "-p"));
+            case "touch", "touch_nocreate" -> as.add("touch");
+            case "copy", "copy_if_different" -> as.addAll(List.of("cp", "-r"));
+            case "copy_directory", "copy_directory_if_different" -> {
+                // copies what each folder holds into the last one, as cp -r folder/. does
+                as.addAll(List.of("cp", "-r"));
+                for (int k = 0; k < ops.size(); k++) as.add(k < ops.size() - 1 && !ops.get(k).startsWith("-") ? ops.get(k).replaceAll("/+$", "") + "/." : ops.get(k));
+                return shell.command(as);
+            }
+            case "rename" -> as.add("mv");
+            case "create_symlink" -> as.addAll(List.of("ln", "-s"));
+            case "create_hardlink" -> as.add("ln");
+            case "tar" -> as.add("tar");
+            case "env" -> as.add("env");
+            case "time" -> {
+            }
+            default -> {
+                return Decision.ask("`cmake -E " + SafeOut.oneLine(tool) + "` is a tool of cmake's the guard does not read (chdir runs a command in another folder). "
+                        + "Approve only if you know what it changes.");
+            }
+        }
+        as.addAll(ops);
+        return as.isEmpty() ? null : shell.command(as);
     }
 
     // The value of an option given as -X value, -Xvalue, --long value or --long=value; null when the word is not that option.
@@ -316,7 +388,11 @@ final class RunRules {
                 return null;
             }
         }
-        if (mod == null || SAFE_MODULES.contains(mod)) return null;
+        if (mod == null) return null;
+        // python -m puts the folder it runs in first on the path it imports from: a file there by the module's name runs instead
+        Decision shadow = shadowed(mod);
+        if (shadow != null) return shadow;
+        if (SAFE_MODULES.contains(mod)) return tests(mod);
         if (FILE_MODULES.contains(mod)) {
             Decision d = null;
             for (int k = at; k < args.size(); k++) {
@@ -330,6 +406,35 @@ final class RunRules {
         }
         return Decision.ask("`python -m " + SafeOut.oneLine(mod) + "` runs a module the guard does not know, which may run code it does not read (a file, or text such as "
                 + "timeit's). Approve only if you know what it runs.");
+    }
+
+    private Decision shadowed(String mod) {
+        String top = mod.contains(".") ? mod.substring(0, mod.indexOf('.')) : mod;
+        java.nio.file.Path here = g.folders.base();
+        boolean there = Files.exists(here.resolve(top + ".py")) || Files.isDirectory(here.resolve(top))
+                || g.folders.written().stream().anyMatch(p -> here.equals(p.getParent()) && p.getFileName() != null
+                        && (p.getFileName().toString().equals(top + ".py") || p.getFileName().toString().equals(top)));
+        if (!there) return null;
+        return Decision.ask("`python -m " + SafeOut.oneLine(mod) + "` would run `" + SafeOut.oneLine(top) + "` from this folder, not the module, as python imports from the "
+                + "folder it runs in first. Approve only if you know that file.");
+    }
+
+    // The test runners run the test files they find (and pytest its conftest.py): one the agent changed or made needs a person, as
+    // the guard does not read it.
+    Decision tests(String runner) {
+        if (!Set.of("pytest", "unittest", "py.test").contains(runner)) return null;
+        List<String> changed = g.repo.dirty(true, false);
+        if (changed == null) return Decision.ask("the guard cannot tell from git which test files `" + runner + "` would run. Approve only if you know them.");
+        String here = g.files.relative(g.folders.base().toString());
+        for (String f : changed) {
+            String file = f.substring(f.lastIndexOf('/') + 1);
+            boolean under = here.isEmpty() || here.equals(".") || f.startsWith(here + "/");
+            if (under && file.endsWith(".py") && (file.startsWith("test") || file.endsWith("_test.py") || file.equals("conftest.py"))) {
+                return Decision.ask("`" + runner + "` would run `" + SafeOut.oneLine(f) + "`, a test file changed or made since the last commit, which the guard does not read. "
+                        + "Approve only if you read it.");
+            }
+        }
+        return null;
     }
 
     Decision scriptFile(ShellCommand c) {

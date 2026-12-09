@@ -11,7 +11,7 @@ import java.util.Set;
 // commands with quoting of their own. A quote in a comment or in a here-document then shifts nothing, and what $(...) runs is read.
 // Where bash itself reads a construct in a way that depends on its version, the reading says so (unsure), and the guard refuses.
 public final class BashReading {
-    public record Result(List<List<String>> commands, List<String> substitutions, String unsure, List<Fed> fed) {}
+    public record Result(List<List<String>> commands, List<String> substitutions, String unsure, List<Fed> fed, List<ShellWords.Link> links) {}
 
     // The text of a here-document, the command it is given to, and the commands that command pipes into, in order (an empty
     // one: a pipe the line does not finish).
@@ -34,6 +34,10 @@ public final class BashReading {
     private List<String> words = new ArrayList<>();
     private final StringBuilder w = new StringBuilder();
     private boolean inWord;
+    // where each command of out stands (shared with the readings of $(...), which start a level deeper)
+    private List<ShellWords.Link> links = new ArrayList<>();
+    private int base, open;
+    private boolean opens;
 
     private BashReading(String s, int start, int depth, List<List<String>> out, List<String> subs, List<Fed> fed, Set<List<String>> pipes, int[] steps) {
         this.s = s;
@@ -49,12 +53,12 @@ public final class BashReading {
     public static Result read(String line) {
         BashReading r = new BashReading(line, 0, 0, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), Collections.newSetFromMap(new IdentityHashMap<>()), new int[1]);
         r.list(false);
-        return new Result(r.out, r.subs, r.unsure, r.fed);
+        return new Result(r.out, r.subs, r.unsure, r.fed, r.links);
     }
 
     // Commands up to the end, or up to the ) that closes a $( when closing is set. True when that ) was met.
     private boolean list(boolean closing) {
-        int open = 0;
+        open = 0;
         while (i < s.length() && !spent()) {
             char c = s.charAt(i);
             char next = i + 1 < s.length() ? s.charAt(i + 1) : 0;
@@ -93,20 +97,22 @@ public final class BashReading {
                 i = arithmetic(i + 2);
                 if (i < 0) {
                     i = start + 1;
-                    endCommand();
+                    endCommand("(");
                     open++;
+                    opens = true;
                 }
             } else if (c == '(') {
-                endCommand();
+                endCommand("(");
                 open++;
+                opens = true;
                 i++;
             } else if (c == ')') {
-                endCommand();
+                endCommand(")");
                 i++;
                 if (closing && open == 0) return true;
                 open = Math.max(0, open - 1);
             } else if (c == '\n') {
-                endCommand();
+                endCommand("\n");
                 i++;
                 if (!pending.isEmpty()) bodies();
             } else if (c == '&' && next == '>') {
@@ -117,7 +123,7 @@ public final class BashReading {
             } else if (c == ';' || c == '&' || c == '|') {
                 flush();
                 if (c == '|' && next != '|' && !words.isEmpty()) pipes.add(words);
-                endCommand();
+                endCommand((c == '&' || c == '|') && next == c ? "" + c + c : String.valueOf(c));
                 i++;
             } else if (c == '<' || c == '>') {
                 redirect(c, next);
@@ -130,7 +136,7 @@ public final class BashReading {
                 i++;
             }
         }
-        endCommand();
+        endCommand("");
         return false;
     }
 
@@ -253,7 +259,7 @@ public final class BashReading {
             }
             fed.add(new Fed(h.command, pipedInto(h.command), body.toString()));
             if (!h.quoted) {
-                BashReading text = new BashReading(body.toString(), 0, depth + 1, out, subs, fed, pipes, steps);
+                BashReading text = inner(new BashReading(body.toString(), 0, depth + 1, out, subs, fed, pipes, steps));
                 text.quoted(true);
                 inherit(text);
             }
@@ -338,7 +344,7 @@ public final class BashReading {
             i = s.length();
             return;
         }
-        BashReading inner = new BashReading(s, content, depth + 1, out, subs, fed, pipes, steps);
+        BashReading inner = inner(new BashReading(s, content, depth + 1, out, subs, fed, pipes, steps));
         boolean closed = inner.list(true);
         inherit(inner);
         if (!inner.pending.isEmpty()) {
@@ -415,7 +421,7 @@ public final class BashReading {
             i = s.length();
             return;
         }
-        BashReading inner = new BashReading(text.toString(), 0, depth + 1, out, subs, fed, pipes, steps);
+        BashReading inner = inner(new BashReading(text.toString(), 0, depth + 1, out, subs, fed, pipes, steps));
         inner.list(false);
         inherit(inner);
         if (!inner.pending.isEmpty()) {
@@ -494,9 +500,21 @@ public final class BashReading {
         inWord = false;
     }
 
-    private void endCommand() {
+    private void endCommand(String after) {
         flush();
-        if (!words.isEmpty()) out.add(words);
+        if (!words.isEmpty()) {
+            out.add(words);
+            links.add(new ShellWords.Link(base + open, after, opens));
+            opens = false;
+        }
         words = new ArrayList<>();
+    }
+
+    // A reading of $(...), `...` or a here-document's text inside this one: its commands go to the same lists, a level deeper.
+    private BashReading inner(BashReading r) {
+        r.links = links;
+        r.base = base + open + 1;
+        r.opens = true;
+        return r;
     }
 }

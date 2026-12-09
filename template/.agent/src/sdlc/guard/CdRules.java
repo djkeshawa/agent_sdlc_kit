@@ -1,5 +1,6 @@
 package sdlc.guard;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,7 +21,31 @@ final class CdRules {
     // cd, pushd and popd as the shell follows them: cd - goes back to where the last cd of the line left (OLDPWD), pushd keeps the
     // folder it leaves and popd goes back to it. Where the folder is one from before the line (cd - first, popd with nothing kept,
     // pushd +N), the guard does not follow, and check asks.
+    // Whether the words are a cd, pushd or popd.
+    boolean isCd(List<String> words) {
+        return index(words) >= 0;
+    }
+
+    // Whether the cd, pushd or popd surely goes where the guard follows it: to a folder there now, which no earlier command of
+    // the line writes (removes, moves), with no more than one folder named.
+    boolean certain(List<String> words) {
+        int i = index(words);
+        if (i < 0) return false;
+        if (operands(words, i).size() > 1) return false;
+        Path to = destination(words);
+        if (to == null || to == UNKNOWN || !Files.isDirectory(to)) return false;
+        for (Path w : g.folders.written()) if (to.startsWith(w)) return false;
+        return true;
+    }
+
     void follow(List<String> words, Path lineStart) {
+        int d = 0;
+        while (d < words.size() && BEFORE_COMMAND.contains(words.get(d))) d++;
+        // dirs -c empties the folder stack
+        if (d < words.size() && ShellRules.baseName(words.get(d)).equals("dirs") && words.subList(d + 1, words.size()).stream().anyMatch(a -> a.matches("^-[a-z]*c[a-z]*$"))) {
+            g.folders.stack().clear();
+            return;
+        }
         Path to = destination(words);
         int i = index(words);
         if (to == null || to == UNKNOWN || i < 0) return;
@@ -59,10 +84,19 @@ final class CdRules {
         return target(words);
     }
 
+    // a redirection and its target (pushd src >/dev/null, popd 2>&1) are no operand of the cd
+    private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&|<&|<)$");
+    private static final java.util.regex.Pattern DUPLICATE = java.util.regex.Pattern.compile("^[0-9]*[<>]&[0-9-]+$");
+
     private static List<String> operands(List<String> words, int i) {
         List<String> out = new ArrayList<>();
         for (int k = i + 1; k < words.size(); k++) {
             String w = words.get(k);
+            if (REDIRECT.matcher(w).matches()) {
+                k++;
+                continue;
+            }
+            if (DUPLICATE.matcher(w).matches()) continue;
             if (w.equals("-") || !w.startsWith("-") && !w.startsWith("+") && !w.equalsIgnoreCase("/d")) out.add(w);
         }
         return out;

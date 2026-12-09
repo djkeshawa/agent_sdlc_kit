@@ -20,7 +20,9 @@ public final class ShellRules {
     static final Pattern ASSIGNMENT = Pattern.compile("^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", Pattern.DOTALL);
 
     private static final Set<String> WRAPPERS = Set.of("env", "command", "exec", "time", "nohup", "nice", "builtin", "xargs",
-            "timeout", "stdbuf", "unbuffer", "faketty", "setsid", "ionice", "chrt", "taskset", "strace", "ltrace", "busybox", "toybox", "setpriv");
+            "timeout", "stdbuf", "unbuffer", "faketty", "setsid", "ionice", "chrt", "taskset", "strace", "ltrace", "busybox", "toybox", "setpriv", "prlimit", "unshare",
+            "runuser", "nsenter", "firejail", "cgexec", "numactl", "chronic", "ifne", "catchsegv", "valgrind", "faketime", "fakeroot", "proot",
+            "systemd-run", "pkexec", "chpst", "softlimit", "envdir", "setuidgid", "with-contenv");
     // GNU tools installed with a g before the name (gcp, gsed on macOS) are the tools themselves
     private static final Set<String> GNU_NAMES = Set.of("cp", "mv", "ln", "install", "rm", "rmdir", "mkdir", "tee", "touch", "chmod", "chown", "truncate", "shred",
             "unlink", "sed", "find", "xargs", "patch", "tar", "env", "timeout", "nice", "nohup", "stdbuf", "dd");
@@ -136,13 +138,13 @@ public final class ShellRules {
         Decision result;
         try {
             this.naming = naming && bash.unsure() == null && bash.commands().equals(commands);
-            result = commands(commands);
+            result = commands(commands, ShellWords.links(line, false));
             if (result.denied()) return result;
             if (line.indexOf('\\') >= 0) { // sh/bash read local.e\nv as local.env; cmd and PowerShell keep the backslash: check both
                 List<List<String>> posix = ShellWords.commands(line, true);
                 if (!posix.equals(commands)) {
                     this.naming = naming && bash.unsure() == null && bash.commands().equals(posix);
-                    Decision d = commands(posix);
+                    Decision d = commands(posix, ShellWords.links(line, true));
                     if (d.denied()) return d;
                     result = result.strictest(d);
                 }
@@ -150,7 +152,7 @@ public final class ShellRules {
             if (bash.unsure() != null) return Decision.deny(bash.unsure());
             this.naming = naming;
             if (!bash.commands().equals(commands)) {
-                Decision d = commands(bash.commands());
+                Decision d = commands(bash.commands(), bash.links());
                 if (d.denied()) return d;
                 result = result.strictest(d);
             }
@@ -200,13 +202,13 @@ public final class ShellRules {
 
     // A name the line sets more than one way (a for loop's words, NAME=value twice, in a function's body) is checked once with
     // each value: the line is read once for each way to set its names together.
-    private Decision commands(List<List<String>> commands) {
+    private Decision commands(List<List<String>> commands, List<ShellWords.Link> links) {
         Map<String, String> vars = assignments(commands);
         Decision result = settings(commands);
         for (Map<String, String> round : rounds(commands, vars)) {
             Map<String, String> set = new HashMap<>(vars);
             set.putAll(round);
-            Decision d = commands(commands, set);
+            Decision d = commands(commands, links, set);
             if (d.denied()) return d;
             result = result.strictest(d);
         }
@@ -311,7 +313,13 @@ public final class ShellRules {
         return result;
     }
 
-    private Decision commands(List<List<String>> commands, Map<String, String> vars) {
+    private record Kept(int level, Path cd, Path previous, List<Path> stack) {}
+
+    private static final Set<String> OPENERS = Set.of("if", "while", "until", "for", "select", "case", "{", "function");
+    private static final Set<String> CLOSERS = Set.of("fi", "done", "esac", "}");
+    private static final Set<String> KEYWORDS = Set.of("fi", "done", "esac", "}", "then", "else", "do", "{", "!");
+
+    private Decision commands(List<List<String>> commands, List<ShellWords.Link> links, Map<String, String> vars) {
         Decision result = Decision.allow();
         Path lineStart = g.folders.cd();
         // a nested line (sh -c) runs in a shell of its own: its cd, pushd and popd leave this one's as they were
@@ -323,9 +331,42 @@ public final class ShellRules {
         }
         // a loop runs its commands again: the second time round, a patch an earlier command wrote may be the one applied
         List<List<String>> runs = new ArrayList<>(commands);
-        if (commands.stream().anyMatch(c -> !c.isEmpty() && LOOPS.contains(c.get(0)))) runs.addAll(commands);
+        List<ShellWords.Link> at = links != null && links.size() == commands.size() ? new ArrayList<>(links) : null;
+        if (commands.stream().anyMatch(c -> !c.isEmpty() && LOOPS.contains(c.get(0)))) {
+            runs.addAll(commands);
+            if (at != null) at.addAll(links);
+        }
+        // Where the shell is, as it runs the commands: a cd in ( ) or $(...) holds until the ) closes; one in a pipe or run in the
+        // background (|, &) changes nothing here; one that may not run (in if, while, a { } group or a function, after && or ||) or
+        // may fail (no such folder now, or one an earlier command of the line writes) holds for the commands joined to it by &&,
+        // and a command after those needs a person, as the guard cannot tell in which folder it runs.
+        java.util.ArrayDeque<Kept> groups = new java.util.ArrayDeque<>();
+        int level = 0, compound = 0, unsureAt = -1;
+        boolean chained = false;
+        String unsureCd = null;
         try {
-            for (List<String> raw : runs) {
+            for (int k = 0; k < runs.size(); k++) {
+                List<String> raw = runs.get(k);
+                ShellWords.Link link = at == null ? new ShellWords.Link(0, ";", false) : at.get(k);
+                String before = k == 0 || at == null ? "" : at.get(k - 1).after();
+                while (!groups.isEmpty() && (groups.peek().level() > link.level() || groups.peek().level() == link.level() && link.opens())) {
+                    Kept kept = groups.pop();
+                    g.folders.returnTo(kept.cd());
+                    g.folders.restoreCds(kept.previous(), kept.stack());
+                    if (unsureAt > groups.size()) unsureAt = -1;
+                }
+                if (link.level() > level || link.opens() && link.level() > 0) {
+                    groups.push(new Kept(link.level(), g.folders.cd(), g.folders.previous(), new ArrayList<>(g.folders.stack())));
+                }
+                level = link.level();
+                String first = raw.isEmpty() ? "" : raw.get(0);
+                if (OPENERS.contains(first)) compound++;
+                chained = chained && before.equals("&&");
+                if (unsureAt >= 0 && !chained && unsureAt <= groups.size() && !raw.stream().allMatch(KEYWORDS::contains)) {
+                    result = result.strictest(Decision.ask("`" + sdlc.util.SafeOut.oneLine(brief(unsureCd)) + "` may not run or may fail, so the guard cannot tell in which "
+                            + "folder the commands after it run. Join them to the cd with &&, or name their paths from the repository root."));
+                    unsureAt = -1;
+                }
                 List<String> words = raw.stream().map(w -> known(substitute(home(w, vars), vars))).toList();
                 Decision d = command(words);
                 if (d.denied()) return d;
@@ -342,7 +383,23 @@ public final class ShellRules {
                     if (d.denied()) return d;
                     result = result.strictest(d).strictest(unresolved(split));
                 }
-                cd.follow(words, lineStart);
+                if (cd.isCd(words)) {
+                    boolean apart = link.after().equals("|") || link.after().equals("&") || before.equals("|");
+                    String next = k + 1 < runs.size() && !runs.get(k + 1).isEmpty() ? runs.get(k + 1).get(0) : "";
+                    boolean exits = link.after().equals("||") && (next.equals("exit") || next.equals("return"));
+                    boolean unsure = at == null || compound > 0 || before.equals("&&") || before.equals("||") || !exits && !cd.certain(words);
+                    if (!apart) {
+                        if (unsure) {
+                            unsureAt = groups.size();
+                            unsureCd = String.join(" ", words);
+                            chained = true;
+                        }
+                        cd.follow(words, lineStart);
+                    }
+                } else {
+                    cd.follow(words, lineStart);
+                }
+                if (CLOSERS.contains(first) && compound > 0) compound--;
                 g.folders.commandDone();
             }
         } finally {
@@ -395,7 +452,36 @@ public final class ShellRules {
     private Decision beyond(ShellCommand c, List<String> assigned) {
         Decision d = write.questions(c);
         if (d != null && d.denied()) return d;
-        return Decision.allow().strictest(d).strictest(shellForms(c)).strictest(run.programFiles(c)).strictest(named(c, assigned));
+        // the words after a program are read as bash reads the line: the other readings take the text of a here-document for commands
+        Decision tails = naming ? tails(c) : null;
+        if (tails != null && tails.denied()) return tails;
+        return Decision.allow().strictest(d).strictest(shellForms(c)).strictest(run.programFiles(c)).strictest(tails).strictest(named(c, assigned));
+    }
+
+    // Programs the guard checks the commands of, which a program it does not know may run with the words after it (prlimit, a
+    // launcher of the project's): each such word is read as the start of a command too.
+    private static final Set<String> RUNNABLE = Set.of("git", "sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "rbash", "python", "python3", "python2", "node", "perl",
+            "ruby", "php", "rm", "mv", "cp", "ln", "tee", "sed", "awk", "mawk", "gawk", "nawk", "find", "xargs", "chmod", "truncate", "dd", "install", "make", "cmake",
+            "tar", "zip", "unzip", "rsync", "java", "mvn", "gradle", "npm", "npx", "env", "patch", "touch", "mkdir", "rmdir", "unlink", "shred", "git-lfs");
+    // Programs whose words are no command they run, or whose commands the rules read themselves.
+    private static final Set<String> NO_TAILS = Set.of("which", "type", "whereis", "man", "help", "apropos", "info", "command", "hash", "compgen", "complete", "ls", "stat",
+            "file", "mkdir", "rmdir", "touch", "cp", "mv", "rm", "ln", "chmod", "git", "gh", "find", "apt", "apt-get", "brew", "yum", "dnf", "pip", "pip3", "npm", "npx", "yarn",
+            "pnpm", "mvn", "gradle", "java", "python", "python3", "node", "perl", "ruby", "php", "sh", "bash", "dash", "zsh", "ksh", "sed", "awk", "mawk", "gawk", "tar", "zip",
+            "make", "cmake", "test", "[", "[[", "export", "local", "declare", "unset", "readonly", "typeset", "set", "cd", "pushd", "popd", "dirs", "for", "case", "select",
+            "function", "alias", "trap", "kill", "pkill", "killall", "wait", "jobs", "fg", "bg", "exit", "return", "source", ".", "eval", "exec", "time", "docker", "podman",
+            "kubectl", "ssh", "scp", "rsync", "curl", "wget");
+
+    private Decision tails(ShellCommand c) {
+        if (NO_TAILS.contains(c.name()) || TEXT_SINKS.contains(c.name()) || WRAPPERS.contains(c.name())) return null;
+        List<String> words = c.words();
+        Decision result = null;
+        for (int k = 1; k < words.size(); k++) {
+            if (!RUNNABLE.contains(baseName(words.get(k)))) continue;
+            Decision d = command(words.subList(k, words.size()));
+            if (d.denied()) return d;
+            result = d.strictest(result);
+        }
+        return result;
     }
 
     private Decision named(ShellCommand c, List<String> assigned) {
@@ -602,7 +688,7 @@ public final class ShellRules {
         for (int i = 0; i < words.size(); i++) {
             String w = words.get(i).replace('\\', '/');
             boolean run = i == 0 || isRunBy(words, i);
-            boolean kit = run && (w.endsWith(".agent/Sdlc.java") || w.endsWith(".agent/bin/sdlc") || w.endsWith(".agent/bin/sdlc.cmd") || w.equals("sdlc.Main"));
+            boolean kit = run && (isKit(w) || w.equals("sdlc.Main"));
             boolean plain = w.equals("sdlc") && i == 0;
             boolean named = run && (w.equals("sdlc") || w.endsWith("/sdlc") || w.endsWith("sdlc.cmd") || w.endsWith("Sdlc.java")) || w.equals("sdlc");
             if (!(kit || plain || named)) continue;
@@ -619,6 +705,14 @@ public final class ShellRules {
             if (vouched) return Decision.allow();
         }
         return null;
+    }
+
+    // The kit's own tool: .agent/Sdlc.java or .agent/bin/sdlc of this repository, as the shell finds it from the folder it is in (a
+    // file by that name elsewhere is any other file).
+    private boolean isKit(String word) {
+        if (!(word.endsWith(".agent/Sdlc.java") || word.endsWith(".agent/bin/sdlc") || word.endsWith(".agent/bin/sdlc.cmd"))) return false;
+        String rel = g.files.relative(word);
+        return Set.of(".agent/Sdlc.java", ".agent/bin/sdlc", ".agent/bin/sdlc.cmd").contains(rel);
     }
 
     private static final Set<String> INTERPRETERS = Set.of("java", "sh", "bash", "dash", "zsh", "ksh", "ash", "hush", "mksh", "rbash", "cmd");
@@ -808,10 +902,25 @@ public final class ShellRules {
         return out.toString();
     }
 
+    // ${x:1}, ${x#Z}, ${x/a/b} and the like: a value the guard does not work out from what it knows of x
+    private static final Pattern PARAMETER_FORM = Pattern.compile("\\$\\{#?[A-Za-z_][A-Za-z0-9_]*(\\[[^]]*\\])?[^}A-Za-z0-9_\\[]");
+
+    // echo, printf, test and the like with no redirection: what they are given they only show or compare
+    private static boolean shows(List<String> words) {
+        int at = 0;
+        while (at < words.size() && (RESERVED.contains(words.get(at)) || ASSIGNMENT.matcher(words.get(at)).matches())) at++;
+        return at < words.size() && Set.of("echo", "printf", "test", "[", "[[", ":", "true").contains(baseName(words.get(at)))
+                && words.stream().noneMatch(x -> x.matches("^[0-9]*(>>?|>\\||&>>?)$")) && !(baseName(words.get(at)).equals("printf") && words.contains("-v"));
+    }
+
     private static Decision unresolved(List<String> words) {
         for (String w : words) {
             if (ASSIGNMENT.matcher(w).matches()) continue;
-            if (VAR_REF.matcher(w).find() && (w.contains("/") || w.contains("\\") || w.contains(".") || FileRules.isGlob(w))) {
+            if (PARAMETER_FORM.matcher(w).find() && !shows(words)) {
+                return Decision.ask("`" + sdlc.util.SafeOut.oneLine(w) + "` takes part of a variable's value (${x:1}, ${x#a}, ${x/a/b}, ...), which the guard does not work out. "
+                        + "Approve only if it cannot name a guardrail file or code outside the task.");
+            }
+            if (VAR_REF.matcher(w).find() && !shows(words) && (w.contains("/") || w.contains("\\") || w.contains(".") || FileRules.isGlob(w))) {
                 return Decision.ask("`" + sdlc.util.SafeOut.oneLine(w) + "` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.");
             }
         }
@@ -838,8 +947,11 @@ public final class ShellRules {
         return t.length() > 60 ? t.substring(0, 57) + "..." : t;
     }
 
+    // bash fills in ~ from $HOME, which may differ from the home Java reads from the user's account
     static String expandHome(String word) {
-        return word.startsWith("~") ? System.getProperty("user.home") + word.substring(1) : word;
+        if (!word.startsWith("~")) return word;
+        String home = sdlc.core.Trusted.env.apply("HOME");
+        return (home == null || home.isBlank() ? System.getProperty("user.home") : home) + word.substring(1);
     }
 
     static String baseName(String cmd) {

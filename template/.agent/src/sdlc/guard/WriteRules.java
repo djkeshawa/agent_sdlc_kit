@@ -93,7 +93,7 @@ final class WriteRules {
             for (String b : ShellWords.braces(t)) {
                 expanded.add(b);
                 if (!FileRules.isGlob(b)) continue;
-                List<Path> hits = g.files.expandGlob(b.replace("~", System.getProperty("user.home")));
+                List<Path> hits = g.files.expandGlob(ShellRules.expandHome(b));
                 if (hits == null) return Decision.deny("`" + SafeOut.oneLine(t) + "` matches too many files to check.");
                 hits.forEach(h -> expanded.add(h.toString()));
             }
@@ -108,6 +108,12 @@ final class WriteRules {
             if (d != null) return d;
         }
         for (String t : expanded) {
+            if (!outsideTheProject(t)) continue;
+            asks.add(Decision.ask("`" + SafeOut.oneLine(t) + "` is outside the repository and the folders for temporary files, where programs keep their settings "
+                    + "(~/.gitconfig, ~/.config, ~/.bashrc, ~/.lesskey), some of which make them run commands the guard never sees. Approve only if you know what it changes."));
+            break;
+        }
+        for (String t : expanded) {
             if (!linked(t)) continue;
             asks.add(Decision.ask("`" + SafeOut.oneLine(t) + "` has more than one name (a hard link), so a write to it changes the file under its other names too, "
                     + "which may be a guardrail file. Approve only if you know what it links to."));
@@ -120,6 +126,31 @@ final class WriteRules {
             }
         }
         return null;
+    }
+
+    // A path outside the repository and outside the folders for temporary files (and /dev/null and the like).
+    boolean outsideTheProject(String t) {
+        if (t.isBlank() || ShellRules.filledIn(t)) return false;
+        try {
+            String home = ShellRules.expandHome(t).replace('\\', '/');
+            Path p = Path.of(home);
+            Path abs = (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
+            if (abs.startsWith(g.root) || g.files.writeTargets(home).stream().noneMatch(r -> r.startsWith(".."))) return false;
+            String s = abs.toString().replace('\\', '/');
+            if (Set.of("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero").contains(s) || s.startsWith("/dev/fd/") || s.startsWith("/proc/self/fd/")) return false;
+            // the home folder holds the settings files, even where it lies in a folder for temporary files
+            Path homeDir = Path.of(ShellRules.expandHome("~").replace('\\', '/')).normalize();
+            if (abs.startsWith(homeDir) && !homeDir.equals(abs.getRoot())) return true;
+            List<String> temps = new ArrayList<>(List.of("/tmp", "/var/tmp", "/dev/shm", "/private/tmp", "/private/var/tmp"));
+            for (String v : new String[] {sdlc.core.Trusted.env.apply("TMPDIR"), sdlc.core.Trusted.env.apply("TMP"), sdlc.core.Trusted.env.apply("TEMP"),
+                    System.getProperty("java.io.tmpdir")}) {
+                if (v != null && !v.isBlank()) temps.add(v.replace('\\', '/').replaceAll("/+$", ""));
+            }
+            for (String tmp : temps) if (!tmp.isEmpty() && abs.startsWith(Path.of(tmp))) return false;
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private static Decision filledIn(String what, String word) {
@@ -421,7 +452,7 @@ final class WriteRules {
                     files.add(b);
                     continue;
                 }
-                List<Path> hits = g.files.expandGlob(b.replace("~", System.getProperty("user.home")));
+                List<Path> hits = g.files.expandGlob(ShellRules.expandHome(b));
                 if (hits == null) return Decision.deny("`" + SafeOut.oneLine(s) + "` matches too many files to check.");
                 hits.forEach(h -> files.add(h.toString()));
             }
@@ -1451,7 +1482,7 @@ final class WriteRules {
         boolean recursive = args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[rR][a-zA-Z]*$") || a.equalsIgnoreCase("--recursive") || a.equalsIgnoreCase("-recurse") || a.equalsIgnoreCase("/s"));
         for (String a : args) {
             if (a.startsWith("-") || a.equalsIgnoreCase("/s") || a.equalsIgnoreCase("/q")) continue;
-            String rel = g.files.relative(a.replace("~", System.getProperty("user.home")));
+            String rel = g.files.relative(ShellRules.expandHome(a));
             if (a.equals("/") || a.equals("~") || a.equals("*") || a.equals(".") || a.equals("..") || a.startsWith("$HOME") || rel.startsWith("..") || rel.isEmpty() || rel.equals(".git") || rel.startsWith(".git/")) {
                 return Decision.deny("refusing to delete `" + SafeOut.oneLine(a) + "` (outside the project, the whole project, or .git).");
             }

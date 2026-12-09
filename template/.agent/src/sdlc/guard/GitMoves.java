@@ -74,7 +74,8 @@ final class GitMoves {
     }
 
     // args: the words after git.
-    Decision check(List<String> args) {
+    Decision check(List<String> words) {
+        List<String> args = withoutRedirects(words);
         int at = GitRules.subcommand(args);
         if (at >= args.size()) return null;
         String sub = args.get(at);
@@ -93,21 +94,77 @@ final class GitMoves {
             case "sparse-checkout" -> sparse(rest);
             default -> null;
         };
-        // what the guard read of the repository holds only if no earlier git command of the line changed it; a pop or apply of the
-        // newest stash after stash pushes and nothing else takes back the files those pushes took, which were checked then, or (when
-        // a push found nothing to keep) the newest stash there is now
-        boolean popsPushed = popsNewest(sub, rest) && g.folders.onlyStashed() != null;
-        if (popsPushed) {
-            Decision pushed = judge("git stash " + rest.get(0), g.folders.onlyStashed());
-            d = g.repo.commit("refs/stash") == null ? pushed : pushed.strictest(d);
-        }
-        if (d != null && d != MOVES_NOTHING && g.folders.gitChanged() && !popsPushed && !d.denied()) {
-            d = (Decision.ask("an earlier git command of this line may change the branch, a commit, the index or the stash, so the guard cannot tell what `git "
-                    + SafeOut.oneLine(sub) + "` then changes. Run it on its own."));
-        }
-        if (!READS.contains(sub)) g.folders.gitWillChange(pushing);
+        d = stale(sub, rest, d);
+        Folders.GitChange change = change(sub, rest);
+        if (change != null) g.folders.gitWillChange(change, pushing);
         pushing = null;
         return d == null || d == MOVES_NOTHING || d.kind() == Decision.Kind.ALLOW ? null : d;
+    }
+
+    // What the guard read of the repository holds only as far as the earlier git commands of the line left it. A stash pop, apply
+    // or branch reads the stash: after stash pushes and no other stash command, a pop or apply of the newest entry takes back the
+    // files those pushes took, which were checked then (and when a push found nothing to keep, the newest entry there is now). Any
+    // other move reads HEAD, the index and the working tree, which a fetch or a stash push leaves as they were, so only another
+    // command makes it ask. A name git cannot read now may be one an earlier command makes (git branch, git fetch), and FETCH_HEAD
+    // is what a fetch of the line leaves.
+    private Decision stale(String sub, List<String> rest, Decision d) {
+        if (d != null && d.denied()) return d;
+        if (d == UNNAMED) d = g.folders.gitChanged() ? Decision.ask("`git " + SafeOut.oneLine(sub) + "` names something git cannot read now, which an earlier git command "
+                + "of this line may make (a branch, a fetch), so the guard cannot tell what it changes. Run it on its own.") : sub.equals("checkout") ? null : MOVES_NOTHING;
+        if (d != null && d != MOVES_NOTHING && g.folders.gitFetched() && rest.stream().anyMatch(a -> a.contains("FETCH_HEAD"))) {
+            return Decision.ask("`git " + SafeOut.oneLine(sub) + "` reads FETCH_HEAD, which a fetch of this line changes first, so the guard cannot tell what it changes. "
+                    + "Run it on its own.");
+        }
+        boolean pops = sub.equals("stash") && !rest.isEmpty() && Set.of("pop", "apply").contains(rest.get(0));
+        if (sub.equals("stash") && !rest.isEmpty() && rest.get(0).equals("branch") && (g.folders.onlyStashed() == null || g.folders.stashPushed())) return staleAsk(sub, d);
+        if (pops) {
+            List<String> pushed = g.folders.onlyStashed();
+            if (pushed == null) return staleAsk(sub, d);
+            if (!g.folders.stashPushed()) return d;
+            if (!popsNewest(sub, rest)) return staleAsk(sub, d);
+            Decision taken = judge("git stash " + rest.get(0), pushed);
+            return g.repo.commit("refs/stash") == null ? taken : taken.strictest(d);
+        }
+        return g.folders.gitMoved() ? staleAsk(sub, d) : d;
+    }
+
+    private static Decision staleAsk(String sub, Decision d) {
+        if (d == null || d == MOVES_NOTHING || d.denied()) return d;
+        return Decision.ask("an earlier git command of this line may change the branch, a commit, the index or the stash, so the guard cannot tell what `git "
+                + SafeOut.oneLine(sub) + "` then changes. Run it on its own.");
+    }
+
+    // What a git command changes for the commands after it in the line; null: nothing (it only reads).
+    private static Folders.GitChange change(String sub, List<String> rest) {
+        if (READS.contains(sub)) return null;
+        if (sub.equals("fetch")) return fetchesOnly(rest) ? Folders.GitChange.FETCH : Folders.GitChange.OTHER;
+        if (!sub.equals("stash")) return Folders.GitChange.OTHER;
+        String verb = rest.isEmpty() || rest.get(0).startsWith("-") ? "push" : rest.get(0);
+        if (verb.equals("push") || verb.equals("save")) return Folders.GitChange.STASH_PUSH;
+        if (verb.equals("list") || verb.equals("show")) return null;
+        return Folders.GitChange.STASH_OTHER;
+    }
+
+    // A fetch that changes no ref but the remote-tracking branches and FETCH_HEAD: no refspec with a destination, no option that
+    // lets it write elsewhere.
+    private static boolean fetchesOnly(List<String> rest) {
+        for (String a : rest) {
+            if (a.contains(":") || a.startsWith("--refmap") || a.equals("-u") || a.startsWith("--update-head") || a.startsWith("--recurse")
+                    || a.startsWith("-") && !a.startsWith("--") && a.contains("u")) return false;
+        }
+        return true;
+    }
+
+    private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&|<&|<<<|<<-?|<)$");
+
+    // The words less the shell's redirections (2>/dev/null, >out): those are no words of git's.
+    private static List<String> withoutRedirects(List<String> args) {
+        List<String> out = new ArrayList<>();
+        for (int k = 0; k < args.size(); k++) {
+            if (REDIRECT.matcher(args.get(k)).matches()) k++;
+            else out.add(args.get(k));
+        }
+        return out;
     }
 
     // The files the stash push being read takes (null: the command is no stash push, or the guard cannot list them).
@@ -122,17 +179,23 @@ final class GitMoves {
     // A command that moves to nothing (no commit named, or one that only goes on with what an earlier one began). Compared by
     // reference: judge's own allow is another object.
     private static final Decision MOVES_NOTHING = new Decision(Decision.Kind.ALLOW, "moves nothing");
+    // A command that names something git cannot read now: it changes nothing, unless an earlier command of the line makes the name.
+    private static final Decision UNNAMED = new Decision(Decision.Kind.ALLOW, "names nothing git knows yet");
 
     private Decision checkout(List<String> rest) {
         WriteRules.GitArgs w = WriteRules.gitArgs(CHECKOUT, CHECKOUT_SHORT, rest);
         // a pathspec after --, or a commit and pathspecs: the write rules read those; an option the guard does not know asks there
-        if (w.dashes() || w.unknown() != null || w.before().size() > 1) return null;
-        if (w.before().isEmpty()) return MOVES_NOTHING;
+        // -f throws away what the working tree and the index changed, which is no commit's
+        List<String> forced = w.flags().contains("force") ? g.repo.dirty(false, false) : List.of();
+        if (w.dashes() || w.unknown() != null) return null;
+        if (w.before().isEmpty()) return forced.isEmpty() ? MOVES_NOTHING : judge("git checkout -f", forced);
         String word = w.before().get(0);
         List<String> to = commitsNamed(word, true);
-        // not a commit: git reads it as a pathspec, which the write rules check
-        if (to == null || to.isEmpty()) return null;
-        return judge("git checkout " + word, changesTo(to));
+        // not a commit: git reads it as a pathspec, which the write rules check (unless an earlier command makes the name)
+        if (to == null || to.isEmpty()) return w.before().size() == 1 ? UNNAMED : null;
+        // a commit and pathspecs: the write rules read those. A later word may also be what the shell reads the input from
+        // (git checkout main </dev/null, git checkout main <README.md), which the guard does not see: the whole move is judged too.
+        return judge("git checkout " + word, union(changesTo(to), forced));
     }
 
     private Decision switchTo(List<String> rest) {
@@ -143,21 +206,24 @@ final class GitMoves {
         }
         List<String> ops = new ArrayList<>(w.before());
         ops.addAll(w.after());
-        if (ops.isEmpty()) return MOVES_NOTHING;
+        List<String> forced = w.flags().contains("force") || w.flags().contains("discard-changes") ? g.repo.dirty(false, false) : List.of();
+        if (ops.isEmpty()) return forced.isEmpty() ? MOVES_NOTHING : judge("git switch -f", forced);
         String word = ops.get(0);
         List<String> to = commitsNamed(word, !w.flags().contains("create") && !w.flags().contains("force-create") && !w.flags().contains("detach"));
         if (to == null || to.isEmpty()) return cannotTell("git switch " + word);
-        return judge("git switch " + word, changesTo(to));
+        return judge("git switch " + word, union(changesTo(to), forced));
     }
 
     private Decision reset(List<String> rest) {
         WriteRules.GitArgs w = WriteRules.gitArgs(RESET, RESET_SHORT, rest);
         if (w.unknown() != null) return unknownOption("reset", w.unknown());
         // with pathspecs, reset changes the index of those files only, from which a later checkout writes them: that checkout is checked
-        if (w.flags().contains("pathspec-from-file") || !w.after().isEmpty() || w.before().size() != 1) return MOVES_NOTHING;
+        // (--hard, --keep and --merge take no pathspec: a second word there is what the shell reads the input from, or git stops)
+        boolean tree = w.flags().contains("hard") || w.flags().contains("keep") || w.flags().contains("merge");
+        if (w.flags().contains("pathspec-from-file") || !tree && (!w.after().isEmpty() || w.before().size() != 1) || w.before().isEmpty()) return MOVES_NOTHING;
         String word = w.before().get(0);
         String sha = g.repo.commit(word);
-        if (sha == null) return MOVES_NOTHING;
+        if (sha == null) return UNNAMED;
         if (sha.equals(g.repo.commit("HEAD"))) return MOVES_NOTHING;
         return judge("git reset " + word, changesTo(List.of(sha)));
     }
@@ -165,25 +231,31 @@ final class GitMoves {
     private Decision merge(List<String> rest) {
         WriteRules.GitArgs w = WriteRules.gitArgs(MERGE, MERGE_SHORT, rest);
         if (w.unknown() != null) return unknownOption("merge", w.unknown());
-        if (w.flags().stream().anyMatch(GOING_ON::contains)) return MOVES_NOTHING;
+        if (w.flags().stream().anyMatch(GOING_ON::contains)) return goingOn("merge", w);
         List<String> ops = new ArrayList<>(w.before());
         ops.addAll(w.after());
         if (ops.isEmpty()) ops.add("@{upstream}");
-        // a name git cannot read stops the merge before it changes anything
-        if (!allNamed(ops)) return MOVES_NOTHING;
-        return judge("git merge " + String.join(" ", ops), theirChanges(ops));
+        // a name git cannot read stops the merge before it changes anything, or it is what the shell reads the input from: the
+        // names git can read are judged
+        List<String> named = named(ops);
+        if (named.size() < ops.size() && g.folders.gitChanged()) return UNNAMED;
+        if (named.isEmpty()) return MOVES_NOTHING;
+        return judge("git merge " + String.join(" ", named), theirChanges(named));
     }
 
     private Decision rebase(List<String> rest) {
         WriteRules.GitArgs w = WriteRules.gitArgs(REBASE, REBASE_SHORT, rest);
         if (w.unknown() != null) return unknownOption("rebase", w.unknown());
-        if (w.flags().stream().anyMatch(GOING_ON::contains)) return MOVES_NOTHING;
-        List<String> ops = new ArrayList<>(w.before());
-        ops.addAll(w.after());
+        if (w.flags().stream().anyMatch(GOING_ON::contains)) return goingOn("rebase", w);
+        List<String> all = new ArrayList<>(w.before());
+        all.addAll(w.after());
         String onto = w.values().get("onto");
-        if (ops.isEmpty() && onto == null && w.flags().contains("root")) return MOVES_NOTHING;
-        if (ops.isEmpty()) ops.add("@{upstream}");
-        if (!allNamed(ops) || onto != null && !allNamed(List.of(onto))) return MOVES_NOTHING;
+        if (all.isEmpty() && onto == null && w.flags().contains("root")) return MOVES_NOTHING;
+        if (all.isEmpty()) all.add("@{upstream}");
+        List<String> ops = named(all);
+        if ((ops.size() < all.size() || onto != null && named(List.of(onto)).isEmpty()) && g.folders.gitChanged()) return UNNAMED;
+        if (onto != null && named(List.of(onto)).isEmpty()) return MOVES_NOTHING;
+        if (ops.isEmpty()) return MOVES_NOTHING;
         String what = "git rebase " + String.join(" ", ops);
         // one upstream: the result is the upstream with this branch's commits on top, which changes what the upstream changed since
         // the two parted; --onto or a branch to switch to first: every file that differs from those commits too
@@ -206,16 +278,18 @@ final class GitMoves {
     private Decision pick(String sub, List<String> rest) {
         WriteRules.GitArgs w = WriteRules.gitArgs(PICK, PICK_SHORT, rest);
         if (w.unknown() != null) return unknownOption(sub, w.unknown());
-        if (w.flags().stream().anyMatch(GOING_ON::contains)) return MOVES_NOTHING;
-        List<String> ops = new ArrayList<>(w.before());
-        ops.addAll(w.after());
-        String what = "git " + sub + " " + String.join(" ", ops);
-        if (ops.isEmpty()) return MOVES_NOTHING;
+        if (w.flags().stream().anyMatch(GOING_ON::contains)) return goingOn(sub, w);
+        List<String> all = new ArrayList<>(w.before());
+        all.addAll(w.after());
+        String what = "git " + sub + " " + String.join(" ", all);
+        if (all.isEmpty()) return MOVES_NOTHING;
         List<String> commits;
-        if (ops.stream().anyMatch(o -> o.contains("..") || o.startsWith("^"))) {
-            commits = g.repo.commits(ops, MAX_COMMITS);
+        if (all.stream().anyMatch(o -> o.contains("..") || o.startsWith("^"))) {
+            commits = g.repo.commits(all, MAX_COMMITS);
         } else {
-            if (!allNamed(ops)) return MOVES_NOTHING;
+            List<String> ops = named(all);
+            if (ops.size() < all.size() && g.folders.gitChanged()) return UNNAMED;
+            if (ops.isEmpty()) return MOVES_NOTHING;
             commits = new ArrayList<>();
             for (String o : ops) commits.add(g.repo.commit(rev(o)));
         }
@@ -374,9 +448,24 @@ final class GitMoves {
         return new ArrayList<>(files);
     }
 
-    // Whether git reads each word as a commit; - is the branch before the last switch.
-    private boolean allNamed(List<String> words) {
-        return words.stream().allMatch(w -> g.repo.commit(rev(w)) != null);
+    // The words git reads as a commit; - is the branch before the last switch.
+    private List<String> named(List<String> words) {
+        return words.stream().filter(w -> g.repo.commit(rev(w)) != null).toList();
+    }
+
+    // --abort and --skip throw away what the working tree and the index changed (a conflict's files among them); --continue,
+    // --quit and the like change no file beyond what the command began with, which was checked when it began.
+    private Decision goingOn(String sub, WriteRules.GitArgs w) {
+        if (!w.flags().contains("abort") && !w.flags().contains("skip")) return MOVES_NOTHING;
+        String how = w.flags().contains("abort") ? "--abort" : "--skip";
+        return judge("git " + sub + " " + how, g.repo.dirty(false, false));
+    }
+
+    private static List<String> union(List<String> a, List<String> b) {
+        if (a == null || b == null) return null;
+        Set<String> out = new LinkedHashSet<>(a);
+        out.addAll(b);
+        return new ArrayList<>(out);
     }
 
     private static String rev(String word) {

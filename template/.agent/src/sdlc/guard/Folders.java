@@ -53,39 +53,69 @@ public final class Folders {
         forgetGit();
     }
 
-    // Whether an earlier git command of the line may change a ref, the index or the stash (pending: the command being read does),
-    // and the files the line's stash pushes took when those are all it changed (null: something else changed too).
-    private boolean gitChanged, pendingOther;
+    // What the earlier git commands of the line change (pending: the command being read): a fetch only the remote-tracking
+    // branches and FETCH_HEAD; a stash push the working tree back to HEAD and a new stash entry, holding the files listed; any other
+    // command what a commit's name means, HEAD, the index or the working tree (other), the stash too when it is a stash command.
+    enum GitChange { FETCH, STASH_PUSH, STASH_OTHER, OTHER }
+
+    private boolean fetched, moved, stashed, pushes, pendingFetch, pendingOther, pendingStash;
     private List<String> pendingPush, pushed = new ArrayList<>();
 
-    // stashPush: the files a stash push takes; null for any other change.
-    void gitWillChange(List<String> stashPush) {
-        if (stashPush == null) pendingOther = true;
-        else pendingPush = stashPush;
+    // stashPush: the files a stash push takes (null: the guard cannot list them).
+    void gitWillChange(GitChange change, List<String> stashPush) {
+        switch (change) {
+            case FETCH -> pendingFetch = true;
+            case STASH_PUSH -> {
+                if (stashPush == null) pendingStash = true;
+                else pendingPush = stashPush;
+            }
+            case STASH_OTHER -> {
+                pendingStash = true;
+                pendingOther = true;
+            }
+            case OTHER -> pendingOther = true;
+        }
     }
 
+    // An earlier git command of the line changed HEAD, a branch, the index or the working tree.
+    boolean gitMoved() {
+        return moved;
+    }
+
+    // An earlier git command of the line changed anything: a name it made may be one a later command reads.
     boolean gitChanged() {
-        return gitChanged;
+        return moved || fetched || stashed || pushes;
     }
 
-    // The files the stash pushes of the line took, when they are all of git's that changed; null otherwise.
+    boolean gitFetched() {
+        return fetched;
+    }
+
+    // The files the stash pushes of the line took, when the stash changed only by those (an empty list: it did not change);
+    // null when another stash command of the line changed it.
     List<String> onlyStashed() {
-        return gitChanged ? pushed : null;
+        return stashed ? null : pushed;
+    }
+
+    // Whether a stash push of the line came before (one that found nothing to keep too).
+    boolean stashPushed() {
+        return pushes;
     }
 
     void commandDone() {
-        if (pendingOther || pendingPush != null) {
-            gitChanged = true;
-            if (pendingOther || pushed == null) pushed = null;
-            else pushed.addAll(pendingPush);
+        fetched |= pendingFetch;
+        moved |= pendingOther;
+        stashed |= pendingStash;
+        if (pendingPush != null) {
+            pushed.addAll(pendingPush);
+            pushes = true;
         }
-        pendingOther = false;
+        pendingFetch = pendingOther = pendingStash = false;
         pendingPush = null;
     }
 
     void forgetGit() {
-        gitChanged = false;
-        pendingOther = false;
+        fetched = moved = stashed = pushes = pendingFetch = pendingOther = pendingStash = false;
         pendingPush = null;
         pushed = new ArrayList<>();
     }

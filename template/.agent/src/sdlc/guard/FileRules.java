@@ -288,7 +288,7 @@ public final class FileRules {
         if (v.isBlank()) return false;
         List<String> variants = ShellWords.braces(v);
         if (variants.size() > 1) return variants.stream().anyMatch(this::isSecretWord);
-        String path = v.replace("~", System.getProperty("user.home"));
+        String path = ShellRules.expandHome(v);
         if (isGlob(path)) {
             List<Path> hits = expandGlob(path);
             return hits == null || hits.stream().anyMatch(h -> !Files.isDirectory(h) && isSecret(h.toString()));

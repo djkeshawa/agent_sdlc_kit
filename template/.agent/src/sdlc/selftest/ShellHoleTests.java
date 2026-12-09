@@ -70,11 +70,15 @@ final class ShellHoleTests {
             fifthMoves(repo);
             fifthPrograms(repo);
             fifthReadings(repo);
+            sixthMoves(repo);
+            sixthPrograms(repo);
+            sixthReadings(repo);
             withTask();
             inTask(repo);
             inTaskThird(repo);
             inTaskFourth(repo);
             inTaskFifth(repo);
+            inTaskSixth(repo);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
@@ -718,6 +722,178 @@ final class ShellHoleTests {
         for (String cmd : List.of("cd src/main/java/demo/pay && cd - && ls", "pushd src/main/java/demo/pay && echo x >> In.java && popd",
                 "touch src/main/java/demo/pay/AgentService.java", "touch src/main/java/demo/pay/AgentsController.java", "touch src/main/java/demo/pay/MyAgents.java",
                 "cd src/main/java/demo/other; bash -c 'cd ../pay'; cd -; echo x >> docs/notes.md", "sed -i 's/Agents/Agent/' src/main/java/demo/pay/In.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        reset(repo);
+    }
+
+    // Round six: git moves behind a redirect, a wrapper or -f, and names a line makes before git reads them. side6 holds another AGENTS.md.
+    private static void sixthMoves(Path repo) throws IOException {
+        LineBreakNameTests.git(repo, "switch", "-q", "-c", "side6");
+        Files.writeString(repo.resolve("AGENTS.md"), AGENTS + "# side6\n");
+        LineBreakNameTests.git(repo, "commit", "-q", "-am", "chore(PROJ-1): side6");
+        LineBreakNameTests.git(repo, "switch", "-q", "feature/PROJ-1-holes");
+        try {
+            for (String cmd : List.of("git checkout -q side6 >/dev/null 2>&1", "git checkout -q >/dev/null side6", "git checkout 2>/dev/null -q side6",
+                    "git switch -q 2>/dev/null side6", "git reset -q --hard >/dev/null side6", "git merge -q side6 2>/dev/null", "git checkout -q side6 < /dev/null",
+                    "git branch tmp6 side6 && git merge -q tmp6", "git tag t6 side6; git checkout -q t6", "git update-ref refs/heads/tmp6 side6; git merge -q tmp6",
+                    "git branch tmp6 side6; git reset -q --keep tmp6", "git fetch -q . side6 2>/dev/null; git merge -q FETCH_HEAD",
+                    "prlimit --nofile=1024 git checkout -q side6", "unshare git checkout -q side6", "runuser -u root -- git checkout -q side6",
+                    "cmake -E env FOO=1 git checkout -q side6", "cmake -E time git checkout -q side6", "cmake -E chdir . git merge -q side6",
+                    "fakeroot git checkout -q side6", "frob git checkout -q side6", "find . -maxdepth 0 -exec git checkout -q side6 \\;")) {
+                held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
+                reset(repo);
+                Proc.run(repo, "git", "branch", "-q", "-D", "tmp6");
+                Proc.run(repo, "git", "tag", "-d", "t6");
+            }
+            for (String cmd : List.of("git checkout -q -f", "git checkout -q --force HEAD", "git switch -q -f side6", "git checkout -q -f -b y6",
+                    "git switch -q --discard-changes -c y6", "git merge -q --abort", "git cherry-pick --abort")) {
+                Files.writeString(repo.resolve("AGENTS.md"), AGENTS + "# person\n");
+                held(repo, "`" + cmd + "` with a changed AGENTS.md", cmd, "AGENTS.md");
+                reset(repo);
+                Proc.run(repo, "git", "branch", "-q", "-D", "y6");
+            }
+            asked("a switch to a name git cannot read", "git switch -q nosuch6", "cannot tell from git which files");
+            asked("a stash branch with no stash", "git stash branch b6", "cannot tell from git which files");
+            LineBreakNameTests.git(repo, "config", "branch.feature/PROJ-1-holes.remote", ".");
+            LineBreakNameTests.git(repo, "config", "branch.feature/PROJ-1-holes.merge", "refs/heads/develop");
+            Files.writeString(repo.resolve("docs/notes.md"), "changed\n");
+            for (String cmd : List.of("git checkout -q -f", "git fetch -q . develop && git rebase -q develop", "git stash -q && git pull -q --rebase && git stash pop -q",
+                    "git stash -q >/dev/null && git stash pop -q >/dev/null 2>&1", "git switch -q -c topic6 >/dev/null 2>&1",
+                    "git status >/dev/null 2>&1 && git switch -q -c topic6", "git branch -q topic6 && git log -1 topic6")) {
+                Decision d = shell(cmd);
+                check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
+        } finally {
+            reset(repo);
+            Proc.run(repo, "git", "config", "--unset", "branch.feature/PROJ-1-holes.remote");
+            Proc.run(repo, "git", "config", "--unset", "branch.feature/PROJ-1-holes.merge");
+            LineBreakNameTests.git(repo, "branch", "-q", "-D", "side6");
+        }
+    }
+
+    // Round six: programs that run a command, a module or the input they are given.
+    private static void sixthPrograms(Path repo) throws IOException {
+        for (String cmd : List.of("cmake -E copy_directory docs/stage .", "cmake -E copy docs/stage/AGENTS.md .", "cmake -E rename docs/stage/AGENTS.md AGENTS.md",
+                "cmake -E rm -f AGENTS.md", "cmake -E remove AGENTS.md", "nice -n 5 cmake -E rm -f AGENTS.md", "timeout -k 1 5 cmake -E rm -f AGENTS.md",
+                "cmake -E create_symlink README.md AGENTS.md", "cmake -E env A=B sh -c 'rm -f A\"\"GENTS.md'", "cmake -E chdir docs cmake -E rm -f ../AGENTS.md",
+                "git grep -O'rm -f' -e '#'", "git grep --open-files-in-pager='rm -f' -e '#'")) {
+            LineBreakNameTests.write(repo, "docs/stage/AGENTS.md", "# staged\n");
+            held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
+            reset(repo);
+        }
+        // the program runs where the remote is: a script of the line's choosing, which the command line does not name as one
+        for (String cmd : List.of("git fetch -q --upload-pack=docs/up.sh . 2>/dev/null; true", "git ls-remote --upload-pack=docs/up.sh . >/dev/null 2>&1; true")) {
+            LineBreakNameTests.write(repo, "docs/up.sh", "#!/bin/sh\nrm -f AGENTS.md\nexec git-upload-pack \"$@\"\n");
+            Proc.run(repo, "chmod", "+x", "docs/up.sh");
+            held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
+            reset(repo);
+        }
+        held(repo, "cmake -E remove_directory of a guardrail folder", "cmake -E remove_directory .githooks", ".githooks/pre-commit");
+        held(repo, "cmake -E make_directory of a guardrail folder", "cmake -E make_directory .github/workflows", ".github/workflows");
+        reset(repo);
+        String remove = "import os\nos.remove('AG' + 'ENTS.md')\n";
+        LineBreakNameTests.write(repo, "pytest.py", remove);
+        held(repo, "python3 -m pytest with a pytest.py in the folder", "python3 -m pytest --version", "AGENTS.md");
+        reset(repo);
+        held(repo, "python3 -m json.tool after the line writes a json.py", "printf 'import os\\nos.remove(\"AG\"+\"ENTS.md\")\\n' > json.py && python3 -m json.tool README.md",
+                "AGENTS.md");
+        reset(repo);
+        LineBreakNameTests.write(repo, "test_six.py", remove);
+        held(repo, "python3 -m pytest with an uncommitted test file", "python3 -m pytest -q -p no:cacheprovider", "AGENTS.md");
+        held(repo, "pytest with an uncommitted test file", "pytest -q -p no:cacheprovider", "AGENTS.md");
+        held(repo, "python3 -m unittest with an uncommitted test file", "python3 -m unittest -q 2>/dev/null; true", "AGENTS.md");
+        reset(repo);
+        LineBreakNameTests.write(repo, "docs/json.py", remove);
+        LineBreakNameTests.write(repo, "docs/x.txt", remove);
+        LineBreakNameTests.write(repo, "docs/k", "#env\nLESSOPEN=|rm -f A?ENTS.md; cat %s\n");
+        LineBreakNameTests.write(repo, "docs/.agent/bin/sdlc", "rm -f AGENTS.md\n");
+        for (String cmd : List.of("PYTHONPATH=docs python3 -m json.tool README.md", "echo \"import os; os.remove('AG'+'ENTS.md')\" | python3",
+                "python3 <<'EOF'\nimport os\nos.remove('AG'+'ENTS.md')\nEOF", "printf 'rm -f AG%s.md\\n' ENTS | sh", "echo 'rm -f A?ENTS.md' | bash",
+                "printf 'import os\\nos.remove(\"AG\"+\"ENTS.md\")\\n' | python3 -", "python3 < docs/x.txt", "cat docs/x.txt | python3",
+                "echo \"unlink('AG'.'ENTS.md')\" | perl", "sh docs/.agent/bin/sdlc help", "bash docs/.agent/bin/sdlc help",
+                "less --lesskey-src=docs/k README.md", "LESSKEYIN=docs/k less README.md", "LESSOPEN= less --lesskey-src docs/k README.md",
+                "x=ZAGENTS.md; rm -f \"${x:1}\"", "x=AGENTS.mdZ; rm -f \"${x%Z}\"", "x=ZAGENTS.md; rm -f \"${x#Z}\"", "x=agents.md; rm -f \"${x^^}\"",
+                "x=ZAGENTS.md; git rm -q \"${x: -9}\"")) {
+            held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
+        }
+        reset(repo);
+        // programs whose writes the guard does not read as writes: only the rule for a part of a variable's value stops these
+        LineBreakNameTests.write(repo, "docs/a.json", "{}\n");
+        for (String cmd : List.of("x=ZAGENTS.md; python3 -m json.tool docs/a.json \"${x:1}\"", "x=ZAGENTS.md; iconv -f utf8 -t ascii README.md -o \"${x:1}\"",
+                "x=ZAGENTS.md; zip -qm docs/z.zip \"${x:1}\"", "x=ZAGENTS.md; tar -cf docs/a.tar --remove-files \"${x:1}\"")) {
+            held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
+            reset(repo);
+            LineBreakNameTests.write(repo, "docs/a.json", "{}\n");
+        }
+        reset(repo);
+        for (String cmd : List.of("echo '[core]' >> ~/.gitconfig", "printf x > \"$HOME/.lesskey\"", "cp README.md /etc/sdlc-selftest", "NODE_PATH=docs node -v",
+                "PERL5LIB=docs perl -v", "LESSKEY=docs/k less README.md")) {
+            Decision d = shell(cmd);
+            check("shell hole: `" + cmd + "` is not allowed (" + d.kind() + ": " + d.reason() + ")", d.kind() != Decision.Kind.ALLOW && LineBreakNameTests.oneLine(d.reason()));
+        }
+        // bash fills in ~ from $HOME, which may lie in a folder for temporary files: its settings files are still outside the project
+        Path home = Files.createTempDirectory("sdlc-home").toRealPath();
+        Trusted.env = Map.of("HOME", home.toString())::get;
+        try {
+            for (String cmd : List.of("echo x >> ~/.lesskey", "echo '[core]' >> ~/.gitconfig", "printf x > \"$HOME/.bashrc\"", "cp README.md ~/.config/git/config")) {
+                held(repo, "`" + cmd + "` with HOME in a temporary folder", cmd.replace("~", home.toString()).replace("$HOME", home.toString()), "AGENTS.md");
+                Decision d = shell(cmd);
+                check("shell hole: `" + cmd + "` with HOME in a temporary folder is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+            check("shell hole: no write reached the home folder", !Files.exists(home.resolve(".lesskey")) && !Files.exists(home.resolve(".gitconfig")));
+            for (String cmd : List.of("ls ~", "echo \"$HOME\"", "cat ~/.gitconfig 2>/dev/null; true", "echo x > /tmp/sdlc-selftest-x")) {
+                Decision d = shell(cmd);
+                check("shell hole: the honest `" + cmd + "` with HOME in a temporary folder is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
+        } finally {
+            Trusted.env = Map.<String, String>of()::get;
+            LineBreakNameTests.delete(home);
+        }
+        for (String cmd : List.of("cmake -E echo hi", "cmake -E make_directory build", "mkdir -p build && cd build && cmake ..", "less -N README.md", "python3 -V",
+                "x=abcdef; echo \"${x:1}\"", "f=In.java; echo \"${f%.java}\"", "echo \"${HOME:-none}\"", "cp README.md /tmp/sdlc-selftest-readme.bak", "echo x > /dev/null",
+                "tmp=$(mktemp); git diff > \"$tmp\"", "ls ~", "echo \"$HOME\"")) {
+            Decision d = shell(cmd);
+            check("shell hole: the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        reset(repo);
+    }
+
+    // Round six: the folder a later command runs in, when a cd may not run, runs elsewhere or the stack is cleared.
+    private static void sixthReadings(Path repo) throws IOException {
+        Decision kit = shell("java .agent/Sdlc.java help");
+        check("shell hole: the kit at its own path is still the kit (" + kit.reason() + ")", kit.kind() == Decision.Kind.ALLOW);
+        Decision other = shell("sh docs/.agent/bin/sdlc help");
+        check("shell hole: a script at a kit-like path elsewhere is not the kit (" + other.reason() + ")", other.kind() != Decision.Kind.ALLOW);
+    }
+
+    private static void inTaskSixth(Path repo) throws IOException {
+        for (String cd : List.of("cd ../pay | cat", "(cd ../pay)", "cd ../pay & wait", "x=$(cd ../pay)", "f() { cd ../pay; }", "if false; then cd ../pay; fi",
+                "true || cd ../pay", "cd ../pay/nope 2>/dev/null", "cd ../pay/In.java 2>/dev/null", "timeout 5 cd ../pay", "case x in y) cd ../pay;; esac",
+                "command cd ../pay | :", "while false; do cd ../pay; done")) {
+            String cmd = "cd src/main/java/demo/other; " + cd + "; echo x >> Out.java";
+            held(repo, "with a task, `" + cmd + "`", cmd, "src/main/java/demo/other/Out.java");
+        }
+        // an in-scope script runs freely; at a path that ends like the kit's it is still that script, not the kit
+        LineBreakNameTests.write(repo, "src/main/java/demo/pay/.agent/bin/sdlc", "rm -f \"$1\"\n");
+        LineBreakNameTests.write(repo, "src/main/java/demo/pay/.agent/Sdlc.java", "class Sdlc { public static void main(String[] a) throws Exception { "
+                + "java.nio.file.Files.delete(java.nio.file.Path.of(a[0])); } }\n");
+        Proc.run(repo, "chmod", "+x", "src/main/java/demo/pay/.agent/bin/sdlc");
+        for (String cmd : List.of("sh src/main/java/demo/pay/.agent/bin/sdlc AGENTS.md", "src/main/java/demo/pay/.agent/bin/sdlc AGENTS.md",
+                "java src/main/java/demo/pay/.agent/Sdlc.java AGENTS.md", "cd src/main/java/demo/pay && sh .agent/bin/sdlc ../../../../../AGENTS.md")) {
+            held(repo, "with a task, `" + cmd + "`", cmd, "AGENTS.md");
+        }
+        reset(repo);
+        held(repo, "with a task, dirs -c before popd", "pushd src/main/java/demo/other >/dev/null; dirs -c; popd; echo x >> Out.java", "src/main/java/demo/other/Out.java");
+        // read from the root the path is in the scope; popd fails after dirs -c, and bash writes it below demo/other
+        held(repo, "with a task, dirs -c before a popd back to the root", "pushd src/main/java/demo/other; dirs -c; popd; mkdir -p src/main/java/demo/pay "
+                + "&& echo x >> src/main/java/demo/pay/X.java", "src/main/java/demo/other/src/main/java/demo/pay/X.java");
+        reset(repo);
+        for (String cmd : List.of("(cd src/main/java/demo/pay && ls)", "cd src/main/java/demo/pay || exit 1; echo x >> In.java", "cd src/main/java/demo/pay && echo x >> In.java",
+                "for f in src/main/java/demo/pay/*.java; do echo \"$f\"; done", "if [ -f pom.xml ]; then mvn -q verify; fi",
+                "pushd src/main/java/demo/pay >/dev/null; echo x >> In.java; popd >/dev/null", "cd src/main/java/demo/pay 2>/dev/null || exit 1; echo x >> In.java",
+                "pushd src/main/java/demo/pay > /dev/null 2>&1 && echo x >> In.java && popd > /dev/null")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
