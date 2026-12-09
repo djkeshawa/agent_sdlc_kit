@@ -203,9 +203,13 @@ final class VerifyRunTests {
         git(repo, "config", "core.autocrlf", "true");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean autocrlf = code == 0;
+        // git takes yes, on and 1 for true too.
+        git(repo, "config", "core.autocrlf", "yes");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        autocrlf &= code == 0;
         git(repo, "config", "--unset", "core.autocrlf");
         write(repo, IN, "package demo.pay;\nclass In { int a; }\n");
-        check("verify run: pre-push blocks CRLF over a commit of LF, and takes it where the user's core.autocrlf stores LF (" + err.strip() + ")",
+        check("verify run: pre-push blocks CRLF over a commit of LF, and takes it where the user's core.autocrlf (true, or yes) stores LF (" + err.strip() + ")",
                 crlfSeen && autocrlf);
         // A Git LFS pointer in the commit counts only where .gitattributes gives the file filter=lfs, and only with its size.
         String real = "real text\n";
@@ -278,7 +282,15 @@ final class VerifyRunTests {
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         dropped &= code == 1 && err.contains("res/v.txt (git drops the text in its $Id$ on commit)");
-        Files.writeString(repo.resolve("res/v.txt"), checkedOut);
+        // Edited and committed: the work tree keeps the $Id$ of the blob it was checked out from, a blob git holds.
+        Files.writeString(repo.resolve("res/v.txt"), checkedOut + "more\n");
+        commit(repo, "chore(PAY-2): ident edited");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean identEdited = code == 0 && Files.readString(repo.resolve("res/v.txt")).startsWith(checkedOut);
+        String identEditedMessage = err.strip();
+        Files.delete(repo.resolve("res/v.txt"));
+        git(repo, "checkout", "-q", "--", "res/v.txt");
         write(repo, "res/s.txt", "plain\n");
         commit(repo, "chore(PAY-2): a file with a clean filter");
         String sealed = sdlc.util.Proc.runWithInput(repo, "sealed\n", 30, "git", "hash-object", "-w", "--stdin").out().strip();
@@ -302,6 +314,8 @@ final class VerifyRunTests {
                 + filtered + " / " + err.strip() + ")", ident && filter && ignored);
         check("verify run: pre-push blocks a file whose $Id$ holds text git drops on commit, another hash than the blob's too, which the build read ("
                 + droppedMessage + ")", dropped);
+        check("verify run: pre-push takes a file git's ident turns, edited and committed, whose $Id$ still names the blob it was checked out from ("
+                + identEditedMessage + ")", identEdited);
         // Files beyond a link to a folder are read by name: one changed there is not the commit's.
         boolean linked = true;
         try {
@@ -342,11 +356,30 @@ final class VerifyRunTests {
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean takenIn = !rules || code == 1 && err.contains("docs/far.md differ");
+        // Sparse checkout on, but no rules file: nothing says the file is left out.
+        Files.delete(repo.resolve(".git/info/sparse-checkout"));
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        takenIn &= code == 1 && err.contains("docs/far.md differ");
         Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/docs/far.md\n");
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean sparse = code == 0;
         String sparseMessage = err.strip();
+        // Cone mode (git sparse-checkout set --cone): its rules are folders, which take the file in or leave it out.
+        git(repo, "config", "core.sparseCheckoutCone", "true");
+        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/*/\n/src/\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean cone = !rules || code == 0;
+        String coneMessage = err.strip();
+        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/*/\n/docs/\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean coneIn = !rules || code == 1 && err.contains("docs/far.md differ");
+        git(repo, "config", "--unset", "core.sparseCheckoutCone");
+        check("verify run: pre-push takes a commit from a cone sparse checkout that leaves the file out, and blocks one whose cone takes it in ("
+                + coneMessage + ")", cone && coneIn);
         git(repo, "config", "--unset", "core.sparseCheckout");
         Files.delete(repo.resolve(".git/info/sparse-checkout"));
         check("verify run: pre-push blocks a deleted file whose skip-worktree bit no sparse checkout set, or whose rules take it in (" + bitMessage + ")",
@@ -460,6 +493,9 @@ final class VerifyRunTests {
         String develop = sdlc.util.Proc.run(repo, "git", "rev-parse", "refs/remotes/origin/develop").out().strip();
         Path lib = repo.resolve("lib");
         git(repo, "init", "-q", "-b", "main", "lib");
+        // As in the repository: a git-lfs filter of the system config whose program is not on the PATH would stop git add.
+        for (String key : java.util.List.of("process", "clean", "smudge")) git(lib, "config", "filter.lfs." + key, "");
+        git(lib, "config", "filter.lfs.required", "false");
         Path nest = lib.resolve("nest");
         git(lib, "init", "-q", "-b", "main", "nest");
         write(nest, "N.txt", "nested\n");
@@ -549,6 +585,83 @@ final class VerifyRunTests {
         if (odd) sdlc.util.Proc.run(lib, "sh", "-c", "rm -f \"n$(printf '\\377').txt\"");
         check("verify run: reading a submodule runs no clean filter of its config, and a name it cannot spell does not hold the print still",
                 noProgram && quiet.equals(base) && (!odd || !withOdd.equals(nextToIt) && !nextToIt.startsWith("unknown")));
+        // verify.ignore names a file in a submodule by its name in the repository.
+        String yml = Files.readString(repo.resolve(".agent/sdlc.yml"));
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), yml + "verify:\n  ignore: [\"lib/Gen.java\"]\n");
+        Ctx.init(repo);
+        String ignoredBase = Verify.fingerprint();
+        write(lib, "Gen.java", "class Gen {}\n");
+        String ignoredGen = Verify.fingerprint();
+        write(lib, "Kept.java", "class Kept {}\n");
+        String keptGen = Verify.fingerprint();
+        Files.delete(lib.resolve("Gen.java"));
+        Files.delete(lib.resolve("Kept.java"));
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), yml);
+        Ctx.init(repo);
+        check("verify run: verify.ignore leaves out a file in a submodule by its name in the repository, and nothing else there",
+                ignoredGen.equals(ignoredBase) && !keptGen.equals(ignoredGen) && !keptGen.startsWith("unknown"));
+        // A file staged in the submodule's own index, not committed there, is no file of its commit.
+        write(lib, "notes.txt", "staged only\n");
+        git(lib, "add", "notes.txt");
+        String stagedOnly = Verify.fingerprint();
+        git(lib, "rm", "-q", "--cached", "notes.txt");
+        Files.delete(lib.resolve("notes.txt"));
+        // The submodule's own core.fileMode false (a file system with no executable bit) and core.autocrlf spelled yes (CRLF in its work
+        // tree) are read as its git reads them: neither moves the print of an untouched submodule.
+        boolean posix = java.io.File.separatorChar == '/';
+        git(lib, "config", "core.fileMode", "false");
+        if (posix) lib.resolve("Lib.java").toFile().setExecutable(true);
+        String modeless = Verify.fingerprint();
+        if (posix) lib.resolve("Lib.java").toFile().setExecutable(false, false);
+        git(lib, "config", "--unset", "core.fileMode");
+        git(lib, "config", "core.autocrlf", "yes");
+        Files.writeString(lib.resolve("Lib.java"), "class Lib { int a; }\r\n");
+        String crlf = Verify.fingerprint();
+        git(lib, "config", "--unset", "core.autocrlf");
+        git(lib, "checkout", "-q", "--", "Lib.java");
+        check("verify run: a file only staged in a submodule moves the print, its core.fileMode false and core.autocrlf yes do not ("
+                + stagedOnly.equals(base) + " " + modeless.equals(base) + " " + crlf.equals(base) + " " + base.equals(Verify.fingerprint()) + ")",
+                !stagedOnly.equals(base) && !stagedOnly.startsWith("unknown") && modeless.equals(base) && crlf.equals(base) && base.equals(Verify.fingerprint()));
+        // A Git LFS file in a submodule: its commit holds a pointer, its work tree the bytes the pointer names; other bytes move the print.
+        String bytes = "large file\n";
+        String oid = java.util.HexFormat.of().formatHex(sha256(bytes.getBytes(StandardCharsets.UTF_8)));
+        write(lib, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+        write(lib, "big.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:" + oid + "\nsize " + bytes.length() + "\n");
+        git(lib, "add", ".gitattributes", "big.bin");
+        staged(lib, "lfs");
+        String lfsCommit = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
+        git(repo, "update-index", "--cacheinfo", "160000," + lfsCommit + ",lib");
+        staged(repo, "chore(PAY-4): the lib with a large file");
+        write(lib, "big.bin", bytes);
+        main(repo, "", "verify");
+        String lfs = Verify.fingerprint();
+        String lfsBase = String.valueOf(Verify.last().get("fingerprint"));
+        write(lib, "big.bin", "other bytes\n");
+        String lfsOther = Verify.fingerprint();
+        write(lib, "big.bin", bytes);
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean lfsPush = code == 0;
+        String lfsMessage = err.strip();
+        git(lib, "checkout", "-q", "--", "big.bin");
+        git(lib, "checkout", "-q", good);
+        git(repo, "update-index", "--cacheinfo", "160000," + good + ",lib");
+        staged(repo, "chore(PAY-4): the lib without the large file");
+        main(repo, "", "verify");
+        check("verify run: a Git LFS file in a submodule that holds the bytes its pointer names counts as its commit, other bytes do not ("
+                + lfsMessage + ")", lfs.equals(lfsBase) && !lfs.startsWith("unknown") && lfsPush && !lfsOther.equals(lfs) && !lfsOther.startsWith("unknown"));
+        base = Verify.fingerprint();
+        // A folder in the submodule its git cannot open: the print cannot be made, and the reason names the folder.
+        Path shut = lib.resolve("vol");
+        Files.createDirectories(shut);
+        write(shut, "db.dat", "x\n");
+        boolean closed = posix && shut.toFile().setReadable(false, false) && shut.toFile().setExecutable(false, false) && !Files.isReadable(shut.resolve("db.dat"));
+        sdlc.workflow.Fingerprint.Print shutPrint = closed ? sdlc.workflow.Fingerprint.make(60) : null;
+        shut.toFile().setReadable(true, false);
+        shut.toFile().setExecutable(true, false);
+        delete(shut);
+        check("verify run: a folder in a submodule that git cannot open makes no print, and the reason names it ("
+                + (shutPrint == null ? "not run: the folder stays readable here" : shutPrint.problem()) + ")",
+                shutPrint == null || !shutPrint.known() && shutPrint.problem().contains("lib/vol"));
         // pre-push: the submodule's commit is broken and the fix sits in its work tree behind assume-unchanged; a checkout moved.
         write(lib, "Lib.java", "class Lib { BROKEN }\n");
         git(lib, "add", "Lib.java");
@@ -580,10 +693,33 @@ final class VerifyRunTests {
         // pre-push would build again where the print moved with the commit: the build that verify ran still counts.
         check("verify run: pre-push takes a submodule pointer committed after verify to the commit checked out in it, without a new build ("
                 + err.strip() + ")", code == 0 && built.equals(String.valueOf(Verify.last().get("at"))));
+        // A submodule moved to another commit and the move staged, then committed, in the repository: Stop looks.
+        main(repo, hook, "hook", "stop");
+        boolean bumpCalm = code == 0 && out.isEmpty();
+        git(lib, "checkout", "-q", bad);
+        git(repo, "update-index", "--cacheinfo", "160000," + bad + ",lib");
+        main(repo, hook, "hook", "stop");
+        boolean stagedMove = code == 0 && out.contains("block");
+        Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        staged(repo, "chore(PAY-4): the lib moved again");
+        main(repo, hook, "hook", "stop");
+        boolean committedMove = code == 0 && out.contains("block");
+        Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        git(lib, "checkout", "-q", good);
+        check("verify run: Stop looks at a submodule moved to another commit whose move is staged, then committed, in the repository",
+                bumpCalm && stagedMove && committedMove);
         git(repo, "switch", "-q", BRANCH);
         git(repo, "branch", "-q", "-D", "feature/PAY-4-lib");
         git(repo, "update-ref", "refs/remotes/origin/develop", develop);
         delete(lib);
+    }
+
+    private static byte[] sha256(byte[] bytes) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     // A commit of the index as it stands, without adding the work tree.

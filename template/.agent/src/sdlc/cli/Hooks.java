@@ -147,10 +147,10 @@ public final class Hooks {
 
     static int stop(HookFormat format, Sync sync) {
         syncQuietly(sync);
-        boolean code = hasCodeChanges();
         // The user's git status hides an untracked code file their excludes name, and names a changed submodule outside paths.code by
         // its folder alone; the print counts both, so Stop looks at them too.
         sdlc.workflow.Fingerprint.Print p = Verify.print();
+        boolean code = hasCodeChanges(p);
         // A print that cannot be made counts as a change: nothing shows the build is current.
         if (!code && p.known() && p.hidden().isEmpty()) return 0;
         if (p.known() && p.hash().equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
@@ -170,12 +170,14 @@ public final class Hooks {
         return 0;
     }
 
-    // Code, a file the build reads whatever the user's excludes say (a build file, paths.ask), or a file that tells git what is a file
-    // and how its bytes are turned (.gitignore, .gitattributes, .gitmodules) changed on the branch.
-    private static boolean hasCodeChanges() {
+    // Code, a file the build reads whatever the user's excludes say (a build file, paths.ask), a file that tells git what is a file
+    // and how its bytes are turned (.gitignore, .gitattributes, .gitmodules), or a submodule (moved to another commit, staged or
+    // committed) changed on the branch.
+    private static boolean hasCodeChanges(sdlc.workflow.Fingerprint.Print p) {
         List<String> code = Ctx.cfg.list("paths.code");
         return Git.branchFiles().stream().anyMatch(f -> Glob.any(code, f) || sdlc.workflow.Fingerprint.read(f)
-                || f.matches("(.*/)?\\.git(ignore|attributes|modules)"));
+                || f.matches("(.*/)?\\.git(ignore|attributes|modules)")
+                || p.lines().getOrDefault(f.getBytes(java.nio.charset.StandardCharsets.UTF_8), "").startsWith("160000 "));
     }
 
     private static void syncQuietly(Sync sync) {

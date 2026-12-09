@@ -403,11 +403,31 @@ final class FingerprintTests {
         write(repo, "tools/env/pyvenv.cfg", "home = /usr/bin\n");
         write(repo, "tools/env/lib/python3.13/site-packages/pip/__init__.py", "x = 1\n");
         String named = Verify.fingerprint();
+        // A pyvenv.cfg anyone can write is no venv: beside a .gitignore of other rules, or in a folder of paths.code, what it hides counts.
+        write(repo, PAY + "fake/pyvenv.cfg", "");
+        write(repo, PAY + "fake/.gitignore", "*\n");
+        String fakeBare = Verify.fingerprint();
+        write(repo, PAY + "fake/F.java", "class F {}\n");
+        String fakeCode = Verify.fingerprint();
+        write(repo, "tools/odd/pyvenv.cfg", "");
+        write(repo, "tools/odd/.gitignore", "O.java\npyvenv.cfg\n.gitignore\n");
+        String oddBare = Verify.fingerprint();
+        write(repo, "tools/odd/O.java", "class O {}\n");
+        String oddRules = Verify.fingerprint();
+        delete(repo.resolve(PAY + "fake"));
+        delete(repo.resolve("tools/odd"));
+        check("fingerprint: a pyvenv.cfg in a folder of paths.code, or beside a .gitignore of other rules than *, hides nothing from it (" + fakeBare.equals(fakeCode) + " " + oddBare.equals(oddRules) + ")",
+                !fakeBare.equals(fakeCode) && !oddBare.equals(oddRules) && !fakeCode.startsWith("unknown") && !oddRules.startsWith("unknown"));
         // A folder that an untracked .gitignore hides whole: the files in it count, also where its name is no UTF-8.
         write(repo, PAY + "veil/.gitignore", ".gitignore\ngen*/\n");
         String bare = Verify.fingerprint();
         write(repo, PAY + "veil/gen/G.java", "class G {}\n");
         String folder = Verify.fingerprint();
+        // Deeper in such a folder, and in one whose name holds a glob's characters.
+        write(repo, PAY + "veil/gen/sub/D.java", "class D {}\n");
+        String deeper = Verify.fingerprint();
+        write(repo, PAY + "veil/gen[x]/K.java", "class K {}\n");
+        String globbed = Verify.fingerprint();
         boolean odd = !posix || System.getProperty("os.name").startsWith("Mac")
                 || sh(repo.resolve(PAY + "veil"), "mkdir \"gen$(printf '\\377')\" && printf 'class H {}' > \"gen$(printf '\\377')/H.java\"");
         String oddFolder = Verify.fingerprint();
@@ -417,8 +437,8 @@ final class FingerprintTests {
         check("fingerprint: an untracked .gitignore hides no source file from it, and a .venv with its own .gitignore of * leaves it as it was",
                 !veiled.equals(made) && !made.equals(edited) && edited.equals(venv) && !venv.startsWith("unknown"));
         check("fingerprint: a Python virtual environment of any name leaves it as it was (" + named.equals(venv) + ")", named.equals(venv));
-        check("fingerprint: the files of a folder an untracked .gitignore hides whole count, one whose name is no UTF-8 too",
-                !bare.equals(folder) && !bare.startsWith("unknown") && odd && (!posix || System.getProperty("os.name").startsWith("Mac") || !oddFolder.equals(folder))
+        check("fingerprint: the files of a folder an untracked .gitignore hides whole count, deeper in it, in one named with [ ], and one whose name is no UTF-8 too",
+                !folder.equals(deeper) && !deeper.equals(globbed) && !globbed.startsWith("unknown") && !bare.equals(folder) && !bare.startsWith("unknown") && odd && (!posix || System.getProperty("os.name").startsWith("Mac") || !oddFolder.equals(folder))
                         && !oddFolder.startsWith("unknown"));
     }
 
@@ -731,7 +751,7 @@ final class FingerprintTests {
         long millis = (System.nanoTime() - start) / 1_000_000;
         Proc.watch(null);
         check("fingerprint: 3000 files left out by a sparse checkout cost no git run each (" + runs.size() + " runs, " + fullRuns + " with them there, " + millis
-                + " ms)", runs.size() <= fullRuns + 3 && runs.size() <= 10 && millis < 15000 && sparse.equals(Verify.fingerprint()));
+                + " ms)", runs.size() <= fullRuns + 4 && runs.size() <= 11 && millis < 15000 && sparse.equals(Verify.fingerprint()));
         write(repo, PAY + "In.java", "package demo.pay;\nclass In { int sparse; }\n");
         String changed = Verify.fingerprint();
         git(repo, "checkout", "-q", "--", "src");
