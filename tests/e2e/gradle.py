@@ -454,7 +454,9 @@ def witness_checks(wanted, work, build, env, java, show):
          "the witness: a fix with a test that fails before it and passes after it is sensitive, in 2 of 2 runs", 0,
          ["  1 fails before the change and passes after it, in 2 of 2 runs\n" + FILE + "        halves\n",
           "  1 test that was already in the edited files passes before and after (not counted)",
-          "and tests of Gradle test tasks other than test (such as an integration test task)"], QUIET)
+          "and tests of Gradle test tasks other than test (such as an integration test task)",
+          "  - whether the tests execute the lines the change touches\n  - the changed files of code in Gradle builds (src/main/java/demo/Calc.java): not measured: "
+          "this version measures the lines of Maven builds only\n"], QUIET + ("Lines of the change that JaCoCo",))
 
     said(shape("trivial", {MAIN: BROKEN, TEST: j5(ZERO)},
                {MAIN: FIXED, TEST: j5(ZERO + "    @Test void idle() { assertTrue(true); }\n"), "src/test/kotlin/demo/CalcKtTest.kt": "package demo\nclass CalcKtTest\n"}),
