@@ -67,6 +67,8 @@ final class VerifyRunTests {
             stop(repo);
             messages(repo);
             push(repo);
+            shapes(repo);
+            hidden(repo);
         } finally {
             sdlc.core.Trusted.env = System::getenv;
             Verify.gitSeconds = savedSeconds;
@@ -156,6 +158,199 @@ final class VerifyRunTests {
         write(repo, LOGO, "logo bytes\n");
         check("verify run: pre-push blocks an LFS file whose bytes are not those its pointer names (" + err.strip() + ")",
                 again && code == 1 && err.contains("is not what verify built: " + LOGO + " differ"));
+    }
+
+    // The shapes of a pushed commit that is or is not what verify built, each from a verified work tree that is HEAD.
+    private static void shapes(Path repo) throws IOException {
+        main(repo, "", "verify");
+        boolean ready = code == 0;
+        // A pushed commit that is not HEAD: another branch, or a force push of an older commit.
+        String older = sdlc.util.Proc.run(repo, "git", "rev-parse", "HEAD~1").out().strip();
+        main(repo, refs(older), "git-hook", "pre-push", "origin");
+        check("verify run: pre-push compares the pushed commit, not HEAD: an older commit is not what verify built (" + err.strip() + ")",
+                ready && code == 1 && err.contains("is not what verify built: src/main/java/demo/pay/New.java differ"));
+        // The executable bit: read where the user's git reads it, not where core.fileMode is false (Windows, NTFS or vfat mounts).
+        Path in = repo.resolve(IN);
+        boolean posix = true;
+        try {
+            Files.setPosixFilePermissions(in, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        } catch (UnsupportedOperationException e) {
+            posix = false;
+        }
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean modeSeen = code == 1 && err.contains(IN + " differ");
+        git(repo, "config", "core.fileMode", "false");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean modeless = code == 0;
+        git(repo, "config", "--unset", "core.fileMode");
+        if (posix) Files.setPosixFilePermissions(in, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        check("verify run: pre-push blocks a commit without the executable bit the build saw, and takes it where core.fileMode is false",
+                !posix || modeSeen && modeless);
+        // Line ends: CRLF in the work tree and LF in the commit, taken only where the user's git stores them so (core.autocrlf).
+        write(repo, IN, "package demo.pay;\r\nclass In { int a; }\r\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean crlfSeen = code == 1 && err.contains(IN + " differ");
+        git(repo, "config", "core.autocrlf", "true");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean autocrlf = code == 0;
+        git(repo, "config", "--unset", "core.autocrlf");
+        write(repo, IN, "package demo.pay;\nclass In { int a; }\n");
+        check("verify run: pre-push blocks CRLF over a commit of LF, and takes it where the user's core.autocrlf stores LF (" + err.strip() + ")",
+                crlfSeen && autocrlf);
+        // A Git LFS pointer in the commit counts only where .gitattributes gives the file filter=lfs, and only with its size.
+        String real = "real text\n";
+        String pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + Verify.sha256(real) + "\nsize " + real.length() + "\n";
+        write(repo, "docs/a.txt", pointer);
+        commit(repo, "docs(PAY-2): a pointer for a file git-lfs does not manage");
+        write(repo, "docs/a.txt", real);
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean fake = code == 1 && err.contains("docs/a.txt differ");
+        git(repo, "rm", "-q", "-f", "docs/a.txt");
+        commit(repo, "docs(PAY-2): no pointer");
+        write(repo, LOGO, "logo bytes\n");
+        String wrong = "version https://git-lfs.github.com/spec/v1\noid sha256:" + LOGO_SHA + "\nsize 12\n";
+        git(repo, "update-index", "--no-skip-worktree", LOGO);
+        write(repo, LOGO, wrong);
+        git(repo, "add", LOGO);
+        staged(repo, "chore(PAY-2): a pointer of the wrong size");
+        git(repo, "update-index", "--skip-worktree", LOGO);
+        write(repo, LOGO, "logo bytes\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean size = code == 1 && err.contains(LOGO + " differ");
+        git(repo, "update-index", "--no-skip-worktree", LOGO);
+        write(repo, LOGO, "version https://git-lfs.github.com/spec/v1\noid sha256:" + LOGO_SHA + "\nsize 11\n");
+        git(repo, "add", LOGO);
+        staged(repo, "chore(PAY-2): the pointer of the right size");
+        git(repo, "update-index", "--skip-worktree", LOGO);
+        write(repo, LOGO, "logo bytes\n");
+        check("verify run: pre-push blocks a Git LFS pointer of a file .gitattributes gives no filter=lfs, and one of the wrong size",
+                fake && size);
+        // A .gitattributes the commit does not hold turns no bytes: an untracked one would make CRLF pass for the commit's LF.
+        write(repo, "res/e.txt", "line\n");
+        commit(repo, "test(PAY-2): expected text");
+        write(repo, "res/e.txt", "line\r\n");
+        write(repo, "res/.gitattributes", "* text\n");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean stray = code == 1 && err.contains("res/e.txt (read with res/.gitattributes");
+        Files.delete(repo.resolve("res/.gitattributes"));
+        write(repo, "res/e.txt", "line\n");
+        check("verify run: pre-push blocks a file whose line ends only an untracked .gitattributes turns (" + err.strip() + ")", stray);
+        // git's own conversions count (ident); a clean filter is a program it never runs, and the message says what to do.
+        Files.writeString(repo.resolve(".gitattributes"), Files.readString(repo.resolve(".gitattributes")) + "res/v.txt ident\nres/s.txt filter=secret\n");
+        write(repo, "res/v.txt", "$Id$\n");
+        commit(repo, "chore(PAY-2): ident");
+        Files.delete(repo.resolve("res/v.txt"));
+        git(repo, "checkout", "-q", "--", "res/v.txt");
+        boolean expanded = Files.readString(repo.resolve("res/v.txt")).startsWith("$Id: ");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean ident = expanded && code == 0;
+        write(repo, "res/s.txt", "plain\n");
+        commit(repo, "chore(PAY-2): a file with a clean filter");
+        String sealed = sdlc.util.Proc.runWithInput(repo, "sealed\n", 30, "git", "hash-object", "-w", "--stdin").out().strip();
+        git(repo, "update-index", "--cacheinfo", "100644," + sealed + ",res/s.txt");
+        staged(repo, "chore(PAY-2): the cleaned form");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean filter = code == 1 && err.contains("res/s.txt (its clean filter secret") && err.contains("verify.ignore");
+        String filtered = err.strip();
+        String yml = Files.readString(repo.resolve(".agent/sdlc.yml"));
+        write(repo, ".agent/sdlc.yml", yml + "verify:\n  ignore: [\"res/s.txt\"]\n");
+        git(repo, "add", ".agent/sdlc.yml");
+        staged(repo, "chore(PAY-2): leave the filtered file out of verify");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean ignored = code == 0;
+        write(repo, ".agent/sdlc.yml", yml);
+        git(repo, "rm", "-q", "-f", "res/s.txt");
+        commit(repo, "chore(PAY-2): no filtered file");
+        check("verify run: pre-push takes a file git's ident turns, names verify.ignore for one with a clean filter, and takes it once named there ("
+                + filtered + " / " + err.strip() + ")", ident && filter && ignored);
+        // Files beyond a link to a folder are read by name: one changed there is not the commit's.
+        boolean linked = true;
+        try {
+            write(repo, "deep/x.txt", "one\n");
+            commit(repo, "chore(PAY-2): a deep folder");
+            Files.move(repo.resolve("deep"), repo.resolve("real"));
+            Files.createSymbolicLink(repo.resolve("deep"), Path.of("real"));
+            write(repo, "real/x.txt", "two\n");
+        } catch (UnsupportedOperationException | IOException e) {
+            linked = false;
+        }
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean beyond = code == 1 && err.contains("deep/x.txt differ");
+        if (linked) {
+            Files.delete(repo.resolve("deep"));
+            Files.move(repo.resolve("real"), repo.resolve("deep"));
+            git(repo, "rm", "-q", "-r", "-f", "deep");
+            commit(repo, "chore(PAY-2): no deep folder");
+        }
+        check("verify run: pre-push blocks a file beyond a link to a folder that is not the commit's (" + err.strip() + ")", !linked || beyond);
+        // A submodule is the commit checked out in it: a pushed pointer to another commit is not what verify built.
+        Path lib = repo.resolve("lib");
+        git(repo.getParent(), "init", "-q", "-b", "main", lib.toString());
+        write(lib, "lib.txt", "good\n");
+        commit(lib, "one");
+        String good = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
+        write(lib, "lib.txt", "broken\n");
+        commit(lib, "two");
+        String bad = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
+        git(lib, "checkout", "-q", good);
+        git(repo, "update-index", "--add", "--cacheinfo", "160000," + good + ",lib");
+        staged(repo, "chore(PAY-2): the lib");
+        main(repo, "", "verify");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean same = code == 0;
+        git(repo, "update-index", "--cacheinfo", "160000," + bad + ",lib");
+        staged(repo, "chore(PAY-2): the lib moved");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean moved = code == 1 && err.contains("lib differ");
+        String before = Verify.fingerprint();
+        git(lib, "checkout", "-q", bad);
+        boolean seen = !before.equals(Verify.fingerprint());
+        git(repo, "rm", "-q", "--cached", "lib");
+        delete(lib);
+        commit(repo, "chore(PAY-2): no lib");
+        check("verify run: pre-push takes a submodule at the commit the build saw, blocks a pointer moved past it, and the print moves with its checkout ("
+                + err.strip() + ")", same && moved && seen);
+    }
+
+    // An untracked code file only the user's excludes hide: their git status shows no code change, and Stop still looks at it.
+    private static void hidden(Path repo) throws IOException {
+        git(repo, "switch", "-q", "-c", "feature/PAY-3-hidden", "refs/remotes/origin/develop");
+        Files.writeString(repo.resolve(".git/info/exclude"), "Hidden.java\n");
+        write(repo, IN, "package demo.pay;\nclass In { int a; }\n");
+        write(repo, "src/main/java/demo/pay/Hidden.java", "class Hidden {}\n");
+        main(repo, "", "verify");
+        boolean ok = code == 0;
+        String hook = "{\"hook_event_name\":\"Stop\",\"cwd\":\"" + repo.toString().replace("\\", "\\\\") + "\"}";
+        main(repo, hook, "hook", "stop");
+        boolean quiet = code == 0 && out.isEmpty();
+        write(repo, "src/main/java/demo/pay/Hidden.java", "class Hidden { broken\n");
+        main(repo, hook, "hook", "stop");
+        boolean blocked = code == 0 && out.contains("block");
+        Files.delete(repo.resolve("src/main/java/demo/pay/Hidden.java"));
+        Files.writeString(repo.resolve(".git/info/exclude"), "");
+        Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+        check("verify run: Stop looks at an untracked code file the user's excludes hide, on a branch with no other code change (" + out.strip() + ")",
+                ok && quiet && blocked);
+    }
+
+    // A commit of the index as it stands, without adding the work tree.
+    private static void staged(Path repo, String subject) {
+        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q",
+                "-m", subject);
+    }
+
+    private static String refs(String sha) {
+        return "refs/heads/" + BRANCH + " " + sha + " refs/heads/" + BRANCH + " " + "0".repeat(40) + "\n";
     }
 
     private static String refs(Path repo) {

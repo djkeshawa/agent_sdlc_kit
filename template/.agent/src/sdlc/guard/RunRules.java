@@ -229,8 +229,17 @@ final class RunRules {
         String scoped = pkg.startsWith("@") ? pkg.substring(pkg.indexOf('/') + 1) : pkg;
         String bin = scoped.indexOf('@') > 0 ? scoped.substring(0, scoped.indexOf('@')) : scoped;
         boolean local = !bin.contains("/") && g.folders.bases().stream().map(b -> b.resolve("node_modules/.bin"))
-                .anyMatch(bins -> Files.exists(bins.resolve(bin)) || Files.exists(bins.resolve(bin + ".cmd")));
+                .anyMatch(bins -> installed(bins, bin) || installed(bins, bin + ".cmd"));
         if (!download && local) return null;
         return Decision.ask("`" + name + " " + SafeOut.oneLine(pkg) + "` downloads and runs a package that is not installed in this project. Approve only if you know the package.");
+    }
+
+    // Whether the folder holds a file of that name; a name this system cannot make a path of (a line break, on Windows) is none.
+    private static boolean installed(java.nio.file.Path bins, String name) {
+        try {
+            return Files.exists(bins.resolve(name));
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
     }
 }

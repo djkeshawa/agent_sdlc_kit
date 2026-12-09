@@ -47,6 +47,7 @@ final class FingerprintTests {
             moves(repo, posix);
             ignored(repo);
             special(repo, posix);
+            closed(repo, posix);
             hangs(repo, posix);
             settings(repo, posix);
             writes(repo);
@@ -148,6 +149,22 @@ final class FingerprintTests {
     }
 
     // A FIFO, a link to one and a tracked file turned into one: none is opened, so the print comes at once, and a later change still moves it.
+    // A folder git cannot open may hold code: the print is unknown, not one without it. Root opens any folder, so it cannot be shown so.
+    private static void closed(Path repo, boolean posix) throws IOException {
+        Path dir = Files.createDirectories(repo.resolve(PAY + "shut"));
+        write(repo, PAY + "shut/Shut.java", "class Shut {}\n");
+        boolean shut = false;
+        if (posix) {
+            Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("-wx--x--x"));
+            shut = !Files.isReadable(dir);
+        }
+        String print = Verify.fingerprint();
+        if (posix) Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        delete(dir);
+        if (!shut) NOTE.println("  (fingerprint: every folder opens for this user, so a folder git cannot open is not checked)");
+        check("fingerprint: a folder git cannot open leaves the print unknown (" + print + ")", !shut || print.startsWith("unknown"));
+    }
+
     private static void special(Path repo, boolean posix) throws IOException {
         boolean made = posix && sh(repo, "mkfifo fifo1 && ln -s \"$PWD/fifo1\" " + PAY + "A0 && mkfifo " + PAY + "A1");
         if (!made) {
@@ -336,7 +353,7 @@ final class FingerprintTests {
     // an agent cannot hide a new source file by excluding it.
     private static void excludes(Path repo) throws IOException {
         Path list = repo.resolve(".git/hide");
-        Files.writeString(list, "*.java\n*.swp\nbin/\n__pycache__/\npom.xml\nnotes.md\n");
+        Files.writeString(list, "*.java\n*.swp\nbin/\n__pycache__/\npom.xml\nnotes.md\nMakefile\ngo.mod\n");
         git(repo, "config", "core.excludesFile", list.toString());
         Files.writeString(repo.resolve(".git/info/exclude"), "*.kt\n*~\n");
         String base = Verify.fingerprint();
@@ -350,6 +367,8 @@ final class FingerprintTests {
         code.put(PAY + "New.java", "package demo.pay;\nclass New {}\n");
         code.put(PAY + "New.kt", "package demo.pay\n");
         code.put("pom.xml", "<project/>\n");
+        code.put("Makefile", "all:\n");
+        code.put("go.mod", "module demo\n");
         code.put(PAY + "notes.md", "read by the build\n");
         boolean counted = true;
         String last = litter;
@@ -556,6 +575,40 @@ final class FingerprintTests {
         String broken = Verify.fingerprint();
         Files.delete(Ctx.work("fingerprint.index"));
         check("fingerprint: a damaged or missing kept index gives the same print", before.equals(broken) && broken.equals(Verify.fingerprint()) && !before.startsWith("unknown"));
+        spoiled();
+    }
+
+    // The kept index forgets the stat of each entry whose ctime or mtime is at or after the start of the print, that second included.
+    private static void spoiled() {
+        long start = 1_700_000_000L;
+        long[][] times = {{start - 5, start}, {start, start - 5}, {start - 5, start - 5}, {start + 3, start + 3}};
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        b.writeBytes(new byte[] {'D', 'I', 'R', 'C', 0, 0, 0, 2, 0, 0, 0, (byte) times.length});
+        for (int i = 0; i < times.length; i++) {
+            java.nio.ByteBuffer e = java.nio.ByteBuffer.allocate(72);
+            e.putInt((int) times[i][0]).putInt(7).putInt((int) times[i][1]).putInt(7).putInt(1).putInt(2).putInt(0100644).putInt(0).putInt(0).putInt(5);
+            e.put(new byte[20]).putShort((short) 3).put(("f" + i + "x").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            b.writeBytes(e.array());
+        }
+        b.writeBytes(new byte[20]);
+        byte[] index = b.toByteArray();
+        boolean ok;
+        List<Boolean> zeroed = new ArrayList<>();
+        try {
+            java.lang.reflect.Method spoil = Class.forName("sdlc.workflow.IndexFile").getDeclaredMethod("spoil", byte[].class, long.class);
+            java.lang.reflect.Method valid = Class.forName("sdlc.workflow.IndexFile").getDeclaredMethod("valid", byte[].class);
+            spoil.setAccessible(true);
+            valid.setAccessible(true);
+            ok = (Boolean) spoil.invoke(null, index, start) && (Boolean) valid.invoke(null, index);
+            for (int i = 0; i < times.length; i++) {
+                java.nio.ByteBuffer e = java.nio.ByteBuffer.wrap(index, 12 + 72 * i, 72);
+                zeroed.add(e.getInt() == 0 && e.getInt() == 0 && e.getInt() == (int) times[i][1]);
+            }
+        } catch (ReflectiveOperationException e) {
+            ok = false;
+        }
+        check("fingerprint: the kept index forgets the stat of a file changed or made at or after the print's start, and keeps an older one's ("
+                + zeroed + ")", ok && zeroed.equals(List.of(true, true, false, true)));
     }
 
     // The throwaway git folder: removed after each print, an old one left by a killed print removed by the next, and one inside the
@@ -577,6 +630,20 @@ final class FingerprintTests {
             check("fingerprint: removes its throwaway folder and an hour-old one a killed print left, not a fresh one (" + left + ")",
                     left.equals(List.of("sdlc-verify-gitfresh")) && !print.startsWith("unknown"));
             Files.delete(fresh);
+            // Another user's old folder is not ours to remove; only root can make one here to show it.
+            Path theirs = Files.createDirectories(root.resolve("sdlc-verify-gittheirs"));
+            boolean other;
+            try {
+                Files.setOwner(theirs, root.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName("nobody"));
+                other = !Files.getOwner(theirs).equals(Files.getOwner(root));
+            } catch (IOException | UnsupportedOperationException e) {
+                other = false;
+            }
+            Files.setLastModifiedTime(theirs, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 2 * 3_600_000L));
+            Verify.fingerprint();
+            boolean kept = Files.isDirectory(theirs);
+            Files.deleteIfExists(theirs);
+            check("fingerprint: leaves an hour-old throwaway folder of another user" + (other ? "" : " (not shown: only root can make one)"), !other || kept);
             Path inside = Files.createDirectories(repo.resolve("tmp-in"));
             sdlc.workflow.Fingerprint.tempRoot = inside;
             String a = Verify.fingerprint();
@@ -591,7 +658,7 @@ final class FingerprintTests {
             check("fingerprint: a temporary folder inside the work tree, also reached through a link, leaves it as it was", stable && !a.startsWith("unknown"));
         } finally {
             sdlc.workflow.Fingerprint.tempRoot = saved;
-            delete(repo.resolve("tmp-in"));
+            if (Files.exists(repo.resolve("tmp-in"))) delete(repo.resolve("tmp-in"));
             delete(root);
         }
     }

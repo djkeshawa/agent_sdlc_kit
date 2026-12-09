@@ -147,8 +147,10 @@ public final class Hooks {
 
     static int stop(HookFormat format, Sync sync) {
         syncQuietly(sync);
-        if (!hasCodeChanges()) return 0;
+        boolean code = hasCodeChanges();
+        // The user's git status hides an untracked code file their excludes name; the print counts it, so Stop looks at it too.
         sdlc.workflow.Fingerprint.Print p = Verify.print();
+        if (!code && (!p.known() || p.hidden().isEmpty())) return 0;
         if (p.known() && p.hash().equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
         // A print that cannot be made is new each time; its blocks count under one name, so they too end after maxStopBlocks.
         String key = p.known() ? p.hash() : "unknown";

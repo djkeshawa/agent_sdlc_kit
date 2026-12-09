@@ -347,8 +347,14 @@ final class QuotedNameTests {
                 return;
             }
             String print = Verify.fingerprint();
-            sh(fp, "git update-index --add --cacheinfo \"160000,$(git rev-parse HEAD),sub\" && mkdir -p sub inner && git -C inner init -q && printf 'x\\n' > inner/f");
-            check("quoted name: a submodule and a repository inside leave the fingerprint as it was, as no file of this one", print.equals(Verify.fingerprint()));
+            sh(fp, "mkdir -p inner && git -C inner init -q && printf 'x\\n' > inner/f");
+            boolean inner = print.equals(Verify.fingerprint());
+            // A submodule is its commit: adding one moves the print once (pushed pointers must be the commit the build saw).
+            sh(fp, "git update-index --add --cacheinfo \"160000,$(git rev-parse HEAD),sub\" && mkdir -p sub");
+            String sub = Verify.fingerprint();
+            check("quoted name: a repository inside leaves the fingerprint as it was, and a submodule moves it once, as its commit",
+                    inner && !sub.equals(print) && sub.equals(Verify.fingerprint()) && !sub.startsWith("unknown"));
+            print = sub;
             sh(fp, "mkdir -p target && printf 'x\\n' > \"target/$(printf 'A\\377.class')\"");
             check("quoted name: a file in a folder the fingerprint leaves out leaves it as it was, whatever its name", print.equals(Verify.fingerprint()));
             check("quoted name: the fingerprint is the same twice for unchanged files whose names are no UTF-8, quoted or links", print.equals(Verify.fingerprint()));
