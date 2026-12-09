@@ -417,6 +417,11 @@ final class JavaGuardTests {
         expect("clone with -u among other short options", shell("git clone -qu'sh x.sh' ../src copy"), Decision.Kind.DENY);
         expect("ls-remote with an upload program", shell("git ls-remote --upload-pack='sh x.sh' origin"), Decision.Kind.DENY);
         expect("ls-remote with an upload program by --exec", shell("git ls-remote --exec='sh x.sh' origin"), Decision.Kind.DENY);
+        // `--` taken by git as an earlier option's value does not end the options: the scan reads every word.
+        expect("fetch with an upload program after -o --", shell("git fetch -o -- --upload-pack='sh x.sh' ."), Decision.Kind.DENY);
+        expect("ls-remote with an upload program after -o --", shell("git ls-remote -o -- --upload-pack='sh x.sh' ."), Decision.Kind.DENY);
+        expect("clone with an upload program after -b --", shell("git clone -b -- --upload-pack='sh x.sh' . copy"), Decision.Kind.DENY);
+        expect("fetch of a ref after --", shell("git fetch origin -- develop"), Decision.Kind.ALLOW);
         expect("archive from a remote with a program", shell("git archive --remote=../src --exec='sh x.sh' HEAD"), Decision.Kind.DENY);
         expect("fetch-pack with an upload program", shell("git fetch-pack --upload-pack='sh x.sh' ../src HEAD"), Decision.Kind.DENY);
         expect("send-pack with a receive program", shell("git send-pack --receive-pack='sh x.sh' ../src HEAD"), Decision.Kind.DENY);
