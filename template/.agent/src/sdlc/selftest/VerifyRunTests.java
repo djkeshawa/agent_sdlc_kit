@@ -26,6 +26,8 @@ final class VerifyRunTests {
     private static final String IN = "src/main/java/demo/pay/In.java";
     private static final String BRANCH = "feature/PAY-1-names";
     private static final String LOGO = "assets/logo.bin";
+    // The build: passes when In.java holds "int a". Shell built-ins only: the bundle's smoke test gives the self tests sh and git alone.
+    private static final String BUILD = "while IFS= read -r l; do case $l in *'int a'*) exit 0 ;; esac; done < " + IN + "; exit 1\n";
     private static final String LOGO_SHA = "34eaf3fe4ded9f5094a070250b0e262b4418e5e7c8288088d76c776d3904325d";
     private static int code;
     private static String out = "";
@@ -36,11 +38,13 @@ final class VerifyRunTests {
         Config savedCfg = Ctx.cfg;
         int savedSeconds = Verify.gitSeconds;
         Path repo = Files.createTempDirectory("sdlc-verify-run").toRealPath();
+        // A pull request build names its base in GITHUB_BASE_REF (main): pre-push here is judged against this repository's develop.
+        sdlc.core.Trusted.env = java.util.Map.<String, String>of()::get;
         try {
             write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PAY]\ntools: [claude]\npaths:\n  code: [\"src/**\"]\n"
                     + "build:\n  verify: \"sh build.sh\"\n");
             write(repo, ".gitignore", ".sdlc/\nbuild.sh\nnotes.txt\n");
-            write(repo, "build.sh", "grep -q 'int a' " + IN + "\n");
+            write(repo, "build.sh", BUILD);
             write(repo, IN, "package demo.pay;\nclass In {}\n");
             write(repo, "README.md", "# demo\n");
             // A script git keeps with LF and checks out with CRLF, and a Git LFS pointer whose file holds the bytes it names (the LFS
@@ -49,6 +53,9 @@ final class VerifyRunTests {
             write(repo, "run.cmd", "echo hi\n");
             write(repo, LOGO, "version https://git-lfs.github.com/spec/v1\noid sha256:" + LOGO_SHA + "\nsize 11\n");
             git(repo, "init", "-q", "-b", "develop");
+            // A git-lfs filter of the system config (a CI runner's) whose program is not on the PATH (the bundle's smoke test) would stop git add.
+            for (String key : java.util.List.of("process", "clean", "smudge")) git(repo, "config", "filter.lfs." + key, "");
+            git(repo, "config", "filter.lfs.required", "false");
             commit(repo, "chore(PAY-1): the base");
             Files.delete(repo.resolve("run.cmd"));
             git(repo, "checkout", "-q", "--", "run.cmd");
@@ -61,6 +68,7 @@ final class VerifyRunTests {
             messages(repo);
             push(repo);
         } finally {
+            sdlc.core.Trusted.env = System::getenv;
             Verify.gitSeconds = savedSeconds;
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
@@ -72,39 +80,42 @@ final class VerifyRunTests {
     private static void stop(Path repo) throws IOException {
         write(repo, IN, "package demo.pay;\nclass In { int a; }\n");
         String hook = "{\"hook_event_name\":\"Stop\",\"cwd\":\"" + repo.toString().replace("\\", "\\\\") + "\"}";
-        Verify.gitSeconds = 0;
+        // No print can be made: its throwaway folder cannot be made in a file. A git timeout of 0 s would race a fast git.
+        Path savedTemp = sdlc.workflow.Fingerprint.tempRoot;
+        sdlc.workflow.Fingerprint.tempRoot = repo.resolve("README.md");
         try {
             boolean blocked = true;
             for (int i = 0; i < 3; i++) {
                 main(repo, hook, "hook", "stop");
-                blocked &= code == 0 && out.contains("block") && out.contains("cannot be made") && out.contains("exit 124");
+                blocked &= code == 0 && out.contains("block") && out.contains("cannot be made") && out.contains("could not be made");
             }
             main(repo, hook, "hook", "stop");
             check("verify run: the Stop hook blocks three times when no fingerprint can be made, says why, and then lets the agent stop (" + out.strip() + ")",
                     blocked && code == 0 && out.isEmpty());
         } finally {
-            Verify.gitSeconds = 90;
+            sdlc.workflow.Fingerprint.tempRoot = savedTemp;
             Files.deleteIfExists(Ctx.work("stop-blocks.json"));
         }
     }
 
     // verify says plainly that no print could be made, and names the files the build itself changed.
     private static void messages(Path repo) throws IOException {
-        Verify.gitSeconds = 0;
+        Path savedTemp = sdlc.workflow.Fingerprint.tempRoot;
+        sdlc.workflow.Fingerprint.tempRoot = repo.resolve("README.md");
         try {
             main(repo, "", "verify");
         } finally {
-            Verify.gitSeconds = 90;
+            sdlc.workflow.Fingerprint.tempRoot = savedTemp;
         }
         check("verify run: verify says the fingerprint cannot be made, not that files changed (" + err.strip() + ")",
-                code == 1 && err.contains("cannot be made") && err.contains("exit 124") && !err.contains("files changed") && !out.contains("running:"));
-        write(repo, "build.sh", "echo x >> notes.txt; echo y >> src/main/java/demo/pay/Made.java; grep -q 'int a' " + IN + "\n");
+                code == 1 && err.contains("cannot be made") && err.contains("could not be made") && !err.contains("files changed") && !out.contains("running:"));
+        write(repo, "build.sh", "echo x >> notes.txt; echo y >> src/main/java/demo/pay/Made.java; " + BUILD);
         main(repo, "", "verify");
         Files.deleteIfExists(repo.resolve("notes.txt"));
         Files.deleteIfExists(repo.resolve("src/main/java/demo/pay/Made.java"));
         check("verify run: verify names the files the build changed (" + err.strip() + ")",
                 code == 1 && err.contains("files changed while the build ran: src/main/java/demo/pay/Made.java.") && !err.contains("notes.txt"));
-        write(repo, "build.sh", "grep -q 'int a' " + IN + "\n");
+        write(repo, "build.sh", BUILD);
     }
 
     // pre-push takes a push only of the commit verify built: not the work tree's files over another commit, not a build that read an

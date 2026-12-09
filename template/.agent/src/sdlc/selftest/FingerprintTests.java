@@ -68,9 +68,10 @@ final class FingerprintTests {
     private static void moves(Path repo, boolean posix) throws IOException {
         String base = Verify.fingerprint();
         check("fingerprint: the same twice for unchanged files", base.equals(Verify.fingerprint()));
-        sh(repo, "mv " + PAY + "In.java " + PAY + "In2.java");
+        // In Java, not mv: the bundle's smoke test runs the self tests with sh and git alone on the PATH.
+        Files.move(repo.resolve(PAY + "In.java"), repo.resolve(PAY + "In2.java"));
         String renamed = Verify.fingerprint();
-        sh(repo, "mv " + PAY + "In2.java " + PAY + "In.java");
+        Files.move(repo.resolve(PAY + "In2.java"), repo.resolve(PAY + "In.java"));
         check("fingerprint: a renamed file with the same content moves it (mv In.java In2.java)", !renamed.equals(base) && base.equals(Verify.fingerprint()));
         boolean x = posix && sh(repo, "chmod +x " + PAY + "In.java");
         String mode = Verify.fingerprint();
@@ -545,7 +546,9 @@ final class FingerprintTests {
             Files.setLastModifiedTime(quick, time);
             seen &= !a.equals(Verify.fingerprint());
         }
-        boolean zero = sh(repo, "GIT_INDEX_FILE=.sdlc/fingerprint.index git ls-files --debug -- " + PAY + "Quick.java | grep -q 'ctime: 0:0'");
+        Proc debug = Proc.runWithEnv(repo, Map.of("GIT_INDEX_FILE", Ctx.work("fingerprint.index").toString()), null, 30, "git", "ls-files", "--debug", "--",
+                PAY + "Quick.java");
+        boolean zero = debug.code() == 0 && debug.out().contains("ctime: 0:0");
         check("fingerprint: an edit right after a print, its file time put back, moves it, and the kept index makes git read that file again", seen && zero);
         Files.delete(quick);
         String before = Verify.fingerprint();
@@ -603,9 +606,7 @@ final class FingerprintTests {
 
     // A sparse checkout: thousands of files left out of the work tree cost no git run each, and a file that comes back moves the print.
     private static void sparse(Path repo, boolean posix) throws IOException {
-        StringBuilder many = new StringBuilder();
-        for (int i = 0; i < 3000; i++) many.append(i).append(' ');
-        sh(repo, "mkdir -p mod && for i in " + many + "; do echo $i > mod/f$i.txt; done");
+        for (int i = 0; i < 3000; i++) write(repo, "mod/f" + i + ".txt", i + "\n");
         commit(repo, "chore(PROJ-1): many files");
         List<List<String>> runs = new ArrayList<>();
         Proc.watch(runs::add);

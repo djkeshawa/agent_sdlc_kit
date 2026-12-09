@@ -514,6 +514,8 @@ public final class Fingerprint {
 
     private static Proc.Raw git(Run run, Map<String, String> env, byte[] stdin, String... args) {
         long left = (run.deadline() - System.nanoTime() + 999_999_999L) / 1_000_000_000L;
+        // The time is up: git is not started, as a wait of 0 s would race a git that ends at once.
+        if (left <= 0) return new Proc.Raw(124, new byte[0], new byte[0]);
         List<String> cmd = new ArrayList<>(List.of("git"));
         cmd.addAll(List.of(args));
         return Proc.raw(Ctx.root, env, stdin, (int) Math.max(0, Math.min(left, Integer.MAX_VALUE)), cmd.toArray(new String[0]));
