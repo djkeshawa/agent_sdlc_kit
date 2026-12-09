@@ -40,6 +40,7 @@
 # remote.*.uploadpack/receivepack and protocol.allow of -c, GIT_ALLOW_PROTOCOL with ext, and the
 # plain transfers beside them). Without node 3380 run (3171 before chunk 1.11a)
 # (pull request 30). Without node 3380 run (3353 before gap G5, 3171 before chunk 1.11a)
+# (pull request 30). Without node 3389 run (3353 before chunk 5.11, 3171 before chunk 1.11a)
 # (computed: 2489 before, and the 9 tests of the
 # used-up wording, the 66 of the label for an edited tool, the 62 of the names in config apply,
 # the 5 of a link to a path of Windows, the 177 of the approval rule, the 53 of the report with the host's files, the 131 of the review mode
@@ -73,4 +74,7 @@
 # letter case, the 10 of the fetch step and the 10 of the report's wiring, the 182 of the changed lines and the 27 of a transfer's programs, which need no node), below the floor: the floor
 # Joined on 2026-12-09 (1.15a, the YAML reader round 4, the must-pass list and the git transfer rule on main): 4448
 # measured not as root with LANG=C.UTF-8; the floor is that count as root, 3 less.
+# tests. Chunk 5.11 added 36, the time budget (loops.time.maxMinutes) with a clock the tests set;
+# none needs node: 3553 measured as root with LANG=C.UTF-8 on 2026-12-09 (3517 on main). One line
+# with digits only.
 4445

@@ -217,6 +217,14 @@ public final class Tasks {
                     + "/drafts/acceptance/, a QE person reviews and runs: java .agent/Sdlc.java tests lock " + story);
             return 1;
         }
+        java.time.Instant now = w.clock.instant();
+        TimeBudget.View time = TimeBudget.of(Ctx.cfg, story, state, now);
+        String overBudget = TimeBudget.startRefusal(time, story, Work.str(t.get("status")));
+        if (overBudget != null) {
+            w.console.err(overBudget);
+            return 1;
+        }
+        if (TimeBudget.recordStart(time, state, now)) time = TimeBudget.of(Ctx.cfg, state, now);
         if (!"approved".equals(t.get("status"))) t.put("status", "started");
         state.put("branch", branch);
         Work.save(story, state);
@@ -234,6 +242,7 @@ public final class Tasks {
         w.console.out("Agents may edit only:\n  " + String.join("\n  ", Work.strings(t.get("scope"))));
         w.console.out("Acceptance criteria:\n  - " + String.join("\n  - ", Work.strings(t.get("acceptance"))));
         if (!Work.strings(t.get("scenarios")).isEmpty()) w.console.out("Test scenarios to link in " + Ctx.rel(Trace.linksFile(story)) + ": " + Work.strings(t.get("scenarios")));
+        if (!time.line().isEmpty()) w.console.out(time.line());
         return 0;
     }
 
@@ -254,6 +263,7 @@ public final class Tasks {
         Map<String, Object> c = Work.current();
         Work.setCurrent(String.valueOf(c.getOrDefault("story", "")), "");
         w.console.out("Task " + c.getOrDefault("task", "(none)") + " closed locally; code edits need a started task again.");
+        timeLine(Work.str(c.get("story")));
         return 0;
     }
 
@@ -261,6 +271,13 @@ public final class Tasks {
         if (story.isBlank()) story = Work.currentStory();
         if (story.isBlank()) throw new UsageException("usage: sdlc tasks list <STORY>");
         for (String line : Gates.summary(story)) w.console.out(line);
+        timeLine(story);
         return 0;
+    }
+
+    private void timeLine(String story) {
+        if (!Work.isKey(story)) return;
+        String line = TimeBudget.of(Ctx.cfg, story, Work.state(story), w.clock.instant()).line();
+        if (!line.isEmpty()) w.console.out(line);
     }
 }

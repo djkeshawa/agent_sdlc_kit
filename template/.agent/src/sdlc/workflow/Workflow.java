@@ -15,8 +15,15 @@ public final class Workflow {
     public final Feature feature;
     public final Holdout holdout;
     public final CoChange cochange;
+    // The wall clock of the time budget; the self tests pass their own.
+    public final java.time.Clock clock;
 
     public Workflow(IssueTracker issues, Wiki wiki, Console console) {
+        this(issues, wiki, console, java.time.Clock.systemUTC());
+    }
+
+    public Workflow(IssueTracker issues, Wiki wiki, Console console, java.time.Clock clock) {
+        this.clock = clock;
         this.issues = issues;
         this.wiki = wiki;
         this.console = console;
