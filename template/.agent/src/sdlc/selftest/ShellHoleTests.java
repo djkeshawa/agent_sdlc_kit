@@ -1568,7 +1568,8 @@ final class ShellHoleTests {
         for (String cmd : List.of("ctest -O ~/.bashrc", "ctest --output-log ~/ctest.log", "ctest --output-junit $HOME/.bashrc", "cmake --graphviz=$HOME/.bashrc -S . -B /tmp/b",
                 "pip --log ~/.bashrc list", "python3 -m pip --log ~/.bashrc list", "rustc --emit=dep-info=$HOME/.bashrc x.rs", "rustc --emit link=$HOME/x -o /tmp/r x.rs",
                 "cargo test -q -- --logfile $HOME/.bashrc", "jdeps --dot-output ~/dot x.jar", "cmake -E make_directory ~/.config/x", "uv init --vcs none ~/proj", "poetry new ~/proj",
-                "frob --out=${HOME}/.profile", "frob -o:~/x", "tool --files=a,~/.bashrc")) {
+                "frob --out=${HOME}/.profile", "frob -o:~/x", "tool --files=a,~/.bashrc",
+                "frob --dirs=$HOME:/usr", "frob --dirs=$HOME,/tmp", "frob --dirs=\"$HOME\":/usr", "frob --dirs=/opt:~:/usr")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
@@ -1581,7 +1582,7 @@ final class ShellHoleTests {
                 "cp ~/data.csv src/main/java/demo/pay/data.csv", "find ~ -name '*.jar' -maxdepth 1", "du -sh ~/.m2", "wc -l ~/x.txt", "[ -d \"$HOME/.m2\" ] && echo yes",
                 "head -5 $HOME/x.txt", "jq . ~/x.json", "echo ~/x", "printf '%s\\n' ~/x", "stat ~/.bashrc", "sort ~/x.txt", "git -C ~/other log --oneline",
                 "find src -name '*.java' -fprint /tmp/list.txt", "ctest -O target/ctest.log", "pip --log /tmp/pip.log list",
-                "export GOPATH=$HOME/go", "declare -x M2_REPO=~/.m2/repository", "readonly CACHE=~/.cache/x")) {
+                "echo ~/x > /tmp/p.txt", "printf '%s\\n' \"$HOME\" >> target/home.txt", "export GOPATH=$HOME/go", "declare -x M2_REPO=~/.m2/repository", "readonly CACHE=~/.cache/x")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }

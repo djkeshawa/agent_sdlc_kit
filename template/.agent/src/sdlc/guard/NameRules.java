@@ -86,7 +86,7 @@ final class NameRules {
             if (h != null && h.replaceAll("/+$", "").length() > 1) homes.add(h.replaceAll("/+$", ""));
         }
         for (String w : words) {
-            if (!HOME_WORD.matcher(w).find() && homes.stream().noneMatch(home -> w.contains(home + "/") || w.endsWith(home))) continue;
+            if (!HOME_WORD.matcher(w).find() && homes.stream().noneMatch(home -> Pattern.compile(Pattern.quote(home) + "(/|$|[:,])").matcher(w).find())) continue;
             return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(w) + "`, in the home folder, where programs keep their settings (~/.bashrc, "
                     + "~/.gitconfig), and the guard cannot tell whether `" + c.name() + "` writes it. Approve only if it only reads it.");
         }
