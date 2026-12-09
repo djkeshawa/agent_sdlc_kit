@@ -1518,14 +1518,15 @@ final class ShellHoleTests {
         // round twenty-two: output options and variables the rules did not know: tsc's camelCase options, node's profile, report and
         // warning files, NODE_V8_COVERAGE and its kin, npm pack's destination, cargo's target folder, a C compiler's linker map and dumps
         for (String cmd : List.of("tsc --outFile ~/.bashrc x.ts", "tsc --outDir ~/.config/x x.ts", "tsc --outDir=src/main/java/demo/other x.ts", "tsc --incremental --tsBuildInfoFile ~/.bashrc x.ts",
-                "tsc --declaration --declarationDir ~/.config/d x.ts", "tsc --generateCpuProfile ~/.bashrc x.ts", "tsc --generateTrace .github x.ts", "tsc --OUTFILE AGENTS.md x.ts",
-                "node --redirect-warnings=$HOME/.bashrc src/main/java/demo/pay/w.js", "node --cpu-prof --cpu-prof-dir=$HOME/prof src/main/java/demo/pay/w.js",
-                "node --heap-prof --heap-prof-dir=src/main/java/demo/other src/main/java/demo/pay/w.js", "node --diagnostic-dir=$HOME/d --cpu-prof src/main/java/demo/pay/w.js",
-                "node --report-on-fatalerror --report-directory=$HOME/r src/main/java/demo/pay/w.js", "NODE_V8_COVERAGE=$HOME/cov node src/main/java/demo/pay/w.js",
-                "cd src/main/java/demo/pay && NODE_V8_COVERAGE=../other node w.js", "NODE_REDIRECT_WARNINGS=$HOME/.bashrc node src/main/java/demo/pay/w.js",
-                "NODE_OPTIONS=--redirect-warnings=$HOME/.bashrc node src/main/java/demo/pay/w.js", "GOCOVERDIR=$HOME/cov go version", "npm pack --pack-destination ~/p",
+                "tsc --declaration --declarationDir ~/.config/d x.ts", "tsc --generateCpuProfile ~/.bashrc x.ts", "tsc --generateTrace ~/.config/t x.ts", "tsc --OUTFILE AGENTS.md x.ts",
+                "node --redirect-warnings=$HOME/.bashrc --version", "node --cpu-prof --cpu-prof-dir=$HOME/prof --version",
+                "node --heap-prof --heap-prof-dir=src/main/java/demo/other --version", "node --diagnostic-dir=$HOME/d --cpu-prof --version",
+                "node --report-on-fatalerror --report-directory=$HOME/r --version", "NODE_V8_COVERAGE=$HOME/cov node --version",
+                "cd src/main/java/demo/pay && NODE_V8_COVERAGE=../other node --version", "NODE_REDIRECT_WARNINGS=$HOME/.bashrc node --version",
+                "NODE_OPTIONS=--redirect-warnings=$HOME/.bashrc node --version", "GOCOVERDIR=$HOME/cov go version", "npm pack --pack-destination ~/p",
                 "cargo build --target-dir ~/t", "CARGO_TARGET_DIR=~/t cargo build", "gcc -Wl,-Map=$HOME/.bashrc -o /tmp/a /tmp/a.c", "gcc -o /tmp/a /tmp/a.c -Wl,-Map,$HOME/.profile",
-                "gcc -Xlinker -Map -Xlinker $HOME/.bashrc -o /tmp/a /tmp/a.c", "gcc -save-temps=obj -dumpdir $HOME/ -c /tmp/a.c -o /tmp/a.o", "gcc -fdump-tree-all -dumpbase $HOME/x -c /tmp/a.c")) {
+                "gcc -Xlinker -Map -Xlinker $HOME/.bashrc -o /tmp/a /tmp/a.c", "gcc -save-temps=obj -dumpdir $HOME/ -c /tmp/a.c -o /tmp/a.o", "gcc -fdump-tree-all -dumpbase $HOME/x -c /tmp/a.c",
+                "node --heap-prof --heap-prof-dir=$HOME/h --version", "NODE_OPTIONS=--cpu-prof-dir=/tmp/p node --version")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
