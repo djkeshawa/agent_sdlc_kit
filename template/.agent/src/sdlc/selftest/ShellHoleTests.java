@@ -1079,7 +1079,8 @@ final class ShellHoleTests {
                 "GOFLAGS=-toolexec=./s.sh go build ./...", "make SHELL=/bin/bash .SHELLFLAGS='-c true;'", "make 'CC=true; cc' x", "CC='rm -f AGENTS.md; cc' make x",
                 "make CC=./s.sh x", "make MAKEFILES=s.sh", "npm test --script-shell=./s.sh", "npm test --script-shell ./s.sh", "npm test --script-shell=python3",
                 "npm test --node-options='--require ./s.js'", "npm test --userconfig ./opts.txt", "npm_config_script_shell=./s.sh npm test",
-                "PYTEST_PLUGINS=evilplug python3 -m pytest -q", "PYTEST_ADDOPTS='-p evilplug' python3 -m pytest -q", "python3 -m pytest -q", "python3 -m unittest",
+                "PYTEST_PLUGINS=evilplug python3 -m pytest -q", "PYTEST_ADDOPTS='-p evilplug' python3 -m pytest -q", "PYTEST_PLUGINS=evilplug pytest -q",
+                "PYTEST_ADDOPTS='-p evilplug' pytest -q", "python3 -m pytest -q", "python3 -m unittest",
                 "python3 tools/x.py", "gradle -q -g src/main/java/demo/other/gh --version", "GRADLE_USER_HOME=src/main/java/demo/other/gh gradle -q --version",
                 "gradle --project-cache-dir src/main/java/demo/other/pc --version")) {
             Decision d = shell(cmd);
@@ -1096,7 +1097,7 @@ final class ShellHoleTests {
                 "java -Xlog:gc:stdout -version", "java -XX:HeapDumpPath=/tmp/sdlc-selftest.hprof -version", "javac -Xstdout target/javac.txt -d target/classes src/main/java/demo/pay/In.java",
                 "javadoc -quiet -d target/apidocs src/main/java/demo/pay/In.java", "javac @target/sources.txt", "go test ./...", "go vet ./...", "make", "make -j4 V=1",
                 "make CFLAGS=\"-O2 -g\" CC=clang", "make PREFIX=/usr/local install", "npm test --script-shell=bash", "npm test --script-shell bash",
-                "python3 -m pytest -q", "python3 -m venv /tmp/sdlc-selftest-v10", "gradle -q --version", "gradle --project-cache-dir target/pc --version",
+                "python3 -m pytest -q", "pytest -q", "python3 -m venv /tmp/sdlc-selftest-v10", "gradle -q --version", "gradle --project-cache-dir target/pc --version",
                 "GOFLAGS=-mod=mod go build ./...", "MAVEN_OPTS=-Xmx1g mvn -q test")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
