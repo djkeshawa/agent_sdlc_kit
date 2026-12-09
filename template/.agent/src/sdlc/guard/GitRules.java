@@ -98,8 +98,9 @@ final class GitRules {
 
     private static Decision remoteProgram(String sub, List<String> rest) {
         if (!TRANSFERS.contains(sub)) return null;
+        // Every word is read, past `--` too: git takes `--` as the value of an option before it (`fetch -o --`) and goes on
+        // reading options. Only a ref or path literally named like one of these options would be a false alarm.
         for (String a : rest) {
-            if (a.equals("--")) break;
             for (String option : List.of("--upload-pack", "--receive-pack", "--exec")) {
                 if (longOption(a, option)) return Decision.deny("`git " + sub + " " + option + "` runs a program of the command's choosing at the other end, "
                         + "on this machine for a local path or an ssh remote. Run the transfer plainly.");
