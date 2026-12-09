@@ -54,7 +54,12 @@ final class NestedGitTests {
         git(repo, "init", "-q", "-b", "main");
         commit(repo, "outer");
         git(repo, "switch", "-q", "-c", "feature/PROJ-1-nested");
-        git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.toString(), "lib");
+        // As git submodule add leaves it, made with built-in commands only: git submodule is a shell script, and the kit's
+        // container image has no basename for it.
+        Files.createDirectories(repo.resolve(".git/modules"));
+        git(repo, "clone", "-q", "--separate-git-dir", repo.resolve(".git/modules/lib").toString(), sub.toString(), repo.resolve("lib").toString());
+        git(repo, "config", "-f", ".gitmodules", "submodule.lib.path", "lib");
+        git(repo, "config", "-f", ".gitmodules", "submodule.lib.url", sub.toString().replace('\\', '/'));
         commit(repo, "submodule");
         git(repo.resolve("tools/mirror"), "init", "-q");
         write(evil, ".git/config", "[core]\n\tfsmonitor = /tmp/program\n");
@@ -117,7 +122,7 @@ final class NestedGitTests {
         expect("nested git: cd into the submodule and commit there is allowed", shell("cd lib && git add f.txt && git commit -m 'feat(PROJ-1): change'"), Decision.Kind.ALLOW);
         expect("nested git: reading the gitfile is allowed", shell("cat lib/.git"), Decision.Kind.ALLOW);
         expect("nested git: a copy into the submodule of a folder without git settings is allowed", shell("cp -r docs/notes lib/"), Decision.Kind.ALLOW);
-        expect("nested git: a copy of the submodule out of the work tree is allowed", shell("cp -r lib " + outside), Decision.Kind.ALLOW);
+        expect("nested git: a copy of the submodule out of the work tree is allowed", shell("cp -r lib " + outside.toString().replace('\\', '/')), Decision.Kind.ALLOW);
         expect("nested git: git mv of the submodule is allowed", shell("git mv lib vendor/lib"), Decision.Kind.ALLOW);
         expect("nested git: clearing the bits is allowed", shell("git -C lib update-index --no-skip-worktree --no-assume-unchanged f.txt"), Decision.Kind.ALLOW);
         expect("nested git: a plain clone is allowed", shell("git clone -c core.autocrlf=false https://example.com/x.git vendor/x"), Decision.Kind.ALLOW);
