@@ -1066,6 +1066,34 @@ final class CheckTests {
         }
         check("removal: a delete that throws an unchecked exception is a delete that failed: the entry is tried again, and the tree is removed",
                 thrownGone && Files.notExists(thrown) && once[0] == 2);
+        // a file given as the tree, whose first delete throws: it is tried again in its own place (no folder of the tree is above it)
+        Path single = r.resolve("single.txt");
+        Files.writeString(single, "x");
+        int[] first = {0};
+        sdlc.util.Fs.deleting(p -> {
+            if (p.equals(single) && first[0]++ == 0) throw new java.io.UncheckedIOException(new IOException("planted"));
+            return true;
+        });
+        boolean singleGone;
+        try {
+            singleGone = sdlc.util.Fs.removeTree(single);
+        } finally {
+            sdlc.util.Fs.deleting(null);
+        }
+        // a file the file system will not delete twice: the third time, after its folder is opened, it goes
+        Path twice = r.resolve("twice");
+        write(twice, "b.txt", "x");
+        int[] refused = {0};
+        sdlc.util.Fs.deleting(p -> !(sdlc.util.Fs.name(p).equals("b.txt") && refused[0]++ < 2));
+        boolean twiceGone;
+        try {
+            twiceGone = sdlc.util.Fs.removeTree(twice);
+        } finally {
+            sdlc.util.Fs.deleting(null);
+        }
+        check("removal: a file is deleted once more in its place, and once more after its folder is opened: a file given as the tree whose first delete fails, and one "
+                + "whose first two do, are removed (" + first[0] + ", " + refused[0] + ")", singleGone && Files.notExists(single) && first[0] == 2
+                && twiceGone && Files.notExists(twice) && refused[0] == 3);
         write(r, "err/x.txt", "x");
         sdlc.util.Fs.deleting(p -> {
             throw new StackOverflowError("planted");
@@ -1228,7 +1256,9 @@ final class CheckTests {
                 + "src/test/java, makes nothing be judged: another module may run the classes that extend the abstract class",
                 sdlc.check.Runners.mavenChosen("<projects>" + body + other + "</projects>").equals(c + "its module calc compiles tests of another module, or to another "
                         + "folder than target/test-classes)")
-                && sdlc.check.Runners.mavenChosen(moved).equals(c + "its module calc compiles tests from another folder than src/test/java)"));
+                && sdlc.check.Runners.mavenChosen(moved).equals(c + "its module calc compiles tests from another folder than src/test/java)")
+                && sdlc.check.Runners.mavenChosen(model(plain, "").replace(rooted("w").resolve("src/test/java").toString(), rooted("w").resolve("src/it/java").toString()))
+                        .equals(c + "its module calc compiles tests from another folder than src/test/java)"));
         String t1 = "<project>\n  <properties>\n    <stamp>2026-12-08T23:40:04Z</stamp>\n    <x>1</x>\n  </properties>\n</project>\n";
         String t2 = t1.replace("23:40:04", "23:40:07"), t3 = t1.replace("23:40:04", "23:40:09");
         String profile = c + "its effective model changes with the properties the check gives Maven to name the classes it runs (test), as a profile may)";
@@ -2107,6 +2137,7 @@ final class CheckTests {
     // over those of a file above it of the same name.
     private static final Map<String, String> FAMILIES = Map.ofEntries(Map.entry("prod.txt", "v1\n"),
             Map.entry("abs/base.t", "abstract\nzero: pass\n"), Map.entry("abs/one.t", "extends: abs/base.t\nimport one;\nown: pass\n"), Map.entry("abs/two.t", "extends: abs/base.t\n"),
+            Map.entry("co/base.t", "abstract\nchooses\nzero: pass\n"), Map.entry("co/one.t", "extends: co/base.t\n"),
             Map.entry("of/base.t", "abstract\nzero: pass\n"), Map.entry("of/one.t", "extends: of/base.t\nmode: fail\n"), Map.entry("of/two.t", "extends: of/base.t\nlate: fails-with fixed\n"),
             Map.entry("cn/base.t", "abstract\nzero: pass\n"), Map.entry("cn/broken.t", "extends: cn/base.t\n"), Map.entry("cn/mid.t", "abstract\nextends: cn/base.t\n"),
             Map.entry("cn/sound.t", "extends: cn/mid.t\nimport fixed;\n"),
@@ -2602,6 +2633,20 @@ final class CheckTests {
         check("abstract: as a Stop hook, the removal of the copies stops 30 s before the hook's timeout, also where the time held back was too small: the message and the "
                 + "exit come as without it, and the one line about what is left comes after the message (" + hookLeft + " copies)", hookCode == 2 && hookLeft >= 1
                 && hook.indexOf("sdlc check found") >= 0 && hook.indexOf(leftSaid) > hook.indexOf("sdlc check found") && hook.indexOf(leftSaid) == hook.lastIndexOf(leftSaid));
+        write(h, "lt/new.t", "idle: pass\n");
+        String inTime;
+        int inTimeLeft;
+        Check.age(() -> 545_000_000_000L);
+        try {
+            inTime = together(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        } finally {
+            Check.age(() -> 0);
+            git(h, "reset", "-q", "--hard");
+            git(h, "clean", "-qfd");
+            inTimeLeft = Check.removeLeft();
+        }
+        check("abstract: as a Stop hook, past the time its runs have but within the 30 s after it, the removal of the copies goes on, and nothing is left ("
+                + inTimeLeft + " copies)", inTimeLeft == 0 && !inTime.contains(leftSaid));
         write(h, "prod.txt", fixed);
         write(h, "abs/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
         commit(h, "a test added to an abstract file, with the fix");
@@ -2841,6 +2886,12 @@ final class CheckTests {
                 && chosen.contains("abs/base.t  [self test]\n        the file ran after the change and reports no tests: it declares an abstract class, whose tests run only in the "
                         + "classes that extend it, and the build may choose its test classes itself (the stand-in file says so), so the classes that extend it are not judged\n")
                 && !chosen.contains("abs/one.t") && !chosen.contains("abs/two.t") && !chosen.contains("fail before the change"));
+        String wasChosen = heirsReport(h, "1", "prod.txt", fixed, "co/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
+        check("abstract: where the build chose its test classes itself as the abstract file was before the change, and does not after it, no file that extends it is "
+                + "judged: the line says so of the file as it was, and the check passes as on main", code == 0
+                && wasChosen.contains("co/base.t  [self test]\n        the file ran after the change and reports no tests: as the file was before the change, it declares an "
+                        + "abstract class, whose tests run only in the classes that extend it, and the build may choose its test classes itself (the stand-in file says so), so "
+                        + "the classes that extend it are not judged\n") && !wasChosen.contains("co/one.t"));
         String idleJudged = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nzero: pass\nidle: pass\n");
         int idleCode = code;
         String idleChosen = heirsReport(h, "1", "prod.txt", fixed, "abs/base.t", "abstract\nchooses\nzero: pass\nidle: pass\n");
