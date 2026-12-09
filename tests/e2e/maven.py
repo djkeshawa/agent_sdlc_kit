@@ -639,13 +639,14 @@ def main():
     q("plugin-missing", "a JaCoCo plugin Maven cannot get: not measured, said so", [nm + "Maven could not get the JaCoCo plugin org.jacoco:jacoco-maven-plugin:jar:0.0.1-qe ("],
       section=False, old=True, one_of=["(org.jacoco:jacoco-maven-plugin:jar:0.0.1-qe was not found in ", "(Could not find artifact org.jacoco:jacoco-maven-plugin:jar:0.0.1-qe in "])
     q("maven-config-skip", "-DskipTests in .mvn/maven.config: not measured, said so", [nm + "JaCoCo's agent wrote no data: the build skips its tests (-DskipTests in .mvn/maven.config)"], section=False, old=True)
-    q("groups", "Surefire groups that leave the change's tests out: nothing of the class seen to run, not counted, said so", [root_unseen], section=False, old=True)
+    no_class = unmeasured("Maven's log of the module names no test class that Surefire ran, so the check cannot tell which tests ran the lines\n")
+    q("groups", "Surefire groups that leave the change's tests out: no test class run, not measured, said so", [no_class], section=False, old=True)
     q("pm-only-0811", "JaCoCo of another version in pluginManagement only: that version is used, measured", [measured + calc4])
     q("parent-sibling", "a parent pom beside the module that adds its own JaCoCo agent: not measured, said so", [nm + "two JaCoCo agents ran in one test JVM, the check's and one more, and JaCoCo cannot run twice there"], section=False, old=True)
     q("multiline", "FINDING: a changed second line of a statement is not called a comment, a blank line or a declaration; nothing was measured of it, the old line stays",
       [nm + "none of its 1 changed line is in JaCoCo's list of lines with code (" + NOT_COUNTED + ")"], section=False, old=True,
       lacks=["(comments, blank lines, declarations)"])
-    q("old-surefire", "Surefire 2.12.4, which runs no JUnit 5 test: nothing of the class seen to run, not counted, said so", [root_unseen], section=False, old=True)
+    q("old-surefire", "Surefire 2.12.4, which runs no JUnit 5 test: no test class run, not measured, said so", [no_class], section=False, old=True)
     q("two-modules", "tests and lines in two modules: both are measured, one run each, and each says the other module's test files were not run in it",
       [LINES + "\n  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n      core/src/main/java/demo/Calc.java: JaCoCo recorded no run of line 4\n",
        "  - the changed lines of Java files in the Maven module core: whether the change's test file (util/src/test/java/demo/UtilTest.java) in another module runs them"], old=True)
@@ -1171,7 +1172,7 @@ def main():
     root6 = ('<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>demo</groupId>'
              '<artifactId>root</artifactId><version>1</version><packaging>pom</packaging>%s<modules>%s</modules></project>\n')
     # a module the measured one needs compiles the same source folder, and its own demo.CalcTest (not the change's) runs a changed line
-    model_ss = J5 + "class CalcTest {\n    @Test void named() { assertEquals(\"\", Calc.name(null)); }\n}\n"
+    model_ss = J5 + "class CalcTest {\n    @Test void named() { assertEquals(\"a\", Calc.name(\" a \")); }\n}\n"
     qe6("shared-source", {"model/pom.xml": child6("model", build="<sourceDirectory>../core/src/main/java</sourceDirectory>"),
                           "core/pom.xml": child6("core", deps="<dependency><groupId>demo</groupId><artifactId>model</artifactId><version>1</version></dependency>"),
                           "core/" + MAIN: BROKEN, "core/" + TEST: j5(ZERO), "model/" + TEST: model_ss},
