@@ -59,6 +59,7 @@ public final class SelfTest {
             VitestStartTests.run();
             SettingsTests.run();
             ConfigApplyTests.run();
+            LaneTests.run(savedRoot);
             PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {

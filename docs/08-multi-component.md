@@ -119,6 +119,41 @@ and the tool checks it against the facts:
 `java .agent/Sdlc.java classify <KEY>` prints the lowest lane the facts allow, and why. A human may
 raise the lane in the LLD; the tool refuses a lower one.
 
+#### The light lane: shadow only
+
+A lane below `patch`, for small changes: the mandate is the plan (no separate design, no task
+list), one review round, and the person reviews only the exceptions. **It is shadow only.** By
+the owner's decision (D3), `classify` computes it and reports it, but it never changes the lane
+the flow runs until the 90-day gate: the LLD cannot say `lane: light`, `tasks create` and the PR
+gate do not know it, and nothing in the gates, the loops or the guard reads it.
+
+`classify` also prints the facts it judged, of the change in front of you against the base
+branch (as `sdlc check` finds it; `--base REF` names another):
+
+- each changed file, its added and removed lines, and its path class: `security path`,
+  `contract`, `schema`, `build`, `CI`, `dependencies`, `test`, `code` or `doc`;
+- whether each file is inside the mandate's scope (`--mandate <ID>`, or else the one mandate in
+  `docs/mandates` whose `feature.key` is the story);
+- the number of components, and any test the change may weaken;
+- the real lane, and the lane those facts allow, as `would be: light (shadow)` or
+  `would be: patch (shadow: not light, because)` with the reasons.
+
+The light lane is allowed only when all of these hold: there is a change; a mandate is found;
+the real lane is `patch`; no solution design governs the story (one component); no file is a
+security path, contract, schema, build, CI or dependency file; every file is inside the
+mandate's scope; and no test is weakened. Each class comes from a definition the kit already
+has: `paths.protected` and `paths.secret` (and agent instructions) are security paths; the
+catalog's contract files are contracts; `paths.ask` files are build files; the rest are kinds of
+the Integrity findings of `sdlc check` (database migration, build configuration, pipeline,
+dependency and lock file changes, and the test switches and weakenings), and `paths.test` and
+`paths.doc`. Application code that handles security (an auth filter, say) has no class of its
+own and counts as `code`.
+
+Each run records the result as `shadowLane` in `.sdlc/<KEY>/state.json` (`lane`, `light`,
+`real`, `why`, `files`, `lines`, `base`, `at`), so the stories that would have gone the light lane
+can be counted at the gate. Only `classify` writes it; a self test fails when another source of
+the tool mentions it.
+
 ### The cross-component flow
 
 ```
@@ -152,7 +187,7 @@ and stops; the architect changes the solution.
 | `approval line\|check <EPIC> solution` | the approval line / whether it is approved |
 | `stories create <EPIC>` | refused until approved; idempotent; comments on stories whose slice changed |
 | `feature status <EPIC>` | exit 0 only when the solution and every component LLD are approved and current |
-| `classify <KEY>` | lowest lane and why |
+| `classify <KEY> [--mandate <ID>] [--base REF]` | lowest lane and why; the facts of the change and the light lane (shadow only) |
 
 ## Phase 2: tests the implementer cannot game, and contract checks
 

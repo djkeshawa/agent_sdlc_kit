@@ -166,6 +166,9 @@ slice_file = PROJ / (".sdlc/%s/sources/solution-slice.md" % PAY_STORY)
 check("docs pull of the component story writes its solution slice", code == 0 and slice_file.exists() and "solutionSlice:" in slice_file.read_text(), out)
 code, out = sdlc("classify", PAY_STORY)
 check("classify: a story under a solution is cross-component", code == 0 and "Lowest lane for %s: cross-component" % PAY_STORY in out, out)
+check("classify: the facts of the change and the light lane, shadow only, which the real lane ignores",
+      "Facts of the change against" in out and "real: cross-component" in out and "would be: cross-component (shadow: not light, because)" in out
+      and "more than one component" in out and "shadowLane" in (PROJ / (".sdlc/%s/state.json" % PAY_STORY)).read_text(), out)
 code, out = sdlc("feature", "status", "PAY-10")
 check("feature status: approved solution, stories without LLDs", code == 1 and "APPROVED by Architect" in out and "no LLD yet" in out and "0 of 2" in out, out)
 

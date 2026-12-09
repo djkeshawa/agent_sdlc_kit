@@ -108,6 +108,7 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 | Every fix reviewed and verified before it is pushed to an open PR; max failed CI rounds | PreToolUse on `git push` |
 | Solution design approved before component stories; publish refused while components are disputed, requirements uncovered, removals not marked breaking, or names unknown to the catalog | `docs publish ... solution`, `stories create` |
 | The LLD's lane is at least what the facts imply; a cross-component LLD names the current slice hash of an approved solution that includes this component | `tasks create` (lanes.enabled) |
+| The light lane is reported only: `classify` records it as `shadowLane` in the story's state; no lane, gate, loop or guard rule reads it (owner's decision D3) | `classify` |
 | Contract files change only as the story's lane allows: nothing in patch, additions in component, exactly the slice's operations in cross-component; breaking changes only when the solution says `compatibility: breaking` | `check-pr` and the PR gate (from the committed `docs/agent/contracts/<STORY>.json`) |
 | Acceptance tests locked by QE before code (`tests.lockAcceptance`) | `task start`; `verify` refuses while a locked test is changed |
 | Agents cannot lock tests or run the scoping eval | PreToolUse on `sdlc tests lock` / `sdlc eval` |

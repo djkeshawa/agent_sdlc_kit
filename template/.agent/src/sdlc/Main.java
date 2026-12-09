@@ -93,7 +93,7 @@ public final class Main {
             upgrade --from <kit> [--version V] [--check]   pin this repo's kit to a version (a human runs it)
             stories create <EPIC>                one Jira story per component of the approved solution design
             feature status <EPIC>                solution approval, stories, LLDs and slices of a cross-component feature
-            classify <KEY>                       lowest delivery lane the facts allow (lanes.enabled)
+            classify <KEY> [--mandate <ID>] [--base REF]   lowest delivery lane the facts allow, the facts of the change, and the light lane (shadow only)
             tests lock <STORY> [--paths g1,g2]   QE: lock acceptance tests (drafts/acceptance and/or paths) | tests status [<STORY>]
             holdout status [<STORY>] [--build N] results of QE's hold-out scenarios (ids, titles, pass/fail only)
 
@@ -254,7 +254,7 @@ public final class Main {
             };
             case "stories" -> c1.equals("create") ? w.stories.create(need(a, 2, "EPIC")) : usage();
             case "feature" -> c1.equals("status") ? w.feature.status(need(a, 2, "EPIC")) : usage();
-            case "classify" -> Lanes.classify(w, need(a, 1, "KEY"));
+            case "classify" -> Lanes.classify(w, need(a, 1, "KEY"), opt);
             case "tests" -> c1.equals("lock") ? TestLocks.lock(need(a, 2, "STORY"), opt.getOrDefault("paths", "")) : TestLocks.status(pos(a, 2));
             case "holdout" -> w.holdout.status(pos(a, 2), opt.getOrDefault("build", ""));
             case "eval" -> switch (c1) {

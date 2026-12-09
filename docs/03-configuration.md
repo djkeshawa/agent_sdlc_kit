@@ -101,7 +101,7 @@ human changes. Secrets never go here: they go in `.agent/local.env` ([docs/02 st
 | `tests.lockAcceptance` | `false` | `true`: `task start` refuses until QE has locked the story's acceptance tests (`tests lock`) |
 | `holdout.jenkinsJob` | `""` | QE's Jenkins job that runs the hold-out scenarios against the PR build (on `ci.jenkins.url`); read by `holdout status` |
 | `build.mutation` | `""` | optional mutation test command run by `verify` after the build (e.g. PIT on changed code); non-zero fails verify |
-| `lanes.enabled` | `false` | `true`: `tasks create` checks the LLD's `lane:` and `solutionSlice:`, the PR policy refuses contract file changes in a patch-lane story |
+| `lanes.enabled` | `false` | `true`: `tasks create` checks the LLD's `lane:` and `solutionSlice:`, the PR policy refuses contract file changes in a patch-lane story. The light lane `classify` prints is shadow only, with or without this key ([docs/08](08-multi-component.md#the-light-lane-shadow-only)) |
 
 ## Coding agents, models and MCP
 
