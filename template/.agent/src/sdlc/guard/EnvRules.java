@@ -40,6 +40,9 @@ public final class EnvRules {
         if (PROGRAM_VAR.matcher(name).matches() && !GitRules.harmlessProgram(value)) {
             return Decision.deny("`" + name + "` makes git run `" + ShellRules.brief(value) + "`, a program the guard cannot check.");
         }
+        if (name.equals("GIT_ALLOW_PROTOCOL") && java.util.Arrays.stream(value.split(":")).anyMatch(p -> p.strip().equalsIgnoreCase("ext"))) {
+            return Decision.deny("`GIT_ALLOW_PROTOCOL` with `ext` lets a remote address of the form ext::<command> run that command, which the guard cannot check.");
+        }
         if (INJECT_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
         }

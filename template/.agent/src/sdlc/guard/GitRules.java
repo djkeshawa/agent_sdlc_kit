@@ -40,6 +40,8 @@ final class GitRules {
         List<String> rest = args.subList(i + 1, args.size());
         if (rest.stream().anyMatch(GitRules::noVerify)) return Decision.deny("skips the git hooks. Fix what the hook reports instead.");
         if (sub.startsWith("credential")) return Decision.deny("reads or changes the passwords and tokens git has stored.");
+        Decision remote = remoteProgram(sub, rest);
+        if (remote != null) return remote;
         String branch = g.branch();
         boolean onProtected = g.cfg.isProtectedBranch(branch);
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
@@ -90,6 +92,29 @@ final class GitRules {
         return abbrev(a, "--no-verify", 6);
     }
 
+    // The program git starts at the other end of a transfer: with a local path or an ssh remote it runs on this machine, a command
+    // of the agent's choosing that the guard never sees. Any start of the option's name git takes is read as the option.
+    private static final Set<String> TRANSFERS = Set.of("fetch", "pull", "clone", "ls-remote", "archive", "fetch-pack", "send-pack", "push");
+
+    private static Decision remoteProgram(String sub, List<String> rest) {
+        if (!TRANSFERS.contains(sub)) return null;
+        for (String a : rest) {
+            if (a.equals("--")) break;
+            for (String option : List.of("--upload-pack", "--receive-pack", "--exec")) {
+                if (longOption(a, option)) return Decision.deny("`git " + sub + " " + option + "` runs a program of the command's choosing at the other end, "
+                        + "on this machine for a local path or an ssh remote. Run the transfer plainly.");
+            }
+            if (sub.equals("clone") && a.length() > 1 && a.startsWith("-") && !a.startsWith("--")) {
+                for (char c : a.substring(1).toCharArray()) {
+                    if (c == 'u') return Decision.deny("`git clone -u` runs a program of the command's choosing at the other end, on this machine for a local path "
+                            + "or an ssh remote. Run the transfer plainly.");
+                    if ("obcj".indexOf(c) >= 0) break;
+                }
+            }
+        }
+        return null;
+    }
+
     private static Decision configKey(String spec) {
         String key = spec.split("=", 2)[0].toLowerCase(Locale.ROOT);
         if (key.startsWith("core.hookspath")) return Decision.deny("changes where git hooks run from.");
@@ -116,7 +141,7 @@ final class GitRules {
     private static final java.util.regex.Pattern PROGRAM_KEY = java.util.regex.Pattern.compile("^(core\\.(fsmonitor|pager|editor|sshcommand|askpass|gitproxy|worktree)|sequence\\.editor"
             + "|diff\\.external|diff\\..+\\.(textconv|command)|difftool\\..+|mergetool\\..+|merge\\..+\\.driver|filter\\..+|gpg\\.program|gpg\\..+\\.program|pager\\..+"
             + "|uploadpack\\.packobjectshook|sendemail\\..+|browser\\..+\\.cmd|man\\..+\\.cmd|trailer\\..+\\.(command|cmd)|interactive\\.difffilter|init\\.templatedir"
-            + "|submodule\\..+\\.update|protocol\\.ext\\.allow)$");
+            + "|submodule\\..+\\.update|protocol\\.ext\\.allow|protocol\\.allow|remote\\..+\\.(uploadpack|receivepack))$");
 
     static boolean runsProgram(String key) {
         return PROGRAM_KEY.matcher(key.toLowerCase(Locale.ROOT)).matches();
