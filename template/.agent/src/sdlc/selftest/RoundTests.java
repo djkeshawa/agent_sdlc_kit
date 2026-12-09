@@ -151,14 +151,14 @@ final class RoundTests {
 
     private static String review(Path repo, String task, String verdict, String sha, String body) throws IOException {
         Path report = Work.storyDir(STORY).resolve("inbox/review-" + (++reports) + ".md");
-        Files.createDirectories(report.getParent());
+        sdlc.util.Fs.makeParent(report);
         Files.writeString(report, "Review of " + task + "\n" + body + "\nVERDICT: " + verdict + "\n" + (sha.isEmpty() ? "" : "REVIEWED_COMMIT: " + sha + "\n"));
         return capture(() -> Loops.recordReview(task, report));
     }
 
     private static String qaRecord(Path repo, String verdict, String cases) throws IOException {
         Path report = Work.storyDir(STORY).resolve("inbox/qa-" + (++reports) + ".md");
-        Files.createDirectories(report.getParent());
+        sdlc.util.Fs.makeParent(report);
         Files.writeString(report, "QA of " + STORY + "\nVERDICT: " + verdict + "\n" + cases + "\n");
         return capture(() -> Loops.recordQa(STORY, report));
     }
