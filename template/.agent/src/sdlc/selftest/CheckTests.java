@@ -1511,6 +1511,17 @@ final class CheckTests {
         check("abstract heirs: the walk of the test sources looks at the clock: where the time is gone, it stops, says why, and the budget is cut",
                 sdlc.check.Runners.mavenHeirs(m, file, gone).equals("why: a compiled class or a test source of its module cannot be read (the time ran out while its test "
                         + "sources were read), so whether a class that extends it runs its tests is not known") && gone.cut());
+        // a clock that moves one step each time it is read, with the time gone at step k: some k ends after the walk of the sources, among the class files
+        java.util.List<String> late = new java.util.ArrayList<>();
+        for (int k = 1; k <= 400 && late.isEmpty(); k++) {
+            long[] step = {0};
+            Proc.Budget at = new Proc.Budget(k, 10, () -> step[0]++);
+            String said = sdlc.check.Runners.mavenHeirs(m, file, at);
+            if (said.contains("(the time ran out while they were read)") && at.cut()) late.add(said);
+        }
+        check("abstract heirs: the reading of the class files looks at the clock too: where the time is gone after the walk of the sources, it stops, says why, and "
+                + "the budget is cut", late.size() == 1 && late.get(0).equals("why: a compiled class or a test source of its module cannot be read (the time ran out while "
+                + "they were read), so whether a class that extends it runs its tests is not known"));
         check("abstract heirs: where no other extends it, the line says why", noneLeft.equals("why: it declares an abstract class, whose tests run only in the classes that "
                 + "extend it, and the class that extends it in a test file of its module was compiled from another source, so it is not judged under that file"));
         String oddName = "X\u001B[31m‮Test";

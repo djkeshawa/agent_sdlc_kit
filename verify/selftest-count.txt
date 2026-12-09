@@ -1,9 +1,9 @@
 # The least number of self tests that must pass, on Linux with node on the PATH.
 # It stands against self tests that are lost without anyone seeing it: a test class that is no
 # longer called, a block that returns early. Raise it when self tests are added; lower it only
-# with the reason written here. The measured count was 3489 on 2026-12-08 as root, on a machine
-# with node (two self tests of a rules file do not run as root, so 3491 not as root); the floor is
-# that count as root. The 168 above the floor before it (3321) are those of chunk 1.15a: the files
+# with the reason written here. The measured count was 3490 on 2026-12-08 as root, on a machine
+# with node (two self tests of a rules file do not run as root, so 3492 not as root); the floor is
+# that count as root. The 169 above the floor before it (3321) are those of chunk 1.15a: the files
 # that extend an abstract test file of the change, as the check judges them (pass B), with round 6. The 10 before the last 10 are planted faults of the report workflow's
 # fetch step: the token in the tests job, in a later step, in the job's env or passed to the
 # container, the fetch step after the checkout or as an action, a report job that may write to
@@ -20,4 +20,4 @@
 # letter case, the 10 of the fetch step and the 10 of the report's wiring, which need no node), below the floor: the floor
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
 # tests. One line with digits only.
-3489
+3490
