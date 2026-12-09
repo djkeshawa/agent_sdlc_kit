@@ -454,6 +454,22 @@ final class FingerprintTests {
         check("fingerprint: an untracked .gitignore hides no source file from it, and a .venv with its own .gitignore of * leaves it as it was",
                 !veiled.equals(made) && !made.equals(edited) && edited.equals(venv) && !venv.startsWith("unknown"));
         check("fingerprint: a Python virtual environment of any name leaves it as it was (" + named.equals(venv) + ")", named.equals(venv));
+        // A neighbour the hidden folder's pattern (gen?x?) matches too, which a .gitignore the commit holds hides: its files do not count.
+        write(repo, PAY + "w/v3/.gitignore", "genaxz/\n");
+        commit(repo, "chore(PAY-1): a reviewed .gitignore");
+        write(repo, PAY + "w/.gitignore", "v3/gen?x?/\n");
+        write(repo, PAY + "w/v3/genaxz/N.java", "class N {}\n");
+        write(repo, PAY + "w/v3/gen[x]/K.java", "class K {}\n");
+        String neighbour = Verify.fingerprint();
+        write(repo, PAY + "w/v3/genaxz/N.java", "class N { int changed; }\n");
+        String neighbourEdited = Verify.fingerprint();
+        write(repo, PAY + "w/v3/gen[x]/K.java", "class K { int changed; }\n");
+        String hiddenEdited = Verify.fingerprint();
+        delete(repo.resolve(PAY + "w"));
+        commit(repo, "chore(PAY-1): no reviewed .gitignore");
+        check("fingerprint: a neighbour that a hidden folder's pattern matches, hidden by a .gitignore the commit holds, does not count ("
+                + neighbour.equals(neighbourEdited) + " " + !neighbourEdited.equals(hiddenEdited) + ")",
+                neighbour.equals(neighbourEdited) && !neighbourEdited.equals(hiddenEdited) && !neighbour.startsWith("unknown"));
         check("fingerprint: the files of a folder an untracked .gitignore hides whole count, deeper in it, in one named with [ ], and one whose name is no UTF-8 too",
                 !folder.equals(deeper) && !deeper.equals(globbed) && !globbed.startsWith("unknown") && !bare.equals(folder) && !bare.startsWith("unknown") && odd && (!posix || System.getProperty("os.name").startsWith("Mac") || !oddFolder.equals(folder))
                         && !oddFolder.startsWith("unknown"));
