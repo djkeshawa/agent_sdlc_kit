@@ -348,7 +348,17 @@ public final class ShellRules {
             for (int k = 0; k < runs.size(); k++) {
                 List<String> raw = runs.get(k);
                 ShellWords.Link link = at == null ? new ShellWords.Link(0, ";", false) : at.get(k);
-                String before = k == 0 || at == null ? "" : at.get(k - 1).after();
+                // what joins this command to the one before it at its own level or above: the commands of a $(...) in between run inside
+                // the command they stand in
+                String before = "";
+                if (at != null) {
+                    for (int j = k - 1; j >= 0; j--) {
+                        if (at.get(j).level() <= link.level()) {
+                            before = at.get(j).after();
+                            break;
+                        }
+                    }
+                }
                 while (!groups.isEmpty() && (groups.peek().level() > link.level() || groups.peek().level() == link.level() && link.opens())) {
                     Kept kept = groups.pop();
                     g.folders.returnTo(kept.cd());
@@ -362,7 +372,8 @@ public final class ShellRules {
                 String first = raw.isEmpty() ? "" : raw.get(0);
                 if (OPENERS.contains(first)) compound++;
                 chained = chained && before.equals("&&");
-                if (unsureAt >= 0 && !chained && unsureAt <= groups.size() && !raw.stream().allMatch(KEYWORDS::contains)) {
+                // read as bash reads the line: the other readings split $(...) apart and lose what joins the commands
+                if (naming && unsureAt >= 0 && !chained && unsureAt <= groups.size() && !raw.stream().allMatch(KEYWORDS::contains)) {
                     result = result.strictest(Decision.ask("`" + sdlc.util.SafeOut.oneLine(brief(unsureCd)) + "` may not run or may fail, so the guard cannot tell in which "
                             + "folder the commands after it run. Join them to the cd with &&, or name their paths from the repository root."));
                     unsureAt = -1;

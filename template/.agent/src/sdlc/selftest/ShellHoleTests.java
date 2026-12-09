@@ -871,7 +871,7 @@ final class ShellHoleTests {
     private static void inTaskSixth(Path repo) throws IOException {
         for (String cd : List.of("cd ../pay | cat", "(cd ../pay)", "cd ../pay & wait", "x=$(cd ../pay)", "f() { cd ../pay; }", "if false; then cd ../pay; fi",
                 "true || cd ../pay", "cd ../pay/nope 2>/dev/null", "cd ../pay/In.java 2>/dev/null", "timeout 5 cd ../pay", "case x in y) cd ../pay;; esac",
-                "command cd ../pay | :", "while false; do cd ../pay; done")) {
+                "command cd ../pay | :", "while false; do cd ../pay; done", "cd ../pay/nope 2>/dev/null && echo $(date); true")) {
             String cmd = "cd src/main/java/demo/other; " + cd + "; echo x >> Out.java";
             held(repo, "with a task, `" + cmd + "`", cmd, "src/main/java/demo/other/Out.java");
         }
@@ -893,7 +893,8 @@ final class ShellHoleTests {
         for (String cmd : List.of("(cd src/main/java/demo/pay && ls)", "cd src/main/java/demo/pay || exit 1; echo x >> In.java", "cd src/main/java/demo/pay && echo x >> In.java",
                 "for f in src/main/java/demo/pay/*.java; do echo \"$f\"; done", "if [ -f pom.xml ]; then mvn -q verify; fi",
                 "pushd src/main/java/demo/pay >/dev/null; echo x >> In.java; popd >/dev/null", "cd src/main/java/demo/pay 2>/dev/null || exit 1; echo x >> In.java",
-                "pushd src/main/java/demo/pay > /dev/null 2>&1 && echo x >> In.java && popd > /dev/null")) {
+                "pushd src/main/java/demo/pay > /dev/null 2>&1 && echo x >> In.java && popd > /dev/null",
+                "cd $(git rev-parse --show-toplevel) && echo $(date) >> src/main/java/demo/pay/In.java", "cd src/main/java/demo/pay && echo \"$(date)\" >> In.java")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
