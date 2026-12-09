@@ -363,8 +363,17 @@ final class RunRules {
                 if (Set.of("test", "generate", "run").contains(sub)) {
                     List<String> rest = args.subList(args.indexOf(sub) + 1, args.size());
                     boolean first = true;
-                    for (String a : rest) {
-                        if (a.startsWith("-")) continue;
+                    // the value of a flag given as its own word (-coverprofile /tmp/c.out, -run TestX) is not a package
+                    Set<String> bools = Set.of("v", "race", "cover", "short", "failfast", "json", "c", "i", "x", "n", "a", "work", "trimpath", "benchmem", "modcacherw",
+                            "msan", "asan", "linkshared", "buildvcs", "fullpath");
+                    for (int k = 0; k < rest.size(); k++) {
+                        String a = rest.get(k);
+                        if (a.equals("-args") || a.equals("--args")) break;
+                        if (a.startsWith("-")) {
+                            String flag = a.replaceFirst("^--?", "").replaceFirst("^test\\.", "");
+                            if (!flag.contains("=") && !bools.contains(flag) && !a.equals("--")) k++;
+                            continue;
+                        }
                         if (a.endsWith(".go") || first && (a.contains("/") || a.startsWith("."))) {
                             java.nio.file.Path p = g.folders.base().resolve(ShellRules.expandHome(a.replaceFirst("/\\.\\.\\.$", "")).replace('\\', '/')).normalize();
                             java.nio.file.Path dir = a.endsWith(".go") && p.getParent() != null ? p.getParent() : p;
@@ -418,13 +427,18 @@ final class RunRules {
             case "task" -> d = buildFiles(name, folder(args, List.of("-d", "--dir"), false), f -> f.matches("^Taskfile(\\.dist)?\\.ya?ml$"));
             case "invoke", "inv" -> d = buildFiles(name, g.folders.base(), f -> f.equals("tasks.py"));
             case "pip", "pip3" -> {
-                // pip install of a folder runs its setup.py or the build its pyproject.toml names
-                if (args.contains("install")) {
+                // pip install, wheel and download of a folder build it: they run its setup.py or the build its pyproject.toml names
+                String verb = args.stream().filter(x -> !x.startsWith("-")).findFirst().orElse("");
+                if (Set.of("install", "wheel", "download").contains(verb)) {
+                    Set<String> valued = Set.of("-r", "--requirement", "-c", "--constraint", "-w", "--wheel-dir", "-d", "--dest", "-t", "--target", "--prefix", "--root",
+                            "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--src", "--cache-dir", "--platform", "--python-version", "--implementation",
+                            "--abi", "--log", "--proxy", "--retries", "--timeout", "--exists-action", "--trusted-host", "--cert", "--client-cert", "--global-option",
+                            "--config-settings", "-C", "--progress-bar", "--upgrade-strategy", "--only-binary", "--no-binary", "--python");
                     for (int k = 0; k < args.size(); k++) {
                         String a = args.get(k);
-                        if (a.equals("-r") || a.equals("--requirement") || a.equals("-c") || a.equals("--constraint")) k++;
-                        else if (!a.startsWith("-") && !a.equals("install") && (a.startsWith(".") || a.startsWith("/") || a.startsWith("~"))) {
-                            d = strictest(d, buildFiles(name + " install", g.folders.base().resolve(ShellRules.expandHome(a)).normalize(),
+                        if (valued.contains(a)) k++;
+                        else if (!a.startsWith("-") && !a.equals(verb) && (a.startsWith(".") || a.startsWith("/") || a.startsWith("~"))) {
+                            d = strictest(d, buildFiles(name + " " + verb, g.folders.base().resolve(ShellRules.expandHome(a)).normalize(),
                                     f -> f.matches("^(setup\\.py|setup\\.cfg|pyproject\\.toml)$")));
                         }
                     }

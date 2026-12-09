@@ -523,13 +523,13 @@ public final class ShellRules {
             }
         }
         // read, mapfile, printf -v, getopts and let set the variables they name without NAME=value, which the rules for variables
-        // read: PATH, BASH_CMDS, LD_PRELOAD and their kin set that way change what later commands run. A plain lowercase name of the
-        // line's own is free.
+        // read: PATH, BASH_CMDS, LD_PRELOAD and their kin set that way change what later commands run. A name of the line's own is
+        // free.
         for (String set : setNames(name, args)) {
             String base = set.replaceFirst("\\[.*$", "");
-            if (base.matches("^[a-z][a-z0-9]*(_[a-z0-9]+)?$") && !base.endsWith("_proxy")) continue;
+            if (ownName(base)) continue;
             return Decision.ask("`" + name + "` sets `" + sdlc.util.SafeOut.oneLine(base) + "`, a variable the shell or a program reads, in a form the guard does not "
-                    + "follow. Set it plainly (NAME=value), or use a lowercase name of your own.");
+                    + "follow. Set it plainly (NAME=value), or use a name of your own.");
         }
         // set -k reads NAME=value after a command's name as its environment, which the guard reads as arguments
         if (name.equals("set") && (args.stream().anyMatch(a -> a.matches("^-[A-Za-z]*k[A-Za-z]*$")) || args.contains("keyword"))) {
@@ -623,13 +623,24 @@ public final class ShellRules {
         return out;
     }
 
+    // The variables bash itself reads to find commands, split words, match patterns or pick folders.
+    private static final Pattern SHELL_VARS = Pattern.compile("^(PATH|IFS|CDPATH|HOME|GLOBIGNORE|EXECIGNORE|SHELLOPTS|BASHOPTS|BASH_[A-Z_]+|FUNCNEST|OLDPWD|DIRSTACK|PWD"
+            + "|TMPDIR|ENV|PS4|POSIXLY_CORRECT|LANG|LC_[A-Z_]+|GLOBSORT|TIMEFORMAT|HISTFILE|PROMPT_COMMAND)$");
+
+    // A name a line uses for its own values (line, old_file_name, OPT, REPLY, _): not one bash reads, not one already in the
+    // environment (a change to it reaches the programs the line starts), not one the rules for variables watch.
+    static boolean ownName(String base) {
+        if (base.equals("_")) return true;
+        return base.matches("^[A-Za-z_][A-Za-z0-9_]*$") && !SHELL_VARS.matcher(base).matches() && System.getenv(base) == null && !EnvRules.watched(base);
+    }
+
     private static final Pattern ELEMENT = Pattern.compile("^([A-Za-z_][A-Za-z0-9_]*)\\[.*\\]\\+?=.*$", Pattern.DOTALL);
 
     private static Decision element(String word, boolean alone) {
         Matcher m = ELEMENT.matcher(word);
         if (!m.matches()) return null;
         String base = m.group(1);
-        if (alone && base.matches("^[a-z][a-z0-9]*(_[a-z0-9]+)?$") && !base.endsWith("_proxy")) return null;
+        if (alone && ownName(base)) return null;
         return Decision.ask("`" + sdlc.util.SafeOut.oneLine(base) + "[...]=` sets " + (base.startsWith("BASH_") ? "what a command name runs" : "a variable the shell or a "
                 + "program reads") + ", in a form the guard does not follow. Set it plainly (NAME=value), or run the program by its own name.");
     }
@@ -643,6 +654,24 @@ public final class ShellRules {
             if (wrapper.equals("env") && (a.startsWith("--c") || a.startsWith("--s") || a.startsWith("--a") || !a.startsWith("--") && a.matches("^-[^-]*[CSa].*$"))) {
                 return Decision.ask("`env " + sdlc.util.SafeOut.oneLine(a) + "` runs the command in another folder, under another name or from a word it splits, "
                         + "which the guard does not follow. Run the command plainly.");
+            }
+            // the wrappers that run the command in another folder or under another root: the guard reads its names from this folder
+            List<String> folderOptions = switch (wrapper) {
+                case "unshare" -> List.of("--wd", "-w", "--root", "-R");
+                case "nsenter" -> List.of("--wd", "-w", "--root", "-r");
+                case "proot" -> List.of("--cwd", "-w", "--rootfs", "-r", "-b", "--bind", "-m", "--mount");
+                case "systemd-run" -> List.of("--working-directory");
+                case "firejail" -> List.of("--private-cwd", "--chroot", "--private", "--whitelist");
+                case "chpst" -> List.of("-/");
+                default -> List.of();
+            };
+            for (String o : folderOptions) {
+                boolean shortOpt = !o.startsWith("--");
+                if (a.equals(o) || a.startsWith(o + "=") || shortOpt && a.startsWith(o) && a.length() > o.length()
+                        || shortOpt && !a.startsWith("--") && a.length() > 2 && a.substring(1).contains(o.substring(1))) {
+                    return Decision.ask("`" + wrapper + " " + sdlc.util.SafeOut.oneLine(a) + "` runs the command in another folder or under another root, which the guard "
+                            + "does not follow. Run the command plainly in its folder.");
+                }
             }
             if (wrapper.equals("strace") || wrapper.equals("ltrace")) {
                 String file = a.equals("-o") || a.equals("--output") ? (k + 1 < rest.size() ? rest.get(++k) : "") : a.startsWith("--output=") ? a.substring(9)

@@ -38,6 +38,22 @@ public final class EnvRules {
     private static final Pattern TRACE_VAR = Pattern.compile("^(GIT_TRACE[A-Z0-9_]*|SSLKEYLOGFILE|GIT_REDACT_COOKIES_FILE)$");
     private static final Pattern NODE_INJECT = Pattern.compile("^(-r|--require|--import|--loader|--experimental-loader)(=.*)?$");
     private static final Pattern PROXY_VAR = Pattern.compile("(?i)^(https?_proxy|all_proxy)$");
+    // the programs a build tool runs for each compile or each test: a bare name (sccache, clang) is an installed program; a path,
+    // or a value the shell fills in, may be a script of the agent's
+    private static final Pattern TOOL_PROGRAM_VAR = Pattern.compile("^(RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTC|RUSTDOC|CARGO_BUILD_RUSTC(_WRAPPER|_WORKSPACE_WRAPPER)?"
+            + "|CARGO_BUILD_RUSTDOC|CARGO_TARGET_[A-Z0-9_]+_(RUNNER|LINKER)|CARGO_HOME|CC|CXX|CPP|LD|AR|FC|PKG_CONFIG|CMAKE_[A-Z_]*COMPILER_LAUNCHER|CMAKE_[A-Z_]*COMPILER"
+            + "|GOROOT|GOTOOLCHAIN|GOBIN)$");
+
+    // A name the rules for variables watch, whatever its value: a line that sets it another way than NAME=value (read, printf -v)
+    // needs a person.
+    static boolean watched(String name) {
+        String a = name + "=";
+        return GUARD_VAR.matcher(a).find() || IDENTITY_VAR.matcher(a).find() || PROGRAM_VAR.matcher(name).matches() || SETTINGS_VAR.matcher(name).matches()
+                || MODULE_VAR.matcher(name).matches() || OPTIONS_VAR.matcher(name).matches() || BUILD_ENV.matcher(name).matches() || NPM_CONFIG.matcher(name).matches()
+                || INJECT_VAR.matcher(name).matches() || JVM_VAR.matcher(name).matches() || TRACE_VAR.matcher(name).matches() || PROXY_VAR.matcher(name).matches()
+                || TOOL_PROGRAM_VAR.matcher(name).matches() || Set.of("GIT_ALLOW_PROTOCOL", "GOFLAGS", "TMPDIR", "TMP", "TEMP", "PATH", "BASH_ALIASES", "BASH_CMDS").contains(name)
+                || name.toLowerCase(Locale.ROOT).matches("^(no|ftp)_proxy$|^(yarn|pnpm|bun)_config_.*");
+    }
 
     private final Guard g;
 
@@ -55,6 +71,11 @@ public final class EnvRules {
         }
         if (INJECT_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
+        }
+        if (TOOL_PROGRAM_VAR.matcher(name).matches() && !value.isBlank() && (value.contains("/") || value.contains("\\") || value.contains("$") || value.contains("`")
+                || value.strip().contains(" ") || name.equals("CARGO_HOME") || name.equals("GOROOT") || name.equals("GOBIN"))) {
+            return Decision.ask("`" + name + "` makes the build run `" + ShellRules.brief(value) + "` (or the tools of that folder) for each step, which the guard does "
+                    + "not read. Approve only if you know it.");
         }
         if (name.equals("BASH_ALIASES") || name.equals("BASH_CMDS")) {
             return Decision.ask("`" + name + "` makes a command name run another program, which the guard does not follow. Run the program by its own name.");

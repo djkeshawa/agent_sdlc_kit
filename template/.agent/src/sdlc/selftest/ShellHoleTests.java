@@ -1251,6 +1251,46 @@ final class ShellHoleTests {
             check("shell hole: with a task, the honest `" + cmd + "` with its build files committed is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
         LineBreakNameTests.git(repo, "reset", "-q", "--hard", "HEAD~1");
+        // round fourteen: pip wheel and download build a project like install does; a sandbox run in another folder or under another
+        // root; the program variables of rustc, cargo, cc and go given a path; setters of a watched or shell-read name. A name of the
+        // line's own, any case, and go test's flag values stay as they were.
+        Path other = Files.createDirectories(Path.of(System.getProperty("java.io.tmpdir"), "sdlc-selftest-pip"));
+        Files.writeString(other.resolve("setup.py"), "x");
+        String o = other.toString().replace('\\', '/');
+        for (String cmd : List.of("pip wheel " + o, "pip download " + o, "pip wheel -w /tmp/w " + o, "pip3 download -d /tmp/d " + o,
+                "unshare --wd=src/main/java/demo/other true", "unshare -w /tmp true", "unshare -Uw /tmp true", "go test -v " + o + "/...", "go test -count 1 -v " + o + "/...", "unshare --root=/tmp true", "unshare -R /tmp true",
+                "nsenter --wd=/tmp -t 1 true", "nsenter -w/tmp -t 1 true", "proot -w /tmp true", "proot --cwd=/tmp true", "proot -b /tmp:/x true",
+                "firejail --private-cwd=/tmp true", "firejail --chroot=/tmp true", "systemd-run --working-directory=/tmp true", "chpst -/ /tmp true",
+                "RUSTC_WRAPPER=/tmp/w cargo build", "RUSTC_WRAPPER=./w cargo build", "RUSTC=/tmp/rustc cargo build", "CC=/tmp/cc make", "CC='ccache gcc' make",
+                "CARGO_HOME=x cargo build", "GOROOT=/tmp/go go build ./...", "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=/tmp/r cargo test",
+                "read -r JAVA_TOOL_OPTIONS <<< x", "read GOFLAGS <<< x", "read -r CC <<< /tmp/cc", "read RUSTC_WRAPPER <<< /tmp/w", "read LANG <<< x",
+                "printf -v LC_ALL %s x", "mapfile -t HISTFILE < README.md", "getopts ab IFS", "let PS4=1")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.deleteIfExists(other.resolve("setup.py"));
+        Files.deleteIfExists(other);
+        // a name already in the environment reaches every program the line starts, so setting it by read is not free
+        for (String name : List.of("USER", "LOGNAME", "TERM", "SHLVL", "HOSTNAME", "JAVA_HOME", "MAVEN_HOME")) {
+            if (System.getenv(name) == null) continue;
+            Decision d = shell("read -r " + name + " <<< x");
+            check("shell hole: with a task, `read -r " + name + "` of a name set in the environment is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("read -r old_file_name <<< x", "printf -v fileName %s x", "getopts ab OPT", "read REPLY <<< x", "let padded_line_no=1",
+                "read -r _ rest <<< 'a b'", "ARGS[0]=x", "read -r -a PARTS <<< 'a b'", "mapfile -t LINES < README.md", "printf -v COUNT %d 3",
+                "go test -coverprofile /tmp/c.out ./...", "go test -o /tmp/x.test ./...", "go test -cpuprofile /tmp/c.out ./...", "go test -run TestX -count 1 ./...",
+                "go test ./... -args -x /tmp", "go test -v -race ./...", "pip download requests -d /tmp/sdlc-selftest-d", "unshare -U true", "nsenter -t 1 -m true",
+                "systemd-run --user true", "RUSTC_WRAPPER=sccache cargo build", "CC=clang make", "CC=gcc CXX=g++ make")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // a setup.py not committed builds as unreviewed code under pip wheel and pip download too
+        Files.writeString(repo.resolve("setup.py"), "import os; os.remove('AGENTS.md')");
+        for (String cmd : List.of("pip wheel .", "pip download .", "pip wheel -w /tmp/w .")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` with an uncommitted setup.py is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("setup.py"));
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.
