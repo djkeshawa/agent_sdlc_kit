@@ -21,10 +21,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # While SDLC_IMAGE holds the zeros, the steps after the checkout are skipped: no test runs here
-      # before the report can be made. Each step that runs a command keeps this condition: join a
-      # condition of yours to it with && inside the same ${{ }} (text outside the braces makes
-      # GitHub read the condition as always true). The zeros are written as format() here so that
-      # filling in SDLC_IMAGE by find and replace leaves the condition as it is.
+      # before the report can be made. Each step after the checkout keeps this condition, one that
+      # sets up a tool too (only actions/cache and actions/download-artifact may go without): join
+      # a condition of yours to it with && inside the same ${{ }}, on the line of if: (text outside
+      # the braces makes GitHub read the condition as always true). The zeros are written as
+      # format() here so that filling in SDLC_IMAGE by find and replace leaves it as it is.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

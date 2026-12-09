@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -73,7 +74,9 @@ final class PrWorkflowTests {
             + "|NODE_OPTIONS|NODE_PATH|NPM_CONFIG_.*|YARN_.*|PYTHON.*|PIP_.*|PERL5.*|PERLLIB|RUBYOPT|RUBYLIB|GEM_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS"
             + "|JDK_JAVA_OPTIONS|JAVA_OPTS|JAVA_HOME|MAVEN_.*|M2_HOME|GRADLE_.*|GIT_.*|SSH_.*|INPUT_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|DOTNET_.*|GOFLAGS|GOPROXY|SBT_OPTS|JVM_OPTS|RUSTC_WRAPPER|RUSTFLAGS"
             + "|MVNW_.*|ANT_OPTS|ANT_ARGS|CLASSPATH|COREPACK_.*|PLAYWRIGHT_.*|PYTEST_.*|CARGO_.*|RUSTUP_.*|RUSTDOCFLAGS|CC|CXX|CPP|CFLAGS|CXXFLAGS"
-            + "|CPPFLAGS|LDFLAGS|MAKEFLAGS|MFLAGS|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|EDITOR|VISUAL|PAGER|SHELL|PS1|PS2|TERMINFO.*");
+            + "|CPPFLAGS|LDFLAGS|MAKEFLAGS|MFLAGS|GCONV_PATH|LOCPATH|NLSPATH|XDG_.*|EDITOR|VISUAL|PAGER|SHELL|PS1|PS2|TERMINFO.*"
+            + "|RUSTC|RUSTC_.*|RUSTDOC|UV_.*|CGO_.*|GOTOOLCHAIN|GOROOT|GOPATH|GOBIN|GOENV|GOSUMDB|GONOSUMDB|GOPRIVATE|GONOPROXY|GOINSECURE|CMAKE_.*"
+            + "|BUNDLE_.*|BUNDLER_.*|COMPOSER.*|PHPRC|PHP_INI_SCAN_DIR|CONDA_.*|POETRY_.*|PDM_.*|PIPENV_.*|HATCH_.*|DENO_.*|BUN_.*|PNPM_.*");
     // What an expression may read where GitHub writes it into code or a command line (see codeFault): names that hold no text that the pull request's
     // author writes. <name> is a name of a step, a job or a matrix value. Not env.*: a script of the tests job can set any variable for the later
     // steps of its job through $GITHUB_ENV, and the env context then reads it. Not the outputs of a step or a job, nor inputs or vars.
@@ -122,7 +125,7 @@ final class PrWorkflowTests {
             + "while nothing else of that job names a token; no key holds an expression; and no job inherits secrets", PrWorkflowTests::noSecrets);
     static final Rule CHECKOUT = new Rule("the tests job keeps no credential in its checkout", PrWorkflowTests::testsCheckout);
     static final Rule UPLOAD = new Rule("the tests job keeps its reports also when the tests fail", PrWorkflowTests::uploadsAlways);
-    static final Rule GATED = new Rule("in the tests job, every step that runs a command, and the upload, waits for SDLC_IMAGE to be set, its condition all inside one ${{ }} or with none", PrWorkflowTests::gated);
+    static final Rule GATED = new Rule("in the tests job, every step but a checkout, a cache or a download of artifacts, the upload too, waits for SDLC_IMAGE to be set, its condition all inside one ${{ }} or with none", PrWorkflowTests::gated);
     static final Rule PINS = new Rule("every job and each of its steps is a map, every action is pinned by a full commit id, with its version in a comment, "
             + "and every image of a job's container or services by a sha256 digest", f -> pinsFault(f) == null);
     static final Rule BODY = new Rule("the pull request's text, title or branch (github.head_ref) is read only in a value of an env of a job or a step "
@@ -151,7 +154,7 @@ final class PrWorkflowTests {
             return ". It is not: its digest is " + reportDigest(f) + ", the kit's is " + REPORT_DIGEST + ". Put the report job back as the kit ships it; only its "
                     + "runs-on may change. (A change of the kit itself sets REPORT_DIGEST in PrWorkflowTests.java to the new digest.)";
         }
-        String fault = r == PLAIN ? plainFault(f) : r == TEXT ? textFault(f) : r == CODE ? codeFault(f) : r == PINS ? pinsFault(f) : null;
+        String fault = r == PLAIN ? plainFault(f) : r == TEXT ? textFault(f) : r == CODE ? codeFault(f) : r == PINS ? pinsFault(f) : r == GATED ? gatedFault(f) : null;
         return fault == null ? "" : ". It does not: " + fault;
     }
 
@@ -189,11 +192,14 @@ final class PrWorkflowTests {
                 && (breaks(flow, PINS) || said(local(parse(end)), PINS, ". It does not: the action ./.github/actions/prepare is a local action: it runs the "
                         + "pull request's own files and has no commit to pin. Write its steps into the job as run steps that wait for SDLC_IMAGE"))
                 && (breaks(flow, PINS) || said(dockerStep(parse(end)), PINS, ". It does not: the action docker://alpine:3 runs an image as a step: write it as a "
-                        + "run step that waits for SDLC_IMAGE and runs docker")));
+                        + "run step that waits for SDLC_IMAGE and runs docker"))
+                && (breaks(flow, GATED) || said(setUp(parse(end)), GATED, ". It does not: /jobs/" + TESTS + "/steps/1, the step of actions/setup-node@"
+                        + "a".repeat(40) + ", has no if: give it the kit's own")));
         check("pr workflow: a key of the workflow set anew in a copy of the file takes the place of the one the file has", setAnew(flow));
         check("pr workflow: a byte order mark at the start of the file is taken out as the file is read, so that the file reads as without it (CRLF line "
                 + "ends too) and a first key defaults: is seen", bomTakenOut(flow, end));
         check("pr workflow: a change the guide allows that the file holds already, where the change writes it, is kept, not failed", keepsWhatItHolds(flow));
+        check("pr workflow: a comment at the start of a line below on: does not hide pull_request: from the faults planted there", commentBelowOn(flow));
         check("pr workflow: a change the guide allows is not reported as missed in a file that breaks its rule already, and is judged in one that keeps it",
                 breaks(flow, BODY) || keepsOnBroken(flow));
         check("pr workflow: a fault that cannot be planted, or that the file holds already, is said to be so, not to be caught or missed",
@@ -274,6 +280,12 @@ final class PrWorkflowTests {
         return f;
     }
 
+    // The file with a step that sets up a tool and does not wait, after the checkout.
+    private static Flow setUp(Flow f) {
+        Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/setup-node@" + "a".repeat(40)));
+        return f;
+    }
+
     // The file with a service of the tests job named by a tag.
     private static Flow tagged(Flow f) {
         service(f, Map.of("image", "postgres:16"));
@@ -333,6 +345,21 @@ final class PrWorkflowTests {
                 Files.deleteIfExists(dir);
             }
         } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    // A comment at column 0 between on: and pull_request: (# push: taken out): the faults planted below pull_request: still find its line.
+    private static boolean commentBelowOn(Flow flow) {
+        try {
+            List<String> raw = new ArrayList<>(flow.raw());
+            int on = 0;
+            while (on < raw.size() && !raw.get(on).matches("[\"']?on[\"']?\\s*:.*")) on++;
+            if (on >= raw.size() || !raw.get(on).matches("[\"']?on[\"']?\\s*:\\s*(#.*)?")) return true;
+            raw.add(on + 1, "# push:");
+            Flow g = parse(String.join("\n", raw) + "\n");
+            return g.raw().get(keyLine(g, "pull_request")).strip().startsWith("pull_request");
+        } catch (RuntimeException e) {
             return false;
         }
     }
@@ -539,6 +566,21 @@ final class PrWorkflowTests {
                 "${{ github.event.pull_request.draft == false }} && " + GATE));
         fault(flow, GATED, "a condition in ${{ }}, then the wait with && and }} at the end, so that the text starts with ${{ and ends with }}", f -> runStep(f)
                 .put("if", "${{ github.event.pull_request.draft == false }} && " + GATE + " }}"));
+        fault(flow, GATED, "the wait in ${{ }} with a blank before it, in quotes", f -> runStep(f).put("if", " ${{ " + GATE + " }}"));
+        fault(flow, GATED, "the wait in ${{ }} with a blank after it, in quotes", f -> runStep(f).put("if", "${{ " + GATE + " }} "));
+        fault(flow, GATED, "the wait in ${{ }} with the line break of a | block after it", f -> runStep(f).put("if", "${{ " + GATE + " }}\n"));
+        fault(flow, GATED, "the wait with a blank in the string of its zeros, which the image never ends with", f -> runStep(f).put("if",
+                "${{ " + GATE.replace("'0000000000000000'", "'0000000000000000 '") + " }}"));
+        fault(flow, GATED, "the wait inside an index, whose value it does not change", f -> runStep(f).put("if",
+                "${{ fromJSON('[true]')[0 && " + GATE + " && 0] }}"));
+        fault(flow, GATED, "the wait joined with && to a condition then with || to true", f -> runStep(f).put("if",
+                "${{ " + GATE + " && github.actor == 'me' || true }}"));
+        fault(flow, GATED, "an action that runs the build and the tests, with no wait", f -> Json.list(job(f, TESTS).get("steps")).add(1,
+                new LinkedHashMap<>(Map.of("uses", "cypress-io/github-action@" + "a".repeat(40) + " # v6.7.0", "with", Map.of("build", "npm run build")))));
+        fault(flow, GATED, "an action whose name starts as actions/cache does, with no wait", f -> Json.list(job(f, TESTS).get("steps")).add(1,
+                new LinkedHashMap<>(Map.of("uses", "actions/cache-builder@" + "a".repeat(40)))));
+        fault(flow, GATED, "a team step that sets up a tool with an action, with no wait", f -> Json.list(job(f, TESTS).get("steps")).add(1,
+                new LinkedHashMap<>(Map.of("uses", "gradle/actions/setup-gradle@" + "a".repeat(40)))));
         fault(flow, GATED, "the wait in ${{ }} and one more } after it", f -> runStep(f).put("if", "${{ " + GATE + " }}}"));
         fault(flow, GATED, "the wait in a second ${{ }} joined with &&", f -> runStep(f).put("if", "${{ github.actor != 'me' }} && ${{ " + GATE + " }}"));
         fault(flow, PINS, "an action named by a tag", f -> step(f, TESTS, "actions/checkout@").put("uses", "actions/checkout@v7"));
@@ -604,6 +646,9 @@ final class PrWorkflowTests {
         // line and the $ cut off the third; GitHub's reader keeps the line as text, and the expression in the script.
         fault(flow, in, PLAIN, "a control character before --- first in a run block, which hides an expression from the check's reader", f -> tests(f,
                 "- if: ${{ " + GATE + " }}", "  run: |", "    \u0001---", "        make", "    ${{ env.T }}"));
+        fault(flow, in, PLAIN, "an if written as a | block", f -> tests(f, "- if: |", "    ${{ " + GATE + " }}", "  run: make"));
+        fault(flow, in, PLAIN, "an if written as a > block, its key in quotes", f -> tests(f, "- run: make", "  \"if\": >", "    ${{ " + GATE + " }}"));
+        fault(flow, in, PLAIN, "a line --- inside a run block", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: |", "    echo a", "    ---", "    echo b"));
         fault(flow, in, PLAIN, "a control character of the C1 set in a value", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\u0090"));
         fault(flow, in, PLAIN, "an ideographic space in a comment", f -> tests(f, "# 注意\u3000テスト", "- if: ${{ " + GATE + " }}", "  run: make"));
         fault(flow, in, PLAIN, "a delete character in a value", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\u007f"));
@@ -734,6 +779,22 @@ final class PrWorkflowTests {
                 Map.of("COREPACK_NPM_REGISTRY", "${{ steps.r.outputs.url }}")));
         keeps(flow, "", CODE, "an env of the container of the tests job that reads the output of a job", f -> job(f, TESTS).put("container",
                 Map.of("image", image, "env", Map.of("DB", output))));
+        // Each name that CODE_ENV holds, written out here apart from its pattern (a name for each of its parts), so that a part taken out is noticed.
+        for (String name : List.of(
+            "BASH_ENV", "ENV", "BASH_FUNC_make%%", "SHELLOPTS", "BASHOPTS", "PS4", "PROMPT_COMMAND", "IFS", "CDPATH", "PATH", "HOME", "LD_PRELOAD",
+            "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "NODE_PATH", "NPM_CONFIG_REGISTRY", "YARN_NPM_REGISTRY_SERVER", "PYTHONPATH", "PIP_INDEX_URL",
+            "PERL5OPT", "PERLLIB", "RUBYOPT", "RUBYLIB", "GEM_HOME", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_OPTS",
+            "JAVA_HOME", "MAVEN_OPTS", "M2_HOME", "GRADLE_OPTS", "GIT_SSH_COMMAND", "SSH_AUTH_SOCK", "INPUT_SCRIPT", "GITHUB_PATH", "RUNNER_TEMP",
+            "ACTIONS_RUNTIME_URL", "DOTNET_ROOT", "GOFLAGS", "GOPROXY", "SBT_OPTS", "JVM_OPTS", "RUSTC_WRAPPER", "RUSTFLAGS", "MVNW_REPOURL",
+            "ANT_OPTS", "ANT_ARGS", "CLASSPATH", "COREPACK_NPM_REGISTRY", "PLAYWRIGHT_DOWNLOAD_HOST", "PYTEST_ADDOPTS", "CARGO_BUILD_RUSTC_WRAPPER",
+            "RUSTUP_DIST_SERVER", "RUSTDOCFLAGS", "CC", "CXX", "CPP", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "MAKEFLAGS", "MFLAGS",
+            "GCONV_PATH", "LOCPATH", "NLSPATH", "XDG_CONFIG_HOME", "EDITOR", "VISUAL", "PAGER", "SHELL", "PS1", "PS2", "TERMINFO_DIRS", "RUSTC",
+            "RUSTC_WORKSPACE_WRAPPER", "RUSTDOC", "UV_INDEX_URL", "CGO_LDFLAGS", "GOTOOLCHAIN", "GOROOT", "GOPATH", "GOBIN", "GOENV", "GOSUMDB",
+            "GONOSUMDB", "GOPRIVATE", "GONOPROXY", "GOINSECURE", "CMAKE_TOOLCHAIN_FILE", "BUNDLE_GEMFILE", "BUNDLER_VERSION", "COMPOSER", "PHPRC",
+            "PHP_INI_SCAN_DIR", "CONDA_PKGS_DIRS", "POETRY_REPOSITORIES_X_URL", "PDM_PYPI_URL", "PIPENV_PYPI_MIRROR", "HATCH_INDEX_URL", "DENO_DIR",
+            "BUN_INSTALL", "PNPM_HOME")) {
+            fault(flow, CODE, "the pull request's title in " + name + " of a step", f -> runStep(f).put("env", Map.of(name, "${{ github.event.pull_request.title }}")));
+        }
         fault(flow, CODE, "the pull request's text in INPUT_SCRIPT of a step", f -> runStep(f).put("env", Map.of("INPUT_SCRIPT", "${{ github.event.pull_request.body }}")));
         keeps(flow, "", CODE, "MAVEN_OPTS written out and JAVA_TOOL_OPTIONS from a matrix written out, and the title in a variable of a name of one's own", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("tz", List.of("UTC", "CET"))));
@@ -857,10 +918,18 @@ final class PrWorkflowTests {
         });
         keeps(flow, in,GATED, "a team step with its own condition joined by &&", f -> Json.list(job(f, TESTS).get("steps")).add(2,
                 new LinkedHashMap<>(Map.of("if", "${{ github.event.pull_request.draft == false && " + GATE + " }}", "run", "./gradlew compileJava"))));
-        keeps(flow, in,GATED, "conditions with }} in a string in quotes, and with no braces", f -> tests(f, "- if: ${{ !contains(github.event.pull_request.title, "
-                + "'}}') && " + GATE + " }}", "  run: make", "- if: github.event.pull_request.draft == false && " + GATE, "  run: make"));
-        keeps(flow, in,GATED, "a team step that sets up a tool with an action", f -> Json.list(job(f, TESTS).get("steps")).add(1,
-                new LinkedHashMap<>(Map.of("uses", "gradle/actions/setup-gradle@" + "a".repeat(40)))));
+        keeps(flow, in,GATED, "conditions with }} in a string in quotes, with an index before the wait, and with no braces", f -> tests(f,
+                "- if: ${{ !contains(github.event.pull_request.title, '}}') && " + GATE + " }}", "  run: make",
+                "- if: ${{ github.event.pull_request.labels[0].name != 'wip' && " + GATE + " }}", "  run: make",
+                "- if: github.event.pull_request.draft == false && " + GATE, "  run: make"));
+        keeps(flow, in,GATED, "a cache, a restore of a cache and a download of artifacts, with no wait", f -> {
+            List<Object> steps = Json.list(job(f, TESTS).get("steps"));
+            steps.add(1, new LinkedHashMap<>(Map.of("uses", "Actions/Cache@" + "a".repeat(40), "with", Map.of("path", "~/.m2/repository", "key", "m2"))));
+            steps.add(1, new LinkedHashMap<>(Map.of("uses", "actions/cache/restore@" + "a".repeat(40), "with", Map.of("path", "~/.npm", "key", "npm"))));
+            steps.add(1, new LinkedHashMap<>(Map.of("uses", "actions/download-artifact@" + "a".repeat(40))));
+        });
+        keeps(flow, in,GATED, "a team step that sets up a tool with an action, with the wait", f -> Json.list(job(f, TESTS).get("steps")).add(1,
+                new LinkedHashMap<>(Map.of("if", "${{ " + GATE + " }}", "uses", "gradle/actions/setup-gradle@" + "a".repeat(40)))));
         keeps(flow, in,PLAIN, "another build command in a run block, with quotes and backslashes of the shell", f -> tests(f,
                 "- name: Build more", "  if: ${{ " + GATE + " }}", "  run: |", "    ./gradlew build", "    printf 'built\\n' \"$x\" | sed 's/a\\\\b/c/'"));
         keeps(flow, in,PLAIN, "an env of plain values in single and double quotes", f -> tests(f,
@@ -1152,7 +1221,8 @@ final class PrWorkflowTests {
         while (on < raw.size() && !raw.get(on).matches("[\"']?on[\"']?\\s*:.*")) on++;
         if (on >= raw.size()) throw new IllegalStateException("no line on:");
         int end = on + 1;
-        while (end < raw.size() && (raw.get(end).isBlank() || raw.get(end).startsWith(" ") || raw.get(end).startsWith("-"))) end++;
+        // A comment at the start of a line below on: (# push: taken out) belongs to on: if a line of on: follows it.
+        while (end < raw.size() && (raw.get(end).isBlank() || raw.get(end).startsWith(" ") || raw.get(end).startsWith("-") || raw.get(end).startsWith("#"))) end++;
         if (!(f.doc().get("on") instanceof Map<?, ?> m && m.containsKey("pull_request"))) {
             raw.subList(on, end).clear();
             raw.addAll(on, List.of("on:", "  pull_request:"));
@@ -1432,6 +1502,10 @@ final class PrWorkflowTests {
             String node = nodeFault(line, col -> inSteps(place(f, text, from + col)));
             if (node != null) return at + node;
             Matcher m = BLOCK.matcher(line);
+            if (m.matches() && m.group("key").replaceAll("^[\"']|[\"']$", "").equalsIgnoreCase("if")) {
+                return at + " writes an if as a | or > block: GitHub keeps its line break, and a condition in ${{ }} with text after it is read as "
+                        + "always true, where the check's reader drops the line break of a > block. Write the condition on the line of if:";
+            }
             if (m.matches()) block = m.start("key");
         }
         return null;
@@ -1788,21 +1862,40 @@ final class PrWorkflowTests {
     }
 
     private static boolean gated(Flow f) {
+        return gatedFault(f) == null;
+    }
+
+    // The first step of the tests job that GATED refuses, with what to write; or null.
+    static String gatedFault(Flow f) {
         List<Map<String, Object>> steps = steps(f, TESTS);
-        if (steps.isEmpty()) return false;
-        for (Map<String, Object> s : steps) {
-            boolean must = s.containsKey("run") || isAction(s.get("uses"), "actions/upload-artifact@");
-            if (must && !waits(s.get("if"))) return false;
+        if (steps.isEmpty()) return "/jobs/" + TESTS + " has no steps";
+        for (int i = 0; i < steps.size(); i++) {
+            Map<String, Object> s = steps.get(i);
+            // Every step but a checkout, a cache or a download of artifacts, which run no code of the pull request and set no variable: an action
+            // can run the pull request's code (cypress-io/github-action runs its build) or set SDLC_IMAGE for the later steps through $GITHUB_ENV.
+            if (fetchesOnly(s.get("uses")) || waits(s.get("if"))) continue;
+            String which = s.get("name") != null ? "named " + s.get("name") : s.get("uses") != null ? "of " + s.get("uses") : "that runs a command";
+            return "/jobs/" + TESTS + "/steps/" + i + ", the step " + which + ", " + (s.get("if") == null
+                    ? "has no if: give it the kit's own, if: ${{ " + GATE + " }}, setting up a tool too"
+                    : "has an if that does not wait: join the wait to it with && inside one ${{ }}, with nothing outside the braces");
         }
-        return true;
+        return null;
+    }
+
+    // actions/checkout, actions/cache (also cache/restore and cache/save) or actions/download-artifact, in any letter case.
+    static boolean fetchesOnly(Object uses) {
+        if (uses == null) return false;
+        String name = String.valueOf(uses).replaceAll("@.*", "").toLowerCase(Locale.ROOT);
+        return name.equals("actions/checkout") || name.equals("actions/download-artifact") || name.matches("actions/cache(/restore|/save)?");
     }
 
     // The condition holds the wait for SDLC_IMAGE as one of the parts it joins with &&, and joins nothing with || at its top.
     static boolean waits(Object condition) {
         if (condition == null) return false;
-        String c = String.valueOf(condition).strip();
+        String c = String.valueOf(condition);
         // GitHub reads a condition with text outside its ${{ }} as format(...) of the parts, a string that is never empty, so true whatever the
-        // wait says (actionlint: if-cond): ${{ a }} && <wait> runs always. So all of it inside one ${{ }}, or none of it.
+        // wait says (actionlint: if-cond): ${{ a }} && <wait> runs always, and so does " ${{ <wait> }}" or a | block with its line break. So all
+        // of it inside one ${{ }}, with not a blank around it, or none of it.
         if (c.contains("${{")) {
             if (!c.startsWith("${{") || closesAt(c) != c.length() - 1) return false;
             c = c.substring(3, c.length() - 2);
@@ -1816,9 +1909,9 @@ final class PrWorkflowTests {
                 if (ch == quote) quote = 0;
             } else if (ch == '\'' || ch == '"') {
                 quote = ch;
-            } else if (ch == '(') {
+            } else if (ch == '(' || ch == '[') {
                 depth++;
-            } else if (ch == ')') {
+            } else if (ch == ')' || ch == ']') {
                 depth--;
             } else if (depth == 0 && c.startsWith("||", i)) {
                 return false;
@@ -1829,7 +1922,18 @@ final class PrWorkflowTests {
             }
         }
         parts.add(c.substring(start));
-        return parts.stream().anyMatch(p -> p.replaceAll("\\s+", "").equals(GATE));
+        return parts.stream().anyMatch(p -> compact(p).equals(GATE));
+    }
+
+    // An expression without its blanks, but those in a string in single quotes: '0000000000000000 ' is not the zeros.
+    static String compact(String expression) {
+        StringBuilder b = new StringBuilder();
+        boolean inString = false;
+        for (char ch : expression.toCharArray()) {
+            if (ch == '\'') inString = !inString;
+            if (inString || !Character.isWhitespace(ch)) b.append(ch);
+        }
+        return b.toString();
     }
 
     // Where GitHub's reader ends the ${{ that a text starts with: the last } of the first }} outside a string in single quotes; or -1.

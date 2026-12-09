@@ -302,9 +302,13 @@ Not confirmed on a real host yet:
    A pull request from a fork gets no secret at all, so a private image needs a registry the
    runners reach without logging in.
 5. Edit the lines marked `EDIT` in the `tests` job: the set-up step, the test command, and where
-   its reports are. Every step of `tests` that runs a command, and the upload, keeps the
+   its reports are. Every step of `tests` after the checkout, the upload too, keeps the
    condition that waits for `SDLC_IMAGE` (`!endsWith(env.SDLC_IMAGE, format(...))`); a step you
-   add copies it, and a condition of your own is joined to it with `&&` inside the same `${{ }}`:
+   add copies it, also one that only sets up a tool with an action (an action can run your
+   build, or set `SDLC_IMAGE` for the later steps through `$GITHUB_ENV`). Only a checkout,
+   `actions/cache` (and its `restore` and `save`) and `actions/download-artifact` may go without
+   it. A condition of your own is joined to it with `&&` inside the same `${{ }}`, on the line of
+   `if:` (not as a `|` or `>` block, whose line break is text outside the braces):
    `${{ github.event.pull_request.draft == false && !endsWith(...) }}`. Text outside the braces,
    as `${{ github.event.pull_request.draft == false }} && !endsWith(...)`, makes GitHub read the
    whole condition as a text that is never empty, so true whatever the wait says: the check
@@ -350,7 +354,8 @@ gives the same result). For the rest of the file it checks:
   `steps:` of a job, with no list, map or key in it, as in `branches: [main]`,
   `types: [opened, synchronize]`, `runs-on: [self-hosted, linux]` or a matrix
   `java: ['17', '21']`; write steps, and anything inside them, as lines of `-` and
-  `key: value`. No `|` or `>` block with an indentation indicator (`run: |2`, `>-4`): GitHub
+  `key: value`. No `if:` written as a `|` or `>` block (GitHub keeps its line break, which makes
+  a condition in `${{ }}` always true). No `|` or `>` block with an indentation indicator (`run: |2`, `>-4`): GitHub
   then reads a later line that is less deep than the first as part of the text, while the
   check's reader cuts off that line's first characters, and with them a `${{ }}`; write `|` or
   `|-` with each line as deep as the first. No blank but a space or a tab, anywhere, also in a
@@ -401,8 +406,11 @@ gives the same result). For the rest of the file it checks:
   so that a host that does not answer leaves the report without the host's files and does not
   fail the job;
 - the checkout of `tests` keeps no credential, its upload runs also when tests fail, and every
-  step of `tests` that runs a command waits for `SDLC_IMAGE`, its condition all inside one
-  `${{ }}` or with none (GitHub reads `${{ a }} && b` as always true). An action is known by its owner and
+  step of `tests` but a checkout, a cache or a download of artifacts waits for `SDLC_IMAGE`, its
+  condition all inside one `${{ }}` with no blank around it, or with none (GitHub reads
+  `${{ a }} && b`, ` ${{ a }}` or `${{ a }}` and a line break as always true). The wait is found
+  as a part joined with `&&` at the top of the condition, not inside `( )` or `[ ]`, and with its
+  string of zeros as the kit writes it. An action is known by its owner and
   name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
 - every job and each of its steps is a map, every action is pinned by a full commit id, with
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's
@@ -456,7 +464,10 @@ gives the same result). For the rest of the file it checks:
   `ANT_ARGS`, `CLASSPATH`, `COREPACK_*`, `PLAYWRIGHT_*`, `PYTEST_*`, `CARGO_*`, `RUSTUP_*`,
   `RUSTDOCFLAGS`, `CC`, `CXX`, `CPP`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `MAKEFLAGS`,
   `MFLAGS`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `XDG_*`, `EDITOR`, `VISUAL`, `PAGER`, `SHELL`,
-  `PS1`, `PS2` and `TERMINFO*`, in any letter case (a list, so not every such name: give
+  `PS1`, `PS2`, `TERMINFO*`, `RUSTC`, `RUSTC_*`, `RUSTDOC`, `UV_*`, `CGO_*`, `GOTOOLCHAIN`,
+  `GOROOT`, `GOPATH`, `GOBIN`, `GOENV`, `GOSUMDB`, `GONOSUMDB`, `GOPRIVATE`, `GONOPROXY`,
+  `GOINSECURE`, `CMAKE_*`, `BUNDLE_*`, `BUNDLER_*`, `COMPOSER*`, `PHPRC`, `PHP_INI_SCAN_DIR`,
+  `CONDA_*`, `POETRY_*`, `PDM_*`, `PIPENV_*`, `HATCH_*`, `DENO_*`, `BUN_*` and `PNPM_*`, in any letter case (a list, so not every such name: give
   the pull request's text a name of your own, as `TITLE`; `MAVEN_OPTS: -Xmx2g` written out is
   allowed); all of a `container:` or a
   service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),
