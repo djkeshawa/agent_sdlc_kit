@@ -783,7 +783,7 @@ final class WriteRules {
                 } catch (RuntimeException e) {
                     return Decision.deny("`mv` moves `" + SafeOut.oneLine(s) + "`, a name the guard cannot read. Name the files.");
                 }
-                if (!rel.startsWith("..") && g.files.holdsGuardrails(rel.replaceAll("/+$", ""))) {
+                if (!rel.startsWith("..") && !g.files.isProtected(rel.replaceAll("/+$", "")) && g.files.holdsGuardrails(rel.replaceAll("/+$", ""))) {
                     return Decision.deny("`mv` takes `" + SafeOut.oneLine(rel.isEmpty() ? "." : rel) + "` away with the guardrail files below it. Move the other files by name.");
                 }
             }
