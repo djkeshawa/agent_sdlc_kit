@@ -32,5 +32,9 @@
 # The floor was 3856, that count as root. Its fourth round measured 3867: 9 more, 4 of the
 # documents of a file (CR LF, a --- with a tab, the file's line in a message), 3 of the catalog
 # (CR LF, the file's line of an error in the second and third entity) and 2 of the guard's advice.
-# The floor is 3865, that count as root.
-3865
+# The floor was 3865, that count as root. With the fixes of four QE rounds it measured 3933 as root
+# (3935 not root): 66 more, of the rules files' and catalogs' messages naming the file and line
+# (org.yml, the tip of the base branch, CI), files that are not UTF-8, a stack of one name, the
+# cases in [ ] and { } that YAML readers do not read alike, the nesting limit, and the documents of
+# a file (a directive, a refused document among others). The floor is 3933, that count as root.
+3933
