@@ -1536,6 +1536,30 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round twenty-three: mypy's reports, cmake's build and install folders, git lfs (.gitattributes, hooks, .git/config), go's test
+        // log and coverage folders and GOFLAGS, go mod init and cargo new in the home folder, keytool -keystore, formatters on home files
+        for (String cmd : List.of("mypy --junit-xml ~/mypy.xml src/main/java/demo/pay/m.py", "mypy --junit-xml src/main/java/demo/other/r.xml src/main/java/demo/pay/m.py",
+                "mypy --html-report ~/h src/main/java/demo/pay/m.py", "mypy --xml-report src/main/java/demo/other src/main/java/demo/pay/m.py", "mypy --cache-dir ~/.mypy_cache src/main/java/demo/pay/m.py",
+                "mypy --cobertura-xml-report ~/cx src/main/java/demo/pay/m.py", "dmypy run -- --junit-xml ~/dm.xml src/main/java/demo/pay/m.py", "ruff check --cache-dir ~/.ruff_cache src/main/java/demo/pay",
+                "eslint --cache --cache-location ~/.eslintcache src/main/java/demo/pay/a.js", "cmake -B ~/build", "cmake -S . -B ~/build", "cmake -B~/build", "cmake -S . -B src/main/java/demo/other/cb",
+                "cmake --install build --prefix ~/.local", "cmake --install build --prefix=~/.local", "cmake --install build", "cmake --build build --target install",
+                "cmake -B build -DCMAKE_INSTALL_PREFIX=$HOME/.local", "git lfs track --filename src/main/java/demo/pay/x.bin", "git lfs track '*.bin'", "git lfs untrack '*.bin'",
+                "git lfs migrate import --include='*.bin'", "git lfs ls-files", "git lfs pull", "git-lfs track '*.bin'", "git-lfs status",
+                "go test -test.testlogfile=$HOME/.bashrc ./...", "go test -test.gocoverdir=$HOME/cov -cover ./...", "go test -fuzz=X -test.fuzzcachedir=$HOME/fc ./...",
+                "GOFLAGS=-test.trace=$HOME/.bashrc go test ./...", "GOFLAGS=-o=$HOME/x go build", "cd ~ && go mod init example.com/x", "cd ~ && go work init",
+                "cargo new --vcs none ~/scratch", "cargo init ~/scratch2", "cargo vendor ~/vendor", "keytool -genkeypair -alias a -keystore $HOME/.bashrc -storepass pppppp",
+                "keytool -importkeystore -srckeystore target/a -destkeystore $HOME/ks", "prettier --write ~/.profile.js", "prettier -w ~/.config/x.json", "black ~/x.py", "gofmt -w ~/x.go")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("mypy --junit-xml target/m.xml src/main/java/demo/pay/m.py", "mypy --html-report target/mypy src/main/java/demo/pay/m.py", "mypy src/main/java/demo/pay/m.py",
+                "dmypy run -- src/main/java/demo/pay/m.py", "ruff check --cache-dir .ruff_cache src/main/java/demo/pay", "eslint --cache --cache-location node_modules/.cache/eslint src/main/java/demo/pay/a.js",
+                "cmake -S . -B build", "cmake -B build", "cmake --build build", "cmake --install build --prefix /tmp/inst", "cmake -B build -DCMAKE_INSTALL_PREFIX=/tmp/inst", "git lfs version",
+                "go test -test.testlogfile=/tmp/t.log ./...", "GOFLAGS=-mod=mod go version", "go mod init example.com/x", "cargo new --vcs none target/scratch", "cargo vendor target/vendor",
+                "prettier --write src/main/java/demo/pay/a.js", "prettier --check ~/x.js", "black src/main/java/demo/pay/m.py", "black --check ~/x.py", "gofmt -l ~/x.go")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.

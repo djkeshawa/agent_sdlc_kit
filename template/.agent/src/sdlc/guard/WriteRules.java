@@ -182,6 +182,8 @@ final class WriteRules {
     // Commands that write a file named by an option or a place among their words: sort -o, uniq IN OUT, xxd IN OUT, gzip and its
     // kin (X.gz to X, and X to X.gz), an editor's files, the pieces of csplit and split. An editor run with commands, split with a
     // filter or a name format the guard does not follow needs a person.
+    private static final Set<String> FORMATTERS = Set.of("prettier", "black", "isort", "gofmt", "goimports", "ruff", "clang-format", "eslint", "stylelint", "rustfmt",
+            "autopep8", "yapf", "shfmt", "ktlint", "google-java-format", "standard", "dprint", "biome");
     private static final Set<String> PACKERS = Set.of("gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzma", "unlzma", "zstd", "unzstd", "lz4", "unlz4",
             "compress", "uncompress", "lzip", "pigz", "unpigz");
     private static final Set<String> EDITORS = Set.of("ed", "red", "ex", "vi", "vim", "nvim", "view", "vimdiff", "nano", "emacs", "pico", "joe", "mcedit");
@@ -338,13 +340,62 @@ final class WriteRules {
             for (int k = 1; k < args.size(); k++) {
                 String a = args.get(k).replaceFirst("^--", "-").replaceFirst("^-test\\.", "-");
                 String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
-                if (!Set.of("-coverprofile", "-cpuprofile", "-memprofile", "-blockprofile", "-mutexprofile", "-trace", "-outputdir").contains(flag)) continue;
+                if (!Set.of("-coverprofile", "-cpuprofile", "-memprofile", "-blockprofile", "-mutexprofile", "-trace", "-outputdir", "-testlogfile", "-gocoverdir",
+                        "-fuzzcachedir").contains(flag)) continue;
                 String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : k + 1 < args.size() ? args.get(++k) : "";
-                if (flag.equals("-outputdir")) outDir = value;
+                if (flag.equals("-gocoverdir") || flag.equals("-fuzzcachedir")) targets.add(value.replaceAll("/+$", "") + "/x");
+                else if (flag.equals("-outputdir")) outDir = value;
                 else profiles.add(value);
             }
             for (String p : profiles) targets.add(outDir == null || p.startsWith("/") ? p : outDir + "/" + p);
             if (outDir != null && profiles.isEmpty()) targets.add(outDir + "/x.out");
+        }
+        // go mod init and go work init write go.mod and go.work in the folder the line is in; cargo new and init write a package
+        // in the folder given (init: or the one the line is in); cargo vendor writes the folder given (vendor/ by default)
+        List<String> words = plain.stream().filter(a -> !a.startsWith("-")).toList();
+        if (name.equals("go") && words.size() >= 2 && words.get(1).equals("init") && Set.of("mod", "work").contains(words.get(0))) {
+            targets.add(words.get(0).equals("mod") ? "go.mod" : "go.work");
+        }
+        if (name.equals("cargo") && !words.isEmpty() && Set.of("new", "init", "vendor").contains(words.get(0))) {
+            List<String> ops = operands(plain, "Zs", Set.of("--vcs", "--name", "--edition", "--registry", "--color", "--config", "--manifest-path", "--sync"));
+            String dir = ops.size() > 1 ? ops.get(1) : words.get(0).equals("vendor") ? "vendor" : ".";
+            targets.add(dir.replaceAll("/+$", "") + (words.get(0).equals("vendor") ? "/x" : "/Cargo.toml"));
+        }
+        // a formatter or fixer that writes rewrites the files it is given; those in the repository are the scope rule's, those outside
+        // it (the home folder) are write targets here
+        if (FORMATTERS.contains(name) && !NameRules.readsOnly(name, plain)) {
+            plain.stream().filter(x -> x.matches("^(~|/|\\$|\\.\\./).*")).forEach(targets::add);
+        }
+        // cmake writes its build folder (-B, --build), the prefix it installs to (--install with --prefix, CMAKE_INSTALL_PREFIX), and an
+        // install with no prefix goes to the one the build folder was set up with, which the guard does not read
+        if (name.equals("cmake") && !(args.size() > 0 && args.get(0).equals("-E"))) {
+            boolean install = false, prefix = false, installTarget = false;
+            for (int k = 0; k < args.size(); k++) {
+                String a = args.get(k);
+                String v = a.equals("-B") || a.equals("--build") || a.equals("--install") || a.equals("--prefix") || a.equals("--target") || a.equals("-t")
+                        ? (k + 1 < args.size() ? args.get(k + 1) : null) : null;
+                if (a.startsWith("-B") && a.length() > 2) targets.add(a.substring(2).replaceAll("/+$", "") + "/CMakeCache.txt");
+                if (a.startsWith("-DCMAKE_INSTALL_PREFIX") && a.contains("=")) targets.add(a.substring(a.indexOf('=') + 1).replaceAll("/+$", "") + "/x");
+                if (a.startsWith("--prefix=")) {
+                    prefix = true;
+                    targets.add(a.substring(9).replaceAll("/+$", "") + "/x");
+                }
+                if (a.equals("--install") || a.startsWith("--install=")) install = true;
+                if (v == null) continue;
+                switch (a) {
+                    case "-B", "--build", "--install" -> targets.add(v.replaceAll("/+$", "") + "/CMakeCache.txt");
+                    case "--prefix" -> {
+                        prefix = true;
+                        targets.add(v.replaceAll("/+$", "") + "/x");
+                    }
+                    default -> installTarget |= v.equals("install") || v.startsWith("install/");
+                }
+                k++;
+            }
+            if (install && !prefix || installTarget) {
+                asks.add(Decision.ask("`cmake " + (installTarget ? "--target install" : "--install") + "` installs into the prefix the build folder was set up with, "
+                        + "which the guard does not read (/usr/local by default). Name it: cmake --install BUILD --prefix DIR."));
+            }
         }
         if (name.equals("sort")) {
             for (int k = 0; k < args.size(); k++) {
@@ -422,10 +473,12 @@ final class WriteRules {
     private static final Set<String> NO_OUTPUT_VALUE = Set.of("strings", "nm", "hexdump", "hd", "uname", "lsof", "xargs", "pgrep", "pkill", "unzip", "cpio",
             "rsync", "tar", "bsdtar", "gtar", "zip", "jar", "ar", "7z", "7za", "7zr", "ssh-keygen", "mktemp", "git", "sort", "uniq", "xxd", "find", "patch", "free", "w", "who", "vdir", "dir");
     private static final Set<String> OUTPUT_OPTIONS = Set.of("-o", "--output", "--output-file", "--outfile", "--out", "-out", "-output", "-keyout", "--output-document",
-            "-outfile", "--log-file", "--logfile", "-MF", "--tsbuildinfofile", "--generatecpuprofile", "--redirect-warnings", "--trace-event-file-pattern");
+            "-outfile", "--log-file", "--logfile", "-MF", "--tsbuildinfofile", "--generatecpuprofile", "--redirect-warnings", "--trace-event-file-pattern", "--junit-xml", "--cache-location");
     // long options are matched in lower case: tsc spells them --outFile, --outDir, --declarationDir (and takes any case)
     private static final Set<String> OUTPUT_FOLDERS = Set.of("--generate-module-info", "--generate-open-module", "--outdir", "--output-dir", "--output-directory", "--out-dir", "-outdir", "--extract-media",
-            "--declarationdir", "--generatetrace", "--cpu-prof-dir", "--heap-prof-dir", "--diagnostic-dir", "--report-directory", "--report-dir", "--pack-destination", "--target-dir");
+            "--declarationdir", "--generatetrace", "--cpu-prof-dir", "--heap-prof-dir", "--diagnostic-dir", "--report-directory", "--report-dir", "--pack-destination", "--target-dir",
+            "--cache-dir", "--html-report", "--txt-report", "--xml-report", "--linecount-report", "--cobertura-xml-report", "--lineprecision-report", "--any-exprs-report",
+            "--xslt-html-report", "--xslt-txt-report", "--memory-xml-report");
 
     private void outputs(String name, List<String> args, List<String> targets, List<Decision> asks) {
         Decision settings = settings(name, args);
@@ -532,6 +585,11 @@ final class WriteRules {
                         "-storepasswd", "-keypasswd", "-delete", "-changealias", "-keyclone", "-selfcert").contains(a));
                 boolean named = args.stream().anyMatch(a -> Set.of("-keystore", "-destkeystore", "-cacerts").contains(a));
                 if (changes && !named) targets.add("~/.keystore");
+                if (changes) {
+                    for (int k = 0; k + 1 < args.size(); k++) {
+                        if (Set.of("-keystore", "-destkeystore").contains(args.get(k)) && !args.get(k + 1).equals("NONE")) targets.add(args.get(k + 1));
+                    }
+                }
             }
             case "scalar" -> {
                 // scalar register, clone, reconfigure and the rest write the user's ~/.gitconfig and the repository's .git/config
@@ -564,7 +622,8 @@ final class WriteRules {
         if (NO_OUTPUT_VALUE.contains(name) || NameRules.READERS.contains(name) || PACKERS.contains(name) || EDITORS.contains(name)) return;
         for (int k = 0; k < args.size(); k++) {
             String a = args.get(k);
-            if (a.equals("--")) return;
+            // dmypy run -- passes the rest to mypy
+            if (a.equals("--") && !name.equals("dmypy")) return;
             String flag = a.startsWith("--") && a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
             String key = flag.startsWith("--") ? flag.toLowerCase(java.util.Locale.ROOT) : flag;
             boolean file = OUTPUT_OPTIONS.contains(key), folder = OUTPUT_FOLDERS.contains(key);

@@ -131,6 +131,10 @@ public final class EnvRules {
         if (name.equals("GOFLAGS") && options.stream().anyMatch(o -> o.matches("^--?(exec|toolexec|vettool|overlay|modfile)(=.*)?$"))) {
             return Decision.ask("`GOFLAGS` makes go run a command, or read files, the guard does not read. Give the option on the command line.");
         }
+        if (name.equals("GOFLAGS") && options.stream().anyMatch(o -> o.matches("^--?(test\\.)?(o|coverprofile|cpuprofile|memprofile|blockprofile|mutexprofile|trace|outputdir|"
+                + "testlogfile|gocoverdir|fuzzcachedir|pkgdir|json-file)(=.*)?$"))) {
+            return Decision.ask("`GOFLAGS` gives go an option that writes a file, which the guard does not check there. Give the option on the command line.");
+        }
         Matcher npmShell = NPM_CONFIG.matcher(name);
         if (npmShell.matches() && npmShell.group(1).toLowerCase(Locale.ROOT).replace('-', '_').matches("^(script_shell|node_options|userconfig|globalconfig|shell)$") && !value.isBlank()) {
             return Decision.ask("`" + name + "` changes the program npm runs scripts with, the options node starts with, or the settings file npm reads, which the "

@@ -985,6 +985,12 @@ public final class ShellRules {
 
     private Decision gitAndPatches(ShellCommand c) {
         Decision unseen = write.patchOrArchive(c);
+        if (c.name().equals("git-lfs")) {
+            // git lfs's own program, as git runs it for `git lfs`
+            List<String> as = new ArrayList<>(List.of("lfs"));
+            as.addAll(c.args());
+            return g.git.check(as).strictest(unseen);
+        }
         return c.name().equals("git") ? g.git.check(c.args()).strictest(unseen).strictest(moves.check(c.args())) : unseen;
     }
 

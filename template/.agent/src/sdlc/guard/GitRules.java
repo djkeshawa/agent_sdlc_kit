@@ -67,7 +67,7 @@ final class GitRules {
             case "bisect" -> first.equals("run") ? Decision.ask("`git bisect run` runs a command at every step, which the guard cannot check.") : Decision.allow();
             case "submodule" -> first.equals("foreach") ? Decision.ask("`git submodule foreach` runs a command in every submodule, which the guard cannot check.")
                     : first.equals("add") ? Decision.ask("adds another repository's code as a submodule.") : Decision.allow();
-            case "lfs" -> Set.of("install", "uninstall", "update").contains(first) ? Decision.ask("`git lfs " + first + "` rewrites git hooks.") : Decision.allow();
+            case "lfs" -> lfs(first, rest);
             case "difftool", "mergetool" -> rest.stream().anyMatch(a -> a.startsWith("-x") || abbrev(a, "--extcmd", 5))
                     ? Decision.ask("runs a program of the command's choosing on the files.") : Decision.allow();
             case "grep" -> rest.stream().takeWhile(a -> !a.equals("--")).anyMatch(a -> abbrev(a, "--open-files-in-pager", 4) || a.matches("^-[^-]*O.*$"))
@@ -238,6 +238,24 @@ final class GitRules {
             }
         }
         return Decision.allow();
+    }
+
+    // git lfs: track and untrack write .gitattributes (a guardrail file) and install git hooks on first use; migrate rewrites history
+    // and .gitattributes; install, uninstall and update rewrite git hooks; the others, even those that only read, write lfs's
+    // settings into .git/config the first time. Only the version and the help pass.
+    private static Decision lfs(String first, List<String> rest) {
+        List<String> patterns = rest.stream().filter(a -> !a.startsWith("-")).skip(1).toList();
+        return switch (first) {
+            case "install", "uninstall", "update" -> Decision.ask("`git lfs " + first + "` rewrites git hooks.");
+            case "track", "untrack" -> patterns.isEmpty() && !first.equals("untrack") ? Decision.ask("`git lfs track` may install git hooks.")
+                    : Decision.deny("`git lfs " + first + "` writes .gitattributes, a guardrail file, and installs git hooks.");
+            case "migrate" -> patterns.isEmpty() || !patterns.get(0).equals("info") ? Decision.deny("`git lfs migrate` rewrites history and .gitattributes, a guardrail file.")
+                    : Decision.allow();
+            case "version", "" -> Decision.allow();
+            // even those that only read set up lfs in .git/config and .git/lfs/ when it is not yet set up
+            default -> Decision.ask("`git lfs " + first + "` writes git lfs's settings into .git/config, a guardrail file, when it first runs in a repository. "
+                    + "Approve only if this repository uses git lfs.");
+        };
     }
 
     private Decision push(List<String> rest, String branch) {
