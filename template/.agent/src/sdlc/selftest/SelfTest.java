@@ -14,6 +14,13 @@ public final class SelfTest {
     private SelfTest() {}
 
     public static int run() throws IOException {
+        return run(false);
+    }
+
+    /** quick: without the test classes that run `sdlc check` on scratch repositories. They are nine tenths of the time (each run
+     *  of the check starts about forty git processes, and they run it some thousand times) and test nothing of the machine that
+     *  the others do not: `setup` runs the quick ones, `selftest` all, `selftest --quick` the quick ones. */
+    public static int run(boolean quick) throws IOException {
         Asserts.passed = 0;
         Asserts.failed = 0;
         Path savedRoot = Ctx.root;
@@ -44,26 +51,26 @@ public final class SelfTest {
             WorkflowTests.run(tmp);
             RoundTests.run();
             MultiRepoTests.run(tmp);
-            TrustTests.run();
-            CheckTests.run();
-            NamedFilesTests.run();
-            GradleTests.run();
-            IntegrityTests.run();
+            if (!quick) TrustTests.run();
+            if (!quick) CheckTests.run();
+            if (!quick) NamedFilesTests.run();
+            if (!quick) GradleTests.run();
+            if (!quick) IntegrityTests.run();
             MandateTests.run();
-            MandateFlowTests.run();
-            BuildLogicTests.run();
-            OtherCaseTests.run();
-            LinkedNamesTests.run();
-            PrReportTests.run();
-            ApprovalTests.run();
+            if (!quick) MandateFlowTests.run();
+            if (!quick) BuildLogicTests.run();
+            if (!quick) OtherCaseTests.run();
+            if (!quick) LinkedNamesTests.run();
+            if (!quick) PrReportTests.run();
+            if (!quick) ApprovalTests.run();
             ReviewModeTests.run();
             ChangeHunkTests.run();
-            LandedTests.run();
-            VitestStartTests.run();
+            if (!quick) LandedTests.run();
+            if (!quick) VitestStartTests.run();
             SettingsTests.run();
             ConfigApplyTests.run();
             LineBreakNameTests.run();
-            QuotedNameTests.run();
+            if (!quick) QuotedNameTests.run();
             GitNameTests.run();
             TimeBudgetTests.run();
             PromptTests.run(savedRoot);
@@ -74,7 +81,8 @@ public final class SelfTest {
             delete(tmp);
         }
         int failed = Asserts.failed;
-        System.out.println((failed == 0 ? "SELFTEST PASSED" : "SELFTEST FAILED") + "  (" + Asserts.passed + " passed, " + failed + " failed)");
+        System.out.println((failed == 0 ? "SELFTEST PASSED" : "SELFTEST FAILED") + "  (" + Asserts.passed + " passed, " + failed + " failed"
+                + (quick ? "; the quick ones: `java .agent/Sdlc.java selftest` runs all, in some minutes" : "") + ")");
         return failed == 0 ? 0 : 1;
     }
 

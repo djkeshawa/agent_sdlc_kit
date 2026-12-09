@@ -32,6 +32,7 @@
 #                  mirror of Maven Central to fetch from, when Maven Central itself refuses the machine.
 #   VERIFY_REAL_PARTS   only these parts of the layer real, of: maven gradle vitest conformance.
 #   VERIFY_MAVEN_SHAPES only these shapes of tests/e2e/maven.py, by name, comma-separated (hang4,hang-runs-2).
+#   VERIFY_MAVEN_PART   only the shapes of part K of N of tests/e2e/maven.py (0/4 ... 3/4): N runs side by side make all of them.
 #                  With either, the layer real ends NOT RUN at best, as it did not run all of itself.
 set -u
 
@@ -436,6 +437,7 @@ layer_real() {
   said=
   parts=${VERIFY_REAL_PARTS:-maven gradle vitest conformance}
   shapes=${VERIFY_MAVEN_SHAPES:-}
+  mavenpart=${VERIFY_MAVEN_PART:-}
   skipped=
   for p in maven gradle vitest conformance; do
     case " $parts " in *" $p "*) ;; *) skipped="$skipped $p" ;; esac
@@ -452,7 +454,8 @@ layer_real() {
     if command -v mvn >/dev/null 2>&1; then label=; else label="sdlc-verify=$work"; fi
     if asked maven; then
       [ -n "$shapes" ] && skipped="$skipped maven(all shapes but $shapes)"
-      PATH=$path SDLC_VERIFY_LABEL=$label python3 "$repo/tests/e2e/maven.py" "$work/build" "$work/maven" ${shapes:+--only "$shapes"} >> "$log" 2>&1 || bad="$bad maven"
+      [ -n "$mavenpart" ] && skipped="$skipped maven(all shapes but those of part $mavenpart)"
+      PATH=$path SDLC_VERIFY_LABEL=$label python3 "$repo/tests/e2e/maven.py" "$work/build" "$work/maven" ${shapes:+--only "$shapes"} ${mavenpart:+--part "$mavenpart"} >> "$log" 2>&1 || bad="$bad maven"
       said="$said $(grep 'real-Maven checks passed' "$log" | tail -1) ($(grep '^real-Maven shapes made once more' "$log" | tail -1 | sed 's/^real-Maven //'));"
     fi
   elif asked maven; then

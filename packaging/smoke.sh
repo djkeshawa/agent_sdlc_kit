@@ -65,7 +65,9 @@ checks() {
   if [ "$rc" -le 1 ] && printf '%s' "$out" | grep -q 'problem(s)\|OK'; then pass "config check runs on the built-in defaults (exit $rc)"
   else fail "config check (exit $rc): $out"; fi
 
-  call "$runner" selftest
+  # all the self tests in the bundle; the quick ones in the image, which holds the same bundle: all of them once more
+  # was half of this test's time
+  if [ "$runner" = run_image ]; then call "$runner" selftest --quick; else call "$runner" selftest; fi
   if [ "$rc" -eq 0 ]; then pass "selftest: $(printf '%s\n' "$out" | tail -1)"
   else fail "selftest (exit $rc): $(printf '%s\n' "$out" | tail -20)"; fi
 

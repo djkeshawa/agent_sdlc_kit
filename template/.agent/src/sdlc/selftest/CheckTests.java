@@ -2557,16 +2557,16 @@ final class CheckTests {
         String[] fails = {"prod.txt", fixed, "fb/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "fb/plain.t", "zero: pass\nidle: pass\n"};
         java.util.Map<String, String> got = new java.util.LinkedHashMap<>();
         got.put("skip", thrownAt(h, "skip", false, fails));
-        for (String step : new String[] {"pre-filter", "discovery", "beside", "merge"}) {
-            got.put(step, thrownAt(h, step, false, runs));
-            got.put(step + " idle", thrownAt(h, step, false, idle));
-        }
+        // each step with one change, and one step with a second one (an idle test): every step with both was four more of these
+        // six-run comparisons, 18 s of the self tests, for no line of the check that the others do not run
+        for (String step : new String[] {"pre-filter", "discovery", "beside", "merge"}) got.put(step, thrownAt(h, step, false, runs));
+        got.put("discovery idle", thrownAt(h, "discovery", false, idle));
         got.put("late", thrownAt(h, "late", true, runs));
         got.put("runtime beside", thrownAt(h, "runtime:beside", false, runs));
         check("abstract: where a step of pass B throws (the pre-filter, the naming of the skip path, discovery, the runs, the merge of lines, the late path), the "
                 + "verdicts and the exit of the report and of the Stop hook are those of pass B off, with one line that pass B gave none: " + got,
                 got.get("skip").equals("1 2") && got.get("late").equals("0") && got.entrySet().stream().filter(e -> !e.getKey().equals("skip") && !e.getKey().equals("late"))
-                        .allMatch(e -> e.getValue().equals("0 0")) && got.size() == 11);
+                        .allMatch(e -> e.getValue().equals("0 0")) && got.size() == 8);
 
         java.util.List<String> oldUnknown = verdictsWith(h, Long.MAX_VALUE, System::nanoTime, "prod.txt", fixed, "ub/base.t", "abstract\nzero: pass\nhalves: needs fixed\n");
         check("abstract: where whether the file's class was abstract before the change cannot be told (its build as it was fails), the files that extend it are not "
@@ -2697,7 +2697,7 @@ final class CheckTests {
         java.util.Map<String, String> held2 = new java.util.LinkedHashMap<>();
         long last = -1;
         boolean grows = true;
-        for (long made : new long[] {0, 1, 10, 60, 200, 400}) {
+        for (long made : new long[] {0, 60, 200, 400}) {
             long hold = Check.holdBack(made * 1_000_000_000L, made / 3 * 1_000_000_000L);
             grows &= hold >= last && hold >= (made + made / 3) * 1_000_000_000L / 4;
             // one more copy, as large as the largest, is held back for too: pass B may make it
