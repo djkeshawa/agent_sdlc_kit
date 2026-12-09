@@ -249,6 +249,7 @@ final class RunRules {
                     if ((script != null || cache != null || source != null) && a.length() == 2) k++;
                     else if (!a.startsWith("-")) d = strictest(d, project(a));
                 }
+                d = strictest(d, cmakeBuild(args));
             }
             case "tar", "gtar", "bsdtar" -> {
                 for (int k = 0; k < args.size(); k++) {
@@ -386,7 +387,16 @@ final class RunRules {
                     String python = valued(args.get(k), args, k, "-p", List.of("--python"));
                     if (python != null && (python.contains("/") || python.contains("\\") || python.contains("$") || python.contains("`"))) d = strictest(d, interpreter(name, python));
                 }
+                if (name.equals("uv")) d = strictest(d, pythonProject(name, args));
             }
+            case "poetry", "pdm", "hatch", "rye" -> d = pythonProject(name, args);
+            // the toolchain file names the folder of the rustc and cargo that run (path = "..."), for every command of rustup's proxies
+            case "rustc", "rustdoc", "rustfmt", "rustup", "cargo-clippy", "cargo-fmt", "clippy-driver" -> d = buildFiles(name, g.folders.base(), RUST_TOOLCHAIN);
+            // linters and formatters load the plugins their settings name: Python modules, JavaScript files
+            case "mypy", "dmypy", "flake8", "pylint" -> d = buildFiles(name, g.folders.base(), PY_LINT_FILES);
+            case "eslint", "prettier", "stylelint" -> d = buildFiles(name, g.folders.base(), JS_LINT_FILES);
+            // composer runs the scripts of composer.json (composer test, run-script, the install hooks)
+            case "composer" -> d = buildFiles(name, folder(args, List.of("-d", "--working-dir"), false), f -> f.matches("^composer\\.json$"));
             case "rake" -> d = buildFiles(name, folder(args, List.of("-C", "--directory"), false), RAKE_FILES);
             case "bundle" -> d = buildFiles(name, folder(args, List.of("--gemfile"), true), RAKE_FILES.or(f -> f.matches("^(Gemfile|gems\\.rb|\\.bundle/.*)$")));
             case "go" -> {
@@ -425,9 +435,10 @@ final class RunRules {
                 }
             }
             case "cargo" -> {
+                d = buildFiles(name, g.folders.base(), RUST_TOOLCHAIN);
                 String sub = args.stream().filter(a -> !a.startsWith("-") && !a.startsWith("+")).findFirst().orElse("");
                 if (Set.of("build", "b", "test", "t", "run", "r", "check", "c", "bench", "clippy", "doc", "d", "install").contains(sub)) {
-                    d = buildFiles("cargo " + sub, folder(args, List.of("--manifest-path"), true), f -> f.endsWith(".rs") || f.matches("^(.*/)?Cargo\\.toml$|^\\.cargo/.*"));
+                    d = strictest(d, buildFiles("cargo " + sub, folder(args, List.of("--manifest-path"), true), f -> f.endsWith(".rs") || f.matches("^(.*/)?Cargo\\.toml$|^\\.cargo/.*")));
                 }
                 // --config KEY=VALUE can name the compiler, its wrapper, a linker or a runner; --config FILE is such settings in a file
                 for (int k = 0; k < args.size(); k++) {
@@ -472,24 +483,7 @@ final class RunRules {
             case "just" -> d = buildFiles(name, folder(args, List.of("-f", "--justfile", "-d", "--working-directory"), false), f -> f.matches("(?i)^\\.?justfile$"));
             case "task" -> d = buildFiles(name, folder(args, List.of("-d", "--dir"), false), f -> f.matches("^Taskfile(\\.dist)?\\.ya?ml$"));
             case "invoke", "inv" -> d = buildFiles(name, g.folders.base(), f -> f.equals("tasks.py"));
-            case "pip", "pip3" -> {
-                // pip install, wheel and download of a folder build it: they run its setup.py or the build its pyproject.toml names
-                String verb = args.stream().filter(x -> !x.startsWith("-")).findFirst().orElse("");
-                if (Set.of("install", "wheel", "download").contains(verb)) {
-                    Set<String> valued = Set.of("-r", "--requirement", "-c", "--constraint", "-w", "--wheel-dir", "-d", "--dest", "-t", "--target", "--prefix", "--root",
-                            "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--src", "--cache-dir", "--platform", "--python-version", "--implementation",
-                            "--abi", "--log", "--proxy", "--retries", "--timeout", "--exists-action", "--trusted-host", "--cert", "--client-cert", "--global-option",
-                            "--config-settings", "-C", "--progress-bar", "--upgrade-strategy", "--only-binary", "--no-binary", "--python");
-                    for (int k = 0; k < args.size(); k++) {
-                        String a = args.get(k);
-                        if (valued.contains(a)) k++;
-                        else if (!a.startsWith("-") && !a.equals(verb) && (a.startsWith(".") || a.startsWith("/") || a.startsWith("~"))) {
-                            d = strictest(d, buildFiles(name + " " + verb, g.folders.base().resolve(ShellRules.expandHome(a)).normalize(),
-                                    f -> f.matches("^(setup\\.py|setup\\.cfg|pyproject\\.toml)$")));
-                        }
-                    }
-                }
-            }
+            case "pip", "pip3" -> d = pipBuild(name, args);
             default -> {
             }
         }
@@ -692,6 +686,8 @@ final class RunRules {
         if (shadow != null) return shadow;
         shadow = besideModules(g.folders.base(), "python -m " + mod);
         if (shadow != null) return shadow;
+        // the linters load the plugins their settings name
+        if (Set.of("mypy", "flake8", "pylint").contains(mod)) return buildFiles("python -m " + mod, g.folders.base(), PY_LINT_FILES);
         if (SAFE_MODULES.contains(mod)) return tests(mod, args.subList(Math.min(at, args.size()), args.size()));
         if (FILE_MODULES.contains(mod)) {
             Decision d = null;
@@ -789,6 +785,128 @@ final class RunRules {
             }
         }
         return dir;
+    }
+
+    private static final java.util.function.Predicate<String> RUST_TOOLCHAIN = f -> f.matches("^(.*/)?rust-toolchain(\\.toml)?$");
+    // the files a Python project's build runs: its settings and setup, and Python modules (an in-tree build backend, backend-path)
+    private static final java.util.function.Predicate<String> PY_PROJECT = f -> f.matches("^(.*/)?(pyproject\\.toml|setup\\.py|setup\\.cfg|hatch\\.toml|pdm\\.toml|Pipfile)$|.*\\.py$");
+    private static final java.util.function.Predicate<String> PY_LINT_FILES = f -> f.matches("^(.*/)?(mypy\\.ini|\\.mypy\\.ini|setup\\.cfg|tox\\.ini|pyproject\\.toml|\\.flake8|"
+            + "\\.pylintrc|pylintrc)$|.*\\.py$");
+    private static final java.util.function.Predicate<String> JS_LINT_FILES = f -> f.matches("^(.*/)?(package\\.json|\\.(eslintrc|prettierrc|stylelintrc)(\\.[a-z0-9]+)?)$|.*\\.[cm]?[jt]sx?$");
+
+    // pip install, wheel and download of a folder build it: they run its setup.py or the build its pyproject.toml names
+    private Decision pipBuild(String name, List<String> args) {
+        Decision d = null;
+        String verb = args.stream().filter(x -> !x.startsWith("-")).findFirst().orElse("");
+        if (!Set.of("install", "wheel", "download").contains(verb)) return null;
+        Set<String> valued = Set.of("-r", "--requirement", "-c", "--constraint", "-w", "--wheel-dir", "-d", "--dest", "-t", "--target", "--prefix", "--root",
+                "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--src", "--cache-dir", "--platform", "--python-version", "--implementation",
+                "--abi", "--log", "--proxy", "--retries", "--timeout", "--exists-action", "--trusted-host", "--cert", "--client-cert", "--global-option",
+                "--config-settings", "-C", "--progress-bar", "--upgrade-strategy", "--only-binary", "--no-binary", "--python");
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (valued.contains(a)) k++;
+            else if (!a.startsWith("-") && !a.equals(verb) && (a.startsWith(".") || a.startsWith("/") || a.startsWith("~"))) {
+                d = strictest(d, buildFiles(name + " " + verb, g.folders.base().resolve(ShellRules.expandHome(a)).normalize(), PY_PROJECT));
+            }
+        }
+        return d;
+    }
+
+    // uv, poetry, pdm, hatch and rye build and install the project of their folder for most commands (uv run and sync, poetry
+    // install and build, hatch run): its build backend runs, which may be a module in the folder (backend-path). uv run with
+    // --no-project or --no-sync before its command builds nothing.
+    private Decision pythonProject(String name, List<String> args) {
+        Set<String> globalValued = Set.of("--directory", "--project", "-C", "-P", "--cache-dir", "--config-file", "--color", "--python-preference", "-c", "--config",
+                "-e", "--env", "--data-dir", "--pyproject", "--allow-insecure-host", "--index-url", "--default-index");
+        int at = -1;
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (!a.startsWith("-")) {
+                at = k;
+                break;
+            }
+            if (globalValued.contains(a) || name.equals("pdm") && a.equals("-p")) k++;
+        }
+        if (at < 0) return null;
+        String sub = args.get(at);
+        List<String> rest = args.subList(at + 1, args.size());
+        if (name.equals("uv") && sub.equals("pip")) return pipBuild("uv pip", rest);
+        if (name.equals("uv") && sub.equals("tool") && !rest.isEmpty() && rest.get(0).equals("install")) return pipBuild("uv tool", rest);
+        Set<String> builds = switch (name) {
+            case "uv" -> Set.of("sync", "build", "run", "add", "remove", "lock", "export", "tree", "version");
+            case "poetry" -> Set.of("install", "build", "sync", "add", "update", "remove", "lock");
+            case "pdm" -> Set.of("install", "sync", "build", "add", "update", "remove", "lock");
+            case "hatch" -> Set.of("build", "run", "shell", "test", "env", "fmt", "version", "clean");
+            default -> Set.of("sync", "build", "run", "add", "remove", "lock", "test", "install");
+        };
+        java.nio.file.Path dir = switch (name) {
+            case "uv" -> folder(args, List.of("--directory", "--project"), false);
+            case "poetry" -> folder(args.subList(0, at), List.of("-C", "--directory", "-P", "--project"), false);
+            case "pdm" -> folder(args.subList(0, at), List.of("-p", "--project"), false);
+            case "rye" -> folder(args, List.of("--pyproject"), true);
+            default -> g.folders.base();
+        };
+        // a project in a folder outside the repository: nobody reviewed its build, nor the tests or scripts it runs
+        if (g.files.relative(dir.toString()).startsWith("..")) return buildFiles(name + " " + sub, dir, f -> true);
+        if (!builds.contains(sub)) return null;
+        if (name.equals("uv") && sub.equals("run")) {
+            Set<String> runValued = Set.of("--with", "-w", "--with-editable", "--with-requirements", "--python", "-p", "--package", "--extra", "--group", "--only-group",
+                    "--no-group", "--env-file", "--directory", "--project", "--index", "--index-url", "--extra-index-url", "--find-links", "-f", "--cache-dir",
+                    "--config-file", "--color", "--python-preference", "--no-binary-package", "--no-build-package", "--refresh-package", "--reinstall-package",
+                    "--upgrade-package", "-P", "--exclude-newer", "--link-mode", "--compile-bytecode", "--index-strategy", "--keyring-provider", "--resolution",
+                    "--prerelease", "--fork-strategy", "--config-setting", "-C", "--no-build-isolation-package", "--default-index", "--allow-insecure-host");
+            for (int k = 0; k < rest.size(); k++) {
+                String a = rest.get(k);
+                if (!a.startsWith("-") || a.equals("--")) break;
+                if (Set.of("--no-project", "--no-sync", "--script", "--isolated").contains(a)) return null;
+                if (runValued.contains(a)) k++;
+            }
+        }
+        return buildFiles(name + " " + sub, dir, PY_PROJECT);
+    }
+
+    // cmake --preset reads CMakePresets.json, whose toolchain and cache files run as cmake code; a build folder's CMakeCache.txt can
+    // name files cmake includes when it configures (or reconfigures on cmake --build): those run as code too.
+    private Decision cmakeBuild(List<String> args) {
+        Decision d = null;
+        boolean preset = false;
+        List<String> dirs = new ArrayList<>(List.of("."));
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.equals("--preset") || a.startsWith("--preset=") || a.equals("--workflow") || a.startsWith("--list-presets")) preset = true;
+            String b = valued(a, args, k, "-B", List.of("--build"));
+            if (b != null) dirs.add(b);
+            else if (!a.startsWith("-")) dirs.add(a);
+        }
+        if (preset) d = buildFiles("cmake --preset", g.folders.base(), f -> f.matches("^(CMakePresets|CMakeUserPresets)\\.json$|.*\\.cmake$|^(.*/)?CMakeLists\\.txt$"));
+        java.util.regex.Pattern runs = java.util.regex.Pattern.compile("^(CMAKE_PROJECT_?[A-Za-z0-9_]*_INCLUDE(_BEFORE)?|CMAKE_TOOLCHAIN_FILE|CMAKE_USER_MAKE_RULES_OVERRIDE[A-Z_]*"
+                + "|[A-Za-z0-9_]*_COMPILER_LAUNCHER|CMAKE_[A-Z]+_COMPILER|CMAKE_MAKE_PROGRAM|CMAKE_MODULE_PATH|CMAKE_[A-Z_]*_LINKER_LAUNCHER)(:[A-Z]+)?=(?<value>.*)$");
+        for (String dir : dirs) {
+            java.nio.file.Path cache;
+            try {
+                cache = g.folders.base().resolve(ShellRules.expandHome(dir).replace('\\', '/')).normalize().resolve("CMakeCache.txt");
+            } catch (RuntimeException e) {
+                continue;
+            }
+            if (!Files.isRegularFile(cache)) continue;
+            List<String> lines;
+            try {
+                lines = Files.readAllLines(cache, java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                return Decision.ask("the guard cannot read `" + SafeOut.oneLine(cache.toString()) + "`, whose settings can name files cmake runs. Approve only if you know them.");
+            }
+            for (String line : lines) {
+                java.util.regex.Matcher m = runs.matcher(line.trim());
+                if (!m.matches() || m.group("value").isBlank()) continue;
+                for (String v : m.group("value").split(";")) {
+                    if (v.isBlank() || v.endsWith("-NOTFOUND")) continue;
+                    // an installed compiler or tool (/usr/bin/cc) is free; one in the repository or a folder the agent writes runs as code
+                    if (!new WriteRules(g).outsideTheProject(v.trim()) || v.trim().endsWith(".cmake")) d = strictest(d, unlessAllowed(file(v.trim())));
+                }
+            }
+        }
+        return d;
     }
 
     // A build tool runs the files that describe the build: one made or changed since the last commit, outside the task's scope (or

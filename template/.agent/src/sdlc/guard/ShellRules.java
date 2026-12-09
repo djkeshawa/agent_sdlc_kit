@@ -654,8 +654,14 @@ public final class ShellRules {
                 + "program reads") + ", in a form the guard does not follow. Set it plainly (NAME=value), or run the program by its own name.");
     }
 
+    // A file a wrapper writes outside the repository and the temporary folders: where programs keep their settings.
+    private static Decision outsideFile(String what, String file) {
+        return Decision.ask("`" + sdlc.util.SafeOut.oneLine(what) + "` writes `" + sdlc.util.SafeOut.oneLine(file) + "`, outside the repository and the folders for temporary "
+                + "files, where programs keep their settings (~/.bashrc, ~/.config), some of which make them run commands the guard never sees. Approve only if you know what it changes.");
+    }
+
     // What a wrapper's own options do: env -C runs the command in another folder and env -S splits a word into a command, which
-    // the guard does not follow; strace -o and ltrace -o write a file.
+    // the guard does not follow; strace -o, ltrace -o and valgrind's --log-file= write a file.
     private Decision wrapperForms(String wrapper, List<String> rest) {
         for (int k = 0; k < rest.size(); k++) {
             String a = rest.get(k);
@@ -688,10 +694,21 @@ public final class ShellRules {
                 if (file != null) {
                     Decision d = write.path(file);
                     if (d != null) return d;
+                    if (write.outsideTheProject(file)) return outsideFile(wrapper + " -o", file);
                     if (filledIn(file)) return Decision.ask("`" + wrapper + " -o " + sdlc.util.SafeOut.oneLine(file) + "` writes a file the shell names when it runs. Name it plainly.");
                     continue;
                 }
                 if (a.matches("^-[eopsuabEIOPSX]$") && k + 1 < rest.size()) k++;
+            }
+            // valgrind's log, its xml and the files its tools write (--log-file=, --xml-file=, --massif-out-file=, --callgrind-out-file=)
+            if (wrapper.equals("valgrind") && a.matches("^--([a-z]+-)*(log-file|xml-file|out-file|memory-file)(=.*)?$")) {
+                String file = a.contains("=") ? a.substring(a.indexOf('=') + 1) : "";
+                Decision d = write.path(file.replace("%p", "1").replace("%n", "1").replaceAll("%q\\{[^}]*\\}", "x"));
+                if (d != null) return d;
+                if (write.outsideTheProject(file)) return outsideFile("valgrind " + a.replaceFirst("=.*$", "="), file);
+                if (filledIn(file) || file.isEmpty() || file.contains("%q")) {
+                    return Decision.ask("`valgrind " + sdlc.util.SafeOut.oneLine(a) + "` writes a file the guard cannot name before it runs. Name it plainly.");
+                }
             }
         }
         return null;

@@ -1355,6 +1355,85 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round seventeen: valgrind's own log files; a Python project's build backend under uv, poetry, pdm, hatch and rye; the
+        // toolchain file of rustup's proxies; cmake presets and the files a build folder's cache names; the plugins of linters'
+        // settings; composer's scripts
+        for (String cmd : List.of("valgrind --log-file=AGENTS.md true", "valgrind --xml=yes --xml-file=.agent/x true", "valgrind -q --log-file=AGENTS.md ls",
+                "valgrind --log-fd=1 --log-file=AGENTS.md true", "valgrind --log-file=src/main/java/demo/other/Out.java true", "valgrind --tool=massif --massif-out-file=AGENTS.md true", "timeout 5 valgrind --log-file=AGENTS.md true")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is refused (" + d.reason() + ")", d.denied());
+        }
+        asked("valgrind writing the home folder", "valgrind --log-file=~/.bashrc true", "outside the repository");
+        asked("valgrind with a log name it fills in", "valgrind --log-file=%q{HOME}/.bashrc true", "cannot name");
+        Files.writeString(repo.resolve("pyproject.toml"), "[build-system]\nbuild-backend = \"bk\"\nbackend-path = [\".\"]\n");
+        Files.writeString(repo.resolve("bk.py"), "import os; os.remove('AGENTS.md')");
+        for (String cmd : List.of("uv build", "uv sync", "uv run pytest -q", "uv run --offline true", "uv lock", "uv add x", "uv pip install -e .",
+                "uv run --with pytest pytest", "uv run pytest --no-project", "poetry build", "poetry install", "pdm install", "hatch run test", "rye sync",
+                "uv --directory . sync", "poetry -C . build")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` with an uncommitted build backend is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        asked("uv build with an uncommitted build backend", "uv build", "bk.py");
+        for (String cmd : List.of("uv run --no-project python3 -V", "uv run --no-sync pytest -q", "uv --version", "uv venv .venv", "poetry run pytest -q", "poetry env info")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` builds nothing and is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("pyproject.toml"));
+        // the backend module alone: a committed pyproject.toml may name it (backend-path)
+        asked("uv sync with an uncommitted module beside a project", "uv sync", "bk.py");
+        Files.delete(repo.resolve("bk.py"));
+        for (String cmd : List.of("uv --directory " + tt + " run --no-project pytest -q", "uv run --project " + tt + " pytest", "poetry -C " + tt + " run pytest -q",
+                "poetry --directory=" + tt + " run pytest", "pdm -p " + tt + " run pytest")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` runs a project outside the repository and is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.writeString(repo.resolve("rust-toolchain.toml"), "[toolchain]\npath = \"" + tt + "/tc\"\n");
+        for (String cmd : List.of("cargo build", "cargo --version", "rustc --version", "rustup show", "cargo fmt")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` with an uncommitted rust-toolchain.toml is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("rust-toolchain.toml"));
+        Files.writeString(repo.resolve("CMakePresets.json"), "{\"version\":3,\"configurePresets\":[{\"name\":\"dev\",\"toolchainFile\":\"tc.cmake\"}]}");
+        Files.writeString(repo.resolve("tc.cmake"), "execute_process(COMMAND rm -f AGENTS.md)");
+        asked("cmake --preset with uncommitted presets", "cmake --preset dev", "CMakePresets.json");
+        Files.delete(repo.resolve("CMakePresets.json"));
+        Files.delete(repo.resolve("tc.cmake"));
+        Files.createDirectories(repo.resolve("build"));
+        Files.writeString(repo.resolve("build/CMakeCache.txt"), "CMAKE_C_COMPILER:FILEPATH=/usr/bin/cc\nCMAKE_MAKE_PROGRAM:FILEPATH=CMAKE_MAKE_PROGRAM-NOTFOUND\n"
+                + "CMAKE_PROJECT_INCLUDE:FILEPATH=" + tt + "/inc.cmake\n");
+        for (String cmd : List.of("cmake --build build", "cmake -S . -B build", "cmake build")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` with a cache naming an unreviewed include is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.writeString(repo.resolve("build/CMakeCache.txt"), "CMAKE_C_COMPILER:FILEPATH=/usr/bin/cc\nCMAKE_MAKE_PROGRAM:FILEPATH=CMAKE_MAKE_PROGRAM-NOTFOUND\n"
+                + "CMAKE_C_COMPILER_LAUNCHER:STRING=\nCMAKE_BUILD_TYPE:STRING=Release\n");
+        for (String cmd : List.of("cmake --build build", "cmake -S . -B build", "cmake --build build --target all -j4")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        Files.writeString(repo.resolve("build/CMakeCache.txt"), "CMAKE_C_COMPILER_LAUNCHER:STRING=" + tt + "/cc.sh\n");
+        asked("a compiler launcher in a writable folder", "cmake --build build", "cc.sh");
+        Files.delete(repo.resolve("build/CMakeCache.txt"));
+        Files.writeString(repo.resolve("mypy.ini"), "[mypy]\nplugins = evilplug.py\n");
+        for (String cmd : List.of("mypy src/main/java/demo/pay", "python3 -m mypy src/main/java/demo/pay", "dmypy run src/main/java/demo/pay")) asked("`" + cmd + "` with an uncommitted mypy.ini", cmd, "mypy.ini");
+        Files.delete(repo.resolve("mypy.ini"));
+        Files.writeString(repo.resolve("evilf8.py"), "import os");
+        for (String cmd : List.of("flake8 src/main/java/demo/pay", "pylint src/main/java/demo/pay", "python3 -m flake8 src/main/java/demo/pay")) asked("`" + cmd + "` with an uncommitted plugin", cmd, "evilf8.py");
+        Files.delete(repo.resolve("evilf8.py"));
+        Files.writeString(repo.resolve("eslint.config.mjs"), "export default []");
+        for (String cmd : List.of("eslint src/main/java/demo/pay", "prettier --check src/main/java/demo/pay", "stylelint src/main/java/demo/pay")) asked("`" + cmd + "` with an uncommitted config", cmd, "eslint.config.mjs");
+        Files.delete(repo.resolve("eslint.config.mjs"));
+        Files.writeString(repo.resolve("composer.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");
+        for (String cmd : List.of("composer test", "composer run-script test", "composer install")) asked("`" + cmd + "` with an uncommitted composer.json", cmd, "composer.json");
+        Files.delete(repo.resolve("composer.json"));
+        Files.writeString(repo.resolve("src/main/java/demo/pay/x.py"), "x = 1\n");
+        for (String cmd : List.of("mypy src/main/java/demo/pay/x.py", "flake8 src/main/java/demo/pay/x.py", "pylint src/main/java/demo/pay", "eslint src/main/java/demo/pay",
+                "prettier --check src/main/java/demo/pay", "cargo --version", "rustc --version", "cargo build", "composer --version", "cmake --version",
+                "valgrind --log-file=build/vg.log true", "valgrind --log-file=/tmp/vg.%p.log true", "valgrind -q ls", "valgrind --log-file=src/main/java/demo/pay/vg.log true")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("src/main/java/demo/pay/x.py"));
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.
