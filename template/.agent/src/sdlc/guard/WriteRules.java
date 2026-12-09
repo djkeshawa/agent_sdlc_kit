@@ -340,7 +340,24 @@ final class WriteRules {
                 if (args.contains("-s")) ops.forEach(o -> targets.add(o.replaceFirst("\\.pub$", "") + "-cert.pub"));
                 if (args.contains("-Y")) ops.forEach(o -> targets.add(o + ".sig"));
             }
+            case "mvn", "mvnw" -> {
+                // the build log: -l and --log-file (the latter is read below)
+                for (int k = 0; k < args.size(); k++) {
+                    if (args.get(k).equals("-l") && k + 1 < args.size()) targets.add(args.get(++k));
+                    else if (args.get(k).matches("^-l[^l].*") && !args.get(k).startsWith("-llr")) targets.add(args.get(k).substring(2));
+                }
+            }
+            case "gradle", "gradlew" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    if (args.get(k).equals("--project-cache-dir") && k + 1 < args.size()) targets.add(args.get(++k).replaceAll("/+$", "") + "/out");
+                    else if (args.get(k).startsWith("--project-cache-dir=")) targets.add(args.get(k).substring(20).replaceAll("/+$", "") + "/out");
+                }
+            }
+            case "javadoc" -> {
+                for (int k = 0; k + 1 < args.size(); k++) if (args.get(k).equals("-d")) targets.add(args.get(++k).replaceAll("/+$", "") + "/index.html");
+            }
             case "javac" -> {
+                for (int k = 0; k + 1 < args.size(); k++) if (args.get(k).equals("-Xstdout")) targets.add(args.get(k + 1));
                 for (int k = 0; k + 1 < args.size(); k++) {
                     if (!Set.of("-d", "-s", "-h", "--directory", "--source-output", "--header-output").contains(args.get(k))) continue;
                     String dir = args.get(++k);
@@ -354,6 +371,7 @@ final class WriteRules {
             default -> {
             }
         }
+        if (JDK_TOOLS.contains(name)) jvmFiles(args, targets);
         if (NO_OUTPUT_VALUE.contains(name) || NameRules.READERS.contains(name) || PACKERS.contains(name) || EDITORS.contains(name)) return;
         for (int k = 0; k < args.size(); k++) {
             String a = args.get(k);
@@ -372,6 +390,43 @@ final class WriteRules {
             }
             if (value == null || value.isEmpty() || value.equals("-")) continue;
             targets.add(folder ? value.replaceAll("/+$", "") + "/out" : value);
+        }
+    }
+
+    // The programs of the JDK, which take JVM options (javac and the others after -J): those that write a file they name, a flight
+    // recording, a log of the JVM, a heap dump or a class archive.
+    static final Set<String> JDK_TOOLS = Set.of("java", "javaw", "javac", "javadoc", "jar", "jshell", "jlink", "jpackage", "jdeps", "jdeprscan", "jarsigner",
+            "keytool", "jcmd", "jstat", "jmap", "jstack", "jinfo", "jfr", "jconsole", "serialver", "jwebserver", "jrunscript");
+
+    private static void jvmFiles(List<String> args, List<String> targets) {
+        for (String a : args) {
+            String o = a.startsWith("-J") ? a.substring(2) : a;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^-XX:(StartFlightRecording|FlightRecorderOptions)[:=](.*)$").matcher(o);
+            if (m.matches()) {
+                for (String kv : m.group(2).split(",")) {
+                    String[] p = kv.split("=", 2);
+                    if (p.length == 2 && Set.of("filename", "repository", "dumppath").contains(p[0].trim().toLowerCase(java.util.Locale.ROOT))) {
+                        String v = p[1].replaceAll("^[\"']|[\"']$", "");
+                        targets.add(p[0].trim().equalsIgnoreCase("filename") ? v : v.replaceAll("/+$", "") + "/out");
+                    }
+                }
+                continue;
+            }
+            m = java.util.regex.Pattern.compile("(?i)^-XX:(HeapDumpPath|ErrorFile|LogFile|ReplayDataFile|PerfDataSaveFile|ArchiveClassesAtExit|DumpLoadedClassList"
+                    + "|SharedArchiveFile|CRaCCheckpointTo)=(.+)$").matcher(o);
+            if (m.matches()) {
+                targets.add(m.group(2));
+                continue;
+            }
+            if (o.startsWith("-Xloggc:") && o.length() > 8) targets.add(o.substring(8));
+            if (o.startsWith("-Xlog:")) {
+                // -Xlog:what:output:decorations; the output is stdout, stderr, or file=name (a bare name too)
+                String[] parts = o.substring(6).split(":", -1);
+                if (parts.length < 2) continue;
+                String out = parts[1].startsWith("file=") ? parts[1].substring(5) : parts[1];
+                out = out.replaceAll("^[\"']|[\"']$", "");
+                if (!out.isEmpty() && !Set.of("stdout", "stderr").contains(out)) targets.add(out);
+            }
         }
     }
 
@@ -1057,6 +1112,19 @@ final class WriteRules {
                     .contains(a) && k + 1 < rest.size() && !sub.equals("format-patch")) k++;
             else if (sub.equals("clone") && CLONE_VALUED.contains(a) && k + 1 < rest.size()) k++;
             else if (sub.equals("maintenance") && a.equals("--config-file") && k + 1 < rest.size()) k++;
+        }
+        // read again with no option taking a value: a word read as another option's value (-b and -L take one only for some
+        // commands: git diff -b --output X) is not to hide the file --output writes
+        for (int k = 0; k < rest.size(); k++) {
+            String a = rest.get(k);
+            if (a.equals("--")) break;
+            String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
+            boolean output = a.startsWith("--") && flag.length() > 4 && ("--output".startsWith(flag) || "--output-directory".startsWith(flag));
+            boolean shortOut = (sub.equals("archive") || sub.equals("format-patch")) && a.startsWith("-o") && !a.startsWith("--");
+            if (!output && !shortOut) continue;
+            String value = shortOut ? (a.length() > 2 ? a.substring(2) : k + 1 < rest.size() ? rest.get(k + 1) : "")
+                    : a.contains("=") ? a.substring(a.indexOf('=') + 1) : k + 1 < rest.size() ? rest.get(k + 1) : "";
+            if (!value.isEmpty()) targets.add(folder ? value + "/0001-x.patch" : value);
         }
         boolean whole = switch (sub) {
             case "reset" -> rest.stream().anyMatch(a -> a.equals("--keep") || a.equals("--merge") || a.equals("--hard"));

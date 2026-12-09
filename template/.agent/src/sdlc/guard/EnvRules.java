@@ -20,18 +20,21 @@ public final class EnvRules {
     // where programs read their settings and startup files (git's config, a shell's rc files), and what cd - and the folder stack
     // and the shell's patterns go by
     private static final Pattern SETTINGS_VAR = Pattern.compile("^(HOME|XDG_[A-Z_]+|ZDOTDIR|OLDPWD|DIRSTACK|GLOBIGNORE|INPUTRC|LESSKEY|LESSKEYIN|LESSKEY_SYSTEM"
-            + "|LESSKEYIN_SYSTEM|LESSKEY_CONTENT|LESSHISTFILE)$");
+            + "|LESSKEYIN_SYSTEM|LESSKEY_CONTENT|LESSHISTFILE|GRADLE_USER_HOME)$");
     // where an interpreter finds the modules a program imports, before its own: a file there runs in place of the module
     private static final Pattern MODULE_VAR = Pattern.compile("^(PYTHONPATH|PYTHONHOME|PYTHONUSERBASE|PYTHONPYCACHEPREFIX|NODE_PATH|PERL5LIB|PERLLIB|RUBYLIB|GEM_HOME"
-            + "|GEM_PATH|LUA_PATH|LUA_CPATH|CLASSPATH)$");
+            + "|GEM_PATH|LUA_PATH|LUA_CPATH|CLASSPATH|PYTEST_PLUGINS)$");
     // options a program reads from the environment, some of which run commands or write files (tar --to-command, zip -TT, make -f)
-    private static final Pattern OPTIONS_VAR = Pattern.compile("^(TAR_OPTIONS|ZIPOPT|ZIP|UNZIP|MAKEFLAGS|MFLAGS|GNUMAKEFLAGS|LESS|MORE|MANOPT|GREP_OPTIONS|RIPGREP_CONFIG_PATH)$");
+    private static final Pattern OPTIONS_VAR = Pattern.compile("^(TAR_OPTIONS|ZIPOPT|ZIP|UNZIP|MAKEFLAGS|MFLAGS|GNUMAKEFLAGS|LESS|MORE|MANOPT|GREP_OPTIONS|RIPGREP_CONFIG_PATH|PYTEST_ADDOPTS)$");
     private static final Pattern BUILD_ENV = Pattern.compile("^(MAVEN_OPTS|MAVEN_ARGS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS|NODE_OPTIONS)$");
     private static final Pattern NPM_CONFIG = Pattern.compile("(?i)^npm_config_(.+)$");
     private static final Pattern INJECT_VAR = Pattern.compile("^(LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_[A-Z_]+|BASH_ENV|ENV|PROMPT_COMMAND|PERL5OPT|RUBYOPT|PYTHONSTARTUP)$");
     private static final Pattern JVM_VAR = Pattern.compile("^(MAVEN_OPTS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS)$");
     private static final Pattern JVM_INJECT = Pattern.compile("(?i)^(-javaagent|-agentlib|-agentpath|-Xbootclasspath|--patch-module|-Djava\\.security\\.|-Djavax\\.net\\.ssl\\.|-Dcom\\.sun\\.net\\.ssl\\."
             + "|-Dsdlc\\.|-D(https?|socks)\\.?proxy|-Djdk\\.internal\\.httpclient\\.).*");
+    // JVM options that write a file they name (a flight recording, a log, a heap dump, an archive) or read options from one
+    static final Pattern JVM_FILES = Pattern.compile("(?i)^(-J)?(-XX:(StartFlightRecording|FlightRecorderOptions|HeapDumpPath|ErrorFile|LogFile|ReplayDataFile"
+            + "|PerfDataSaveFile|ArchiveClassesAtExit|DumpLoadedClassList|SharedArchiveFile|CRaCCheckpointTo|VMOptionsFile|Flags)\\b|-Xlog:|-Xloggc:).*");
     private static final Pattern NODE_INJECT = Pattern.compile("^(-r|--require|--import|--loader|--experimental-loader)(=.*)?$");
     private static final Pattern PROXY_VAR = Pattern.compile("(?i)^(https?_proxy|all_proxy)$");
 
@@ -71,6 +74,18 @@ public final class EnvRules {
         List<String> options = List.of(value.trim().split("\\s+"));
         if (JVM_VAR.matcher(name).matches() && options.stream().anyMatch(o -> JVM_INJECT.matcher(o).matches())) {
             return Decision.deny("`" + name + "` loads an agent into, or changes the security settings of, every Java program the command starts.");
+        }
+        if (JVM_VAR.matcher(name).matches() && options.stream().anyMatch(o -> JVM_FILES.matcher(o).matches() || o.startsWith("@"))) {
+            return Decision.ask("`" + name + "` gives every Java program the command starts an option that writes or reads a file it names, which the guard does not "
+                    + "check. Give the option on the command line.");
+        }
+        if (name.equals("GOFLAGS") && options.stream().anyMatch(o -> o.matches("^--?(exec|toolexec|vettool|overlay|modfile)(=.*)?$"))) {
+            return Decision.ask("`GOFLAGS` makes go run a command, or read files, the guard does not read. Give the option on the command line.");
+        }
+        Matcher npmShell = NPM_CONFIG.matcher(name);
+        if (npmShell.matches() && npmShell.group(1).toLowerCase(Locale.ROOT).replace('-', '_').matches("^(script_shell|node_options|userconfig|globalconfig|shell)$") && !value.isBlank()) {
+            return Decision.ask("`" + name + "` changes the program npm runs scripts with, the options node starts with, or the settings file npm reads, which the "
+                    + "guard does not read. Give the option on the command line.");
         }
         if (name.equals("NODE_OPTIONS") && options.stream().anyMatch(o -> NODE_INJECT.matcher(o).matches())) {
             return Decision.deny("`NODE_OPTIONS` loads a script into every Node program the command starts.");

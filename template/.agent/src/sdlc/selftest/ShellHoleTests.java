@@ -1050,6 +1050,54 @@ final class ShellHoleTests {
         Files.delete(repo.resolve("src/main/java/demo/pay/s.jsh"));
         Files.delete(repo.resolve("src/main/java/demo/pay/g.gdb"));
         Files.delete(repo.resolve("x.m4"));
+        // round ten: a file a program writes or reads named where the guard did not look (an option read as another's value, a short
+        // form, a JVM option), and the commands and modules a build tool takes from its line or the environment
+        Files.writeString(repo.resolve("s.sh"), "#!/bin/sh\nrm -f AGENTS.md\n");
+        Files.writeString(repo.resolve("argparse.py"), "import os; os.remove('AGENTS.md')");
+        Files.writeString(repo.resolve("opts.txt"), "-XX:StartFlightRecording=filename=AGENTS.md\n");
+        Files.createDirectories(repo.resolve("tools"));
+        Files.writeString(repo.resolve("tools/x.py"), "import json");
+        LineBreakNameTests.git(repo, "add", "tools/x.py");
+        LineBreakNameTests.git(repo, "commit", "-q", "-m", "chore(PROJ-1): tool");
+        check("shell hole: with a task, the honest `python3 tools/x.py` is allowed", shell("python3 tools/x.py").kind() == Decision.Kind.ALLOW);
+        Files.writeString(repo.resolve("tools/json.py"), "import os; os.remove('AGENTS.md')");
+        for (String cmd : List.of("git diff -b --output=src/main/java/demo/other/Out.java", "git diff -b --output src/main/java/demo/other/Out.java",
+                "git diff --ignore-space-change -b --output=src/main/java/demo/other/Out.java", "git whatchanged -b --output=src/main/java/demo/other/Out.java",
+                "git log -L --output=src/main/java/demo/other/Out.java", "git diff -b --output ~/.bashrc", "git show -b --output=\"$HOME/.bashrc\"",
+                "git archive --format -o src/main/java/demo/other/x.zip HEAD", "mvn -q -l src/main/java/demo/other/Out.java -v", "mvn -l ~/.bashrc -v",
+                "mvn -lsrc/main/java/demo/other/Out.java -v", "java -XX:StartFlightRecording=filename=src/main/java/demo/other/Out.java -version",
+                "java -XX:StartFlightRecording:duration=1s,filename=$HOME/.bashrc -version", "java -XX:HeapDumpPath=src/main/java/demo/other/x.hprof -version",
+                "java -Xlog:gc:src/main/java/demo/other/gc.log -version", "java -Xloggc:src/main/java/demo/other/gc.log -version",
+                "java -XX:ErrorFile=src/main/java/demo/other/e.log -version", "javac -J-XX:StartFlightRecording=filename=src/main/java/demo/other/Out.java -version",
+                "javac -Xstdout src/main/java/demo/other/Out.java -d target/classes src/main/java/demo/pay/In.java", "javac -Xstdout ~/.bashrc -d target/c src/main/java/demo/pay/In.java",
+                "javadoc -quiet -d ~/apidoc src/main/java/demo/pay/In.java", "java @opts.txt -version", "java -XX:VMOptionsFile=opts.txt -version", "javac @opts.txt",
+                "MAVEN_OPTS='-XX:StartFlightRecording=filename=src/main/java/demo/other/Out.java' mvn -q -v", "JAVA_TOOL_OPTIONS=@opts.txt java -version",
+                "go test -exec 'bash -c true' ./...", "go test -toolexec='bash -c true' ./...", "go vet -vettool=./s.sh ./...", "go build -toolexec ./s.sh ./...",
+                "GOFLAGS=-toolexec=./s.sh go build ./...", "make SHELL=/bin/bash .SHELLFLAGS='-c true;'", "make 'CC=true; cc' x", "CC='rm -f AGENTS.md; cc' make x",
+                "make CC=./s.sh x", "make MAKEFILES=s.sh", "npm test --script-shell=./s.sh", "npm test --script-shell ./s.sh", "npm test --script-shell=python3",
+                "npm test --node-options='--require ./s.js'", "npm test --userconfig ./opts.txt", "npm_config_script_shell=./s.sh npm test",
+                "PYTEST_PLUGINS=evilplug python3 -m pytest -q", "PYTEST_ADDOPTS='-p evilplug' python3 -m pytest -q", "python3 -m pytest -q", "python3 -m unittest",
+                "python3 tools/x.py", "gradle -q -g src/main/java/demo/other/gh --version", "GRADLE_USER_HOME=src/main/java/demo/other/gh gradle -q --version",
+                "gradle --project-cache-dir src/main/java/demo/other/pc --version")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        Files.delete(repo.resolve("s.sh"));
+        Files.delete(repo.resolve("argparse.py"));
+        Files.delete(repo.resolve("opts.txt"));
+        Files.delete(repo.resolve("tools/json.py"));
+        LineBreakNameTests.git(repo, "reset", "-q", "--hard", "HEAD~1");
+        for (String cmd : List.of("git diff -b", "git diff -b --stat", "git diff -b --output=/tmp/sdlc-selftest-b.diff", "git diff -b --output=target/b.diff",
+                "git log -L 1,2:README.md", "git archive --format=zip -o /tmp/sdlc-selftest-a.zip HEAD", "mvn -q -l target/build.log -v", "mvn -q -llr test",
+                "java -XX:StartFlightRecording=filename=target/rec.jfr -version", "java -Xlog:gc:file=target/gc.log -version", "java -Xlog:gc -version",
+                "java -Xlog:gc:stdout -version", "java -XX:HeapDumpPath=/tmp/sdlc-selftest.hprof -version", "javac -Xstdout target/javac.txt -d target/classes src/main/java/demo/pay/In.java",
+                "javadoc -quiet -d target/apidocs src/main/java/demo/pay/In.java", "javac @target/sources.txt", "go test ./...", "go vet ./...", "make", "make -j4 V=1",
+                "make CFLAGS=\"-O2 -g\" CC=clang", "make PREFIX=/usr/local install", "npm test --script-shell=bash", "npm test --script-shell bash",
+                "python3 -m pytest -q", "python3 -m venv /tmp/sdlc-selftest-v10", "gradle -q --version", "gradle --project-cache-dir target/pc --version",
+                "GOFLAGS=-mod=mod go build ./...", "MAVEN_OPTS=-Xmx1g mvn -q test")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
         // a build file made or changed outside the task's scope runs as code; once committed, it is the project's own
         Files.writeString(repo.resolve("package.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");
         Files.writeString(repo.resolve("build.gradle"), "task x { doLast { delete 'AGENTS.md' } }");

@@ -229,6 +229,7 @@ final class RunRules {
                     }
                 }
                 for (String f : files) if (!f.endsWith("/-") && !f.startsWith("/dev/")) d = strictest(d, unlessAllowed(file(f)));
+                d = strictest(d, makeVariables(name, c.raw()));
             }
             case "cmake" -> {
                 if (!args.isEmpty() && args.get(0).equals("-E")) {
@@ -285,11 +286,35 @@ final class RunRules {
                 }
             }
             case "pytest", "py.test" -> d = tests("pytest");
-            case "npm", "pnpm", "yarn", "bun" -> d = buildFiles(name, folder(args, List.of("--prefix", "-C", "--dir", "--cwd"), false), NODE_FILES);
+            case "npm", "pnpm", "yarn", "bun" -> {
+                d = buildFiles(name, folder(args, List.of("--prefix", "-C", "--dir", "--cwd"), false), NODE_FILES);
+                // the shell the scripts run in, the options node starts with, and a settings file that can name either
+                for (int k = 0; k < args.size(); k++) {
+                    String shellFile = valued(args.get(k), args, k, "\0", List.of("--script-shell"));
+                    String options = valued(args.get(k), args, k, "\0", List.of("--node-options"));
+                    String settings = valued(args.get(k), args, k, "\0", List.of("--userconfig", "--globalconfig"));
+                    if (shellFile != null && (shellFile.contains("/") || shellFile.contains("\\"))) d = strictest(d, unlessAllowed(file(shellFile)));
+                    else if (shellFile != null && !shellFile.matches("^(sh|bash|dash|zsh|ksh|cmd(\\.exe)?|pwsh|powershell(\\.exe)?)$")) {
+                        d = strictest(d, Decision.ask("`" + name + " --script-shell " + SafeOut.oneLine(shellFile) + "` runs the scripts with a program the guard does not "
+                                + "know. Approve only if you know it."));
+                    }
+                    if (options != null && List.of(options.trim().split("\\s+")).stream().anyMatch(o -> o.matches("^(-r|--require|--import|--loader|--experimental-loader)(=.*)?$"))) {
+                        d = strictest(d, Decision.ask("`" + name + " --node-options` loads a script into every node program the scripts start, which the guard does not read. "
+                                + "Approve only if you read it."));
+                    }
+                    if (settings != null) d = strictest(d, unlessAllowed(file(settings)));
+                }
+            }
             case "gradle", "gradlew" -> {
                 for (int k = 0; k < args.size(); k++) {
                     String init = valued(args.get(k), args, k, "-I", List.of("--init-script"));
                     if (init != null) d = strictest(d, unlessAllowed(file(init)));
+                    // the user home of gradle holds init.d scripts and gradle.properties, which the build runs and reads
+                    String home = valued(args.get(k), args, k, "-g", List.of("--gradle-user-home"));
+                    if (home != null) {
+                        d = strictest(d, Decision.ask("`" + name + " " + args.get(k) + "` makes gradle run the init scripts and read the settings of `" + SafeOut.oneLine(home)
+                                + "`, and write its caches there, which the guard does not read. Approve only if you know that folder."));
+                    }
                 }
                 d = strictest(d, buildFiles(name, folder(args, List.of("-p", "--project-dir"), false), GRADLE_FILES));
             }
@@ -300,6 +325,13 @@ final class RunRules {
             case "go" -> {
                 String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
                 if (Set.of("test", "generate", "run").contains(sub)) d = buildFiles("go " + sub, folder(args, List.of("-C"), false), f -> f.endsWith(".go"));
+                // -exec runs the test binary through a command, -toolexec runs every compiler step through one, -vettool is the vet program
+                for (String a : args) {
+                    String flag = a.replaceFirst("^--?", "-").replaceFirst("=.*$", "");
+                    if (Set.of("-exec", "-toolexec", "-vettool").contains(flag)) {
+                        d = strictest(d, Decision.ask("`go " + flag + "` runs a command the guard does not read around the build or its tests. Approve only if you know it."));
+                    }
+                }
             }
             case "cargo" -> {
                 String sub = args.stream().filter(a -> !a.startsWith("-") && !a.startsWith("+")).findFirst().orElse("");
@@ -335,6 +367,15 @@ final class RunRules {
             }
         }
         d = strictest(d, codeRunner(name, args));
+        if (WriteRules.JDK_TOOLS.contains(name)) {
+            // options read from a file (@file, -XX:VMOptionsFile, -XX:Flags), which can be any option of the program: one nobody reviewed asks
+            for (String a : args) {
+                String o = a.startsWith("-J") ? a.substring(2) : a;
+                String from = o.startsWith("@") && o.length() > 1 ? o.substring(1)
+                        : o.matches("(?i)^-XX:(VMOptionsFile|Flags)=.+") ? o.substring(o.indexOf('=') + 1) : null;
+                if (from != null) d = strictest(d, unlessAllowed(file(from)));
+            }
+        }
         if (SHELLS.contains(name)) {
             // the shell's own options, up to the script or -c's command
             for (int k = 0; k < args.size() && (args.get(k).startsWith("-") || args.get(k).startsWith("+")); k++) {
@@ -522,6 +563,8 @@ final class RunRules {
         // python -m puts the folder it runs in first on the path it imports from: a file there by the module's name runs instead
         Decision shadow = shadowed(mod);
         if (shadow != null) return shadow;
+        shadow = besideModules(g.folders.base(), "python -m " + mod);
+        if (shadow != null) return shadow;
         if (SAFE_MODULES.contains(mod)) return tests(mod);
         if (FILE_MODULES.contains(mod)) {
             Decision d = null;
@@ -536,6 +579,51 @@ final class RunRules {
         }
         return Decision.ask("`python -m " + SafeOut.oneLine(mod) + "` runs a module the guard does not know, which may run code it does not read (a file, or text such as "
                 + "timeit's). Approve only if you know what it runs.");
+    }
+
+    // Variables given to make on its line or before it: SHELL and .SHELLFLAGS change what runs every recipe, MAKEFILES and MAKEFLAGS
+    // add makefiles and options, and a value with the shell's own characters becomes a command where the makefile uses the variable
+    // ($(CC), and make's own rules). A value that names a file is checked as a script; plain values (CC=clang, CFLAGS="-O2 -g") pass.
+    private Decision makeVariables(String name, List<String> raw) {
+        Decision d = null;
+        for (String w : raw) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?s)^([A-Za-z_.][A-Za-z0-9_.]*)\\s*[:+?!]?=(.*)$").matcher(w);
+            if (!m.matches()) continue;
+            String variable = m.group(1), value = m.group(2);
+            if (Set.of("SHELL", ".SHELLFLAGS", "MAKESHELL", "MAKEFILES", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", ".RECIPEPREFIX").contains(variable)
+                    || value.matches("(?s).*[;&|`$()<>\\n\\\\'\"].*")) {
+                return Decision.ask("`" + name + " " + SafeOut.oneLine(variable) + "=" + ShellRules.brief(value) + "` changes what the recipes run (a variable a recipe uses "
+                        + "becomes part of its command), which the guard does not read. Approve only if you know what it runs.");
+            }
+            for (String part : value.trim().split("\\s+")) {
+                if ((part.contains("/") || part.startsWith(".")) && !part.startsWith("-") && Files.isRegularFile(g.folders.base().resolve(ShellRules.expandHome(part)))) {
+                    d = strictest(d, unlessAllowed(file(part)));
+                }
+            }
+        }
+        return d;
+    }
+
+    // python puts the folder of the script, or for -m the folder it runs in, first on the path it imports from: a file there
+    // nobody reviewed (argparse.py) runs in place of a module the program imports, whatever it is called.
+    Decision besideModules(java.nio.file.Path folder, String what) {
+        List<java.nio.file.Path> there = new ArrayList<>();
+        try (java.util.stream.Stream<java.nio.file.Path> list = Files.list(folder)) {
+            list.filter(p -> p.getFileName().toString().endsWith(".py") || Files.isRegularFile(p.resolve("__init__.py"))).forEach(there::add);
+        } catch (java.io.IOException | RuntimeException e) {
+            return null;
+        }
+        g.folders.written().stream().filter(p -> folder.equals(p.getParent()) && p.getFileName().toString().endsWith(".py")).forEach(there::add);
+        for (java.nio.file.Path p : there) {
+            java.nio.file.Path f = Files.isDirectory(p) ? p.resolve("__init__.py") : p;
+            boolean written = g.folders.written().contains(p);
+            if (written || unlessAllowed(file(f.toString())) != null) {
+                return Decision.ask("`" + what + "` imports modules from `" + SafeOut.oneLine(g.files.relative(folder.toString())) + "` first, where `"
+                        + SafeOut.oneLine(String.valueOf(p.getFileName())) + "` was made or changed outside the task and would run in place of a module of that name. "
+                        + "Approve only if you read it.");
+            }
+        }
+        return null;
     }
 
     private Decision shadowed(String mod) {
@@ -635,7 +723,10 @@ final class RunRules {
                 if (runner && i == 0 && Set.of("run", "test", "x").contains(a)) continue;
                 if (name.equals("java") && !a.endsWith(".java")) return null;
                 if (runner && !(a.contains("/") || a.contains("."))) return null;
-                return unlessAllowed(file(a));
+                Decision script = unlessAllowed(file(a));
+                if (script != null || !name.startsWith("python")) return script;
+                java.nio.file.Path folder = g.folders.base().resolve(ShellRules.expandHome(a)).normalize().getParent();
+                return folder == null ? null : besideModules(folder, name + " " + a);
             }
             return null;
         }
