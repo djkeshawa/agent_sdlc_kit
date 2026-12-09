@@ -1272,6 +1272,7 @@ final class CheckTests {
                 && sdlc.check.Runners.mavenMoves(t1, t2.replace("Z</stamp>", "Y</stamp>"), t3).equals(profile)
                 && sdlc.check.Runners.mavenMoves(t1, t1.replace("</properties>", "<test>A</test>\n  </properties>"), t1).equals(profile)
                 && sdlc.check.Runners.mavenMoves(t1, t1.replace("    <x>1</x>\n", ""), t1).equals(profile)
+                && sdlc.check.Runners.mavenMoves(t1, t1 + "\n  <extra/>", t1).equals(profile)
                 && sdlc.check.Runners.mavenMoves(t1, t1, t1.replace("<x>1</x>", "<y>1</y>")).equals(unstable)
                 && sdlc.check.Runners.mavenMoves(t1, t1, t1 + "\n").equals(unstable));
         check("arguments: -Dtest, --define groups=, -D surefire.x, -Djunit.jupiter.x and one in quotes are found; others (-Dstyle.color, a version, -B) are not",
@@ -2139,6 +2140,7 @@ final class CheckTests {
             Map.entry("abs/base.t", "abstract\nzero: pass\n"), Map.entry("abs/one.t", "extends: abs/base.t\nimport one;\nown: pass\n"), Map.entry("abs/two.t", "extends: abs/base.t\n"),
             Map.entry("co/base.t", "abstract\nchooses\nzero: pass\n"), Map.entry("co/one.t", "extends: co/base.t\n"),
             Map.entry("of/base.t", "abstract\nzero: pass\n"), Map.entry("of/one.t", "extends: of/base.t\nmode: fail\n"), Map.entry("of/two.t", "extends: of/base.t\nlate: fails-with fixed\n"),
+            Map.entry("ow/base.t", "abstract\nzero: pass\nworn: fail\n"), Map.entry("ow/one.t", "extends: ow/base.t\n"),
             Map.entry("cn/base.t", "abstract\nzero: pass\n"), Map.entry("cn/broken.t", "extends: cn/base.t\n"), Map.entry("cn/mid.t", "abstract\nextends: cn/base.t\n"),
             Map.entry("cn/sound.t", "extends: cn/mid.t\nimport fixed;\n"),
             Map.entry("pt/base.t", "abstract\nzero: pass\n"), Map.entry("pt/x.t", "extends: pt/base.t\nimport fixed;\nimport one;\n"), Map.entry("pt/y.t", "extends: pt/base.t\n"),
@@ -2282,6 +2284,10 @@ final class CheckTests {
                 + "file, so it is not judged\n") && !own.contains("        mode: fails")
                 && own.contains("      of/one.t  [self test]  (runs the tests of base.t)\n        broken: fails: expected something else\n")
                 && own.contains("      of/two.t  [self test]  (runs the tests of base.t)\n        broken: fails: expected something else\n        late: fails: expected something else\n"));
+        String worn = heirsReport(h, "1", "ow/base.t", "abstract\nzero: pass\nworn: fail\nhalves: pass\n");
+        check("abstract: a test the changed abstract file declares, which fails in a file that extends it both before and after the change, is judged: the change "
+                + "touches its file, so it fails the check", code == 1 && worn.contains("      ow/one.t  [self test]  (runs the tests of base.t)\n        worn: fails")
+                && !worn.contains("worn fails after the change, and it failed"));
         String beside = heirsReport(h, "1", "prod.txt", fixed, "fb/base.t", "abstract\nzero: pass\nhalves: needs fixed\n", "fb/plain.t", "zero: pass\nidle: pass\n");
         check("abstract: where the files of the change fail the check already (an idle new test), the files that extend an abstract file are not run: the check ends as "
                 + "main's, and Not checked says so", code == 1 && beside.contains("so it does not test the change\n      fb/plain.t  [self test]\n") && !beside.contains("fb/one.t")
