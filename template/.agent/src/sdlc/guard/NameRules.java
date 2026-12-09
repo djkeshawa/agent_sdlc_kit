@@ -81,7 +81,11 @@ final class NameRules {
     private static final Pattern LAST_ARG = Pattern.compile("\\$(_|\\{_\\})(?![A-Za-z0-9_])");
 
     private Decision home(ShellCommand c, List<String> words) {
-        if (ASSIGNERS.contains(c.name()) || text(c.name(), c.args()) || readsOnly(c.name(), c.args())) return null;
+        if (ASSIGNERS.contains(c.name()) || text(c.name(), c.args())) return null;
+        if (readsOnly(c.name(), c.args())) {
+            words = readerOutputs(c.name(), c.args());
+            if (words.isEmpty()) return null;
+        }
         for (String w : words) {
             if (!LAST_ARG.matcher(w).find()) continue;
             return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(w) + "`: `$_` is the last word of the command before, which the guard "
@@ -143,9 +147,15 @@ final class NameRules {
             program = args.get(1);
             args = args.subList(2, args.size());
         }
-        if (readsOnly(program, args)) return null;
-        List<String> words = new ArrayList<>(named(c));
-        words.remove(c.cmd());
+        List<String> words;
+        if (readsOnly(program, args)) {
+            // a linter's output options name what it writes (mypy --linecoverage-report DIR): only those are read
+            words = new ArrayList<>(readerOutputs(program, args));
+            if (words.isEmpty()) return null;
+        } else {
+            words = new ArrayList<>(named(c));
+            words.remove(c.cmd());
+        }
         // a formatter run without a file changes those below the folder it runs in (ruff format, cargo fmt, go fmt)
         if (walksHere(program, args) && words.stream().noneMatch(this::exists)) words.add(".");
         // a word with blanks may be a program's own command (sqlite3 x.db '.output FILE'): its parts that hold a / are read instead
@@ -251,6 +261,24 @@ final class NameRules {
             case "go" -> Set.of("build", "test", "vet", "list", "doc", "version", "env", "run", "help", "tool").contains(sub);
             default -> false;
         };
+    }
+
+    // The values of a folder reader's options that name what it writes: mypy's reports (--linecoverage-report DIR, --junit-xml FILE),
+    // a cache folder, flake8 --output-file, cloc --report-file. Its other words are read only.
+    private static final Pattern OUTPUT_OPTION = Pattern.compile("(?i)^--?[a-z0-9-]*(report|output|out|junit|xml|html|json|cache|log|dump|prof|save|export|dest)[a-z0-9-]*$");
+
+    static List<String> readerOutputs(String program, List<String> args) {
+        List<String> out = new ArrayList<>();
+        if (!FOLDER_READERS.contains(program)) return out;
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (!a.startsWith("-") || a.equals("-") || a.equals("--")) continue;
+            String option = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
+            if (!OUTPUT_OPTION.matcher(option).matches()) continue;
+            if (a.contains("=")) out.add(a.substring(a.indexOf('=') + 1));
+            else if (k + 1 < args.size() && !args.get(k + 1).startsWith("-")) out.add(args.get(++k));
+        }
+        return out;
     }
 
     // Formatters and fixers that, given no file, change those below the folder they run in.

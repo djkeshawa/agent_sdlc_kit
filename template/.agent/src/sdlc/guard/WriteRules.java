@@ -478,7 +478,7 @@ final class WriteRules {
     private static final Set<String> OUTPUT_FOLDERS = Set.of("--generate-module-info", "--generate-open-module", "--outdir", "--output-dir", "--output-directory", "--out-dir", "-outdir", "--extract-media",
             "--declarationdir", "--generatetrace", "--cpu-prof-dir", "--heap-prof-dir", "--diagnostic-dir", "--report-directory", "--report-dir", "--pack-destination", "--target-dir",
             "--cache-dir", "--html-report", "--txt-report", "--xml-report", "--linecount-report", "--cobertura-xml-report", "--lineprecision-report", "--any-exprs-report",
-            "--xslt-html-report", "--xslt-txt-report", "--memory-xml-report");
+            "--xslt-html-report", "--xslt-txt-report", "--memory-xml-report", "--linecoverage-report");
 
     private void outputs(String name, List<String> args, List<String> targets, List<Decision> asks) {
         Decision settings = settings(name, args);
