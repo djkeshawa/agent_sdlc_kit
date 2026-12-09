@@ -276,7 +276,7 @@ final class QuotedNameTests {
             refused("apply_patch may not move a file to a name with " + b.getKey(),
                     patch("*** Begin Patch\n*** Update File: README.md\n*** Move to: notes/a" + b.getValue() + "b.txt\n@@\n-# demo\n+# d\n*** End Patch"), "notes/a?b.txt");
         }
-        boolean linked = link(repo.resolve("docs/link"), Path.of("a\nb"));
+        boolean linked = link(repo.resolve("docs/link"), "a\nb");
         if (!linked) NOTE.println("  (quoted name: this file system takes no link to a name with a line break, so writes through one are not checked)");
         for (Decision d : List.of(edit("Write", "docs/link"), shell("echo x > docs/link"))) {
             check("quoted name: a write through a link to a name with a line break is refused, and the message says the link points there",
@@ -284,7 +284,7 @@ final class QuotedNameTests {
         }
         // 40 links to their own folder: -loop/*/*/* names 64,000 paths. A word that starts with - is no file to the secret rule, so the redirect meets the write rule.
         boolean loops = true;
-        for (int i = 0; i < 40 && loops; i++) loops = link(repo.resolve("-loop/l" + i), Path.of("."));
+        for (int i = 0; i < 40 && loops; i++) loops = link(repo.resolve("-loop/l" + i), ".");
         if (!loops) NOTE.println("  (quoted name: this file system takes no links, so a glob too big to check is not checked)");
         Decision big = loops ? shell("echo x > -{loop,$'\\n'}/*/*/*/x.md") : null;
         check("quoted name: a glob too big to check is refused in one line", !loops || big.denied() && big.reason().contains("matches too many files") && oneLine(big.reason())
@@ -293,10 +293,10 @@ final class QuotedNameTests {
         delete(repo.resolve("docs"));
     }
 
-    private static boolean link(Path at, Path to) {
+    private static boolean link(Path at, String to) {
         try {
             sdlc.util.Fs.makeParent(at);
-            Files.createSymbolicLink(at, to);
+            Files.createSymbolicLink(at, Path.of(to));
             return true;
         } catch (IOException | UnsupportedOperationException | InvalidPathException | SecurityException e) {
             return false;
@@ -557,8 +557,9 @@ final class QuotedNameTests {
                 message = e.getMessage();
             }
             String[] copied = repo.resolve("src/test/java/demo/acc").toFile().list();
-            // A run whose own locale is not UTF-8 (LANG unset) refuses it for the locale, as the block below sets on purpose.
-            boolean utf8 = "UTF-8".equalsIgnoreCase(System.getProperty("sun.jnu.encoding", "UTF-8"));
+            // A run whose own locale is not UTF-8 (LANG unset) refuses it for the locale, as the block below sets on purpose. Windows hands
+            // Java its names in UTF-16 whatever the locale.
+            boolean utf8 = "UTF-8".equalsIgnoreCase(System.getProperty("sun.jnu.encoding", "UTF-8")) || java.io.File.separatorChar == '\\';
             check("quoted name: tests lock refuses a drafted " + name + ", and copies nothing", !put || message != null
                     && (utf8 ? message.startsWith("src/test/java/demo/acc/Acc?Test.java has a line break") : message.contains("LANG=C.UTF-8"))
                     && copied != null && copied.length == 1);
@@ -577,7 +578,7 @@ final class QuotedNameTests {
                 } catch (UsageException e) {
                     message = e.getMessage();
                 }
-                boolean locale = !name.contains("\\t");
+                boolean locale = !name.contains("\\t") && java.io.File.separatorChar != '\\';
                 check("quoted name: tests lock under a locale that is not UTF-8 refuses a drafted " + name + (locale ? " for the locale" : " as a control character"), !put || message != null
                         && message.contains("LANG=C.UTF-8") == locale && message.contains("control character") != locale);
                 sh(draft, "rm -f \"src/test/java/demo/acc/$(printf '" + name + "')\"");

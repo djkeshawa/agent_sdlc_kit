@@ -30,7 +30,9 @@ public final class SafeOut extends PrintStream {
 
     // Java reads file names in the character set of the locale: under LANG=C every sign beyond ASCII comes as U+FFFD, a name in
     // UTF-8 too. Such a name read from the disk is refused for the locale, and not called a control character unless it has one.
+    // Windows hands Java its names in UTF-16, whatever the locale: a U+FFFD there is in the name itself.
     public static boolean localeLoses(String name) {
+        if (java.io.File.separatorChar == '\\') return false;
         Charset names;
         try {
             names = Charset.forName(System.getProperty("sun.jnu.encoding", "UTF-8"));

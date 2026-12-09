@@ -59,6 +59,8 @@ final class CdRules {
         Path to = target(c.words());
         List<String> readings = new ArrayList<>();
         if (to != null && to.startsWith(g.root)) readings.add(g.root.relativize(to).toString().replace('\\', '/'));
+        // A name this system cannot make a path of (a line break, on Windows) is still read as the text it is.
+        if (to == null) for (String a : c.args()) if (!a.startsWith("-") && !a.contains("$") && !a.contains("`")) readings.add(g.files.relative(a));
         for (String a : c.args()) if (!a.startsWith("-")) readings.addAll(g.files.otherReadings(a));
         for (String rel : readings) {
             if (guardFolder(rel)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(rel) + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
