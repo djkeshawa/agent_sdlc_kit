@@ -1471,6 +1471,38 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round twenty: code that runs later than the guard reads it (a function's body, a trap's action) on a line that changes
+        // folder; a function named as a command; pytest's report, cache and temporary folders; history -w with no file
+        for (String cmd : List.of("f(){ echo x > Out.java; }; cd src/main/java/demo/other && f", "function f { cp ../../../../../README.md Out.java; }; cd src/main/java/demo/other; f",
+                "trap 'echo x > Out.java' EXIT; cd src/main/java/demo/other", "trap -- 'echo x >> .bashrc' EXIT; cd ~", "f(){ cd src/main/java/demo/other; }; f; echo x > Out.java",
+                "trap 'cd ~' DEBUG; echo x >> .bashrc", "pushd src/main/java/demo/other; g(){ echo x > Out.java; }; g", "pwd(){ echo src/main/java/demo/other; }; cp README.md \"$(pwd)/Out.java\"",
+                "cd(){ :; }; cd src/main/java/demo/pay && echo x > Out.java", "pytest -q --junitxml=$HOME/.gitconfig", "pytest -q --junit-xml ~/.bashrc", "pytest -q --debug=$HOME/.bashrc",
+                "pytest -q --basetemp=$HOME/.config", "pytest -q --basetemp src/main/java/demo/pay", "pytest -q -o cache_dir=$HOME/.config", "pytest -q --override-ini=cache_dir=.github",
+                "python3 -m pytest -q --report-log=AGENTS.md", "pytest -q --cov-report=xml:$HOME/.bashrc", "pytest -q --junitxml=src/main/java/demo/other/Out.java",
+                "HISTFILE=$HOME/.bashrc; history -w", "HISTFILE=src/main/java/demo/other/Out.java; history -a", "history -w")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        java.util.function.Function<String, String> before = Trusted.env;
+        Trusted.env = Map.of("PATH", "/usr/bin:/bin")::get;
+        try {
+            for (String cmd : List.of("mktemp(){ echo src/main/java/demo/other/Out.java; }; f=$(mktemp); echo x > \"$f\"", "cp(){ :; }; cp README.md target/x")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+            asked("a function named as a program on the path", "mktemp(){ :; }; mktemp", "runs in place of the command");
+        } finally {
+            Trusted.env = before;
+        }
+        asked("a trap's action on a line that changes folder", "trap 'echo x > Out.java' EXIT; cd src/main/java/demo/other", "changes folder");
+        asked("pytest --basetemp in code", "pytest -q --basetemp=src/main/java/demo/pay", "empties that folder");
+        asked("history -w with no file", "history -w", "$HISTFILE");
+        for (String cmd : List.of("f(){ mvn -q test; }; f", "function build { mvn -q verify; }; build", "trap 'echo done' EXIT; mvn -q test", "trap 'rm -f target/x' EXIT; mvn -q test",
+                "trap - EXIT", "pytest -q --junitxml=target/r.xml", "pytest -q --basetemp=/tmp/pyt", "pytest -q --basetemp=target/pt", "pytest -q --cov-report=html:target/cov",
+                "python3 -m pytest -q -o cache_dir=target/pc", "pytest -q -o log_cli=true", "history -w target/h.txt", "history 20", "cd src && git status")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.

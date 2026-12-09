@@ -243,9 +243,49 @@ final class WriteRules {
                 if (files.size() >= 2 && !files.get(1).equals("-")) targets.add(files.get(1));
             }
         }
-        // history -w and -a write the shell's history to the file given (else $HISTFILE)
+        // history -w and -a write the shell's history to the file given, else to the one $HISTFILE names, which the line may set
         if (name.equals("history") && plain.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[wa][a-zA-Z]*$"))) {
-            plain.stream().filter(a -> !a.startsWith("-")).forEach(targets::add);
+            List<String> files = plain.stream().filter(a -> !a.startsWith("-")).toList();
+            targets.addAll(files);
+            if (files.isEmpty()) {
+                asks.add(Decision.ask("`history " + SafeOut.oneLine(String.join(" ", plain)) + "` writes the shell's history to the file $HISTFILE names, which the guard "
+                        + "does not follow. Name the file: history -w FILE."));
+            }
+        }
+        // pytest's own files: its reports, its cache (-o cache_dir=), the folder of --basetemp, which it empties first
+        boolean pytest = Set.of("pytest", "py.test").contains(name)
+                || name.matches("^python[0-9.]*$") && plain.size() > 1 && plain.get(0).equals("-m") && plain.get(1).equals("pytest");
+        if (pytest) {
+            for (int k = 0; k < plain.size(); k++) {
+                String a = plain.get(k);
+                String flag = a.contains("=") && a.startsWith("--") ? a.substring(0, a.indexOf('=')) : a;
+                String v = a.contains("=") && a.startsWith("--") ? a.substring(a.indexOf('=') + 1) : k + 1 < plain.size() ? plain.get(k + 1) : null;
+                if (a.startsWith("-o") && !a.startsWith("--") && a.length() > 2) {
+                    flag = "-o";
+                    v = a.substring(2);
+                }
+                if (v == null) continue;
+                switch (flag) {
+                    case "--junitxml", "--junit-xml", "--debug", "--report-log", "--resultlog", "--result-log" -> targets.add(v);
+                    case "--cov-report" -> {
+                        if (v.contains(":")) targets.add(v.substring(v.indexOf(':') + 1).replaceAll("/+$", "") + (v.startsWith("html:") ? "/index.html" : ""));
+                    }
+                    case "-o", "--override-ini" -> {
+                        if (v.startsWith("cache_dir=")) targets.add(v.substring(10).replaceAll("/+$", "") + "/v/cache/nodeids");
+                    }
+                    case "--basetemp" -> {
+                        String dir = v.replaceAll("/+$", "");
+                        targets.add(dir + "/x");
+                        String rel = g.files.relative(ShellRules.expandHome(dir));
+                        if (!rel.startsWith("..") && !freeOutput(rel)) {
+                            asks.add(Decision.ask("`pytest --basetemp " + SafeOut.oneLine(v) + "` empties that folder before the tests run. Give it a folder of build output "
+                                    + "(target/, build/) or a temporary one."));
+                        }
+                    }
+                    default -> {
+                    }
+                }
+            }
         }
         // node's test reporter writes where --test-reporter-destination points (stdout and stderr are none)
         if (name.equals("node")) {

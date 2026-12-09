@@ -165,6 +165,7 @@ public final class ShellRules {
             if (d.denied()) return d;
             result = result.strictest(d);
         }
+        result = result.strictest(deferred(line, commands)).strictest(deferred(line, bash.commands()));
         Set<String> live = new java.util.LinkedHashSet<>(ShellWords.liveSubstitutions(line));
         bash.substitutions().forEach(s -> live.add(ShellWords.stripLiteralHeredocs(s)));
         for (String sub : live) {
@@ -174,6 +175,71 @@ public final class ShellRules {
             }
         }
         return result;
+    }
+
+    // Code that runs later than it is read: a function's body runs where the function is called, a trap's action where the signal
+    // comes (at EXIT, before each command for DEBUG). The guard reads it once, in the folder the line is in where it stands, so a
+    // line that also changes folder (cd, pushd, popd: anywhere, in the body or the action too) needs a person. A function named
+    // as a command (a builtin, a program on the path: mktemp, pwd, cp) runs in that command's place, where the guard reads the command.
+    private static final Set<String> BUILTINS = Set.of("cd", "pwd", "echo", "printf", "read", "source", ".", "test", "[", "export", "set", "unset", "trap", "eval",
+            "exec", "command", "builtin", "type", "hash", "alias", "unalias", "let", "local", "declare", "typeset", "readonly", "shift", "getopts", "wait", "kill",
+            "true", "false", "umask", "ulimit", "pushd", "popd", "dirs", "history", "fc", "jobs", "bg", "fg", "times", "enable", "help", "mapfile", "readarray",
+            "caller", "compgen", "complete", "shopt", "disown", "exit", "return", "break", "continue");
+    private static final Set<String> FOLDER_CHANGES = Set.of("cd", "pushd", "popd");
+
+    private Decision deferred(String line, List<List<String>> commands) {
+        List<String> functions = new ArrayList<>();
+        boolean trapAction = false, moves = false;
+        for (int k = 0; k < commands.size(); k++) {
+            List<String> c = commands.get(k);
+            if (c.isEmpty()) continue;
+            int at = 0;
+            while (at < c.size() && (KEYWORDS.contains(c.get(at)) || RESERVED.contains(c.get(at)) || ASSIGNMENT.matcher(c.get(at)).matches() || c.get(at).equals("builtin") || c.get(at).equals("command"))) at++;
+            if (at >= c.size()) continue;
+            String w = c.get(at);
+            if (FOLDER_CHANGES.contains(baseName(w))) moves = true;
+            if (w.equals("function") && at + 1 < c.size()) functions.add(c.get(at + 1).replaceFirst("\\(\\)$", ""));
+            else if (c.size() == at + 1 && k + 1 < commands.size() && !commands.get(k + 1).isEmpty() && Set.of("{", "(").contains(commands.get(k + 1).get(0))
+                    && Pattern.compile("(^|[^A-Za-z0-9_$.:-])" + Pattern.quote(w) + "\\s*\\(\\s*\\)").matcher(line).find()) functions.add(w);
+            if (w.equals("trap")) {
+                List<String> args = c.subList(at + 1, c.size());
+                int i = 0;
+                while (i < args.size() && args.get(i).startsWith("-") && !args.get(i).equals("-") && !args.get(i).equals("--")) i++;
+                if (i < args.size() && args.get(i).equals("--")) i++;
+                if (args.size() - i >= 2 && !args.get(i).equals("-") && !args.get(i).isBlank()) {
+                    trapAction = true;
+                    for (List<String> inner : ShellWords.commands(args.get(i))) {
+                        if (!inner.isEmpty() && FOLDER_CHANGES.contains(baseName(inner.get(0)))) moves = true;
+                    }
+                }
+            }
+        }
+        for (String f : functions) {
+            if (BUILTINS.contains(f) || onPath(f)) {
+                return Decision.ask("the line defines a function `" + sdlc.util.SafeOut.oneLine(f) + "`, which runs in place of the command of that name, where the guard "
+                        + "reads that command. Give the function another name.");
+            }
+        }
+        if ((trapAction || !functions.isEmpty()) && moves) {
+            return Decision.ask("the line defines " + (functions.isEmpty() ? "a trap's action" : "a function") + " and changes folder (cd, pushd, popd): the guard reads "
+                    + "that code once, where it stands, but it runs later, perhaps in another folder, where its names may be other files. Run the commands plainly.");
+        }
+        return null;
+    }
+
+    private static boolean onPath(String name) {
+        if (!name.matches("^[A-Za-z0-9_.+-]+$")) return false;
+        String path = sdlc.core.Trusted.env.apply("PATH");
+        if (path == null) return false;
+        for (String dir : path.split(java.io.File.pathSeparator)) {
+            if (dir.isEmpty()) continue;
+            try {
+                if (java.nio.file.Files.isExecutable(java.nio.file.Path.of(dir, name))) return true;
+            } catch (RuntimeException e) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // The text of a here-document that a program may read as code (sh, python, sqlite3, ...: any but those that only show or keep
