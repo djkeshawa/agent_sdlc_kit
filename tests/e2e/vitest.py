@@ -88,6 +88,9 @@ def _vitest_checks(build, mods, work):
                        {"prod.js": prod0, "app.test.js": imp + "test('kept', () => expect(compute()).toBe(1));\ntest('edited', () => expect(2).toBe(2));\n"},
                        {"prod.js": prod1, "app.test.js": imp + "test('kept', () => expect(compute()).toBe(1));\ntest('edited', () => expect(2).toBeGreaterThan(1));\n" + added})
     check("real vitest: ordinary work stays quiet (sensitive, nothing could not be judged, nothing from run to run, exit 0)", quiet(code, body), body)
+    said = last[0][last[0].find("\nNot checked\n"):]
+    check("real vitest: the lines of a Vitest change are not measured: no part on them, and Not checked keeps the line that says so",
+          "Lines of the change that JaCoCo saw its tests run" not in last[0] and "  - whether the tests execute the lines the change touches\n" in said, last[0])
 
     code, body = shape("idle", {"prod.js": prod0, "other.test.js": imp + "test('kept', () => expect(1).toBe(1));\n"},
                        {"prod.js": prod1, "idle.test.js": imp + "test('idle', () => expect(compute()).toBe(1));\n"})
