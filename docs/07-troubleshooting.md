@@ -59,6 +59,8 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | `Refused: no active task` | Code edits need `java .agent/Sdlc.java task start <TASK>` (after the LLD is approved and `tasks create` ran). |
 | `outside the scope of task ...` | The task's scope does not include the file. If the task really needs it, stop: the LLD's scope must change and be re-approved. |
 | `the guard failed (unknown stack 'x' in .agent/sdlc.yml ...). Ask a human to fix .agent/sdlc.yml` | `stack:` names a stack the kit does not know. Write `java-maven`, `java-gradle` or `node` in the file named (`.agent/org.yml` when only that file names the stack). |
+| `the guard failed (stack in .agent/sdlc.yml must be one name ...). Ask a human to fix .agent/sdlc.yml` | `stack:` is a list or a map. Write one of `java-maven`, `java-gradle` or `node`. |
+| `.agent/sdlc.yml at the tip of the base branch origin/main is not valid: it is not UTF-8 text` | The rules on the base branch were saved in another encoding, such as Latin-1. Save the file as UTF-8 and merge that to the base branch first. |
 | `the guard failed (...). Ask a human to run: java .agent/Sdlc.java selftest` on every tool call | The tool crashed and fails closed. A human runs `java .agent/Sdlc.java selftest` and fixes the cause. |
 | The agent keeps being sent back to run verify | The Stop hook: code changed since the last passing build. Run `verify`; after `guard.maxStopBlocks` attempts the turn goes back to you. |
 | Claude Code / Codex ignore the guardrails | `tools` in `sdlc.yml` lacks the tool, or `config apply` was not run. Codex: trust the project and hooks when it asks (again after `hooks.json` changes). Debug: `touch .sdlc/hook-debug`, then read `.sdlc/logs/hook-payloads.jsonl`. |

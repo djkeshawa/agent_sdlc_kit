@@ -626,6 +626,8 @@ public final class Yaml {
                 } else {
                     if (!peek(':')) throw error(line, "expected ':' in a {map}");
                     i++;
+                    // after a key not in quotes YAML wants a blank between the colon and a [list] or {map}: {k:[v]} is not YAML
+                    if (plain && (peek('[') || peek('{'))) throw error(line, "a [list] or {map} right after the colon of a key not in quotes, which YAML does not read: write a blank after the colon");
                     ws();
                     v = peek(',') || peek('}') ? null : value();
                 }

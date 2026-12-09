@@ -66,9 +66,22 @@ public final class Trusted {
     }
 
     public static Config config(String ref) {
-        String repo = read(ref, ".agent/sdlc.yml");
+        String repo = rulesText(ref, ".agent/sdlc.yml");
         if (repo == null) return null;
-        return Config.fromText(read(ref, ".agent/org.yml"), repo);
+        return Config.fromText(rulesText(ref, ".agent/org.yml"), repo);
+    }
+
+    // A rules file at a ref, or null: text that is not UTF-8 is not valid, as in the checkout, and is not read with signs replaced.
+    private static String rulesText(String ref, String path) {
+        String text = read(ref, path);
+        if (text == null) return null;
+        Proc.Raw raw = Proc.raw(Ctx.root, null, 120, "git", "show", ref + ":" + path);
+        if (raw.code() != 0) throw new UsageException("cannot read " + path + " at " + shortName(ref) + " (git show)");
+        try {
+            return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw.out())).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new Config.Invalid(path, 0, path + " is not valid: it is not UTF-8 text", "it is not UTF-8 text");
+        }
     }
 
     // The rules at the tip of the base branch, for a command that cannot judge without them: text there that is not valid is a usage error that

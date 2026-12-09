@@ -324,6 +324,10 @@ final class YamlTests {
     // A | or > block on the file's last line with no line break after it: YAML keeps no break there. A last line of blanks only with no line break
     // is refused where the block keeps its break, as YAML readers keep one there or do not (the yaml-test-suite's L24T/01 and JEF9/02).
     private static void unbrokenEnd() {
+        refuses("a [list] right after the colon of a key not in quotes in a {map}", "gates: {lld:[required]}\n",
+                "YAML line 1: a [list] or {map} right after the colon of a key not in quotes, which YAML does not read");
+        refuses("a {map} right after the colon of a key not in quotes in a {map}", "a: [b, {c:{d: e}}]\n", "YAML line 1: a [list] or {map} right after the colon");
+        reads("a [list] right after the colon of a key in quotes", "a: {\"b\":[c], 'd':{e: f}}\n", map("a", map("b", List.of("c"), "d", map("e", "f"))));
         refuses("a no-break space after a key's colon, named", "a:\u00A0b\n", "YAML line 1: expected 'key: value' (the line holds U+00A0, which looks like a blank but is text");
         reads("a | block on a last line with no line break", "a: |\n  x", map("a", "x"));
         reads("a |+ block on a last line with no line break", "a: |+\n  x", map("a", "x"));

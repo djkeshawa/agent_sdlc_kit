@@ -1,6 +1,9 @@
 package sdlc.workflow;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -152,8 +155,11 @@ public final class CatalogScan {
                 String rel = root.relativize(f).toString().replace('\\', '/');
                 String ext = Checks.ext(rel);
                 if (f.toFile().length() > 512 * 1024) continue;
-                if (CODE.contains(ext) && !Glob.any(tests, rel)) scanCode(self, rel, Files.readString(f), props, out);
-                else if (rel.matches("(.*/)?application[^/]*\\.(ya?ml|properties)")) scanConfig(self, rel, Files.readString(f), out);
+                if (CODE.contains(ext) && !Glob.any(tests, rel)) scanCode(self, rel, new String(Files.readAllBytes(f), StandardCharsets.UTF_8), props, out);
+                else if (rel.matches("(.*/)?application[^/]*\\.(ya?ml|properties)")) {
+                    String text = config(f);
+                    if (text != null) scanConfig(self, rel, text, out);
+                }
             }
         }
         return dedupe(out);
@@ -313,11 +319,33 @@ public final class CatalogScan {
         return sb.toString();
     }
 
+    // The text of an application*.yml or .properties file. A .properties file that is not UTF-8 is read as ISO-8859-1, as
+    // java.util.Properties reads it; a .yml file that is not UTF-8 is null, as YAML is UTF-8 and nothing in it is read.
+    static String config(Path f) throws IOException {
+        byte[] bytes = Files.readAllBytes(f);
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        } catch (CharacterCodingException e) {
+            return f.toString().endsWith(".properties") ? new String(bytes, StandardCharsets.ISO_8859_1) : null;
+        }
+    }
+
     static Map<String, String> properties(Path root, List<String> problems) {
         Map<String, String> out = new LinkedHashMap<>();
         try (Stream<Path> s = Files.walk(root)) {
             for (Path f : s.filter(Files::isRegularFile).filter(p -> !skipped(root, p)).filter(p -> sdlc.util.Fs.name(p).matches("application[^/]*\\.(ya?ml|properties)")).sorted().toList()) {
-                String text = Files.readString(f);
+                String rel = root.relativize(f).toString().replace('\\', '/');
+                String text;
+                try {
+                    text = config(f);
+                } catch (IOException e) {
+                    problems.add(rel + ": cannot be read (its values resolve no ${...})");
+                    continue;
+                }
+                if (text == null) {
+                    problems.add(rel + ": it is not UTF-8 text (its values resolve no ${...})");
+                    continue;
+                }
                 if (f.toString().endsWith(".properties")) {
                     for (String l : text.split("\n")) {
                         int eq = l.indexOf('=');
@@ -328,7 +356,7 @@ public final class CatalogScan {
                         try {
                             flatten("", Yaml.parse(doc), out);
                         } catch (RuntimeException e) {
-                            problems.add(root.relativize(f).toString().replace('\\', '/') + ": " + e.getMessage() + " (its values resolve no ${...})");
+                            problems.add(rel + ": " + e.getMessage() + " (its values resolve no ${...})");
                         }
                     }
                 }

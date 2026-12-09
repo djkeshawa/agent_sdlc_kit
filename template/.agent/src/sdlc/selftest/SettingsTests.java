@@ -156,6 +156,12 @@ final class SettingsTests {
             check("settings: a list or map that does not close on its line (" + open + ") is named with its line, not as an index out of bounds",
                     code == 3 && err.equals("error: .agent/sdlc.yml is not valid: YAML line 3: a [list] or {map} must close on the line it opens on: " + open + "\n"));
         }
+        for (String list : List.of("stack: [java-gradle]\n", "stack:\n  - java-gradle\n", "stack: {name: node}\n")) {
+            Files.writeString(rules, list);
+            main(repo, "", "status");
+            check("settings: a stack that is not one name is refused, not read as java-maven (" + list.strip() + ")",
+                    code == 3 && err.equals("error: stack in .agent/sdlc.yml must be one name: java-maven, java-gradle or node\n"));
+        }
         Files.writeString(rules, "stack: cobol\n");
         main(repo, "", "status");
         check("settings: an unknown stack is one plain line", code == 3 && err.equals("error: unknown stack 'cobol' in .agent/sdlc.yml (use java-maven, java-gradle or node)\n"));

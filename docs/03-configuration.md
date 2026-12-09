@@ -59,7 +59,8 @@ one map (`1`, `0x1`, `0o1` and `1.0`, `.inf` and `+.INF`, `true` and `True` coun
 and numbers are compared as a reader of doubles compares them, so `9007199254740993` and
 `9007199254740992` are one key); an empty key, also in quotes (`"": x`), a key that reads as null, a
 key over 1024 signs (in a block map counted as written, quotes too), `<<`, `? ` keys and keys that
-are a list or a map; lists and maps nested deeper than 1000; an unknown escape (`\q`) or one that is
+are a list or a map; in a `{map}`, a `[list]` or a `{map}` right after the colon of a key not in
+quotes (`{a:[b]}`, which YAML does not read: write `{a: [b]}`); lists and maps nested deeper than 1000; an unknown escape (`\q`) or one that is
 no character; a block with an indent number (`|2`); a `|` or `>` block whose last line, the file's
 last, holds only blanks and has no line break after it (in `|+` and `>+`, or in `|` and `>` where
 those blanks are the block's last text), as YAML readers keep a line break there or do not: end the

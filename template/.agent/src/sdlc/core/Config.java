@@ -85,7 +85,10 @@ public final class Config {
     static Config fromLayers(Map<String, Object> org, Map<String, Object> user) {
         Map<String, Object> merged = asMap(Yaml.parse(Defaults.COMMON), "defaults");
         Object st = user.get("stack") != null ? user.get("stack") : org.get("stack");
-        String stack = st instanceof String s && !s.isBlank() ? s : "java-maven";
+        if (st != null && !(st instanceof String)) {
+            throw new IllegalArgumentException("stack in " + stackFile(user) + " must be one name: java-maven, java-gradle or node");
+        }
+        String stack = st == null || ((String) st).isBlank() ? "java-maven" : (String) st;
         merge(merged, asMap(Yaml.parse(Defaults.preset(stack, stackFile(user))), "preset"));
         merge(merged, org);
         merge(merged, user);

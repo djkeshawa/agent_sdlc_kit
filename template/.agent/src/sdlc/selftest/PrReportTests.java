@@ -948,6 +948,36 @@ final class PrReportTests {
         check("pr report: a base branch whose sdlc.yml is not valid is a usage error that names the file and the branch",
                 usage(Map.of("GITHUB_BASE_REF", "broken", "SDLC_PR_BODY", "Mandate: fix"), Map.of())
                         && error.startsWith(".agent/sdlc.yml at the tip of the base branch origin/broken is not valid: YAML line 1") && !error.contains("Exception"));
+        git(repo, "switch", "-q", "-c", "broken-org", "main");
+        write(repo, ".agent/org.yml", "gates:\n  lld: [required\n");
+        commit(repo, "broken org rules");
+        git(repo, "update-ref", "refs/remotes/origin/broken-org", "broken-org");
+        git(repo, "switch", "-q", "-c", "unknown-stack", "main");
+        write(repo, ".agent/sdlc.yml", "jira:\n  projectKeys: [PAY]\n");
+        write(repo, ".agent/org.yml", "stack: nodejs\n");
+        commit(repo, "unknown stack in org rules");
+        git(repo, "update-ref", "refs/remotes/origin/unknown-stack", "unknown-stack");
+        git(repo, "switch", "-q", "fix");
+        check("pr report: a base branch whose org.yml is not valid names org.yml and its line",
+                usage(Map.of("GITHUB_BASE_REF", "broken-org", "SDLC_PR_BODY", "Mandate: fix"), Map.of())
+                        && error.equals(".agent/org.yml at the tip of the base branch origin/broken-org is not valid: YAML line 2: expected , or ] in a list: lld: [required"));
+        check("pr report: an unknown stack of the base branch's org.yml names org.yml (said " + error + ")",
+                usage(Map.of("GITHUB_BASE_REF", "unknown-stack", "SDLC_PR_BODY", "Mandate: fix"), Map.of())
+                        && error.startsWith(".agent/org.yml at the tip of the base branch origin/unknown-stack is not valid: unknown stack 'nodejs' in .agent/org.yml"));
+        Trusted.env = Map.of("GITHUB_BASE_REF", "broken-org")::get;
+        String said;
+        try {
+            Map<String, String> opt = new LinkedHashMap<>();
+            opt.put("no-run", "true");
+            capture(() -> Check.run(opt));
+            said = "ran";
+        } catch (UsageException e) {
+            said = e.getMessage();
+        } catch (RuntimeException e) {
+            said = e.toString();
+        }
+        check("check: in a pull request build, a base branch whose org.yml is not valid is a usage error that names org.yml there and its line (said " + said + ")",
+                said.equals(".agent/org.yml at the tip of the base branch origin/broken-org is not valid: YAML line 2: expected , or ] in a list: lld: [required"));
     }
 
     private static final String AP = "docs/mandates/ap.json";

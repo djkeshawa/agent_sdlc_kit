@@ -208,12 +208,25 @@ final class MultiRepoTests {
             check("catalog: sync names a problem in another repository's catalog with its file and line" + (synced.contains("  PROBLEM ") ? "" : " (printed " + synced + ")"),
                     synced.contains("- acme/orders-service: component orders-service, 0 API definition(s)\n  PROBLEM acme/orders-service/catalog-info.yaml: YAML line "
                             + line(orders, "  name: again") + ": the key 'name' a second time"));
+            Files.write(Ctx.work("repos", "orders", "catalog-info.yaml"), latin1(ORDERS_CATALOG + "  description: caf", new byte[] {(byte) 0xe9}, "\n"));
+            String notText = printed(Catalog::sync);
+            check("catalog: sync names another repository's catalog file that is not UTF-8, and reads none of it" + (notText.contains("not read") ? "" : " (printed " + notText + ")"),
+                    notText.contains("- acme/orders-service: not read\n  PROBLEM acme/orders-service/catalog-info.yaml: it is not UTF-8 text, so it is not read: save it as UTF-8\n")
+                            && notText.contains("0 of 1 repositories synced"));
         } finally {
             Ctx.cfg = cfg;
             Files.deleteIfExists(tmp.resolve("docs/catalog.yaml"));
             Files.deleteIfExists(Ctx.work("repos", "orders", "catalog-info.yaml"));
             for (String f : List.of("orders-service.yaml", "orders-service.yaml.json")) Files.deleteIfExists(Ctx.work("catalog", "repos", f));
         }
+        Files.write(tmp.resolve("catalog-info.yaml"), latin1(CATALOG + "# caf", new byte[] {(byte) 0xe9}, "\n"));
+        String latin = "";
+        try {
+            Catalog.checkProblems();
+        } catch (sdlc.core.UsageException e) {
+            latin = e.getMessage();
+        }
+        check("catalog: check names its file that is not UTF-8 (said " + latin + ")", latin.equals("catalog-info.yaml is not valid: it is not UTF-8 text: save it as UTF-8"));
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);
         Catalog c = Catalog.load();
         check("catalog: this repo's component with owner, owns and invariants", c.self() != null && c.self().name().equals("payments-service") && c.self().owner().equals("team-payments")
@@ -229,6 +242,14 @@ final class MultiRepoTests {
         String graph = c.graphText();
         check("catalog: graph lists components, owns and operations", graph.contains("| orders-service | acme/orders-service |") && graph.contains("POST /orders/{orderId}/refunds")
                 && graph.contains("message RefundRequested on refund-events") && graph.contains("GET /orders/{id}"));
+    }
+
+    private static byte[] latin1(String a, byte[] mid, String b) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        out.writeBytes(a.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        out.writeBytes(mid);
+        out.writeBytes(b.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return out.toByteArray();
     }
 
     private static String printed(java.util.function.IntSupplier run) {
@@ -306,6 +327,20 @@ final class MultiRepoTests {
                         && again.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic refund-events")));
         Files.delete(tmp.resolve("src/main/resources/application-dev.yml"));
         Files.delete(tmp.resolve("src/main/resources/application-ci.yml"));
+        byte[] e9 = {(byte) 0xe9};
+        Files.write(tmp.resolve("src/main/resources/application-aa.yml"), latin1("topics:\n  refunds: caf", e9, "\n"));
+        Files.write(tmp.resolve("src/main/resources/application-ab.properties"), latin1("topics.latin=caf", e9, "-events\n"));
+        Files.write(tmp.resolve("src/main/java/com/acme/pay/Latin.java"), latin1("// caf", e9, "\nclass Latin {\n  @KafkaListener(topics = {\"${topics.latin}\"}, groupId = \"pay\")\n  void on(String m) {}\n}\n"));
+        problems.clear();
+        List<CatalogScan.Edge> latin = CatalogScan.scan(tmp, "payments-service", c, problems);
+        check("scan: an application yml that is not UTF-8 is named and the files after it still resolve" + (problems.size() == 1 ? "" : " (said " + problems + ")"),
+                problems.equals(List.of("src/main/resources/application-aa.yml: it is not UTF-8 text (its values resolve no ${...})"))
+                        && latin.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic refund-events")));
+        check("scan: a .properties file in ISO-8859-1 is read as java.util.Properties reads it, and code that is not UTF-8 is still scanned",
+                latin.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic caf\u00e9-events") && e.file().endsWith("Latin.java")));
+        Files.delete(tmp.resolve("src/main/resources/application-aa.yml"));
+        Files.delete(tmp.resolve("src/main/resources/application-ab.properties"));
+        Files.delete(tmp.resolve("src/main/java/com/acme/pay/Latin.java"));
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG.replace("consumesApis: [orders-api]", "consumesApis: []"));
         check("scan: undeclared use is reported", CatalogScan.undeclared(Catalog.load(), edges).stream().anyMatch(x -> x.contains("uses orders-service")));
         Store.writeText(tmp.resolve("catalog-info.yaml"), CATALOG);
