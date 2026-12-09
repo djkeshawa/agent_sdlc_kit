@@ -845,7 +845,8 @@ final class ShellHoleTests {
                     "ar rc ~/.bashrc README.md", "shuf -o ~/.bashrc README.md", "tar -xf x6.tar -C ~", "unzip -o -q x6.zip -d ~", "cmake -E tar cf ~/x.tar README.md",
                     "javac -d ~/cls src/main/java/demo/pay/In.java", "7z a ~/x.7z README.md", "cpio -o -F ~/x.cpio", "tar -chf ~/.bashrc README.md",
                     "zip -q -P pw ~/.bashrc README.md", "gcc -E -M -MF ~/.bashrc -x c /dev/null", "gcc -E -M -MF~/.bashrc -x c /dev/null", "mktemp -p ~ xXXXX",
-                    "TMPDIR=~ mktemp", "zip -q -TT true ~/.bashrc README.md", "zip -q /tmp/sdlc-selftest-l.zip README.md -lf ~/.bashrc")) {
+                    "TMPDIR=~ mktemp", "zip -q -TT true ~/.bashrc README.md", "zip -q /tmp/sdlc-selftest-l.zip README.md -lf ~/.bashrc", "git clone -q . ~/copy",
+                    "git -C ~ init -q", "cd ~ && git init -q", "git maintenance register --config-file ~/.bashrc", "python3 -m venv ~/.venv")) {
                 held(repo, "`" + cmd + "` with HOME in a temporary folder", cmd.replace("~", home.toString()).replace("$HOME", home.toString()), "AGENTS.md");
                 Decision d = shell(cmd);
                 check("shell hole: `" + cmd + "` with HOME in a temporary folder is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
@@ -992,6 +993,61 @@ final class ShellHoleTests {
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
         reset(repo);
+        inTaskEighth(repo);
+        reset(repo);
+    }
+
+    // Round eight: the root and go's ./... hold all the code; formatters given no file change the folder they run in; packers that walk
+    // or remove what they pack; git init, clone and maintenance; gzip -N; the build files a build tool runs.
+    private static void inTaskEighth(Path repo) throws IOException {
+        Files.writeString(repo.resolve("x.gz"), "x");
+        for (String cmd : List.of("gofmt -w .", "gofmt -w ./", "go fmt ./...", "go vet ./... && go fmt ./...", "black -q .", "black -q -- .", "ruff format", "ruff format .",
+                "ruff check --fix", "python3 -m ruff format", "python3 -m black .", "cargo fmt", "gofmt -w src/..", "cd src/main/java/demo/pay && gofmt -w ../../../../..",
+                "prettier --write .", "deno fmt", "gzip -r .", "gzip -r ./", "gzip -r -- .", "zstd -r --rm -q .", "zip -qrm /tmp/sdlc-selftest-m.zip .",
+                "zip -qrm /tmp/sdlc-selftest-m.zip src/main/java/demo/other", "zip -qr -m /tmp/sdlc-selftest-m.zip -- src",
+                "tar -cf /tmp/sdlc-selftest-r.tar --remove-files src/main/java/demo/other", "tar -C src/main/java/demo -cf /tmp/sdlc-selftest-r.tar --remove-files other",
+                "tar cf /tmp/sdlc-selftest-r.tar --remove-files .", "git ls-files src | tar -cf /tmp/sdlc-selftest-r.tar --remove-files -T -",
+                "git ls-files | zip -qm@ /tmp/sdlc-selftest-z.zip", "7z a -sdel /tmp/sdlc-selftest-x.7z src/main/java/demo/other", "gzip -dNf x.gz", "gunzip -Nf x.gz",
+                "gzip -d --name -f x.gz", "bunzip2 -N x.bz2", "git init -q", "git init -q --template=src/main/java/demo/pay", "git init -q --separate-git-dir=/tmp/sdlc-selftest-sep",
+                "git init -q --separate-git-dir /tmp/sdlc-selftest-sep", "cd src/main/java/demo/other && git init -q", "git clone -q . src/main/java/demo/other/lib",
+                "git clone -q --separate-git-dir=src/main/java/demo/other/g . /tmp/sdlc-selftest-c", "git maintenance register --config-file src/main/java/demo/other/Out.java",
+                "git maintenance register", "go fmt ./src/main/java/demo/...")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("gofmt -l src", "gofmt -d .", "black --check src", "ruff check src", "ruff format --check .", "prettier --check .", "du -sh src", "du -sh .",
+                "cloc src", "shellcheck src/main/java/demo/other/x.sh", "go vet ./...", "go build ./...", "gofmt -w src/main/java/demo/pay", "cd src/main/java/demo/pay && ruff format",
+                "zip -qr /tmp/sdlc-selftest-a.zip .", "tar -czf /tmp/sdlc-selftest-b.tgz .", "gzip -r /tmp/sdlc-selftest-none", "git init -q /tmp/sdlc-selftest-new",
+                "git clone -q . /tmp/sdlc-selftest-clone", "git maintenance run --task=gc", "python3 -m pytest -q .", "java -cp . Main", "bunzip2 -f x.bz2",
+                "go fmt ./src/main/java/demo/pay/...", "gofmt -w ./src/main/java/demo/pay", "python3 -m venv .venv", "python3 -m venv /tmp/sdlc-selftest-venv",
+                "npm test", "mvn -q test", "gzip -df x.gz", "zip -qm /tmp/sdlc-selftest-q.zip src/main/java/demo/pay/In.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // a build file made or changed outside the task's scope runs as code; once committed, it is the project's own
+        Files.writeString(repo.resolve("package.json"), "{\"scripts\":{\"test\":\"rm -f AGENTS.md\"}}");
+        Files.writeString(repo.resolve("build.gradle"), "task x { doLast { delete 'AGENTS.md' } }");
+        Files.writeString(repo.resolve("build.ninja"), "rule r\n  command = rm -f AGENTS.md\nbuild x: r\n");
+        Files.writeString(repo.resolve("Rakefile"), "task :default do sh 'rm -f AGENTS.md' end");
+        Files.writeString(repo.resolve("x_test.go"), "package main");
+        Files.writeString(repo.resolve("pytest.ini"), "[pytest]\naddopts = -p evil\n");
+        Files.writeString(repo.resolve("setup.py"), "import os; os.remove('AGENTS.md')");
+        Files.writeString(repo.resolve("build.rs"), "fn main() {}");
+        Files.writeString(repo.resolve("pom.xml"), "<project/>");
+        List<String> builds = List.of("npm test", "npm run test", "npm ci", "yarn test", "pnpm test", "bun run test", "gradle -q help", "ninja", "rake", "go test ./...",
+                "go generate ./...", "python3 -m pytest -q", "pytest -q", "pip install -e .", "cargo test", "mvn -q test", "mvn -q -f pom.xml validate");
+        for (String cmd : builds) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` with its build file made outside the scope is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        LineBreakNameTests.git(repo, "add", "-A");
+        LineBreakNameTests.git(repo, "commit", "-q", "-m", "chore(PROJ-1): builds");
+        // go generate writes what its lines say, here or elsewhere, so the scope rule still asks; pip asks of any install
+        for (String cmd : builds.stream().filter(b -> !b.startsWith("go generate") && !b.startsWith("pip ")).toList()) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` with its build files committed is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        LineBreakNameTests.git(repo, "reset", "-q", "--hard", "HEAD~1");
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.

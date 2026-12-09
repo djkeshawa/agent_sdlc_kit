@@ -1,5 +1,6 @@
 package sdlc.guard;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -76,8 +77,18 @@ final class NameRules {
     private Decision outOfScope(ShellCommand c) {
         if (g.task() == null || SCOPE_FREE.contains(c.name()) || READERS.contains(c.name()) || TEXT.contains(c.name()) || kit(c)) return null;
         if (c.name().equals("javac") && c.args().stream().anyMatch(a -> Set.of("-d", "--directory").contains(a))) return null;
+        String program = c.name();
+        List<String> args = c.args();
+        // python -m black is black
+        if ((program.equals("python") || program.equals("python3")) && args.size() >= 2 && args.get(0).equals("-m")) {
+            program = args.get(1);
+            args = args.subList(2, args.size());
+        }
+        if (readsOnly(program, args)) return null;
         List<String> words = new ArrayList<>(named(c));
         words.remove(c.cmd());
+        // a formatter run without a file changes those below the folder it runs in (ruff format, cargo fmt, go fmt)
+        if (walksHere(program, args) && words.stream().noneMatch(this::exists)) words.add(".");
         // a word with blanks may be a program's own command (sqlite3 x.db '.output FILE'): its parts that hold a / are read instead
         for (String w : List.copyOf(words)) {
             if (!w.matches("(?s).*\\s.*")) continue;
@@ -90,7 +101,8 @@ final class NameRules {
             // the names as the program meets them: a pattern's matches, and each through the links on its way (lnk/x.json)
             List<String> names = new ArrayList<>();
             for (String b : ShellWords.braces(word)) {
-                String home = ShellRules.expandHome(b).replace('\\', '/');
+                // go's ./... is the folder and all below it
+                String home = ShellRules.expandHome(b).replace('\\', '/').replaceAll("(^|/)\\.\\.\\.$", "$1.");
                 names.add(home);
                 if (!FileRules.isGlob(b)) continue;
                 List<Path> hits = g.files.expandGlob(home);
@@ -105,8 +117,14 @@ final class NameRules {
                     continue;
                 }
                 for (String rel : rels) {
-                    if (rel.startsWith("..") || rel.isEmpty()) continue;
-                    for (String r : List.of(rel, rel.replaceAll("/+$", "") + "/x")) {
+                    if (rel.equals("..") || rel.startsWith("../") || rel.isEmpty() && ROOT_CONSUMERS.contains(program) && !walksHere(program, args)) continue;
+                    // a folder holds the code below it: the root holds all of it
+                    List<String> under = new ArrayList<>(List.of(rel, rel.isEmpty() ? "x" : rel.replaceAll("/+$", "") + "/x"));
+                    for (String code : g.cfg.list("paths.code")) {
+                        String top = Glob.normalize(code).replaceAll("[*?\\[{].*$", "").replaceAll("/+$", "");
+                        if (!top.isEmpty() && (rel.isEmpty() || top.startsWith(rel.replaceAll("/+$", "") + "/"))) under.add(top + "/x");
+                    }
+                    for (String r : under) {
                         if (!Glob.any(g.cfg.list("paths.code"), r) || Glob.any(g.cfg.list("paths.agentWritable"), r) || !g.files.scope(r).denied()) continue;
                         return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(word) + "`, code outside the scope of the task, and the guard does not know "
                                 + "whether " + c.name() + " changes it (dos2unix, a formatter, sqlite3 do). Approve only if it only reads it.");
@@ -115,6 +133,63 @@ final class NameRules {
             }
         }
         return null;
+    }
+
+    private boolean exists(String word) {
+        if (word.startsWith("-") || ShellRules.filledIn(word)) return false;
+        try {
+            return Files.exists(g.folders.base().resolve(ShellRules.expandHome(word).replace('\\', '/').replaceAll("(^|/)\\.\\.\\.$", "$1.")));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    // Programs that only read the files they are given, or do in the form given: a formatter asked only to check or show its changes,
+    // a linter not asked to fix, go's commands that build, test or show (what go test runs is the run rules' to check).
+    private static final Set<String> FOLDER_READERS = Set.of("du", "cloc", "tokei", "scc", "shellcheck", "hadolint", "markdownlint", "yamllint", "flake8", "pylint",
+            "mypy", "pyright", "golint", "staticcheck", "golangci-lint", "checkstyle", "pmd", "spotbugs");
+    // Programs given the whole project (docker build ., pip install -e ., pytest ., java -cp .) that build, run or search it and
+    // rewrite none of its sources; what they run is the run rules' to check. Any other program given the root is given all its code.
+    private static final Set<String> ROOT_CONSUMERS = Set.of("docker", "podman", "buildah", "nerdctl", "pip", "pip3", "uv", "pipx", "poetry", "pdm", "pytest", "py.test",
+            "python", "python3", "node", "deno", "bun", "java", "kotlin", "scala", "code", "idea", "open", "xdg-open", "ag", "ack", "fd", "fdfind", "entr", "watchexec", "ctags");
+
+    static boolean readsOnly(String program, List<String> args) {
+        if (FOLDER_READERS.contains(program)) {
+            return !program.equals("golangci-lint") || args.stream().noneMatch(a -> a.equals("--fix") || a.equals("fmt"));
+        }
+        String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
+        java.util.function.Predicate<String> has = o -> args.stream().anyMatch(a -> a.equals(o) || a.startsWith(o + "="));
+        return switch (program) {
+            case "gofmt" -> args.stream().noneMatch(a -> a.equals("-w") || a.startsWith("-w=") || a.matches("^-[a-z]*w$"));
+            case "black", "isort" -> has.test("--check") || has.test("--diff") || has.test("--check-only") || program.equals("isort") && has.test("-c");
+            case "ruff" -> sub.equals("check") || sub.isEmpty() ? !has.test("--fix") && !has.test("--fix-only") && !has.test("--unsafe-fixes") || has.test("--diff")
+                    : sub.equals("format") ? has.test("--check") || has.test("--diff") : !sub.equals("clean");
+            case "prettier" -> !has.test("--write") && !has.test("-w");
+            case "clang-format" -> args.stream().noneMatch(a -> a.equals("-i") || a.matches("^-[a-z]*i[a-z]*$") && !a.startsWith("--"));
+            case "eslint" -> !has.test("--fix");
+            case "rustfmt" -> has.test("--check");
+            case "go" -> Set.of("build", "test", "vet", "list", "doc", "version", "env", "run", "help", "tool").contains(sub);
+            default -> false;
+        };
+    }
+
+    // Formatters and fixers that, given no file, change those below the folder they run in.
+    static boolean walksHere(String program, List<String> args) {
+        String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
+        java.util.function.Predicate<String> has = o -> args.stream().anyMatch(a -> a.equals(o) || a.startsWith(o + "="));
+        return switch (program) {
+            case "ruff" -> sub.equals("format") || sub.equals("check") && (has.test("--fix") || has.test("--fix-only") || has.test("--unsafe-fixes"));
+            case "cargo" -> Set.of("fmt", "fix").contains(sub) || sub.equals("clippy") && has.test("--fix");
+            case "go" -> Set.of("fmt", "fix", "generate").contains(sub);
+            case "dotnet" -> sub.equals("format");
+            case "eslint" -> has.test("--fix");
+            case "ktlint" -> has.test("-F") || has.test("--format");
+            case "biome" -> Set.of("format", "check", "lint").contains(sub) && (has.test("--write") || has.test("--apply") || has.test("--fix"));
+            case "deno" -> Set.of("fmt", "lint").contains(sub) && !has.test("--check");
+            case "dprint" -> sub.equals("fmt");
+            case "terraform", "tofu" -> sub.equals("fmt") && !has.test("-check");
+            default -> false;
+        };
     }
 
     private static Decision mentioned(String what, String w) {

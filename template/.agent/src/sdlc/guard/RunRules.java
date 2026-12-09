@@ -285,6 +285,52 @@ final class RunRules {
                 }
             }
             case "pytest", "py.test" -> d = tests("pytest");
+            case "npm", "pnpm", "yarn", "bun" -> d = buildFiles(name, folder(args, List.of("--prefix", "-C", "--dir", "--cwd"), false), NODE_FILES);
+            case "gradle", "gradlew" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    String init = valued(args.get(k), args, k, "-I", List.of("--init-script"));
+                    if (init != null) d = strictest(d, unlessAllowed(file(init)));
+                }
+                d = strictest(d, buildFiles(name, folder(args, List.of("-p", "--project-dir"), false), GRADLE_FILES));
+            }
+            case "mvn", "mvnw" -> d = buildFiles(name, folder(args, List.of("-f", "--file"), true), MAVEN_FILES);
+            case "ninja" -> d = buildFiles(name, folder(args, List.of("-C"), false), f -> f.endsWith(".ninja"));
+            case "rake" -> d = buildFiles(name, folder(args, List.of("-C", "--directory"), false), RAKE_FILES);
+            case "bundle" -> d = buildFiles(name, folder(args, List.of("--gemfile"), true), RAKE_FILES.or(f -> f.matches("^(Gemfile|gems\\.rb|\\.bundle/.*)$")));
+            case "go" -> {
+                String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
+                if (Set.of("test", "generate", "run").contains(sub)) d = buildFiles("go " + sub, folder(args, List.of("-C"), false), f -> f.endsWith(".go"));
+            }
+            case "cargo" -> {
+                String sub = args.stream().filter(a -> !a.startsWith("-") && !a.startsWith("+")).findFirst().orElse("");
+                if (Set.of("build", "b", "test", "t", "run", "r", "check", "c", "bench", "clippy", "doc", "d", "install").contains(sub)) {
+                    d = buildFiles("cargo " + sub, folder(args, List.of("--manifest-path"), true), f -> f.endsWith(".rs") || f.matches("^(.*/)?Cargo\\.toml$|^\\.cargo/.*"));
+                }
+            }
+            case "dotnet" -> {
+                String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
+                if (Set.of("build", "test", "run", "pack", "publish", "msbuild").contains(sub)) {
+                    d = buildFiles("dotnet " + sub, folder(args, List.of("--project"), true), f -> f.matches(".*\\.(csproj|fsproj|vbproj|props|targets|cs|fs|vb)$"));
+                }
+            }
+            case "tox" -> d = buildFiles(name, folder(args, List.of("-c"), true), f -> f.matches("^(tox\\.ini|pyproject\\.toml|setup\\.cfg|setup\\.py)$"));
+            case "nox" -> d = buildFiles(name, folder(args, List.of("-f", "--noxfile"), true), f -> f.equals("noxfile.py"));
+            case "just" -> d = buildFiles(name, folder(args, List.of("-f", "--justfile", "-d", "--working-directory"), false), f -> f.matches("(?i)^\\.?justfile$"));
+            case "task" -> d = buildFiles(name, folder(args, List.of("-d", "--dir"), false), f -> f.matches("^Taskfile(\\.dist)?\\.ya?ml$"));
+            case "invoke", "inv" -> d = buildFiles(name, g.folders.base(), f -> f.equals("tasks.py"));
+            case "pip", "pip3" -> {
+                // pip install of a folder runs its setup.py or the build its pyproject.toml names
+                if (args.contains("install")) {
+                    for (int k = 0; k < args.size(); k++) {
+                        String a = args.get(k);
+                        if (a.equals("-r") || a.equals("--requirement") || a.equals("-c") || a.equals("--constraint")) k++;
+                        else if (!a.startsWith("-") && !a.equals("install") && (a.startsWith(".") || a.startsWith("/") || a.startsWith("~"))) {
+                            d = strictest(d, buildFiles(name + " install", g.folders.base().resolve(ShellRules.expandHome(a)).normalize(),
+                                    f -> f.matches("^(setup\\.py|setup\\.cfg|pyproject\\.toml)$")));
+                        }
+                    }
+                }
+            }
             default -> {
             }
         }
@@ -418,6 +464,52 @@ final class RunRules {
                 + "folder it runs in first. Approve only if you know that file.");
     }
 
+    // The files that describe a build, which its tool runs as code: package.json's scripts and the settings that change how they run
+    // (.npmrc's script-shell), a Gradle or Maven build, build.ninja, a Rakefile, go's and cargo's sources, test files of node.
+    private static final java.util.function.Predicate<String> NODE_FILES = f -> f.matches("^(package\\.json|\\.npmrc|\\.yarnrc(\\.yml)?|\\.pnpmfile\\.cjs|"
+            + "bunfig\\.toml|pnpm-workspace\\.yaml|[^/]*\\.config\\.[cm]?[jt]s)$") || f.matches("^(.*/)?(__tests__/.*|[^/]*\\.(test|spec)\\.[cm]?[jt]sx?)$");
+    private static final java.util.function.Predicate<String> GRADLE_FILES = f -> f.matches(".*\\.gradle(\\.kts)?$|^(buildSrc|gradle)/.*|^gradle\\.properties$");
+    private static final java.util.function.Predicate<String> MAVEN_FILES = f -> f.matches("^(.*/)?pom\\.xml$|^\\.mvn/.*");
+    private static final java.util.function.Predicate<String> RAKE_FILES = f -> f.matches("^([Rr]akefile(\\.rb)?|rakelib/.*\\.rake)$");
+
+    // The folder a build tool works in: the value of one of its options (a file's folder, where the option names a file), else the
+    // folder the command runs in.
+    private java.nio.file.Path folder(List<String> args, List<String> options, boolean fileOrFolder) {
+        java.nio.file.Path dir = g.folders.base();
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            for (String o : options) {
+                String v = a.equals(o) ? k + 1 < args.size() ? args.get(k + 1) : null : a.startsWith(o + "=") ? a.substring(o.length() + 1) : null;
+                if (v == null) continue;
+                try {
+                    java.nio.file.Path p = dir.resolve(ShellRules.expandHome(v).replace('\\', '/')).normalize();
+                    dir = fileOrFolder && !Files.isDirectory(p) && p.getParent() != null ? p.getParent() : p;
+                } catch (RuntimeException e) {
+                    return dir;
+                }
+            }
+        }
+        return dir;
+    }
+
+    // A build tool runs the files that describe the build: one made or changed since the last commit, outside the task's scope (or
+    // with no task), needs a person, as for a makefile, since the guard does not read what it runs.
+    private Decision buildFiles(String tool, java.nio.file.Path dir, java.util.function.Predicate<String> runs) {
+        List<String> changed = g.repo.dirty(true, false);
+        if (changed == null) return Decision.ask("the guard cannot tell from git which build files `" + tool + "` would run. Approve only if you know them.");
+        String here = g.files.relative(dir.toString());
+        if (here.equals("..") || here.startsWith("../")) return null;
+        Work.Task task = g.task();
+        for (String f : changed) {
+            String inner = here.isEmpty() || here.equals(".") ? f : f.startsWith(here + "/") ? f.substring(here.length() + 1) : null;
+            if (inner == null || !runs.test(inner)) continue;
+            if (task != null && Glob.any(task.scope(), f)) continue;
+            return Decision.ask("`" + SafeOut.oneLine(tool) + "` runs `" + SafeOut.oneLine(f) + "`, made or changed since the last commit outside the task's scope, which the "
+                    + "guard does not read (it could edit files the guard protects). Approve only if you read it.");
+        }
+        return null;
+    }
+
     // The test runners run the test files they find (and pytest its conftest.py): one the agent changed or made needs a person, as
     // the guard does not read it.
     Decision tests(String runner) {
@@ -428,7 +520,8 @@ final class RunRules {
         for (String f : changed) {
             String file = f.substring(f.lastIndexOf('/') + 1);
             boolean under = here.isEmpty() || here.equals(".") || f.startsWith(here + "/");
-            if (under && file.endsWith(".py") && (file.startsWith("test") || file.endsWith("_test.py") || file.equals("conftest.py"))) {
+            boolean settings = Set.of("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini").contains(file) && (here.isEmpty() || here.equals(".") || f.equals(here + "/" + file));
+            if (under && (settings || file.endsWith(".py") && (file.startsWith("test") || file.endsWith("_test.py") || file.equals("conftest.py")))) {
                 return Decision.ask("`" + runner + "` would run `" + SafeOut.oneLine(f) + "`, a test file changed or made since the last commit, which the guard does not read. "
                         + "Approve only if you read it.");
             }

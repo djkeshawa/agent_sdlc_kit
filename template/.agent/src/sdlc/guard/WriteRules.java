@@ -177,6 +177,12 @@ final class WriteRules {
     private static final Set<String> EDITORS = Set.of("ed", "red", "ex", "vi", "vim", "nvim", "view", "vimdiff", "nano", "emacs", "pico", "joe", "mcedit");
 
     private Decision otherWriters(String name, List<String> args, List<String> targets, List<Decision> asks) {
+        Decision gone = packedAway(name, args, targets, asks);
+        if (gone != null) return gone;
+        // python -m venv makes the folders it is given
+        if ((name.equals("python") || name.equals("python3")) && args.size() > 2 && args.get(0).equals("-m") && args.get(1).equals("venv")) {
+            for (String dir : operands(args.subList(2, args.size()), "", Set.of("--prompt"))) targets.add(dir + "/pyvenv.cfg");
+        }
         if (name.equals("sort")) {
             for (int k = 0; k < args.size(); k++) {
                 String a = args.get(k);
@@ -207,8 +213,19 @@ final class WriteRules {
             if (ops.size() >= 2) targets.add(ops.get(1));
         } else if (PACKERS.contains(name)) {
             if (args.stream().anyMatch(a -> a.equals("-c") || a.equals("--stdout") || a.equals("--to-stdout") || a.matches("^-[a-zA-Z0-9]*c[a-zA-Z0-9]*$"))) return null;
+            // -r packs or unpacks every file below a folder; -N on unpacking names the file as the archive says, which the guard does not read
+            boolean recursive = args.stream().anyMatch(a -> a.equals("--recursive") || a.matches("^-[a-zA-Z0-9]*r[a-zA-Z0-9]*$"));
+            boolean unpacks = name.contains("un") || args.stream().anyMatch(a -> a.equals("--decompress") || a.equals("--uncompress") || a.matches("^-[a-zA-Z0-9]*d[a-zA-Z0-9]*$"));
+            if (unpacks && args.stream().anyMatch(a -> a.equals("--name") || a.matches("^-[a-zA-Z0-9]*N[a-zA-Z0-9]*$"))) {
+                asks.add(Decision.ask("`" + name + " -N` gives each unpacked file the name stored in its archive, which the guard does not read and may be a guardrail "
+                        + "file. Approve only if you know those names."));
+            }
             for (String f : operands(args, "So", Set.of("--suffix", "--output"))) {
                 if (f.equals("-")) continue;
+                if (recursive) {
+                    Decision d = walked(name, f, targets);
+                    if (d != null) return d;
+                }
                 targets.add(f);
                 int dot = f.lastIndexOf('.');
                 if (dot > f.lastIndexOf('/') + 1) targets.add(f.substring(0, dot));
@@ -735,6 +752,117 @@ final class WriteRules {
         return null;
     }
 
+    // A folder a program changes file by file all the way down (gzip -r, zip -m, tar --remove-files): the root and a folder that holds
+    // guardrail files are refused; the files below another folder count as written.
+    private Decision walked(String name, String folder, List<String> targets) {
+        if (!isFolder(folder)) return null;
+        String rel;
+        try {
+            rel = g.files.relative(ShellRules.expandHome(folder).replace('\\', '/'));
+        } catch (RuntimeException e) {
+            return Decision.deny("`" + name + "` changes every file below `" + SafeOut.oneLine(folder) + "`, a folder the guard cannot read. Name the files.");
+        }
+        if (rel.equals("..") || rel.startsWith("../")) return null;
+        if (g.files.holdsGuardrails(rel)) {
+            return Decision.deny("`" + name + "` changes or removes every file below `" + SafeOut.oneLine(rel.isEmpty() ? "." : rel) + "`, which holds guardrail files. "
+                    + "Name the files, or a folder of code.");
+        }
+        return tree(name, folder, folder, targets);
+    }
+
+    // Archivers that remove what they pack: zip -m, tar --remove-files, 7z -sdel. Each file or folder packed counts as written (the
+    // files below a folder too); names the guard cannot see (read from the input or from a list file) need a person.
+    private Decision packedAway(String name, List<String> args, List<String> targets, List<Decision> asks) {
+        List<String> gone = new ArrayList<>();
+        boolean unseen = false;
+        switch (name) {
+            case "zip" -> {
+                if (args.stream().noneMatch(a -> a.equals("--move") || !a.startsWith("--") && a.matches("^-[A-Za-z@$]*m[A-Za-z@$]*$"))) return null;
+                unseen = args.stream().anyMatch(a -> a.equals("--names-stdin") || !a.startsWith("--") && a.matches("^-[A-Za-z$]*@[A-Za-z$]*$"));
+                // the words after -x and -i are patterns of files left out or taken in, up to the next option
+                Set<String> patterns = new java.util.HashSet<>();
+                for (int k = 0; k < args.size(); k++) {
+                    if (!Set.of("-x", "-i", "--exclude", "--include").contains(args.get(k))) continue;
+                    for (int j = k + 1; j < args.size() && !args.get(j).startsWith("-"); j++) patterns.add(args.get(j));
+                }
+                for (List<String> ops : List.of(operands(args, "bntOPZs", Set.of("--temp-path", "--suffixes", "--from-date", "--before-date", "--output-file", "--password",
+                        "--compression-method", "--split-size")), zipOperands(args))) {
+                    for (int k = 1; k < ops.size(); k++) if (!patterns.contains(ops.get(k))) gone.add(ops.get(k));
+                }
+            }
+            case "tar", "gtar" -> {
+                if (!args.contains("--remove-files")) return null;
+                String base = "";
+                boolean old = !args.isEmpty() && !args.get(0).startsWith("-") && args.get(0).matches("[a-zA-Z]+");
+                String valued = "bCfgFHIKLNTVX";
+                int next = 1;
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if (k == 0 && old) {
+                        for (char o : a.toCharArray()) {
+                            if (valued.indexOf(o) < 0) continue;
+                            String v = next < args.size() ? args.get(next) : "";
+                            if (o == 'C') base = under(base, v);
+                            if (o == 'T') unseen = true;
+                            next++;
+                        }
+                        k = next - 1;
+                    } else if (a.startsWith("--")) {
+                        String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
+                        boolean takes = Set.of("--directory", "--files-from", "--file", "--exclude", "--exclude-from", "--transform", "--xform", "--owner", "--group", "--mode",
+                                "--mtime", "--newer", "--after-date", "--label", "--use-compress-program", "--to-command", "--format", "--blocking-factor", "--tape-length",
+                                "--info-script", "--new-volume-script", "--checkpoint-action", "--index-file", "--suffix", "--rsh-command", "--record-size", "--level",
+                                "--listed-incremental", "--strip-components", "--sparse-version", "--pax-option", "--exclude-tag", "--exclude-tag-all", "--exclude-tag-under",
+                                "--newer-mtime", "--volno-file").contains(flag);
+                        String v = a.contains("=") ? a.substring(a.indexOf('=') + 1) : takes && k + 1 < args.size() ? args.get(++k) : null;
+                        if (flag.equals("--directory") && v != null) base = under(base, v);
+                        if (flag.equals("--files-from")) unseen = true;
+                    } else if (a.startsWith("-") && a.length() > 1) {
+                        for (int p = 1; p < a.length(); p++) {
+                            char o = a.charAt(p);
+                            if (valued.indexOf(o) < 0) continue;
+                            String v = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                            if (o == 'C') base = under(base, v);
+                            if (o == 'T') unseen = true;
+                            break;
+                        }
+                    } else {
+                        gone.add(under(base, a));
+                    }
+                }
+            }
+            case "7z", "7za", "7zr" -> {
+                if (args.stream().noneMatch(a -> a.equals("-sdel"))) return null;
+                List<String> ops = operands(args, "", Set.of());
+                for (int k = 2; k < ops.size(); k++) {
+                    if (ops.get(k).startsWith("@")) unseen = true;
+                    else gone.add(ops.get(k));
+                }
+                unseen |= args.stream().anyMatch(a -> a.startsWith("-i@") || a.startsWith("-ir@"));
+            }
+            default -> {
+                return null;
+            }
+        }
+        if (unseen) {
+            asks.add(Decision.ask("`" + name + "` removes the files it packs, here files named in its input or in a list file, which the guard does not read and may be "
+                    + "guardrail files. Approve only if you know those names."));
+        }
+        for (String f : gone) {
+            if (f.equals("-")) continue;
+            targets.add(f);
+            Decision d = walked(name, f, targets);
+            if (d != null) return d;
+        }
+        return null;
+    }
+
+    // A name in the folder a command was told to work in (tar -C, git -C): an absolute name or one under ~ stands as it is.
+    static String under(String base, String name) {
+        if (base.isEmpty() || name.startsWith("/") || name.startsWith("~")) return name;
+        return base.replaceAll("/+$", "") + "/" + name;
+    }
+
     // A link's source: the file counts as written; a folder that holds guardrail files (the root among them) is refused, as every
     // file below it can be written through the link, and the files of another folder count as written.
     private Decision linkedSource(String name, String source, boolean folders, List<String> targets) {
@@ -865,6 +993,24 @@ final class WriteRules {
         return null;
     }
 
+    private static final Set<String> CLONE_VALUED = Set.of("-o", "--origin", "-u", "--upload-pack", "--reference", "--reference-if-able", "--depth", "-c", "--config",
+            "-j", "--jobs", "--filter", "--shallow-since", "--shallow-exclude", "--server-option", "--bundle-uri", "--branch", "--revision");
+
+    // The folder git clone makes when none is named: the last part of the source, less /.git and .git.
+    private String cloneFolder(String source) {
+        String s = source.replace('\\', '/').replaceAll("/+$", "").replaceAll("/\\.git$", "").replaceAll("\\.git$", "");
+        if (s.isEmpty() || s.equals(".") || s.equals("..")) {
+            try {
+                java.nio.file.Path p = g.folders.base().resolve(s.isEmpty() ? "." : s).normalize().getFileName();
+                return p == null ? "." : p.toString();
+            } catch (RuntimeException e) {
+                return ".";
+            }
+        }
+        int cut = Math.max(s.lastIndexOf('/'), s.lastIndexOf(':'));
+        return s.substring(cut + 1);
+    }
+
     // What other git commands write: the --output of diff, log and show, the folder of format-patch -o, the file of bundle create and
     // archive -o, the folder of init and the file merge-file merges into. Those that write the whole tree (reset --keep or --merge,
     // read-tree -u, checkout-index -a or -f) or the index from what the guard cannot read (update-index --cacheinfo) need a person.
@@ -874,6 +1020,8 @@ final class WriteRules {
         String sub = args.get(at);
         List<String> rest = args.subList(at + 1, args.size());
         boolean folder = sub.equals("format-patch");
+        String base = "";
+        for (int k = 0; k + 1 < at; k++) if (args.get(k).equals("-C")) base = under(base, args.get(++k));
         List<String> ops = new ArrayList<>();
         boolean ended = false;
         for (int k = 0; k < rest.size(); k++) {
@@ -888,13 +1036,17 @@ final class WriteRules {
             }
             String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
             String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
-            boolean output = flag.length() > 4 && ("--output".startsWith(flag) || "--output-directory".startsWith(flag) || "--separate-git-dir".startsWith(flag) && sub.equals("init"));
+            boolean separate = flag.length() > 4 && "--separate-git-dir".startsWith(flag) && (sub.equals("init") || sub.equals("clone"));
+            boolean output = flag.length() > 4 && ("--output".startsWith(flag) || "--output-directory".startsWith(flag)) || separate;
             boolean shortOut = (sub.equals("archive") || sub.equals("format-patch")) && a.startsWith("-o") && !a.startsWith("--");
             if (shortOut) value = a.length() > 2 ? a.substring(2) : k + 1 < rest.size() ? rest.get(++k) : "";
             else if (output && value == null) value = k + 1 < rest.size() ? rest.get(++k) : "";
-            if (output || shortOut) targets.add(folder ? value + "/0001-x.patch" : value);
+            if (separate) targets.add(under(base, value) + "/config");
+            else if (output || shortOut) targets.add(folder ? value + "/0001-x.patch" : value);
             else if (Set.of("--template", "-L", "-b", "--initial-branch", "--object-format", "--ref-format", "--format", "--prefix", "--remote", "--exec", "--marker-size")
                     .contains(a) && k + 1 < rest.size() && !sub.equals("format-patch")) k++;
+            else if (sub.equals("clone") && CLONE_VALUED.contains(a) && k + 1 < rest.size()) k++;
+            else if (sub.equals("maintenance") && a.equals("--config-file") && k + 1 < rest.size()) k++;
         }
         boolean whole = switch (sub) {
             case "reset" -> rest.stream().anyMatch(a -> a.equals("--keep") || a.equals("--merge") || a.equals("--hard"));
@@ -908,7 +1060,19 @@ final class WriteRules {
                     + "guardrail files among them. Approve only if that is meant."));
         }
         if (sub.equals("checkout-index")) targets.addAll(ops);
-        if (sub.equals("init") && !ops.isEmpty()) targets.add(ops.get(0) + "/.git/config");
+        // init and clone write the git folder of their folder (the one they run in, or -C's): the repository's own, the home folder's,
+        // or one in code outside the task; maintenance register and start write the settings of the user (~/.gitconfig) or --config-file
+        if (sub.equals("init")) targets.add(under(base, ops.isEmpty() ? "." : ops.get(0)) + "/.git/config");
+        if (sub.equals("clone") && !ops.isEmpty()) targets.add(under(base, ops.size() >= 2 ? ops.get(1) : cloneFolder(ops.get(0))) + "/.git/config");
+        if (sub.equals("maintenance") && !ops.isEmpty() && Set.of("register", "unregister", "start", "stop").contains(ops.get(0))) {
+            String file = "~/.gitconfig";
+            for (int k = 0; k < rest.size(); k++) {
+                if (rest.get(k).equals("--config-file") && k + 1 < rest.size()) file = rest.get(k + 1);
+                else if (rest.get(k).startsWith("--config-file=")) file = rest.get(k).substring("--config-file=".length());
+            }
+            targets.add(under(base, file));
+            targets.add(under(base, ".git/config"));
+        }
         if (sub.equals("bundle") && ops.size() >= 2 && ops.get(0).equals("create")) targets.add(ops.get(1));
         if (sub.equals("merge-file") && !ops.isEmpty() && rest.stream().noneMatch(a -> a.equals("-p") || a.equals("--stdout"))) targets.add(ops.get(0));
     }
