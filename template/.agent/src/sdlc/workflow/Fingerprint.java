@@ -248,16 +248,30 @@ public final class Fingerprint {
 
     // The user's core.autocrlf, core.eol and core.filemode, as their own git reads them (lower case), or none.
     private static Map<String, String> core(Run run) {
-        Map<String, String> core = new HashMap<>();
         Proc.Raw c = git(run, run.real(), null, "config", "-z", "--get-regexp", "^core\\.(autocrlf|eol|filemode)$");
-        if (c.code() != 0) return core;
-        for (byte[] entry : split(c.out())) {
+        return c.code() != 0 ? new HashMap<>() : settings(c.out());
+    }
+
+    // core.autocrlf, core.eol and core.filemode as git reads them from git config --get-regexp -z, which lists the levels in the
+    // order git reads them: the last that sets one wins, a key with no value or a number is a boolean (true, or not 0), and a value
+    // git refuses or does not know leaves the key unset.
+    static Map<String, String> settings(byte[] out) {
+        Map<String, String> read = new HashMap<>();
+        for (byte[] entry : split(out)) {
             String e = new String(entry, StandardCharsets.UTF_8);
             int nl = e.indexOf('\n');
-            if (nl > 0) core.put(e.substring(0, nl).toLowerCase(Locale.ROOT), e.substring(nl + 1).strip().toLowerCase(Locale.ROOT));
+            String key = (nl < 0 ? e : e.substring(0, nl)).toLowerCase(Locale.ROOT);
+            String value = nl < 0 ? null : e.substring(nl + 1).strip().toLowerCase(Locale.ROOT);
+            String setting = switch (key) {
+                case "core.autocrlf" -> "input".equals(value) ? "input" : bool(value);
+                case "core.filemode" -> bool(value);
+                case "core.eol" -> value != null && value.matches("lf|crlf|native") ? value : null;
+                default -> null;
+            };
+            if (setting == null) read.remove(key);
+            else read.put(key, setting);
         }
-        core.replaceAll((key, value) -> bool(value));
-        return core;
+        return read;
     }
 
     // Whether the folder is a Python virtual environment as python -m venv makes it: a pyvenv.cfg, and a .gitignore whose every
@@ -328,9 +342,10 @@ public final class Fingerprint {
 
     // A boolean of git config as git reads it (yes, on, 1; no, off, 0, and an empty value as false), any other value as it is.
     private static String bool(String value) {
-        if (value.matches("yes|on|1")) return "true";
-        if (value.matches("no|off|0|")) return "false";
-        return value;
+        if (value == null || value.matches("yes|on|true")) return "true";
+        if (value.matches("no|off|false|")) return "false";
+        if (value.matches("[-+]?[0-9]{1,9}")) return Integer.parseInt(value) != 0 ? "true" : "false";
+        return null;
     }
 
     // Whether every expanded $Id$ in the file is one git writes on checkout (" <hash> ", of this blob or of a blob git holds, as an
@@ -719,15 +734,8 @@ public final class Fingerprint {
         mine.put("GIT_ATTR_SOURCE", commit);
         List<String> turn = new ArrayList<>();
         Proc.Raw c = git(run, sub, null, "config", "-z", "--get-regexp", "^core\\.(autocrlf|eol|filemode)$");
-        for (byte[] entry : split(c.out())) {
-            String e = new String(entry, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
-            int nl = e.indexOf('\n');
-            if (nl < 0) continue;
-            String key = e.substring(0, nl);
-            String value = bool(e.substring(nl + 1).strip());
-            if (key.equals("core.autocrlf") && value.matches("true|false|input") || key.equals("core.eol") && value.matches("lf|crlf|native")
-                    || key.equals("core.filemode") && value.equals("false")) turn.addAll(List.of("-c", key + "=" + value));
-        }
+        if (c.code() != 0 && c.code() != 1) return "unknown";
+        for (Map.Entry<String, String> e : new TreeMap<>(settings(c.out())).entrySet()) turn.addAll(List.of("-c", e.getKey() + "=" + e.getValue()));
         if (git(run, mine, null, "read-tree", commit).code() != 0) return "unknown";
         List<String> refresh = new ArrayList<>(turn);
         refresh.addAll(List.of("update-index", "-q", "--refresh"));
@@ -843,8 +851,11 @@ public final class Fingerprint {
         String warned = new String(all.err(), StandardCharsets.UTF_8);
         int shut = warned.indexOf("could not open directory '");
         if (shut >= 0) {
-            int end = warned.indexOf("':", shut);
-            String folder = end < 0 ? "" : prefix + warned.substring(shut + "could not open directory '".length(), end);
+            // The name ends at the last "': " of the line, as the name itself may hold one.
+            int nl = warned.indexOf('\n', shut);
+            String line = warned.substring(shut + "could not open directory '".length(), nl < 0 ? warned.length() : nl);
+            int end = line.lastIndexOf("': ");
+            String folder = end < 0 ? "" : prefix + line.substring(0, end);
             return "unknown: git could not open directory '" + folder.replaceAll("[\\p{Cntrl}]", "?") + "'; make the folder readable, or name it in the submodule's .gitignore";
         }
         List<byte[]> found = split(all.out());

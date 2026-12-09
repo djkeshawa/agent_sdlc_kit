@@ -207,10 +207,18 @@ final class VerifyRunTests {
         git(repo, "config", "core.autocrlf", "yes");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         autocrlf &= code == 0;
+        // And a number other than 0, or the key with no value at all.
+        git(repo, "config", "core.autocrlf", "2");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean numbered = code == 0;
+        git(repo, "config", "--unset", "core.autocrlf");
+        appendConfig(repo, "[core]\n\tautocrlf\n");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        boolean valueless = code == 0;
         git(repo, "config", "--unset", "core.autocrlf");
         write(repo, IN, "package demo.pay;\nclass In { int a; }\n");
-        check("verify run: pre-push blocks CRLF over a commit of LF, and takes it where the user's core.autocrlf (true, or yes) stores LF (" + err.strip() + ")",
-                crlfSeen && autocrlf);
+        check("verify run: pre-push blocks CRLF over a commit of LF, and takes it where the user's core.autocrlf (true, yes, 2 or no value) stores LF ("
+                + autocrlf + " " + numbered + " " + valueless + " " + err.strip() + ")", crlfSeen && autocrlf && numbered && valueless);
         // A Git LFS pointer in the commit counts only where .gitattributes gives the file filter=lfs, and only with its size.
         String real = "real text\n";
         String pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + Verify.sha256(real) + "\nsize " + real.length() + "\n";
@@ -643,11 +651,34 @@ final class VerifyRunTests {
         git(lib, "config", "core.autocrlf", "yes");
         Files.writeString(lib.resolve("Lib.java"), "class Lib { int a; }\r\n");
         String crlf = Verify.fingerprint();
+        git(lib, "config", "core.autocrlf", "2");
+        String crlfNumbered = Verify.fingerprint();
+        git(lib, "config", "--unset", "core.autocrlf");
+        appendConfig(lib, "[core]\n\tautocrlf\n");
+        String crlfValueless = Verify.fingerprint();
         git(lib, "config", "--unset", "core.autocrlf");
         git(lib, "checkout", "-q", "--", "Lib.java");
-        check("verify run: a file only staged in a submodule moves the print, its core.fileMode false and core.autocrlf yes do not ("
-                + stagedOnly.equals(base) + " " + modeless.equals(base) + " " + crlf.equals(base) + " " + base.equals(Verify.fingerprint()) + ")",
-                !stagedOnly.equals(base) && !stagedOnly.startsWith("unknown") && modeless.equals(base) && crlf.equals(base) && base.equals(Verify.fingerprint()));
+        check("verify run: a file only staged in a submodule moves the print, its core.fileMode false and core.autocrlf yes, 2 or with no value do not ("
+                + stagedOnly.equals(base) + " " + modeless.equals(base) + " " + crlf.equals(base) + " " + crlfNumbered.equals(base) + " "
+                + crlfValueless.equals(base) + " " + base.equals(Verify.fingerprint()) + ")", !stagedOnly.equals(base) && !stagedOnly.startsWith("unknown")
+                && modeless.equals(base) && crlf.equals(base) && crlfNumbered.equals(base) && crlfValueless.equals(base) && base.equals(Verify.fingerprint()));
+        // The last level that sets core.fileMode wins, as in git: false in the submodule's config, true in its worktree config after it
+        // (as a global false and the true git clone writes): its executable bit is read.
+        if (posix) {
+            git(lib, "config", "core.fileMode", "false");
+            git(lib, "config", "extensions.worktreeConfig", "true");
+            git(lib, "config", "--worktree", "core.fileMode", "true");
+            lib.resolve("Lib.java").toFile().setExecutable(true);
+            String moded = Verify.fingerprint();
+            lib.resolve("Lib.java").toFile().setExecutable(false, false);
+            git(lib, "config", "--worktree", "--unset", "core.fileMode");
+            git(lib, "config", "--unset", "extensions.worktreeConfig");
+            git(lib, "config", "--unset", "core.fileMode");
+            check("verify run: a submodule's core.fileMode is read as its git reads it, the last level that sets it winning",
+                    !moded.equals(base) && !moded.startsWith("unknown") && base.equals(Verify.fingerprint()));
+        } else {
+            check("verify run: a submodule's core.fileMode is read as its git reads it, the last level that sets it winning", true);
+        }
         // A Git LFS file in a submodule: its commit holds a pointer, its work tree the bytes the pointer names; other bytes move the print.
         String bytes = "large file\n";
         String oid = java.util.HexFormat.of().formatHex(sha256(bytes.getBytes(StandardCharsets.UTF_8)));
@@ -738,8 +769,10 @@ final class VerifyRunTests {
                 + "is clean; text in its $Id$ git drops on commit, or the skip-worktree bit alone, is not (" + converted + " / " + forged + " / " + sparseSub
                 + " / " + bitOnly + ")", expanded && wide && converted.endsWith(" 0") && !forged.endsWith(" 0") && !forged.contains("unknown")
                 && (!rules || sparseSub.endsWith(" 0")) && !bitOnly.endsWith(" 0"));
-        // A folder in the submodule its git cannot open: the print cannot be made, and the reason names the folder.
-        Path shut = lib.resolve("vol");
+        // A folder in the submodule its git cannot open: the print cannot be made, and the reason names the folder, whole even where
+        // its name holds the "': " that ends it in git's warning.
+        String shutName = posix ? "v': ol" : "vol";
+        Path shut = lib.resolve(shutName);
         Files.createDirectories(shut);
         write(shut, "db.dat", "x\n");
         boolean closed = posix && shut.toFile().setReadable(false, false) && shut.toFile().setExecutable(false, false) && !Files.isReadable(shut.resolve("db.dat"));
@@ -749,7 +782,7 @@ final class VerifyRunTests {
         delete(shut);
         check("verify run: a folder in a submodule that git cannot open makes no print, and the reason names it ("
                 + (shutPrint == null ? "not run: the folder stays readable here" : shutPrint.problem()) + ")",
-                shutPrint == null || !shutPrint.known() && shutPrint.problem().contains("lib/vol"));
+                shutPrint == null || !shutPrint.known() && shutPrint.problem().contains("'lib/" + shutName + "/'"));
         // pre-push: the submodule's commit is broken and the fix sits in its work tree behind assume-unchanged; a checkout moved.
         write(lib, "Lib.java", "class Lib { BROKEN }\n");
         git(lib, "add", "Lib.java");
@@ -841,6 +874,12 @@ final class VerifyRunTests {
     }
 
     // The print's line of a name, or what made the print unknown.
+    // Adds text to a repository's own config file, as a hand edit would (git config writes no key without a value).
+    private static void appendConfig(Path dir, String text) throws IOException {
+        String path = sdlc.util.Proc.run(dir, "git", "rev-parse", "--git-path", "config").out().strip();
+        Files.writeString(dir.resolve(path), text, java.nio.file.StandardOpenOption.APPEND);
+    }
+
     private static String lineOf(sdlc.workflow.Fingerprint.Print p, String name) {
         if (!p.known()) return "unknown: " + p.problem();
         return String.valueOf(p.lines().get(name.getBytes(StandardCharsets.UTF_8)));
