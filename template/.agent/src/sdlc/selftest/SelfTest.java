@@ -48,6 +48,7 @@ public final class SelfTest {
             IntegrityTests.run();
             MandateTests.run();
             MandateFlowTests.run();
+            NestedGitTests.run();
             BuildLogicTests.run();
             OtherCaseTests.run();
             LinkedNamesTests.run();

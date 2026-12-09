@@ -75,10 +75,47 @@ final class GitRules {
                     ? Decision.deny("`git checkout-index --prefix` writes files of the index to a folder of the command's choosing, which the guard cannot check.") : Decision.allow();
             case "stash" -> !rest.isEmpty() && (rest.get(0).equals("drop") || rest.get(0).equals("clear")) ? Decision.ask("drops stashed work.") : Decision.allow();
             case "checkout", "restore" -> rest.contains(".") ? Decision.ask("discards uncommitted changes.") : Decision.allow();
+            case "update-index" -> hides(rest);
+            case "clone", "init" -> newRepository(sub, rest);
             case "worktree" -> first.equals("remove") || first.equals("prune") ? Decision.ask("removes a worktree.")
                     : first.equals("add") ? Decision.ask("adds a second working tree. The guard's branch and scope checks look at this one only.") : Decision.allow();
             default -> alias(sub, rest, depth);
         };
+    }
+
+    // The bits git status trusts instead of reading the file: a change made after it is not shown, in this repository or, by
+    // git -C or cd, in a submodule, whose changes git status of this repository then does not report either.
+    private static Decision hides(List<String> rest) {
+        for (String a : rest) {
+            if (a.equals("--")) break;
+            for (String flag : List.of("--assume-unchanged", "--skip-worktree", "--fsmonitor-valid")) {
+                if (longOption(a, flag)) return Decision.deny("`git update-index " + flag + "` makes git status skip the file, so its changes are not shown "
+                        + "to the guard, the Stop hook or the review. Leave the file as git sees it.");
+            }
+        }
+        return Decision.allow();
+    }
+
+    // A new repository in the work tree takes settings from these: a template folder's config and hooks, the -c of git clone, and a
+    // git folder outside the work tree that the guard does not protect.
+    private static Decision newRepository(String sub, List<String> rest) {
+        for (int i = 0; i < rest.size(); i++) {
+            String a = rest.get(i);
+            if (a.equals("--")) break;
+            if (longOption(a, "--template")) return Decision.deny("`git " + sub + " --template` copies a folder of the command's choosing into the new git folder, "
+                    + "its settings and hooks included, which the guard cannot check.");
+            if (longOption(a, "--separate-git-dir")) return Decision.deny("`git " + sub + " --separate-git-dir` puts the new git folder outside the work tree, "
+                    + "where the guard does not protect its settings.");
+            if (!sub.equals("clone")) continue;
+            String spec = null;
+            if (a.equals("-c") || longOption(a, "--config") && !a.contains("=")) spec = i + 1 < rest.size() ? rest.get(++i) : "";
+            else if (a.startsWith("--") && a.contains("=") && longOption(a, "--config")) spec = a.substring(a.indexOf('=') + 1);
+            else if (a.startsWith("-c") && !a.startsWith("--")) spec = a.substring(2);
+            if (spec == null) continue;
+            Decision d = configKey(spec);
+            if (d != null) return d;
+        }
+        return Decision.allow();
     }
 
     static boolean abbrev(String arg, String full, int min) {

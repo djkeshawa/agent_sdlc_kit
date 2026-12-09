@@ -54,13 +54,70 @@ final class WriteRules {
                 if (g.files.isProtected(alt)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
             }
             for (String rel : g.files.writeTargets(t)) {
+                if (g.files.otherRepository(rel)) return Decision.deny(FileRules.otherRepositoryReason(rel));
                 if (g.files.isProtected(rel)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human or the sdlc tool changes it.");
                 if (rel.startsWith("..") || !Glob.any(g.cfg.list("paths.code"), rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
                 Decision scope = g.files.scope(rel);
                 if (scope.denied()) return scope;
             }
         }
-        return null;
+        return carried(c);
+    }
+
+    private static final Set<String> MOVERS = Set.of("mv", "move", "move-item", "mi", "rename-item", "ren", "rename");
+
+    // A copy or move of a folder that holds a git folder or gitfile puts another repository's settings into the work tree, where
+    // git status of this repository runs the programs they name; the target alone does not show it (cp -R /tmp/x lib).
+    private Decision carried(ShellCommand c) {
+        String name = c.name();
+        boolean copy = ShellRules.COPIERS.contains(name);
+        if (!copy && !MOVERS.contains(name)) return null;
+        List<String> args = c.args();
+        String into = null;
+        List<String> words = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if ((a.equals("-t") || a.equals("--target-directory")) && i + 1 < args.size()) into = args.get(++i);
+            else if (a.startsWith("--target-directory=")) into = a.substring("--target-directory=".length());
+            else if (!a.startsWith("-") && !((name.equals("xcopy") || name.equals("robocopy")) && a.matches("^/[A-Za-z+-]+(:.*)?$"))) words.add(a);
+        }
+        if (words.isEmpty()) return null;
+        List<String> sources = new ArrayList<>(words);
+        if (name.equals("robocopy") || name.equals("xcopy")) {
+            into = words.size() > 1 ? words.get(1) : ".";
+            sources = List.of(words.get(0));
+        } else if (into == null) {
+            into = sources.size() > 1 ? sources.remove(sources.size() - 1) : ".";
+        }
+        if (g.files.relative(ShellRules.expandHome(into)).startsWith("..")) return null;
+        Decision unknown = null;
+        for (String s : sources) {
+            for (String b : ShellWords.braces(ShellRules.expandHome(s))) {
+                List<Path> found = new ArrayList<>();
+                if (FileRules.isGlob(b)) {
+                    List<Path> hits = g.files.expandGlob(b);
+                    if (hits == null) return Decision.deny("`" + s + "` matches too many files to check.");
+                    found.addAll(hits);
+                } else {
+                    try {
+                        Path p = Path.of(b.replace('\\', '/'));
+                        found.add(p.isAbsolute() ? p : g.folders.base().resolve(p));
+                    } catch (RuntimeException e) {
+                        continue;
+                    }
+                }
+                for (Path p : found) {
+                    FileRules.Brings brings = g.files.bringsGit(p);
+                    if (brings == FileRules.Brings.UNKNOWN) unknown = Decision.ask("`" + s + "` holds too many files, or a folder the guard cannot read, to look for a git folder or gitfile in it. "
+                            + "Approve only if it holds no other repository's git settings.");
+                    else if (brings == FileRules.Brings.YES) {
+                        return Decision.deny("`" + s + "` holds a git folder or gitfile, the settings of another repository: " + (copy ? "copied" : "moved")
+                                + " into the work tree, git status of this repository would run the programs they name. Use git submodule or git mv instead.");
+                    }
+                }
+            }
+        }
+        return unknown;
     }
 
     Decision patchOrArchive(ShellCommand c) {

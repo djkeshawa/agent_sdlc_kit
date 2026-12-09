@@ -15,6 +15,7 @@ layer-1 and layer-2 rules (532 checks, with the multi-component ones).
 | No reading secrets through globs (`cat .agent/*`, `.agent/local.en?`) or whole-folder readers (`grep -r`, `rg -uu`, `tar`, `zip`, `cp -r`, `find -exec`) over a folder that holds one; use `git grep` or name the code folder | deny | - | - | - |
 | The tool itself refuses credential files as `--file` input, and `docs publish` attaches only image files inside the draft's folder | tool | - | - | - |
 | No edits of guardrail and state files (`.agent/`, `.githooks/`, `.github/` agents, prompts, skills, hooks, instructions, workflows, CODEOWNERS, `AGENTS.md`, `.vscode/`, `.git/config`, `.git/hooks/`, `.sdlc/` except drafts and inbox) by tools **or shell writes** (`>`, `tee`, `sed -i`, `cp`, `mv`, `rm`, `Set-Content`, `git checkout --`, ...) | deny | warn | warn (check-pr) | CODEOWNERS review |
+| No edits of another repository's git settings in the work tree: a `.git` folder or gitfile at any depth (a submodule's `lib/.git`, a repository inside this one at `tools/mirror/.git/config` or `.git/info/attributes`) and the submodules' git folders under `.git/modules/`, in any letter case and as Windows reads the name (`.GIT`, `.git.`), by tools or shell writes; a copy or move (`cp -R`, `mv`, `Copy-Item`, `robocopy`) into the work tree of a folder that holds one. `git status` of this repository, the kit's own included, runs the programs those settings name (a clean filter, `core.fsmonitor`) when it reads a submodule. Built in: a `paths.protected` of `sdlc.yml` does not drop it. Edit the submodule's files, and use `git submodule` and `git mv` | deny | - | - | - |
 | Code edits only after `task start`, only inside the task's scope, by tools **or shell writes** | deny | pre-push: changed code outside the tasks' paths | - | - |
 | Relative paths are read from the folder the shell is in: the hook's `cwd`, a tool call's `workdir`, and every `cd` / `pushd` / `Set-Location` in the line (`cd src/main/java && echo x > A.java` is a code edit). For secrets and guardrail files the same words are also read from the repository root and from every folder the line names, so a subshell or a function cannot hide a `cd`; a path that climbs with `../` is also read as if it came back inside | deny | - | - | - |
 | `cd` into a guardrail folder (`.agent`, `.github`, `.githooks`, `.git`, `.vscode`, `.claude`, `.codex`, `.sdlc` except drafts and inbox) | deny | - | - | - |
@@ -51,6 +52,8 @@ layer-1 and layer-2 rules (532 checks, with the multi-component ones).
 | Rewriting refs (`filter-branch`, `filter-repo`, `update-ref`, `replace`). Local `rebase` and `commit --amend` are allowed; pushing rewritten history needs a force push, which is denied | deny | - | - | force-push block |
 | `git reset --hard`, `git clean -f`, `git checkout -- .`, `stash drop`, branch delete/rename | ask | - | - | - |
 | `git clean -x`, git config outside the repo, identity/credential/remote changes | deny | - | - | - |
+| `git update-index --assume-unchanged`, `--skip-worktree`, `--fsmonitor-valid` (also shortened), in this repository or a submodule (`git -C lib`, `cd lib`): git status then skips the file, so its changes are hidden from the guard, the Stop hook and the review. The `--no-` forms are free | deny | - | - | - |
+| A new repository that takes settings the guard cannot check: `git clone` / `git init --template`, `--separate-git-dir` (its git folder lands outside the work tree), and `git clone -c` / `--config` with a key that runs a program, a hooks path, an alias or an include | deny | - | - | - |
 | `git config` in a form the guard does not know. Options are read as git reads them: up to `--` or the first key; after the key every word is a value. Only these options, written out in full, are known: `--local`, `--global`, `--system`, `--worktree`; `--get`, `--get-all`, `--get-regexp`, `--list`/`-l`; `--add`, `--unset`, `--unset-all`, `--replace-all`; `--file`/`-f`, `--default`, `--type`, `--value`, `--url` (each with its operand); `--show-origin`, `--show-scope`, `--name-only`, `-z`, `--fixed-value`, `--no-includes`, `--all`, `--regexp`, `--show-names`, the type options; and the subcommands `get`, `list`, `set`, `unset`. A shortened, negated or other option, two actions at once, a write with `--file` or outside the repository, and `git checkout-index --prefix`/`--temp` are refused. `GIT_COMMON_DIR`, `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` are refused like `GIT_DIR` | deny | - | - | - |
 | Approval lines (`SDLC-APPROVED`) in any command | deny | - | - | - |
 | `gh pr merge`, `gh pr review --approve` / `-a`, releases, repo settings, secrets, `gh auth token`, `gh auth status --show-token`, `git credential ...`, raw `gh api` writes in every spelling (`-XPUT`, `--field=`, `-fk=v`, GraphQL mutations), `gh alias` changes, `gh extension install` | deny | - | - | rulesets |
@@ -137,6 +140,13 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 - **Data flow is only followed inside one command line.** A path hidden in a file, or in a variable
   exported by an earlier command in a terminal that stays open, is not seen; command output used
   as an argument asks for approval instead.
+- **A submodule's settings still run on `git status`.** The guard keeps agents from writing them,
+  but settings a person, another program or an older kit put there stay. The kit's own `git status`
+  (the Stop hook, the review, QA and pull request gates) runs with `core.fsmonitor` off, which
+  reaches the submodules, and sees a dirty submodule whatever its `ignore` setting says; a clean
+  filter of a submodule still runs when git hashes one of its files. Look at
+  `.git/modules/*/config` and `.git/modules/*/info/attributes` before you let an agent work in a
+  repository with submodules.
 - **The task-scope check needs local state.** In CI there is no `.sdlc/`, so `check-pr` there
   checks branch, commits, tests and secrets but not scopes or scenario links. Human review of
   the PR is the backstop.

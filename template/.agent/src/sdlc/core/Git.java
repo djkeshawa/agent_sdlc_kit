@@ -44,9 +44,12 @@ public final class Git {
         return Trusted.baseRef();
     }
 
+    // core.fsmonitor=false reaches the submodules too, so git status runs no fsmonitor program of theirs; --ignore-submodules=none:
+    // an ignore setting of .gitmodules or .git/config does not hide uncommitted work in a submodule. A submodule's clean filter
+    // still runs where it hashes a file: the guard keeps agents from writing one there.
     public static List<String> dirtyFiles() {
         List<String> out = new ArrayList<>();
-        for (String l : Proc.run(Ctx.root, "git", "status", "--porcelain", "--untracked-files=all").out().split("\n")) {
+        for (String l : Proc.run(Ctx.root, "git", "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none").out().split("\n")) {
             if (l.length() < 4) continue;
             String f = l.substring(3);
             if (f.contains(" -> ")) f = f.substring(f.indexOf(" -> ") + 4);
