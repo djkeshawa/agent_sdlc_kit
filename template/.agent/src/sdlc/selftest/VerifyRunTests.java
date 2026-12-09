@@ -571,6 +571,12 @@ final class VerifyRunTests {
         Files.deleteIfExists(Ctx.work("stop-blocks.json"));
         check("verify run: pre-push blocks a submodule commit whose fix only its work tree holds behind assume-unchanged, and Stop looks at a "
                 + "submodule moved to another commit (" + fixMessage + ")", hiddenFix && moved);
+        // The honest bump: verify the commit checked out in the submodule, then commit the pointer to it.
+        main(repo, "", "verify");
+        git(repo, "update-index", "--cacheinfo", "160000," + good + ",lib");
+        staged(repo, "chore(PAY-4): the lib back to its first commit");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        check("verify run: pre-push takes a submodule pointer committed after verify to the commit checked out in it (" + err.strip() + ")", code == 0);
         git(repo, "switch", "-q", BRANCH);
         git(repo, "branch", "-q", "-D", "feature/PAY-4-lib");
         git(repo, "update-ref", "refs/remotes/origin/develop", develop);
