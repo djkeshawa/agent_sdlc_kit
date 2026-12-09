@@ -89,7 +89,10 @@ final class FingerprintTests {
         String trusted = Verify.fingerprint();
         Files.write(repo.resolve(PAY + "Out.java"), was);
         git(repo, "update-index", "--no-assume-unchanged", PAY + "Out.java");
-        check("fingerprint: a change to a file marked assume-unchanged moves it", !trusted.equals(base) && base.equals(Verify.fingerprint()));
+        String back = Verify.fingerprint();
+        check("fingerprint: a change to a file marked assume-unchanged moves it (" + !trusted.equals(base) + " " + base.equals(back) + " "
+                + trusted.startsWith("unknown") + " " + Arrays.equals(was, Files.readAllBytes(repo.resolve(PAY + "Out.java"))) + ")",
+                !trusted.equals(base) && base.equals(back));
     }
 
     // Files no build reads: ignored by git, or in a folder the fingerprint leaves out.

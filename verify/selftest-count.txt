@@ -28,6 +28,10 @@
 # third QE rounds (a submodule's work tree read by the print's own git folder, nested submodules,
 # code an untracked .gitignore hides, ident's own hash, sparse checkout rules, Python venvs, Stop on
 # build files, .git* files, changed submodules and an unknown print) raised it to 3636 as root on
-# 2026-12-09, with node and LANG=C.UTF-8; the floor is 3636.
+# 2026-12-09, with node and LANG=C.UTF-8; the floor is 3636. The fourth QE round (a venv's .gitignore
+# of * alone outside paths.code, a file staged in a submodule's own index, cone sparse rules, Stop on
+# a staged or committed submodule move, a submodule's fileMode, autocrlf spellings and Git LFS, an
+# ident hash of an earlier blob, verify.ignore in a submodule) raised it to 3645 as root on
+# 2026-12-09, with node and LANG=C.UTF-8; the floor is 3645.
 # One line with digits only.
-3636
+3645

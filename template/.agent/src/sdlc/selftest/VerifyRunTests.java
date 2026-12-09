@@ -366,17 +366,30 @@ final class VerifyRunTests {
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean sparse = code == 0;
         String sparseMessage = err.strip();
-        // Cone mode (git sparse-checkout set --cone): its rules are folders, which take the file in or leave it out.
+        // Cone mode (git sparse-checkout set --cone docs/in): its rules are folders. A file directly in docs/ is taken in, one in docs/old/
+        // is left out; the rules file read as folders (/docs/) would take both in.
+        git(repo, "update-index", "--no-skip-worktree", "docs/far.md");
+        git(repo, "checkout", "-q", "--", "docs/far.md");
+        write(repo, "docs/old/far.md", "older\n");
+        commit(repo, "docs(PAY-2): an older document");
+        git(repo, "update-index", "--skip-worktree", "docs/old/far.md");
+        Files.delete(repo.resolve("docs/old/far.md"));
         git(repo, "config", "core.sparseCheckoutCone", "true");
-        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/*/\n/src/\n");
+        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/*/\n/docs/\n!/docs/*/\n/docs/in/\n");
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean cone = !rules || code == 0;
         String coneMessage = err.strip();
-        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/*/\n/docs/\n");
+        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/*/\n/docs/\n!/docs/*/\n/docs/old/\n");
         main(repo, "", "verify");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
-        boolean coneIn = !rules || code == 1 && err.contains("docs/far.md differ");
+        boolean coneIn = !rules || code == 1 && err.contains("docs/old/far.md differ");
+        git(repo, "update-index", "--no-skip-worktree", "docs/old/far.md");
+        git(repo, "rm", "-q", "-f", "docs/old/far.md");
+        commit(repo, "docs(PAY-2): no older document");
+        git(repo, "update-index", "--skip-worktree", "docs/far.md");
+        Files.delete(repo.resolve("docs/far.md"));
+        Files.writeString(repo.resolve(".git/info/sparse-checkout"), "/*\n!/docs/far.md\n");
         git(repo, "config", "--unset", "core.sparseCheckoutCone");
         check("verify run: pre-push takes a commit from a cone sparse checkout that leaves the file out, and blocks one whose cone takes it in ("
                 + coneMessage + ")", cone && coneIn);
@@ -582,8 +595,10 @@ final class VerifyRunTests {
         write(lib, "Lib.java", "class Lib { next to it\n");
         String nextToIt = Verify.fingerprint();
         git(lib, "checkout", "-q", "--", "Lib.java");
-        if (odd) sdlc.util.Proc.run(lib, "sh", "-c", "rm -f \"n$(printf '\\377').txt\"");
-        check("verify run: reading a submodule runs no clean filter of its config, and a name it cannot spell does not hold the print still",
+        // git alone: the bundle's smoke test runs the self tests with sh and git alone on the PATH (no rm).
+        if (odd) git(lib, "clean", "-f", "-q", "--", "n*.txt");
+        check("verify run: reading a submodule runs no clean filter of its config, and a name it cannot spell does not hold the print still ("
+                + noProgram + " " + quiet.equals(base) + " " + quiet.startsWith("unknown") + ")",
                 noProgram && quiet.equals(base) && (!odd || !withOdd.equals(nextToIt) && !nextToIt.startsWith("unknown")));
         // verify.ignore names a file in a submodule by its name in the repository.
         String yml = Files.readString(repo.resolve(".agent/sdlc.yml"));
@@ -626,8 +641,10 @@ final class VerifyRunTests {
         String bytes = "large file\n";
         String oid = java.util.HexFormat.of().formatHex(sha256(bytes.getBytes(StandardCharsets.UTF_8)));
         write(lib, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
-        write(lib, "big.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:" + oid + "\nsize " + bytes.length() + "\n");
-        git(lib, "add", ".gitattributes", "big.bin");
+        String pointerText = "version https://git-lfs.github.com/spec/v1\noid sha256:" + oid + "\nsize " + bytes.length() + "\n";
+        write(lib, "big.bin", pointerText);
+        write(lib, "big.dat", pointerText);
+        git(lib, "add", ".gitattributes", "big.bin", "big.dat");
         staged(lib, "lfs");
         String lfsCommit = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
         git(repo, "update-index", "--cacheinfo", "160000," + lfsCommit + ",lib");
@@ -642,14 +659,18 @@ final class VerifyRunTests {
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean lfsPush = code == 0;
         String lfsMessage = err.strip();
+        // The same pointer in a file .gitattributes gives no filter=lfs: its bytes are no Git LFS file.
+        write(lib, "big.dat", bytes);
+        String unfiltered = Verify.fingerprint();
+        git(lib, "checkout", "-q", "--", "big.dat");
         git(lib, "checkout", "-q", "--", "big.bin");
         git(lib, "checkout", "-q", good);
         git(repo, "update-index", "--cacheinfo", "160000," + good + ",lib");
         staged(repo, "chore(PAY-4): the lib without the large file");
         main(repo, "", "verify");
-        check("verify run: a Git LFS file in a submodule that holds the bytes its pointer names counts as its commit, other bytes do not ("
-                + lfsMessage + ")", lfs.equals(lfsBase) && !lfs.startsWith("unknown") && lfsPush && !lfsOther.equals(lfs) && !lfsOther.startsWith("unknown"));
-        base = Verify.fingerprint();
+        check("verify run: a Git LFS file in a submodule that holds the bytes its pointer names counts as its commit, other bytes and a file without filter=lfs do not ("
+                + lfsMessage + ")", lfs.equals(lfsBase) && !lfs.startsWith("unknown") && lfsPush && !lfsOther.equals(lfs) && !lfsOther.startsWith("unknown")
+                && !unfiltered.equals(lfs) && !unfiltered.startsWith("unknown"));
         // A folder in the submodule its git cannot open: the print cannot be made, and the reason names the folder.
         Path shut = lib.resolve("vol");
         Files.createDirectories(shut);
