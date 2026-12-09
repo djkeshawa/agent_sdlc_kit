@@ -247,6 +247,15 @@ final class QuotedNameTests {
             Decision d = e.getValue();
             check("quoted name: the message for " + e.getKey() + " with a line break in a name is one line", d.kind() != Decision.Kind.ALLOW && oneLine(d.reason()));
         }
+        // No file system holds a name with a NUL (Windows none with a line break either): Java makes no path of it, and the guard crashed.
+        Decision nul;
+        try {
+            nul = shell("npx evil\u0000pkg");
+        } catch (RuntimeException e) {
+            nul = Decision.deny(e.toString());
+        }
+        check("quoted name: npx of a package whose name no file can have is a package not installed, asked about (said " + oneLineOf(nul.reason()) + ")",
+                nul.kind() == Decision.Kind.ASK && nul.reason().startsWith("`npx evil?pkg` downloads and runs a package that is not installed"));
     }
 
     // What the first round left unchecked: a TAB, a link to such a name, *** Move to: with a CR, and the message for a glob too big to check.
@@ -474,8 +483,10 @@ final class QuotedNameTests {
                 message = e.getMessage();
             }
             String[] copied = repo.resolve("src/test/java/demo/acc").toFile().list();
+            // Where Java writes names in ASCII (an empty LANG), it reads each of U+FFFD's three bytes as a sign of its own.
+            String shown = name.contains("\\377") || "UTF-8".equalsIgnoreCase(System.getProperty("sun.jnu.encoding", "")) ? "?" : "???";
             check("quoted name: tests lock refuses a drafted " + name + ", and copies nothing", !put || message != null
-                    && message.startsWith("src/test/java/demo/acc/Acc?Test.java has a line break") && copied != null && copied.length == 1);
+                    && message.startsWith("src/test/java/demo/acc/Acc" + shown + "Test.java has a line break") && copied != null && copied.length == 1);
             sh(draft, "rm -f \"src/test/java/demo/acc/$(printf '" + name + "')\"");
         }
         delete(Work.storyDir("PROJ-8"));

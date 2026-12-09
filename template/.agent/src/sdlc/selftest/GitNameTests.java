@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -35,6 +36,13 @@ final class GitNameTests {
 
     static void run() throws IOException {
         split();
+        try {
+            Path.of(TEST);
+        } catch (InvalidPathException e) { // Java writes names in ASCII where LANG is empty, so no file can be named Größe
+            System.out.println("  (git names: Java here makes no path of a name with " + GROSSE.replaceAll("[^ -~]", "?") + ", in "
+                    + System.getProperty("sun.jnu.encoding", "?") + ", so the hooks' reading of such names is not checked)");
+            return;
+        }
         Path savedRoot = Ctx.root;
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-git-names").toRealPath();

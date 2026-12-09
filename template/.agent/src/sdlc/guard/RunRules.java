@@ -1,6 +1,7 @@
 package sdlc.guard;
 
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -228,9 +229,17 @@ final class RunRules {
         if (pkg == null) return null;
         String scoped = pkg.startsWith("@") ? pkg.substring(pkg.indexOf('/') + 1) : pkg;
         String bin = scoped.indexOf('@') > 0 ? scoped.substring(0, scoped.indexOf('@')) : scoped;
-        boolean local = !bin.contains("/") && g.folders.bases().stream().map(b -> b.resolve("node_modules/.bin"))
-                .anyMatch(bins -> Files.exists(bins.resolve(bin)) || Files.exists(bins.resolve(bin + ".cmd")));
+        boolean local = !bin.contains("/") && installed(bin);
         if (!download && local) return null;
         return Decision.ask("`" + name + " " + SafeOut.oneLine(pkg) + "` downloads and runs a package that is not installed in this project. Approve only if you know the package.");
+    }
+
+    private boolean installed(String bin) {
+        try {
+            return g.folders.bases().stream().map(b -> b.resolve("node_modules/.bin"))
+                    .anyMatch(bins -> Files.exists(bins.resolve(bin)) || Files.exists(bins.resolve(bin + ".cmd")));
+        } catch (InvalidPathException e) { // a name Windows holds no file of, as one with a line break: no such package is installed
+            return false;
+        }
     }
 }

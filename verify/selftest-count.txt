@@ -43,5 +43,7 @@
 # a file (a directive, a refused document among others). The floor was 3933, that count as root.
 # Merged with main's measurement of the changed lines (its 195 more as measured here: 3220 at the
 # merge base, 3415 at main) it measured 4128 as root, 3933 + 195, so none was lost in the merge.
-# The floor is 4128, that count as root.
-4128
+# The floor was 4128, that count as root. CI on Windows and in the bundle (an empty LANG) found self tests that
+# crashed on names those systems hold no file of; with npx's check of such a name it measured 4129. The floor
+# is 4129, that count as root.
+4129
