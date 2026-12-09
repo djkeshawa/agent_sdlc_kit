@@ -444,8 +444,8 @@ def main():
 
     fix = ({MAIN: BROKEN, TEST: j5(ZERO)}, {MAIN: FIXED, TEST: j5(ZERO + HALVES)})
     measured = LINES + "\n  JaCoCo recorded a run of 1 of the 2 changed lines it lists, in 1 file\n"
-    no_data = ("JaCoCo's agent wrote no data: the tests may run without it (Surefire's argLine set without @{argLine}, or forkCount 0), "
-               "or the build's own JaCoCo settings skip it or write its data elsewhere, or the build skips its tests\n")
+    no_data = ("JaCoCo's agent wrote no data: Maven's log names test classes that Surefire ran, so the tests may have run without it (Surefire's argLine set without @{argLine}, "
+               "or forkCount 0), or the build's own JaCoCo settings skip it or write its data elsewhere\n")
     no_report = ("JaCoCo's report read the check's data and wrote no XML report at target/site/jacoco/jacoco.xml: "
                  "the build's report settings leave XML out or write it to another folder\n")
     jacoco_skip = "JaCoCo's agent wrote no data: Maven's log of the module says JaCoCo was skipped (Skipping JaCoCo execution because property jacoco.skip is set.)\n"
@@ -1150,8 +1150,65 @@ def main():
     t5("text-block", 0, "FINDING H2: a text block holding a package line in a class of the default package: measured, the report's class found",
        [LINES + "\n  JaCoCo recorded a run of 1 of the 1 changed line it lists, in 1 file\n"], lacks=["does not list it"])
     t5("upstream-skip", None, "FINDING M1: JaCoCo skipped in an upstream module is not given as the reason the measured module has no data",
-       [OLD_LINE + "  - the changed lines of Java files in the Maven module core: not measured: JaCoCo's agent wrote no data: the tests may run without it"],
+       [OLD_LINE + "  - the changed lines of Java files in the Maven module core: not measured: JaCoCo's agent wrote no data: Maven's log names test classes that Surefire ran"],
        section=False, old=True, lacks=["JaCoCo was skipped", "skips JaCoCo"])
+
+    # ---- QE round 2 of round 5: test classes run in a module the measured one needs, a guess at skipTests, Surefire's own words for the class ----
+    Q6 = {}
+
+    def qe6(name, base, change, **kw):
+        r = shape("qe6-" + name, base, change, **kw)
+        Q6[name] = r
+        return r
+
+    def t6(n, code, *a, **k):
+        return lines(Q6.get(n), "QE6 " + n + ": " + a[0], code, *a[1:], **k)
+
+    def child6(art, props="", surefire="", deps="", parent=False, build=""):
+        p = pom2(props=props, surefire=surefire, build=build).replace("<artifactId>demo</artifactId>", "<artifactId>%s</artifactId>" % art, 1).replace("<dependencies>", "<dependencies>" + deps, 1)
+        return p.replace("<modelVersion>4.0.0</modelVersion>", "<modelVersion>4.0.0</modelVersion><parent><groupId>demo</groupId><artifactId>root</artifactId><version>1</version></parent>", 1) if parent else p
+
+    root6 = ('<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>demo</groupId>'
+             '<artifactId>root</artifactId><version>1</version><packaging>pom</packaging>%s<modules>%s</modules></project>\n')
+    # a module the measured one needs compiles the same source folder, and its own demo.CalcTest (not the change's) runs a changed line
+    model_ss = J5 + "class CalcTest {\n    @Test void named() { assertEquals(\"\", Calc.name(null)); }\n}\n"
+    qe6("shared-source", {"model/pom.xml": child6("model", build="<sourceDirectory>../core/src/main/java</sourceDirectory>"),
+                          "core/pom.xml": child6("core", deps="<dependency><groupId>demo</groupId><artifactId>model</artifactId><version>1</version></dependency>"),
+                          "core/" + MAIN: BROKEN, "core/" + TEST: j5(ZERO), "model/" + TEST: model_ss},
+        {"core/" + MAIN: FIXED, "core/" + TEST: j5(ZERO + HALVES)}, pom=root6 % ("", "<module>model</module><module>core</module>"))
+    # the parent skips tests, the module turns them back on; its argLine leaves the agent out: the tests ran
+    qe6("skip-override", {"core/pom.xml": child6("core", props="<skipTests>false</skipTests>", surefire="<configuration><argLine>-Xmx256m</argLine></configuration>", parent=True),
+                          "core/" + MAIN: BROKEN, "core/" + TEST: j5(ZERO)},
+        {"core/" + MAIN: FIXED, "core/" + TEST: j5(ZERO + HALVES)}, pom=root6 % ("<properties><skipTests>true</skipTests></properties>", "<module>core</module>"))
+    failsafe = ('<plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-failsafe-plugin</artifactId><version>3.5.2</version>'
+                '<configuration><skipTests>true</skipTests></configuration></plugin>')
+    qe6("failsafe-skip", fix[0], fix[1], pom=pom2(surefire="<configuration><argLine>-Xmx256m</argLine></configuration>", plugins=failsafe))
+    phrased = ('<configuration><statelessTestsetInfoReporter implementation="org.apache.maven.plugin.surefire.extensions.junit5.JUnit5StatelessTestsetInfoReporter">'
+               '<usePhrasedClassNameInRunning>true</usePhrasedClassNameInRunning></statelessTestsetInfoReporter></configuration>')
+    pj5 = J5 + '@DisplayName("Calculator")\nclass CalcTest {\n%s}\n'
+    qe6("phrased", {MAIN: BROKEN, TEST: pj5 % ZERO}, {MAIN: FIXED, TEST: pj5 % (ZERO + HALVES)}, pom=pom2(surefire=phrased))
+    j4 = "package demo;\nimport org.junit.Test;\nimport static org.junit.Assert.*;\npublic class CalcTest {\n%s}\n"
+    j4zero, j4halves = "    @Test public void zero() { assertEquals(0, Calc.half(0)); }\n", "    @Test public void halves() { assertEquals(2, Calc.half(4)); }\n"
+    oldpom = (POM2.replace('<dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>',
+                           '<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>')
+              .replace("<version>3.5.2</version>%(surefire)s", "<version>2.18.1</version>%(surefire)s")) % {"props": "", "surefire": "", "plugins": "", "build": ""}
+    qe6("surefire-2.18", {MAIN: BROKEN, TEST: j4 % j4zero}, {MAIN: FIXED, TEST: j4 % (j4zero + j4halves)}, pom=oldpom)
+    qe6("compile-words-fail", fix[0], {MAIN: FIXED, TEST: j5(ZERO + "    @Test void halves() { System.out.println(\"[ERROR] COMPILATION ERROR :\"); assertEquals(2, Calc.half(4)); }\n"
+                                                         "    @Test void off() { assertEquals(9, Calc.half(4)); }\n")},
+        pom=pom2(surefire="<configuration><testFailureIgnore>false</testFailureIgnore></configuration>"))
+
+    t6("shared-source", None, "FINDING F5: a module the measured one needs runs its own demo.CalcTest on the same source: not measured, the module and class named",
+       [OLD_LINE + "  - the changed lines of Java files in the Maven module core: not measured: Surefire also ran test classes in other modules of the run (model: demo.CalcTest), "
+                   "where the check's agent writes to the same data file, and JaCoCo's data does not tell which test ran a line\n"], section=False, old=True, lacks=["JaCoCo recorded"])
+    t6("skip-override", None, "FINDING F1: the parent skips tests, the module turns them on and leaves the agent out: not said to skip its tests",
+       [OLD_LINE + "  - the changed lines of Java files in the Maven module core: not measured: JaCoCo's agent wrote no data: Maven's log names test classes that Surefire ran"],
+       section=False, old=True, lacks=["skips its tests"])
+    t6("failsafe-skip", 0, "FINDING F1: Failsafe's skipTests is not taken as Surefire's", [unmeasured(no_data)], section=False, old=True, lacks=["skips its tests"])
+    t6("phrased", 0, "FINDING F2: Surefire names the class by its display name in \"Running\": measured, as \"-- in\" names the class", [measured], lacks=["not the change's"])
+    t6("surefire-2.18", 0, "FINDING F3: Surefire 2.18 prints its lines without [INFO]: measured", [measured], lacks=["names no test class"])
+    t6("compile-words-fail", None, "FINDING F4: a test prints COMPILATION ERROR, another fails and stops Maven: the stop is the reason, not a compile",
+       [OLD_LINE + "  - the changed lines of Java files in the Maven module at the root of the repository: not measured: a test failed and Maven stopped there"],
+       section=False, old=True, lacks=["do not compile"])
 
     passed = sum(1 for _, ok in RESULTS if ok)
     print("\nreal-Maven shapes made once more after a run that ends timed out: %d%s" % (len(AGAIN), " (%s)" % ", ".join(AGAIN) if AGAIN else ""))

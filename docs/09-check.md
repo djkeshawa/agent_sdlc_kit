@@ -573,10 +573,16 @@ nobody can read) is named in one line on standard error, and the report is print
   Surefire may run more: `-Dtest=demo.CalcTest` also runs `x.demo.CalcTest`, a change's test in
   the default package matches every class of its name, and a build may set the tests itself
   (`<test>` in Surefire's configuration). So the check reads Maven's log for the test classes
-  Surefire ran in the module (`Running demo.CalcTest`): where it ran one that is not the change's
-  (a nested class of one, `demo.CalcTest$Inner`, is the change's), the module is not measured, with
-  the classes named, as JaCoCo's data does not say which test ran a line; where the log names no
-  test class, the module is not measured either. Where the change also has test files
+  Surefire ran in the module: the class its line `Tests run: … -- in demo.CalcTest` names (`- in`
+  before Surefire 3), or, where it prints no such line, the class of `Running demo.CalcTest` (a
+  `Running` line may give a display name instead, with `usePhrasedClassNameInRunning`). Where it
+  ran one that is not the change's (a nested class of one, `demo.CalcTest$Inner`, is the
+  change's), the module is not measured, with the classes named, as JaCoCo's data does not say
+  which test ran a line; where the log names no test class, the module is not measured either.
+  Test classes Surefire ran in a module the measured one needs (built by `-am`) make it not
+  measured too, with the module and class named: the check's agent runs there as well and writes
+  to the same data file, and such a module can compile the same classes (a `sourceDirectory` that
+  points into the measured module). Where the change also has test files
   in another module, which may run the changed lines too, "Not checked" says so for the module, and
   names those files (`whether the change's test files (api/src/test/java/…) in another module run
   them`): what JaCoCo recorded is what the module's own tests ran.
@@ -678,12 +684,15 @@ nobody can read) is named in one line on standard error, and the report is print
   the check's own (above); Surefire ran test classes in the module that are not the change's, or
   the log names none (above); Maven could not get the plugin; the run failed or timed out; a test
   failed and the build's own Surefire settings (`testFailureIgnore` false, say) stopped Maven there,
-  before JaCoCo's report; the code or the tests do not compile (where Maven failed and its log says
-  so: a test that prints those words and passes is no reason); JaCoCo's agent wrote no data (the
+  before JaCoCo's report (taken before the next: the tests compiled then, whatever a test printed);
+  the code or the tests do not compile (where Maven failed and its log says so: a test that prints
+  those words and passes is no reason); JaCoCo's agent wrote no data (the
   build skips its tests, which is named where `.mvn/maven.config`, `MAVEN_ARGS` or `MAVEN_OPTS` set
-  it, or a `pom.xml` sets it outside a profile; JaCoCo skipped, as the measured module's log
-  says; no test class run, as its log says; a Surefire `argLine` set without `@{argLine}`;
-  `forkCount` 0); no XML report at `target/site/jacoco`; a report that cannot be read;
+  it, or a `pom.xml` sets it outside a profile, and only where the measured module's log names no
+  test class run, as a module may turn its tests back on and the setting may be another plugin's;
+  JaCoCo skipped, as the measured module's log says; no test class run, as its log says; where
+  its log names test classes run, a Surefire `argLine` set without `@{argLine}`, `forkCount` 0, or
+  the build's own JaCoCo settings); no XML report at `target/site/jacoco`; a report that cannot be read;
   a report that says the execution data does not match the classes; two JaCoCo agents in one test
   JVM; an error in the measurement itself. Nothing is said, but for that line, where the change has
   no test file Maven runs, or no changed line of Java code under `src/main/java`. With Vitest and in

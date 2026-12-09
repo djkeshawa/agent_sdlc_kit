@@ -815,8 +815,12 @@ public final class Lines {
         private static final Pattern MISMATCH = Pattern.compile("Execution data for class (\\S+) does not match\\.|(Classes in bundle '.*' do not match with execution data\\.)");
         // A goal's line names the module it runs in ("--- surefire:3.5.2:test (default-test) @ core ---"); Surefire names each test class it runs.
         private static final Pattern GOAL = Pattern.compile("--- \\S+ \\(\\S+\\) @ (\\S+) ---");
-        private static final Pattern RUNNING = Pattern.compile("\\[INFO\\] Running ([\\p{L}\\p{N}_$.]+)$");
-        final List<String> agents = new ArrayList<>(), loaded = new ArrayList<>(), skipped = new ArrayList<>(), mismatched = new ArrayList<>(), ran = new ArrayList<>();
+        // "Tests run: 2, ... -- in demo.CalcTest" names the class itself (Surefire 2.19 and later; "- in" before 3.0), where "Running" may name a display name
+        // (usePhrasedClassNameInRunning); "Running demo.CalcTest" is read where no such line is (Surefire 2.18 prints it without "[INFO]").
+        private static final Pattern RUNNING = Pattern.compile("(?:^|\\] )Running ([\\p{L}\\p{N}_$.]+)$");
+        private static final Pattern RAN_IN = Pattern.compile("Tests run: .* -{1,2} in ([\\p{L}\\p{N}_$.]+)$");
+        final List<String> agents = new ArrayList<>(), loaded = new ArrayList<>(), skipped = new ArrayList<>(), mismatched = new ArrayList<>(), ran = new ArrayList<>(),
+                ranIn = new ArrayList<>();
         // the module of each line taken, by list, and the module of the last goal: with -pl and -am the measured module is built last, after the modules it needs
         private final Map<List<String>, List<String>> modules = new java.util.IdentityHashMap<>();
         private String module;
@@ -832,15 +836,15 @@ public final class Lines {
                 return;
             }
             int load = t.indexOf(LOADING), skip = t.indexOf("Skipping JaCoCo execution");
-            Matcher m = MISMATCH.matcher(t), running = RUNNING.matcher(t);
-            boolean mismatch = m.find(), runs = running.find();
+            Matcher m = MISMATCH.matcher(t), running = RUNNING.matcher(t), in = RAN_IN.matcher(t);
+            boolean mismatch = m.find(), runs = running.find(), ranOne = in.find();
             List<String> into = t.contains(" set to ") && t.contains("-javaagent:") && t.contains("jacoco") ? agents : load >= 0 ? loaded : skip >= 0 ? skipped : mismatch ? mismatched
-                    : runs ? ran : null;
+                    : ranOne ? ranIn : runs ? ran : null;
             if (into == null) return;
             if (into.size() >= MAX) dropped++;
             else {
                 into.add(into == loaded ? t.substring(load + LOADING.length()).strip() : into == skipped ? t.substring(skip) : into == mismatched ? m.group(1) == null ? m.group(2) : m.group(1)
-                        : into == ran ? running.group(1) : t);
+                        : into == ran ? running.group(1) : into == ranIn ? in.group(1) : t);
                 modules.computeIfAbsent(into, k -> new ArrayList<>()).add(module);
             }
         }
@@ -852,13 +856,34 @@ public final class Lines {
             return out;
         }
 
+        // The test classes Surefire ran in the measured module: from its "in" lines, or where it has none, its "Running" lines.
+        private List<String> classesRun() {
+            List<String> in = measured(ranIn);
+            return in.isEmpty() ? measured(ran) : in;
+        }
+
         // The test classes Surefire ran in the measured module that are not the change's (a nested class of one is the change's).
         synchronized List<String> others(Set<String> tests) {
-            return measured(ran).stream().filter(c -> tests.stream().noneMatch(t -> c.equals(t) || c.startsWith(t + "$"))).distinct().toList();
+            return classesRun().stream().filter(c -> tests.stream().noneMatch(t -> c.equals(t) || c.startsWith(t + "$"))).distinct().toList();
         }
 
         synchronized boolean ranNone() {
-            return measured(ran).isEmpty();
+            return classesRun().isEmpty();
+        }
+
+        // The test classes Surefire ran in other modules of the run (the modules -am builds), as "module: class": the check's agent runs there too, into the same data file.
+        synchronized List<String> elsewhere() {
+            Map<String, Set<String>> in = new LinkedHashMap<>(), running = new LinkedHashMap<>();
+            for (List<String> list : List.of(ranIn, ran)) {
+                List<String> of = modules.getOrDefault(list, List.of());
+                for (int i = 0; i < list.size(); i++) {
+                    if (of.get(i) != null && !of.get(i).equals(module)) (list == ranIn ? in : running).computeIfAbsent(of.get(i), k -> new LinkedHashSet<>()).add(list.get(i));
+                }
+            }
+            running.forEach(in::putIfAbsent);
+            List<String> out = new ArrayList<>();
+            in.forEach((m, classes) -> classes.forEach(c -> out.add(m + ": " + c)));
+            return out;
         }
 
         // Every agent line of the run must be the check's own: its data file, append true, and no other option.
@@ -957,14 +982,22 @@ public final class Lines {
         if (agent != null) return agent;
         if (!data) {
             String why = log.noData();
-            if (why == null) why = skip != null ? "the build skips its tests (" + skip + ")"
-                    : tests != null && log.ranNone() ? "Maven's log of the module names no test class that Surefire ran" : NO_DATA;
+            // the build's settings are a guess (a module may turn its tests back on, the setting may be another plugin's): taken only where the log names no test run
+            boolean none = tests == null || log.ranNone();
+            if (why == null) why = none && skip != null ? "the build skips its tests (" + skip + ")"
+                    : tests != null && none ? "Maven's log of the module names no test class that Surefire ran" : tests != null ? NO_DATA_RAN : NO_DATA;
             return "JaCoCo's agent wrote no data: " + why;
         }
         if (log.noAgent()) return "JaCoCo's agent wrote data, but Maven's log of the run names no agent the check set (Maven may run quietly here)";
         if (tests != null) {
             // Surefire's -Dtest=demo.CalcTest also runs x.demo.CalcTest, and a build may set the tests itself: JaCoCo's data does not say which test ran a line
             if (log.ranNone()) return "Maven's log of the module names no test class that Surefire ran, so the check cannot tell which tests ran the lines";
+            List<String> elsewhere = log.elsewhere();
+            if (!elsewhere.isEmpty()) {
+                return "Surefire also ran test classes in other modules of the run (" + String.join(", ", elsewhere.subList(0, Math.min(3, elsewhere.size())))
+                        + (elsewhere.size() > 3 ? " and " + (elsewhere.size() - 3) + " more" : "") + "), where the check's agent writes to the same data file, "
+                        + "and JaCoCo's data does not tell which test ran a line";
+            }
             List<String> others = log.others(tests);
             if (!others.isEmpty()) {
                 return "Surefire also ran test classes that are not the change's (" + String.join(", ", others.subList(0, Math.min(3, others.size())))
@@ -974,6 +1007,8 @@ public final class Lines {
         return log.report(exec, xml, at);
     }
 
+    public static final String NO_DATA_RAN = "Maven's log names test classes that Surefire ran, so the tests may have run without it (Surefire's argLine set without @{argLine}, "
+            + "or forkCount 0), or the build's own JaCoCo settings skip it or write its data elsewhere";
     public static final String NO_DATA = "the tests may run without it (Surefire's argLine set without @{argLine}, or forkCount 0), or the build's own JaCoCo settings skip it or write its data elsewhere, "
             + "or the build skips its tests";
 
@@ -984,9 +1019,14 @@ public final class Lines {
 
     // The same, with the change's test classes, whose runs in the log are then looked at.
     public static String logSaid(List<String> lines, String exec, String session, boolean data, boolean xml, Set<String> tests) {
+        return logSaid(lines, exec, session, data, xml, tests, null);
+    }
+
+    // The same, where the build's settings say it skips its tests (skip: what says so).
+    public static String logSaid(List<String> lines, String exec, String session, boolean data, boolean xml, Set<String> tests, String skip) {
         Log log = new Log();
         for (String l : lines) log.accept(l, true);
-        String why = observed(log, exec, session, data, xml, REPORT, null, tests);
+        String why = observed(log, exec, session, data, xml, REPORT, skip, tests);
         return why == null ? "measured" : why;
     }
 

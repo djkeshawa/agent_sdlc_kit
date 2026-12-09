@@ -2651,17 +2651,37 @@ final class CheckTests {
         java.util.Set<String> mine = java.util.Set.of("demo.CalcTest");
         check("lines: JaCoCo skipped in another module of the run is not the reason the measured module has no data",
                 sdlc.check.Lines.logSaid(java.util.List.of(model, "[INFO] Skipping JaCoCo execution because property jacoco.skip is set.", core, agent, tests, "[INFO] Running demo.CalcTest"),
-                        exec, SESSION, false, false, mine).equals("JaCoCo's agent wrote no data: " + sdlc.check.Lines.NO_DATA)
+                        exec, SESSION, false, false, mine).equals("JaCoCo's agent wrote no data: " + sdlc.check.Lines.NO_DATA_RAN)
                 && sdlc.check.Lines.logSaid(java.util.List.of(model, agent.replace("argLine set", "myAgent set"), core, agent, tests, "[INFO] Running demo.CalcTest"),
-                        exec, SESSION, false, false, mine).equals("JaCoCo's agent wrote no data: " + sdlc.check.Lines.NO_DATA)
+                        exec, SESSION, false, false, mine).equals("JaCoCo's agent wrote no data: " + sdlc.check.Lines.NO_DATA_RAN)
                 && sdlc.check.Lines.logSaid(java.util.List.of(model, agent, core, "[INFO] Skipping JaCoCo execution because property jacoco.skip is set."), exec, SESSION, false, false, mine)
                         .equals("JaCoCo's agent wrote no data: Maven's log of the module says JaCoCo was skipped (Skipping JaCoCo execution because property jacoco.skip is set.)"));
         check("lines: no data and no test class run in the measured module: that is what is said",
                 sdlc.check.Lines.logSaid(java.util.List.of(modelTests, "[INFO] Running demo.CalcTest", core, agent, tests), exec, SESSION, false, false, mine)
                         .equals("JaCoCo's agent wrote no data: Maven's log of the module names no test class that Surefire ran"));
         check("lines: the change's test classes, and their nested classes, ran in the measured module: measured",
-                sdlc.check.Lines.logSaid(java.util.List.of(modelTests, "[INFO] Running other.ModelTest", core, agent, tests, "[INFO] Running demo.CalcTest", "[INFO] Running demo.CalcTest$Inner", loaded),
+                sdlc.check.Lines.logSaid(java.util.List.of(model, agent, core, agent, tests, "[INFO] Running demo.CalcTest", "[INFO] Running demo.CalcTest$Inner", loaded),
                         exec, SESSION, true, true, mine).equals("measured"));
+        check("lines: a test class run in a module the measured one needs is not taken: the check's agent writes there to the same data file (a module that compiles the same source)",
+                sdlc.check.Lines.logSaid(java.util.List.of(model, agent, modelTests, "[INFO] Running demo.CalcTest",
+                        "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.05 s -- in demo.CalcTest", core, agent, tests, "[INFO] Running demo.CalcTest", loaded),
+                        exec, SESSION, true, true, mine).equals("Surefire also ran test classes in other modules of the run (model: demo.CalcTest), where the check's agent writes to the same "
+                                + "data file, and JaCoCo's data does not tell which test ran a line"));
+        String ranIn = "[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.068 s -- in demo.CalcTest";
+        check("lines: Surefire's line \"Tests run: ... -- in\" names the class run, where \"Running\" names a display name (usePhrasedClassNameInRunning): measured",
+                sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running Calculator", ranIn, loaded), exec, SESSION, true, true, mine).equals("measured")
+                && sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running Calculator", ranIn.replace("demo.CalcTest", "x.demo.CalcTest"), loaded),
+                        exec, SESSION, true, true, mine).startsWith("Surefire also ran test classes that are not the change's (x.demo.CalcTest)"));
+        check("lines: Surefire 2.18 prints \"Running\" and \"- in\" without \"[INFO]\": the class run is read",
+                sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "Running demo.CalcTest", "Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.002 sec - in demo.CalcTest", loaded),
+                        exec, SESSION, true, true, mine).equals("measured")
+                && sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "Running x.demo.CalcTest", loaded), exec, SESSION, true, true, mine)
+                        .startsWith("Surefire also ran test classes that are not the change's (x.demo.CalcTest)"));
+        check("lines: the build's settings say it skips its tests, but the log names a test run: that is not the reason given",
+                sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running demo.CalcTest"), exec, SESSION, false, false, mine, "skipTests set in pom.xml")
+                        .equals("JaCoCo's agent wrote no data: " + sdlc.check.Lines.NO_DATA_RAN)
+                && sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests), exec, SESSION, false, false, mine, "skipTests set in pom.xml")
+                        .equals("JaCoCo's agent wrote no data: the build skips its tests (skipTests set in pom.xml)"));
         check("lines: a test class that is not the change's ran in the measured module (Surefire's -Dtest=demo.CalcTest runs x.demo.CalcTest too): not measured, the classes named",
                 sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running x.demo.CalcTest", "[INFO] Running demo.CalcTest", "[INFO] Running demo.CalcTestSlow", loaded),
                         exec, SESSION, true, true, mine).equals("Surefire also ran test classes that are not the change's (x.demo.CalcTest, demo.CalcTestSlow), and JaCoCo's data does not tell which test ran a line"));

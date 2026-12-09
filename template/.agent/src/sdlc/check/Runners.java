@@ -427,15 +427,16 @@ public final class Runners {
             String text = p.out() + "\n" + p.err();
             if (p.code() == 124) return "the run timed out after " + timeoutSeconds + " s";
             if (two.get()) return "two JaCoCo agents ran in one test JVM, the check's and one more, and JaCoCo cannot run twice there (the log says: duplicate class definition for java.lang.$JaCoCo)";
-            // a test may print these words and pass: they are taken only where Maven failed
-            if (p.code() != 0 && doesNotCompile.get()) return "the code or the tests do not compile";
-            if (p.code() == 127) return "Maven could not be started (" + tail(text, 1) + ")";
-            if (p.code() != 0 && noPlugin.get()) return "Maven could not get the JaCoCo plugin " + pluginNamed(text) + " (" + said(why(text)) + ")";
-            // the check's -Dmaven.test.failure.ignore=true is a user property: a build that sets testFailureIgnore false itself stops at a failing test, before the report goal
+            // the check's -Dmaven.test.failure.ignore=true is a user property: a build that sets testFailureIgnore false itself stops at a failing test, before the report goal;
+            // the tests compiled then, whatever a test printed
             if (p.code() != 0 && STOPPED_AT_FAILURE.matcher(text).find()) {
                 return "a test failed and Maven stopped there (Maven exit " + p.code() + ": There are test failures), so JaCoCo's report was not made; the build's own Surefire settings "
                         + "(testFailureIgnore false, say) win over the check's -Dmaven.test.failure.ignore=true";
             }
+            // a test may print these words and pass: they are taken only where Maven failed
+            if (p.code() != 0 && doesNotCompile.get()) return "the code or the tests do not compile";
+            if (p.code() == 127) return "Maven could not be started (" + tail(text, 1) + ")";
+            if (p.code() != 0 && noPlugin.get()) return "Maven could not get the JaCoCo plugin " + pluginNamed(text) + " (" + said(why(text)) + ")";
             if (p.code() != 0) return "the run failed (Maven exit " + p.code() + ": " + said(firstError(text)) + ")";
             Path report = checkout.resolve(module).resolve(Lines.REPORT);
             return Lines.observed(log, exec.toString(), session, Files.isRegularFile(exec, java.nio.file.LinkOption.NOFOLLOW_LINKS),
