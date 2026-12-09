@@ -211,14 +211,34 @@ final class VerifyRunTests {
         git(repo, "config", "core.autocrlf", "2");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean numbered = code == 0;
+        git(repo, "config", "core.autocrlf", "1k");
+        main(repo, refs(repo), "git-hook", "pre-push", "origin");
+        numbered &= code == 0;
         git(repo, "config", "--unset", "core.autocrlf");
         appendConfig(repo, "[core]\n\tautocrlf\n");
         main(repo, refs(repo), "git-hook", "pre-push", "origin");
         boolean valueless = code == 0;
         git(repo, "config", "--unset", "core.autocrlf");
         write(repo, IN, "package demo.pay;\nclass In { int a; }\n");
-        check("verify run: pre-push blocks CRLF over a commit of LF, and takes it where the user's core.autocrlf (true, yes, 2 or no value) stores LF ("
+        check("verify run: pre-push blocks CRLF over a commit of LF, and takes it where the user's core.autocrlf (true, yes, 2, 1k or no value) stores LF ("
                 + autocrlf + " " + numbered + " " + valueless + " " + err.strip() + ")", crlfSeen && autocrlf && numbered && valueless);
+        // git status's own lines: a name that holds " -> " is one name (git quotes it), and a rename gives its new name.
+        if (posix) {
+            Ctx.init(repo);
+            write(repo, "docs/a -> b.md", "a\n");
+            write(repo, "docs/r1.md", "r\n");
+            commit(repo, "docs(PAY-2): an arrow in a name");
+            write(repo, "docs/a -> b.md", "b\n");
+            git(repo, "mv", "docs/r1.md", "docs/r2.md");
+            java.util.List<String> dirty = sdlc.core.Git.dirtyFiles();
+            git(repo, "mv", "docs/r2.md", "docs/r1.md");
+            git(repo, "rm", "-q", "-f", "docs/a -> b.md", "docs/r1.md");
+            commit(repo, "docs(PAY-2): no arrow");
+            check("verify run: git status's name with \" -> \" in it is read whole, and a rename by its new name (" + dirty + ")",
+                    dirty.contains("docs/a -> b.md") && dirty.contains("docs/r2.md"));
+        } else {
+            check("verify run: git status's name with \" -> \" in it is read whole, and a rename by its new name", true);
+        }
         // A Git LFS pointer in the commit counts only where .gitattributes gives the file filter=lfs, and only with its size.
         String real = "real text\n";
         String pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + Verify.sha256(real) + "\nsize " + real.length() + "\n";
@@ -738,8 +758,8 @@ final class VerifyRunTests {
         write(lib, ".gitattributes", "*.id ident\n*.u16 working-tree-encoding=UTF-16LE\n");
         write(lib, "v.id", "$Id$\n");
         Files.write(lib.resolve("w.u16"), "wide\n".getBytes(StandardCharsets.UTF_16LE));
-        write(lib, "far.txt", "far\n");
-        git(lib, "add", ".gitattributes", "v.id", "w.u16", "far.txt");
+        write(lib, "far.id", "far $Id$\n");
+        git(lib, "add", ".gitattributes", "v.id", "w.u16", "far.id");
         staged(lib, "conversions");
         for (String f : java.util.List.of("v.id", "w.u16")) Files.delete(lib.resolve(f));
         git(lib, "checkout", "-q", "--", "v.id", "w.u16");
@@ -753,15 +773,15 @@ final class VerifyRunTests {
         String forged = lineOf(Verify.print(), "lib");
         Files.writeString(lib.resolve("v.id"), checkedOutId);
         git(lib, "config", "core.sparseCheckout", "true");
-        Files.writeString(lib.resolve(".git/info/sparse-checkout"), "/*\n!/far.txt\n");
-        git(lib, "update-index", "--skip-worktree", "far.txt");
-        Files.delete(lib.resolve("far.txt"));
+        Files.writeString(lib.resolve(".git/info/sparse-checkout"), "/*\n!/far.id\n");
+        git(lib, "update-index", "--skip-worktree", "far.id");
+        Files.delete(lib.resolve("far.id"));
         String sparseSub = lineOf(Verify.print(), "lib");
         git(lib, "config", "--unset", "core.sparseCheckout");
         String bitOnly = lineOf(Verify.print(), "lib");
-        git(lib, "update-index", "--no-skip-worktree", "far.txt");
+        git(lib, "update-index", "--no-skip-worktree", "far.id");
         Files.delete(lib.resolve(".git/info/sparse-checkout"));
-        git(lib, "checkout", "-q", "--", "far.txt");
+        git(lib, "checkout", "-q", "--", "far.id");
         git(lib, "checkout", "-q", good);
         git(repo, "update-index", "--cacheinfo", "160000," + good + ",lib");
         boolean rules = sdlc.util.Proc.runWithInput(lib, "", 30, "git", "sparse-checkout", "check-rules", "--no-cone", "--rules-file", "/dev/null").code() != 129;

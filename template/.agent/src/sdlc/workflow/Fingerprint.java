@@ -36,7 +36,9 @@ import sdlc.util.Proc;
 // why it stopped. On any failure, or when unsure, no print matches: no build counts as current for files git did not see.
 public final class Fingerprint {
     // The kit's own state and output: never part of the print.
-    private static final List<String> ALWAYS = List.of(".sdlc/**", ".agent/.build/**");
+    // The kit's own state and build, and the checkouts Claude Code makes for its agents (git worktrees of this repository, each with its
+    // own verify), which no build here reads.
+    private static final List<String> ALWAYS = List.of(".sdlc/**", ".agent/.build/**", ".claude/worktrees/**");
     // Build output and logs: left out when untracked; a tracked file there is code like any other.
     private static final List<String> UNTRACKED = List.of("**/target/**", "**/build/**", "**/.gradle/**", "**/out/**", "**/node_modules/**", "**/dist/**",
             "**/coverage/**", "**/.next/**", ".idea/**", "**/*.log", "**/*.iml");
@@ -53,6 +55,8 @@ public final class Fingerprint {
     private static final List<String> SOURCES = List.of("**/*.{java,kt,kts,groovy,scala,clj,js,jsx,ts,tsx,mjs,cjs,vue,svelte,py,go,rs,cs,c,h,cc,cpp,hpp,rb,php,swift,sql}");
     private static final List<String> LITTER_SUFFIXES = List.of("~", ".swp", ".swo", ".swn", ".swx", ".tmp", ".bak", ".orig", ".rej");
     private static final Set<String> LITTER_NAMES = Set.of(".DS_Store", "Thumbs.db", "desktop.ini");
+    // The folders python -m venv makes at a venv's top, and pip fills.
+    private static final Set<String> VENV_FOLDERS = Set.of("bin", "Scripts", "include", "Include", "lib", "lib64", "Lib", "share");
     private static final Set<String> LITTER_FOLDERS = Set.of("__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache");
     private static final String PREFIX = "sdlc-verify-git";
     // Whether the index is kept between prints. Not on Windows: git there reads no time that every edit changes (its ctime is
@@ -349,7 +353,8 @@ public final class Fingerprint {
     private static String bool(String value) {
         if (value == null || value.matches("yes|on|true")) return "true";
         if (value.matches("no|off|false|")) return "false";
-        if (value.matches("[-+]?[0-9]{1,9}")) return Integer.parseInt(value) != 0 ? "true" : "false";
+        // A number, with git's unit suffix k, m or g allowed.
+        if (value.matches("[-+]?[0-9]{1,9}[kmg]?")) return Integer.parseInt(value.replaceAll("[kmg]$", "")) != 0 ? "true" : "false";
         return null;
     }
 
@@ -541,7 +546,7 @@ public final class Fingerprint {
             if (gitlinks.containsKey(bare) || tracked.contains(bare) || Glob.any(ALWAYS, text + "/") || Glob.any(user, text + "/")) continue;
             if (inside != null && (text + "/").startsWith(inside)) continue;
             List<byte[]> in = nested(Ctx.root, name);
-            if (in == null) return unknown("the files of the git repository " + text + " in the work tree could not be read; name it in .gitignore, or make it a submodule");
+            if (in == null) return unknown("the files of the git repository " + text + " in the work tree could not be read, or are more than " + NESTED_FILES + "; name it in verify.ignore or .gitignore, or make it a submodule");
             listedNames.addAll(in);
         }
         for (byte[] name : listedNames) {
@@ -777,6 +782,7 @@ public final class Fingerprint {
             if (f[0].startsWith("100")) blobs.put(Arrays.copyOfRange(entry, tab + 1, entry.length), f[1]);
         }
         // A file the submodule's own sparse checkout leaves out of its work tree counts as its commit holds it, as in the repository.
+        TreeSet<byte[]> leftOut = new TreeSet<>(Arrays::compareUnsigned);
         if (!changed.isEmpty()) {
             Proc.Raw own = git(run, sub, null, "ls-files", "-z", "-s", "-t");
             if (own.code() != 0) return "unknown";
@@ -792,12 +798,13 @@ public final class Fingerprint {
                 String[] stage = e.getValue().split(" ");
                 Path file = path(dir, e.getKey());
                 if (stage.length > 1 && stage[1].equals(blobs.get(e.getKey())) && file != null
-                        && !Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) changed.remove(e.getKey());
+                        && !Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) && changed.remove(e.getKey())) leftOut.add(e.getKey());
             }
         }
-        // ident: git takes any text in an expanded $Id$ for $Id$, so each must be one a checkout writes, as in the repository.
+        // ident: git takes any text in an expanded $Id$ for $Id$, so each must be one a checkout writes, as in the repository (a file
+        // the sparse checkout left out has no text to read).
         List<byte[]> same = new ArrayList<>();
-        for (byte[] name : blobs.keySet()) if (!changed.contains(name)) same.add(name);
+        for (byte[] name : blobs.keySet()) if (!changed.contains(name) && !leftOut.contains(name)) same.add(name);
         if (!same.isEmpty()) {
             ByteArrayOutputStream ask = new ByteArrayOutputStream();
             for (byte[] name : same) {
@@ -916,9 +923,11 @@ public final class Fingerprint {
     }
 
     // The Python virtual environments whose .gitignore of * (untracked, at their top: f is check-ignore's answer) hides them, as no
-    // code the build reads: folders of python -m venv's shape (venv) in which no untracked file is one paths.code names. A venv is
-    // judged by its own files, wherever it sits: under paths.code, its files are code, as the user named them so. One git run for
-    // all of them. Null where git cannot say.
+    // code the build reads: folders of python -m venv's shape (venv) that hold no git repository and no untracked file paths.code
+    // names. A venv is judged by its own files, wherever it sits: under paths.code, its files are code, as the user named them so.
+    // A file python or pip put in one of its own folders (bin, lib, include, ...) is judged by its name in the venv's folder, not by
+    // the folders pip nests it in (pip's licenses/src/... is no src folder of the project). One git run for all of them. Null where
+    // git cannot say.
     private static Set<byte[]> venvs(Run run, Map<String, String> empty, Set<byte[]> tracked, Path base, String prefix, List<byte[]> f) {
         TreeSet<byte[]> tried = new TreeSet<>(Arrays::compareUnsigned);
         TreeSet<byte[]> found = new TreeSet<>(Arrays::compareUnsigned);
@@ -936,9 +945,24 @@ public final class Fingerprint {
         if (inside.code() != 0) return null;
         List<String> code = Ctx.cfg.list("paths.code");
         for (byte[] name : split(inside.out())) {
-            if (tracked.contains(name) || !Glob.any(code, prefix + GitQuote.name(name))) continue;
+            if (tracked.contains(name)) continue;
             // Only a file of the folder itself, not of a neighbour the pattern matched too.
-            found.removeIf(folder -> name.length > folder.length && name[folder.length] == '/' && Arrays.equals(name, 0, folder.length, folder, 0, folder.length));
+            byte[] folder = null;
+            for (byte[] f2 : found) {
+                if (name.length > f2.length && name[f2.length] == '/' && Arrays.equals(name, 0, f2.length, f2, 0, f2.length)) folder = f2;
+            }
+            if (folder == null) continue;
+            // A folder git lists alone is a git repository, which python -m venv never makes.
+            boolean repository = name[name.length - 1] == '/';
+            String rest = new String(name, folder.length + 1, name.length - folder.length - 1, StandardCharsets.ISO_8859_1);
+            int slash = rest.indexOf('/');
+            String probe = GitQuote.name(name);
+            if (!repository && slash > 0 && VENV_FOLDERS.contains(rest.substring(0, slash))) {
+                int last = name.length - 1;
+                while (name[last] != '/') last--;
+                probe = GitQuote.name(folder) + "/" + GitQuote.name(Arrays.copyOfRange(name, last + 1, name.length));
+            }
+            if (repository || Glob.any(code, prefix + probe)) found.remove(folder);
         }
         return found;
     }

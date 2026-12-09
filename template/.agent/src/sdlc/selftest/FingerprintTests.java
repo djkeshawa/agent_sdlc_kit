@@ -458,6 +458,35 @@ final class FingerprintTests {
                 + " " + oddBare.equals(oddRules) + ")", !fakeBare.equals(fakeCode) && !outBare.equals(outCode) && beside.equals(outCode) && !half.equals(outCode)
                 && !halfTwo.equals(outCode) && !half.equals(halfTwo) && !oddBare.equals(oddRules) && !fakeCode.startsWith("unknown")
                 && !outCode.startsWith("unknown") && !half.startsWith("unknown") && !oddRules.startsWith("unknown"));
+        // A git repository in a venv is none python -m venv makes: what paths.code names in it counts. A .gitignore of * and other rules
+        // is none it writes either. Claude Code's worktrees of this repository (.claude/worktrees/) are checkouts with their own verify.
+        venvAt(repo, "tools/env5", "*\n");
+        Path gen = repo.resolve("tools/env5/gen");
+        Files.createDirectories(gen);
+        git(gen, "init", "-q");
+        write(gen, "src/G.java", "class G {}\n");
+        String genOne = Verify.fingerprint();
+        write(gen, "src/G.java", "class G { int edited; }\n");
+        String genTwo = Verify.fingerprint();
+        delete(repo.resolve("tools/env5"));
+        venvAt(repo, "tools/odd2", "*\nO.java\n");
+        String starBare = Verify.fingerprint();
+        write(repo, "tools/odd2/O.java", "class O {}\n");
+        String starCode = Verify.fingerprint();
+        delete(repo.resolve("tools/odd2"));
+        String noWorktree = Verify.fingerprint();
+        Path tree = repo.resolve(".claude/worktrees/agent-1");
+        Files.createDirectories(tree);
+        git(tree, "init", "-q");
+        write(tree, "src/main/java/demo/pay/W.java", "class W {}\n");
+        String worktree = Verify.fingerprint();
+        write(tree, "src/main/java/demo/pay/W.java", "class W { int edited; }\n");
+        String worktreeEdited = Verify.fingerprint();
+        delete(repo.resolve(".claude"));
+        check("fingerprint: a git repository in a venv, or a venv's .gitignore of * and other rules, hides no code; Claude Code's worktrees are left out ("
+                + genOne.equals(genTwo) + " " + starBare.equals(starCode) + " " + worktree.equals(noWorktree) + " " + worktreeEdited.equals(noWorktree) + ")",
+                !genOne.equals(genTwo) && !genTwo.startsWith("unknown") && !starBare.equals(starCode) && !starCode.startsWith("unknown")
+                && worktree.equals(noWorktree) && worktreeEdited.equals(noWorktree) && !noWorktree.startsWith("unknown"));
         // An untracked git repository in the work tree: git lists its folder alone, and the build reads its files.
         Path inner = repo.resolve(PAY + "inner");
         Files.createDirectories(inner);
@@ -815,6 +844,8 @@ final class FingerprintTests {
         write(repo, dir + "/pyvenv.cfg", "home = /usr/bin\n");
         write(repo, dir + "/bin/python", "");
         write(repo, dir + "/lib/python3.13/site-packages/pip/__init__.py", "x = 1\n");
+        // pip 26 ships the licenses of what it vendors under a src folder, which **/src/** of paths.code names.
+        write(repo, dir + "/lib/python3.13/site-packages/pip-26.2.2.dist-info/licenses/src/pip/LICENSE.txt", "MIT\n");
         Files.write(repo.resolve(dir + "/.gitignore"), gitignore.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 

@@ -49,11 +49,25 @@ public final class Git {
         for (String l : Proc.run(Ctx.root, "git", "status", "--porcelain", "--untracked-files=all").out().split("\n")) {
             if (l.length() < 4) continue;
             String f = l.substring(3);
-            if (f.contains(" -> ")) f = f.substring(f.indexOf(" -> ") + 4);
+            // "old -> new" only on a rename or copy: git quotes a name that holds " -> " itself, so a quoted old name ends at its
+            // closing quote.
+            if ("RC".indexOf(l.charAt(0)) >= 0 || "RC".indexOf(l.charAt(1)) >= 0) {
+                int end = f.startsWith("\"") ? closingQuote(f) + 1 : f.indexOf(" -> ");
+                if (end > 0 && f.startsWith(" -> ", end)) f = f.substring(end + 4);
+            }
             if (f.startsWith("\"") && f.endsWith("\"")) f = f.substring(1, f.length() - 1);
             out.add(f);
         }
         return out;
+    }
+
+    // Where the C-quoted name at the start of s ends (its closing quote), or -1.
+    private static int closingQuote(String s) {
+        for (int i = 1; i < s.length(); i++) {
+            if (s.charAt(i) == '\\') i++;
+            else if (s.charAt(i) == '"') return i;
+        }
+        return -1;
     }
 
     public static Set<String> branchFiles() {
