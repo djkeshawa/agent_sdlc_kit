@@ -1589,9 +1589,28 @@ final class ShellHoleTests {
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
         for (String cmd : List.of("gcc -c x.c -o target/x.o -Wp,-MD,target/x.d", "gcc -c x.c -o target/x.o -Wp,-MT,obj -Wp,-MD,target/x.d", "gcc -c x.c -o /tmp/x.o -Wa,-adhln=/tmp/x.lst",
-                "cd ~ && ls -la", "cd ~ && wc -l .profile .bashrc")) {
+                "cd ~ && ls -la", "cd ~ && wc -l .profile .bashrc", "cd ~ && date", "cd ~ && true")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
+        java.util.function.Function<String, String> env = Trusted.env;
+        Trusted.env = Map.of("HOME", repo.getParent().toString())::get;
+        try {
+            for (String cmd : List.of("sed -i 's/a/b/' src/main/java/demo/pay/In.java", "dos2unix src/main/java/demo/pay/In.java", "mvn -q test", "frob --out=target/x.txt README.md")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task and the checkout in the home folder, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
+            for (String cmd : List.of("frob ../.bashrc", "pip --log ../.bashrc list", "frob --out=../.profile")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task and the checkout in the home folder, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+        } finally {
+            Trusted.env = env;
+        }
+        for (String cmd : List.of("gcc -c x.c -o /tmp/o -Xpreprocessor -MD -Xpreprocessor /opt/sdlc-dep.d", "gcc -c x.c -o /tmp/o -Wp,-MD,/opt/sdlc-dep.d",
+                "gcc -c x.c -o /tmp/o -Wa,-adhln=/opt/sdlc.lst", "gcc -c x.c -o /tmp/o -Xassembler -o -Xassembler /opt/sdlc.o", "gcc -c x.c -o /tmp/o -Wp,-MT,-MF,/opt/sdlc-dep.d")) {
+            asked("`" + cmd + "`", cmd, "outside the repository");
         }
         for (String cmd : List.of("ls ~", "echo \"$HOME\"", "cd ~ && ls", "grep -r foo ~/notes", "JAVA_HOME=$HOME/jdk mvn -q -v", "diff ~/a.txt README.md",
                 "cp ~/data.csv src/main/java/demo/pay/data.csv", "find ~ -name '*.jar' -maxdepth 1", "du -sh ~/.m2", "wc -l ~/x.txt", "[ -d \"$HOME/.m2\" ] && echo yes",

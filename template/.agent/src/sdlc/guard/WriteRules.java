@@ -675,12 +675,12 @@ final class WriteRules {
     }
 
     // What a C compiler passes on to the preprocessor (-Wp,) or the assembler (-Wa,): the files they write. cpp writes the make
-    // rule of -MD/-MMD/-MF FILE and -o FILE; as writes -o FILE, its listing (-a...=FILE) and --MD FILE.
+    // rule of -MD/-MMD/-MF FILE and -o FILE; as writes -o FILE, its listing (-a...=FILE) and --MD FILE. The target name of
+    // -MT/-MQ is read as well, as a file where it looks like one of these options (the union of the readings).
     private static void passed(List<String> parts, List<String> targets) {
         for (int i = 0; i < parts.size(); i++) {
             String p = parts.get(i);
             if (Set.of("-MD", "-MMD", "-MF", "-o", "--MD").contains(p) && i + 1 < parts.size()) targets.add(parts.get(++i));
-            else if (p.equals("-MQ") || p.equals("-MT")) i++;
             else if (p.matches("^-(MF|o).+$")) targets.add(p.substring(p.startsWith("-MF") ? 3 : 2));
             else if (p.matches("^-a[a-z]*=.+$")) targets.add(p.substring(p.indexOf('=') + 1));
         }
