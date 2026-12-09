@@ -1199,13 +1199,14 @@ final class CheckTests {
         String profile = c + "its effective model changes with the properties the check gives Maven to name the classes it runs (test), as a profile may)";
         String unstable = u + "its effective model changes from one call of Maven to the next, in more than the digits of a line)";
         check("models: one with the time of the build in it differs from call to call only there, so the call with the properties is the same; one that differs where "
-                + "the plain calls agree, in letters where they differ only in digits, or by a line more, is changed by them; one whose plain calls differ in more than "
+                + "the plain calls agree, in letters where they differ only in digits, or by a line more or less, is changed by them; one whose plain calls differ in more than "
                 + "digits cannot be compared",
                 sdlc.check.Runners.mavenMoves(t1, t1, t1).equals("same") && sdlc.check.Runners.mavenMoves(t1, t2, t3).equals("same")
                 && sdlc.check.Runners.mavenMoves(t1, t2.replace("<x>1</x>", "<x>2</x>"), t3).equals(profile)
                 && sdlc.check.Runners.mavenMoves(t1, t1.replace("<x>1</x>", "<x>2</x>"), t1).equals(profile)
                 && sdlc.check.Runners.mavenMoves(t1, t2.replace("Z</stamp>", "Y</stamp>"), t3).equals(profile)
                 && sdlc.check.Runners.mavenMoves(t1, t1.replace("</properties>", "<test>A</test>\n  </properties>"), t1).equals(profile)
+                && sdlc.check.Runners.mavenMoves(t1, t1.replace("    <x>1</x>\n", ""), t1).equals(profile)
                 && sdlc.check.Runners.mavenMoves(t1, t1, t1.replace("<x>1</x>", "<y>1</y>")).equals(unstable)
                 && sdlc.check.Runners.mavenMoves(t1, t1, t1 + "\n").equals(unstable));
         check("arguments: -Dtest, --define groups=, -D surefire.x, -Djunit.jupiter.x and one in quotes are found; others (-Dstyle.color, a version, -B) are not",

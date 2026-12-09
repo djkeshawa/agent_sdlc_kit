@@ -191,7 +191,7 @@ FAULTS = {
     "L610-folder-file-retry": [(F, "        if (!folder) {\n            writable(p);\n            if (delete(p)) return true;\n        }\n", "")],
     # round 6, the fresh tester's first round: what the effective model alone does not show
     "Q101-old-settings-ignored": [(W, "                else if (!old.known() || old.bySettings()) found.put(", "                else if (!old.known()) found.put(")],
-    "Q102-no-second-model": [(R, "            if (!asked.equals(plain)) return CHOOSES", "            if (false) return CHOOSES")],
+    "Q102-no-second-model": [(R, "            if (!asked.equals(plain)) {", "            if (false) {")],
     "Q103-steps-ignored": [(R, "                if (step != null) return CHOOSES + step", "                if (false) return CHOOSES + step")],
     "Q104-unknown-step-allowed": [(R, "                    if (named == null) return why;", "                    if (named == null) continue;")],
     "Q105-step-property-names-ignored": [(R, "for (String n : named) if (filterKey(text(child(config, n)))) return why;", "for (String n : named) if (false) return why;")],
@@ -206,6 +206,18 @@ FAULTS = {
     "Q113-mavenrc-ignored": [(R, "                if (Files.exists(rc)) return UNREAD", "                if (false) return UNREAD")],
     "Q114-home-mavenrc-not-listed": [(R, "            if (home != null) out.add(Path.of(home, \".mavenrc\"));\n", "")],
     "Q115-nested-skipped": [(R, "                    if (name.contains(\"$\")) {\n                        nested.add(", "                    if (name.contains(\"$\")) {\n                        if (true) continue;\n                        nested.add(")],
+    # the fresh tester's second round of round 6
+    "Q116-maven4-properties-ignored": [(R, "                    if (Files.exists(mvn.resolve(f), NOFOLLOW)) return UNREAD", "                    if (false) return UNREAD")],
+    "Q117-home-maven4-files-ignored": [(R, "                if (Files.exists(f)) return UNREAD + \"Maven 4 reads", "                if (false) return UNREAD + \"Maven 4 reads")],
+    "Q118-vm-options-file-not-read": [(R, "(?:@\\\\S|-XX:VMOptionsFile=)", "(?:@\\\\S)")],
+    "Q119-clock-lines-any-change": [(R, "digitless(a[i]).equals(digitless(p[i]))) continue;", "true) continue;")],
+    "Q120-clock-unstable-compared": [(R, "                if (!p[i].equals(g[i]) && !digitless(p[i]).equals(digitless(g[i]))) return UNREAD",
+                                      "                if (false) return UNREAD")],
+    "Q121-clock-line-count": [(R, "            if (a.length != p.length) return profile;", "            if (false) return profile;")],
+    "Q122-own-passed-before": [(W, "            boolean before = !olds.isEmpty() && olds.stream().allMatch(r -> status(r, k) != null && failed(status(r, k)));",
+                                "            boolean before = !olds.isEmpty();")],
+    "Q123-own-of-the-change": [(W, " || !below.getOrDefault(v.file(), Set.of()).contains(TestNames.plain(\".java\", name(k)))) {", ") {")],
+    "Q124-own-not-said": [(W, "            notJudged.add(v.file() + \": \" + v.name() + \" fails after the change, and it failed", "            if (false) notJudged.add(v.file() + \": \" + v.name() + \" fails after the change, and it failed")],
     "R21-chooses-unknown-kept": [(R, "                    if (h.known()) {\n                        if (!asked)", "                    if (h.known() && h.why() != null) {\n                        if (!asked)")],
 }
 
