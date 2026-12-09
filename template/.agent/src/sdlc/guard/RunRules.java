@@ -287,7 +287,7 @@ final class RunRules {
                             + "Approve only if you read that file.");
                 }
             }
-            case "pytest", "py.test" -> d = tests("pytest");
+            case "pytest", "py.test" -> d = tests("pytest", args);
             case "node" -> {
                 if (args.stream().anyMatch(a -> a.equals("--test") || a.startsWith("--test="))) d = buildFiles("node --test", g.folders.base(), NODE_FILES.or(f -> f.matches("^(.*/)?(test|tests)/.*\\.[cm]?[jt]sx?$|.*[-_.]test\\.[cm]?[jt]sx?$")));
                 if (args.stream().anyMatch(a -> a.equals("--run") || a.startsWith("--run="))) d = strictest(d, buildFiles("node --run", g.folders.base(), NODE_FILES));
@@ -646,7 +646,7 @@ final class RunRules {
         if (shadow != null) return shadow;
         shadow = besideModules(g.folders.base(), "python -m " + mod);
         if (shadow != null) return shadow;
-        if (SAFE_MODULES.contains(mod)) return tests(mod);
+        if (SAFE_MODULES.contains(mod)) return tests(mod, args.subList(Math.min(at, args.size()), args.size()));
         if (FILE_MODULES.contains(mod)) {
             Decision d = null;
             for (int k = at; k < args.size(); k++) {
@@ -774,8 +774,41 @@ final class RunRules {
 
     // The test runners run the test files they find (and pytest its conftest.py): one the agent changed or made needs a person, as
     // the guard does not read it.
-    Decision tests(String runner) {
+    Decision tests(String runner, List<String> args) {
         if (!Set.of("pytest", "unittest", "py.test").contains(runner)) return null;
+        // test files, a rootdir, a config or a start folder outside the repository (pytest /tmp/x/test_x.py, cd /tmp/x && pytest): nobody
+        // reviewed those tests, and the guard does not read them
+        List<String> inputs = new ArrayList<>();
+        Set<String> valued = Set.of("-k", "-m", "-p", "-o", "-n", "-r", "-W", "--tb", "--maxfail", "--deselect", "--ignore", "--ignore-glob", "--junitxml", "--junit-xml",
+                "--basetemp", "--cov", "--cov-report", "--cov-config", "--durations", "--log-level", "--log-file", "--log-cli-level", "--color", "--capture", "--import-mode",
+                "--override-ini", "--count", "--timeout", "--dist", "--numprocesses");
+        Set<String> places = Set.of("-c", "--config-file", "--rootdir", "--confcutdir", "-s", "--start-directory", "-t", "--top-level-directory");
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.equals("--")) continue;
+            if (places.contains(a) && k + 1 < args.size()) inputs.add(args.get(++k));
+            else if (a.startsWith("--") && a.contains("=") && places.contains(a.substring(0, a.indexOf('=')))) inputs.add(a.substring(a.indexOf('=') + 1));
+            else if (a.startsWith("-")) {
+                if (valued.contains(a)) k++;
+            } else if (!Set.of("discover").contains(a)) inputs.add(a);
+        }
+        java.nio.file.Path base = g.folders.base();
+        if (g.files.relative(base.toString()).startsWith("..")) return buildFiles(runner, base, f -> true);
+        for (String in : inputs) {
+            String v = in.replaceFirst("::.*$", "");
+            if (!(v.contains("/") || v.contains("\\") || v.startsWith("~") || v.startsWith(".") || v.endsWith(".py"))) continue;
+            java.nio.file.Path at;
+            try {
+                at = base.resolve(ShellRules.expandHome(v)).normalize();
+            } catch (RuntimeException e) {
+                return Decision.ask("`" + runner + "` is given `" + SafeOut.oneLine(in) + "`, a place the guard cannot read. Approve only if you know it.");
+            }
+            String rel = g.files.relative(at.toString());
+            if (rel.equals("..") || rel.startsWith("../")) {
+                return Decision.ask("`" + runner + "` runs the tests in `" + SafeOut.oneLine(in) + "`, outside the repository, which nobody reviewed and the guard does not "
+                        + "read (they could edit files the guard protects). Approve only if you read them.");
+            }
+        }
         List<String> changed = g.repo.dirty(true, false);
         if (changed == null) return Decision.ask("the guard cannot tell from git which test files `" + runner + "` would run. Approve only if you know them.");
         String here = g.files.relative(g.folders.base().toString());

@@ -186,12 +186,34 @@ final class WriteRules {
             for (String dir : operands(args.subList(2, args.size()), "", Set.of("--prompt"))) targets.add(dir + "/pyvenv.cfg");
         }
         // uv venv and virtualenv make the folder they are given (uv: .venv when none)
-        boolean uvVenv = name.equals("uv") && !args.isEmpty() && args.get(0).equals("venv");
+        // uv's own options may come first (uv --directory DIR venv), and --directory/--project move the folder the names are read from
+        int venvAt = -1;
+        String uvDir = null;
+        if (name.equals("uv")) {
+            Set<String> uvValued = Set.of("--directory", "--project", "--cache-dir", "--config-file", "--color", "--python", "-p", "--allow-insecure-host");
+            for (int k = 0; k < args.size(); k++) {
+                String a = args.get(k);
+                if (a.equals("--directory") || a.equals("--project")) uvDir = k + 1 < args.size() ? args.get(k + 1) : uvDir;
+                else if (a.startsWith("--directory=") || a.startsWith("--project=")) uvDir = a.substring(a.indexOf('=') + 1);
+                if (uvValued.contains(a)) k++;
+                else if (!a.startsWith("-")) {
+                    if (venvAt < 0 && a.equals("venv")) venvAt = k;
+                    if (venvAt < 0) break;
+                }
+            }
+        }
+        boolean uvVenv = venvAt >= 0;
         if (uvVenv || name.equals("virtualenv")) {
-            List<String> dirs = operands(args.subList(uvVenv ? 1 : 0, args.size()), "p", Set.of("--prompt", "--python", "--seed", "--index-url", "--extra-index-url",
-                    "--cache-dir", "--activators", "--creator", "--discovery", "--app-data", "--extra-search-dir", "--pip", "--setuptools", "--wheel"));
-            if (dirs.isEmpty() && uvVenv) dirs = List.of(".venv");
-            for (String dir : dirs) targets.add(dir + "/pyvenv.cfg");
+            // --seed, --clear, --relocatable, --system-site-packages, --allow-existing and their kin take no value
+            List<String> dirs = new ArrayList<>(operands(args.subList(uvVenv ? venvAt + 1 : 0, args.size()), uvVenv ? "pf" : "p", Set.of("--prompt", "--python",
+                    "--index-url", "--extra-index-url", "--find-links", "--cache-dir", "--directory", "--project", "--config-file", "--link-mode", "--index-strategy",
+                    "--keyring-provider", "--exclude-newer", "--color", "--allow-insecure-host", "--activators", "--creator", "--discovery", "--app-data",
+                    "--extra-search-dir", "--pip", "--setuptools", "--wheel", "--seeder")));
+            if (dirs.isEmpty() && uvVenv) dirs.add(".venv");
+            for (String dir : dirs) {
+                String d = uvDir != null && !ShellRules.expandHome(dir).startsWith("/") ? uvDir.replaceAll("/+$", "") + "/" + dir : dir;
+                targets.add(d + "/pyvenv.cfg");
+            }
         }
         // go test writes the profiles it is asked for, in -outputdir when given
         if (name.equals("go") && !args.isEmpty() && args.get(0).equals("test")) {
@@ -482,6 +504,16 @@ final class WriteRules {
     // setting can make the tool run a command later (npm's script-shell, gh's editor) or fetch packages from elsewhere.
     private static final Set<String> SETTERS = Set.of("set", "unset", "delete", "rm", "edit", "add", "fix");
 
+    // npm's global flag in its spellings: -g, --global, --global=true, -g=true, --location=global, --location global
+    static boolean global(List<String> args) {
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.matches("^(-g|--global)(=(?!(false|0|no)$).*)?$") || a.equals("--location=global") || a.equals("--location") && k + 1 < args.size()
+                    && args.get(k + 1).equals("global")) return true;
+        }
+        return false;
+    }
+
     static Decision settings(String name, List<String> args) {
         List<String> words = args.stream().filter(a -> !a.startsWith("-")).toList();
         boolean python = name.matches("python[0-9.]*") && args.size() > 1 && args.get(0).equals("-m") && args.get(1).matches("pip[0-9.]*");
@@ -497,13 +529,13 @@ final class WriteRules {
                     + "folder (~/.bashrc, ~/.profile), which every shell then runs. Approve only if that is meant.");
         }
         // a package installed for the whole machine, or the project linked into the global folder: outside the repository
-        if (Set.of("npm", "pnpm", "yarn", "bun").contains(name) && (sub.equals("link") && (words.size() == 1 || args.contains("-g") || args.contains("--global"))
+        if (Set.of("npm", "pnpm", "yarn", "bun").contains(name) && (sub.equals("link") && (words.size() == 1 || global(args))
                 || name.equals("yarn") && sub.equals("global") || Set.of("install", "i", "add", "uninstall", "remove", "rm", "un", "update", "up").contains(sub)
-                && (args.contains("-g") || args.contains("--global") || args.contains("--location=global")))) {
+                && global(args))) {
             return Decision.ask("`" + name + " " + sub + "` installs into the global folder of " + name + ", outside the repository (in the home folder with nvm or a "
                     + "prefix there), where its programs then run as commands. Approve only if that is meant.");
         }
-        if (name.equals("corepack") && Set.of("enable", "disable").contains(sub) || name.equals("corepack") && sub.equals("install") && (args.contains("-g") || args.contains("--global"))) {
+        if (name.equals("corepack") && Set.of("enable", "disable").contains(sub) || name.equals("corepack") && sub.equals("install") && global(args)) {
             return Decision.ask("`corepack " + sub + "` changes the programs in the folder node is installed in, outside the repository. Approve only if that is meant.");
         }
         // a program installed for the user (~/go/bin, ~/.cargo/bin, ~/.local/bin, ~/.gem), outside the repository, where it then runs as a command
@@ -527,7 +559,11 @@ final class WriteRules {
         boolean sets = at == 1 && at < words.size() && SETTERS.contains(words.get(at)) || at == 0 && words.get(0).equals("set") && Set.of("npm", "pnpm").contains(name)
                 || name.equals("go") && words.get(0).equals("env") && args.contains("-w")
                 || name.equals("conda") && at == 1 && args.stream().anyMatch(a -> Set.of("--add", "--set", "--append", "--prepend", "--remove", "--remove-key").contains(a))
-                || name.equals("bundle") && at == 1 && words.size() > 2;
+                || name.equals("bundle") && at == 1 && words.size() > 2
+                // poetry and pdm set with `config KEY VALUE` and remove with --unset / -d
+                || Set.of("poetry", "pdm").contains(name) && at == 1 && (words.size() > 2 || args.stream().anyMatch(a -> Set.of("--unset", "-d", "--delete").contains(a)))
+                || name.equals("gem") && words.get(0).equals("sources") && args.stream().anyMatch(a -> Set.of("-a", "--add", "-r", "--remove", "-c", "--clear-all").contains(a))
+                || name.equals("aws") && words.get(0).equals("configure") && (words.size() == 1 || Set.of("set", "import", "sso").contains(words.get(1)));
         if (!sets) return null;
         return Decision.ask("`" + name + (python ? " -m pip" : "") + " " + String.join(" ", words.subList(0, Math.min(words.size(), at + 1))) + "` changes the tool's own settings, "
                 + "kept in the home folder, where a setting can make it run a command later or fetch packages from elsewhere. Approve only if you know the setting.");

@@ -1291,6 +1291,32 @@ final class ShellHoleTests {
             check("shell hole: with a task, `" + cmd + "` with an uncommitted setup.py is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
         Files.delete(repo.resolve("setup.py"));
+        // round fifteen: poetry and pdm settings set without a verb; npm's global flag in other spellings; a venv folder after a flag
+        // that takes no value, or under uv's --directory; the java a build runs from a folder the agent may write; tests outside the
+        // repository
+        for (String cmd : List.of("poetry config virtualenvs.in-project true", "poetry config repositories.foo https://example.invalid/simple/",
+                "poetry config --unset repositories.foo", "pdm config venv.in_project true", "pdm config -d venv.in_project", "gem sources -a https://example.invalid/",
+                "gem sources --remove https://rubygems.org/", "aws configure set region x", "npm install --location global ./tools/pkg", "npm install --global=true x",
+                "npm i -g=true x", "npm link --global=true", "pnpm add --global=yes x", "uv venv --seed ~/.venv-x", "uv venv --clear ~/v", "uv venv --relocatable ~/v",
+                "uv --directory ~ venv", "uv --directory=/root venv", "uv venv --directory ~ x", "uv --project ~ venv", "virtualenv --clear ~/v", "virtualenv --no-seed ~/v",
+                "JAVA_HOME=/tmp/jdk mvn -q -version", "export JAVA_HOME=/tmp/jdk; mvn -q test", "JAVA_HOME=target/jdk gradle -q help", "JAVA_HOME=./jdk mvn -q test", "JAVA_HOME=" + repo.toString().replace('\\', '/') + "/jdk mvn -q test",
+                "JAVACMD=/tmp/jdk/bin/java mvn -q test", "JAVA_HOME=\"$PWD/jdk\" mvn -q test", "M2_HOME=/var/tmp/m mvn -q test", "read -r JAVA_HOME <<< /tmp/jdk",
+                "pytest -q /tmp/sdlc-selftest-t/test_x.py", "python3 -m pytest -q /tmp/sdlc-selftest-t/test_x.py", "pytest --rootdir /tmp/sdlc-selftest-t",
+                "pytest -c /tmp/sdlc-selftest-t/pytest.ini", "pytest ../t/test_x.py::test_a", "python3 -m unittest discover -s /tmp/sdlc-selftest-t",
+                "cd /tmp && pytest -q", "cd /tmp && python3 -m pytest")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("poetry config --list", "poetry config virtualenvs.in-project", "pdm config", "pdm config venv.in_project", "gem sources",
+                "gem sources --list", "aws configure get region", "aws configure list", "npm install --global=false lodash", "npm install lodash", "npm ls -g",
+                "uv venv", "uv venv --seed", "uv venv --seed .venv", "uv venv -p 3.12 --seed .venv", "uv --directory src/main/java/demo/pay venv", "virtualenv --clear .venv",
+                "JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -q test", "JAVA_HOME=/opt/jdk-21 ./mvnw -q test", "JAVA_HOME=~/.sdkman/candidates/java/21 mvn -q test",
+                "pytest", "pytest -q", "pytest tests", "pytest -q tests/test_x.py::test_a", "pytest -k 'pay and not slow' -m unit tests", "pytest --basetemp=/tmp/sdlc-pt",
+                "pytest --junitxml /tmp/sdlc-r.xml -q", "pytest -o cache_dir=/tmp/sdlc-c", "pytest -p no:cacheprovider", "pytest -c pytest.ini", "pytest --rootdir=. -x",
+                "python3 -m pytest -q tests", "python3 -m unittest discover -s tests", "python3 -m unittest -v")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
     }
 
     // The line needs a person or is refused; were it allowed, bash runs it here and the file is shown to change.
