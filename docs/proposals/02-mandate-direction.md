@@ -219,8 +219,13 @@ If build files or runner configuration changed at all, declared or not, obligati
   2026-11-16, after the second measurement).
 - Three runs on each side. A randomly failing test passes a single-run witness up to 25% of
   the time and a three-run witness 1.6% of the time.
-- On the head, the test must execute a changed production line (Java in version 0, `unknown`
-  elsewhere) and no previously passing test may fail.
+- On the head, no previously passing test may fail. Whether the test executes a changed
+  production line is reported, not required (decided on 2026-12-09, chunk 1.11b; it was a rule
+  until then): the same tests run on both sides, so a test that fails before and passes after in
+  three runs each has run code that differs between them. Where JaCoCo records no run of any changed line, it did not
+  see that code, and real Maven shows two honest tests of that kind: one reads a constant the
+  compiler copies into the test, one calls a new line that throws, which JaCoCo does not record.
+  As a rule it would only have taken such tests out of the count.
 - Two grades. *Author-written test*: the test arrives with the change. *Pre-approved test*: the
   test's blob was locked in the approved mandate commit, so a person approved it without the
   diff in view and it has not changed since.
@@ -656,6 +661,12 @@ Taken on 2026-11-14 after the expert rounds:
 | --- | --- | --- |
 | Multi-repository work | Frozen until the gate, with the direction and its details kept on record | [Proposal 03](03-multi-repository-direction.md) holds the record and the question that reopens it. This replaces the earlier decision to run the evaluation and catalog fixes now |
 | Testing the trust boundary without paying | Local git remotes for what the verifier itself controls; a 30-day GitHub Enterprise Cloud trial for what only the host can enforce | Private or local repositories cannot stand in for an organisation ruleset: the rule is GitHub's, not ours. The trial needs no payment method and gives up to 50 licences. Two accounts are needed, because one account cannot approve its own pull request. Start it at day 31, not earlier, so the 30 days cover the host tests and the approval replays |
+
+Taken on 2026-12-09, for chunk 1.11b:
+
+| Decision | Choice | Consequence |
+| --- | --- | --- |
+| "The test must execute a changed production line" | Dropped as a rule; the changed lines JaCoCo saw the change's tests run stay a report (chunk 1.11a) | No verdict and no exit code depend on JaCoCo. A test that fails before and passes after has run changed code; a measured zero is a gap of the measurement: a constant the compiler copies into the test and a line that throws are shown by two real-Maven shapes, `b11-constant` and `b11-throws`; a changed annotation or signature, which JaCoCo does not list, is reasoned, not run |
 
 Still yours to arrange: the ten people who try the local check and the one pilot team
 (recruiting starts in week one); a second GitHub account for the approver role.

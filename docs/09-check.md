@@ -534,6 +534,10 @@ After the verdicts, for a Maven module, the check makes one more run on the copy
 and says how many of the changed lines JaCoCo lists, and of how many of those it recorded a run
 by the tests of the change. It is a report: it
 changes no verdict and never the exit code, and nothing that goes wrong in it stops the report.
+It stays a report on purpose: the same tests run before and after the change, so a test that fails
+before and passes after has run code the change touched, and where JaCoCo records no run of any
+changed line, JaCoCo did not see it (a constant the compiler copies into the test, a line that ran
+and threw an exception), not a test that tests nothing.
 The copies are removed after it; a copy that cannot be removed (a build that leaves a folder
 nobody can read) is named in one line on standard error, and the report is printed in full.
 

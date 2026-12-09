@@ -1211,6 +1211,33 @@ def main():
        [OLD_LINE + "  - the changed lines of Java files in the Maven module at the root of the repository: not measured: a test failed and Maven stopped there"],
        section=False, old=True, lacks=["do not compile"])
 
+    # ---- 1.11b: a sensitive test whose module's run JaCoCo recorded no changed line of stays sensitive (decided on 2026-12-09) ----
+    # The same tests run on both sides, so a test that fails before and passes after ran changed code; a measured zero is what JaCoCo
+    # did not see. Both tests here test the change: one through a constant the compiler copies into it, one through a line that throws.
+    def calc11(body):
+        return "package demo;\npublic class Calc {\n" + body + "}\n"
+
+    honest = "  1 fails before the change and passes after it\n" + FILE
+    constant = shape("b11-constant",
+                     {MAIN: calc11("    static final int DIV = 3;\n    public static int half(int n) { return n / DIV; }\n    public static int twice(int n) { return n * 2; }\n"),
+                      TEST: j5(ZERO)},
+                     {MAIN: calc11("    static final int DIV = 2;\n    public static int half(int n) { return n / DIV; }\n    public static int twice(int n) { return n + n; }\n"),
+                      TEST: j5(ZERO + HALVES)})
+    said(constant, "1.11b: a test sensitive through a constant the compiler copies into it stays sensitive, though JaCoCo recorded no changed line run", 0,
+         [honest + "        halves\n"], ["not counted as sensitive"] + list(QUIET))
+    lines(constant, "1.11b: the constant: JaCoCo recorded a run of none of the changed lines it lists, and the other is not in its list", 0,
+          [LINES + "\n  JaCoCo recorded a run of 0 of the 1 changed line it lists, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo recorded no run of line 5\n"
+                   "  1 more changed line is not in JaCoCo's list of lines with code"])
+    one = "    @Test void one() { assertEquals(1, Calc.one()); }\n"
+    guard = "    public static int one() { return 1; }\n    public static String name(String s) {\n%s        return String.valueOf(s);\n    }\n"
+    throws = shape("b11-throws", {MAIN: calc11(guard % ""), TEST: j5(one)},
+                   {MAIN: calc11(guard % "        java.util.Objects.requireNonNull(s, \"s\");\n"),
+                    TEST: j5(one + "    @Test void refusesNull() { assertThrows(NullPointerException.class, () -> Calc.name(null)); }\n")})
+    said(throws, "1.11b: a test sensitive through a new line that throws stays sensitive, though JaCoCo recorded no run of that line", 0,
+         [honest + "        refusesNull\n"], ["not counted as sensitive"] + list(QUIET))
+    lines(throws, "1.11b: the line that throws: JaCoCo recorded a run of none of the changed lines", 0,
+          [LINES + "\n  JaCoCo recorded a run of 0 of the 1 changed line it lists, in 1 file\n      src/main/java/demo/Calc.java: JaCoCo recorded no run of line 5\n" + THROWN])
+
     passed = sum(1 for _, ok in RESULTS if ok)
     print("\nreal-Maven shapes made once more after a run that ends timed out: %d%s" % (len(AGAIN), " (%s)" % ", ".join(AGAIN) if AGAIN else ""))
     print("%d/%d real-Maven checks passed" % (passed, len(RESULTS)))
