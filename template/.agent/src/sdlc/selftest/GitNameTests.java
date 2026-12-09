@@ -216,7 +216,7 @@ final class GitNameTests {
 
     private static void analyse(Path repo) throws IOException {
         boolean lf = LineBreakNameTests.make(repo, "docs/a\nb.md");
-        LineBreakNameTests.commit(repo, "docs(PROJ-1): odd");
+        if (lf) LineBreakNameTests.commit(repo, "docs(PROJ-1): odd"); // where the file system takes no such name, git has nothing to commit
         PrintStream so = System.out;
         System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
         try {
