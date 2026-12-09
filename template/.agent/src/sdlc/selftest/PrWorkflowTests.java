@@ -954,6 +954,8 @@ final class PrWorkflowTests {
                 });
         fault(flow, CODE, "the branch in BASH_ENV=x of a step, which the runner sets as BASH_ENV", f -> runStep(f).put("env",
                 Map.of("BASH_ENV=x", "${{ steps.meta.outputs.branch }}")));
+        fault(flow, CODE, "LD_PRELOAD=... as a name, written out, in the env of a checkout", f -> Json.list(job(f, TESTS).get("steps")).add(1,
+                new LinkedHashMap<>(Map.of("uses", "actions/checkout@" + "a".repeat(40), "env", Map.of("LD_PRELOAD=/__w/app/app/hook.so", "1")))));
         fault(flow, CODE, "PATH=... as a name in the env of the tests job", f -> job(f, TESTS).put("env", Map.of("PATH=/__w/app/app/bin:/usr/bin:/bin", "x")));
         fault(flow, CODE, "a name with a blank in the env of the workflow", f -> f.doc().put("env", Map.of("LD_PRELOAD x", "y")));
         fault(flow, CODE, "a name that starts with a digit in the env of a service", f -> job(f, TESTS).put("services", Map.of("db", Map.of("image",
@@ -2350,17 +2352,17 @@ final class PrWorkflowTests {
         return null;
     }
 
-    // Whether a place in a job, by its path below the job, is one where GitHub writes an expression into code or a command line. All of a container or
-    // a service but its env: the runner joins its options, ports, volumes, command and entrypoint into the text of docker create, ports, options and
-    // command without quotes. The working-directory of a step, or the default of the job's steps: in a job with a container the runner writes it
+    // Whether a place in a job, by its path below the job, is one where GitHub writes an expression into code or a command line. A variable of an
+    // env but PR_... (PR_ENV), which a tool may read as code. All of a container or a service but its env, which the line before judges: the runner
+    // joins its options, ports, volumes, command and entrypoint into the text of docker create, ports, options and command without quotes. The working-directory of a step, or the default of the job's steps: in a job with a container the runner writes it
     // into docker exec as --workdir without quotes.
     static boolean code(Map<String, Object> job, List<String> p) {
         String first = p.get(0);
         int n = p.size();
         if (n >= 2 && p.get(n - 2).equals("env")) return !PR_ENV.matcher(p.get(n - 1)).matches();
         if (first.equals("with")) return true;
-        if (first.equals("container")) return !(p.size() >= 2 && p.get(1).equals("env"));
-        if (first.equals("services")) return p.size() >= 2 && !(p.size() >= 3 && p.get(2).equals("env"));
+        if (first.equals("container")) return true;
+        if (first.equals("services")) return p.size() >= 2;
         if (first.equals("defaults")) return p.get(p.size() - 1).equals("working-directory");
         if (first.equals("steps") && p.size() == 3 && p.get(2).equals("working-directory")) return true;
         if (!first.equals("steps") || p.size() < 3 || !p.get(2).equals("with")) return false;
