@@ -336,7 +336,8 @@ final class MultiRepoTests {
         List<CatalogScan.Edge> dir = CatalogScan.scan(tmp, "payments-service", c, problems);
         check("scan: a document headed by a directive is refused whole, as its WARN says, and none of its values resolve" + " (said " + problems + ")",
                 problems.equals(List.of("src/main/resources/application-dir.yml: YAML line 1: a directive (%YAML, %TAG), which the kit does not read: %YAML 1.2 (its values resolve no ${...})"))
-                        && dir.stream().noneMatch(e -> e.target().equals("delta-events")));
+                        && dir.stream().noneMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic delta-events"))
+                        && dir.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic refund-events")));
         Files.delete(tmp.resolve("src/main/resources/application-dir.yml"));
         Files.delete(tmp.resolve("src/main/java/com/acme/pay/Dir.java"));
         Files.delete(tmp.resolve("src/main/resources/application-ci.yml"));
