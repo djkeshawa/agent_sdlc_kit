@@ -20,6 +20,10 @@
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
 # tests. The line-break and fingerprint chunk (file names with line breaks, quoted and odd names,
 # the build fingerprint, verify, Stop and pre-push around it), merged with main, raised the measured
-# count to 3613 on 2026-12-09, not as root (3611 as root), with node; the floor is 3611.
+# count to 3613 on 2026-12-09, not as root (3611 as root), with node; the floor is 3611. Its round
+# after the first QE round (pre-push with the user's autocrlf, fileMode and submodules, Git LFS only
+# under filter=lfs, a stray .gitattributes, hidden code at Stop, a folder git cannot open, the kept
+# index's spoil, the sweep's owner) raised it to 3623 as root on 2026-12-09, with node and
+# LANG=C.UTF-8 (not as root the two of a rules file also run); the floor is 3623.
 # One line with digits only.
-3611
+3623

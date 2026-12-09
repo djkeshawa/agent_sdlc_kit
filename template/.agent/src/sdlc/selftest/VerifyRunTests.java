@@ -295,7 +295,7 @@ final class VerifyRunTests {
         check("verify run: pre-push blocks a file beyond a link to a folder that is not the commit's (" + err.strip() + ")", !linked || beyond);
         // A submodule is the commit checked out in it: a pushed pointer to another commit is not what verify built.
         Path lib = repo.resolve("lib");
-        git(repo.getParent(), "init", "-q", "-b", "main", lib.toString());
+        git(repo, "init", "-q", "-b", "main", "lib");
         write(lib, "lib.txt", "good\n");
         commit(lib, "one");
         String good = sdlc.util.Proc.run(lib, "git", "rev-parse", "HEAD").out().strip();
