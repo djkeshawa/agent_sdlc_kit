@@ -439,7 +439,7 @@ final class PrReportTests {
             Proc.watch(null);
         }
         Set<String> reads = Set.of("rev-parse", "merge-base", "ls-tree", "show", "cat-file", "diff", "grep", "hash-object");
-        List<List<String>> others = started.stream().filter(c -> c.size() < 2 || !c.get(0).equals("git") || !reads.contains(c.get(1))).toList();
+        List<List<String>> others = started.stream().filter(c -> !reads.contains(subcommand(c))).toList();
         check("pr report: it starts no program but git, and git only to read", code == 0 && r.contains("- **violated** scenarios") && !started.isEmpty() && others.isEmpty());
         if (!others.isEmpty()) System.out.println("    started: " + others);
         check("pr report: no script of the checkout ran", !Files.exists(away.resolve("mvnw-ran")));
@@ -1070,6 +1070,10 @@ final class PrReportTests {
             String crowd = hosted(env, away, pull, ApprovalTests.pages(many.toArray(new String[0])), null, commits);
             check("pr report: of 22 judged reviews the report shows 20 and says how many more", code == 0 && crowd.lines().filter(l -> l.startsWith("  - does not count: review 2")).count() == 20
                     && crowd.contains("\n  - and 2 more\n") && !crowd.contains("review 221 by"));
+            String edge = hosted(env, away, pull, ApprovalTests.pages(many.subList(0, 21).toArray(new String[0])), null, commits);
+            check("pr report: of 21 judged reviews, one more than it shows, the report shows 20 and says 1 more", code == 0
+                    && edge.lines().filter(l -> l.startsWith("  - does not count: review 2")).count() == 20 && edge.contains("review 219 by")
+                    && edge.contains("\n  - and 1 more\n") && !edge.contains("review 220 by"));
 
             String forgedLogin = ApprovalTests.review(101, "CHANGES_REQUESTED", a, "le`ad\n# Forged login\n- [x] approved", lead);
             String login = hosted(env, away, pull, ApprovalTests.pages(forgedLogin), null, commits);
@@ -1098,16 +1102,18 @@ final class PrReportTests {
                 Proc.watch(null);
             }
             Set<String> reads = Set.of("rev-parse", "rev-list", "merge-base", "ls-tree", "show", "cat-file", "diff", "grep", "hash-object");
-            List<List<String>> others = started.stream().filter(c -> c.size() < 2 || !c.get(0).equals("git") || !reads.contains(c.get(1))).toList();
+            List<List<String>> others = started.stream().filter(c -> !reads.contains(subcommand(c))).toList();
             check("pr report: with the files of the host it starts no program but git, and git only to read", code == 0 && watched.contains(CAPPED) && !started.isEmpty() && others.isEmpty());
             if (!others.isEmpty()) System.out.println("    started: " + others);
 
             hostUsage(env, away, pull, ApprovalTests.pages(ok));
             hostReplaced(repo, away, env, pull, ApprovalTests.pages(ok), commits);
             hostRules(repo, away, hb, test, prod, env);
+            hostPaths(repo, away);
+            hostMerge(repo, away, hb, a, w, ApprovalTests.pages(ok), commits, reads, honest.lines().filter(l -> l.startsWith("- approval: ")).findFirst().orElse("none"));
         } finally {
             git(repo, "symbolic-ref", "HEAD", "refs/heads/fix");
-            for (String ref : List.of("host", "landed", "edited")) Proc.run(repo, "git", "update-ref", "-d", "refs/remotes/origin/" + ref);
+            for (String ref : List.of("host", "landed", "edited", "moved", "java-rules", "node-rules", "node-bare")) Proc.run(repo, "git", "update-ref", "-d", "refs/remotes/origin/" + ref);
         }
     }
 
@@ -1149,6 +1155,117 @@ final class PrReportTests {
         String tests = hosted(env, away, pull, ApprovalTests.pages(ApprovalTests.approved(101, a, "lead", ApprovalTests.LEAD)), null, commits);
         check("pr report: a locked file that is not a test by paths.test at the tip of the base branch is work, though the pull request's rules make it a test",
                 code == 0 && tests.contains("- approval: **violated**: ") && tests.contains("that commit holds work") && tests.contains("`docs/notes.md`"));
+    }
+
+    private static final String KEPT_WHY = ", locked as a test, lies under a path of the protected files or of the files to ask about";
+    private static final String CODE_WHY = ", locked as a test, lies under a path of the code, where the base branch keeps no test among them";
+
+    // paths.protected, paths.ask and paths.main reach the rule as the tip of the base branch has them, each in its own place: a locked test under a
+    // protected path or a path to ask about never rides beside the mandate; one under a path of the code does only where the base branch keeps a test in
+    // that folder (a Node layout, src/** code beside **/*.test.ts tests). Each pull request's own rules would give the other answer.
+    private static void hostPaths(Path repo, Path away) throws IOException {
+        String main = Proc.run(repo, "git", "rev-parse", "main").out().strip(), any = blob(repo, "export {};\n");
+        String java = blob(repo, "delivery:\n  baseBranch: main\npaths:\n  protected: [guarded/**]\n  ask: [askme/**]\n");
+        String node = blob(repo, "stack: node\ndelivery:\n  baseBranch: main\n");
+        git(repo, "update-ref", "refs/remotes/origin/java-rules", commitOf(repo, main, new String[][] {{".agent/sdlc.yml", "100644", java}}));
+        git(repo, "update-ref", "refs/remotes/origin/node-rules", commitOf(repo, main, new String[][] {{".agent/sdlc.yml", "100644", node}, {"src/a.test.ts", "100644", any},
+                {".agent/x/k.test.ts", "100644", any}}));
+        git(repo, "update-ref", "refs/remotes/origin/node-bare", commitOf(repo, main, new String[][] {{".agent/sdlc.yml", "100644", node}}));
+        String keepNothing = "delivery:\n  baseBranch: main\npaths:\n  protected: []\n  ask: []\n";
+        Object[][] cases = {
+                {"a locked test under a glob of paths.protected at the tip of the base branch does not count", "java-rules", "guarded/src/test/GuardTest.java", keepNothing, KEPT_WHY},
+                {"a locked test under a glob of paths.ask at the tip of the base branch does not count", "java-rules", "askme/src/test/AskTest.java", keepNothing, KEPT_WHY},
+                {"a locked test under paths.main counts where the base branch keeps a test in that folder (src/a.test.ts beside src/b.test.ts)", "node-rules", "src/b.test.ts",
+                        "delivery:\n  baseBranch: main\n", null},
+                {"a locked test under paths.main does not count where the base branch keeps no test in that folder", "node-bare", "src/b.test.ts",
+                        "stack: node\ndelivery:\n  baseBranch: main\npaths:\n  main: []\n", CODE_WHY},
+                {"a locked test under paths.protected does not count, though the base branch keeps a test in that folder (.agent/x/k.test.ts beside .agent/x/y.test.ts)",
+                        "node-rules", ".agent/x/y.test.ts", "stack: node\ndelivery:\n  baseBranch: main\npaths:\n  protected: []\n", KEPT_WHY}};
+        for (Object[] c : cases) {
+            String base = (String) c[1], path = (String) c[2], why = (String) c[4];
+            String test = blob(repo, "export const " + path.replaceAll("[^a-z]", "") + " = 1;\n");
+            String mandate = blob(repo, lockMandate(path, test));
+            String a = commitOf(repo, "refs/remotes/origin/" + base, new String[][] {{AP, "100644", mandate}, {path, "100644", test}});
+            String w = commitOf(repo, a, new String[][] {{"src/main/java/demo/Prod.java", "100644", blob(repo, "package demo;\nclass Prod { int v() { return 4; } }\n")},
+                    {".agent/sdlc.yml", "100644", blob(repo, (String) c[3])}});
+            git(repo, "update-ref", "--no-deref", "HEAD", w);
+            String pull = ApprovalTests.pull(w).replace("\"ref\":\"main\"", "\"ref\":\"" + base + "\"");
+            String commits = "[" + ApprovalTests.commit(a, ApprovalTests.AUTHOR, ApprovalTests.AUTHOR) + "," + ApprovalTests.commit(w, ApprovalTests.AUTHOR, ApprovalTests.AUTHOR) + "]";
+            String r = hosted(Map.of("GITHUB_BASE_REF", base, "SDLC_PR_BODY", "Mandate: ap"), away, pull, ApprovalTests.pages(ApprovalTests.approved(101, a, "lead", ApprovalTests.LEAD)),
+                    null, commits);
+            String who = "review 101 by `lead` on commit " + a.substring(0, 12) + ": ";
+            boolean said = code == 0 && (why == null ? r.contains(CAPPED + "101 by `lead` on commit " + a.substring(0, 12) + ": ") && r.contains("\n  - counts by the rule: " + who)
+                    : r.contains("- approval: **violated**: ") && r.contains("\n  - does not count: " + who + "that commit holds work: `" + path + "`" + why));
+            if (!said) System.out.println("    " + r.lines().filter(l -> l.startsWith("- approval") || l.startsWith("  - ")).toList());
+            check("pr report: " + c[0] + ", by the rules at that tip, not the pull request's", said);
+        }
+    }
+
+    // The checkout's HEAD as the CI checks it out on a pull request: the host's merge of the pull request's head (w) into the base branch, which moved
+    // on twice (older, moved). The true merge of the two reads as the head itself does; one with a file neither parent has is not the host's merge, and
+    // no review is judged. Where this git cannot redo a merge (merge-tree --write-tree with --attr-source, git 2.41 and newer), the rule reads the combined diff.
+    private static void hostMerge(Path repo, Path away, String hb, String a, String w, String reviews, String commits, Set<String> reads, String plain) throws IOException {
+        String early = blob(repo, "early on the base branch\n"), later = blob(repo, "later on the base branch\n");
+        String older = commitOf(repo, hb, new String[][] {{"docs/early.md", "100644", early}});
+        String moved = commitOf(repo, older, new String[][] {{"docs/later.md", "100644", later}});
+        git(repo, "update-ref", "refs/remotes/origin/moved", moved);
+        String tree = Proc.run(repo, "git", "rev-parse", commitOf(repo, w, new String[][] {{"docs/early.md", "100644", early}, {"docs/later.md", "100644", later}}) + "^{tree}")
+                .out().strip();
+        // made on the older commit of the base branch, so that the tree git makes when it redoes this merge is in no store yet
+        String own = Proc.run(repo, "git", "rev-parse", commitOf(repo, w, new String[][] {{"docs/early.md", "100644", early},
+                {"src/main/java/demo/Own.java", "100644", blob(repo, "package demo;\nclass Own {}\n")}}) + "^{tree}").out().strip();
+        String merge = mergeOf(repo, tree, moved, w), byHand = mergeOf(repo, own, older, w);
+        int answer = Proc.run(repo, "git", "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904", "merge-tree", "--write-tree", "--no-messages", moved, w).code();
+        boolean redo = answer == 0 || answer == 1;
+        check("pr report: (the merge of the fixture is the merge git makes of the two: the files of the pull request's head and the base branch's two new files)",
+                !redo || Proc.run(repo, "git", "merge-tree", "--write-tree", "--no-messages", moved, w).out().strip().equals(tree));
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "moved", "SDLC_PR_BODY", "Mandate: ap");
+        String pull = ApprovalTests.pull(w).replace("\"ref\":\"main\"", "\"ref\":\"moved\"");
+        String before = Proc.run(repo, "git", "count-objects", "-v").out();
+        List<List<String>> started = new ArrayList<>();
+        String[] said = new String[2];
+        int[] codes = new int[2];
+        for (int i = 0; i < 2; i++) {
+            git(repo, "update-ref", "--no-deref", "HEAD", i == 0 ? merge : byHand);
+            Proc.watch(cmd -> {
+                synchronized (started) {
+                    started.add(cmd);
+                }
+            });
+            try {
+                said[i] = hosted(env, away, pull, reviews, null, commits);
+                codes[i] = code;
+            } finally {
+                Proc.watch(null);
+            }
+        }
+        String merged = said[0], hand = said[1];
+        check("pr report: a head that is the host's merge of the pull request's head into the base branch gives the approval line of the head itself",
+                codes[0] == 0 && plain.startsWith(CAPPED) && merged.contains("\n" + plain + "\n") && merged.contains("\n  - counts by the rule: review 101 by `lead` on commit " + a.substring(0, 12)));
+        String byHandWhy = "- approval: **unknown**: the commit this report reads (" + byHand.substring(0, 12) + ") is a merge of the pull request's head " + w.substring(0, 12)
+                + (redo ? " that is not the merge git makes of the two" : ", and the merge could not be redone");
+        check("pr report: a merge that holds a file neither parent has is not the host's merge: unknown, and no review is judged ("
+                + (redo ? "this git redoes the merge" : "this git cannot redo the merge") + ")", codes[1] == 0 && hand.contains(byHandWhy) && !hand.contains("\n  - counts by the rule")
+                && !hand.contains("\n  - does not count"));
+        List<List<String>> others = started.stream().filter(c -> !(reads.contains(subcommand(c)) || subcommand(c).equals("diff-tree")
+                || subcommand(c).equals("merge-tree") && c.get(1).startsWith("--attr-source=") && c.get(3).equals("--write-tree"))).toList();
+        check("pr report: with a merge for its head it starts no program but git, and git only to read: the redo of the merge, git --attr-source merge-tree "
+                + "--write-tree, writes its tree into a folder of its own that is thrown away, not into the checkout's store, which holds the same objects after it",
+                !started.isEmpty() && others.isEmpty() && started.stream().anyMatch(c -> subcommand(c).equals(redo ? "merge-tree" : "diff-tree"))
+                        && Proc.run(repo, "git", "count-objects", "-v").out().equals(before));
+        if (!others.isEmpty()) System.out.println("    started: " + others);
+    }
+
+    private static String mergeOf(Path repo, String tree, String first, String second) {
+        return Proc.run(repo, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "commit-tree", tree, "-p", first, "-p", second, "-m", "merge").out().strip();
+    }
+
+    // The subcommand of a git command line: the word after git, or after the one global option the report gives, --attr-source=<tree>, where it
+    // redoes a merge; "" for a program that is not git.
+    private static String subcommand(List<String> cmd) {
+        if (cmd.size() < 2 || !cmd.get(0).equals("git")) return "";
+        if (cmd.size() > 3 && cmd.get(1).matches("--attr-source=[0-9a-f]{40}([0-9a-f]{24})?") && cmd.get(2).equals("merge-tree")) return "merge-tree";
+        return cmd.get(1);
     }
 
     // A replace ref of the checkout that gives the head the tree of a commit with a file outside the scope does not change the report: the whole run
@@ -1205,8 +1322,16 @@ final class PrReportTests {
     }
 
     private static String apMandate(String test, String before) {
-        return "{\"mandate\":\"v0\",\"id\":\"ap\",\"intent\":\"" + before + "Prod gives 4\",\"scope\":{\"paths\":[\"src/**\"]},\"oracle\":{\"scenarios\":[\"" + AP_TEST
-                + "\"],\"locked\":{ \"" + AP_TEST + "\": \"" + test + "\" }}}\n";
+        return apMandate(AP_TEST, test, before);
+    }
+
+    private static String lockMandate(String path, String test) {
+        return apMandate(path, test, "");
+    }
+
+    private static String apMandate(String path, String test, String before) {
+        return "{\"mandate\":\"v0\",\"id\":\"ap\",\"intent\":\"" + before + "Prod gives 4\",\"scope\":{\"paths\":[\"src/**\"]},\"oracle\":{\"scenarios\":[\"" + path
+                + "\"],\"locked\":{ \"" + path + "\": \"" + test + "\" }}}\n";
     }
 
     private static String blob(Path repo, String text) {

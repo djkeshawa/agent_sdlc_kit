@@ -363,7 +363,8 @@ maven_path() {
 # and Maven's repository is the cache folder (named outright: in the image the user of this id has
 # another home). Offline first: Maven asks the network about every plugin on each run, which takes
 # most of a minute through a container. Only when Maven says it lacks something offline is the run
-# made again online.
+# made again online. SDLC_E2E_DOCKER_ENV names variables of a shape for the container (-e MAVEN_ARGS),
+# which a Maven on the PATH would see; it is unset for every other run.
 # A kill of this script or of the docker client does not reach the container: a watcher that is not
 # a child of this script (so a kill of the script and its children does not take it) ends the
 # containers once this script is gone. It starts before any redirection, so that it holds no copy
@@ -375,7 +376,7 @@ maven_path() {
 n=0
 run() {
   n=\$((n + 1))
-  docker run --rm --name "sdlc-verify-\$\$-\$n" --label "sdlc-verify=$work" -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home -v "$cache/m2/repository:/m2" -v "$work/bin/settings.xml:/settings.xml:ro" -v "\$PWD:\$PWD" -w "\$PWD" \\
+  docker run --rm --name "sdlc-verify-\$\$-\$n" --label "sdlc-verify=$work" -u "\$(id -u):\$(id -g)" -e HOME=/tmp/home \${SDLC_E2E_DOCKER_ENV:-} -v "$cache/m2/repository:/m2" -v "$work/bin/settings.xml:/settings.xml:ro" -v "\$PWD:\$PWD" -w "\$PWD" \\
     --entrypoint mvn $maven_image -Dmaven.repo.local=/m2 -s /settings.xml "\$@"
 }
 out=\$(mktemp)

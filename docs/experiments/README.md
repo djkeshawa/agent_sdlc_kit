@@ -182,6 +182,14 @@ python3 $R tally --work ~/e-a/work --pack ~/e-a/judge --judgements judgements.js
 bug in 19 of the 30 tasks, the review with the short view in 8. That meets the condition of the
 plan's stop rule on this half; the rule is decided on the 60.
 
+#### The result of the second 30 tasks, and of the 60
+
+[e-a/results-second30.md](e-a/results-second30.md): on the other 30 tasks, run in a cloud session,
+the full view found the known bug in 15 and the short view in 6. Pooled over the 60 and paired by
+task, 34 and 14: the short view's recall is under half of the full view's, so the stop rule's
+condition is met. The margin is three tasks, and it would not be met if the unclear judgements
+counted as found.
+
 ## Ledger simulation
 
 `ledger/simulate.py` simulates the ledger of section 6.6 and checks each number the section

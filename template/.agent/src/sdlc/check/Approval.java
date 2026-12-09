@@ -37,9 +37,6 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     static final int MAX_SHOWN = 5;
     public static final int MAX_COMMITS = 1_000;
     private static final Map<String, String> NO_REPLACE = Map.of("GIT_NO_REPLACE_OBJECTS", "1");
-    // The tree of no file, which git knows without storing it, in a SHA-1 and in a SHA-256 repository: attributes read from it are none.
-    private static final String NO_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-    private static final String NO_TREE_256 = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
     private static final Set<String> COPILOT = Set.of("copilot", "copilot-pull-request-reviewer", "copilot-swe-agent", "github-copilot");
 
     public String word() {
@@ -174,7 +171,8 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     // reason says that this git cannot tell, and blames nobody. Null where it is the host's merge.
     private static String notTheMerge(String head, String first, String named) {
         String merge = "the commit this report reads (" + brief(head) + ") is a merge of the pull request's head " + brief(named);
-        String tree = rev(head + "^{tree}"), none = first.length() == 64 ? NO_TREE_256 : NO_TREE;
+        // the tree of no file, which git knows without storing it: attributes read from it are none
+        String tree = rev(head + "^{tree}"), none = git("hash-object", "-t", "tree", "--stdin").out().strip();
         Proc redo = null;
         boolean clean = false;
         for (String attributes : List.of(none, first)) {
@@ -187,8 +185,8 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
                     Proc own = git("diff-tree", "--cc", "-p", "--no-commit-id", "--no-ext-diff", "--no-textconv", head, "--");
                     if (own.ok() && own.out().isBlank()) return null;
                 }
-                return merge + ", and this git could not redo the merge to tell whether it holds lines of its own (git --attr-source merge-tree --write-tree, of git 2.41 "
-                        + "and newer: " + PrReport.code(redo.err().lines().findFirst().orElse("").strip()) + ")";
+                return merge + ", and the merge could not be redone to tell whether it holds lines of its own (" + (redo.code() == 129 ? "this git does not know "
+                        + "git --attr-source merge-tree --write-tree, which git 2.41 and newer do" : PrReport.code(redo.err().lines().findFirst().orElse("").strip())) + ")";
             }
             if (redo.code() == 0 && made.equals(tree)) return null;
             clean |= redo.code() == 0;
@@ -219,7 +217,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             env.put("GIT_OBJECT_DIRECTORY", tmp.toString());
             return Proc.runWithEnv(Ctx.root, env, null, 120, "git", "--attr-source=" + attributes, "merge-tree", "--write-tree", "--no-messages", first, named);
         } catch (IOException e) {
-            return new Proc(2, "", String.valueOf(e.getMessage()));
+            return new Proc(2, "", "no folder for the redo among the temporary files: " + e.getMessage());
         } finally {
             if (tmp != null) {
                 try (java.util.stream.Stream<Path> all = Files.walk(tmp)) {
@@ -309,18 +307,23 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         if (!m.id().equals(blob)) return no("the mandate was edited after this approval (blob " + brief(m.id()) + ", now " + brief(blob) + "): an amendment, which needs a review with the change in view");
         Proc diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", mb.out().strip(), c, "--");
         if (!diff.ok()) return doubt("the change of that commit cannot be read (git diff: " + PrReport.code(diff.err().strip()) + ")");
-        List<String> others = new ArrayList<>(), tests = new ArrayList<>(), claimed = new ArrayList<>(), kept = new ArrayList<>();
+        List<String> others = new ArrayList<>(), tests = new ArrayList<>(), claimed = new ArrayList<>(), kept = new ArrayList<>(), odd = new ArrayList<>();
         boolean mandate = false;
         String[] parts = diff.out().split("\0");
         for (int i = 0; i + 1 < parts.length; i += 2) {
             String[] meta = parts[i].substring(1).split(" ");
             String path = parts[i + 1], mode = meta[1], id = meta[3];
             if (path.equals(rel)) mandate = true;
-            else if (g.locked().containsKey(path) && (mode.equals("100644") || mode.equals("100755")) && id.equals(g.locked().get(path)) && plain(path)
-                    && sdlc.util.Glob.any(g.tests(), path)) (kept(path, g) ? kept : claimed(path, g, never) ? claimed : tests).add(path);
+            else if (g.locked().containsKey(path) && (mode.equals("100644") || mode.equals("100755")) && id.equals(g.locked().get(path))
+                    && sdlc.util.Glob.any(g.tests(), path)) (!plain(path) ? odd : kept(path, g) ? kept : claimed(path, g, never) ? claimed : tests).add(path);
             else others.add(path);
         }
         if (!others.isEmpty()) return no("that commit holds work, files that are not the mandate nor a locked test of paths.test with its locked blob: " + shown(others));
+        if (!odd.isEmpty()) {
+            return no("that commit holds work: " + shown(odd) + ", locked as a test, has a name that is not plain ASCII (a character beyond U+007E, one that is not "
+                    + "shown, or a \\), which a file system or a glob may read as another name, so it is never a test beside the mandate; approve a commit of the "
+                    + "mandate alone, or of the mandate and tests with plain names");
+        }
         if (!kept.isEmpty()) {
             return no("that commit holds work: " + shown(kept) + ", locked as a test, lies under a path of the protected files or of the files to ask about, which is "
                     + "never a test beside the mandate; approve a commit of the mandate alone, or of the mandate and tests that lie nowhere else");
@@ -363,28 +366,26 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         }
     }
 
-    // A name that a glob reads otherwise than git does is no test for this rule: a glob reads \ as /, and a line break in a name (LF, CR,
-    // U+0085, U+2028, U+2029) ends what ** takes, so src/** would not take src/evil<U+2028>x.test.ts while **/*.test.ts does.
+    // A name that a glob or a file system may read as another name is no test for this rule. A glob reads \ as /, and a line break in a name
+    // ends what ** takes, so src/** would not take src/evil<U+2028>x.test.ts while **/*.test.ts does. A file system that ignores letter
+    // case reads the long s (U+017F) as s, drops a soft hyphen (U+00AD) and thousands of other characters that are not shown, and reads
+    // one written form of a letter as another. No list of those is whole, so only a name of plain ASCII (U+0020 to U+007E, without \) is
+    // one this rule reads as every file system does, but for its letter case.
     private static boolean plain(String path) {
         for (int i = 0; i < path.length(); i++) {
             char c = path.charAt(i);
-            if (c == '\\' || Character.isISOControl(c) || c == '\u2028' || c == '\u2029') return false;
+            if (c < ' ' || c > '~' || c == '\\') return false;
         }
         return true;
     }
 
-    // Letters as a file system that ignores letter case reads them: to upper case and back, so that the long s (U+017F) and the dotless i (U+0131),
-    // which have no lower-case form of their own, are the s and the i they become there.
-    private static String fold(String text) {
-        return text.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
-    }
-
     // A locked file of paths.test under a path of the protected files or of the files to ask about (.agent/src/test/X.java is a file of the
     // kit, .claude/skills/__tests__/SKILL.md an agent skill) is never a test for this rule, in any letter case, whatever the base branch keeps.
+    // The name is plain ASCII here, so lower case is all a file system that ignores letter case makes of it.
     private static boolean kept(String path, Ground g) {
-        String folded = fold(path);
+        String lower = path.toLowerCase(Locale.ROOT);
         for (String glob : g.kept()) {
-            if (sdlc.util.Glob.any(List.of(glob), path) || sdlc.util.Glob.any(List.of(fold(glob)), folded)) return true;
+            if (sdlc.util.Glob.any(List.of(glob), path) || sdlc.util.Glob.any(List.of(glob.toLowerCase(Locale.ROOT)), lower)) return true;
         }
         return false;
     }
@@ -396,10 +397,10 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     // link and a file the glob names by its name say nothing. A glob that takes the path only when letter case is ignored takes it for
     // good: on a file system that ignores case SRC/MAIN is src/main.
     private static boolean claimed(String path, Ground g, BaseFiles base) {
-        String folded = fold(path);
+        String lower = path.toLowerCase(Locale.ROOT);
         for (String glob : g.code()) {
             List<String> one = List.of(glob);
-            if (sdlc.util.Glob.any(one, path) ? !among(one, path, g, base) : sdlc.util.Glob.any(List.of(fold(glob)), folded)) return true;
+            if (sdlc.util.Glob.any(one, path) ? !among(one, path, g, base) : sdlc.util.Glob.any(List.of(glob.toLowerCase(Locale.ROOT)), lower)) return true;
         }
         return false;
     }

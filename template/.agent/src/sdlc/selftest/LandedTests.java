@@ -142,7 +142,12 @@ final class LandedTests {
 
         branch(repo, "h");
         mandate(repo, "h", keep);
-        write(repo, FORGED_FILE, "forged\n");
+        try {
+            write(repo, FORGED_FILE, "forged\n");
+            at.put("forged name", "made");
+        } catch (java.nio.file.InvalidPathException e) {
+            System.out.println("  (landed: this system makes no file whose name holds a line break, as Windows, so the check of a forged file name is not made)");
+        }
         commit(repo, "mandate h");
         git(repo, "switch", "-q", "main");
         git(repo, "merge", "-q", "--no-ff", "-m", "Merge h` | x\n# FORGED SUBJECT", "h");
@@ -227,7 +232,9 @@ final class LandedTests {
         Path inside = repo.resolve("in-link");
         Files.createSymbolicLink(inside, records);
         r = landed(ENV, Map.of("records", inside.resolve(".").toString()));
-        check("landed: a records folder through a link inside the checkout is not read", code == 0 && r.contains("a link inside the checkout, so no record was read"));
+        // Windows reads in-link\. as in-link itself, so there the folder is a link of its own; either way no record is read.
+        check("landed: a records folder through a link inside the checkout is not read", code == 0 && (r.contains("a link inside the checkout, so no record was read")
+                || java.io.File.separatorChar == '\\' && r.contains(": the folder is a link, so no record was read")));
         Files.delete(inside);
         Path file = away.resolve("report.md");
         String said = landed(ENV, Map.of("out", file.toString()));
@@ -366,8 +373,8 @@ final class LandedTests {
         put(records, "forged", Map.of("mandate", "h", "mandateBlob", blob(repo, "forged", "h"), "approval", approvalOf("unknown", 103.0, FORGED_LOGIN, rev(repo, "h"))));
         String r = landed(ENV, Map.of("records", records.toString(), "since", at.get("base")));
         List<String> lines = List.of(r.split("\n"));
-        check("landed: a forged file name is printed in a code span on its line", about(r, "forged").contains("``docs/x`?# FORGED HEADING |.md``")
-                && lines.stream().noneMatch(l -> l.startsWith("# FORGED")));
+        check("landed: a forged file name is printed in a code span on its line", !at.containsKey("forged name")
+                || about(r, "forged").contains("``docs/x`?# FORGED HEADING |.md``") && lines.stream().noneMatch(l -> l.startsWith("# FORGED")));
         check("landed: a forged login is printed in a code span on its line", about(r, "forged").contains("by ``lead`?## Covered by everyone``")
                 && lines.stream().noneMatch(l -> l.startsWith("## Covered")));
         check("landed: a subject is the first line of the message only, in a code span", about(r, "forged").startsWith("- " + brief(at.get("forged")) + " ``Merge h` | x``, tree ")
@@ -645,9 +652,12 @@ final class LandedTests {
     }
 
     private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
+        // a name of its own for the commits and merges it makes: a machine with no git identity (the tool's image) has none to lend
+        String[] who = {"-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false"};
+        String[] cmd = new String[args.length + 1 + who.length];
         cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
+        System.arraycopy(who, 0, cmd, 1, who.length);
+        System.arraycopy(args, 0, cmd, 1 + who.length, args.length);
         Proc p = Proc.run(repo, cmd);
         if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }

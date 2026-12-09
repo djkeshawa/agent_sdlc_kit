@@ -747,6 +747,25 @@ public final class VitestStart {
         return null;
     }
 
+    // A line with the copy's paths as the repository's. On Windows the copy's folder comes written natively (Node, tsconfck) or with / (Vite):
+    // either, followed by a separator, is taken off and the rest of that path is written with /. Where nothing follows the folder, it is "the copy".
+    public static String asRepository(String line, String copy, char separator) {
+        if (separator == '/') return line.replace(copy + "/", "").replace(copy, "the copy");
+        String either = "(?:" + Pattern.quote(copy) + "|" + Pattern.quote(copy.replace(separator, '/')) + ")";
+        java.util.regex.Matcher m = Pattern.compile(either + "(?:(?:" + Pattern.quote(String.valueOf(separator)) + "|/)([^\\s'\"]*))?").matcher(line);
+        return m.replaceAll(r -> java.util.regex.Matcher.quoteReplacement(r.group(1) == null ? "the copy" : r.group(1).replace(separator, '/')));
+    }
+
+    private static final Pattern POSIX_QUOTED = Pattern.compile("'(/[^']+)'"), WINDOWS_QUOTED = Pattern.compile("'((?:[A-Za-z]:[\\\\/]|[\\\\/]{2}[^\\\\/'])[^']*)'");
+
+    // The paths a message of Node's quotes that are absolute by their shape: /x; on Windows C:\x, C:/x or \\server\share.
+    public static List<String> quotedPaths(String message, boolean windows) {
+        List<String> out = new ArrayList<>();
+        java.util.regex.Matcher m = (windows ? WINDOWS_QUOTED : POSIX_QUOTED).matcher(message);
+        while (m.find()) out.add(m.group(1));
+        return out;
+    }
+
     // Why Node, given these NODE_OPTIONS, may run code before the check's hook, or null. Node splits them on spaces and reads quotes and backslashes;
     // this check reads no quote, no backslash and no control character, and passes the options it lets through to Node as they are.
     public static String nodeOptions(String options) {
@@ -1203,16 +1222,20 @@ public final class VitestStart {
 
         // A line of Vitest's or Vite's, with the copy's paths as the repository's.
         private String ours(String line) {
-            return line.replace(pure + "/", "").replace(pure.toString(), "the copy");
+            return asRepository(line, pure.toString(), java.io.File.separatorChar);
         }
 
         // The files Node could not find on the way, as the copy has them: a package of the repository whose entry the commit does not hold.
         private String missed() {
             Set<String> files = new TreeSet<>();
             for (String message : missing) {
-                java.util.regex.Matcher m = Pattern.compile("'(/[^']+)'").matcher(message);
-                while (m.find()) {
-                    Path p = existing(Path.of(m.group(1)).normalize());
+                for (String quoted : quotedPaths(message, java.io.File.separatorChar == '\\')) {
+                    Path p;
+                    try {
+                        p = existing(Path.of(quoted).normalize());
+                    } catch (java.nio.file.InvalidPathException e) {
+                        continue;
+                    }
                     if (p.startsWith(pure) && !installed(pure.relativize(p))) files.add(pure.relativize(p).toString().replace('\\', '/'));
                 }
             }
