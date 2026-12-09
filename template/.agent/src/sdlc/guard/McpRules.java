@@ -39,13 +39,13 @@ public final class McpRules {
             boolean joined = i > 0 && (words.get(i - 1).equals("or") || words.get(i - 1).equals("and"));
             if (verb && (actions.isEmpty() || joined)) actions.add(w);
         }
-        if (actions.isEmpty()) return Decision.ask("`" + tool + "` is an MCP action the guard does not recognise as a read. Approve only if it changes nothing.");
+        if (actions.isEmpty()) return Decision.ask("`" + sdlc.util.SafeOut.oneLine(tool) + "` is an MCP action the guard does not recognise as a read. Approve only if it changes nothing.");
         if (actions.stream().anyMatch(WRITE_VERBS::contains)) return deny(tool);
         return Decision.allow();
     }
 
     private static Decision deny(String tool) {
-        return Decision.deny("`" + tool + "` writes to an external system. Agents read through MCP and write through the audited tool, "
+        return Decision.deny("`" + sdlc.util.SafeOut.oneLine(tool) + "` writes to an external system. Agents read through MCP and write through the audited tool, "
                 + "e.g. java .agent/Sdlc.java jira comment <KEY> --file <file>, or gh pr create for pull requests.");
     }
 

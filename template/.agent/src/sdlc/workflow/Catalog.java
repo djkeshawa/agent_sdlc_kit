@@ -66,6 +66,8 @@ public final class Catalog {
     private static String read(Path f) {
         try {
             return Files.readString(f);
+        } catch (java.nio.charset.MalformedInputException e) {
+            throw new UsageException(Ctx.rel(f) + " is not valid: it is not UTF-8 text: save it as UTF-8");
         } catch (IOException e) {
             throw new UsageException("cannot read " + f + ": " + e.getMessage());
         }
@@ -73,12 +75,12 @@ public final class Catalog {
 
     @SuppressWarnings("unchecked")
     void add(String text, String repo, boolean self, Path apiBase) {
-        for (String doc : documents(text)) {
+        for (Yaml.Document doc : Yaml.documents(text)) {
             Object root;
             try {
                 root = Yaml.parse(doc);
             } catch (RuntimeException e) {
-                problems.add((repo.isBlank() ? "catalog-info.yaml" : repo) + ": " + e.getMessage());
+                problems.add((repo.isBlank() ? Ctx.rel(file()) : repo + "/" + Ctx.cfg.str("catalog.file", "catalog-info.yaml")) + ": " + e.getMessage());
                 continue;
             }
             if (!(root instanceof Map<?, ?> m) || m.isEmpty()) continue;
@@ -104,21 +106,6 @@ public final class Catalog {
                 if (a != null && a.component().isBlank()) apis.put(api, new Api(a.name(), a.type(), comp.name(), a.definition(), a.localCopy()));
             }
         }
-    }
-
-    static List<String> documents(String text) {
-        List<String> out = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        for (String line : text.replace("\r\n", "\n").split("\n", -1)) {
-            if (line.strip().equals("---")) {
-                out.add(cur.toString());
-                cur.setLength(0);
-            } else {
-                cur.append(line).append('\n');
-            }
-        }
-        out.add(cur.toString());
-        return out;
     }
 
     private static String definition(Object def) {
@@ -205,10 +192,10 @@ public final class Catalog {
         List<String> p = checkProblems();
         if (p.isEmpty()) {
             Component s = load().self();
-            System.out.println("catalog-info.yaml OK: component " + s.name() + ", owns " + s.owns() + ", provides " + s.providesApis() + ", consumes " + s.consumesApis());
+            System.out.println(Ctx.rel(file()) + " OK: component " + s.name() + ", owns " + s.owns() + ", provides " + s.providesApis() + ", consumes " + s.consumesApis());
             return 0;
         }
-        p.forEach(x -> System.out.println("PROBLEM " + x));
+        p.forEach(x -> System.out.println("PROBLEM " + sdlc.util.SafeOut.clean(x)));
         return 1;
     }
 
@@ -255,9 +242,12 @@ public final class Catalog {
         for (String repo : repos) {
             String name = local.getOrDefault(repo, "");
             Path clone = name.isBlank() ? null : Ctx.work("repos", name);
-            String text = readRepoFile(repo, clone, Ctx.cfg.str("catalog.file", "catalog-info.yaml"));
+            String catalogFile = Ctx.cfg.str("catalog.file", "catalog-info.yaml");
+            List<String> notText = new ArrayList<>();
+            String text = readRepoFile(repo, clone, catalogFile, notText);
             if (text == null) {
-                System.out.println("- " + repo + ": no catalog-info.yaml");
+                System.out.println("- " + sdlc.util.SafeOut.clean(repo) + ": " + (notText.isEmpty() ? "no " + sdlc.util.SafeOut.clean(catalogFile) : "not read"));
+                notText.forEach(x -> System.out.println("  PROBLEM " + sdlc.util.SafeOut.clean(x)));
                 continue;
             }
             Catalog one = new Catalog();
@@ -269,31 +259,44 @@ public final class Catalog {
             int defs = 0;
             for (Api a : one.apis.values()) {
                 if (a.definition().isBlank()) continue;
-                String spec = readRepoFile(repo, clone, a.definition());
+                String spec = readRepoFile(repo, clone, a.definition(), notText);
                 if (spec == null) continue;
                 Store.writeText(a.localCopy(), spec);
                 defs++;
             }
-            String edges = readRepoFile(repo, clone, EDGES_FILE);
+            String edges = readRepoFile(repo, clone, EDGES_FILE, notText);
             if (edges != null) Store.writeText(dir().resolve("edges").resolve(file + ".json"), edges);
             System.out.println("- " + repo + ": " + (comp == null ? "no Component" : "component " + comp.name()) + ", " + defs + " API definition(s)" + (edges == null ? "" : ", scanned edges"));
+            one.problems.forEach(x -> System.out.println("  PROBLEM " + sdlc.util.SafeOut.clean(x)));
+            notText.forEach(x -> System.out.println("  PROBLEM " + sdlc.util.SafeOut.clean(x)));
             ok++;
         }
         System.out.println(ok + " of " + repos.size() + " repositories synced into " + Ctx.rel(dir()) + ". Next: java .agent/Sdlc.java catalog graph");
         return 0;
     }
 
-    private static String readRepoFile(String repo, Path clone, String path) {
+    // A file of another repository, from its local clone or else from GitHub, or null when it has none. A file that is
+    // not UTF-8 is null too, and a line in notText says so: it is not read with signs replaced.
+    private static String readRepoFile(String repo, Path clone, String path, List<String> notText) {
+        byte[] bytes;
         if (clone != null && Files.isRegularFile(clone.resolve(path))) {
             try {
-                return Files.readString(clone.resolve(path));
+                bytes = Files.readAllBytes(clone.resolve(path));
             } catch (IOException e) {
                 return null;
             }
+        } else {
+            try {
+                bytes = GitHub.file(repo, path);
+            } catch (RuntimeException e) {
+                return null;
+            }
+            if (bytes == null) return null;
         }
         try {
-            return GitHub.file(repo, path);
-        } catch (RuntimeException e) {
+            return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            notText.add(repo + "/" + path + ": it is not UTF-8 text, so it is not read: save it as UTF-8");
             return null;
         }
     }

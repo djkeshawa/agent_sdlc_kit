@@ -148,7 +148,8 @@ for old, new in [("url: https://yourcompany.atlassian.net\n", "url: %s\n" % base
                  ("url: https://jenkins.yourcompany.com", "url: %s" % base), ("url: https://sonar.yourcompany.com", "url: %s" % base),
                  ("projectKey: com.yourcompany:payments-service", "projectKey: acme:payments"),
                  ("    testDesign: []\n    lld: []\n    solution: []\n  botAccounts: []", "    testDesign: [qe-lead-1]\n    lld: [tech-lead-1]\n    solution: [architect-1]\n  botAccounts: [bot-1]"),
-                 ("tools: [copilot] ", "tools: [copilot, claude, codex]"), ("pollSeconds: 30", "pollSeconds: 10")]:
+                 ("tools: [copilot] ", "tools: [copilot, claude, codex]"), ("pollSeconds: 30", "pollSeconds: 10"),
+                 ("time: {maxMinutes: 0}", "time: {maxMinutes: 600}")]:
     assert old in yml, old
     yml = yml.replace(old, new, 1)
 yml += "\nbuild:\n  verify: sh build.sh\n"
@@ -327,6 +328,15 @@ check("code edit before task start is refused", d == "deny")
 code, out = sdlc("task", "start", T1)
 st = state()
 check("task start: Jira task and story In Progress", code == 0 and st["issues"][T1]["status"] == "In Progress" and st["issues"]["PAY-100"]["status"] == "In Progress", out)
+TIME = re.compile(r"Time budget: time used: (\d+) min, left: (\d+) min of 600 \(since ")
+m = TIME.search(out)
+check("time budget: task start starts the clock and shows the time used and left", m and int(m.group(1)) + int(m.group(2)) == 600
+      and "startedAt" in json.loads((PROJ / ".sdlc/PAY-100/state.json").read_text()).get("timeBudget", {}), out)
+code, out = sdlc("status")
+check("time budget: status shows the time used and left", code == 0 and TIME.search(out), out)
+code, out = run("sh", ".agent/bin/sdlc", "hook", "session-start", "--for", "claude", inp="{}")
+check("time budget: the session-start hook gives the agent the time used and left",
+      code == 0 and any(TIME.search(json.loads(ln)["hookSpecificOutput"]["additionalContext"]) for ln in out.splitlines() if ln.startswith("{")), out)
 check("edit outside the task scope refused", hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/payments/refund/api/X.java")})[0] == "deny")
 check("edit of a guardrail file refused", hook("replace_string_in_file", {"filePath": str(PROJ / ".agent/sdlc.yml")})[0] == "deny")
 check("shell write outside scope refused", bash("echo x > src/main/java/com/acme/payments/App.java")[0] == "deny")

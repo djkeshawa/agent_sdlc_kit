@@ -139,6 +139,8 @@ public final class Hooks {
             } catch (java.io.IOException ignored) {
             }
         }
+        String time = sdlc.workflow.TimeBudget.hookNote(Instant.now());
+        if (!time.isEmpty()) notes.add(time);
         if (notes.isEmpty()) return 0;
         String text = String.join("\n", notes);
         System.out.println(Json.write(format.context("PostToolUse", text)));

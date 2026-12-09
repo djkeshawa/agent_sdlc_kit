@@ -40,6 +40,9 @@ public final class EnvRules {
         if (PROGRAM_VAR.matcher(name).matches() && !GitRules.harmlessProgram(value)) {
             return Decision.deny("`" + name + "` makes git run `" + ShellRules.brief(value) + "`, a program the guard cannot check.");
         }
+        if (name.equals("GIT_ALLOW_PROTOCOL") && java.util.Arrays.stream(value.split(":")).anyMatch(p -> p.strip().equalsIgnoreCase("ext"))) {
+            return Decision.deny("`GIT_ALLOW_PROTOCOL` with `ext` lets a remote address of the form ext::<command> run that command, which the guard cannot check.");
+        }
         if (INJECT_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
         }
@@ -56,7 +59,7 @@ public final class EnvRules {
             return Decision.ask("`" + name + "` sends the tools' network traffic through `" + ShellRules.brief(value) + "`. Approve only if that is your company's proxy.");
         }
         if (name.equalsIgnoreCase("PATH") && writablePathEntry(value) != null) {
-            return Decision.ask("`PATH` puts `" + writablePathEntry(value) + "` first, a folder agents can write to: `git`, `mvn` or `java` could then be another program. "
+            return Decision.ask("`PATH` puts `" + sdlc.util.SafeOut.oneLine(writablePathEntry(value)) + "` first, a folder agents can write to: `git`, `mvn` or `java` could then be another program. "
                     + "Approve only if you know what is in it.");
         }
         return null;

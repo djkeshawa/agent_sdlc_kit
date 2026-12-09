@@ -36,10 +36,13 @@ public final class SelfTest {
                     "commit", "-q", "-m", "chore(PROJ-1): selftest fixture");
             Ctx.init(tmp);
             ParsingTests.run();
+            YamlTests.run();
             JavaGuardTests.run(tmp);
             NodeGuardTests.run(tmp);
+            MustPassTests.run(savedRoot);
             TextTests.run();
             WorkflowTests.run(tmp);
+            RoundTests.run();
             MultiRepoTests.run(tmp);
             TrustTests.run();
             CheckTests.run();
@@ -59,6 +62,10 @@ public final class SelfTest {
             VitestStartTests.run();
             SettingsTests.run();
             ConfigApplyTests.run();
+            LineBreakNameTests.run();
+            QuotedNameTests.run();
+            GitNameTests.run();
+            TimeBudgetTests.run();
             PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {

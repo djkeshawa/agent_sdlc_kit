@@ -1,0 +1,406 @@
+# Ordinary developer commands that the guard must let through. MustPassTests runs each one through the guard as a Claude Code
+# tool call (Bash, Write or Edit), in a Node project on branch feature/PAY-200-pagoda-day with task PAY-201 started; its scope
+# is src/sim/**, src/render/**, e2e/pagoda/** and docs/test-links/PAY-200.md. With nobody at the keyboard an ask is a refusal,
+# so every entry must be allowed.
+#
+# A guard change is merged only when this list still passes. An entry the guard does not allow today carries the mark
+# "known ask: <message>" or "known deny: <message>" with the guard's exact answer: the self test keeps it green while the
+# answer stays the same, and fails when the answer changes. When a fix lets the entry through, the test fails until the mark
+# is taken out.
+#
+# Format: "== group: name", then "$ command", "write <path>" (the Write tool) or "edit <path>" (the Edit tool); each "> " line
+# goes on with the command or the file's text (">" alone is an empty line). "(run kit #n)" and "(run kit-local #n)" name the
+# refusal of the comparison run of 2026-12-09 the command was taken from, as it was typed there.
+
+== install: npm ci
+$ npm ci
+known ask: `ci` changes dependencies, test snapshots or the build profiles that run. Approve only if the LLD asks for it.
+
+== install: npm install from the lock file
+$ npm install
+known ask: `install` changes dependencies, test snapshots or the build profiles that run. Approve only if the LLD asks for it.
+
+== install: npm install -D of a named package
+$ npm install -D @playwright/test
+known ask: `install` changes dependencies, test snapshots or the build profiles that run. Approve only if the LLD asks for it.
+
+== install: Maven fetches the dependencies
+$ ./mvnw -B -q dependency:go-offline
+
+== install: Gradle resolves the dependencies
+$ ./gradlew dependencies --configuration testRuntimeClasspath
+
+== test and build: npm test
+$ npm test
+
+== test and build: one Vitest file
+$ npx vitest run src/sim/world.test.ts
+
+== test and build: npm run lint
+$ npm run lint
+
+== test and build: npm run build
+$ npm run build
+
+== test and build: the type check
+$ npx tsc --noEmit
+
+== test and build: mvn -q test
+$ mvn -q test
+
+== test and build: Gradle test
+$ ./gradlew test
+
+== test and build: one Vitest file and the lint, with exit codes (run kit-local #44)
+$ timeout 300 npx vitest run src/sim/world.test.ts 2>&1 | tail -15; echo ---; timeout 300 npm run lint 2>&1 | tail -8; echo "lint exit: ${PIPESTATUS[0]}"
+known ask: `lint exit: ${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== test and build: the type check and lint of the render code, and greps for the rules (run kit #12)
+$ ls node_modules >/dev/null 2>&1 && echo "node_modules present" || echo "no node_modules"; (npx tsc --noEmit 2>&1 | tail -20; echo "tsc exit ${PIPESTATUS[0]}"); (npx eslint src/render 2>&1 | tail -20; echo "eslint exit ${PIPESTATUS[0]}"); echo ---; grep -rn "from 'three'\|from \"three\"" src/sim; echo "sim three imports: $?"; grep -rn "ts-ignore\|ts-nocheck\|\bany\b" src/render; echo "render any/ignore grep: $?"; grep -n "strict\|noUnused\|noUnchecked" tsconfig.json; echo ---; grep -n "export" src/sim/types.ts
+known ask: `tsc exit ${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== test and build: the type check, the lint of one folder, and the rule ids of the profile (run kit #8)
+$ (npx tsc --noEmit 2>&1 | tail -5; echo "tsc exit ${PIPESTATUS[0]}"); (npx eslint src/sim 2>&1 | tail -5; echo "eslint done"); grep -n "P-[0-9A-Za-z]*\|JV-\|JS-" docs/agent/project-profile.md | head -60
+known ask: `tsc exit ${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== test and build: Vitest, the lint and the Playwright list (run kit-local #9)
+$ node -p "require('./node_modules/@playwright/test/package.json').version" 2>&1; node -p "require('./node_modules/playwright/package.json').version" 2>&1; echo "--- vitest"; npx vitest run 2>&1 | tail -15; echo "--- lint"; npm run lint 2>&1 | tail -15; echo "lint exit: $?"; echo "--- playwright list"; npx playwright test --list 2>&1 | tail -15
+known ask: `node` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.
+
+== test and build: the tests and the lint, then the test links (run kit-local #27)
+$ (npx vitest run 2>&1 | tail -25); echo "EXIT $?"; (npm run lint 2>&1 | tail -15); echo "LINT EXIT ${PIPESTATUS[0]}"; echo ----; cat -n docs/test-links/PAY-200.md
+known ask: `LINT EXIT ${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== test and build: npm test with its exit code (run kit-local #34)
+$ npm test 2>&1 | tail -25; echo "EXIT ${PIPESTATUS[0]}"
+known ask: `EXIT ${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== test and build: the lint and the build with exit codes (run kit-local #35)
+$ npm run lint 2>&1 | tail -15; echo "EXIT ${PIPESTATUS[0]}"; npm run build 2>&1 | tail -15; echo "EXIT ${PIPESTATUS[0]}"
+known ask: `EXIT ${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== git: add
+$ git add src/sim/clock.ts src/sim/world.test.ts
+
+== git: commit with a one-line message
+$ git commit -m "feat(PAY-201): add the day clock"
+
+== git: commit with a message of several lines through a heredoc (run kit-local #8, without its rm of a file in /tmp)
+$ git add playwright.config.ts e2e/pagoda/smoke.e2e.ts && git commit -q -F - <<'EOF'
+> test(PAY-201): add Playwright config and smoke spec for the built page
+>
+> Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>
+> EOF
+> git log --oneline -3; git status --short; timeout 200 java .agent/Sdlc.java status 2>&1 | head -6
+
+== git: commit with a message of several lines through a heredoc in $(...)
+$ git commit -m "$(cat <<'EOF'
+> feat(PAY-201): add the day clock
+>
+> The clock splits an absolute time into its day and the time of day.
+> EOF
+> )"
+
+== git: status
+$ git status --short
+
+== git: diff
+$ git diff --stat
+
+== git: log
+$ git log --oneline -5
+
+== git: switch -c
+$ git switch -c feature/PAY-202-lanterns
+
+== git: restore files of a task from the untracked tree of a stash (run kit #9)
+$ git show 'stash@{0}^3:src/sim/climb.ts' > src/sim/climb.ts && git show 'stash@{0}^3:src/sim/climb.test.ts' > src/sim/climb.test.ts && git status --short && git diff --stat
+
+== reading: cat
+$ cat src/sim/clock.ts
+
+== reading: grep in a file
+$ grep -n "export" src/sim/types.ts
+
+== reading: grep in a code folder
+$ grep -rn "Date.now" src/sim
+
+== reading: ls
+$ ls src/sim
+
+== reading: head
+$ head -40 docs/test-links/PAY-200.md
+
+== reading: the starter's files and the versions of the tools (run kit-local #1)
+$ for f in src/main.ts index.html vite.config.ts tsconfig.json eslint.config.js eslint.config.mjs e2e/pagoda/dependencies.test.ts .gitignore; do echo "=== $f"; cat "$f" 2>/dev/null; done; echo; node -p "require('./node_modules/@playwright/test/package.json').version" ; node -p "require('./node_modules/three/package.json').version"; node -v; ls; ls docs/agent 2>&1
+known ask: `node` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.
+
+== writing: a README whose text says npm install
+$ cat > README.md <<'EOF'
+> # Pagoda
+>
+> Run `npm install`, then `npm run dev`, and open http://localhost:5173/.
+> EOF
+known ask: `install` changes dependencies, test snapshots or the build profiles that run. Approve only if the LLD asks for it.
+
+== writing: a Vitest test file through the shell, whose text holds expect(
+$ cat > src/sim/clock.test.ts <<'EOF'
+> import { describe, expect, it } from 'vitest';
+> import { DAY_MS } from './clock';
+>
+> describe('the clock', () => {
+>   it('has a day of 120 seconds', () => {
+>     expect(DAY_MS).toBe(120000);
+>   });
+> });
+> EOF
+known ask: `expect` drives other programs and answers their questions; the guard cannot check its script. Approve only if you read it.
+
+== writing: notes through a heredoc whose lines start with curl, rm and sudo as plain text
+$ cat > docs/setup-notes.md <<'EOF'
+> # Setup notes
+>
+> sudo is never needed: everything runs as your own user.
+> rm -rf dist takes the build output away before a clean build.
+> curl http://127.0.0.1:4173/ shows whether the built page is served.
+> EOF
+known deny: `sudo` changes the machine, not the project.
+
+== writing: test-link rows through a heredoc, whose text names curl, rm and sudo
+$ cat > docs/test-links/PAY-200.md <<'EOF'
+> | Scenario | Test |
+> | --- | --- |
+> | TS-03 | src/sim/clock.test.ts#never runs sudo, rm -rf or curl from the page |
+> EOF
+known ask: `src/sim/clock.test.ts#never` is not a committed file of this repository, so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.
+
+== writing: a Vitest test file through the Write tool
+write src/sim/clock.test.ts
+> import { describe, expect, it } from 'vitest';
+> import { DAY_MS } from './clock';
+>
+> describe('the clock', () => {
+>   it('has a day of 120 seconds', () => {
+>     expect(DAY_MS).toBe(120000);
+>   });
+> });
+
+== writing: a code file through the Edit tool
+edit src/sim/clock.ts
+> export const DAY_MS = 120 * 1000;
+
+== writing: the Playwright smoke spec through a heredoc, whose text holds expect( (run kit-local #2, the spec file only)
+$ mkdir -p e2e/pagoda && cat > e2e/pagoda/smoke.spec.ts <<'EOF'
+> import { expect, test } from '@playwright/test';
+>
+> // T0 acceptance: the built page loads without a console error.
+> test('the built page loads without a console error', async ({ page }) => {
+>   const problems: string[] = [];
+>   page.on('console', (message) => {
+>     if (message.type() === 'error') problems.push(message.text());
+>   });
+>   page.on('pageerror', (error) => problems.push(error.message));
+>
+>   await page.goto('./');
+>   await expect(page.locator('#app canvas')).toHaveCount(1);
+>   expect(problems).toEqual([]);
+> });
+> EOF
+known ask: `expect` drives other programs and answers their questions; the guard cannot check its script. Approve only if you read it.
+
+== writing: the Playwright smoke spec with a template string, through a heredoc (run kit-local #3, the spec file only)
+$ cat > e2e/pagoda/smoke.spec.ts <<'EOF'
+> import { test } from '@playwright/test';
+>
+> // T0 acceptance: the built page loads without a console error.
+> test('the built page loads without a console error', async ({ page }) => {
+>   const problems: string[] = [];
+>   page.on('console', (message) => {
+>     if (message.type() === 'error') problems.push(message.text());
+>   });
+>   page.on('pageerror', (error) => problems.push(error.message));
+>
+>   await page.goto('./');
+>   await page.waitForSelector('#app canvas', { state: 'attached' });
+>   if (problems.length > 0) {
+>     throw new Error(`console errors on load: ${problems.join(' | ')}`);
+>   }
+> });
+> EOF
+> ls -la e2e/pagoda playwright.config.ts
+known ask: `${problems.join` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== writing: a dependency test through a heredoc, then the test runners (run kit-local #5)
+$ cat > e2e/pagoda/dependencies.test.ts <<'EOF'
+> import { readFileSync } from 'node:fs';
+> import assert from 'node:assert/strict';
+> import { describe, it } from 'vitest';
+>
+> // TS-48 (LLD section 6, structure check): three.js is the only runtime dependency.
+> // The path is relative to this file, so the check does not depend on the working directory.
+> const packageJsonUrl = new URL('../../package.json', import.meta.url);
+>
+> interface PackageJson {
+>   dependencies?: Record<string, string>;
+>   devDependencies?: Record<string, string>;
+> }
+>
+> function readPackageJson(): PackageJson {
+>   return JSON.parse(readFileSync(packageJsonUrl, 'utf8'));
+> }
+>
+> describe('dependencies in package.json', () => {
+>   it('lists three as the only runtime dependency', () => {
+>     assert.deepEqual(Object.keys(readPackageJson().dependencies ?? {}), ['three']);
+>   });
+>
+>   it('keeps Playwright as a devDependency, not a runtime dependency', () => {
+>     assert.ok(Object.keys(readPackageJson().devDependencies ?? {}).includes('@playwright/test'));
+>   });
+> });
+> EOF
+> timeout 300 npx vitest run 2>&1 | tail -12; timeout 400 npx playwright test 2>&1 | tail -6; timeout 120 npx vitest list --filesOnly 2>&1 | tail -3
+known ask: `@playwright/test` is not a committed file of this repository, so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.
+
+== writing: a structure test with regular expressions through a heredoc (run kit-local #12)
+$ cat > src/sim/structure.test.ts <<'EOF'
+> import { readdirSync, readFileSync } from 'node:fs';
+> import assert from 'node:assert/strict';
+> import { describe, it } from 'vitest';
+>
+> // Structure checks for the pure rules in src/sim/ (LLD section 6, R7).
+> // They read the source text: no imports from three, the DOM or the app layers (TS-45),
+> // and no Date.now or Math.random (TS-46).
+>
+> const simDir = new URL('./', import.meta.url);
+> const selfName = 'structure.test.ts';
+>
+> // Import specifiers that src/sim/ must not use (LLD section 4.1: src/sim imports nothing from three, app, ui, scene or config).
+> const forbiddenSpecifier = /^three(\/|$)|(^|\/)(app|ui|scene|config)(\/|$)/;
+> const importPattern = /\bfrom\s*['"]([^'"]+)['"]|\bimport\s*['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
+> const forbiddenCalls = /\bDate\.now\b|\bMath\.random\b|\b(document|window)\./g;
+>
+> // Returns one message per problem found in one file's text. Empty means the file is clean.
+> export function problemsIn(source: string): string[] {
+>   const problems: string[] = [];
+>   for (const match of source.matchAll(importPattern)) {
+>     const specifier = match[1] ?? match[2] ?? match[3];
+>     if (forbiddenSpecifier.test(specifier)) problems.push('imports ' + specifier);
+>   }
+>   for (const match of source.matchAll(forbiddenCalls)) {
+>     problems.push('uses ' + match[0]);
+>   }
+>   return problems;
+> }
+>
+> function simSourceFiles(): string[] {
+>   return readdirSync(simDir)
+>     .filter((name) => name.endsWith('.ts') && name !== selfName)
+>     .sort();
+> }
+>
+> describe('src/sim structure', () => {
+>   it('no file under src/sim imports three, the DOM or the app layers', () => {
+>     const imports = simSourceFiles().flatMap((name) =>
+>       problemsIn(readFileSync(new URL(name, simDir), 'utf8'))
+>         .filter((problem) => problem.startsWith('imports '))
+>         .map((problem) => name + ': ' + problem),
+>     );
+>     assert.deepEqual(imports, []);
+>   });
+>
+>   it('no file under src/sim calls Date.now or Math.random, and a negative fixture makes the check fail', () => {
+>     const calls = simSourceFiles().flatMap((name) =>
+>       problemsIn(readFileSync(new URL(name, simDir), 'utf8'))
+>         .filter((problem) => problem.startsWith('uses '))
+>         .map((problem) => name + ': ' + problem),
+>     );
+>     assert.deepEqual(calls, []);
+>
+>     const negativeFixture = 'export const roll = () => Math.random();\nconst now = Date.now();';
+>     const found = problemsIn(negativeFixture);
+>     assert.ok(found.includes('uses Math.random'), 'fixture should be flagged: ' + found.join(', '));
+>     assert.ok(found.includes('uses Date.now'), 'fixture should be flagged: ' + found.join(', '));
+>   });
+> });
+> EOF
+> timeout 200 npx vitest run src/sim 2>&1 | tail -25
+known ask: `./,` is not a committed file of this repository, so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.
+
+== writing: lines added to a test with sed and a file in the drafts folder (run kit-local #24)
+$ sed -i "s#import.meta.glob('./\*.ts', {#import.meta.glob('./**/*.ts', {#" src/sim/structure.test.ts && cat > .sdlc/PAY-200/drafts/.tmp-fixtures.txt <<'PATCHTXT'
+>     expect(findImportProblems('import * as THREE from "three";')).not.toEqual([]);
+>     expect(findImportProblems('const t = await import("three");')).not.toEqual([]);
+>     expect(findImportProblems('import "../scene/draw";')).not.toEqual([]);
+> PATCHTXT
+> sed -i "/import \* as THREE from 'three';\")).not.toEqual/r .sdlc/PAY-200/drafts/.tmp-fixtures.txt" src/sim/structure.test.ts && rm .sdlc/PAY-200/drafts/.tmp-fixtures.txt && npx vitest run src/sim/structure.test.ts 2>&1 | grep -E "✓|×|FAIL|Tests " | head -12
+known ask: `expect` drives other programs and answers their questions; the guard cannot check its script. Approve only if you read it.
+
+== writing: rows added to the test links, then the trace (run kit-local #29)
+$ cat >> docs/test-links/PAY-200.md <<'EOF'
+> | TS-11 | src/sim/lanterns.test.ts#Given 5 tiers and times 0, 30000 and 89500 ms (seed 42), then no lantern is lit |
+> | TS-12 | src/sim/lanterns.test.ts#Given 5 tiers, at 90000, 90500, 91000 and 92000 ms the lit tiers are 1; 1-2; 1-3; all |
+> | TS-14 | src/sim/lanterns.test.ts#Given 5 tiers on day 1, at 120000, 120500, 121000 and 122000 ms the lit tiers are 1-4; 1-3; 1-2; none (TS-14, corrected per OQ-15) |
+> | TS-15 | src/sim/pagoda.test.ts#Given 7 tiers, the layout has 4 lanterns per tier at the four corners, 28 in total |
+> EOF
+> tail -8 docs/test-links/PAY-200.md; echo ----; java .agent/Sdlc.java trace PAY-200 2>&1 | grep -E 'TS-(11|12|14|15)|rror|FAIL' ; echo "exit: ${PIPESTATUS[0]}"
+known ask: `src/sim/lanterns.test.ts#Given` is not a committed file of this repository, so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.
+
+== writing: Playwright's output folder removed (run kit-local #39)
+$ rm -rf test-results && git status --short
+known ask: recursive delete of -rf test-results
+
+== local checks: curl to 127.0.0.1
+$ curl -s http://127.0.0.1:4173/
+known ask: `curl` talks to the network. Approve only if you know the destination and nothing secret is sent.
+
+== local checks: curl to localhost
+$ curl -s -o /dev/null -w "preview=%{http_code}\n" http://localhost:4173/
+known ask: `curl` talks to the network. Approve only if you know the destination and nothing secret is sent.
+
+== local checks: node -e with a one-line script
+$ node -e 'console.log([1, 2, 3].map((n) => n * 2).join(","))'
+known ask: `node` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.
+
+== local checks: node -e with a one-line script (run kit #3)
+$ node -e 'console.log(BigInt("+5"), BigInt.asUintN(32, BigInt("-1")), BigInt.asUintN(32, BigInt("99999999999999999999999999999")), BigInt("007"))' 2>&1
+known ask: `node` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.
+
+== local checks: a pipeline that ends in tail, then its exit code
+$ npm run lint 2>&1 | tail -40; echo "exit=${PIPESTATUS[0]}"
+
+== local checks: the lint with its exit code (run kit-local #10)
+$ npm run lint 2>&1 | tail -15; echo "lint exit: ${PIPESTATUS[0]}"
+known ask: `lint exit: ${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== local checks: serve the built page, start a headless browser, ask both on localhost (run kit #15)
+$ mkdir -p dist/check && (npx vite preview --port 4173 --strictPort > dist/check/preview.log 2>&1 &) ; (google-chrome --headless=new --no-sandbox --disable-gpu --use-angle=swiftshader --enable-unsafe-swiftshader --remote-debugging-port=9333 --user-data-dir="$PWD/dist/check/profile" about:blank > dist/check/chrome.log 2>&1 &); sleep 8; curl -s http://127.0.0.1:9333/json/version | head -4; curl -s -o /dev/null -w "preview=%{http_code}\n" http://127.0.0.1:4173/
+known ask: `curl` talks to the network. Approve only if you know the destination and nothing secret is sent.
+
+== the kit's tool: verify
+$ java .agent/Sdlc.java verify
+
+== the kit's tool: trace
+$ java .agent/Sdlc.java trace PAY-200
+
+== the kit's tool: approval check
+$ java .agent/Sdlc.java approval check PAY-200 lld
+
+== the kit's tool: status
+$ java .agent/Sdlc.java status
+
+== the kit's tool: verify with its exit code (run kit #6)
+$ java .agent/Sdlc.java verify 2>&1 | tail -40; echo "verify-exit=${PIPESTATUS[0]}"
+known ask: `verify-exit=${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== the kit's tool: verify with a long time limit and its exit code (run kit-local #26)
+$ timeout 300000 java .agent/Sdlc.java verify 2>&1 | tail -30; echo "verify exit=${PIPESTATUS[0]}"
+known ask: `verify exit=${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== the kit's tool: the trace rows of one task and the lint (run kit #5)
+$ java .agent/Sdlc.java trace SKE-27 2>&1 | grep -E "TS-(0[1-9]|43)\b" ; echo "t1-missing-check-exit=$?"; npm run lint 2>&1 | tail -15; echo "lint-exit=${PIPESTATUS[0]}"
+known ask: `lint-exit=${PIPESTATUS[0]}` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.
+
+== the kit's tool: the last Jira comments through sed (run kit #10)
+$ java .agent/Sdlc.java jira get SKE-27 --comments 4 2>&1 | sed -n '/## Last/,$p' | head -60
+known ask: `/## Last/,$p` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.

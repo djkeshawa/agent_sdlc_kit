@@ -1,0 +1,239 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import sdlc.cli.Hooks;
+import sdlc.core.Config;
+import sdlc.core.Ctx;
+import sdlc.core.Work;
+import sdlc.guard.Decision;
+import sdlc.util.Proc;
+
+// Ordinary developer commands that the guard must let through (must-pass.txt). Each goes through the guard as a Claude Code
+// tool call in a Node project with a task started. An entry marked known is a false alarm of today's guard: it must still get
+// the answer written in its mark, and a guard that allows it fails here until the mark is taken out.
+final class MustPassTests {
+    private MustPassTests() {}
+
+    static final String LIST = ".agent/src/sdlc/selftest/must-pass.txt";
+    static final String STORY = "PAY-200", TASK = "PAY-201";
+    static final List<String> SCOPE = List.of("src/sim/**", "src/render/**", "e2e/pagoda/**", "docs/test-links/PAY-200.md");
+
+    record Entry(String name, String tool, String path, String text, String known) {}
+
+    record Parsed(List<Entry> entries, List<String> problems) {}
+
+    static void run(Path kit) throws IOException {
+        judging();
+        Path list = kit.resolve(LIST);
+        if (!Files.isRegularFile(list)) {
+            System.out.println("(must-pass list skipped: " + LIST + " is not in this copy of the tool)");
+            return;
+        }
+        Parsed parsed = parse(Files.readString(list));
+        check("must-pass list: every line is read" + (parsed.problems().isEmpty() ? "" : ": " + parsed.problems()), parsed.problems().isEmpty());
+        check("must-pass list: it holds at least 30 ordinary commands (" + parsed.entries().size() + ")", parsed.entries().size() >= 30);
+        Path savedRoot = Ctx.root;
+        Config savedCfg = Ctx.cfg;
+        Path repo = Files.createTempDirectory("sdlc-mustpass").toRealPath();
+        try {
+            project(repo);
+            int ask = 0, deny = 0;
+            List<String> threw = new ArrayList<>();
+            for (Entry e : parsed.entries()) {
+                String fault;
+                try {
+                    fault = fault(e, Hooks.decide(e.tool(), args(repo, e), repo));
+                } catch (RuntimeException x) {
+                    // The guard itself fails on the entry (seen on Windows: text of a heredoc such as "//" read as a path). For an entry already
+                    // marked as a false alarm that is the same fault in another shape, and the fix of the mark removes it; for any other it fails.
+                    threw.add(e.name() + " (" + x + ")");
+                    fault = e.known() == null ? "the guard throws " + x : null;
+                }
+                check("must-pass: " + e.name() + (fault == null ? "" : ": " + fault), fault == null);
+                if (e.known() != null && e.known().startsWith("ask: ")) ask++;
+                if (e.known() != null && e.known().startsWith("deny: ")) deny++;
+            }
+            System.out.println("must-pass list: " + parsed.entries().size() + " ordinary commands, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
+            if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
+        } finally {
+            Ctx.root = savedRoot;
+            Ctx.cfg = savedCfg;
+            delete(repo);
+        }
+    }
+
+    // null when the guard's answer is what the entry asks for; else what is wrong.
+    static String fault(Entry e, Decision d) {
+        String said = d.kind().name().toLowerCase(Locale.ROOT) + ": " + d.reason();
+        if (e.known() == null) return d.kind() == Decision.Kind.ALLOW ? null : "not allowed, the guard answers " + said;
+        if (d.kind() == Decision.Kind.ALLOW) return "marked as a known false alarm, but the guard now allows it: take the mark out";
+        return said.equals(e.known()) ? null : "marked known as \"" + e.known() + "\", but the guard now answers \"" + said + "\"";
+    }
+
+    // == group: name, then one of "$ command", "write path", "edit path"; "> " lines go on with the text (">" alone is an empty line);
+    // "known ask: message" or "known deny: message" marks a false alarm of today's guard. Lines with # and empty lines between entries are skipped.
+    static Parsed parse(String text) {
+        List<Entry> entries = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        String name = null, tool = null, path = null, known = null;
+        StringBuilder body = null;
+        String[] lines = text.replace("\r\n", "\n").split("\n", -1);
+        for (int i = 0; i <= lines.length; i++) {
+            String line = i < lines.length ? lines[i] : "== end";
+            if (line.startsWith("== ")) {
+                if (name != null) {
+                    if (tool == null) problems.add("entry \"" + name + "\" has no command");
+                    else entries.add(new Entry(name, tool, path, body.toString(), known));
+                }
+                name = line.substring(3).strip();
+                tool = path = known = null;
+                body = null;
+            } else if (line.isBlank() || line.startsWith("#")) {
+                continue;
+            } else if (name == null) {
+                problems.add("line " + (i + 1) + ": text before the first entry");
+            } else if (line.equals(">") || line.startsWith("> ")) {
+                if (body == null || known != null) problems.add("line " + (i + 1) + ": a \"> \" line that goes on with no command");
+                else body.append('\n').append(line.length() > 1 ? line.substring(2) : "");
+            } else if (line.startsWith("known ask: ") || line.startsWith("known deny: ")) {
+                if (tool == null || known != null) problems.add("line " + (i + 1) + ": a mark with no command, or a second mark");
+                known = line.substring(6);
+            } else if (tool == null && (line.startsWith("$ ") || line.startsWith("write ") || line.startsWith("edit "))) {
+                tool = line.startsWith("$ ") ? "Bash" : line.startsWith("write ") ? "Write" : "Edit";
+                String rest = line.substring(line.indexOf(' ') + 1);
+                if (tool.equals("Bash")) body = new StringBuilder(rest);
+                else {
+                    path = rest;
+                    body = new StringBuilder();
+                }
+            } else {
+                problems.add("line " + (i + 1) + ": not a line of the list: " + line);
+            }
+        }
+        List<Entry> out = new ArrayList<>();
+        for (Entry e : entries) out.add(e.tool().equals("Bash") ? e : new Entry(e.name(), e.tool(), e.path(), e.text().isEmpty() ? "" : e.text().substring(1), e.known()));
+        return new Parsed(out, problems);
+    }
+
+    static Map<String, Object> args(Path repo, Entry e) {
+        Map<String, Object> a = new LinkedHashMap<>();
+        switch (e.tool()) {
+            case "Bash" -> {
+                a.put("command", e.text());
+                a.put("description", e.name());
+            }
+            case "Write" -> {
+                a.put("file_path", repo + "/" + e.path());
+                a.put("content", e.text());
+            }
+            default -> {
+                a.put("file_path", repo + "/" + e.path());
+                a.put("old_string", "export");
+                a.put("new_string", e.text());
+            }
+        }
+        return a;
+    }
+
+    private static void judging() {
+        Entry open = new Entry("x", "Bash", null, "npm test", null), asks = new Entry("x", "Bash", null, "npm ci", "ask: why");
+        Decision allow = Decision.allow(), ask = new Decision(Decision.Kind.ASK, "why"), deny = Decision.deny("why");
+        check("must-pass judge: an entry with no mark that the guard allows passes", fault(open, allow) == null);
+        check("must-pass judge: an entry with no mark that the guard asks about fails, since an ask refuses when nobody is there",
+                fault(open, ask) != null && fault(open, ask).contains("ask: why"));
+        check("must-pass judge: an entry with no mark that the guard refuses fails", fault(open, deny) != null && fault(open, deny).contains("deny: why"));
+        check("must-pass judge: a known false alarm that still gets its answer passes", fault(asks, ask) == null);
+        check("must-pass judge: a known false alarm that the guard now allows fails, so the mark is taken out", fault(asks, allow) != null);
+        check("must-pass judge: a known ask that turns into a refusal or another message fails",
+                fault(asks, deny) != null && fault(asks, new Decision(Decision.Kind.ASK, "other")) != null);
+        Parsed p = parse("# notes\n== git: a commit\n$ git commit -F - <<'EOF'\n> subject\n>\n> body\n> EOF\nknown ask: the reason\n\n== write: a test\nwrite src/a.test.ts\n> expect(1)\n");
+        check("must-pass list format: a command goes on over its > lines, an empty > line is an empty line, a mark is kept",
+                p.problems().isEmpty() && p.entries().size() == 2 && p.entries().get(0).text().equals("git commit -F - <<'EOF'\nsubject\n\nbody\nEOF")
+                        && "ask: the reason".equals(p.entries().get(0).known()) && p.entries().get(1).tool().equals("Write")
+                        && p.entries().get(1).path().equals("src/a.test.ts") && p.entries().get(1).text().equals("expect(1)"));
+        check("must-pass list format: a line it does not know, an entry with no command and a stray mark are problems",
+                parse("== a\nrun npm test\n").problems().size() == 2 && parse("== a\nknown ask: x\n").problems().size() == 2
+                        && parse("== a\r\n$ npm test\r\n").problems().isEmpty() && parse("== a\r\n$ npm test\r\n").entries().get(0).text().equals("npm test"));
+    }
+
+    // A Node project like the one of the comparison run: a feature branch, task PAY-201 started, the usual files committed.
+    private static void project(Path repo) throws IOException {
+        write(repo, ".agent/sdlc.yml", "stack: node\njira:\n  projectKeys: [PAY, SKE]\n");
+        write(repo, ".agent/local.env", "JIRA_TOKEN=selftest-not-a-token\n");
+        write(repo, "AGENTS.md", "# rules\n");
+        write(repo, ".gitignore", "node_modules/\ndist/\ntest-results/\n");
+        write(repo, "package.json", "{\"name\":\"pagoda\",\"private\":true,\"type\":\"module\",\"scripts\":{\"dev\":\"vite\",\"build\":\"tsc && vite build\","
+                + "\"lint\":\"tsc --noEmit && eslint .\",\"test\":\"vitest run\"},\"dependencies\":{\"three\":\"^0.170.0\"},"
+                + "\"devDependencies\":{\"@playwright/test\":\"^1.49.0\",\"eslint\":\"^9.0.0\",\"typescript\":\"^5.6.0\",\"vite\":\"^6.0.0\",\"vitest\":\"^3.0.0\"}}\n");
+        write(repo, "package-lock.json", "{\"name\":\"pagoda\",\"lockfileVersion\":3}\n");
+        write(repo, "tsconfig.json", "{\"compilerOptions\":{\"strict\":true,\"noEmit\":true}}\n");
+        write(repo, "vite.config.ts", "export default {};\n");
+        write(repo, "eslint.config.js", "export default [];\n");
+        write(repo, "playwright.config.ts", "export default {};\n");
+        write(repo, "index.html", "<div id=\"app\"></div>\n");
+        write(repo, "README.md", "# Pagoda\n");
+        write(repo, "src/main.ts", "export {};\n");
+        write(repo, "src/sim/types.ts", "export type Tier = number;\n");
+        write(repo, "src/sim/clock.ts", "export const DAY_MS = 120000;\n");
+        write(repo, "src/sim/world.test.ts", "import { it } from 'vitest';\nit('runs', () => {});\n");
+        write(repo, "src/render/pagoda.ts", "export {};\n");
+        write(repo, "src/ui/panel.ts", "export {};\n");
+        write(repo, "e2e/pagoda/dependencies.test.ts", "export {};\n");
+        write(repo, "docs/test-links/PAY-200.md", "| Scenario | Test |\n| --- | --- |\n");
+        write(repo, "docs/agent/project-profile.md", "# Profile\n");
+        write(repo, "pom.xml", "<project/>\n");
+        write(repo, "mvnw", "#!/bin/sh\n");
+        write(repo, "build.gradle", "plugins { id 'java' }\n");
+        write(repo, "gradlew", "#!/bin/sh\n");
+        git(repo, "init", "-q", "-b", "develop");
+        git(repo, "add", "-A");
+        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                "commit", "-q", "-m", "chore(PAY-200): the starter project");
+        git(repo, "switch", "-q", "-c", "feature/PAY-200-pagoda-day");
+        for (String bin : List.of("eslint", "playwright", "tsc", "vite", "vitest")) write(repo, "node_modules/.bin/" + bin, "");
+        Files.createDirectories(repo.resolve(".sdlc/" + STORY + "/drafts"));
+        Ctx.init(repo);
+        Map<String, Object> state = Work.state(STORY);
+        Map<String, Object> t = Work.taskState(state, TASK);
+        t.put("id", "T1");
+        t.put("status", "started");
+        t.put("scope", SCOPE);
+        Work.save(STORY, state);
+        Work.setCurrent(STORY, TASK);
+    }
+
+    private static void write(Path repo, String rel, String text) throws IOException {
+        Path f = repo.resolve(rel);
+        sdlc.util.Fs.makeParent(f);
+        Files.writeString(f, text);
+    }
+
+    private static void git(Path repo, String... args) {
+        String[] cmd = new String[args.length + 1];
+        cmd[0] = "git";
+        System.arraycopy(args, 0, cmd, 1, args.length);
+        Proc p = Proc.run(repo, cmd);
+        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
+    }
+
+    private static void delete(Path dir) throws IOException {
+        try (Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.deleteIfExists(p);
+            }
+        }
+    }
+}

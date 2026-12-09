@@ -31,6 +31,8 @@ public final class ShellWords {
             if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '\'') {
                 i = ansiC(line, i + 2, w); // $'...': the shell decodes \x2e, \056, ... before running the command
                 inWord = true;
+            } else if (c == '\\' && i + 1 < line.length() && line.charAt(i + 1) == '\n') {
+                i++; // a backslash at the end of a line joins the next line to it: the shell drops both
             } else if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '"') {
                 inWord = true;
             } else if (c == '\'') {
@@ -42,6 +44,10 @@ public final class ShellWords {
             } else if (c == '"') {
                 int j = i + 1;
                 while (j < line.length() && line.charAt(j) != '"') {
+                    if (line.charAt(j) == '\\' && j + 1 < line.length() && line.charAt(j + 1) == '\n') {
+                        j += 2;
+                        continue;
+                    }
                     if (line.charAt(j) == '\\' && j + 1 < line.length()) j++;
                     w.append(line.charAt(j));
                     j++;
@@ -95,46 +101,76 @@ public final class ShellWords {
         return out;
     }
 
+    // $'...' as bash 5 reads it: the text ends at the first quote no backslash escapes, and its escapes give bytes. A NUL byte ends
+    // the text there; a byte that is no part of UTF-8 becomes a control character (0x80 to 0x9F; \x85 stays NEL), so a name
+    // with such a byte is refused as a name with a control character.
     private static int ansiC(String line, int j, StringBuilder w) {
-        while (j < line.length() && line.charAt(j) != '\'') {
-            char d = line.charAt(j);
-            if (d != '\\' || j + 1 >= line.length()) {
-                w.append(d);
-                j++;
+        int end = j;
+        while (end < line.length() && line.charAt(end) != '\'') end += line.charAt(end) == '\\' ? 2 : 1;
+        end = Math.min(end, line.length());
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        String s = line.substring(j, end);
+        for (int i = 0; i < s.length(); i++) {
+            char d = s.charAt(i);
+            if (d != '\\' || i + 1 == s.length()) {
+                int cp = s.codePointAt(i);
+                out.writeBytes(new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                i += Character.charCount(cp) - 1;
                 continue;
             }
-            char e = line.charAt(++j);
-            int k = j + 1;
-            switch (e) {
-                case 'n' -> w.append('\n');
-                case 't' -> w.append('\t');
-                case 'r' -> w.append('\r');
-                case 'a' -> w.append('\u0007');
-                case 'b' -> w.append('\b');
-                case 'f' -> w.append('\f');
-                case 'v' -> w.append('\u000b');
-                case 'e', 'E' -> w.append('\u001b');
-                case 'x', 'u', 'U' -> {
-                    int max = e == 'x' ? 2 : e == 'u' ? 4 : 8;
-                    while (k < line.length() && k < j + 1 + max && Character.digit(line.charAt(k), 16) >= 0) k++;
-                    if (k > j + 1) {
-                        w.appendCodePoint(Integer.parseInt(line.substring(j + 1, k), 16));
-                        j = k - 1;
-                    } else {
-                        w.append('\\').append(e);
-                    }
+            char e = s.charAt(++i);
+            int simple = "abeEfnrtv\\'\"?".indexOf(e);
+            int k = i + 1;
+            if (simple >= 0) {
+                out.write(new byte[] {7, 8, 27, 27, 12, 10, 13, 9, 11, '\\', '\'', '"', '?'}[simple]);
+            } else if (e >= '0' && e <= '7') {
+                k = i;
+                while (k < s.length() && k < i + 3 && s.charAt(k) >= '0' && s.charAt(k) <= '7') k++;
+                out.write(Integer.parseInt(s.substring(i, k), 8) & 0xff);
+                i = k - 1;
+            } else if (e == 'x' && k < s.length() && s.charAt(k) == '{') { // \x{HEX}: every hex digit, cut to one byte; the } is optional, no digit is a NUL
+                int v = 0;
+                for (k++; k < s.length() && hex(s.charAt(k)) >= 0; k++) v = (v << 4 | hex(s.charAt(k))) & 0xff;
+                if (k < s.length() && s.charAt(k) == '}') k++;
+                out.write(v);
+                i = k - 1;
+            } else if (e == 'x' || e == 'u' || e == 'U') {
+                int max = e == 'x' ? 2 : e == 'u' ? 4 : 8;
+                while (k < s.length() && k < i + 1 + max && hex(s.charAt(k)) >= 0) k++;
+                if (k == i + 1) {
+                    out.write('\\');
+                    out.write(e);
+                    continue;
                 }
-                case '0', '1', '2', '3', '4', '5', '6', '7' -> {
-                    k = j;
-                    while (k < line.length() && k < j + 3 && line.charAt(k) >= '0' && line.charAt(k) <= '7') k++;
-                    w.append((char) Integer.parseInt(line.substring(j, k), 8));
-                    j = k - 1;
-                }
-                default -> w.append(e);
+                long v = Long.parseLong(s.substring(i + 1, k), 16);
+                i = k - 1;
+                if (e == 'x' || v < 0x80) out.write((int) v & 0xff);
+                else if (v > Character.MAX_CODE_POINT || v >= 0xD800 && v <= 0xDFFF) out.write(0x80); // bash writes bytes that are no UTF-8: read as a control character, refused
+                else out.writeBytes(new String(Character.toChars((int) v)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            } else if (e == 'c' && i + 1 < s.length()) { // \cX is X & 0x1f (\c? is DEL) on the first byte of X; \c\\ takes both backslashes
+                int cp = s.codePointAt(++i);
+                byte[] b = new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if (cp == '\\' && i + 1 < s.length() && s.charAt(i + 1) == '\\') i++;
+                else i += Character.charCount(cp) - 1;
+                out.write(cp == '?' ? 0x7f : b[0] & 0x1f);
+                out.write(b, 1, b.length - 1);
+            } else { // bash keeps the backslash of an escape it does not know
+                int cp = s.codePointAt(i);
+                out.write('\\');
+                out.writeBytes(new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                i += Character.charCount(cp) - 1;
             }
-            j++;
         }
-        return j;
+        byte[] bytes = out.toByteArray();
+        int nul = 0;
+        while (nul < bytes.length && bytes[nul] != 0) nul++;
+        w.append(GitQuote.name(java.util.Arrays.copyOf(bytes, nul)));
+        return end;
+    }
+
+    // An ASCII hex digit, as bash's ISXDIGIT: Character.digit would also take other scripts' digits
+    private static int hex(char c) {
+        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
     }
 
     public static List<String> braces(String word) {

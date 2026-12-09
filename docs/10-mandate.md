@@ -581,6 +581,19 @@ sides by count (a source of rows, in the code or in what it imports, gave it mor
 as for any file; a pure move is not. A test file moved and edited on the way is a deleted file and an added one,
 whose tests are new.
 
+A test counts as approved with the mandate where the file it is said of is a locked file, and as
+written with the change otherwise. The tests of an abstract test class of the change run in the
+classes that extend it and are said of their files (see
+[Abstract test classes](09-check.md#abstract-test-classes)). Such a test was written in the abstract
+file, with the change: it counts as written with the change, also where the mandate locks the file
+it is said of, which the change did not touch
+(`src/test/java/demo/ACalcTest.java  halves: fails before, passes after (a test written with the change)`).
+Where the check did not judge them all (the files of the change fail it already, a class file was not
+read, or looking for them failed), each line it gives for that under Not checked is a detail line of
+the change's own tests. A scenario in an abstract
+test file is not followed into those classes: it is not found among the tests that ran, and the
+line of the scenarios is `unknown`.
+
 A test that throws before the change, the same exception in every run, and passes after it
 counts as one that fails before and passes after. The line says how many of them failed by an
 exception, and each detail line names the exception, as an exception from another cause (a

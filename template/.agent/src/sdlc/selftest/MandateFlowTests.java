@@ -692,6 +692,47 @@ final class MandateFlowTests {
         }
         check("mandate: a mandate larger than a page is refused for its size", refusal.contains("is larger than 256 KB"));
         Files.delete(repo.resolve("docs/mandates/huge.json"));
+
+        // pass B under a mandate: a test of an abstract test file of the change, judged in a file that extends it, is a test written with the change, though
+        // the mandate locks that file unchanged
+        // the link committed above would make every later change one whose test configuration may have changed
+        Files.deleteIfExists(repo.resolve("tests/linked"));
+        if (!Proc.run(repo, "git", "status", "--porcelain").out().isBlank()) commit(repo, "everything so far");
+        write(repo, "tests/ab/base.t", "abstract\nzero: pass\n");
+        write(repo, "tests/ab/one.t", "extends: tests/ab/base.t\nown: pass\n");
+        commit(repo, "an abstract test file and a file that extends it");
+        String one = Proc.run(repo, "git", "hash-object", "--", "tests/ab/one.t").out().strip();
+        write(repo, "docs/mandates/heir.json", """
+                {
+                  "mandate": "v0",
+                  "id": "heir",
+                  "intent": "The abstract tests grow",
+                  "scope": { "paths": ["prod.txt", "tests/ab/**"] },
+                  "oracle": { "scenarios": ["tests/ab/one.t"], "locked": { "tests/ab/one.t": "%s" } }
+                }
+                """.formatted(one));
+        write(repo, "prod.txt", Files.readString(repo.resolve("prod.txt")) + "grown\n");
+        write(repo, "tests/ab/base.t", "abstract\nzero: pass\nhalves: needs grown\n");
+        String heir = report(Map.of("mandate", "heir", "selftest-runner", "true", "runs", "1"));
+        check("mandate: a test that fails before and passes after in a file that extends an abstract test file of the change is graded as written with the change, "
+                + "never as approved with the mandate, though the mandate locks that file", heir.contains("tests/ab/one.t  halves: fails before, passes after (a test written with the change)")
+                && heir.contains("(0 approved with the mandate, 1 written with the change)") && !heir.contains("(a test approved with the mandate)"));
+        Check.throwAt("discovery");
+        String failed;
+        try {
+            failed = report(Map.of("mandate", "heir", "selftest-runner", "true", "runs", "1"));
+        } finally {
+            Check.throwAt(null);
+        }
+        check("mandate: a line that pass B judged nothing is shown under the change's own tests",
+                failed.contains("the test files that extend an abstract test file of the change: not judged, as looking for them failed (StackOverflowError)") && !failed.contains("halves"));
+        write(repo, "tests/ab/base.t", "abstract\nchooses\nzero: pass\nhalves: needs grown\n");
+        String chosen = report(Map.of("mandate", "heir", "selftest-runner", "true", "runs", "1"));
+        check("mandate: where the build may choose its test classes itself, the file that extends the abstract file is not judged, so nothing of it is graded, and "
+                + "the abstract file is counted among the change's tests that could not be judged, as on main", !chosen.contains("halves") && !chosen.contains("tests/ab/one.t")
+                && chosen.contains("the change's own tests: 0 fail before it and pass after it") && chosen.contains("1 of the change's tests could not be judged"));
+        git(repo, "reset", "-q", "--hard");
+        git(repo, "clean", "-qfd");
     }
 
     private static int code;

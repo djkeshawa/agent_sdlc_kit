@@ -1,6 +1,7 @@
 package sdlc.guard;
 
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -9,6 +10,7 @@ import java.util.regex.Pattern;
 
 import sdlc.core.Work;
 import sdlc.util.Glob;
+import sdlc.util.SafeOut;
 
 final class RunRules {
     private static final Set<String> SHELLS = Set.of("bash", "sh", "zsh", "dash", "ksh");
@@ -189,6 +191,8 @@ final class RunRules {
         String why;
         if (rel.startsWith("..")) {
             why = "is outside the repository";
+        } else if (SafeOut.breaksLine(rel)) {
+            why = "has a line break or a control character in its name (shown as ?)";
         } else {
             if (Files.isDirectory(g.root.resolve(rel)) || ShellRules.BUILD_OUTPUT.matcher(rel).matches() && !rel.startsWith(".sdlc/")) return Decision.allow();
             Work.Task task = g.task();
@@ -197,7 +201,7 @@ final class RunRules {
             else if (g.repo.changedSinceHead(rel) && (task == null || !Glob.any(task.scope(), rel))) why = "was changed outside the task scope";
             else return Decision.allow();
         }
-        return Decision.ask("`" + word + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.");
+        return Decision.ask("`" + SafeOut.oneLine(word) + "` " + why + ", so nobody has reviewed what it runs (it could read secrets or edit files the guard protects). Approve only if you read it.");
     }
 
     Decision packageRunner(ShellCommand c) {
@@ -225,9 +229,17 @@ final class RunRules {
         if (pkg == null) return null;
         String scoped = pkg.startsWith("@") ? pkg.substring(pkg.indexOf('/') + 1) : pkg;
         String bin = scoped.indexOf('@') > 0 ? scoped.substring(0, scoped.indexOf('@')) : scoped;
-        boolean local = !bin.contains("/") && g.folders.bases().stream().map(b -> b.resolve("node_modules/.bin"))
-                .anyMatch(bins -> Files.exists(bins.resolve(bin)) || Files.exists(bins.resolve(bin + ".cmd")));
+        boolean local = !bin.contains("/") && installed(bin);
         if (!download && local) return null;
-        return Decision.ask("`" + name + " " + pkg + "` downloads and runs a package that is not installed in this project. Approve only if you know the package.");
+        return Decision.ask("`" + name + " " + SafeOut.oneLine(pkg) + "` downloads and runs a package that is not installed in this project. Approve only if you know the package.");
+    }
+
+    private boolean installed(String bin) {
+        try {
+            return g.folders.bases().stream().map(b -> b.resolve("node_modules/.bin"))
+                    .anyMatch(bins -> Files.exists(bins.resolve(bin)) || Files.exists(bins.resolve(bin + ".cmd")));
+        } catch (InvalidPathException e) { // a name Windows holds no file of, as one with a line break: no such package is installed
+            return false;
+        }
     }
 }

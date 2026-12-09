@@ -21,33 +21,62 @@ public final class Config {
 
     // The checkout's own rules are not valid: its message is the whole line for a person, with the file and what is wrong in it.
     // A line break the file puts in a value is shown as ?, so the file cannot add a line that reads like one of the tool's.
+    // The file to fix and its line (0 when no line is named) are kept apart from the message, which holds text of the file.
+    // reason: what is wrong, without the file's name in front.
     public static final class Invalid extends IllegalArgumentException {
         private static final long serialVersionUID = 1L;
+        public final String file;
+        public final int line;
+        public final String reason;
 
-        Invalid(String message) {
-            super(String.valueOf(message).replace('\r', '?').replace('\n', '?'));
+        Invalid(String file, int line, String message, String reason) {
+            super(oneLine(message));
+            this.file = file;
+            this.line = line;
+            this.reason = oneLine(reason);
+        }
+
+        private static String oneLine(String s) {
+            return String.valueOf(s).replace('\r', '?').replace('\n', '?');
         }
     }
+
+    private static final java.util.regex.Pattern YAML_LINE = java.util.regex.Pattern.compile("^YAML line (\\d{1,9}): ");
 
     static Config load(Path file) throws IOException {
         Map<String, Object> user = layer(file);
         Map<String, Object> org = layer(file.resolveSibling("org.yml"));
         try {
             return fromLayers(org, user);
+        } catch (Invalid e) {
+            throw e;
         } catch (IllegalArgumentException e) {
-            throw new Invalid(e.getMessage());
+            throw new Invalid(stackFile(user), 0, e.getMessage(), e.getMessage());
         }
+    }
+
+    // The rules file that names the stack: sdlc.yml when it does, else org.yml.
+    private static String stackFile(Map<String, Object> user) {
+        return named(user.get("stack")) ? ".agent/sdlc.yml" : ".agent/org.yml";
     }
 
     private static Map<String, Object> layer(Path file) throws IOException {
         if (!Files.exists(file)) return new LinkedHashMap<>();
-        String name = String.valueOf(file.getFileName());
         try {
-            return asMap(Yaml.parse(Files.readString(file)), name);
-        } catch (IllegalArgumentException e) {
-            throw new Invalid(".agent/" + name + " is not valid: " + e.getMessage());
+            return layer(Files.readString(file), ".agent/" + file.getFileName());
         } catch (java.nio.charset.CharacterCodingException e) {
-            throw new Invalid(".agent/" + name + " is not valid: it is not UTF-8 text");
+            String name = ".agent/" + file.getFileName();
+            throw new Invalid(name, 0, name + " is not valid: it is not UTF-8 text", "it is not UTF-8 text");
+        }
+    }
+
+    // The text of a rules file; name: its path, as .agent/sdlc.yml.
+    private static Map<String, Object> layer(String text, String name) {
+        try {
+            return asMap(Yaml.parse(text), name.substring(name.lastIndexOf('/') + 1));
+        } catch (IllegalArgumentException e) {
+            java.util.regex.Matcher at = YAML_LINE.matcher(String.valueOf(e.getMessage()));
+            throw new Invalid(name, at.find() ? Integer.parseInt(at.group(1)) : 0, name + " is not valid: " + e.getMessage(), e.getMessage());
         }
     }
 
@@ -57,21 +86,46 @@ public final class Config {
 
     static Config fromLayers(Map<String, Object> org, Map<String, Object> user) {
         Map<String, Object> merged = asMap(Yaml.parse(Defaults.COMMON), "defaults");
-        Object st = user.get("stack") != null ? user.get("stack") : org.get("stack");
-        String stack = st instanceof String s && !s.isBlank() ? s : "java-maven";
-        merge(merged, asMap(Yaml.parse(Defaults.preset(stack)), "preset"));
+        oneStack(user, ".agent/sdlc.yml");
+        oneStack(org, ".agent/org.yml");
+        Object st = named(user.get("stack")) ? user.get("stack") : org.get("stack");
+        String stack = named(st) ? (String) st : "java-maven";
+        merge(merged, asMap(Yaml.parse(Defaults.preset(stack, stackFile(user))), "preset"));
         merge(merged, org);
         merge(merged, user);
+        // the stack shown and used is the one whose preset applies, not an empty stack: of sdlc.yml that left org.yml's
+        merged.put("stack", stack);
         return new Config(merged);
+    }
+
+    // A stack that is named: empty or only blanks (the reader's: space and tab, not U+3000) is no stack.
+    private static boolean named(Object st) {
+        return st instanceof String s && !s.replace(" ", "").replace("\t", "").isEmpty();
+    }
+
+    // stack names the one preset a rules file takes: a list, a map or stack+ (which adds to a list) is refused in either file, even where the other file names the stack.
+    private static void oneStack(Map<String, Object> layer, String file) {
+        Object st = layer.get("stack");
+        String msg = layer.containsKey("stack+") ? "stack+ in " + file + " adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node"
+                : st != null && !(st instanceof String) ? "stack in " + file + " must be one name: java-maven, java-gradle or node" : null;
+        if (msg != null) throw new Invalid(file, 0, msg, msg);
     }
 
     public static Config parseLayers(String orgYaml, String repoYaml) {
         return fromLayers(asMap(Yaml.parse(orgYaml), "org.yml"), asMap(Yaml.parse(repoYaml), "sdlc.yml"));
     }
 
+    // The rules as text, as at the tip of a branch: what is not valid is a Config.Invalid that names its file, sdlc.yml first, as load does.
     public static Config fromText(String orgYaml, String repoYaml) {
-        Map<String, Object> org = orgYaml == null || orgYaml.isBlank() ? new LinkedHashMap<>() : asMap(Yaml.parse(orgYaml), "org.yml");
-        return fromLayers(org, asMap(Yaml.parse(repoYaml), "sdlc.yml"));
+        Map<String, Object> user = layer(repoYaml, ".agent/sdlc.yml");
+        Map<String, Object> org = orgYaml == null ? new LinkedHashMap<>() : layer(orgYaml, ".agent/org.yml");
+        try {
+            return fromLayers(org, user);
+        } catch (Invalid e) {
+            throw e;
+        } catch (IllegalArgumentException e) {
+            throw new Invalid(stackFile(user), 0, e.getMessage(), e.getMessage());
+        }
     }
 
     public static Config parse(String yaml) {
@@ -207,6 +261,7 @@ public final class Config {
         int min = num("loops.review.min", 2), max = num("loops.review.max", 5);
         if (min < 1 || max < min) p.add("loops.review: need 1 <= min <= max");
         if (!str("delivery.qa").matches("auto|always|never")) p.add("delivery.qa must be auto, always or never");
+        if (!str("loops.time.maxMinutes", "0").matches("[0-9]{1,6}")) p.add("loops.time.maxMinutes must be a whole number of minutes, 0 for no time budget");
         for (String re : List.of("git.branchPattern", "git.commitPattern")) {
             try {
                 java.util.regex.Pattern.compile(str(re));

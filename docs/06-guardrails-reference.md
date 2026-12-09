@@ -19,7 +19,8 @@ layer-1 and layer-2 rules (532 checks, with the multi-component ones).
 | Relative paths are read from the folder the shell is in: the hook's `cwd`, a tool call's `workdir`, and every `cd` / `pushd` / `Set-Location` in the line (`cd src/main/java && echo x > A.java` is a code edit). For secrets and guardrail files the same words are also read from the repository root and from every folder the line names, so a subshell or a function cannot hide a `cd`; a path that climbs with `../` is also read as if it came back inside | deny | - | - | - |
 | `cd` into a guardrail folder (`.agent`, `.github`, `.githooks`, `.git`, `.vscode`, `.claude`, `.codex`, `.sdlc` except drafts and inbox) | deny | - | - | - |
 | Symbolic links are followed: a link in a folder agents may write to (`.sdlc/*/drafts`) that leads to code, a guardrail file or a secret is treated as that file, for edits, shell writes and reads | deny | - | - | - |
-| Patches (`git apply`, `git am`, `patch`): every file the patch names is checked like an edit; a patch the guard cannot read needs approval. `--check` / `--stat` are free | deny / ask | pre-push: changed code outside the tasks' paths | - | - |
+| A file name with a line break or another control character (LF, CR, tab, NEL, U+2028, U+2029) is refused: agents never write, create, move or delete such a file, by tools or shell writes, whatever the task, and running such a script needs approval. The name is read as the shell and git read it: `$'a\cJb'`, `$'\x{2e}'` and the other `$'...'` escapes as bash decodes them, a backslash at a line end joins the two lines, and a name git quotes in a patch (`"b/docs/a\nb.md"`, `\163` for `s`) is decoded first. A name whose bytes are not UTF-8 (`$'\xff'`, `"\377"` in a patch, a file named so on disk) counts as one with a control character, and so does a name holding U+FFFD, the sign Java reads such bytes as; `Café.java` in UTF-8 is a plain name. A link to such a name is refused as well. `config apply` and `tests lock` refuse such a file too, and change nothing. check-pr fails only a name the change leaves behind, so a pull request may rename or delete one. A message shows the character as `?` | deny | commit refused (pre-commit, for an added, changed or renamed file) | check-pr: FAIL | - |
+| Patches (`git apply`, `git am`, `patch`): every file the patch names is checked like an edit, as git reads the patch: the `diff --git` line, `---`/`+++`, `rename`/`copy` lines, names in quotes, and `-p`; a patch the guard cannot read needs approval. `--check` / `--stat` are free | deny / ask | pre-push: changed code outside the tasks' paths | - | - |
 | Archives unpacked into the repository (`tar -x`, `unzip`, `7z x`, `jar x`, `cpio -i`), except into build output or the drafts folder | ask | pre-push: changed code outside the tasks' paths | - | - |
 | Build, dependency and schema files (`pom.xml`, `.mvn/`, migrations, lint configs) | ask | - | - | review |
 | No edits on a protected branch | deny | commit refused | - | - |
@@ -43,6 +44,7 @@ layer-1 and layer-2 rules (532 checks, with the multi-component ones).
 | Variables and options that load other code into the tools: `LD_PRELOAD`, `DYLD_*`, `BASH_ENV`; an agent, trust store or proxy setting in `JAVA_TOOL_OPTIONS`, `MAVEN_OPTS`, `GRADLE_OPTS`, ... (`-javaagent`, `-Djavax.net.ssl.*`); `--require` / `--import` in `NODE_OPTIONS`; Java options on the guard's own tool (`java -javaagent:... .agent/Sdlc.java`, `java -cp ... sdlc.Main`) | deny | - | - | - |
 | `PATH` with a folder agents can write to first (inside the repository, a temp folder, a relative folder); `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` | ask | - | - | - |
 | Git pointed somewhere else: pushing to an address instead of a remote (`git push https://...`, `--repo`, `--receive-pack`), `git remote set-url`, `--git-dir` / `--work-tree` / `--exec-path`, `git daemon` | deny | - | - | - |
+| A program of the agent's choosing at the other end of a transfer, which git starts on this machine for a local path or an ssh remote: `--upload-pack`, `--receive-pack`, `--exec` (and any start of their names git takes) on `fetch`, `pull`, `clone`, `ls-remote`, `archive`, `fetch-pack`, `send-pack`, `push`; `git clone -u`; `remote.<name>.uploadpack` / `receivepack` and `protocol.allow` by `-c`; `GIT_ALLOW_PROTOCOL` with `ext` (an `ext::<command>` address runs the command) | deny | - | - | - |
 | `git remote add` / `rename` / `remove`, pushing to a remote other than `origin`, `git worktree add`, and git commands that run a command of the agent's choosing (`git rebase --exec`, `git bisect run`, `git submodule foreach`, `git difftool -x`), `git submodule add`, `git lfs install` | ask | - | - | - |
 | Git aliases: defining one (`git config alias.*`, `git -c alias.*`, config includes) is refused; an existing alias is expanded and checked like the command it runs; shell aliases (`!...`) are refused | deny | - | - | - |
 | Shell spellings that hide a path: `{a,b}` braces, `$'..'` escapes, backslash escapes (`local.e\nv`) and variables set in the same line are expanded before checking; a path built from a variable the guard cannot resolve needs approval | deny / ask | - | - | - |
@@ -102,6 +104,7 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 | Task dependencies (`dependsOn`) approved first | `task start` |
 | Verified build before finishing | Stop hook (up to `guard.maxStopBlocks` times), pre-push hook |
 | Review rounds: report for HEAD, no uncommitted changes, no contradictory or copied report, min..max | `review record`, PR gate |
+| A round on the same commit as the round before it is refused and uses up no round: a review round (except the one confirmation round after an approval while below `loops.review.min`), a failed QA round, a failed CI round | `review record`, `qa record`, `ci wait` |
 | QA passed at HEAD when the test design has integration / contract / e2e scenarios | PR gate |
 | Every scenario linked to a real test | `trace`, PR gate |
 | PR only when all of the above hold | PreToolUse on `gh pr create` |
@@ -141,7 +144,14 @@ GitHub Enterprise and SonarQube servers in read-only mode.
   checks branch, commits, tests and secrets but not scopes or scenario links. Human review of
   the PR is the backstop.
 - **Git hooks run on developer machines**; anyone can skip them with `--no-verify`. CI and
-  branch protection cannot be skipped.
+  branch protection cannot be skipped. The hooks, the stop hook and `analyse` read the names git
+  lists with `-z`, as git holds their bytes, so a credential file, local state or a locked test
+  named `Größe.key` is matched by the same rules as a plain name.
+- **The rules files are read by the kit's own YAML reader.** It reads a part of YAML 1.2 and
+  refuses the rest with the file and the line, so it never reads a value other than a YAML reader
+  would: anchors, aliases and tags, a value in quotes or a `[list]`/`{map}` over more than one
+  line, a tab in the indentation, a carriage return alone, a second document, a key twice, and
+  the escapes and block forms listed in [docs/03](03-configuration.md#the-yaml-the-kit-reads).
 - **The disabled-test check reads text.** The git hook and `check-pr` look for the usual ways of
   writing a skip, a to-do mark or a focus on the lines a change adds. That catches mistakes and
   plain attempts, not a switch written so that it does not read as one, and not an empty test.

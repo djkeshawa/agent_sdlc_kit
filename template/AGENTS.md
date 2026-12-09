@@ -32,3 +32,6 @@ Codex (`.codex/agents`) by `java .agent/Sdlc.java config apply`.
   through `java .agent/Sdlc.java`.
 - Commits: `type(KEY-123): summary`. Before finishing: `java .agent/Sdlc.java verify`.
 - Report honestly: what changed, the exact verify result, what is not done or not verified.
+- Time: with a budget (`loops.time.maxMinutes`), `status` and `task start` print
+  `time used: X min, left: Y min`. Trust that line, not your own guess of the time. When
+  `task start` refuses because the budget is spent, finish the task already started, then hand over.

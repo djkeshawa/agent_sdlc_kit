@@ -25,6 +25,52 @@ Globs: `*` matches inside one folder, `**` across folders; `{a,b}` alternatives.
 Agents cannot edit this file (the hook refuses it) and CODEOWNERS makes a tech lead review
 human changes. Secrets never go here: they go in `.agent/local.env` ([docs/02 step 4](02-setup.md#step-4-tokens-in-agentlocalenv)).
 
+### The YAML the kit reads
+
+The kit reads `sdlc.yml`, `org.yml` and the other YAML it is given (the LLD's task block,
+contracts, the catalog) with a reader of its own. For every file it either reads the same values
+a YAML 1.2 reader reads, or it refuses the file with its line: `.agent/sdlc.yml is not valid: YAML
+line N: ...`. It never reads a different value. Every value is text; `~`, `null` and an empty
+value are null.
+
+It reads:
+
+- `key: value` maps and `- item` lists by indentation, a list or a map right after `- `
+  (`- name: x`), and keys in quotes (`"on": x`);
+- plain values, `'single'` (`''` is a quote) and `"double"` quotes with every YAML escape
+  (`\n`, `\t`, `\"`, `\\`, `\x41`, `\u00e9`, `\U0001F600`, `\ `, `\/`, `\N`, `\_`, `\L`, `\P`, ...);
+- `[a, b]` and `{k: v}` on one line, nested; a key alone in a map (`{name, uses: x}`) has no value;
+- blocks `|`, `|-`, `|+`, `>`, `>-`, `>+` (folded the YAML way);
+- `# comments` after a blank, a leading `---`, and `...` at the end (a blank and a comment may
+  follow either). A file that is empty or only `---` reads as an empty map, where YAML reads null.
+- lines that end with LF or with CR LF.
+
+Its blanks are the space and the tab, as in YAML: a sign such as U+3000 or U+00A0 is text, so a line
+that starts with one and a `#` is no comment.
+
+It refuses, naming the line: anchors (`&a`), aliases (`*a`) and tags (`!t`, `!!str`); a value in
+quotes, a `[list]` or a `{map}` that goes on over more than one line; a plain value continued on the
+next line; a tab anywhere but in a value in quotes, in a `|` or `>` block, at the end of a line or
+before its comment, also one that YAML reads inside a plain value or after its colon (`k: a<tab>b`,
+`k:<tab>v`: write `k: "a\tb"`); a carriage return alone, NEL, LS, PS, other control characters,
+U+FFFE and U+FFFF (a sign past U+FFFF, such as an emoji or a rare CJK sign, is text: most CJK is
+below U+FFFF); a directive (`%YAML`, `%TAG`), a second document or text after `...`; a key twice in
+one map (`1`, `0x1`, `0o1` and `1.0`, `.inf` and `+.INF`, `true` and `True` count as the same key,
+and numbers are compared as a reader of doubles compares them, so `9007199254740993` and
+`9007199254740992` are one key); an empty key, also in quotes (`"": x`), a key that reads as null, a
+key over 1024 signs (in a block map counted as written, quotes too), `<<`, `? ` keys and keys that
+are a list or a map; in a `{map}`, a `[list]` or a `{map}` right after the colon of a key not in
+quotes (`{a:[b]}`, which YAML does not read: write `{a: [b]}`); in a `[list]` or `{map}`, a key not
+in quotes with its colon right before `,` or `}` (`{a:}`: write `{a: }`) and a value or key not in
+quotes that starts with `?` (`[?x]`: write `["?x"]`), as YAML readers read these differently; lists
+and maps nested deeper than 1000; an unknown escape (`\q`) or one that is
+no character; a block with an indent number (`|2`); a `|` or `>` block whose last line, the file's
+last, holds only blanks and has no line break after it (in `|+` and `>+`, or in `|` and `>` where
+those blanks are the block's last text), as YAML readers keep a line break there or do not: end the
+file with a line break; and a value that starts with a sign YAML keeps for itself (`@`, `` ` ``,
+`%`). A block whose last line holds text and has no line break after it reads as YAML reads it, with
+no line break at its end.
+
 ## Stack and project
 
 | Key | Default | Meaning |
@@ -88,6 +134,7 @@ human changes. Secrets never go here: they go in `.agent/local.env` ([docs/02 st
 | `loops.review.min` / `.max` | `2` / `5` | review rounds per task; the PR gate needs `min` with the last one APPROVE; past `max` the tool refuses and hands over |
 | `loops.qa.max` | `3` | failed QA rounds before handing over |
 | `loops.ci.max` | `3` | failed CI rounds before pushes are refused and a human takes over |
+| `loops.time.maxMinutes` | `0` | time budget per story, in minutes of wall-clock time; `0` = none. The clock starts at the story's first `task start` (recorded in `.sdlc/<STORY>/state.json`, which agents cannot edit; time a machine spends asleep counts). `status`, `task start`, `task finish`, `tasks list` and, at most every 10 minutes, the hook after a tool use print `time used: X min, left: Y min`. At or past the budget `task start` refuses a task that never started and hands over; a task already started may finish. A start time that cannot be read, lies in the future or is missing after a task started also refuses new tasks, until a person fixes it. Must be a whole number |
 | `delivery.baseBranch` | `develop` | PR base; `origin/<base>` is compared for policy checks |
 | `delivery.createSubtasks` | `true` | `false` = tasks tracked locally only (small stories) |
 | `delivery.qa` | `auto` | `auto` (when the test design has integration / contract / e2e / api scenarios), `always`, `never` |

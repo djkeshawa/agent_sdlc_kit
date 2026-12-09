@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Set;
 
 import sdlc.util.Glob;
+import sdlc.util.SafeOut;
 import sdlc.util.ShellWords;
 
 final class WriteRules {
@@ -44,9 +45,13 @@ final class WriteRules {
                 expanded.add(b);
                 if (!FileRules.isGlob(b)) continue;
                 List<Path> hits = g.files.expandGlob(b.replace("~", System.getProperty("user.home")));
-                if (hits == null) return Decision.deny("`" + t + "` matches too many files to check.");
+                if (hits == null) return Decision.deny("`" + SafeOut.oneLine(t) + "` matches too many files to check.");
                 hits.forEach(h -> expanded.add(h.toString()));
             }
+        }
+        for (String t : expanded) {
+            Decision odd = g.files.oddName(t);
+            if (odd != null) return odd;
         }
         for (String t : expanded) {
             if (t.isBlank() || t.equals("/dev/null") || t.equalsIgnoreCase("nul")) continue;
@@ -85,9 +90,11 @@ final class WriteRules {
             else if (a.startsWith("--directory=")) dest = a.substring("--directory=".length());
             else if (name.startsWith("7z") && a.startsWith("-o") && a.length() > 2) dest = a.substring(2);
         }
+        Decision odd = g.files.oddName(ShellRules.expandHome(dest));
+        if (odd != null) return odd;
         String rel = g.files.relative(ShellRules.expandHome(dest));
         if (rel.startsWith("..") || ShellRules.BUILD_OUTPUT.matcher(rel).matches() || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) return null;
-        return Decision.ask("`" + name + "` unpacks files the guard cannot list into `" + dest + "`. Approve only if nothing lands outside the task scope or on a guardrail file.");
+        return Decision.ask("`" + name + "` unpacks files the guard cannot list into `" + SafeOut.oneLine(dest) + "`. Approve only if nothing lands outside the task scope or on a guardrail file.");
     }
 
     private Decision patch(String name, List<String> args) {
@@ -128,11 +135,11 @@ final class WriteRules {
             if (a.startsWith("-") || a.equalsIgnoreCase("/s") || a.equalsIgnoreCase("/q")) continue;
             String rel = g.files.relative(a.replace("~", System.getProperty("user.home")));
             if (a.equals("/") || a.equals("~") || a.equals("*") || a.equals(".") || a.equals("..") || a.startsWith("$HOME") || rel.startsWith("..") || rel.isEmpty() || rel.equals(".git") || rel.startsWith(".git/")) {
-                return Decision.deny("refusing to delete `" + a + "` (outside the project, the whole project, or .git).");
+                return Decision.deny("refusing to delete `" + SafeOut.oneLine(a) + "` (outside the project, the whole project, or .git).");
             }
         }
         if (!recursive) return Decision.allow();
         boolean buildOutput = args.stream().filter(a -> !a.startsWith("-")).allMatch(a -> ShellRules.BUILD_OUTPUT.matcher(g.files.relative(a)).matches());
-        return buildOutput ? Decision.allow() : Decision.ask("recursive delete of " + String.join(" ", args));
+        return buildOutput ? Decision.allow() : Decision.ask("recursive delete of " + SafeOut.oneLine(String.join(" ", args)));
     }
 }

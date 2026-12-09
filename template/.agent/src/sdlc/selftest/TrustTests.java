@@ -15,6 +15,7 @@ import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Locks;
 import sdlc.core.Trusted;
+import sdlc.core.UsageException;
 import sdlc.util.Proc;
 import sdlc.workflow.Checks;
 
@@ -126,7 +127,49 @@ final class TrustTests {
         git(repo, "update-ref", "refs/remotes/origin/broken", "HEAD");
         env(Map.of("GITHUB_BASE_REF", "broken"));
         Checks.Result broken = Checks.prPolicy(null, false);
-        check("trust: rules that cannot be read on the base branch fail the check", broken.fails().stream().anyMatch(f -> f.contains("cannot be read")) && Ctx.cfg == own);
+        check("trust: rules that cannot be read on the base branch fail the check, naming the file and its line", broken.fails().stream()
+                .anyMatch(f -> f.startsWith("The rules on origin/broken cannot be read: .agent/sdlc.yml is not valid: YAML line 1: ")) && Ctx.cfg == own);
+        write(repo, ".agent/sdlc.yml", WEAK);
+        write(repo, ".agent/org.yml", "gates:\n  lld: [required\n");
+        commit(repo, "wip: broken org rules");
+        git(repo, "update-ref", "refs/remotes/origin/broken-org", "HEAD");
+        env(Map.of("GITHUB_BASE_REF", "broken-org"));
+        Checks.Result org = Checks.prPolicy(null, false);
+        check("trust: an org.yml that cannot be read on the base branch is the file named, with its line" + (org.fails().isEmpty() ? "" : " (said " + org.fails().get(0) + ")"),
+                org.fails().stream().anyMatch(f -> f.equals("The rules on origin/broken-org cannot be read: .agent/org.yml is not valid: YAML line 2: "
+                        + "expected , or ] in a list: lld: [required")));
+        String usage;
+        try {
+            Trusted.rules("refs/remotes/origin/broken-org");
+            usage = "read";
+        } catch (UsageException e) {
+            usage = e.getMessage();
+        } catch (RuntimeException e) {
+            usage = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+        check("trust: a command that needs the base branch's rules names the org.yml that is not valid there, with its line (said " + usage + ")",
+                usage.equals(".agent/org.yml at the tip of the base branch origin/broken-org is not valid: YAML line 2: expected , or ] in a list: lld: [required"));
+        write(repo, ".agent/sdlc.yml", "jira: [not, a, map\n");
+        commit(repo, "wip: both broken");
+        git(repo, "update-ref", "refs/remotes/origin/broken-both", "HEAD");
+        check("trust: where both rules files at the base branch are not valid, sdlc.yml is the one named", rules("refs/remotes/origin/broken-both")
+                .startsWith(".agent/sdlc.yml at the tip of the base branch origin/broken-both is not valid: YAML line 1: "));
+        write(repo, ".agent/sdlc.yml", "jira:\n  projectKeys: [PAY]\n");
+        write(repo, ".agent/org.yml", "stack: nodejs\n");
+        commit(repo, "wip: unknown stack in org rules");
+        git(repo, "update-ref", "refs/remotes/origin/org-stack", "HEAD");
+        String stack = rules("refs/remotes/origin/org-stack");
+        check("trust: an unknown stack of the base branch's org.yml names org.yml (said " + stack + ")",
+                stack.equals(".agent/org.yml at the tip of the base branch origin/org-stack is not valid: unknown stack 'nodejs' in .agent/org.yml (use java-maven, java-gradle or node)"));
+        Files.delete(repo.resolve(".agent/org.yml"));
+        Files.write(repo.resolve(".agent/sdlc.yml"), new byte[] {'g', 'i', 't', ':', '\n', ' ', ' ', 'b', ':', ' ', 'x', (byte) 0xe9, '\n'});
+        commit(repo, "wip: rules in Latin-1");
+        git(repo, "update-ref", "refs/remotes/origin/latin", "HEAD");
+        String latin = rules("refs/remotes/origin/latin");
+        check("trust: rules at the base branch that are not UTF-8 are not valid, as in the checkout (said " + latin + ")",
+                latin.equals(".agent/sdlc.yml at the tip of the base branch origin/latin is not valid: it is not UTF-8 text"));
+        write(repo, ".agent/sdlc.yml", WEAK);
+        commit(repo, "wip: no org rules");
         env(Map.of());
     }
 
@@ -380,6 +423,15 @@ final class TrustTests {
         Path f = repo.resolve(rel);
         sdlc.util.Fs.makeParent(f);
         Files.writeString(f, text);
+    }
+
+    private static String rules(String ref) {
+        try {
+            Trusted.rules(ref);
+            return "read";
+        } catch (RuntimeException e) {
+            return e.getMessage();
+        }
     }
 
     private static void commit(Path repo, String subject) {

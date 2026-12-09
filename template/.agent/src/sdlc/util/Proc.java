@@ -46,9 +46,129 @@ public record Proc(int code, String out, String err) {
         started = watcher == null ? cmd -> {} : watcher;
     }
 
-    public static Proc exec(Path dir, java.util.Map<String, String> env, String stdin, int timeoutSeconds, int head, int tail,
+    // A time by which every process started must have ended, where one is set (pass B of the check as a Stop hook): see start.
+    public static final class Budget {
+        private final long deadline;
+        private final int least;
+        private final java.util.function.LongSupplier clock;
+        private volatile boolean cut;
+
+        // deadline: on the clock, in nanoseconds; least: the fewest seconds a process is started with.
+        public Budget(long deadline, int least, java.util.function.LongSupplier clock) {
+            this.deadline = deadline;
+            this.least = least;
+            this.clock = clock;
+        }
+
+        // Whether a start was refused, a process ran out of the time it was given where that was less than its own, or work found the time gone.
+        public boolean cut() {
+            return cut;
+        }
+
+        // For work that starts no process (a walk of a folder): whether the time is gone; then the budget is cut.
+        public boolean spent() {
+            if (clock.getAsLong() < deadline) return false;
+            cut = true;
+            return true;
+        }
+
+        long left() {
+            return (deadline - clock.getAsLong()) / 1_000_000_000L;
+        }
+    }
+
+    // A seam of the self tests: told of each start of a process (or of a stand-in for one), with the budget it was started under (null: none), the
+    // seconds left then, the seconds asked and the seconds given (0: not started); and when a budget is put in force and taken off.
+    public interface Watcher {
+        void started(Budget budget, long left, int asked, int given);
+
+        void window(boolean open);
+    }
+
+    private static volatile Budget budget;
+    private static volatile Watcher watcher;
+
+    public static void watchStarts(Watcher w) {
+        watcher = w;
+    }
+
+    public static Budget budget() {
+        return budget;
+    }
+
+    // Runs the work with the budget in force (none where it is null), and the one before it after.
+    public static <T> T within(Budget b, java.util.function.Supplier<T> work) {
+        Budget was = budget;
+        budget = b;
+        Watcher w = watcher;
+        if (w != null && b != null) w.window(true);
+        try {
+            return work.get();
+        } finally {
+            budget = was;
+            if (w != null && b != null) w.window(false);
+        }
+    }
+
+    // The one place where the time of a process is decided, for every process and for the stand-in runner of the self tests: where no budget is in
+    // force, the seconds asked; else the less of those and the seconds left, and 0 (not started, and the budget cut) where fewer than its least are left.
+    public static int start(int timeoutSeconds) {
+        Budget b = budget;
+        int given = timeoutSeconds;
+        long left = Long.MAX_VALUE;
+        if (b != null) {
+            left = b.left();
+            given = left < b.least ? 0 : (int) Math.min(timeoutSeconds, left);
+            if (given < 1) b.cut = true;
+        }
+        Watcher w = watcher;
+        if (w != null) w.started(b, left, timeoutSeconds, given);
+        return given;
+    }
+
+    // A process that ran out of the time it was given: where that was less than the time asked, the budget ran out.
+    public static void ranOut(int given, int asked) {
+        Budget b = budget;
+        if (b != null && given < asked) b.cut = true;
+    }
+
+    public static Proc exec(Path dir, java.util.Map<String, String> env, String stdin, int asked, int head, int tail,
+            Lines outLines, Lines errLines, String... cmd) {
+        Ran r = launch(dir, env, stdin == null ? null : stdin.getBytes(StandardCharsets.UTF_8), asked, head, tail, outLines, errLines, cmd);
+        if (r.out() == null) return new Proc(r.code(), "", r.error());
+        if (r.error() != null) return new Proc(r.code(), r.out().text(), r.error());
+        if (tail == 0 && (r.out().dropped() > 0 || r.err().dropped() > 0)) {
+            return new Proc(TOO_MUCH_OUTPUT, "", "its output is larger than " + (head >> 20) + " MB: " + String.join(" ", cmd));
+        }
+        return new Proc(r.code(), r.out().text(), r.err().text());
+    }
+
+    // A program whose input and output are bytes, not text: file names exactly as git holds them, whatever their encoding.
+    public record Raw(int code, byte[] out) {
+        public Raw {
+            out = out.clone();
+        }
+
+        @Override
+        public byte[] out() {
+            return out.clone();
+        }
+    }
+
+    public static Raw raw(Path dir, byte[] stdin, int timeoutSeconds, String... cmd) {
+        Ran r = launch(dir, java.util.Map.of(), stdin, timeoutSeconds, maxOutput, 0, null, null, cmd);
+        if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0]);
+        if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0]);
+        return new Raw(r.code(), r.out().bytes());
+    }
+
+    private record Ran(int code, Kept out, Kept err, String error) {}
+
+    private static Ran launch(Path dir, java.util.Map<String, String> env, byte[] stdin, int asked, int head, int tail,
             Lines outLines, Lines errLines, String... cmd) {
         started.accept(java.util.Collections.unmodifiableList(java.util.Arrays.asList(cmd.clone())));
+        int timeoutSeconds = start(asked);
+        if (timeoutSeconds < 1) return new Ran(124, null, null, "not started: too little time was left");
         try {
             ProcessBuilder pb = new ProcessBuilder(cmd).directory(dir.toFile());
             pb.environment().putAll(ENV);
@@ -59,7 +179,7 @@ public record Proc(int code, String out, String err) {
             Process p = pb.start();
             Thread writer = new Thread(() -> {
                 try (OutputStream o = p.getOutputStream()) {
-                    if (stdin != null) o.write(stdin.getBytes(StandardCharsets.UTF_8));
+                    if (stdin != null) o.write(stdin);
                 } catch (IOException ignored) {
                 }
             });
@@ -74,20 +194,18 @@ public record Proc(int code, String out, String err) {
             if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 p.descendants().forEach(ProcessHandle::destroyForcibly);
                 p.destroyForcibly();
-                return new Proc(124, out.text(), "timeout after " + timeoutSeconds + " s");
+                ranOut(timeoutSeconds, asked);
+                return new Ran(124, out, err, "timeout after " + timeoutSeconds + " s");
             }
             readOut.join(5000);
             readErr.join(5000);
             writer.join(5000);
-            if (tail == 0 && (out.dropped() > 0 || err.dropped() > 0)) {
-                return new Proc(TOO_MUCH_OUTPUT, "", "its output is larger than " + (head >> 20) + " MB: " + String.join(" ", cmd));
-            }
-            return new Proc(p.exitValue(), out.text(), err.text());
+            return new Ran(p.exitValue(), out, err, null);
         } catch (IOException e) {
-            return new Proc(127, "", e.toString());
+            return new Ran(127, null, null, e.toString());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Proc(130, "", "interrupted");
+            return new Ran(130, null, null, "interrupted");
         }
     }
 
@@ -152,6 +270,10 @@ public record Proc(int code, String out, String err) {
 
         synchronized long dropped() {
             return Math.max(0, total - head - ring.length);
+        }
+
+        synchronized byte[] bytes() {
+            return first.toByteArray();
         }
 
         synchronized String text() {

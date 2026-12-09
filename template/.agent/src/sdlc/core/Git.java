@@ -44,22 +44,31 @@ public final class Git {
         return Trusted.baseRef();
     }
 
+    // With -z each entry is "XY name", and a rename or a copy is followed by the name it came from.
     public static List<String> dirtyFiles() {
         List<String> out = new ArrayList<>();
-        for (String l : Proc.run(Ctx.root, "git", "status", "--porcelain", "--untracked-files=all").out().split("\n")) {
-            if (l.length() < 4) continue;
-            String f = l.substring(3);
-            if (f.contains(" -> ")) f = f.substring(f.indexOf(" -> ") + 4);
-            if (f.startsWith("\"") && f.endsWith("\"")) f = f.substring(1, f.length() - 1);
-            out.add(f);
+        List<String> entries = names("status", "--porcelain", "-z", "--untracked-files=all");
+        for (int i = 0; i < entries.size(); i++) {
+            String e = entries.get(i);
+            if (e.length() < 4) continue;
+            out.add(e.substring(3));
+            if ("RC".indexOf(e.charAt(0)) >= 0 || "RC".indexOf(e.charAt(1)) >= 0) i++;
         }
         return out;
     }
 
     public static Set<String> branchFiles() {
         Set<String> files = new LinkedHashSet<>(dirtyFiles());
-        if (refExists(base())) files.addAll(lines(Proc.run(Ctx.root, "git", "diff", "--name-only", base() + "...HEAD").out()));
+        if (refExists(base())) files.addAll(names("diff", "--name-only", "-z", base() + "...HEAD"));
         return files;
+    }
+
+    // The names a git command lists with -z, as git holds their bytes: no quoting to undo, and bytes that are no UTF-8 read as GitQuote.name reads them.
+    public static List<String> names(String... args) {
+        String[] cmd = new String[args.length + 1];
+        cmd[0] = "git";
+        System.arraycopy(args, 0, cmd, 1, args.length);
+        return sdlc.util.GitQuote.names(Proc.raw(Ctx.root, null, 120, cmd).out());
     }
 
     public static List<String> changed(String... diffArgs) {

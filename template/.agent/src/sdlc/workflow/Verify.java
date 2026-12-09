@@ -1,6 +1,5 @@
 package sdlc.workflow;
 
-import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -14,6 +13,7 @@ import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.guard.EnvRules;
+import sdlc.util.GitQuote;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
 
@@ -69,17 +69,85 @@ public final class Verify {
         return fingerprint().equals(String.valueOf(Store.read(Ctx.work("verify.json")).get("fingerprint")));
     }
 
+    // Every name is kept as the bytes git holds, never opened by Java: a name that is no UTF-8, or that this locale cannot spell
+    // (LANG=C), is hashed by git like any other. A name git cannot hash gets a fixed mark, so unchanged files give the same print.
     public static String fingerprint() {
         List<String> ignore = new ArrayList<>(IGNORE);
         ignore.addAll(Ctx.cfg.list("verify.ignore"));
-        List<String> files = new ArrayList<>();
-        for (String f : Proc.run(Ctx.root, "git", "ls-files", "-co", "--exclude-standard", "-z").out().split("\0")) {
-            if (f.isEmpty() || Glob.any(ignore, f)) continue;
-            if (Files.isRegularFile(Ctx.root.resolve(f))) files.add(f);
+        java.util.TreeSet<byte[]> names = new java.util.TreeSet<>(java.util.Arrays::compareUnsigned);
+        for (byte[] entry : listed("-s")) {
+            int tab = indexOf(entry, (byte) '\t');
+            if (tab > 0 && !startsWith(entry, "160000 ")) names.add(java.util.Arrays.copyOfRange(entry, tab + 1, entry.length));
         }
-        files.sort(String::compareTo);
-        String hashes = files.isEmpty() ? "" : Proc.runWithInput(Ctx.root, String.join("\n", files) + "\n", 120, "git", "hash-object", "--stdin-paths").out();
-        return sha256(String.join("\n", files) + "\n" + hashes);
+        for (byte[] name : listed("-o", "--exclude-standard")) {
+            if (name[name.length - 1] != '/') names.add(name);
+        }
+        for (byte[] name : listed("-d")) names.remove(name);
+        names.removeIf(name -> Glob.any(ignore, GitQuote.name(name)));
+        List<byte[]> files = new ArrayList<>(names);
+        java.io.ByteArrayOutputStream text = new java.io.ByteArrayOutputStream();
+        for (byte[] name : files) {
+            if (text.size() > 0) text.write('\n');
+            text.writeBytes(GitQuote.line(name));
+        }
+        text.write('\n');
+        for (String hash : hashes(files)) text.writeBytes((hash + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static List<byte[]> listed(String... args) {
+        List<String> cmd = new ArrayList<>(List.of("git", "ls-files", "-z"));
+        cmd.addAll(List.of(args));
+        byte[] out = Proc.raw(Ctx.root, null, 120, cmd.toArray(new String[0])).out();
+        List<byte[]> names = new ArrayList<>();
+        for (int from = 0, end; from < out.length; from = end + 1) {
+            end = indexOf(out, (byte) 0, from);
+            if (end < 0) end = out.length;
+            if (end > from) names.add(java.util.Arrays.copyOfRange(out, from, end));
+        }
+        return names;
+    }
+
+    // git hash-object stops at the first name it cannot hash (a folder, a link to nothing, a file that went or cannot be read):
+    // that name gets a fixed mark and git goes on after it. Any other failure marks every name left.
+    private static List<String> hashes(List<byte[]> files) {
+        List<String> out = new ArrayList<>();
+        while (out.size() < files.size()) {
+            java.io.ByteArrayOutputStream in = new java.io.ByteArrayOutputStream();
+            for (byte[] name : files.subList(out.size(), files.size())) {
+                in.writeBytes(GitQuote.line(name));
+                in.write('\n');
+            }
+            Proc.Raw r = Proc.raw(Ctx.root, in.toByteArray(), 120, "git", "hash-object", "--stdin-paths");
+            for (String line : new String(r.out(), java.nio.charset.StandardCharsets.US_ASCII).split("\n")) {
+                if (!line.isEmpty() && out.size() < files.size()) out.add(line);
+            }
+            if (out.size() == files.size()) break;
+            if (r.code() == 128) {
+                out.add("unreadable");
+            } else {
+                while (out.size() < files.size()) out.add("no hash (exit " + r.code() + ")");
+            }
+        }
+        return out;
+    }
+
+    private static int indexOf(byte[] bytes, byte b) {
+        return indexOf(bytes, b, 0);
+    }
+
+    private static int indexOf(byte[] bytes, byte b, int from) {
+        for (int i = from; i < bytes.length; i++) if (bytes[i] == b) return i;
+        return -1;
+    }
+
+    private static boolean startsWith(byte[] bytes, String prefix) {
+        byte[] p = prefix.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        return bytes.length >= p.length && java.util.Arrays.equals(bytes, 0, p.length, p, 0, p.length);
     }
 
     static String sha256(String text) {

@@ -61,15 +61,17 @@ The parts:
 | --- | --- |
 | Fails before, passes after | The test is sensitive to the change. It is run three times on each side, so a test that fails at random does not count |
 | Fails before by an exception, passes after | Before the change the test threw an exception, not a failed assertion, in every run there and the same type each time; after the change it passes in every run. It counts as a sensitive test does, in a group of its own, each test with the type it threw (`noName: threw NullPointerException before the change`), so you can look: an exception from another cause, such as a broken set-up, counts too (see Limits). It never fails the check. Not counted so: an exception that says the code the test calls did not exist or did not link before the change (`NoSuchMethodError`, `NoClassDefFoundError`, `ClassNotFoundException`, `NoSuchMethodException` and the other linkage errors) or, for Vitest, a `TypeError` that says a thing `is not a function`, `is not a constructor` or `Cannot read properties of undefined` (or `of null`), or a `ReferenceError` that says a thing `is not defined`, where Vitest does not certainly say it was thrown in a file of the code under test (its first stack line is the test file, a test support file, `node_modules`, a URL, an absolute path or one that leaves the project, or none; a path with spaces is read every way it can be): the report does not tell a call of what did not exist from a read of what the code returned. Thrown in a file of the code under test, such an error counts as a fault of that code, though it may come from a callback or an option the test passed in that did not exist (see Limits). Not counted either: one from outside the test (`OutOfMemoryError`, `StackOverflowError` and the other errors of the virtual machine, `ExceptionInInitializerError`, a time limit: `TimeoutException`, JUnit 4's `TestTimedOutException`), and one with no type in the report: those could not be judged. Nor is another exception from run to run (could not be judged), or a test that threw in one run and not in another (different results from run to run) |
-| New test passes before and after | It passes whether or not the change is there, so it does not test the change. In a file the change adds, each such test is named, where it passes on both sides in every run. In an edited file the file is named, "at least N", with the names the file reports for the first time; those names need not be the new tests (see below). Said of an edited file only where the run of the file as it was lists every test (see below), and only where every combination of the runs made counts at least one: N is then the fewest. This fails the check |
+| New test passes before and after | It passes whether or not the change is there, so it does not test the change. In a file the change adds, each such test is named, where it passes on both sides in every run. In an edited file the file is named, "at least N", with the names the file reports for the first time; those names need not be the new tests (see below). Said of an edited file only where the run of the file as it was lists every test (see below), and only where every combination of the runs made counts at least one: N is then the fewest. This fails the check, but not for a test of an abstract class that noticed the change in another class that runs it (see the row below) |
 | Fails after the change | The change's own test fails, in any run after the change; the line says in how many where it is not all of them. A test the build ran again that failed every time fails (Surefire's `rerunFailingTestsCount`, a test's or the configuration's `retry` in Vitest). So does a test file whose code does not compile or load after the change, in the first run or any repeat, said of the file with in how many runs; a run that gives no result for a reason outside the code (no build tool, a timeout) is not a failure, and is said as differing from run to run. This fails the check |
 | Tests that ran before the change do not run now | The edited file runs fewer tests after the change than passed in it as it was: at least N tests that ran do not run now, whatever became of them (deleted, skipped, hidden in a skipped class or an empty report, renamed while switched off). Said of the file, "at least N", with what the reports show: the names it no longer reports, the names skipped now, the names it reports for the first time; the names do not say which tests, and the line does not say whether the change of the tests or of the code took them. Must hold in every run. Not said where the file as it was reported a test that failed or threw, nor where the old file runs no more tests on the code after the change than the new one (the change of the code may have taken them), nor where only tests that passed when the build ran them again make the count (see below). This fails the check |
 | Passed before, fails as it was after, taken out | An old test that passed before the change, run as the file was on the code after the change, fails, in every run; in every run of the file after the change that the check made, the first and every repeat, the file does not report its name or skips it, and no test of the file could be it rewritten in any of them (see below). This fails the check |
-| Could not be judged | Before the change the test did not compile, was not found, threw an exception that says the code it calls did not exist or did not link, or one from outside the test (see the row above), or threw another exception from run to run. Or the file as it was could not be run (it did not compile, timed out, or no build tool), so it cannot be told whether a test is new. Or the reports fit two stories, one of which is fine: a rename and a test deleted and another written; a test switched off and rows that changed places; a new test and an old one under a new name; an old test edited, or taken out and its name given to another. Or a report of the file may not list every test (see below). Or the file as it was could not be run on the code after the change when the fourth run asked for it, or did not report an old test there as passed or failed: the file gets a line of its own saying so, whatever else is said of it. Or the reports of the file as it was and after the change differ in a way no rule judged (see below). Or a test file had to be run alone before the change and the test passes after it only beside the other changed test files, or an old test fails on the change as it was only beside the other edited test files as they were (see the fourth run). Or a run did not say which tests passed at the first try (see [Which tests it can run](#which-tests-it-can-run)): the file is then judged by its failures alone. Each such line says what the reports show and which stories they cannot tell apart, or why nothing is counted. It never fails the check |
+| Could not be judged | Before the change the test did not compile, was not found, threw an exception that says the code it calls did not exist or did not link, or one from outside the test (see the row above), or threw another exception from run to run. Or the file as it was could not be run (it did not compile, timed out, or no build tool), so it cannot be told whether a test is new. Or the reports fit two stories, one of which is fine: a rename and a test deleted and another written; a test switched off and rows that changed places; a new test and an old one under a new name; an old test edited, or taken out and its name given to another. Or a report of the file may not list every test (see below). Or the file as it was could not be run on the code after the change when the fourth run asked for it, or did not report an old test there as passed or failed: the file gets a line of its own saying so, whatever else is said of it. Or the reports of the file as it was and after the change differ in a way no rule judged (see below). Or a test file had to be run alone before the change and the test passes after it only beside the other changed test files, or an old test fails on the change as it was only beside the other edited test files as they were (see the fourth run). Or a run did not say which tests passed at the first try (see [Which tests it can run](#which-tests-it-can-run)): the file is then judged by its failures alone. Or the file declares an abstract class and reports no tests, and nothing can run its tests (see [Abstract test classes](#abstract-test-classes)): the line says why. Each such line says what the reports show and which stories they cannot tell apart, or why nothing is counted. It never fails the check |
 | Different results from run to run | Unstable. Not counted as sensitive. A test that threw before the change in one run and not in another is unstable. A test that passed only when the build ran it again (Surefire's `rerunFailingTestsCount`, Vitest's `retry`) is unstable. A test file whose runs say different things about how many tests that ran do not run now, or which tests are new or switched off, is unstable too, and so is an old test the change breaks that is gone or skipped in one run after the change and runs in another, or that fails as it was on the change in one run and not in another, and so is any test a run reported otherwise than another where no rule judged it (see below) |
 | Skipped | A test skipped in a file the change adds, or in a file none of whose tests ran before the change. Listed |
 | Already in the file, passes on both | A test of a name the file reported before the change, passing on both sides in every run. Not counted. The same for a test skipped under the same name before and after the change, in every run |
 | Test file moved | A test file the change deleted and added elsewhere, moved by the rule of the text check (see [Moved test files](#moved-test-files)), and run before the change by the runner that runs it now. Its lines are the lines it had; whether it has tests it did not have, its counts say. Said of the file, "moved from" the path it had, with how its lines are the same, and that it reports as many tests as it had where every run says so. Not counted |
+| Passes here, noticed the change in another class | A new test of an abstract class that passes before and after in one file that extends it, and fails before the change and passes after it in another (see [Abstract test classes](#abstract-test-classes)). Said of the first file, naming the other class. Not counted, and it does not fail the check |
+| Abstract class, judged in the files that extend it | A test file of the change whose class is abstract, and whose only line would be that it reports no tests: its tests run in the classes that extend it, each judged in addition as a test file of its own (see [Abstract test classes](#abstract-test-classes)). The line names those files. Not counted |
 
 ### Moved test files
 
@@ -528,14 +530,348 @@ test files) under `node_modules/.vite` of the folder it runs in, which for the c
 repository's own `node_modules`: the check does not turn it off, so that folder, which git ignores,
 is written to, and the runs of every side share that cache. It decides only the order of the files.
 
+### Abstract test classes
+
+Surefire does not run an abstract class: its tests run in the classes that extend it, under their
+names. So a Maven test file of the change whose class is abstract, run on its own, "ran after the
+change and reports no tests". The check judges the files of the change first, exactly as it does
+without this section. Then, when every run of those files has ended, it judges in addition the test
+files that extend an abstract file of the change. That second part only adds lines, but for one:
+where the abstract file's only line is that it reports no tests, that line names the files that run
+its tests instead (not counted), or keeps its words and says why none can (could not be judged). A
+file of the change gets the same lines with or without this part but for that one line.
+
+The second part runs only where the check does not fail already: where a line of the files of the
+change fails it, or the integrity scan finds a problem, the files that extend an abstract file are
+not run, and the answer is the one the check gives without this section, in its time. Not checked
+says so in one line (`the test files that extend the abstract class of
+src/test/java/demo/AbstractCalcTest.java: not run, as the check already fails on the files of the
+change`), naming the files whose class a class file of the copy after the change says is abstract;
+the Stop hook's message ends with that line (`Not judged: ...`). A failure among the files that
+extend it is then seen once the other failures are fixed.
+
+Whatever goes wrong in the second part (an error of the check's own code, or the stack or the memory
+running out on a class file built to do that), the answer is the one the check gives without this
+section: the same lines, the same exit, with one line under Not checked (and at the end of the Stop
+hook's message where it blocks): `the test files that extend an abstract test file of the change:
+not judged, as looking for them failed (StackOverflowError)`. That holds for every step of it: which
+files may be abstract, the naming of the line above, the builds and the reading of class files, the
+runs, and the change of the abstract file's line.
+
+**Which abstract files.** A Maven test file of the change whose class, as the check's own build
+compiles it after the change, is abstract (not an interface), and that is new with the change or
+whose class, as the check's own build compiles it as the file was, was abstract too (at its old
+path, for a file the check takes as moved, see [Moved test files](#moved-test-files)). A class the
+change makes abstract, and a file whose code as it was does not compile or whose class cannot be
+read there, are judged as without this section: nothing is added for them but the reason (see
+[Where nothing runs it](#abstract-test-classes)).
+
+**Only class files the compiler of the check's build wrote.** For a module whose test file of the
+change may have an abstract class (a class file in its copy after the change says so, or none there
+can be read), the check removes the module's compiled tests (`target/test-classes` and
+`target/maven-status`) and builds them again with two Maven calls that run no test, in the copy
+after the change; for a file that was there before the change, the same in the copy as it was. The
+first goes as far as `process-test-resources`: it copies the test resources and runs every step of
+the build bound before the tests are compiled. The check keeps each file then under
+`target/test-classes` with the SHA-256 of its bytes. The second is `test-compile`. A class file that
+has the same bytes after it was not written by the compiler (a class file kept among the test
+resources, or one another step put there before the compiler ran): it is never read. Where it is the
+class file of a test source of the module, that source is not taken as a file that extends the
+abstract file, and Not checked names it (`the class file demo/CCalcTest.class of the module of
+src/test/java/demo/AbstractCalcTest.java: not read, as it was under target/test-classes before the
+tests were compiled, and the compiler did not write it: whether its test file runs the tests of that
+file is not known`), also where other files that extend it are judged; where it is the abstract
+file's own class or a class between, or no other file is found, nothing is run for the abstract
+file, and the reason is given (see Where nothing runs it). A file whose bytes
+changed the compiler wrote over: javac writes every class it compiles, and with `target/test-classes`
+and `target/maven-status` removed it compiles every test source; such a file is read. A class file
+kept among the resources with the very bytes javac writes for its source is taken as not written by
+the compiler and not read: that can only keep a file from being judged. A class file the repository
+holds under `target/test-classes`, or one an earlier run left, is never read either. Steps bound
+to `test-compile` itself, beside the compiler (another compiler of test sources, such as Groovy's or
+AspectJ's), are taken as the compiler. The files are hashed as they are read, a block at a time.
+Where that folder cannot be removed, listed or hashed (it is a link out of the copy, cannot be
+opened, or holds more than 100000 files or 512 MB), a call fails or is given no time (see Time), or
+the build writes its classes elsewhere (a `testOutputDirectory` of the pom), nothing is added but the
+reason. A class file there that says the class is not abstract only saves that build; it cannot add
+anything.
+
+**Which files that extend it.** In what that build compiled: every class file under
+`target/test-classes` of the file's module, top-level or nested, in any package folder, whose class
+is not abstract and extends the file's class, directly or through other classes compiled there
+(abstract classes on the way are followed, not counted). The walk is the one that hashed the
+folder, with its limits (above) and the time (see Time). Each such class is one of three:
+
+- judged by this part, under its test file: the file of its name in the folder of its package
+  (`src/test/java/<package>/<Name>.java` of the same module, in the tree after the change), which
+  its `SourceFile` attribute names, with a test file of its name for each class between it and the
+  abstract class;
+- a file of the change (or a class nested in one): it is judged as a file of the change, as without
+  this section, and there it runs the abstract file's tests as its own;
+- not judged, and Not checked names its class file and says why: its class file names no source (the
+  tests are compiled without source names, as with `<debuglevel>lines,vars</debuglevel>` or
+  `-g:none`), so the check cannot tell which file it was compiled from; its `SourceFile` names another
+  file (`the class file demo/BCalcTest.class of the module of ...: not judged, as its SourceFile
+  attribute does not name the test file of its name: the class was compiled from another source`);
+  no test file of its name is in the folder of its package (a source that declares another package
+  than its folder, such as `demo/BCalcTest.java` declaring `package other`, is compiled to
+  `other/BCalcTest.class`), and the line names the source its `SourceFile` names where there is one;
+  its test file is a link; a class between it and the abstract class has no test file of its name;
+  it is a nested, local or anonymous class (the check judges the top-level class of a test file
+  only, and the name of a class file does not say which of the three it is); its file's name
+  is not one Surefire runs by default (`*Test`, `Test*`, `*Tests`, `*TestCase`), so whether the
+  build runs it another way (Failsafe runs `*IT`, say) is not known (`the class file
+  demo/CalcCheck.class of the module of ...: not judged, as the name of its file is not one
+  Surefire runs by default ...`); it was compiled from a source that is not Java (a Kotlin or Groovy
+  test, `(from CalcTest.kt)`): the check judges Java test files only; it is a further top-level
+  class of a source of another name (a second class in `Helpers.java`, `(in
+  src/test/java/demo/Helpers.java)`); more than 64 classes are above it in the compiled tests, so
+  whether it extends the abstract class is not known; or it, or a class above it, cannot be read, or
+  was there before the tests were compiled (see above), so whether it extends the abstract class is
+  not known. Each of these is a class that may run the abstract file's tests, so it makes the set
+  incomplete: no file of this part is then given the verdict that a test passes before and after
+  (see How they are judged).
+
+Of a class file the check keeps its name, its superclass, whether it is abstract or an interface, the
+names of the methods it declares, and the file its `SourceFile` attribute names; it never reads a
+class file through a link, and never the sources. `SourceFile` names a file by its name, not by its
+folder, and a class file sits in the folder of its package: where two test sources of one name each
+declare the package of the other's folder (`demo/BCalcTest.java` declaring `x.BCalcTest`, and
+`x/BCalcTest.java` declaring `demo.BCalcTest`), the verdicts of the class are said of the other file
+of that name. Nothing the compiler writes tells those two apart. The verdicts are still of a class
+that extends the abstract class, and this part only adds verdicts, so the exit is never looser than
+without it. `SourceFile` is used for nothing else.
+
+**Where the build chooses its test classes.** The check runs a file that extends it by naming its
+class to Surefire (`-Dtest=`), and that overrides the `<includes>` and `<excludes>` of the build: a
+class the build keeps out would be run, and one it runs under another name would be missed. So
+before it runs any, the check reads the settings the build gives its tests, and judges no file that
+extends the abstract file where they are not Surefire's defaults, or cannot be read for sure. It
+reads them from Maven itself: `help:effective-pom` (of `org.apache.maven.plugins:maven-help-plugin:3.5.1`,
+which Maven fetches where it lacks it) writes every module of the reactor as the build sees it,
+with its parents (also one outside the repository, as the local repository has it) and its
+profiles. It is called twice: as the build runs, and with the properties the check gives Maven to
+run the files that extend it (`-Dtest=...`, `-Dsurefire.failIfNoSpecifiedTests=false`,
+`-DfailIfNoTests=false`). It stands down where:
+
+- the two models differ: a profile turned on by those properties (one keyed on `test`, say) would
+  run the files otherwise than the build does. Where they differ, a third call, as the build runs
+  again, shows the lines that change from call to call by themselves (the time of the build,
+  `${maven.build.timestamp}`, in a property or a manifest): a difference only there, and only in
+  digits, is not the properties' doing. Where the two plain calls differ in more than digits, the
+  models cannot be compared, and the check stands down too;
+- Surefire's configuration in the module sets which classes or tests run: `includes`, `excludes`
+  (or their files), `test`, `groups`, `excludedGroups`, `dependenciesToScan`, test source or class
+  folders, `skip`/`skipTests`/`skipExec`, JUnit 5 engines, TestNG suites, `properties` (where
+  JUnit's `configurationParameters` and tag filters go), or a system property or `argLine` that
+  sets one of those (`junit.*`, `surefire.*`, `-Dgroups`, ...);
+- the module's properties set one of those as a user property (`<test>`, `<groups>`, `<skipTests>`,
+  `surefire.*`, `junit.*`, ...);
+- Surefire is not Apache's, is older than 2.22, is not bound only to `test` by its `default-test`
+  execution (a second execution, another phase), or appears twice; the module has build
+  extensions; or a test jar is made of its tests (another module may run them);
+- a module of the reactor runs a step before its tests (in a phase up to `test`, or in one the
+  model does not say) of a plugin that is not one of a short list that set no property a test run
+  reads (resources, compiler, Surefire, enforcer, remote resources, checkstyle, clean, install,
+  deploy, site, jar, source, javadoc, Apache RAT, animal-sniffer, JaCoCo and buildnumber, the last
+  two only where the name of the property they set is not one of those above): such a step (the
+  properties-maven-plugin reading a file, a script) may set a property Surefire reads while the
+  build runs, which no model shows; or a plugin takes part in how Maven builds (`extensions`);
+- a module of the reactor compiles tests from another folder than its own `src/test/java` (the
+  tests of another module, say), or to another folder than its own `target/test-classes`;
+- `.mvn/maven.config` or `.mvn/jvm.config` (from the module up to the root of the repository) sets
+  such a property, or reads arguments from a file (`@file`, or a file of JVM options,
+  `-XX:VMOptionsFile=`), or `.mvn/extensions.xml` adds extensions, or one of the property files
+  Maven 4 reads is there (`.mvn/maven-user.properties`, `.mvn/maven.properties`,
+  `.mvn/maven-system.properties`, which no model shows; Maven 3 ignores them, but the check cannot
+  tell which Maven a wrapper fetches);
+- a variable that Maven's launchers or the JVM read for arguments (`MAVEN_OPTS`, `MAVEN_ARGS`,
+  `MAVEN_CONFIG`, `MAVEN_DEBUG_OPTS`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`) sets
+  such a property or reads arguments from a file;
+- a file of the home folder that Maven 4 reads properties or extensions from is there
+  (`~/.m2/maven-user.properties`, `~/.m2/maven.properties`, `~/.m2/maven-system.properties`,
+  `~/.m2/extensions.xml`);
+- a script the launcher runs before Maven is there (`/etc/mavenrc`, `/usr/local/etc/mavenrc`,
+  `~/.mavenrc`, and on Windows `mavenrc_pre`/`mavenrc_post` in the home folder and
+  `%PROGRAMDATA%\mavenrc.cmd`): the check does not read a script;
+- the effective model cannot be made or read in the time there is, or names no module of the
+  abstract file's folder.
+
+The same is read in the copy as it was, for an abstract file that was there before the change, and
+the check stands down where either side's settings say so. Then the abstract file's only line keeps
+its words and says why (`the file ran after the change and reports no tests: it declares an
+abstract class, whose tests run only in the classes that extend it, and the build may choose its
+test classes itself (its Surefire configuration sets includes), so the classes that extend it are
+not judged`), and the answer is the one the check gives without this section. A JUnit Platform
+property file (`junit-platform.properties`) among the test resources is not read: a tag or class
+filter there applies to a class named with `-Dtest=` as to every other, so it can only keep a test
+from running, never run one the build does not. The cost: two Maven calls more after the change,
+and two in the copy as it was (three where the first two differ), of a few seconds each once the help plugin is in the local
+repository. A reactor whose modules run other plugins before their tests is common (an Apache
+parent binds several), and there the check judges no file that extends an abstract file: it gives
+main's answer rather than guess what those steps set.
+
+**How they are judged.** Each such file is judged as an edited test file, by the rules and the code
+that judge the files of the change: it fails after the change; it fails before and passes after; a
+new test passes on both sides; tests that ran before do not run now (removed, switched off, renamed
+while switched off, fewer); the fourth run. One exception: a test that the file declares itself (or
+an abstract class between it and the file of the change does), which fails after the change and
+failed in every run of the files as they were before it, is not judged, and Not checked says so
+(`TwoCalcTest.java: mode fails after the change, and it failed as the files were before it too: the
+change touches neither the test nor its file, so it is not judged`). The change touches neither
+that test nor its file, and it failed without the change: a test that needs a database the agent's
+machine lacks, say. A test of the abstract file that fails both ways, and a test of the file's own
+that passed before and fails after, still fail the check. Its report is its own: the cases Surefire reports under
+its class's name. Such files run in Maven calls of their own that name only them, on every side, in
+the fourth run and in each repeat; the abstract files are on disk beside them as that side has them:
+after the change; before it (the change's test files on the code before it); as it was; and, in the
+fourth run, the files of the change above them as they were, on the code after the change. None of
+them is run on its own. A test of the abstract file notices the change where it fails before in at
+least one class that runs it, so the verdict that a test passes before and after, and so does not
+test the change, needs every class that extends the abstract file: where one of them is not judged
+(see Which files that extend it), no file of this part is given that verdict for the tests of that
+abstract file; Not checked says why in its place (`src/test/java/demo/TwoCalcTest.java: a new test
+passes before and after here, but is not judged as not testing the change: a class that extends
+src/test/java/demo/AbstractCalcTest.java was not judged (demo/OneCalcTest.class), and the test may fail
+before there`). Every other verdict of these files is given as it is. Its lines say why it is judged:
+`src/test/java/demo/ACalcTest.java  [Maven Surefire]  (runs the tests of AbstractCalcTest.java)`;
+an abstract file is named by its path where another abstract file of the change has its name. A file
+reached through two abstract files of the change, one above the other, is judged once. The check
+fails where a line of either part fails it, so this part can make the check stricter, never looser.
+Its old tests that pass on both sides are counted on a line of their own ("already in the files that
+extend an abstract test file of the change"), and so are its old tests skipped as before; Not
+checked says that the tests of these files were looked at; `--since` counts their tests that fail
+before a commit and pass after it apart from the commit's own tests, on the commit's `tests:` line
+(`fail before and pass after in files that extend an abstract test file of the commit`) and in the
+summary. In the Stop hook's message, such a file is named with why it is judged, as the agent did
+not touch it: `fails: src/test/java/demo/ACalcTest.java (runs the tests of AbstractCalcTest.java) »
+halves (...)`.
+
+**Time.** As a Stop hook the check has the timeout of the hook (600 s in the recipe below), counted
+from the start of the check's process, and keeps a minute of it for its own end. After this part the
+check removes every copy it made (after the change, before it, as it was, and the one of the files as
+they were that this part may make), and in a large repository that takes long: so this part ends
+earlier by the time that removal may take, which the check measures from the time the copies took to
+make. It holds back half that time, with one more copy as large as the largest; on a repository of
+300000 files, three copies made in 103 s were removed in 25 s one after another and in 18 s all at
+once, as the check removes them. Where too little is left, this part does not start, and the line
+says the time ran out. As a Stop hook the removal stops 30 s before the hook's timeout, also where
+the time held back was too small, so that the report and the exit still come in time; outside the
+Stop hook it has no limit. The removal does not throw, and it ends: it walks each copy once, deletes
+each entry at most three times and never goes down a folder twice, so its work grows with the number
+of entries. A folder a test left without rights is given rights for its owner before it is listed;
+a link is removed and never followed. What it could not remove (a tree deeper than a path can name,
+a file the system will not delete, or the rest where its time ran out) is left in the temporary
+folder, and one line on standard error, after the report, the Stop hook's message or the summary of
+`--since`, names the copies it is in (`[sdlc] could not remove all of 3 copies the check made of the
+repository; what is left is in the temporary folder: ...`). The time is held in one place, where a process is started: every process this part starts (each Maven call
+of each module, the builds after the change and as it was, the call that reads the build's settings
+of its tests, each run of the files that extend it,
+the `mvn -v` that looks for Maven, and the git calls that make the copies of the files as they were)
+is given the less of its own time limit and the time left at its start, and none is started where
+less than 10 s is left. The work between processes that reads files (listing and hashing the
+compiled tests, reading the test sources) looks at the clock as it goes and stops where the time is
+gone. Where a process is not started, or times out in less than its own time limit because the time
+left was shorter, none of the files that extend the abstract file is judged: each could not be judged (`the file was not judged: the time the check has
+as a Stop hook (600 s) ran out before every run of it was made`), never a verdict from a part of its
+runs, and the abstract file's only line keeps its words and says so (`the file ran after the change
+and reports no tests: the files that extend it were not judged: the time the check has as a Stop
+hook (600 s) ran out before every run of them was made`), under could not be judged. Where no time
+was left to find them, or to start their runs once they were found, that line says
+`the files that extend it were not run: ... ran out first`, and Not checked has a line. Those lines
+never fail the check, so the exit is then the one the files of the change give, as without this
+section. The runs of the files of the change are made as without this section, with no time but
+their own limits. Outside the Stop hook this part has no limit but the `--timeout` of each run.
+
+**Cost.** This part costs time only where a changed test file is an abstract class that test files
+the change does not touch extend. Then the check makes two Maven calls more per side to find them
+(after the change and, for a file that was there before, as it was), and the files that extend it
+run in calls of their own: after the change, before it, as it was and, where it is made, in the
+fourth run, each repeated `--runs` times. That can take longer than the runs of the files of the
+change. Measured examples, each the time of the whole check without and with this part:
+
+| Change | Without | With |
+| --- | --- | --- |
+| A test added to an abstract class that 5 classes extend, each with a test of 3 s, `--runs 3` | about 25 s (3 Maven calls) | 197 s (15 calls) |
+| The same with 2 classes that extend it, each with a suite of 15 s, `--runs 3` | 49 s (8 calls) | 333 s (20 calls) |
+| Three commits of commons-cli that change an abstract test class (measured before the check read the build's settings: it now judges no file that extends the class there, as `maven-antrun-plugin` runs in `generate-sources`, and costs only that reading) | 40 to 51 s | 82 to 99 s |
+
+Nothing is added where no changed test file is an abstract class with such files, and this part
+does not run where the check already fails. Only the Stop hook has a time budget (see Time); a run
+from the command line or in CI takes as long as these runs take.
+
+**Where nothing runs it.** Every way this part ends for a file of the change that may be abstract,
+without running a file that extends it, gives the reason: on the file's line where its only line is
+that it reports no tests (`the file ran after the change and reports no tests: <why>`), else on a
+line of Not checked (`<file>: <why>`). Only a file whose class the build shows is not abstract, or
+is an interface, gets none. The reasons:
+
+- whether its class is abstract could not be told (`the test files that extend it, if its class is
+  abstract, were not looked for: ...`): its module folder cannot be passed to Maven safely; its
+  compiled tests could not be removed before the check's build; Maven is not available; a call of
+  the build failed, or was not made in the time it had; the compiled tests are not a folder of the
+  copy, are more than 100000 files or 512 MB, or cannot be read; there are no compiled tests under
+  `target/test-classes`, or they are behind a link; the build wrote no class file for it there; its
+  own class file cannot be read (for the same reasons as below, or because the compiler did not
+  write it); as the file was before the change, any of these;
+- its class was not abstract before the change, so the files that extend it are not judged in
+  addition;
+- its class is abstract (`it declares an abstract class, whose tests run only in the classes that
+  extend it, and ...`): no test class of its module extends it (a class of another module is not
+  looked for); more than 20 test files do; one of them has a name that cannot be passed to Maven
+  safely, so none is run; the only class that extends it was not written by the compiler, or was
+  compiled from another source; no class that extends it is judged (Not checked says why for each);
+  a class file of such a source,
+  or of a class between, cannot be read (cut short, not a class file, going on after its end, larger
+  than 16 MB, naming itself or its superclass as no compiler does, such as by a name longer than
+  1000 characters, not to be opened, or reached through a link);
+- the time ran out (see Time).
+
+It names a class file by the path of its source, on one line, each control or format character as
+`?`; a name or a text a class file gives is never shown. Where every class that extends it is a file
+of the change, the line stays as it is: those files have their own lines.
+
+**Nested classes.** A JUnit 5 `@Nested` class of the abstract class is run by each class that
+extends it, and Surefire reports its cases under the nested class's own name
+(`demo.AbstractCalcTest$InnerTest`), which does not say which class ran them. In the files that
+extend it they are given to no file and not judged; the abstract file's line names them:
+`Tests of a nested class of it ran in those files and are not judged: AbstractCalcTest$InnerTest.idle`.
+Where a file of the change that extends it runs in the same Maven call as the abstract file, those
+cases are the abstract file's report, as without this section. A static nested class (JUnit 4 or
+5) is not run at all by Surefire 3.5.2, by the abstract class or by a class that extends it.
+
+**One test, any class.** One test of an abstract class runs in each file that extends it, and is
+said once for each. Where it passes before and after in one such file and fails before the change
+and passes after it in another (by a failed check, or by an exception that counts), it noticed the
+change: in the first file it is not a new test that proves nothing, but a note that names the other
+class (`halves: passes before and after here; fails before the change and passes after it in
+OneCalcTest`), by its simple name, or by its full name (the path, for the stand-in runner of the
+self tests) where another file of this part has a class of that simple name. It is not counted and
+does not fail the check. That holds only between files of this
+part (never for a file of the change), where the files of the change above both are the same, the
+test is one of the first file's new tests and its name is new in the other file too (a test of that
+name the other file already ran, as a display name may be, does not count) and is reported under
+each file's own class (not under a nested class of it), and every new test that passes before and
+after in the first file is such a test; else the first file's line stands. Nor does it hold where a
+class of either file's chain, below the files of the change and not itself in the change, declares
+a method of the test's name (its name without parameters or row), read from the classes the build
+compiled: JUnit 4 runs such a method under the test's name, so the two files may not run the same
+test. That reading can only withhold the note, never give it, so a method that matches by chance
+makes the check stricter, not looser; a name that is no method (a display name) is not withheld so.
+Where it fails after the change in any file, the check fails, as it does where it passes before and
+after in every file that runs it.
+
 ## The lines the change touches
 
 After the verdicts, for a Maven module, the check makes one more run on the copy after the change
 and says how many of the changed lines JaCoCo lists, and of how many of those it recorded a run
-by the tests of the change. It is a report: it
+by the tests of the change. It starts only when every verdict exists, those of the files that
+extend an abstract test file of the change (above) too, and it runs the test files of the change
+only: the runs of those other files are not in it. It is a report: it
 changes no verdict and never the exit code, and nothing that goes wrong in it stops the report.
-The copies are removed after it; a copy that cannot be removed (a build that leaves a folder
-nobody can read) is named in one line on standard error, and the report is printed in full.
+The copies are removed after it, as [Abstract test classes](#abstract-test-classes) says under
+Time: what cannot be removed (a build that leaves a folder nobody can read is given rights first)
+is named in one line on standard error, and the report is printed in full.
 
 - **The lines.** For each Java file under `src/main/java` of a Maven module (a folder with a
   `pom.xml`) that the change has after it, whatever git calls its status (added, edited, a link
@@ -1133,9 +1469,51 @@ Claude Code, in `.claude/settings.json`:
   (`build/classes/java/test`), as Gradle takes a test file rewritten with the same size and time
   for the one it compiled before.
 - For Maven and Gradle only the class named after the test file is run (`-Dtest=` or `--tests`
-  that class, with its nested classes): tests in another top-level class of the same `.java`
-  file are not run or counted, so a test added there is not seen, and a file whose tests are all
-  in such a class "ran after the change and reports no tests" (could not be judged).
+  that class, with its nested classes; under Maven its JUnit 5 `@Nested` classes, as a static
+  nested test class, JUnit 4 or 5, is not run by Surefire 3.5.2 that way, and its tests are not
+  seen): tests in another top-level class of the same `.java` file are not run or counted, so a
+  test added there is not seen, and a file whose tests are all in such a class "ran after the
+  change and reports no tests" (could not be judged). So does an empty class.
+- An abstract test class (see [Abstract test classes](#abstract-test-classes)) is judged only in
+  the classes of its own module whose top-level class has a source named like a test file under
+  `src/test/java`: not in a class of another module, not in a nested class (it is named under Not
+  checked), not in a test interface (JUnit 5 `default` test methods: the file reports no tests), and
+  not when more than 20 files extend it. Where the tests are compiled without source names (no `SourceFile`
+  in their class files, as with `<debuglevel>lines,vars</debuglevel>` or `-g:none`), no file that
+  extends it is judged: the check cannot tell which file a class was compiled from, and says so. A
+  class that extends it and is not judged (compiled without its source's name, from another source,
+  into another package folder than its source's, nested, or unreadable) is named under Not checked,
+  and no test of the abstract file is then said to pass before and after, so not to test the change,
+  from the classes that were judged: the test may fail before in the class that was not. An abstract base class in a file not named like a test file
+  (`CalcContract.java`) is not run at all: the check has no test of it to run. The tests of a
+  `@Nested` class of an abstract class are not judged in the files that extend it (see there), so a
+  nested test added, failing or removed there is not seen, unless a file of the change that extends
+  it runs beside it. A file of the change that extends an abstract file of the change is judged as
+  before, on its own. A refactor that turns a concrete test class into an abstract one fails the
+  check, as it did before: judge it by hand. Where the build writes its test classes to another
+  folder than `target/test-classes`, nothing is added. A changed test file of the module that does
+  not compile before the change makes the files that extend an abstract file of the change not
+  compile there either (they are never run on their own): they could not be judged. A file that
+  extends it and has no test of its own reports nothing under its own name; where a nested test of
+  the abstract class fails in its call, the build fails, so it could not be run. A nested test
+  skipped in one class that runs it and passing in another is a skipped test. A class whose file
+  name holds a line or format character (such as U+0085 or U+202E) is not followed: such a name is
+  not a test file's name, or cannot be passed to Maven safely, and then none of the files that
+  extend the abstract class is run for it. For each Maven module with an abstract test file of the
+  change, the check makes two Maven calls more after the change and, for a file that was there
+  before, two more as it was (each with the time limit of one run); the files that extend it then
+  run in calls of their own, after the change, before it, as it was, in the fourth run and in each
+  repeat, which can take longer than the runs of the files of the change: in the examples measured,
+  a check of 25 s took 197 s, and one of 49 s took 333 s, with `--runs 3` (see
+  [Abstract test classes](#abstract-test-classes), Cost). Only the Stop hook limits that time. They
+  are not run where the files of the change fail the check already, and as a Stop hook only in the
+  time the hook has left. A mandate's scenario in an abstract test file is not followed: it is not found among the
+  tests that ran.
+  Under Gradle the files that extend an abstract test file are not looked for: the file "ran after
+  the change and reports no tests" (could not be judged), as before. Under Maven they are not
+  judged either where the build chooses its test classes itself (includes, excludes, groups, test
+  filters, `.mvn` settings, ...) or its settings cannot be read for sure: see [Where the build
+  chooses its test classes](#abstract-test-classes).
 - A test file that cannot be named safely on a command line is not run. For Maven and Gradle: a
   class name or module folder with a character outside letters, digits, `_`, `$`, `.`, `/` and `-`
   (a comma or a space would be read as a list or an option), and for Gradle a folder whose name

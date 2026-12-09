@@ -4,10 +4,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
@@ -15,12 +13,15 @@ import sdlc.util.Proc;
 
 final class Scratch implements AutoCloseable {
     final Path dir;
+    // how long the copy took to make, in nanoseconds: its removal takes about as long (see Witness.holdBack)
+    long made;
 
     private Scratch(Path dir) {
         this.dir = dir;
     }
 
     static Scratch of(String tree, String label) {
+        long start = System.nanoTime();
         try {
             Scratch s = new Scratch(Files.createTempDirectory("sdlc-check-" + label + "-").toRealPath());
             try {
@@ -29,10 +30,21 @@ final class Scratch implements AutoCloseable {
                 s.close();
                 throw e;
             }
+            s.made = System.nanoTime() - start;
+            if (logged) LOG.add(s.dir);
             return s;
         } catch (IOException e) {
             throw new UsageException("cannot create a scratch folder: " + e.getMessage());
         }
+    }
+
+    // The copies left, said or not, removed now without a time limit (the clocks of the self tests stop a removal early); how many there were.
+    static int removeLeft() {
+        int n = 0;
+        for (java.util.Queue<Path> q : List.of(LEFT, SAID)) {
+            for (Path p; (p = q.poll()) != null; n++) sdlc.util.Fs.removeTree(p);
+        }
+        return n;
     }
 
     void write(String tree, List<String> paths) throws IOException {
@@ -53,11 +65,7 @@ final class Scratch implements AutoCloseable {
             if (!Files.exists(at, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
         }
         if (Files.isSymbolicLink(target)) Files.delete(target);
-        else if (Files.isDirectory(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            try (Stream<Path> s = Files.walk(target)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
-            }
-        }
+        else if (Files.isDirectory(target, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !sdlc.util.Fs.removeTree(target)) throw new IOException("cannot remove " + path);
     }
 
     private void checkout(String tree, List<String> paths) throws IOException {
@@ -84,15 +92,38 @@ final class Scratch implements AutoCloseable {
 
     @Override
     public void close() {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                if (!Files.isSymbolicLink(p)) p.toFile().setWritable(true);
-                Files.deleteIfExists(p); // a link is removed, never followed
-            }
-        } catch (IOException | RuntimeException e) {
-            // Files.walk throws an UncheckedIOException for a folder it cannot read
-            Throwable why = e instanceof java.io.UncheckedIOException u && u.getCause() != null ? u.getCause() : e;
-            System.err.println("[sdlc] could not remove " + dir + ": " + why.getMessage());
+        close(Long.MAX_VALUE, System::nanoTime);
+    }
+
+    // Removes the copy, until the deadline on the clock: what is left of it is kept for the one line the check says after its report.
+    void close(long deadline, java.util.function.LongSupplier clock) {
+        if (!sdlc.util.Fs.removeTree(dir, deadline, clock)) LEFT.add(dir);
+    }
+
+    // A seam of the self tests: where on, every copy made is kept in LOG, so that a test can look at the copies of its own process only.
+    static volatile boolean logged;
+    private static final java.util.Queue<Path> LOG = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    // The copies made since this was last asked, as the seam kept them.
+    static List<Path> made() {
+        List<Path> out = new ArrayList<>();
+        for (Path p; (p = LOG.poll()) != null; ) out.add(p);
+        return out;
+    }
+
+    // The copies not removed whole, since the line was last said; and those it said.
+    private static final java.util.Queue<Path> LEFT = new java.util.concurrent.ConcurrentLinkedQueue<>(), SAID = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    // The one line that names every copy not removed whole since it was last said, or null where there is none.
+    static String leftLine() {
+        List<String> left = new ArrayList<>();
+        for (Path p; (p = LEFT.poll()) != null; ) {
+            left.add(p.toString());
+            SAID.add(p);
         }
+        if (left.isEmpty()) return null;
+        java.util.Collections.sort(left);
+        return sdlc.util.SafeOut.clean("[sdlc] could not remove all of " + (left.size() == 1 ? "a copy" : left.size() + " copies") + " the check made of the repository; "
+                + "what is left is in the temporary folder: " + String.join(", ", left));
     }
 }

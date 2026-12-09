@@ -40,6 +40,8 @@ final class GitRules {
         List<String> rest = args.subList(i + 1, args.size());
         if (rest.stream().anyMatch(GitRules::noVerify)) return Decision.deny("skips the git hooks. Fix what the hook reports instead.");
         if (sub.startsWith("credential")) return Decision.deny("reads or changes the passwords and tokens git has stored.");
+        Decision remote = remoteProgram(sub, rest);
+        if (remote != null) return remote;
         String branch = g.branch();
         boolean onProtected = g.cfg.isProtectedBranch(branch);
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
@@ -90,11 +92,34 @@ final class GitRules {
         return abbrev(a, "--no-verify", 6);
     }
 
+    // The program git starts at the other end of a transfer: with a local path or an ssh remote it runs on this machine, a command
+    // of the agent's choosing that the guard never sees. Any start of the option's name git takes is read as the option.
+    private static final Set<String> TRANSFERS = Set.of("fetch", "pull", "clone", "ls-remote", "archive", "fetch-pack", "send-pack", "push");
+
+    private static Decision remoteProgram(String sub, List<String> rest) {
+        if (!TRANSFERS.contains(sub)) return null;
+        for (String a : rest) {
+            if (a.equals("--")) break;
+            for (String option : List.of("--upload-pack", "--receive-pack", "--exec")) {
+                if (longOption(a, option)) return Decision.deny("`git " + sub + " " + option + "` runs a program of the command's choosing at the other end, "
+                        + "on this machine for a local path or an ssh remote. Run the transfer plainly.");
+            }
+            if (sub.equals("clone") && a.length() > 1 && a.startsWith("-") && !a.startsWith("--")) {
+                for (char c : a.substring(1).toCharArray()) {
+                    if (c == 'u') return Decision.deny("`git clone -u` runs a program of the command's choosing at the other end, on this machine for a local path "
+                            + "or an ssh remote. Run the transfer plainly.");
+                    if ("obcj".indexOf(c) >= 0) break;
+                }
+            }
+        }
+        return null;
+    }
+
     private static Decision configKey(String spec) {
         String key = spec.split("=", 2)[0].toLowerCase(Locale.ROOT);
         if (key.startsWith("core.hookspath")) return Decision.deny("changes where git hooks run from.");
         if (runsProgram(key) && !harmlessProgram(spec.contains("=") ? spec.substring(spec.indexOf('=') + 1) : "true")) {
-            return Decision.deny("`" + key + "` makes git run a program the guard cannot check.");
+            return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` makes git run a program the guard cannot check.");
         }
         if (key.startsWith("alias.") || key.startsWith("include.") || key.startsWith("includeif.")) {
             return Decision.deny("defines a git alias or config include the guard cannot check. Run the git command directly.");
@@ -106,7 +131,7 @@ final class GitRules {
         if (depth > 3) return Decision.deny("git aliases nest too deeply to check.");
         String expansion = g.repo.alias(sub);
         if (expansion.isEmpty()) return Decision.allow();
-        if (expansion.startsWith("!")) return Decision.deny("`git " + sub + "` is a shell alias (" + expansion + ") the guard cannot check. Run the commands directly.");
+        if (expansion.startsWith("!")) return Decision.deny("`git " + sdlc.util.SafeOut.oneLine(sub) + "` is a shell alias (" + sdlc.util.SafeOut.oneLine(expansion) + ") the guard cannot check. Run the commands directly.");
         List<List<String>> parsed = ShellWords.commands(expansion);
         List<String> expanded = new ArrayList<>(parsed.isEmpty() ? List.of() : parsed.get(0));
         expanded.addAll(rest);
@@ -116,7 +141,7 @@ final class GitRules {
     private static final java.util.regex.Pattern PROGRAM_KEY = java.util.regex.Pattern.compile("^(core\\.(fsmonitor|pager|editor|sshcommand|askpass|gitproxy|worktree)|sequence\\.editor"
             + "|diff\\.external|diff\\..+\\.(textconv|command)|difftool\\..+|mergetool\\..+|merge\\..+\\.driver|filter\\..+|gpg\\.program|gpg\\..+\\.program|pager\\..+"
             + "|uploadpack\\.packobjectshook|sendemail\\..+|browser\\..+\\.cmd|man\\..+\\.cmd|trailer\\..+\\.(command|cmd)|interactive\\.difffilter|init\\.templatedir"
-            + "|submodule\\..+\\.update|protocol\\.ext\\.allow)$");
+            + "|submodule\\..+\\.update|protocol\\.ext\\.allow|protocol\\.allow|remote\\..+\\.(uploadpack|receivepack))$");
 
     static boolean runsProgram(String key) {
         return PROGRAM_KEY.matcher(key.toLowerCase(Locale.ROOT)).matches();
@@ -192,7 +217,7 @@ final class GitRules {
             String a = keys.get(k);
             String name = a.toLowerCase(Locale.ROOT);
             if (runsProgram(name) && !unset && k + 1 < keys.size() && !harmlessProgram(keys.get(k + 1))) {
-                return Decision.deny("`" + a + "` makes git run a program the guard cannot check.");
+                return Decision.deny("`" + sdlc.util.SafeOut.oneLine(a) + "` makes git run a program the guard cannot check.");
             }
             if (name.startsWith("core.hookspath") || name.startsWith("user.") || name.startsWith("credential") || name.startsWith("url.") || name.startsWith("remote.")
                     || name.startsWith("alias.") || name.startsWith("include.") || name.startsWith("includeif.")) {
@@ -224,10 +249,10 @@ final class GitRules {
         if (!positional.isEmpty()) {
             String remote = positional.get(0);
             if (remote.matches(".*(://|[@:\\\\]).*|^[/.~].*")) return Decision.deny("pushes to an address (`" + ShellRules.brief(remote) + "`) instead of the repository's remote. Push to `origin`.");
-            if (!remote.equals("origin")) where = Decision.ask("pushes to the remote `" + remote + "`, not `origin`. Approve only if that is where this work belongs.");
+            if (!remote.equals("origin")) where = Decision.ask("pushes to the remote `" + sdlc.util.SafeOut.oneLine(remote) + "`, not `origin`. Approve only if that is where this work belongs.");
         }
         List<String> refspecs = positional.size() > 1 ? positional.subList(1, positional.size()) : List.of();
-        if (refspecs.isEmpty() && g.cfg.isProtectedBranch(branch)) return Decision.deny("pushes to protected branch `" + branch + "`. Open a pull request instead.");
+        if (refspecs.isEmpty() && g.cfg.isProtectedBranch(branch)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(branch) + "`. Open a pull request instead.");
         for (String spec : refspecs) {
             if (spec.startsWith("+")) return Decision.deny("force pushes rewrite shared history.");
             if (spec.startsWith(":")) return Decision.deny("deletes a remote branch.");
@@ -235,7 +260,7 @@ final class GitRules {
             if (target.startsWith("refs/tags/")) return Decision.deny("pushes a tag.");
             target = target.replaceFirst("^refs/heads/", "");
             if (target.equals("HEAD")) target = branch;
-            if (g.cfg.isProtectedBranch(target)) return Decision.deny("pushes to protected branch `" + target + "`. Open a pull request instead.");
+            if (g.cfg.isProtectedBranch(target)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(target) + "`. Open a pull request instead.");
         }
         return g.gate.push().strictest(where);
     }

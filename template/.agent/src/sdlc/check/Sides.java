@@ -81,25 +81,72 @@ final class Sides implements AutoCloseable {
         return oldTests.containsKey(runner);
     }
 
-    // For the self tests: run before each copy is closed; it may throw.
-    static final java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<java.nio.file.Path>> closing = new java.util.concurrent.atomic.AtomicReference<>(dir -> {});
-
-    // Every copy gets its close, also when the close of another one failed; the first failure is thrown after them all.
-    @Override
-    public void close() {
+    private List<Scratch> made() {
         List<Scratch> all = new ArrayList<>();
         for (Scratch s : new Scratch[] {head, base, old, truths}) if (s != null) all.add(s);
         all.addAll(oldTests.values());
-        Throwable first = null;
-        for (Scratch s : all) {
+        return all;
+    }
+
+    // A seam of the self tests: the time each copy is taken to have taken, from the time it took.
+    static java.util.function.LongUnaryOperator took = n -> n;
+
+    // The time the copies made so far took, and the largest of them, in nanoseconds.
+    long madeNanos() {
+        return made().stream().mapToLong(s -> took.applyAsLong(s.made)).sum();
+    }
+
+    long largestNanos() {
+        return made().stream().mapToLong(s -> took.applyAsLong(s.made)).max().orElse(0);
+    }
+
+    private long removeBy = Long.MAX_VALUE;
+    private java.util.function.LongSupplier clock = System::nanoTime;
+
+    // The time by which the removal of the copies stops, on the clock (Long.MAX_VALUE: none); what is left then is left and said.
+    void removeBy(long deadline, java.util.function.LongSupplier on) {
+        removeBy = deadline;
+        clock = on;
+    }
+
+    // For the self tests: run before each copy is closed; it may throw.
+    static final java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<java.nio.file.Path>> closing = new java.util.concurrent.atomic.AtomicReference<>(dir -> {});
+
+    // The copies are removed at once, each in a thread of its own: on a disk that is not busy that takes about as long as the largest. Every copy
+    // gets its close, also when the close of another one failed; the first failure is thrown after them all.
+    @Override
+    public void close() {
+        java.util.Queue<Throwable> failed = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        List<Thread> removing = new ArrayList<>();
+        for (Scratch s : made()) {
             try {
                 closing.get().accept(s.dir);
-                s.close();
+                Thread t = new Thread(() -> {
+                    try {
+                        s.close(removeBy, clock);
+                    } catch (RuntimeException | Error e) {
+                        failed.add(e);
+                    }
+                });
+                t.start();
+                removing.add(t);
             } catch (RuntimeException | Error e) {
-                if (first == null) first = e;
-                else first.addSuppressed(e);
+                failed.add(e);
             }
         }
+        boolean interrupted = false;
+        for (Thread t : removing) {
+            while (t.isAlive()) {
+                try {
+                    t.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        Throwable first = failed.poll();
+        for (Throwable e; (e = failed.poll()) != null; ) first.addSuppressed(e);
         if (first instanceof RuntimeException r) throw r;
         if (first instanceof Error e) throw e;
     }
