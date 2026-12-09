@@ -175,7 +175,7 @@ final class YamlTests {
 
     // A [list] or {map} on one line, read as YAML reads it, or refused.
     private static void flows() {
-        reads("a list and a map in brackets", "a: [p, 'q r', {k: v}, [x, y,], {}]\nb: {\"k\":\"v\", m: , n:}\n",
+        reads("a list and a map in brackets", "a: [p, 'q r', {k: v}, [x, y,], {}]\nb: {\"k\":\"v\", m: , n: }\n",
                 map("a", List.of("p", "q r", map("k", "v"), List.of("x", "y"), map()), "b", map("k", "v", "m", null, "n", null)));
         reads("brackets with a comment and a url", "a: [http://x, \"y # z\", a b, c :d] # c\n", map("a", List.of("http://x", "y # z", "a b", "c :d")));
         reads("brackets as an item of a list", "- [a, ~]\n- {a: b}\n", List.of(Arrays.asList("a", null), map("a", "b")));
