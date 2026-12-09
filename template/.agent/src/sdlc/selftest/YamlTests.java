@@ -306,6 +306,8 @@ final class YamlTests {
         check("yaml: a key twice in the third document, after ..., names the file's line", part("a: 1\n---\nb: 2\n...\nc: 3\nc: 4\n", 2)
                 .startsWith("YAML line 6: the key 'c' a second time"));
         check("yaml: a value after the --- of a document names the file's line", part("a: 1\n--- b\n", 1).startsWith("YAML line 2: a document marker with a value on its line"));
+        check("yaml: a character YAML does not allow, in the second document, names the file's line", part("a: 1\n---\nb: x\u0001\n", 1).startsWith("YAML line 3: a character U+0001"));
+        check("yaml: a directive after ..., in the second document, names the file's line", part("a: 1\n...\n%YAML 1.2\n---\nb: 1\n", 1).startsWith("YAML line 3: a directive"));
     }
 
     private static Object parts(String text) {
@@ -327,6 +329,11 @@ final class YamlTests {
         refuses("a [list] right after the colon of a key not in quotes in a {map}", "gates: {lld:[required]}\n",
                 "YAML line 1: a [list] or {map} right after the colon of a key not in quotes, which YAML does not read");
         refuses("a {map} right after the colon of a key not in quotes in a {map}", "a: [b, {c:{d: e}}]\n", "YAML line 1: a [list] or {map} right after the colon");
+        refuses("a value in a [list] that starts with ?", "a: [x, ?y]\n", "YAML line 1: a value or a key in a [list] or {map} that starts with ?, which YAML readers do not read alike");
+        refuses("a key in a {map} that starts with ?", "a: {?b: c}\n", "YAML line 1: a value or a key in a [list] or {map} that starts with ?");
+        refuses("a key not in quotes with its colon right before }", "1: {a:}\n", "YAML line 1: a key not in quotes with its colon right before , or }, which YAML readers do not read alike");
+        refuses("a key not in quotes with its colon right before ,", "a: {b:, c: 1}\n", "YAML line 1: a key not in quotes with its colon right before , or }");
+        reads("a ? and a colon where YAML readers agree", "a: ?x\nb: [\"?q\", x?]\nc: {d: , 'e':}\n", map("a", "?x", "b", List.of("?q", "x?"), "c", map("d", null, "e", null)));
         reads("a [list] right after the colon of a key in quotes", "a: {\"b\":[c], 'd':{e: f}}\n", map("a", map("b", List.of("c"), "d", map("e", "f"))));
         refuses("a no-break space after a key's colon, named", "a:\u00A0b\n", "YAML line 1: expected 'key: value' (the line holds U+00A0, which looks like a blank but is text");
         reads("a | block on a last line with no line break", "a: |\n  x", map("a", "x"));
@@ -355,6 +362,8 @@ final class YamlTests {
         refuses("block lists 600 deep holding brackets 600 deep", "- ".repeat(600) + "[".repeat(600) + "]".repeat(600) + "\n",
                 "YAML line 1: lists and maps nested deeper than 1000");
         reads("block lists 500 deep holding brackets 499 deep", "- ".repeat(500) + "[".repeat(499) + "]".repeat(499) + "\n", nested(500, nested(498, List.of())));
+        reads("a map holding brackets 999 deep, 1000 lists and maps in all", "a: " + "[".repeat(999) + "x" + "]".repeat(999) + "\n", map("a", nested(998, List.of("x"))));
+        refuses("a map holding brackets 1000 deep", "a: " + "[".repeat(1000) + "x" + "]".repeat(1000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
         refuses("maps in brackets nested 2000 deep", "k: " + "{a: ".repeat(2000) + "b" + "}".repeat(2000) + "\n", "YAML line 1: lists and maps nested deeper than 1000");
         StringBuilder deep = new StringBuilder();
         for (int i = 0; i < 1200; i++) deep.append(" ".repeat(i)).append("k:\n");

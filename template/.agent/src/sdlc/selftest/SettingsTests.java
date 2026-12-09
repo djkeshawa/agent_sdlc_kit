@@ -128,6 +128,46 @@ final class SettingsTests {
         check("settings: a guard that fails for another cause asks a human to run the self test",
                 Main.advice(new IllegalStateException(".agent/sdlc.yml is not valid: YAML line 1: x")).equals("Ask a human to run: java .agent/Sdlc.java selftest")
                 && Main.advice(new StackOverflowError()).equals("Ask a human to run: java .agent/Sdlc.java selftest"));
+        Files.writeString(org, "stack: [java-gradle]\n");
+        Files.writeString(rules, "stack: node\n");
+        main(repo, "", "status");
+        check("settings: a stack list in org.yml is refused, even where sdlc.yml names the stack" + (code == 3 ? "" : " (said " + err.strip() + ")"),
+                code == 3 && err.equals("error: stack in .agent/org.yml must be one name: java-maven, java-gradle or node\n"));
+        main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
+        check("settings: the guard asks a human to fix org.yml for its stack list, not the sdlc.yml that names the stack" + (code == 2 ? "" : " (said " + err.strip() + ")"),
+                code == 2 && err.endsWith("Ask a human to fix .agent/org.yml\n"));
+        String listAtBase;
+        try {
+            sdlc.core.Config.fromText("stack: [java-gradle]\n", "stack: node\n");
+            listAtBase = "read";
+        } catch (sdlc.core.Config.Invalid e) {
+            listAtBase = e.file + ": " + e.getMessage();
+        }
+        check("settings: at the base branch, a stack list in org.yml names org.yml, even where sdlc.yml names the stack" + " (said " + listAtBase + ")",
+                listAtBase.equals(".agent/org.yml: stack in .agent/org.yml must be one name: java-maven, java-gradle or node"));
+        for (String plus : List.of("stack+: [node]\n", "stack: java-maven\nstack+: node\n")) {
+            Files.writeString(org, "");
+            Files.writeString(rules, plus);
+            main(repo, "", "status");
+            check("settings: stack+ in sdlc.yml is refused, not added to the stack (" + plus.strip().replace('\n', ' ') + ")" + (code == 3 ? "" : " (said " + out.strip() + ")"),
+                    code == 3 && err.equals("error: stack+ in .agent/sdlc.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node\n"));
+        }
+        Files.writeString(org, "stack+: [node]\n");
+        Files.writeString(rules, "stack: java-maven\n");
+        main(repo, "", "status");
+        check("settings: stack+ in org.yml is refused and names org.yml",
+                code == 3 && err.equals("error: stack+ in .agent/org.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node\n"));
+        Files.writeString(org, "\u3000\n");
+        main(repo, "", "status");
+        String atBase;
+        try {
+            sdlc.core.Config.fromText("\u3000\n", "stack: java-maven\n");
+            atBase = "read";
+        } catch (sdlc.core.Config.Invalid e) {
+            atBase = e.file + " " + e.line + " " + e.getMessage();
+        }
+        check("settings: an org.yml of only a U+3000 is refused in the checkout and at the base branch alike" + (atBase.startsWith(".agent/org.yml 1 ") ? "" : " (at the base branch: " + atBase + ")"),
+                code == 3 && err.startsWith("error: .agent/org.yml is not valid: YAML line 1: ") && atBase.startsWith(".agent/org.yml 1 .agent/org.yml is not valid: YAML line 1: "));
         Files.writeString(org, "stack: cobol\n");
         Files.writeString(rules, "project:\n  name: x\n");
         main(repo, "", "status");

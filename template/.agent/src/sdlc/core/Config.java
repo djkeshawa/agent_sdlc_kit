@@ -48,6 +48,8 @@ public final class Config {
         Map<String, Object> org = layer(file.resolveSibling("org.yml"));
         try {
             return fromLayers(org, user);
+        } catch (Invalid e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             throw new Invalid(stackFile(user), 0, e.getMessage(), e.getMessage());
         }
@@ -84,15 +86,22 @@ public final class Config {
 
     static Config fromLayers(Map<String, Object> org, Map<String, Object> user) {
         Map<String, Object> merged = asMap(Yaml.parse(Defaults.COMMON), "defaults");
+        oneStack(user, ".agent/sdlc.yml");
+        oneStack(org, ".agent/org.yml");
         Object st = user.get("stack") != null ? user.get("stack") : org.get("stack");
-        if (st != null && !(st instanceof String)) {
-            throw new IllegalArgumentException("stack in " + stackFile(user) + " must be one name: java-maven, java-gradle or node");
-        }
         String stack = st == null || ((String) st).isBlank() ? "java-maven" : (String) st;
         merge(merged, asMap(Yaml.parse(Defaults.preset(stack, stackFile(user))), "preset"));
         merge(merged, org);
         merge(merged, user);
         return new Config(merged);
+    }
+
+    // stack names the one preset a rules file takes: a list, a map or stack+ (which adds to a list) is refused in either file, even where the other file names the stack.
+    private static void oneStack(Map<String, Object> layer, String file) {
+        Object st = layer.get("stack");
+        String msg = layer.containsKey("stack+") ? "stack+ in " + file + " adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node"
+                : st != null && !(st instanceof String) ? "stack in " + file + " must be one name: java-maven, java-gradle or node" : null;
+        if (msg != null) throw new Invalid(file, 0, msg, msg);
     }
 
     public static Config parseLayers(String orgYaml, String repoYaml) {
@@ -102,9 +111,11 @@ public final class Config {
     // The rules as text, as at the tip of a branch: what is not valid is a Config.Invalid that names its file, sdlc.yml first, as load does.
     public static Config fromText(String orgYaml, String repoYaml) {
         Map<String, Object> user = layer(repoYaml, ".agent/sdlc.yml");
-        Map<String, Object> org = orgYaml == null || orgYaml.isBlank() ? new LinkedHashMap<>() : layer(orgYaml, ".agent/org.yml");
+        Map<String, Object> org = orgYaml == null ? new LinkedHashMap<>() : layer(orgYaml, ".agent/org.yml");
         try {
             return fromLayers(org, user);
+        } catch (Invalid e) {
+            throw e;
         } catch (IllegalArgumentException e) {
             throw new Invalid(stackFile(user), 0, e.getMessage(), e.getMessage());
         }

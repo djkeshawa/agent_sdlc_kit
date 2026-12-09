@@ -553,6 +553,8 @@ public final class Yaml {
         int depth;
 
         Object value() {
+            ws();
+            if (!peek('[') && !peek('{')) return nested();
             if (++depth > DEPTH) throw error(line, "lists and maps nested deeper than " + DEPTH + ", which the kit does not read");
             try {
                 return nested();
@@ -626,6 +628,8 @@ public final class Yaml {
                 } else {
                     if (!peek(':')) throw error(line, "expected ':' in a {map}");
                     i++;
+                    // {a:}: YAML readers do not agree whether the key is a or a:, so the kit refuses it
+                    if (plain && (peek(',') || peek('}'))) throw error(line, "a key not in quotes with its colon right before , or }, which YAML readers do not read alike: write a blank after the colon");
                     // after a key not in quotes YAML wants a blank between the colon and a [list] or {map}: {k:[v]} is not YAML
                     if (plain && (peek('[') || peek('{'))) throw error(line, "a [list] or {map} right after the colon of a key not in quotes, which YAML does not read: write a blank after the colon");
                     ws();
@@ -670,6 +674,8 @@ public final class Yaml {
                 if (i >= s.length()) throw error(line, "a [list] or {map} must close on the line it opens on");
                 throw error(line, "a value or a key that starts with " + s.charAt(i) + ", which YAML does not read as text: put it in quotes");
             }
+            // [?x]: the YAML spec reads the text ?x, other YAML readers a map with the key x, so the kit refuses it
+            if (v.startsWith("?")) throw error(line, "a value or a key in a [list] or {map} that starts with ?, which YAML readers do not read alike: put it in quotes");
             return Yaml.plain(v, line);
         }
 

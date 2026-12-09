@@ -60,7 +60,10 @@ and numbers are compared as a reader of doubles compares them, so `9007199254740
 `9007199254740992` are one key); an empty key, also in quotes (`"": x`), a key that reads as null, a
 key over 1024 signs (in a block map counted as written, quotes too), `<<`, `? ` keys and keys that
 are a list or a map; in a `{map}`, a `[list]` or a `{map}` right after the colon of a key not in
-quotes (`{a:[b]}`, which YAML does not read: write `{a: [b]}`); lists and maps nested deeper than 1000; an unknown escape (`\q`) or one that is
+quotes (`{a:[b]}`, which YAML does not read: write `{a: [b]}`); in a `[list]` or `{map}`, a key not
+in quotes with its colon right before `,` or `}` (`{a:}`: write `{a: }`) and a value or key not in
+quotes that starts with `?` (`[?x]`: write `["?x"]`), as YAML readers read these differently; lists
+and maps nested deeper than 1000; an unknown escape (`\q`) or one that is
 no character; a block with an indent number (`|2`); a `|` or `>` block whose last line, the file's
 last, holds only blanks and has no line break after it (in `|+` and `>+`, or in `|` and `>` where
 those blanks are the block's last text), as YAML readers keep a line break there or do not: end the

@@ -318,14 +318,18 @@ final class MultiRepoTests {
         check("scan: evidence has file and line", edges.stream().anyMatch(e -> e.target().equals("GET /orders/{id}") && e.file().endsWith("OrdersClient.java") && e.line() == 3));
         check("scan: the call resolves to the providing component", "orders-service".equals(CatalogScan.provider(c, "GET /orders/{id}")) && "orders-service".equals(CatalogScan.provider(c, "host orders-service.internal")));
         check("scan: declared use is not reported", CatalogScan.undeclared(c, edges).isEmpty());
-        Store.writeText(tmp.resolve("src/main/resources/application-dev.yml"), "a: 1\n---\nb: [x\n");
+        Store.writeText(tmp.resolve("src/main/resources/application-dev.yml"), "a: 1\n---\nb: [x\n---\ntopics:\n  later: later-events\n");
+        Store.writeText(tmp.resolve("src/main/java/com/acme/pay/Later.java"), "class Later {\n  @KafkaListener(topics = {\"${topics.later}\"}, groupId = \"pay\")\n  void on(String m) {}\n}\n");
         Store.writeText(tmp.resolve("src/main/resources/application-ci.yml"), "logging:\n  console: |\n    %d %msg%n");
         List<String> problems = new java.util.ArrayList<>();
         List<CatalogScan.Edge> again = CatalogScan.scan(tmp, "payments-service", c, problems);
         check("scan: an application yml the reader refuses is named with its file and line, and the others still resolve" + (problems.size() == 1 ? "" : " (said " + problems + ")"),
                 problems.equals(List.of("src/main/resources/application-dev.yml: YAML line 3: expected , or ] in a list: b: [x (its values resolve no ${...})"))
                         && again.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic refund-events")));
+        check("scan: the documents after a refused one in the same application yml still resolve",
+                again.stream().anyMatch(e -> (e.kind() + " " + e.target()).equals("consumes topic later-events")));
         Files.delete(tmp.resolve("src/main/resources/application-dev.yml"));
+        Files.delete(tmp.resolve("src/main/java/com/acme/pay/Later.java"));
         Files.delete(tmp.resolve("src/main/resources/application-ci.yml"));
         byte[] e9 = {(byte) 0xe9};
         Files.write(tmp.resolve("src/main/resources/application-aa.yml"), latin1("topics:\n  refunds: caf", e9, "\n"));
