@@ -90,7 +90,12 @@ final class PrWorkflowTests {
             "github.event.pull_request.head.sha", "github.event.pull_request.base.sha", "github.event.pull_request.base.ref", "runner.os", "runner.arch",
             "runner.name", "runner.temp", "runner.tool_cache", "runner.debug", "runner.environment", "strategy.job-index", "strategy.job-total",
             "strategy.fail-fast", "strategy.max-parallel", "job.status", "steps.<name>.outcome", "steps.<name>.conclusion", "needs.<name>.result",
-            "matrix.<name>");
+            "matrix.<name>", "job.container.id", "job.container.network", "job.services.<name>.id", "job.services.<name>.network",
+            "job.services.<name>.ports[<port>]");
+    // A port of a service as the runner maps it, by its number (GitHub's guide: localhost:${{ job.services.postgres.ports[5432] }}): the one index
+    // allowed, as it reads a number the runner chose.
+    private static final Pattern SERVICE_PORT = Pattern.compile("(?i)(?<![\\w.$-])job\\s*\\.\\s*services\\s*\\.\\s*[a-z_][a-z0-9_-]*\\s*\\.\\s*ports"
+            + "\\s*\\[\\s*(?:'\\d{1,5}'|\\d{1,5})\\s*]");
     private static final Pattern SAFE = Pattern.compile(String.join("|", SAFE_READS.stream().map(r -> Pattern.quote(r).replace("<name>", "\\E[a-z_][a-z0-9_-]*\\Q")).toList()));
     // The names GitHub's guide to security hardening calls untrusted input; SAFE must hold none of them (a check of the self test).
     static final List<String> UNTRUSTED = List.of("github.event.issue.title", "github.event.issue.body", "github.event.pull_request.title",
@@ -673,9 +678,11 @@ final class PrWorkflowTests {
                 "--user 1001 PATH=/x", "--user", "--label a\\ --env PATH=/x", "--privileged=true --env PATH=/x",
                 // Each refused by one check of the list alone: a \, a quote inside a word, a word after its closing quote, a word in quotes where a
                 // flag stands.
-                "--label a\\b", "--label a\"b\"", "--label \"a\"--init", "--cpus 2 \"--privileged\"")) {
-            fault(flow, GATED, "the options " + options + " of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
-                    + "ab".repeat(32), "options", options)));
+                "--label a\\b", "--label a\"b\"", "--label \"a\"--init", "--cpus 2 \"--privileged\"",
+                // A health command, which docker runs in the workspace before the wait; a line break, inside a word for the runner's .NET.
+                "--health-cmd \"./ci/healthcheck.sh\" --health-interval 2s", "--label a\n--label --env=PATH=/__w/app/app/bin:/usr/bin:/bin")) {
+            fault(flow, GATED, "the options " + options.replace("\n", "\\n") + " of the tests job's container", f -> job(f, TESTS).put("container",
+                    Map.of("image", "node@sha256:" + "ab".repeat(32), "options", options)));
         }
         fault(flow, GATED, "the options of the tests job's container from a matrix written out", f -> {
             job(f, TESTS).put("strategy", Map.of("matrix", Map.of("opts", List.of("--env NODE_OPTIONS=--require=./hook.js"))));
@@ -687,6 +694,10 @@ final class PrWorkflowTests {
         });
         fault(flow, GATED, "a flag after a port of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
                 + "ab".repeat(32), "ports", List.of("8080 --env PATH=/__w/app/app/bin:/usr/bin:/bin"))));
+        fault(flow, GATED, "a flag after the second port of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
+                + "ab".repeat(32), "ports", List.of(8080, "9090 --env PATH=/x"))));
+        fault(flow, GATED, "a second volume of the tests job's container that ends with a \\", f -> job(f, TESTS).put("container", Map.of("image",
+                "node@sha256:" + "ab".repeat(32), "volumes", List.of("/tmp/a:/a", "/tmp/x\\"))));
         fault(flow, GATED, "a volume of the tests job's container that ends with a \\, which ends the runner's quotes", f -> job(f, TESTS).put("container",
                 Map.of("image", "node@sha256:" + "ab".repeat(32), "volumes", List.of("/tmp/x\\"))));
         fault(flow, GATED, "the tests job's container as an expression", f -> {
@@ -695,7 +706,7 @@ final class PrWorkflowTests {
         });
         keeps(flow, "", GATED, "options, ports and volumes of the tests job's container as a team writes them", f -> job(f, TESTS).put("container", Map.of(
                 "image", "node@sha256:" + "ab".repeat(32), "options", "--cpus 2 --memory 4g --user 1001 -v /tmp/cache:/cache --shm-size=2g --init "
-                        + "--health-cmd \"test -e /tmp/ok\" --health-interval 10s", "ports", List.of(8080, "5432:5432", "127.0.0.1:9000:80/tcp"), "volumes",
+                        + "--label \"team=a b\" --health-interval 10s", "ports", List.of(8080, "5432:5432", "127.0.0.1:9000:80/tcp"), "volumes",
                 List.of("/tmp/cache:/cache", "my_vol:/data"))));
         fault(flow, GATED, "the wait joined with && to a condition whose string holds a (, then with || to true", f -> runStep(f).put("if",
                 "${{ " + GATE + " && github.actor != '(' || true }}"));
@@ -935,7 +946,21 @@ final class PrWorkflowTests {
                 Map.of("COREPACK_NPM_REGISTRY", "${{ steps.r.outputs.url }}")));
         keeps(flow, "", CODE, "an env of the container of the tests job that reads the output of a job into a PR_ variable", f -> job(f, TESTS)
                 .put("container", Map.of("image", image, "env", Map.of("PR_DB", output))));
-        keeps(flow, "", CODE, "the job's token in GH_TOKEN of a step, which gh reads", f -> runStep(f).put("env", Map.of("GH_TOKEN", "${{ github.token }}")));
+        fault(flow, CODE, "a variable of the repository in JAVA_TOOL_OPTIONS of the tests job's container", f -> job(f, TESTS).put("container",
+                Map.of("image", image, "env", Map.of("JAVA_TOOL_OPTIONS", "${{ vars.jopts }}"))));
+        for (String name : List.of("SDLC_PR_BODYX", "SDLC_TITLE", "XSDLC_PR_BODY")) {
+            fault(flow, CODE, "the pull request's title in " + name + ", which only looks like the kit's SDLC_PR_BODY", f -> runStep(f).put("env",
+                    Map.of(name, "${{ github.event.pull_request.title }}")));
+        }
+        keeps(flow, "", CODE, "a service's port as the runner maps it, by its number and by a string of it, and the ids and networks the runner names, "
+                + "in variables a team names", f -> runStep(f).put("env", Map.of("DATABASE_URL", "postgres://u:p@localhost:${{ job.services.postgres.ports[5432] "
+                + "}}/db", "PGPORT", "${{ job.services.postgres.ports['5432'] }}", "PG_ID", "${{ job.services.postgres.id }}", "NET",
+                "${{ job.container.network }}", "CID", "${{ job.container.id }}")));
+        for (String read : List.of("job.services.postgres.ports['x']", "job.services.postgres.ports", "job.services.postgres.ports[github.event.pull_request.title]",
+                "job.services.postgres.env", "job.services.postgres.ports[5432].x")) {
+            fault(flow, CODE, "${{ " + read + " }} in DATABASE_URL of a step", f -> runStep(f).put("env", Map.of("DATABASE_URL", "${{ " + read + " }}")));
+        }
+        keeps(flow, "", CODE, "the job's token in GH_TOKEN of a step, which gh reads (where the token may be read is the token rule's)", f -> runStep(f).put("env", Map.of("GH_TOKEN", "${{ github.token }}")));
         fault(flow, CODE, "the job's token and the title in one expression in GH_TOKEN of a step", f -> runStep(f).put("env", Map.of("GH_TOKEN",
                 "${{ format('{0}{1}', github.token, github.event.pull_request.title) }}")));
         fault(flow, CODE, "the job's token in the options of a service, which docker's command line shows", f -> service(f, Map.of("image", image,
@@ -2042,12 +2067,13 @@ final class PrWorkflowTests {
         return gatedFault(f) == null;
     }
 
-    // The options of the tests job's container that the kit allows: options of docker create that set no variable and run nothing, the long ones
+    // The options of the tests job's container that the kit allows: options of docker create that set no variable and run nothing (not --health-cmd,
+    // which docker runs in the container's working directory, the workspace, from the checkout on, before the wait), the long ones
     // that take a value (written --name value or --name=value) and those that take none. A guest list, so that a way to write a variable that
     // docker reads and the check does not (--e""nv, -ie, an expression, a flag in a port) is refused with the rest.
     static final Set<String> OPTION_VALUE = Set.of("cpus", "cpu-shares", "cpuset-cpus", "memory", "memory-reservation", "memory-swap", "shm-size", "user",
             "ulimit", "tmpfs", "add-host", "dns", "hostname", "ipc", "gpus", "device", "cap-add", "cap-drop", "security-opt", "label", "pids-limit",
-            "platform", "volume", "mount", "health-cmd", "health-interval", "health-timeout", "health-retries", "health-start-period");
+            "platform", "volume", "mount", "health-interval", "health-timeout", "health-retries", "health-start-period");
     static final Set<String> OPTION_FLAG = Set.of("privileged", "init", "read-only", "no-healthcheck");
     static final Set<String> OPTION_SHORT = Set.of("-u", "-v", "-m", "-h", "-l");
     static final Pattern PORT = Pattern.compile("(\\d{1,3}(\\.\\d{1,3}){3}:)?(\\d{1,5}(-\\d{1,5})?:)?\\d{1,5}(-\\d{1,5})?(/(tcp|udp|sctp))?");
@@ -2088,6 +2114,8 @@ final class PrWorkflowTests {
     static String badOption(String options) {
         if (options.contains("${{")) return "an expression";
         if (options.contains("\\")) return "a \\";
+        // The runner's .NET splits the command line at a blank or a tab only: a line break (of a | block) would be inside a word for docker.
+        for (char c : options.toCharArray()) if (Character.isWhitespace(c) && c != ' ' && c != '\t') return "a line break or another blank";
         List<String> words = new ArrayList<>();
         List<Boolean> quoted = new ArrayList<>();
         int i = 0, n = options.length();
@@ -2104,7 +2132,7 @@ final class PrWorkflowTests {
                 int end = i;
                 while (end < n && !Character.isWhitespace(options.charAt(end))) end++;
                 String word = options.substring(i, end);
-                if (word.contains("\"")) return "a quote inside a word";
+                if (word.contains("\"")) return word + ", a quote inside a word,";
                 words.add(word);
                 quoted.add(false);
                 i = end;
@@ -2376,7 +2404,7 @@ final class PrWorkflowTests {
     // small letters, the strings taken out first: a function and true, false and null are no names; an index or a * is never safe, nor matrix.* where
     // the job's matrix holds an expression (matrix false).
     static String unsafeRead(String expression, boolean matrix) {
-        String e = LITERAL.matcher(expression).replaceAll("''");
+        String e = LITERAL.matcher(SERVICE_PORT.matcher(expression).replaceAll("''")).replaceAll("''");
         int n = e.length();
         for (int i = 0; i < n;) {
             char c = e.charAt(i);

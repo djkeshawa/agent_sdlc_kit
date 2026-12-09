@@ -427,11 +427,13 @@ gives the same result). For the rest of the file it checks:
   `--cpus`, `--cpu-shares`, `--cpuset-cpus`, `--memory`, `--memory-reservation`, `--memory-swap`,
   `--shm-size`, `--user`, `--ulimit`, `--tmpfs`, `--add-host`, `--dns`, `--hostname`, `--ipc`,
   `--gpus`, `--device`, `--cap-add`, `--cap-drop`, `--security-opt`, `--label`, `--pids-limit`,
-  `--platform`, `--volume`, `--mount` and the `--health-*` options, each with its value after a
-  blank or an `=` (in `"..."` if it holds a blank), `--privileged`, `--init`, `--read-only`,
+  `--platform`, `--volume`, `--mount`, `--health-interval`, `--health-timeout`,
+  `--health-retries` and `--health-start-period`, each with its value after a blank or an `=`
+  (in `"..."` if it holds a blank, on one line: the runner splits at blanks and tabs only), `--privileged`, `--init`, `--read-only`,
   `--no-healthcheck`, and `-u`, `-v`, `-m`, `-h`, `-l` with their value after a blank; its
   `ports` are numbers (`8080`, `5432:5432`, `127.0.0.1:9000:80/tcp`); and its `volumes` are of
-  letters, digits and `. _ / ~ : @ + -`. A guest list, not a list of what is refused, because
+  letters, digits and `. _ / ~ : @ + -`. Not `--health-cmd`: docker runs it in the container's
+  working directory, the workspace, from the checkout on, before the wait. A guest list, not a list of what is refused, because
   docker reads a variable in more ways than a list can name (`--e""nv`, `-ie PATH=...`, a flag
   after a port): set a variable in the container's `env`, where it is checked. An action is known by its owner and
   name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
@@ -482,7 +484,8 @@ gives the same result). For the rest of the file it checks:
   instead. Give the pull request's text, an output of a step or a job, or anything else this
   rule does not list, a `PR_` name (`PR_TITLE: ${{ github.event.pull_request.title }}`, not
   `TITLE` as GitHub's guide writes it); `MAVEN_OPTS: -Xmx2g` written out is allowed, and so is
-  `github.token` in a variable of any name (`GH_TOKEN`, which `gh` reads); all of a `container:` or a
+  `github.token` (in `GH_TOKEN`, which `gh` reads: where the token may be read at all is the
+  rule on the token above, which allows it only in the report job's first step); all of a `container:` or a
   service but its `env:` (`options`, `ports`, `volumes`, `command`, `entrypoint`, `credentials`),
   which the runner joins into the command line of `docker create`, `options`, `ports` and
   `command` without quotes; and the `working-directory` of a step or of a job's
@@ -494,7 +497,10 @@ gives the same result). For the rest of the file it checks:
   `github.event.pull_request` only `number`, `draft`, `head.sha`, `base.sha` and `base.ref`;
   `runner.os`, `arch`, `name`, `temp`, `tool_cache`, `debug` and `environment`;
   `strategy.job-index`, `job-total`, `fail-fast` and `max-parallel`; `job.status`;
-  `steps.<id>.outcome` and `conclusion`; `needs.<id>.result`; and `matrix.<name>` where the
+  `steps.<id>.outcome` and `conclusion`; `needs.<id>.result`; `job.container.id` and
+  `network`, `job.services.<id>.id` and `network`, and `job.services.<id>.ports[<port>]` (a
+  number the runner chose: `localhost:${{ job.services.postgres.ports[5432] }}`, the one index
+  allowed); and `matrix.<name>` where the
   job's `strategy:` holds no expression. Each name is read whole, in any letter case, with no
   index (`github['sha']`) and no `*`; functions (`format`, `hashFiles`, ...) and the text in
   their 'strings' are not names. Not allowed there: `env.*`, as a script of the tests job can
