@@ -91,7 +91,7 @@ agent_sdlc_kit/
 ```bash
 cp -r agent_sdlc_kit/template/. /path/to/your-java-repo/
 cd /path/to/your-java-repo
-java .agent/Sdlc.java setup          # git hooks, ignores, MCP config, self test
+java .agent/Sdlc.java setup          # git hooks, ignores, MCP config, self test (2 to 3 minutes)
 # edit .agent/sdlc.yml (Jira, Confluence, CI) and .agent/local.env (tokens), then:
 java .agent/Sdlc.java doctor
 git switch -c chore/PROJ-1-agent-kit && git add -A && git commit -m "chore(PROJ-1): add agent kit"
@@ -103,7 +103,7 @@ Then in Copilot Chat, Claude Code or Codex: `/analyse` once, and per story `/tes
 
 ## What was tested
 
-- **Self test:** `java .agent/Sdlc.java selftest` - 532 checks of the shell, file, MCP, git,
+- **Self test:** `java .agent/Sdlc.java selftest` - about 4,500 checks of the shell, file, MCP, git,
   secret, scope, gate and parsing rules, and of the multi-component additions (catalog, scans,
   contract diffs, solution design, stories, lanes, test locks, co-change, upgrade).
 - **Full flow against mocks:** a scratch Maven repository with a mock Jira Cloud, Confluence
@@ -116,8 +116,7 @@ Then in Copilot Chat, Claude Code or Codex: `/analyse` once, and per story `/tes
   solution design publish and approval, one story per component, solution slice, feature
   status, locked acceptance tests (agent edit, pre-commit, verify, check-pr), a contract change
   without a recorded lane, hold-out results without their inputs, co-change, trace import and
-  kit upgrade. This test is in the repository: `python3 tests/e2e/run.py` (166 checks, about a
-  minute, needs only a JDK, git and Python 3; see [tests/e2e](tests/e2e/README.md)).
+  kit upgrade. This test is in the repository: `python3 tests/e2e/run.py` (220 checks, needs only a JDK, git and Python 3; see [tests/e2e](tests/e2e/README.md)).
 - **Full flow against real services** (November 2026): Jira Cloud through the API gateway
   with a scoped bot token, Confluence Cloud on a second site, a private GitHub repository, a
   Jenkins LTS in Docker and SonarQube Cloud. Two human approvals posted in Jira, two Jira
