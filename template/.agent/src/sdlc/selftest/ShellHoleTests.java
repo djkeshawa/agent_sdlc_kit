@@ -1607,6 +1607,19 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round twenty-seven: a folder reader's options that name what it writes (mypy --linecoverage-report and any report it may add)
+        for (String cmd : List.of("mypy --linecoverage-report ~ src/main/java/demo/pay/m.py", "mypy --linecoverage-report src/main/java/demo/other src/main/java/demo/pay/m.py",
+                "mypy --linecoverage-report=$HOME/r src/main/java/demo/pay", "mypy --some-future-report ~/r src/main/java/demo/pay",
+                "flake8 --output-file ~/.bashrc src/main/java/demo/pay", "pylint --output=src/main/java/demo/other/Out.java src/main/java/demo/pay",
+                "python3 -m mypy --linecoverage-report ~ src/main/java/demo/pay")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("mypy src", "mypy --strict src/main/java/demo/pay", "mypy --linecoverage-report target/cov src/main/java/demo/pay",
+                "flake8 --output-file target/f.txt src", "mypy --config-file mypy.ini src", "pylint --output-format=json src/main/java/demo/pay", "du -sh ~/.m2")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;
         Trusted.env = Map.of("HOME", repo.getParent().toString())::get;
