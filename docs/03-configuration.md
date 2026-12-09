@@ -88,6 +88,7 @@ human changes. Secrets never go here: they go in `.agent/local.env` ([docs/02 st
 | `loops.review.min` / `.max` | `2` / `5` | review rounds per task; the PR gate needs `min` with the last one APPROVE; past `max` the tool refuses and hands over |
 | `loops.qa.max` | `3` | failed QA rounds before handing over |
 | `loops.ci.max` | `3` | failed CI rounds before pushes are refused and a human takes over |
+| `loops.time.maxMinutes` | `0` | time budget per story, in minutes of wall-clock time; `0` = none. The clock starts at the story's first `task start` (recorded in `.sdlc/<STORY>/state.json`, which agents cannot edit; time a machine spends asleep counts). `status`, `task start`, `task finish`, `tasks list` and, at most every 10 minutes, the hook after a tool use print `time used: X min, left: Y min`. At or past the budget `task start` refuses a task that never started and hands over; a task already started may finish. A start time that cannot be read, lies in the future or is missing after a task started also refuses new tasks, until a person fixes it. Must be a whole number |
 | `delivery.baseBranch` | `develop` | PR base; `origin/<base>` is compared for policy checks |
 | `delivery.createSubtasks` | `true` | `false` = tasks tracked locally only (small stories) |
 | `delivery.qa` | `auto` | `auto` (when the test design has integration / contract / e2e / api scenarios), `always`, `never` |

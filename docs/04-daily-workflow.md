@@ -118,6 +118,21 @@ REVIEWED_COMMIT: 56fdcaa
 
 The implementer fixes it, the reviewer approves round 2, and the next task starts.
 
+**The time budget.** With `loops.time.maxMinutes` set (say 120), the story's first `task start`
+starts its clock, and `status`, `task start`, `task finish` and `tasks list` show where it stands,
+so an agent does not have to guess the time:
+
+```
+Time budget: time used: 37 min, left: 83 min of 120 (since 2026-12-09T09:00:00Z)
+```
+
+At or past the budget, `task start` refuses a task that has not started yet and hands over; the
+task already under way may finish its loops:
+
+```
+REFUSED: PAY-9 used its time budget (time used: 121 min, left: 0 min, loops.time.maxMinutes: 120). No new task starts; a task already started may finish. Hand over to the human (java .agent/Sdlc.java retro PAY-9).
+```
+
 **QA.** When the test design has integration, contract or e2e scenarios, the qa-verifier runs
 them and records `VERDICT: PASS` with one `- TS-03 PASS - ...` line per scenario
 (`sdlc qa record PAY-9 --file ...`).

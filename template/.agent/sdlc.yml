@@ -120,6 +120,7 @@ loops:
   review: {min: 2, max: 5}        # implementer <-> blind reviewer rounds per task
   qa: {max: 3}                    # failed QA rounds before handing back to a human
   ci: {max: 3}                    # failed CI rounds (Jenkins / Sonar) before handing back
+  time: {maxMinutes: 0}           # time budget per story in minutes (wall clock from its first task start); 0 = none
 
 delivery:
   baseBranch: develop

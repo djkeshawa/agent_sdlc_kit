@@ -50,6 +50,8 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | `VERIFY REFUSED: MAVEN_OPTS passes -DskipTests to the build` | A variable in your terminal switches checks off. `unset MAVEN_OPTS` (or the variable named) and run `verify` again. |
 | An agent is asked to approve `python3 x.py` / `sh x.sh` / `npx <pkg>` | The file is not committed (or the package is not installed), so nobody has reviewed what it runs. Read it, then approve, or commit the script first. |
 | `The LLD changed since the tasks were created` | Re-approve the new version, then `tasks create STORY` again. |
+| `REFUSED: PAY-9 used its time budget` | The story's `loops.time.maxMinutes` is spent. A person decides: review what is done, then raise the budget in `.agent/sdlc.yml`, or take over. |
+| `REFUSED: the time budget of PAY-9 cannot be read: ...` | The start time in `.sdlc/PAY-9/state.json` (`timeBudget.startedAt`) is not a time, lies in the future (the clock was set back), is missing after a task started (the budget was set mid-story), or the file is not valid JSON. A person writes the real start, as `"startedAt": "2026-12-09T09:00:00Z"`, or sets `loops.time.maxMinutes: 0`. |
 
 ## Hooks and agents
 

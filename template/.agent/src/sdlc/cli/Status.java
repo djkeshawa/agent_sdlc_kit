@@ -24,6 +24,8 @@ public final class Status {
             return sb.toString();
         }
         sb.append("\nStory: ").append(story);
+        String time = sdlc.workflow.TimeBudget.of(Ctx.cfg, story, Work.state(story), java.time.Instant.now()).line();
+        if (!time.isEmpty()) sb.append('\n').append(time);
         Work.Task t = Work.currentTask();
         if (t == null) sb.append("\nActive task: none (code edits blocked)");
         else sb.append("\nActive task: ").append(t.key()).append(" [").append(t.id()).append("] ").append(t.title()).append("\nScope: ").append(String.join(", ", t.scope()));

@@ -207,6 +207,7 @@ public final class Config {
         int min = num("loops.review.min", 2), max = num("loops.review.max", 5);
         if (min < 1 || max < min) p.add("loops.review: need 1 <= min <= max");
         if (!str("delivery.qa").matches("auto|always|never")) p.add("delivery.qa must be auto, always or never");
+        if (!str("loops.time.maxMinutes", "0").matches("[0-9]{1,6}")) p.add("loops.time.maxMinutes must be a whole number of minutes, 0 for no time budget");
         for (String re : List.of("git.branchPattern", "git.commitPattern")) {
             try {
                 java.util.regex.Pattern.compile(str(re));

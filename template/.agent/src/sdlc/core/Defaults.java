@@ -84,6 +84,8 @@ public final class Defaults {
                 max: 3
               ci:
                 max: 3
+              time:
+                maxMinutes: 0
             delivery:
               baseBranch: develop
               createSubtasks: true
