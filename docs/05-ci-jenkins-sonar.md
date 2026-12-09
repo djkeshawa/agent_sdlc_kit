@@ -421,10 +421,19 @@ gives the same result). For the rest of the file it checks:
   `CDPATH`, `HOME`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `XDG_*`, `TAR_*`, `TAPE`, `ZSTD_*`,
   `TMPDIR`, `TEMP`, `TMP`, `RUNNER_*`, `ACTIONS_*`, `GITHUB_*`, `INPUT_*` or `OPENSSL_*` (node
   loads a module that `OPENSSL_CONF` names), in any letter case (`PATH: ${{ github.workspace }}/bin`
-  would run the pull request's `bin/git` in the checkout's post step); and the `options` of its
-  container set no variable (no `-e`, `--env` or `--env-file`, read as docker reads them: the
-  quotes taken out, so `--e""nv` is `--env`, and short flags joined, so `-ie PATH=...` is `-i -e`,
-  while `-v/tmp/e:/e` is a volume): set it in the container's `env`. An action is known by its owner and
+  would run the pull request's `bin/git` in the checkout's post step). Its `container:` is written
+  out (not an expression, nor one in its `options`, `ports` or `volumes`), as the runner writes
+  those three into the command line of `docker create` as they are: its `options` hold only
+  `--cpus`, `--cpu-shares`, `--cpuset-cpus`, `--memory`, `--memory-reservation`, `--memory-swap`,
+  `--shm-size`, `--user`, `--ulimit`, `--tmpfs`, `--add-host`, `--dns`, `--hostname`, `--ipc`,
+  `--gpus`, `--device`, `--cap-add`, `--cap-drop`, `--security-opt`, `--label`, `--pids-limit`,
+  `--platform`, `--volume`, `--mount` and the `--health-*` options, each with its value after a
+  blank or an `=` (in `"..."` if it holds a blank), `--privileged`, `--init`, `--read-only`,
+  `--no-healthcheck`, and `-u`, `-v`, `-m`, `-h`, `-l` with their value after a blank; its
+  `ports` are numbers (`8080`, `5432:5432`, `127.0.0.1:9000:80/tcp`); and its `volumes` are of
+  letters, digits and `. _ / ~ : @ + -`. A guest list, not a list of what is refused, because
+  docker reads a variable in more ways than a list can name (`--e""nv`, `-ie PATH=...`, a flag
+  after a port): set a variable in the container's `env`, where it is checked. An action is known by its owner and
   name in any letter case, as GitHub finds it: `Actions/Checkout@...` is a checkout too;
 - every job and each of its steps is a map, every action is pinned by a full commit id, with
   its version in a comment (`# v6`, `# v6.3` or `# v6.3.0`), and every image of a job's

@@ -16,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
@@ -134,7 +135,8 @@ final class PrWorkflowTests {
     static final Rule UPLOAD = new Rule("the tests job keeps its reports also when the tests fail", PrWorkflowTests::uploadsAlways);
     static final Rule GATED = new Rule("in the tests job, every step but a checkout, a cache or a download of artifacts, the upload too, waits for SDLC_IMAGE to be set, its condition all inside one ${{ }} or with none; "
             + "and no variable that steers a process (PATH, LD_*, NODE_*, GIT_*, ...) is set where those three run: in the env of the job, of its container or of such a step, "
-            + "nor any variable in the options of its container", PrWorkflowTests::gated);
+            + "and its container is written out, its options only of a short list that sets no variable, its ports only numbers and its volumes only "
+            + "paths", PrWorkflowTests::gated);
     static final Rule PINS = new Rule("every job and each of its steps is a map, every action is pinned by a full commit id, with its version in a comment, "
             + "and every image of a job's container or services by a sha256 digest", f -> pinsFault(f) == null);
     static final Rule BODY = new Rule("the pull request's text, title or branch (github.head_ref) is read only in a value of an env of a job or a step "
@@ -206,7 +208,13 @@ final class PrWorkflowTests {
                 && (breaks(flow, GATED) || said(setUp(parse(end)), GATED, ". It does not: /jobs/" + TESTS + "/steps/1, the step of actions/setup-node@"
                         + "a".repeat(40) + ", has no if: give it the kit's own"))
                 && (breaks(flow, GATED) || said(cacheEnv(parse(end)), GATED, ". It does not: /jobs/" + TESTS + "/steps/1/env sets HOME, which a checkout, a "
-                        + "cache or a download runs with before the wait")));
+                        + "cache or a download runs with before the wait"))
+                && (breaks(flow, GATED) || said(container(parse(end), "options", "--cpus 2 -ie PATH=/x"), GATED, ". It does not: /jobs/" + TESTS
+                        + "/container/options holds -ie, which the kit does not allow there"))
+                && (breaks(flow, GATED) || said(container(parse(end), "ports", List.of("8080 --env PATH=/x")), GATED, ". It does not: /jobs/" + TESTS
+                        + "/container/ports/0 is 8080 --env PATH=/x, which the runner writes into the command line of docker create as it is"))
+                && (breaks(flow, GATED) || said(container(parse(end), "env", Map.of("LD_PRELOAD", "/x")), GATED, ". It does not: /jobs/" + TESTS
+                        + "/container/env sets LD_PRELOAD, which a checkout, a cache or a download runs with before the wait")));
         check("pr workflow: a key of the workflow set anew in a copy of the file takes the place of the one the file has", setAnew(flow));
         check("pr workflow: a byte order mark at the start of the file is taken out as the file is read, so that the file reads as without it (CRLF line "
                 + "ends too) and a first key defaults: is seen", bomTakenOut(flow, end));
@@ -303,6 +311,12 @@ final class PrWorkflowTests {
     // The file with a cache whose env sets HOME, after the checkout.
     private static Flow cacheEnv(Flow f) {
         Json.list(job(f, TESTS).get("steps")).add(1, Map.of("uses", "actions/cache@" + "a".repeat(40), "env", Map.of("HOME", "/tmp/h")));
+        return f;
+    }
+
+    // The file with a container for the tests job, pinned, that has this key.
+    private static Flow container(Flow f, String key, Object value) {
+        job(f, TESTS).put("container", Map.of("image", "node@sha256:" + "ab".repeat(32), key, value));
         return f;
     }
 
@@ -648,16 +662,37 @@ final class PrWorkflowTests {
                 + "ab".repeat(32), "options", "-e LD_PRELOAD=./build/libhook.so")));
         fault(flow, GATED, "a file of variables in the options of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
                 + "ab".repeat(32), "options", "--env-file=ci/env.list")));
-        // As docker reads its options: the quotes taken out of a word, short flags joined in one word, a value joined to its flag.
+        // Ways docker reads a variable in the options that a list of what is refused missed (the quotes taken out of a word, short flags joined, an
+        // expression, a flag in a port), and options the guest list does not hold.
         for (String options : List.of("--cpus 2 -ePATH=/x", "--cpus 2 -ie PATH=/x", "-te LD_PRELOAD=./build/libhook.so", "--cpus 2 \"--env\" PATH=/x",
-                "--cpus 2 --e\"\"nv PATH=/x", "--env=PATH=/x")) {
+                "--cpus 2 --e\"\"nv PATH=/x", "--env=PATH=/x", "--cpus 2 --e${{ '' }}nv PATH=/x", "--entrypoint tail", "-it --user 1001",
+                "--user 1001 PATH=/x", "--user", "--label a\\ --env PATH=/x", "--privileged=true --env PATH=/x",
+                // Each refused by one check of the list alone: a \, a quote inside a word, a word after its closing quote, a word in quotes where a
+                // flag stands.
+                "--label a\\b", "--label a\"b\"", "--label \"a\"--init", "--cpus 2 \"--privileged\"")) {
             fault(flow, GATED, "the options " + options + " of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
                     + "ab".repeat(32), "options", options)));
         }
-        keeps(flow, "", GATED, "options of the tests job's container that set no variable", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
-                + "ab".repeat(32), "options", "--cpus 2 --memory 4g --entrypoint-x --user 1001 -v /tmp/cache:/cache")));
-        keeps(flow, "", GATED, "options of the tests job's container with short flags joined, and an e in the value of a flag", f -> job(f, TESTS).put("container",
-                Map.of("image", "node@sha256:" + "ab".repeat(32), "options", "-it --user 1001 -v/tmp/e:/e -we --label=env -hhost-e")));
+        fault(flow, GATED, "the options of the tests job's container from a matrix written out", f -> {
+            job(f, TESTS).put("strategy", Map.of("matrix", Map.of("opts", List.of("--env NODE_OPTIONS=--require=./hook.js"))));
+            job(f, TESTS).put("container", Map.of("image", "node@sha256:" + "ab".repeat(32), "options", "${{ matrix.opts }}"));
+        });
+        fault(flow, GATED, "the value of an option of the tests job's container from a matrix written out, an expression with no blank", f -> {
+            job(f, TESTS).put("strategy", Map.of("matrix", Map.of("u", List.of("1001 --env PATH=/x"))));
+            job(f, TESTS).put("container", Map.of("image", "node@sha256:" + "ab".repeat(32), "options", "--user ${{matrix.u}}"));
+        });
+        fault(flow, GATED, "a flag after a port of the tests job's container", f -> job(f, TESTS).put("container", Map.of("image", "node@sha256:"
+                + "ab".repeat(32), "ports", List.of("8080 --env PATH=/__w/app/app/bin:/usr/bin:/bin"))));
+        fault(flow, GATED, "a volume of the tests job's container that ends with a \\, which ends the runner's quotes", f -> job(f, TESTS).put("container",
+                Map.of("image", "node@sha256:" + "ab".repeat(32), "volumes", List.of("/tmp/x\\"))));
+        fault(flow, GATED, "the tests job's container as an expression", f -> {
+            job(f, TESTS).put("strategy", Map.of("matrix", Map.of("c", List.of(Map.of("image", "node@sha256:" + "ab".repeat(32), "options", "--env PATH=/x")))));
+            job(f, TESTS).put("container", "${{ matrix.c }}");
+        });
+        keeps(flow, "", GATED, "options, ports and volumes of the tests job's container as a team writes them", f -> job(f, TESTS).put("container", Map.of(
+                "image", "node@sha256:" + "ab".repeat(32), "options", "--cpus 2 --memory 4g --user 1001 -v /tmp/cache:/cache --shm-size=2g --init "
+                        + "--health-cmd \"test -e /tmp/ok\" --health-interval 10s", "ports", List.of(8080, "5432:5432", "127.0.0.1:9000:80/tcp"), "volumes",
+                List.of("/tmp/cache:/cache", "my_vol:/data"))));
         fault(flow, GATED, "the wait joined with && to a condition whose string holds a (, then with || to true", f -> runStep(f).put("if",
                 "${{ " + GATE + " && github.actor != '(' || true }}"));
         keeps(flow, "", GATED, "the wait joined with && to a condition whose string holds ||", f -> runStep(f).put("if",
@@ -2000,22 +2035,95 @@ final class PrWorkflowTests {
         return gatedFault(f) == null;
     }
 
-    // Whether the options of a container set a variable, as docker create reads them: the runner joins them into its command line, where the quotes
-    // are taken out (--e""nv is --env), and docker reads -ie X as -i -e X, a letter that takes a value ending the group (-ve is a volume named e).
-    // A quote or a backslash is taken out before the words are split, so that a word is never less of a flag than docker would read.
-    static boolean setsVariable(String options) {
-        for (String word : options.replace("\"", "").replace("\\", "").split("\\s+")) {
-            if (word.startsWith("--")) {
-                String name = word.substring(2).split("=", 2)[0];
-                if (name.equals("env") || name.equals("env-file")) return true;
-            } else if (word.startsWith("-")) {
-                for (char c : word.substring(1).toCharArray()) {
-                    if (c == 'e') return true;
-                    if ("achlmpuvw".indexOf(c) >= 0) break;
+    // The options of the tests job's container that the kit allows: options of docker create that set no variable and run nothing, the long ones
+    // that take a value (written --name value or --name=value) and those that take none. A guest list, so that a way to write a variable that
+    // docker reads and the check does not (--e""nv, -ie, an expression, a flag in a port) is refused with the rest.
+    static final Set<String> OPTION_VALUE = Set.of("cpus", "cpu-shares", "cpuset-cpus", "memory", "memory-reservation", "memory-swap", "shm-size", "user",
+            "ulimit", "tmpfs", "add-host", "dns", "hostname", "ipc", "gpus", "device", "cap-add", "cap-drop", "security-opt", "label", "pids-limit",
+            "platform", "volume", "mount", "health-cmd", "health-interval", "health-timeout", "health-retries", "health-start-period");
+    static final Set<String> OPTION_FLAG = Set.of("privileged", "init", "read-only", "no-healthcheck");
+    static final Set<String> OPTION_SHORT = Set.of("-u", "-v", "-m", "-h", "-l");
+    static final Pattern PORT = Pattern.compile("(\\d{1,3}(\\.\\d{1,3}){3}:)?(\\d{1,5}(-\\d{1,5})?:)?\\d{1,5}(-\\d{1,5})?(/(tcp|udp|sctp))?");
+    static final Pattern VOLUME = Pattern.compile("[A-Za-z0-9_./~:@+-]+");
+
+    // What GATED refuses in the tests job's container, with what to write; or null. The runner joins its ports (-p <port>) and its options into
+    // the command line of docker create as they are, and its volumes in quotes that a \ can end: so all three written out, the options only of
+    // OPTION_*, a port only as numbers, a volume only of letters, digits and . _ / ~ : @ + -. Its env is set in quotes the runner escapes.
+    static String containerFault(Object container) {
+        String at = "/jobs/" + TESTS + "/container";
+        if (container instanceof String s) return s.contains("${{") ? at + " is an expression: write the container out, its image pinned" : null;
+        if (!(container instanceof Map<?, ?> c)) return null;
+        if (c.get("options") != null) {
+            String bad = badOption(String.valueOf(c.get("options")));
+            if (bad != null) {
+                return at + "/options holds " + bad + ", which the kit does not allow there: write the options out, of --" + String.join(", --",
+                        new TreeSet<>(OPTION_VALUE)) + ", --" + String.join(", --", new TreeSet<>(OPTION_FLAG)) + " and " + String.join(", ",
+                        new TreeSet<>(OPTION_SHORT)) + " (a value after a blank, in \"...\" if it holds one); set a variable in the container's env, "
+                        + "where it is checked";
+            }
+        }
+        for (String key : List.of("ports", "volumes")) {
+            if (c.get(key) == null) continue;
+            List<?> items = c.get(key) instanceof List<?> l ? l : List.of(c.get(key));
+            for (int i = 0; i < items.size(); i++) {
+                String item = String.valueOf(items.get(i));
+                if (!(key.equals("ports") ? PORT : VOLUME).matcher(item).matches()) {
+                    return at + "/" + key + "/" + i + " is " + item + ", which the runner writes into the command line of docker create as it is: write "
+                            + (key.equals("ports") ? "a port as numbers (8080, 8080:80, 127.0.0.1:8080:80/tcp)" : "a volume of letters, digits and . _ / ~ : @ + -, as /tmp/cache:/cache");
                 }
             }
         }
-        return false;
+        return null;
+    }
+
+    // The first word of the options that OPTION_* does not allow, or null. The words as the runner's command line splits them: a word in "..."
+    // is one word; a quote inside a word, a \ or an expression is refused, so that no word is read here otherwise than docker reads it.
+    static String badOption(String options) {
+        if (options.contains("${{")) return "an expression";
+        if (options.contains("\\")) return "a \\";
+        List<String> words = new ArrayList<>();
+        List<Boolean> quoted = new ArrayList<>();
+        int i = 0, n = options.length();
+        while (i < n) {
+            if (Character.isWhitespace(options.charAt(i))) {
+                i++;
+            } else if (options.charAt(i) == '"') {
+                int end = options.indexOf('"', i + 1);
+                if (end < 0 || end + 1 < n && !Character.isWhitespace(options.charAt(end + 1))) return "a quote inside a word";
+                words.add(options.substring(i + 1, end));
+                quoted.add(true);
+                i = end + 1;
+            } else {
+                int end = i;
+                while (end < n && !Character.isWhitespace(options.charAt(end))) end++;
+                String word = options.substring(i, end);
+                if (word.contains("\"")) return "a quote inside a word";
+                words.add(word);
+                quoted.add(false);
+                i = end;
+            }
+        }
+        for (int w = 0; w < words.size(); w++) {
+            String word = words.get(w);
+            boolean value;
+            if (quoted.get(w)) {
+                return word.isEmpty() ? "\"\"" : "\"" + word + "\"";
+            } else if (word.startsWith("--")) {
+                String name = word.substring(2).split("=", 2)[0];
+                if (OPTION_FLAG.contains(name)) continue;
+                if (!OPTION_VALUE.contains(name)) return word;
+                value = !word.contains("=");
+            } else if (OPTION_SHORT.contains(word)) {
+                value = true;
+            } else {
+                return word;
+            }
+            if (value) {
+                if (w + 1 >= words.size()) return word + " with no value";
+                w++;
+            }
+        }
+        return null;
     }
 
     // The first step of the tests job that GATED refuses, with what to write; or null.
@@ -2027,10 +2135,9 @@ final class PrWorkflowTests {
         envs.put("/jobs/" + TESTS + "/env", job.get("env"));
         if (job.get("container") instanceof Map<?, ?> c) envs.put("/jobs/" + TESTS + "/container/env", c.get("env"));
         for (int i = 0; i < steps.size(); i++) if (fetchesOnly(steps.get(i).get("uses"))) envs.put("/jobs/" + TESTS + "/steps/" + i + "/env", steps.get(i).get("env"));
-        // The container's options can set a variable too (--env PATH=..., -e LD_PRELOAD=...): set it in the container's env, where it is checked.
-        if (job.get("container") instanceof Map<?, ?> c && c.get("options") != null && setsVariable(String.valueOf(c.get("options")))) {
-            return "/jobs/" + TESTS + "/container/options sets a variable (-e, --env or --env-file): set it in the container's env, where it is checked";
-        }
+        // The container's options and ports can set a variable too (--env PATH=..., -e LD_PRELOAD=..., a port 8080 --env PATH=...).
+        String container = containerFault(job.get("container"));
+        if (container != null) return container;
         for (Map.Entry<String, Object> e : envs.entrySet()) {
             if (!(e.getValue() instanceof Map<?, ?> env)) continue;
             for (Object name : env.keySet()) {
