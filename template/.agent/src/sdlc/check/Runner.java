@@ -85,6 +85,15 @@ interface Runner {
         }
     }
 
+    default boolean measuresLines() {
+        return false;
+    }
+
+    // One run of the module's test files with JaCoCo, which leaves its report at Lines.REPORT in the module: null, or why it did not.
+    default String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {
+        return "this runner does not measure lines";
+    }
+
     default boolean runsAlone() {
         return false;
     }

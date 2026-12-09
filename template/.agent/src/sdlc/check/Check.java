@@ -13,6 +13,8 @@ import sdlc.core.UsageException;
 public final class Check {
     private Check() {}
 
+    public static final String LINES_NOT_CHECKED = Lines.NOT_CHECKED;
+
     // The report, and after it, on standard error, one line that names every copy of the repository the check could not remove whole.
     public static int run(Map<String, String> opt) {
         try {
@@ -69,9 +71,46 @@ public final class Check {
             return 0;
         }
         out.println("sdlc check: " + change.files.size() + " file" + (change.files.size() == 1 ? "" : "s") + " changed against " + change.baseName + " (" + sha + ")");
+        List<Runner> runners = runners(opt);
+        Lines.Said lines;
+        boolean failed;
+        Witness.Result w;
         List<Finding> findings = Integrity.scan(change);
         boolean problem = findings.stream().anyMatch(f -> f.level() == Finding.Level.PROBLEM);
-        Witness.Result w = opt.containsKey("no-run") ? null : Witness.run(change, runners(opt), runs, timeout, new Witness.Limits(problem, Long.MAX_VALUE, ""));
+        // the copies stay until the lines are measured, on the copy after the change
+        Sides sides = new Sides(change, runners);
+        try {
+            // pass A and pass B: every verdict exists when this returns
+            w = opt.containsKey("no-run") ? null : Witness.run(change, runners, runs, timeout, sides, new Witness.Limits(problem, Long.MAX_VALUE, ""));
+            failed = report(out, change, w, findings);
+        } catch (RuntimeException | Error e) {
+            try {
+                sides.close();
+            } catch (RuntimeException | Error c) {
+                e.addSuppressed(c);
+            }
+            throw e;
+        }
+        // the verdicts exist: from here nothing stops the report or changes its exit code
+        lines = w == null || opt.containsKey("no-lines") ? Lines.unmeasured() : Lines.measure(change, runners, () -> sides.head().dir, timeout);
+        try {
+            sides.close();
+        } catch (RuntimeException | Error e) {
+            System.err.println("[sdlc] a copy of the change could not be removed (" + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()) + ")");
+        }
+        if (!lines.section().isEmpty()) {
+            out.println();
+            out.println(Lines.HEADING);
+            for (String line : lines.section()) out.println(line);
+        }
+
+        out.println();
+        out.println("Not checked");
+        for (String line : notChecked(w, lines.notChecked())) out.println("  - " + line);
+        return failed ? 1 : 0;
+    }
+
+    private static boolean report(PrintStream out, Change change, Witness.Result w, List<Finding> findings) {
         boolean failed = false;
 
         out.println();
@@ -134,11 +173,8 @@ public final class Check {
             out.println("  " + (f.level() == Finding.Level.PROBLEM ? "PROBLEM  " : "note     ") + f.kind() + ": " + f.path() + (f.detail().isBlank() ? "" : "  " + f.detail().strip()));
             failed |= f.level() == Finding.Level.PROBLEM;
         }
-
-        out.println();
-        out.println("Not checked");
-        for (String line : notChecked(w)) out.println("  - " + line);
-        return failed ? 1 : 0;
+        out.flush();
+        return failed;
     }
 
     // The tests of a kind, of the files that extend an abstract test file of the change (pass B) or of the others.
@@ -255,6 +291,22 @@ public final class Check {
         List<String> out = new ArrayList<>(SelfTestRunner.aloneRuns);
         SelfTestRunner.aloneRuns.clear();
         return out;
+    }
+
+    public static int measuringRuns() {
+        return SelfTestRunner.measured.get();
+    }
+
+    // The stand-in runner's runs and measuring runs since this was last asked, in their order: "run" or "measure", and the files given.
+    public static List<String> runEvents() {
+        List<String> out = new ArrayList<>();
+        for (String e; (e = SelfTestRunner.events.poll()) != null; ) out.add(e);
+        return out;
+    }
+
+    // For the self tests: what runs before each copy of the change is closed (it may throw); null puts the plain close back.
+    public static void onClose(java.util.function.Consumer<java.nio.file.Path> before) {
+        Sides.closing.set(before == null ? dir -> {} : before);
     }
 
     public static String fourthCheckout(Change change) throws java.io.IOException {
@@ -503,10 +555,10 @@ public final class Check {
         return true;
     }
 
-    private static List<String> notChecked(Witness.Result w) {
+    private static List<String> notChecked(Witness.Result w, List<String> lines) {
         List<String> out = new ArrayList<>();
         if (w != null) for (String f : w.unsupported()) out.add("the test file " + f + ": no runner for it in this version (Maven Surefire, Gradle test and Vitest are supported)");
-        out.add("whether the tests execute the lines the change touches");
+        out.addAll(lines);
         out.add("whether tests that passed before the change still pass: run your full test suite");
         out.add(w == null ? "whether the change is correct or complete, or whether its tests would notice its absence: no test was run (--no-run), only the text checks (Integrity) were made"
                 : "whether the change is correct or complete; only that its own tests would notice its absence");

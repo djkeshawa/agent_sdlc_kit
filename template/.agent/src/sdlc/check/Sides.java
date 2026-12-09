@@ -109,14 +109,30 @@ final class Sides implements AutoCloseable {
         clock = on;
     }
 
-    // The copies are removed at once, each in a thread of its own: on a disk that is not busy that takes about as long as the largest.
+    // For the self tests: run before each copy is closed; it may throw.
+    static final java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<java.nio.file.Path>> closing = new java.util.concurrent.atomic.AtomicReference<>(dir -> {});
+
+    // The copies are removed at once, each in a thread of its own: on a disk that is not busy that takes about as long as the largest. Every copy
+    // gets its close, also when the close of another one failed; the first failure is thrown after them all.
     @Override
     public void close() {
+        java.util.Queue<Throwable> failed = new java.util.concurrent.ConcurrentLinkedQueue<>();
         List<Thread> removing = new ArrayList<>();
         for (Scratch s : made()) {
-            Thread t = new Thread(() -> s.close(removeBy, clock));
-            t.start();
-            removing.add(t);
+            try {
+                closing.get().accept(s.dir);
+                Thread t = new Thread(() -> {
+                    try {
+                        s.close(removeBy, clock);
+                    } catch (RuntimeException | Error e) {
+                        failed.add(e);
+                    }
+                });
+                t.start();
+                removing.add(t);
+            } catch (RuntimeException | Error e) {
+                failed.add(e);
+            }
         }
         boolean interrupted = false;
         for (Thread t : removing) {
@@ -129,5 +145,9 @@ final class Sides implements AutoCloseable {
             }
         }
         if (interrupted) Thread.currentThread().interrupt();
+        Throwable first = failed.poll();
+        for (Throwable e; (e = failed.poll()) != null; ) first.addSuppressed(e);
+        if (first instanceof RuntimeException r) throw r;
+        if (first instanceof Error e) throw e;
     }
 }

@@ -1,10 +1,24 @@
 # The least number of self tests that must pass, on Linux with node on the PATH.
 # It stands against self tests that are lost without anyone seeing it: a test class that is no
 # longer called, a block that returns early. Raise it when self tests are added; lower it only
-# with the reason written here. The measured count was 3511 on 2026-12-09 as root, with LANG=C.UTF-8,
-# on a machine with node (two self tests of a rules file do not run as root, so 3513 not as root); the
-# floor is that count as root. The 190 above the floor before it (3321) are those of chunk 1.15a: the files
-# that extend an abstract test file of the change, as the check judges them (pass B), with round 6. The 10 before the last 10 are planted faults of the report workflow's
+# with the reason written here. The measured count was 3735 on 2026-12-09 not as root, with
+# LANG=C.UTF-8, on a machine with node, after the merge of chunk 1.11a (main) into chunk 1.15a.
+# Three self tests do not run as root (two of a rules file, and the close of a copy with a folder
+# nobody can walk), so the count as root is 3732: the floor. It is the sum of its parts: main
+# measured 3519 here, not as root (its own comment below gives 3517 as root and 3 more not as root,
+# 3520, in a container: here one fewer, measured with the same git and node); chunk 1.15a
+# adds 190 (pass B, with round 6), and the merge 26 (pass B and the lines together: 25, and a copy
+# the removal cannot delete, said after the report: 1). 3519 + 190 + 26 = 3735.
+# Chunk 1.15a alone: 3511 as root on 2026-12-09, with LANG=C.UTF-8, on a machine with node (3513 not
+# as root); the 190 above the floor before it (3321) are those of the files that extend an abstract
+# test file of the change, as the check judges them (pass B), with round 6.
+# Chunk 1.11a alone: 3517 on 2026-12-08 as root in a container
+# with node and LANG=C.UTF-8, after the measurement of the changed lines (182 self
+# tests, none of them needs node); not as root it is 3 more (two self tests of a rules file and one
+# of a folder nobody can walk do not run as root), and with an empty LANG 14 less (Java then writes
+# names in ASCII, and 14 self tests of names with other letters do not run; 3492 was first written
+# here, counted so). The floor is that count as root, with a UTF-8 LANG. Before chunk 1.11a: 3323 measured not
+# as root, 3321 as root. The 10 before the last 10 are planted faults of the report workflow's
 # fetch step: the token in the tests job, in a later step, in the job's env or passed to the
 # container, the fetch step after the checkout or as an action, a report job that may write to
 # pull requests, the number or the repository spliced into the script, and fetch-depth 1. The last
@@ -12,12 +26,13 @@
 # base tip in their places, 21 reviews, and a merge for the head; then 23 of the workflow lint (the
 # parts of the fetch step, rule PLAIN, the whole github context) and 8 more of the approval rule
 # (names that are not plain ASCII, committed attributes), and 25 of the Vitest start on Windows
-# (pull request 30). Without node 3171 ran before chunk 1.15a; how many of its tests need node was not measured
+# (pull request 30). Without node 3353 run (3171 before chunks 1.11a and 1.15a); how many of the
+# tests of chunk 1.15a need node was not measured
 # (computed: 2489 before, and the 9 tests of the
 # used-up wording, the 66 of the label for an edited tool, the 62 of the names in config apply,
 # the 5 of a link to a path of Windows, the 177 of the approval rule, the 53 of the report with the host's files, the 131 of the review mode
 # and the part of a change, the 88 of check --landed, the 23 of a build file's name in another
-# letter case, the 10 of the fetch step and the 10 of the report's wiring, which need no node), below the floor: the floor
+# letter case, the 10 of the fetch step and the 10 of the report's wiring, and the 182 of the changed lines, which need no node), below the floor: the floor
 # needs node, so the job coverage of .github/workflows/verify.yml pins node 22 before the self
 # tests. One line with digits only.
-3511
+3732

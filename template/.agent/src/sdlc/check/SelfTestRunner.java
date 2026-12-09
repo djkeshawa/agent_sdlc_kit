@@ -244,6 +244,71 @@ final class SelfTestRunner implements Runner {
         return file.contains("/") ? file.substring(0, file.indexOf('/')) : "";
     }
 
+    static final java.util.concurrent.atomic.AtomicInteger measured = new java.util.concurrent.atomic.AtomicInteger();
+
+    // The runs and the measuring runs of this runner, in their order, each with the files it was given.
+    static final java.util.Queue<String> events = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    @Override
+    public boolean measuresLines() {
+        return true;
+    }
+
+    // A stand-in for the JaCoCo run: the module's lines.xml is the report; lines.how plants what a real run can meet.
+    @Override
+    public String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {
+        measured.incrementAndGet();
+        events.add("measure " + String.join(" ", files));
+        Path dir = checkout.resolve(module);
+        try {
+            String how = Files.isRegularFile(dir.resolve("lines.how")) ? Files.readString(dir.resolve("lines.how")).strip() : "";
+            switch (how) {
+                case "throw" -> throw new IllegalStateException("planted in the measurement");
+                case "error" -> throw new StackOverflowError();
+                case "timeout" -> {
+                    return "the run timed out after " + timeoutSeconds + " s";
+                }
+                case "lock" -> {
+                    // a run that leaves a folder nobody can walk in the copy
+                    Path locked = dir.resolve("target/locked");
+                    sdlc.util.Fs.makeParent(locked.resolve("inner/x"));
+                    Files.writeString(locked.resolve("inner/x"), "x");
+                    if (!locked.toFile().setExecutable(false) || !locked.toFile().setReadable(false)) return "the stand-in could not lock its folder";
+                }
+                case "rewrite", "crlf" -> {
+                    // a build step that rewrites the changed source in the copy: a formatter's (one line less), or git's line ends (a CR before each LF)
+                    Path src = dir.resolve("src/main/java/demo/Calc.java");
+                    String text = Files.readString(src);
+                    Files.writeString(src, how.equals("crlf") ? text.replaceAll("\r?\n", "\r\n") : text.replaceFirst("\n", ""));
+                }
+                default -> {
+                }
+            }
+            Path folder = dir.resolve("target/site/jacoco"), report = folder.resolve("jacoco.xml");
+            if (how.equals("link")) {
+                Path away = Files.createTempDirectory("sdlc-lines-away");
+                away.toFile().deleteOnExit();
+                Files.copy(dir.resolve("lines.xml"), away.resolve("jacoco.xml"));
+                away.resolve("jacoco.xml").toFile().deleteOnExit();
+                Runners.deleteTree(folder);
+                sdlc.util.Fs.makeParent(folder);
+                Files.createSymbolicLink(folder, away);
+            } else if (Files.isRegularFile(dir.resolve("lines.xml"))) {
+                // @SESSION@ in lines.xml and lines.log is the session id the check gave this run
+                sdlc.util.Fs.makeParent(report);
+                Files.writeString(report, Files.readString(dir.resolve("lines.xml")).replace("@SESSION@", session));
+            }
+            // lines.log stands for Maven's log of the run (@EXEC@ is the check's own data file); the same reader as for Maven reads it
+            if (!Files.isRegularFile(dir.resolve("lines.log"))) return null;
+            String exec = dir.resolve("sdlc-lines/jacoco.exec").toString();
+            Lines.Log log = new Lines.Log();
+            for (String line : Files.readAllLines(dir.resolve("lines.log"))) log.accept(line.replace("@EXEC@", exec).replace("@SESSION@", session), true);
+            return Lines.observed(log, exec, session, !how.equals("no-data"), Files.isRegularFile(report), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, null, null);
+        } catch (IOException e) {
+            return "the stand-in could not write its report (" + e.getMessage() + ")";
+        }
+    }
+
     @Override
     public boolean runsAlone() {
         return true;
@@ -299,6 +364,7 @@ final class SelfTestRunner implements Runner {
     private static final java.util.Set<String> HANGS = java.util.Set.of("hang-unless", "hang-once-unless", "hang-later-unless");
 
     private Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds, String filter) {
+        events.add("run " + String.join(" ", files));
         Map<String, FileRun> out = ran(checkout, files, timeoutSeconds, filter);
         Map<String, List<JUnitXml.Case>> given = new LinkedHashMap<>();
         for (String f : files) {
