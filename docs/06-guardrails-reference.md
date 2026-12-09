@@ -102,6 +102,7 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 | Task dependencies (`dependsOn`) approved first | `task start` |
 | Verified build before finishing | Stop hook (up to `guard.maxStopBlocks` times), pre-push hook |
 | Review rounds: report for HEAD, no uncommitted changes, no contradictory or copied report, min..max | `review record`, PR gate |
+| A round on the same commit as the round before it is refused and uses up no round: a review round (except the one confirmation round after an approval while below `loops.review.min`), a failed QA round, a failed CI round | `review record`, `qa record`, `ci wait` |
 | QA passed at HEAD when the test design has integration / contract / e2e scenarios | PR gate |
 | Every scenario linked to a real test | `trace`, PR gate |
 | PR only when all of the above hold | PreToolUse on `gh pr create` |
