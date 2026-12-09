@@ -175,9 +175,16 @@ public final class Hooks {
     // committed) changed on the branch.
     private static boolean hasCodeChanges(sdlc.workflow.Fingerprint.Print p) {
         List<String> code = Ctx.cfg.list("paths.code");
-        return Git.branchFiles().stream().anyMatch(f -> Glob.any(code, f) || sdlc.workflow.Fingerprint.read(f)
+        return Git.branchFiles().stream().map(Hooks::plain).anyMatch(f -> Glob.any(code, f) || sdlc.workflow.Fingerprint.read(f)
                 || f.matches("(.*/)?\\.git(ignore|attributes|modules)")
                 || p.lines().getOrDefault(f.getBytes(java.nio.charset.StandardCharsets.UTF_8), "").startsWith("160000 "));
+    }
+
+    // A name as git status or git diff writes it (core.quotePath: octal escapes for each byte past ASCII, the quotes taken off by git
+    // status), as the name itself, so that a submodule named vendör is found in the print.
+    static String plain(String f) {
+        String name = f.startsWith("\"") ? sdlc.util.GitQuote.unquote(f) : f.indexOf('\\') >= 0 ? sdlc.util.GitQuote.unquote("\"" + f + "\"") : f;
+        return name == null ? f : name;
     }
 
     private static void syncQuietly(Sync sync) {

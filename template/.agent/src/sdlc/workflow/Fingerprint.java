@@ -64,6 +64,8 @@ public final class Fingerprint {
             + "\tbigFileThreshold = 2000m\n[index]\n\tversion = 2\n\tsparse = false\n\tskipHash = false\n\trecordEndOfIndexEntries = false\n"
             + "\trecordOffsetTable = false\n[feature]\n\tmanyFiles = false\n";
     private static final java.nio.charset.Charset NAMES = names();
+    // The most files read from an untracked git repository in the work tree.
+    private static final int NESTED_FILES = 200_000;
 
     // Where the throwaway git folders go; null: the system's temporary folder. The self tests set it.
     public static volatile Path tempRoot;
@@ -264,6 +266,44 @@ public final class Fingerprint {
         }
     }
 
+    // The files of an untracked git repository in the work tree (its folder's name, with the / at its end), read by Java: git lists
+    // the folder alone. Its .git is left out and links are not followed; null where they cannot be read, or there are too many.
+    private static List<byte[]> nested(Path base, byte[] folder) {
+        Path top = path(base, Arrays.copyOf(folder, folder.length - 1));
+        if (top == null || NAMES == null) return null;
+        List<byte[]> out = new ArrayList<>();
+        try {
+            Files.walkFileTree(top, java.util.EnumSet.noneOf(java.nio.file.FileVisitOption.class), Integer.MAX_VALUE, new java.nio.file.SimpleFileVisitor<>() {
+                @Override
+                public java.nio.file.FileVisitResult preVisitDirectory(Path d, java.nio.file.attribute.BasicFileAttributes a) {
+                    Path last = d.getFileName();
+                    return last != null && last.toString().equals(".git") ? java.nio.file.FileVisitResult.SKIP_SUBTREE
+                            : java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFile(Path f, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
+                    Path last = f.getFileName();
+                    if (last != null && last.toString().equals(".git")) return java.nio.file.FileVisitResult.CONTINUE;
+                    if (out.size() >= NESTED_FILES) throw new IOException("too many files");
+                    byte[] rest = top.relativize(f).toString().replace(java.io.File.separatorChar, '/').getBytes(NAMES);
+                    byte[] name = Arrays.copyOf(folder, folder.length + rest.length);
+                    System.arraycopy(rest, 0, name, folder.length, rest.length);
+                    out.add(name);
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFileFailed(Path f, IOException e) throws IOException {
+                    throw e;
+                }
+            });
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+        return out;
+    }
+
     // Whether the commit holds a file under the folder (its name with the / at its end): no venv does.
     private static boolean holds(Set<byte[]> tracked, byte[] folder) {
         if (!(tracked instanceof java.util.NavigableSet<byte[]> sorted)) return true;
@@ -426,6 +466,17 @@ public final class Fingerprint {
         List<byte[]> veiled = veiled(run, empty, tracked, Ctx.root, "");
         if (veiled == null) return failed(run, "git check-ignore", new Proc.Raw(1, new byte[0], "it could not say which .gitignore hides a file".getBytes(StandardCharsets.US_ASCII)));
         listedNames.addAll(veiled);
+        // An untracked git repository in the work tree: git lists its folder alone, and the build reads the files in it.
+        for (byte[] name : List.copyOf(listedNames)) {
+            if (name.length < 2 || name[name.length - 1] != '/') continue;
+            byte[] bare = Arrays.copyOf(name, name.length - 1);
+            String text = GitQuote.name(bare);
+            if (gitlinks.containsKey(bare) || tracked.contains(bare) || Glob.any(ALWAYS, text + "/") || Glob.any(user, text + "/")) continue;
+            if (inside != null && (text + "/").startsWith(inside)) continue;
+            List<byte[]> in = nested(Ctx.root, name);
+            if (in == null) return unknown("the files of the git repository " + text + " in the work tree could not be read; name it in .gitignore, or make it a submodule");
+            listedNames.addAll(in);
+        }
         for (byte[] name : listedNames) {
             String text = GitQuote.name(name);
             if (name[name.length - 1] == '/' || tracked.contains(name) || Glob.any(ALWAYS, text) || Glob.any(user, text) || output(name, text)) continue;
@@ -707,6 +758,14 @@ public final class Fingerprint {
         if (veiled == null) return "unknown";
         found.addAll(veiled);
         List<String> user = Ctx.cfg.list("verify.ignore");
+        for (byte[] name : List.copyOf(found)) {
+            if (name.length < 2 || name[name.length - 1] != '/') continue;
+            byte[] bare = Arrays.copyOf(name, name.length - 1);
+            if (tracked.contains(bare) || Glob.any(user, prefix + GitQuote.name(bare) + "/")) continue;
+            List<byte[]> in = nested(dir, name);
+            if (in == null) return "unknown";
+            found.addAll(in);
+        }
         TreeSet<byte[]> untracked = new TreeSet<>(Arrays::compareUnsigned);
         for (byte[] name : found) {
             String text = GitQuote.name(name);

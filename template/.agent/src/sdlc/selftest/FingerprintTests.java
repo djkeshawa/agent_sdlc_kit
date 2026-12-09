@@ -424,6 +424,17 @@ final class FingerprintTests {
         delete(repo.resolve("tools/odd"));
         check("fingerprint: a pyvenv.cfg in a folder of paths.code, or beside a .gitignore of other rules than *, hides nothing from it (" + fakeBare.equals(fakeCode) + " " + oddBare.equals(oddRules) + ")",
                 !fakeBare.equals(fakeCode) && !oddBare.equals(oddRules) && !fakeCode.startsWith("unknown") && !oddRules.startsWith("unknown"));
+        // An untracked git repository in the work tree: git lists its folder alone, and the build reads its files.
+        Path inner = repo.resolve(PAY + "inner");
+        Files.createDirectories(inner);
+        git(inner, "init", "-q");
+        write(inner, "I.java", "class I {}\n");
+        String innerOne = Verify.fingerprint();
+        write(inner, "I.java", "class I { int changed; }\n");
+        String innerTwo = Verify.fingerprint();
+        delete(inner);
+        check("fingerprint: an edit in an untracked git repository in the work tree moves it",
+                !innerOne.equals(innerTwo) && !innerOne.startsWith("unknown") && !innerTwo.startsWith("unknown"));
         // A folder that an untracked .gitignore hides whole: the files in it count, also where its name is no UTF-8.
         write(repo, PAY + "veil/.gitignore", ".gitignore\ngen*/\n");
         String bare = Verify.fingerprint();

@@ -615,6 +615,17 @@ final class VerifyRunTests {
         Ctx.init(repo);
         check("verify run: verify.ignore leaves out a file in a submodule by its name in the repository, and nothing else there",
                 ignoredGen.equals(ignoredBase) && !keptGen.equals(ignoredGen) && !keptGen.startsWith("unknown"));
+        // An untracked git repository inside the submodule: its files count.
+        Path innerRepo = lib.resolve("inner");
+        Files.createDirectories(innerRepo);
+        git(innerRepo, "init", "-q");
+        write(innerRepo, "I.java", "class I {}\n");
+        String innerOne = Verify.fingerprint();
+        write(innerRepo, "I.java", "class I { int changed; }\n");
+        String innerTwo = Verify.fingerprint();
+        delete(innerRepo);
+        check("verify run: an edit in an untracked git repository inside a submodule moves the print",
+                !innerOne.equals(innerTwo) && !innerOne.startsWith("unknown") && !innerTwo.startsWith("unknown") && base.equals(Verify.fingerprint()));
         // A file staged in the submodule's own index, not committed there, is no file of its commit.
         write(lib, "notes.txt", "staged only\n");
         git(lib, "add", "notes.txt");
@@ -727,8 +738,46 @@ final class VerifyRunTests {
         boolean committedMove = code == 0 && out.contains("block");
         Files.deleteIfExists(Ctx.work("stop-blocks.json"));
         git(lib, "checkout", "-q", good);
-        check("verify run: Stop looks at a submodule moved to another commit whose move is staged, then committed, in the repository",
-                bumpCalm && stagedMove && committedMove);
+        // The same where git quotes the submodule's name (core.quotePath writes vendör as vend\303\266r).
+        // Only where Java can spell the name (a UTF-8 locale).
+        Path vend = null;
+        String vendName = "vend\u00f6r";
+        try {
+            vend = repo.resolve(vendName);
+            git(repo, "init", "-q", "-b", "main", vendName);
+        } catch (IllegalStateException | java.nio.file.InvalidPathException e) {
+            vend = null;
+        }
+        boolean quotedMove = true;
+        if (vend != null) {
+            write(vend, "v.txt", "one\n");
+            commit(vend, "one");
+            String vOne = sdlc.util.Proc.run(vend, "git", "rev-parse", "HEAD").out().strip();
+            write(vend, "v.txt", "two\n");
+            commit(vend, "two");
+            String vTwo = sdlc.util.Proc.run(vend, "git", "rev-parse", "HEAD").out().strip();
+            git(vend, "checkout", "-q", vOne);
+            git(repo, "update-index", "--add", "--cacheinfo", "160000," + vOne + "," + vendName);
+            staged(repo, "chore(PAY-4): a submodule with an umlaut");
+            // A branch with no other change: lib as committed, and the base at this commit.
+            git(repo, "update-index", "--cacheinfo", "160000," + good + ",lib");
+            staged(repo, "chore(PAY-4): the lib as checked out");
+            String tip = develop;
+            git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
+            main(repo, "", "verify");
+            main(repo, hook, "hook", "stop");
+            boolean umlautCalm = code == 0 && out.isEmpty();
+            git(vend, "checkout", "-q", vTwo);
+            git(repo, "update-index", "--cacheinfo", "160000," + vTwo + "," + vendName);
+            staged(repo, "chore(PAY-4): the umlaut submodule moved");
+            main(repo, hook, "hook", "stop");
+            quotedMove = umlautCalm && code == 0 && out.contains("block");
+            Files.deleteIfExists(Ctx.work("stop-blocks.json"));
+            git(repo, "update-ref", "refs/remotes/origin/develop", tip);
+            delete(vend);
+        }
+        check("verify run: Stop looks at a submodule moved to another commit whose move is staged, then committed, in the repository, "
+                + "also one whose name git quotes", bumpCalm && stagedMove && committedMove && quotedMove);
         git(repo, "switch", "-q", BRANCH);
         git(repo, "branch", "-q", "-D", "feature/PAY-4-lib");
         git(repo, "update-ref", "refs/remotes/origin/develop", develop);
