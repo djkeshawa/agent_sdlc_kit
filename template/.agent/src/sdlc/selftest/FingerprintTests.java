@@ -559,7 +559,9 @@ final class FingerprintTests {
         String second = Verify.fingerprint();
         long secondMillis = (System.nanoTime() - t0) / 1_000_000;
         check("fingerprint: a 600 MB file is read in one pass (" + firstMillis + " ms), and not again while it is unchanged (" + secondMillis + " ms)",
-                first.equals(second) && !first.startsWith("unknown") && firstMillis < 12000 && secondMillis < 1500 && secondMillis * 3 < firstMillis);
+                first.equals(second) && !first.startsWith("unknown") && firstMillis < 12000
+                        && (!sdlc.workflow.Fingerprint.KEEPS || secondMillis < 1500 && secondMillis * 3 < firstMillis));
+        if (!sdlc.workflow.Fingerprint.KEEPS) NOTE.println("  (fingerprint: no index is kept on Windows, so each print reads every file again)");
         try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(big.toFile(), "rw")) {
             f.seek(300L << 20);
             f.write('x');
@@ -582,12 +584,13 @@ final class FingerprintTests {
         Proc debug = Proc.runWithEnv(repo, Map.of("GIT_INDEX_FILE", Ctx.work("fingerprint.index").toString()), null, 30, "git", "ls-files", "--debug", "--",
                 PAY + "Quick.java");
         boolean zero = debug.code() == 0 && debug.out().contains("ctime: 0:0");
-        check("fingerprint: an edit right after a print, its file time put back, moves it, and the kept index makes git read that file again", seen && zero);
+        check("fingerprint: an edit right after a print, its file time put back, moves it, and the kept index makes git read that file again",
+                seen && (zero || !sdlc.workflow.Fingerprint.KEEPS && !Files.exists(Ctx.work("fingerprint.index"))));
         Files.delete(quick);
         String before = Verify.fingerprint();
         Files.write(Ctx.work("fingerprint.index"), "DIRC broken".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
         String broken = Verify.fingerprint();
-        Files.delete(Ctx.work("fingerprint.index"));
+        Files.deleteIfExists(Ctx.work("fingerprint.index"));
         check("fingerprint: a damaged or missing kept index gives the same print", before.equals(broken) && broken.equals(Verify.fingerprint()) && !before.startsWith("unknown"));
         spoiled();
     }

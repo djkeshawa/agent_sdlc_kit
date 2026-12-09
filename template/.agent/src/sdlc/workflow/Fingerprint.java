@@ -53,6 +53,9 @@ public final class Fingerprint {
     private static final Set<String> LITTER_NAMES = Set.of(".DS_Store", "Thumbs.db", "desktop.ini");
     private static final Set<String> LITTER_FOLDERS = Set.of("__pycache__", ".venv", "venv", ".tox", ".mypy_cache", ".pytest_cache");
     private static final String PREFIX = "sdlc-verify-git";
+    // Whether the index is kept between prints. Not on Windows: git there reads no time that every edit changes (its ctime is
+    // the time the file was made), so a same-size edit with the old file time put back would pass for the kept entry.
+    public static final boolean KEEPS = java.io.File.separatorChar != '\\';
     private static final int MAX_ALONE = 200;
     private static final long STALE_MILLIS = 60 * 60 * 1000L;
     private static final String OWN_CONFIG = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tfileMode = true\n\tsymlinks = true\n\tignoreCase = false\n"
@@ -652,6 +655,10 @@ public final class Fingerprint {
     // compares times in whole seconds, and an edit in that same second would keep the size and could put the old time back.
     private static void keep(Path index, Path cache, long start) {
         try {
+            if (!KEEPS) {
+                Files.deleteIfExists(cache);
+                return;
+            }
             byte[] bytes = Files.readAllBytes(index);
             if (!IndexFile.spoil(bytes, start)) {
                 Files.deleteIfExists(cache);
@@ -679,7 +686,7 @@ public final class Fingerprint {
     // a link would stand in the way of the link), its file time as it was: git reads an entry of a file changed since then again.
     private static void seed(Path cache, Path index, Set<byte[]> given) throws IOException {
         try {
-            if (!Files.isRegularFile(cache)) return;
+            if (!KEEPS || !Files.isRegularFile(cache)) return;
             byte[] pruned = IndexFile.prune(Files.readAllBytes(cache), given::contains);
             if (pruned == null) return;
             Files.write(index, pruned);

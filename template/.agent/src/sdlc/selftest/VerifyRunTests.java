@@ -42,7 +42,7 @@ final class VerifyRunTests {
         sdlc.core.Trusted.env = java.util.Map.<String, String>of()::get;
         try {
             write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PAY]\ntools: [claude]\npaths:\n  code: [\"src/**\"]\n"
-                    + "build:\n  verify: \"sh build.sh\"\n");
+                    + "build:\n  verify: \"sh build.sh\"\n  verifyWindows: \"sh build.sh\"\n");
             write(repo, ".gitignore", ".sdlc/\nbuild.sh\nnotes.txt\n");
             write(repo, "build.sh", BUILD);
             write(repo, IN, "package demo.pay;\nclass In {}\n");
