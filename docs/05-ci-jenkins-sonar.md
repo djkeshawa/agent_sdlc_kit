@@ -349,7 +349,10 @@ gives the same result). For the rest of the file it checks:
   `key: value`. No `|` or `>` block with an indentation indicator (`run: |2`, `>-4`): GitHub
   then reads a later line that is less deep than the first as part of the text, while the
   check's reader cuts off that line's first characters, and with them a `${{ }}`; write `|` or
-  `|-` with each line as deep as the first. No line break but
+  `|-` with each line as deep as the first. No blank but a space or a tab, anywhere, also in a
+  block or a comment (no no-break space U+00A0, em space U+2003, ...): GitHub's reader reads it
+  as text, the check's reader as a blank, so that a line of it at the top of a `|` block sets
+  how deep the block is cut and can cut the `$` off a later `${{ }}`; write a space. No line break but
   `\n` or `\r\n` (no carriage return alone, and no NEL, LS or PS). And no line `---` or `...`,
   also not inside a block: the check's reader drops such a line, where GitHub ends the document
   (at the start of a line) or keeps it as a line of the block's text;

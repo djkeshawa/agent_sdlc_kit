@@ -135,7 +135,7 @@ final class PrWorkflowTests {
     static final Rule PLAIN = new Rule("the file holds none of the text that the check's YAML reader reads otherwise than GitHub: outside a | or > block no backslash "
             + "after a double quote, no value in quotes that runs over lines, no anchor, alias or tag (&a, *a, !t) where a value or a key starts, no key in quotes "
             + "after - or with '' in it, and no # after a quote in plain text; no map in braces { }, and a list in brackets [ ] only as the value of a key outside "
-            + "steps, with no list, map or key in it; no | or > block with an indentation indicator (|2); no line break but \\n or \\r\\n; and no line --- or ...",
+            + "steps, with no list, map or key in it; no | or > block with an indentation indicator (|2); no blank but a space or a tab (U+00A0, U+2003, ...); no line break but \\n or \\r\\n; and no line --- or ...",
             f -> plainFault(f) == null);
     static final Rule TEXT = new Rule("in the file's text as written, comments too, no secret and no whole github context is named; the token only on the line "
             + TOKEN_LINE + " that is the env of the report job's first step; GH_TOKEN and GITHUB_TOKEN in no comment, and in the report job only there and in its "
@@ -538,6 +538,11 @@ final class PrWorkflowTests {
                 "- if: ${{ " + GATE + " }}", "  run: |2", "        echo checking", "    ${{ env.TITLE }}"));
         fault(flow, in, PLAIN, "a folded block with a sign and an indentation indicator", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: >-4",
                 "        make"));
+        // A line of an em space first in a | block: the check's reader takes it as blank and cuts the block's lines as deep as the next line, which
+        // cuts ${ off the third; GitHub reads the em space as text, so the block is as deep as that line and the expression stays in the script.
+        fault(flow, in, PLAIN, "a run block whose first line is an em space, which hides an expression from the check's reader", f -> tests(f,
+                "- if: ${{ " + GATE + " }}", "  run: |", "    \u2003", "      make", "    ${{ steps.meta.outputs.branch }}"));
+        fault(flow, in, PLAIN, "a no-break space in a value", f -> tests(f, "- if: ${{ " + GATE + " }}", "  run: make\u00a0verify"));
         keeps(flow, in, PLAIN, "run blocks with |- and >, and one-line scripts that pipe into a command with a digit", f -> tests(f, "- if: ${{ " + GATE + " }}",
                 "  run: |-", "    ls | head -2", "- if: ${{ " + GATE + " }}", "  run: >", "    echo |2", "- if: ${{ " + GATE + " }}",
                 "  run: make 2>&1 | tee log-1", "- if: ${{ " + GATE + " }}", "  run: ls -1 | head -2"));
@@ -1286,6 +1291,14 @@ final class PrWorkflowTests {
             if (br.find()) {
                 return at + " holds a line break " + String.format("U+%04X", (int) br.group().charAt(0)) + " (a carriage return alone, NEL, LS or PS), where GitHub's "
                         + "YAML reader may end the line and the check's reader does not: end every line with \\n or \\r\\n";
+            }
+            for (int i = 0; i < line.length(); i++) {
+                char c = line.charAt(i);
+                if (c != ' ' && (Character.isWhitespace(c) || Character.isSpaceChar(c))) {
+                    return at + " holds " + String.format("U+%04X", (int) c) + ", a blank that is not a space or a tab: GitHub's YAML reader reads it as text, "
+                            + "where the check's reader takes it as a blank (a line of it in a | block sets how deep the block's lines are cut, and can cut off "
+                            + "a ${{ of a later line). Write a space";
+                }
             }
             boolean inBlock = block >= 0 && (line.isBlank() || indent(line) > block);
             String marker = line.strip();
