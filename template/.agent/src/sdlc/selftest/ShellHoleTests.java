@@ -1578,6 +1578,21 @@ final class ShellHoleTests {
                 "find src -type f -fls ~/l.txt")) {
             asked("`" + cmd + "`", cmd, "outside the repository");
         }
+        // round twenty-five: what a C compiler passes to its preprocessor or assembler; home names the shell forms or reads from the line's folder
+        for (String cmd : List.of("gcc -c x.c -o /tmp/o -Wp,-MD,src/main/java/demo/other/Out.java", "gcc -c x.c -o /tmp/o -Wp,-MMD,src/main/java/demo/other/Out.java",
+                "clang -c x.c -o /tmp/o -Wp,-MF,src/main/java/demo/other/Out.java", "cc -c x.c -o /tmp/o -Wp,-MD,~/.bashrc", "gcc -c x.c -o /tmp/o -Wp,-MFsrc/main/java/demo/other/Out.java",
+                "gcc -c x.c -o /tmp/o -Xpreprocessor -MD -Xpreprocessor src/main/java/demo/other/Out.java", "gcc -c x.c -o /tmp/o -Wa,-o,src/main/java/demo/other/Out.java",
+                "gcc -c x.c -o /tmp/o -Wa,-adhln=src/main/java/demo/other/Out.java", "gcc -c x.c -o /tmp/o -Xassembler --MD -Xassembler ~/.bashrc",
+                "pip --log {~/.bashrc,} list", "pip --log $(dirname ~/x)/.bashrc list", "cd ~ && pip --log .bashrc list", "cd && frob .bashrc", "cd \"$HOME\" && frob .bashrc",
+                "pushd ~ >/dev/null && frob .bashrc", "cd ~; frob --out=.profile")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("gcc -c x.c -o target/x.o -Wp,-MD,target/x.d", "gcc -c x.c -o target/x.o -Wp,-MT,obj -Wp,-MD,target/x.d", "gcc -c x.c -o /tmp/x.o -Wa,-adhln=/tmp/x.lst",
+                "cd ~ && ls -la", "cd ~ && wc -l .profile .bashrc")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
         for (String cmd : List.of("ls ~", "echo \"$HOME\"", "cd ~ && ls", "grep -r foo ~/notes", "JAVA_HOME=$HOME/jdk mvn -q -v", "diff ~/a.txt README.md",
                 "cp ~/data.csv src/main/java/demo/pay/data.csv", "find ~ -name '*.jar' -maxdepth 1", "du -sh ~/.m2", "wc -l ~/x.txt", "[ -d \"$HOME/.m2\" ] && echo yes",
                 "head -5 $HOME/x.txt", "jq . ~/x.json", "echo ~/x", "printf '%s\\n' ~/x", "stat ~/.bashrc", "sort ~/x.txt", "git -C ~/other log --oneline",
