@@ -89,8 +89,8 @@ agent_sdlc_kit/
 ## Quick start (if you already know the tools)
 
 ```bash
-cp -r agent_sdlc_kit/template/. /path/to/your-java-repo/
-cd /path/to/your-java-repo
+cp -r agent_sdlc_kit/template/. /path/to/your-repo/
+cd /path/to/your-repo
 java .agent/Sdlc.java setup          # git hooks, ignores, MCP config, quick self test (seconds)
 # edit .agent/sdlc.yml (Jira, Confluence, CI) and .agent/local.env (tokens), then:
 java .agent/Sdlc.java doctor

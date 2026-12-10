@@ -53,7 +53,7 @@ every setting and its default. The minimum:
 | `confluence.url` | Cloud: `https://yourcompany.atlassian.net/wiki` (may be a different site than Jira) | |
 | `confluence.searchSpaces` | every space with one pagers, HLDs, test designs and LLDs, including other teams' | space keys from the space URLs |
 | `confluence.publish.testDesign.space`/`.parentId`, `confluence.publish.lld.space`/`.parentId` | where the agents publish (step 5) | |
-| `ci.jenkins.url`, `ci.sonar.url`, `ci.sonar.projectKey` | your existing CI | [docs/05](05-ci-jenkins-sonar.md) |
+| `ci.jenkins.url`, `ci.sonar.url`, `ci.sonar.projectKey` | your existing CI. No Jenkins or SonarQube? Leave them `""` (the default): `doctor` skips their lines and the tool reads no Jenkins log or SonarQube result. This does not switch the CI loop off: `ci wait` still waits for the checks GitHub shows on the pull request | [docs/05](05-ci-jenkins-sonar.md) |
 | `gates.approvers.testDesign`, `gates.approvers.lld` | the QE leads' and tech leads' account ids (Cloud) or usernames (Data Center). Empty = any human | Cloud: open the person's Jira profile; the id is the last part of the URL (`.../people/70121:c2af...`) |
 | `gates.botAccounts` | the account id of the bot user whose token the tool uses | the author of the `[sdlc-bot]` comments, once you have published something |
 | `delivery.baseBranch` | `develop` (or `main`) | |
