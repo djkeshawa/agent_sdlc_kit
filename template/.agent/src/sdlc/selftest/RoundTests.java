@@ -125,10 +125,16 @@ final class RoundTests {
         check("rounds: a refused duplicate QA round does not use up a failed round", qaRounds().size() == 1 && failed(qaRounds(), "verdict", "FAIL") == 1);
         out = qaRecord(repo, "PASS", "- TS-03 PASS - answers 200 once the test database runs");
         check("rounds: a passing QA round on the commit of a failed one is recorded (it uses up no round)", code == 0 && qaRounds().size() == 2);
+        check("qa record: the counts of the scenario lines the prompt asks for are shown", out.contains("Recorded QA round 2: PASS (1 pass, 0 fail, 0 skipped)."));
         write(repo, "src/A.java", "class A { int fixed; int again; int qa; }\n");
         commit(repo, "fix(PROJ-8): qa fix");
         out = qaRecord(repo, "FAIL", "- TS-03 FAIL - a new failure on the new commit");
         check("rounds: a failed QA round on a new commit is recorded", code == 0 && qaRounds().size() == 3 && failed(qaRounds(), "verdict", "FAIL") == 2);
+        // T13: a report with a table in place of the scenario lines is recorded as before, but its output says no count was read, never "0 pass, 0 fail"
+        out = qaRecord(repo, "PASS", "| Scenario | Result |\n|---|---|\n| TS-03 | pass |");
+        check("qa record: a report with no scenario line is still recorded", code == 0 && qaRounds().size() == 4);
+        check("qa record: a report with no scenario line says no count was read, and the line it reads", !out.contains("0 pass, 0 fail")
+                && out.contains("no scenario line was read") && out.contains("- TS-05 PASS - <command> - <key output>"));
     }
 
     private static void ci(Path repo) throws IOException {

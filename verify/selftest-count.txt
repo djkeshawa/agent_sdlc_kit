@@ -14,6 +14,7 @@
 # reading past a `--` that an earlier option takes as its value (3 denied, 1 plain fetch of a ref
 # after `--` allowed): 4515 not as root, so the floor is 4512.
 # 2026-12-10, fixes of the kit trials: 3 of an acceptance line with ': ' in its text (T12): 4518.
+# Then 3 of the QA record's counts (T13): 4521.
 #
 # One line with digits only follows.
-4515
+4518
