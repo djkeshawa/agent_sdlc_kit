@@ -1858,12 +1858,13 @@ final class ShellHoleTests {
                     "cat " + ver + " | xargs -I{} bash -c 'echo $(( {} ))'", "cat " + ver + " | xargs -I X bash -c 'echo $((X))'",
                     "read -r v < " + ver + "; export v; bash -c 'echo $((v))'", "for f in src/main/java/demo/pay/*; do echo $((f)); done", "for f in *; do (( f )); done",
                     "getopts a: o -a \"$(git ls-files)\"; echo $((OPTARG))", "v=$(git ls-files src/main/java/demo/pay); echo $((v))", "v=`basename x`; echo $((v))",
-                    "printf -v v '%s' x; echo $((v))", "read -r v < " + ver + "; echo $(( 1 ? v : 0 ))", "read -r v <<< \"$(git ls-files)\"; echo $((v))")) {
+                    "printf -v v '%s' x; echo $((v))", "v=$(basename " + ver + "); echo $((v))", "v=$(dirname " + ver + "); echo $((v))",
+                    "echo $(( $(cat " + ver + ") + 1 ))", "read -r v < " + ver + "; echo $(( 1 ? v : 0 ))", "read -r v <<< \"$(git ls-files)\"; echo $((v))")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task and a file holding a[$(...)], `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
             }
             for (String cmd : List.of("echo $(( $(rm -f AGENTS.md) + 1 ))", "x=$(( $(rm -f src/main/java/demo/other/Out.java) + 1 ))", "echo $((cd .git; rm -rf hooks); true)",
-                    "echo $(( $(cat .agent/local.env) ))")) {
+                    "echo $(( $(cat .agent/local.env) ))", "frob --run='echo $((rm AGENTS.md); true)'", "env X='$((rm AGENTS.md); true)' true")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task, `" + cmd + "` is refused (" + d.reason() + ")", d.kind() == Decision.Kind.DENY);
             }
