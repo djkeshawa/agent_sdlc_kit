@@ -193,6 +193,36 @@ final class RoundTests {
         out = review(story, story, "APPROVE", head(repo), "Approved once more.");
         check("story review: refused when a covered task is out of rounds and not approved", code == 1 && out.contains("PROJ-21 already used all 5 review rounds")
                 && reviewCount(story, "PROJ-22") == 3);
+
+        // A review per task: the commits to look at are counted from the active task's own last review, not from another task's.
+        Map<String, Object> current = Work.current();
+        String older = c1, newer = head(repo), each = "PROJ-30";
+        Map<String, Object> perTask = Work.state(each);
+        Work.tasks(perTask).put("PROJ-31", Store.map("status", "started", "reviews", new java.util.ArrayList<Object>(List.of(
+                Store.map("round", 1, "commit", older.substring(0, 7), "verdict", "CHANGES_REQUESTED", "file", "r31.md", "at", "2026-01-01T00:00:00Z")))));
+        Work.tasks(perTask).put("PROJ-32", Store.map("status", "started", "reviews", new java.util.ArrayList<Object>(List.of(
+                Store.map("round", 1, "commit", newer.substring(0, 7), "commitId", newer, "verdict", "APPROVE", "file", "r32.md", "at", "2026-01-02T00:00:00Z")))));
+        Work.save(each, perTask);
+        Config story1 = Ctx.cfg;
+        Ctx.cfg = Config.parse("stack: java-maven\njira:\n  projectKeys: [PROJ]\nloops:\n  review: {each: task}\n");
+        try {
+            Work.setCurrent(each, "PROJ-31");
+            check("later round, a review per task: the active task's own last review is named, though another task was reviewed later",
+                    sdlc.workflow.Gates.summary(each).stream().anyMatch(l -> l.contains("later round") && l.contains("r31.md") && l.contains("git diff " + older.substring(0, 7) + "..HEAD")));
+            Work.setCurrent(each, "PROJ-32");
+            check("later round, a review per task: a task reviewed at HEAD has no later round, also when its record holds only the short commit",
+                    sdlc.workflow.Gates.summary(each).stream().noneMatch(l -> l.contains("later round")));
+            Work.taskState(perTask, "PROJ-32").put("reviews", new java.util.ArrayList<Object>(List.of(
+                    Store.map("round", 1, "commit", newer.substring(0, 7), "verdict", "APPROVE", "file", "r32.md", "at", "2026-01-02T00:00:00Z"))));
+            Work.save(each, perTask);
+            check("later round: a record from before the full commit id was kept is matched by its short commit",
+                    sdlc.workflow.Gates.summary(each).stream().noneMatch(l -> l.contains("later round")));
+        } finally {
+            Ctx.cfg = story1;
+            Work.setCurrent(String.valueOf(current.getOrDefault("story", "")), String.valueOf(current.getOrDefault("task", "")));
+        }
+        check("later round, a review per story: counted from the oldest of the tasks' last reviews",
+                sdlc.workflow.Gates.summary(each).stream().anyMatch(l -> l.contains("later round") && l.contains("r31.md")));
     }
 
     private static void qa(Path repo) throws IOException {

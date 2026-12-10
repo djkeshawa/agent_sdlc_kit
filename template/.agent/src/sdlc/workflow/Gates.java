@@ -141,11 +141,17 @@ public final class Gates {
         return Decision.allow();
     }
 
-    /** What a reviewer of new commits needs: the commit the newest review saw. Empty when no review was recorded, or none since it. */
+    /**
+     * What a reviewer of new commits needs: the commit the last review saw. Empty when there is no such review, or no commit since it.
+     * With a review per task that is the active task's own last review. With a review per story it is the oldest of the tasks' last
+     * reviews, so that no commit a task's review has not seen is left out.
+     */
     static String laterRound(Map<String, Object> state) {
-        Map<String, Object> newest = null;
+        Map<String, Object> seenBy = null;
         List<String> fresh = new ArrayList<>();
+        Work.Task active = Ctx.cfg.str("loops.review.each", "story").equals("task") ? Work.currentTask() : null;
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
+            if (active != null && !active.key().equals(e.getKey())) continue;
             Map<String, Object> t = Json.obj(e.getValue());
             List<Object> reviews = Work.list(t, "reviews");
             if (reviews.isEmpty()) {
@@ -153,10 +159,10 @@ public final class Gates {
                 continue;
             }
             Map<String, Object> last = Json.obj(reviews.get(reviews.size() - 1));
-            if (newest == null || String.valueOf(last.get("at")).compareTo(String.valueOf(newest.get("at"))) > 0) newest = last;
+            if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
         }
-        if (newest == null || Loops.sameCommit(newest, Git.head())) return "";
-        String seen = String.valueOf(newest.get("commit")), was = "the last one (" + newest.get("verdict") + ", " + newest.get("file") + ") saw " + seen;
+        if (seenBy == null || Loops.sameCommit(seenBy, Git.head())) return "";
+        String seen = String.valueOf(seenBy.get("commit")), was = "the last one (" + seenBy.get("verdict") + ", " + seenBy.get("file") + ") saw " + seen;
         if (!sdlc.util.Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", seen, "HEAD").ok())
             return "Next review: " + was + ", which is not in this branch's history any more. Review the whole change.";
         return "Next review is a later round: " + was + ". Review `git diff " + seen + "..HEAD` and its BLOCKING findings, not the whole change again."
