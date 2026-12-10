@@ -1635,7 +1635,7 @@ final class ShellHoleTests {
             check("shell hole: `" + cmd + "` is refused (" + d.reason() + ")", d.kind() == Decision.Kind.DENY);
         }
         for (String cmd : List.of("golangci-lint run ./...", "golangci-lint run --output.text.path target/lint.txt ./...", "golangci-lint run --no-config ./...",
-                "go build -o=target/app .", "uniq --group README.md", "uniq -c README.md", "cp --t src/main/java/demo/pay README.md", "cp --t src/main/java/demo/pay src/main/java/demo/other/Out.java", "cp --t=src/main/java/demo/pay src/main/java/demo/other/Out.java", "cp -t src/main/java/demo/pay src/main/java/demo/other/Out.java",
+                "go build -o=target/app .", "uniq --group README.md", "uniq -c README.md", "cp --t src/main/java/demo/pay README.md", "cp --t src/main/java/demo/pay src/main/java/demo/other/Out.java", "cp --t=src/main/java/demo/pay src/main/java/demo/other/Out.java", "cp -t src/main/java/demo/pay src/main/java/demo/other/Out.java", "cp --t=src/main/java/demo/pay ~/.profile", "cp -t src/main/java/demo/pay ~/.profile",
                 "while read -r l; do echo \"$l\"; done < ~/.profile", "while IFS= read -r line; do echo \"$line\"; done < \"$HOME/.profile\"",
                 "if [ -f ~/.profile ]; then wc -l ~/.profile; fi")) {
             Decision d = shell(cmd);
