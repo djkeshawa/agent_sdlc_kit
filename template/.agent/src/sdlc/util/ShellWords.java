@@ -22,6 +22,15 @@ public final class ShellWords {
     }
 
     public static List<List<String>> commands(String line, boolean posix) {
+        return commands(line, posix, false);
+    }
+
+    // A $ between single quotes is text for the program (sed -n '$p', awk '{print $NF}'), never a variable of this shell.
+    // With literalDollars it is written as LITERAL_DOLLAR, so that the caller can tell it from a live one.
+    public static final char LITERAL_DOLLAR = '\uE000';
+
+    public static List<List<String>> commands(String line, boolean posix, boolean literalDollars) {
+        if (literalDollars && line.indexOf(LITERAL_DOLLAR) >= 0) literalDollars = false; // the mark itself is typed: every $ counts as live
         List<List<String>> out = new ArrayList<>();
         List<String> words = new ArrayList<>();
         StringBuilder w = new StringBuilder();
@@ -38,7 +47,7 @@ public final class ShellWords {
             } else if (c == '\'') {
                 int end = line.indexOf('\'', i + 1);
                 if (end < 0) end = line.length();
-                w.append(line, i + 1, end);
+                w.append(literalDollars ? line.substring(i + 1, end).replace('$', LITERAL_DOLLAR) : line.substring(i + 1, end));
                 i = end;
                 inWord = true;
             } else if (c == '"') {
@@ -263,6 +272,72 @@ public final class ShellWords {
             pos = after;
         }
         return sb.append(line.substring(Math.min(pos, line.length()))).toString();
+    }
+
+    // A file written from a heredoc: cat > FILE <<WORD, the lines up to WORD being the file's text. bash never runs that text, so the
+    // guard need not read it as commands. Only this plain shape counts (the program is cat, it has no operand, its output goes to
+    // one plainly named file): then no pipe, group or $(...) around it receives the text. Anything the reading is not sure of
+    // (a $(...), a backtick or a comment sign before it, an end word with an expansion, no end line) leaves the line as it is.
+    // Returns the line without those texts; with literalOnly, only without the texts of a quoted end word (in the others $(...) runs).
+    private static final String PLAIN_PATH = "(?:[A-Za-z0-9_./@%+,=~-]+|\"[A-Za-z0-9_./@%+,=~ -]+\"|'[A-Za-z0-9_./@%+,=~ -]+')";
+    private static final Pattern CAT_BEFORE = Pattern.compile("[ \\t]*cat(?:[ \\t]+-)?[ \\t]*(>>?[ \\t]*" + PLAIN_PATH + "[ \\t]*)?");
+    // git commit -F - <<WORD: the lines are the commit message
+    private static final Pattern COMMIT_BEFORE = Pattern.compile("[ \\t]*git[ \\t]+commit(?:[ \\t]+(?:-q|--quiet|-a|--all|-s|--signoff))*[ \\t]+(?:-F[ \\t]*-|--file=-)(?:[ \\t]+(?:-q|--quiet|-a|--all|-s|--signoff))*[ \\t]*");
+    private static final Pattern CAT_AFTER = Pattern.compile("[ \\t]*(>>?[ \\t]*" + PLAIN_PATH + ")?[ \\t]*");
+    private static final Pattern END_WORD = Pattern.compile("-?[ \\t]*(?:'([^'\\n]+)'|\"([^\"\\\\$`\\n]+)\"|\\\\(\\w+)|(\\w+))(?=[ \\t\\n>]|$)");
+
+    // a cat of the line's own making (a function, an alias, another PATH) may run what it reads
+    private static final Pattern OWN_CAT = Pattern.compile("\\bcat\\s*\\(|\\bfunction\\s+cat\\b|\\balias\\b|\\bPATH\\b|\\bhash\\b|\\benable\\b");
+
+    public static String withoutFileText(String line, boolean literalOnly) {
+        if (line.indexOf("<<") < 0 || OWN_CAT.matcher(line).find()) return line;
+        StringBuilder out = new StringBuilder();
+        int copied = 0, start = 0; // start: where the command the scan stands in begins
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '\\') {
+                i++;
+            } else if (c == '\'') {
+                i = line.indexOf('\'', i + 1);
+                if (i < 0) break;
+            } else if (c == '"') {
+                int j = i + 1;
+                while (j < line.length() && line.charAt(j) != '"') {
+                    if (line.charAt(j) == '`' || line.charAt(j) == '$' && j + 1 < line.length() && line.charAt(j + 1) == '(') return out.append(line.substring(copied)).toString();
+                    j += line.charAt(j) == '\\' ? 2 : 1;
+                }
+                i = j;
+            } else if (c == '`' || c == '$' && i + 1 < line.length() && (line.charAt(i + 1) == '(' || line.charAt(i + 1) == '\'')) {
+                break;
+            } else if (c == '#' && (i == 0 || " \t\n;&|()<>".indexOf(line.charAt(i - 1)) >= 0)) {
+                break;
+            } else if (c == ';' || c == '&' || c == '|' || c == '\n' || c == '(' || c == ')') {
+                start = i + 1;
+            } else if (c == '<' && line.startsWith("<<", i) && !line.startsWith("<<<", i)) {
+                Matcher word = END_WORD.matcher(line).region(i + 2, line.length());
+                int eol = line.indexOf('\n', i);
+                if (!word.lookingAt() || eol < 0) break;
+                boolean literal = word.group(4) == null;
+                String end = word.group(1) != null ? word.group(1) : word.group(2) != null ? word.group(2) : word.group(3) != null ? word.group(3) : word.group(4);
+                Matcher before = CAT_BEFORE.matcher(line.substring(start, i)), after = CAT_AFTER.matcher(line.substring(word.end(), eol));
+                int last = -1; // the line break before the end line
+                for (int k = eol; k >= 0 && k < line.length() && last < 0; k = line.indexOf('\n', k + 1)) {
+                    int e = line.indexOf('\n', k + 1);
+                    if (line.substring(k + 1, e < 0 ? line.length() : e).strip().equals(end)) last = k;
+                }
+                boolean file = before.matches() && after.matches() && (before.group(1) == null) != (after.group(1) == null);
+                boolean message = COMMIT_BEFORE.matcher(line.substring(start, i)).matches() && line.substring(word.end(), eol).isBlank();
+                if (!file && !message || last < 0) break;
+                int endOfEnd = line.indexOf('\n', last + 1) < 0 ? line.length() : line.indexOf('\n', last + 1);
+                if (literal || !literalOnly) {
+                    out.append(line, copied, eol);
+                    copied = endOfEnd;
+                }
+                i = endOfEnd - 1;
+                start = endOfEnd;
+            }
+        }
+        return out.append(line.substring(Math.min(copied, line.length()))).toString();
     }
 
     public static List<String> liveSubstitutions(String line) {

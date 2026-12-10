@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Work;
@@ -141,10 +142,40 @@ final class RunRules {
 
     Decision inlineCode(ShellCommand c) {
         String name = c.name();
+        if (name.equals("node") && c.args().size() == 2 && Set.of("-e", "-p", "--eval", "--print").contains(c.args().get(0)) && plainJs(c.args().get(1))) return Decision.allow();
         if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval"))) {
             return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.");
         }
         return null;
+    }
+
+    // One line of JavaScript that can only compute and print: every name in it is on the list below, so it reaches no file, no
+    // process and no network. Left out on purpose, because each is a way to other names: constructor, this, globalThis, process,
+    // import, a name in [ ] after a value, { }, backticks, backslashes, / (a regular expression or a comment), a line break.
+    // require is taken for the one shape require('<package>/package.json'): JSON is read, never run.
+    private static final Set<String> JS_NAMES = Set.of("console", "log", "error", "JSON", "stringify", "parse", "Math", "floor", "ceil", "round", "trunc", "max", "min", "abs",
+            "pow", "sqrt", "Number", "String", "Boolean", "BigInt", "asUintN", "asIntN", "Array", "from", "isArray", "of", "map", "filter", "reduce", "join", "length", "slice",
+            "split", "trim", "toFixed", "toString", "padStart", "padEnd", "includes", "indexOf", "sort", "reverse", "concat", "forEach", "some", "every", "find", "flat",
+            "push", "pop", "repeat", "startsWith", "endsWith", "toUpperCase", "toLowerCase", "charAt", "at", "Date", "now", "toISOString", "parseInt", "parseFloat",
+            "isNaN", "isInteger", "isFinite", "MAX_SAFE_INTEGER", "new", "typeof", "true", "false", "null", "undefined", "NaN", "Infinity", "version", "name", "a", "b",
+            "c", "e", "i", "k", "n", "s", "v", "x", "y");
+    private static final Pattern JS_PACKAGE_JSON = Pattern.compile("require\\((['\"])[A-Za-z0-9@_.-]+(/[A-Za-z0-9@_.-]+)*/package\\.json\\1\\)");
+    private static final Pattern JS_TOKEN = Pattern.compile("\\s+|'[^'\\\\]*'|\"[^\"\\\\]*\"|[0-9][0-9a-fA-FxXn_]*(?:\\.[0-9]+)?(?![A-Za-z0-9_$])|([A-Za-z_$][A-Za-z0-9_$]*)|(\\[)|[(),.;:?=<>!+*%&|^~\\]-]");
+
+    static boolean plainJs(String code) {
+        if (code.length() > 2000 || !code.chars().allMatch(ch -> ch >= ' ' && ch < 127)) return false;
+        Matcher m = JS_TOKEN.matcher(JS_PACKAGE_JSON.matcher(code).replaceAll("0"));
+        int at = 0;
+        char last = '(';
+        while (at < m.regionEnd()) {
+            m.region(at, m.regionEnd());
+            if (!m.lookingAt()) return false;
+            if (m.group(1) != null && !JS_NAMES.contains(m.group(1))) return false;
+            if (m.group(2) != null && "(,=[:?".indexOf(last) < 0) return false; // [ after a value reads a name the guard cannot see
+            if (!m.group().isBlank()) last = m.group().charAt(m.group().length() - 1);
+            at = m.end();
+        }
+        return true;
     }
 
     Decision scriptFile(ShellCommand c) {

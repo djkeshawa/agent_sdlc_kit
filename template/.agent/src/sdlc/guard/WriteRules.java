@@ -127,6 +127,30 @@ final class WriteRules {
         return g.files.checkEdit(targets.stream().map(t -> prefix + t).toList());
     }
 
+    // A scratch file below the system's temp folder is the agent's own to delete. A whole folder goes only from the third level
+    // down (/tmp/a/b/c), so that no command clears the temp folder of every program at once; a link out of the temp folder does not count.
+    private boolean inTemp(String arg, boolean recursive) {
+        if (arg.contains("$") || arg.contains("`") || FileRules.isGlob(arg)) return false;
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of(arg.replace('\\', '/'));
+            java.nio.file.Path abs = (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
+            java.nio.file.Path existing = abs;
+            while (existing != null && !java.nio.file.Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
+            if (existing == null || java.nio.file.Files.isSymbolicLink(abs)) return false;
+            java.nio.file.Path real = existing.toRealPath().resolve(existing.relativize(abs)).normalize();
+            for (String t : java.util.List.of("/tmp", "/var/tmp", System.getProperty("java.io.tmpdir"))) {
+                java.nio.file.Path temp = java.nio.file.Path.of(t);
+                if (!java.nio.file.Files.isDirectory(temp)) continue;
+                temp = temp.toRealPath();
+                if (real.startsWith(temp) && !real.equals(temp) && !real.startsWith(g.root) && !g.root.startsWith(real)
+                        && temp.relativize(real).getNameCount() >= (recursive ? 3 : 1)) return true;
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            return false;
+        }
+        return false;
+    }
+
     Decision remove(ShellCommand c) {
         if (!REMOVERS.contains(c.name())) return null;
         List<String> args = c.args();
@@ -134,12 +158,15 @@ final class WriteRules {
         for (String a : args) {
             if (a.startsWith("-") || a.equalsIgnoreCase("/s") || a.equalsIgnoreCase("/q")) continue;
             String rel = g.files.relative(a.replace("~", System.getProperty("user.home")));
+            if (inTemp(a, recursive)) continue;
             if (a.equals("/") || a.equals("~") || a.equals("*") || a.equals(".") || a.equals("..") || a.startsWith("$HOME") || rel.startsWith("..") || rel.isEmpty() || rel.equals(".git") || rel.startsWith(".git/")) {
-                return Decision.deny("refusing to delete `" + SafeOut.oneLine(a) + "` (outside the project, the whole project, or .git).");
+                String why = rel.startsWith("..") || a.startsWith("$HOME") || a.equals("/") || a.equals("~") || a.equals("..") ? "it is outside the project"
+                        : rel.equals(".git") || rel.startsWith(".git/") ? "it is git's own folder" : "it is the whole project";
+                return Decision.deny("refusing to delete `" + SafeOut.oneLine(a) + "`: " + why + ".");
             }
         }
         if (!recursive) return Decision.allow();
-        boolean buildOutput = args.stream().filter(a -> !a.startsWith("-")).allMatch(a -> ShellRules.BUILD_OUTPUT.matcher(g.files.relative(a)).matches());
+        boolean buildOutput = args.stream().filter(a -> !a.startsWith("-")).allMatch(a -> inTemp(a, true) || ShellRules.BUILD_OUTPUT.matcher(g.files.relative(a)).matches());
         return buildOutput ? Decision.allow() : Decision.ask("recursive delete of " + SafeOut.oneLine(String.join(" ", args)));
     }
 }
