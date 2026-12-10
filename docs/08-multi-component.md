@@ -203,7 +203,9 @@ The check is on the file's content, not on who changed it, so it holds in every 
 QE marks some scenarios `- Hold-out: yes` in the test design (typically boundaries and
 combinations), writes them as black-box API or end-to-end tests in **QE's own repository**, and
 runs them in its own Jenkins job against the PR build. They never exist in the component's
-repository, so no agent can read or tune for them.
+repository, so no agent can read or tune for them. `docs pull` copies the test design into
+`.sdlc/<STORY>/sources/` with only the id and title of each hold-out scenario (the copy the
+agents read); its text stays on the Confluence page.
 
 ```bash
 java .agent/Sdlc.java holdout status <STORY> [--build N]

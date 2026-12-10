@@ -116,8 +116,11 @@ public final class Docs {
             String name = d.type() + (otherTeam ? "-other" : "") + "-" + d.id() + ".md";
             Path f = dir.resolve(name);
             String approval = d.ours() ? w.approvals.statusLine(d.key(), d.type()) : "";
+            String md = Markdown.toMarkdown(p.storage());
+            // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only.
+            if (d.type().equals("testDesign")) md = Holdout.withoutHeldOut(md);
             Store.writeText(f, "<!-- " + d.type() + " | " + p.title() + " | space " + p.space() + " | version " + p.version() + " | " + p.url() + " -->\n"
-                    + (approval.isEmpty() ? "" : "<!-- " + approval + " -->\n") + "# " + p.title() + "\n\n" + Markdown.toMarkdown(p.storage()));
+                    + (approval.isEmpty() ? "" : "<!-- " + approval + " -->\n") + "# " + p.title() + "\n\n" + md);
             counts.merge(d.type(), 1, Integer::sum);
             index.append("- ").append(label(d.type())).append(d.ours() ? " (ours)" : "").append(": ").append(p.title()).append(" v").append(p.version())
                     .append(approval.isEmpty() ? "" : " - " + approval).append(" -> `").append(Ctx.rel(f)).append("`\n");

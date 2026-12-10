@@ -101,6 +101,15 @@ final class WorkflowTests {
             check("offline: task start refused once the LLD changed", w.tasks.start(t1) == 1);
             Store.write(Ctx.work("current.json"), Store.map());
 
+            // T17: docs pull copies the test design for the agents without the text of the scenarios QE holds out
+            sdlc.workflow.Wiki.Page td = wiki.publish("QE", "", "PROJ-7 - Test scenarios", sdlc.util.Markdown.toStorage("# PROJ-7 refunds\n\n## Refunds\n\n"
+                    + "### TS-01 Refund on day 30\n\n- Hold-out: yes\n- Level: e2e\n- Given an order paid 30 days ago\n- Then the refund is 201\n\n"
+                    + "### TS-02 Refund on day 31 is refused\n\n- Hold-out: no\n- Level: unit\n- Given an order paid 31 days ago\n- Then 422\n").storage());
+            check("offline: docs pull copies the test design", w.docs.pull("PROJ-7") == 0 && Files.exists(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md")));
+            String copy = Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md"));
+            check("offline: the copy keeps a hold-out scenario's id and title, not its text (T17)", copy.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
+                    && !copy.contains("30 days ago") && copy.contains("### TS-02 Refund on day 31 is refused") && copy.contains("Given an order paid 31 days ago"));
+
             Repo onMain = new Repo() {
                 public String branch() { return "main"; }
                 public boolean inHead(String rel) { return !rel.equals("new.py"); }

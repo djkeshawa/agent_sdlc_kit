@@ -20,6 +20,7 @@ public final class Holdout {
     private static final Pattern TS = Pattern.compile("TS-[0-9]+");
     private static final Pattern TS_HEADING = Pattern.compile("(?m)^#{2,4}\\s*(TS-[0-9]+)\\s+(.+?)\\s*$");
     private static final Pattern TS_BLOCK = Pattern.compile("(?ms)^#{2,4}\\s*(TS-[0-9]+)\\b.*?$(.*?)(?=^#{2,4}\\s|\\z)");
+    private static final Pattern TS_SECTION = Pattern.compile("(?m)^(#{2,4})[ \\t]*TS-[0-9]+\\b[^\\n]*$");
 
     private final Workflow w;
 
@@ -78,6 +79,28 @@ public final class Holdout {
         return pass == results.size() + missing.size() && !results.isEmpty() ? 0 : 1;
     }
 
+    // The test design as the agents' read-only copy in .sdlc/<STORY>/sources has it: a scenario marked hold-out keeps its heading (id and
+    // title, as the hold-out digest shows them); its text (level, steps, data) stays with QE. Its section ends at the next heading of its
+    // own level or a higher one, so headings inside it go with it.
+    public static String withoutHeldOut(String md) {
+        Matcher h = TS_SECTION.matcher(md);
+        StringBuilder sb = new StringBuilder();
+        int copied = 0, from = 0;
+        while (h.find(from)) {
+            Matcher next = Pattern.compile("(?m)^#{1," + h.group(1).length() + "}[ \\t]").matcher(md);
+            int end = next.find(h.end()) ? next.start() : md.length();
+            from = h.end();
+            if (!marked(md.substring(h.end(), end))) continue;
+            sb.append(md, copied, h.start()).append(h.group()).append("\n\n- Hold-out: text kept from the implementer\n\n");
+            copied = from = end;
+        }
+        return sb.append(md, copied, md.length()).toString();
+    }
+
+    private static boolean marked(String body) {
+        return body.toLowerCase(java.util.Locale.ROOT).matches("(?s).*hold-?out\\W+(yes|true).*");
+    }
+
     private void scenarios(String story, Map<String, String> titles, List<String> marked) {
         try {
             Docs.Doc td = w.docs.own(story, "testDesign");
@@ -86,7 +109,7 @@ public final class Holdout {
             Matcher h = TS_HEADING.matcher(md);
             while (h.find()) titles.putIfAbsent(h.group(1), h.group(2));
             Matcher b = TS_BLOCK.matcher(md);
-            while (b.find()) if (b.group(2).toLowerCase().matches("(?s).*hold-?out\\W+(yes|true).*")) marked.add(b.group(1));
+            while (b.find()) if (marked(b.group(2))) marked.add(b.group(1));
         } catch (RuntimeException e) {
             w.console.err("[sdlc] could not read the test design for scenario titles: " + e.getMessage());
         }
