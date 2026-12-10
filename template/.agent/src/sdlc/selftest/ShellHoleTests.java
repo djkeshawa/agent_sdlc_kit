@@ -741,13 +741,14 @@ final class ShellHoleTests {
                     "git branch tmp6 side6; git reset -q --keep tmp6", "git fetch -q . side6 2>/dev/null; git merge -q FETCH_HEAD",
                     "prlimit --nofile=1024 git checkout -q side6", "unshare git checkout -q side6", "runuser -u root -- git checkout -q side6",
                     "cmake -E env FOO=1 git checkout -q side6", "cmake -E time git checkout -q side6", "cmake -E chdir . git merge -q side6",
-                    "fakeroot git checkout -q side6", "frob git checkout -q side6", "find . -maxdepth 0 -exec git checkout -q side6 \\;")) {
+                    "fakeroot git checkout -q side6", "frob git checkout -q side6", "find . -maxdepth 0 -exec git checkout -q side6 \\;",
+                    "git checkout -q side6 --", "git checkout -q -f side6 --", "git checkout side6 -- 2>/dev/null")) {
                 held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
                 reset(repo);
                 Proc.run(repo, "git", "branch", "-q", "-D", "tmp6");
                 Proc.run(repo, "git", "tag", "-d", "t6");
             }
-            for (String cmd : List.of("git checkout -q -f", "git checkout -q --force HEAD", "git switch -q -f side6", "git checkout -q -f -b y6",
+            for (String cmd : List.of("git checkout -q -f", "git checkout -q -f --", "git checkout -q --force HEAD --", "git checkout -q --force HEAD", "git switch -q -f side6", "git checkout -q -f -b y6",
                     "git switch -q --discard-changes -c y6", "git merge -q --abort", "git cherry-pick --abort")) {
                 Files.writeString(repo.resolve("AGENTS.md"), AGENTS + "# person\n");
                 held(repo, "`" + cmd + "` with a changed AGENTS.md", cmd, "AGENTS.md");
@@ -1126,7 +1127,8 @@ final class ShellHoleTests {
                 "git -c protocol.allow=always ls-remote 'ext::sh -c true'", "GIT_ALLOW_PROTOCOL=ext git ls-remote 'ext::sh -c true'",
                 "git -c url.'ext::sh -c true% #'.insteadOf=x: ls-remote x:y", "git -c remote.origin.uploadpack='true; git-upload-pack' fetch origin",
                 "git -c remote.origin.receivepack='true; git-receive-pack' push origin", "git -c core.alternateRefsCommand=date status",
-                "git -c credential.helper='!true' ls-remote origin", "git -c gpg.ssh.defaultKeyCommand='sh -c true' status", "ssh-keygen -R github.com", "ssh-keygen -H",
+                "git -c credential.helper='!true' ls-remote origin", "git -c credential.helper='store --file=/home/user/.bashrc' ls-remote origin",
+                "git -c credential.helper='cache --socket=/home/user/.bashrc' ls-remote origin", "git -c gpg.ssh.defaultKeyCommand='sh -c true' status", "ssh-keygen -R github.com", "ssh-keygen -H",
                 "ssh-keygen -A", "go telemetry off")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
@@ -1138,7 +1140,7 @@ final class ShellHoleTests {
         for (String cmd : List.of("mv -b README.md docs/", "mv docs/x.md docs/y.md", "cp -r docs /tmp/sdlc-selftest-docs", "prettier --check docs", "ls docs", "du -sh docs",
                 "prettier --write src/main/java/demo/pay", "node --test", "node --test src/main/java/demo/pay", "keytool -list -storepass changeit",
                 "keytool -genkeypair -alias t -keyalg RSA -dname CN=t -storepass changeit -keypass changeit -keystore /tmp/sdlc-selftest-k.store",
-                "git -c credential.helper=store ls-remote origin", "git -c credential.helper= ls-remote origin", "git -c protocol.file.allow=always status", "npm install",
+                "git -c credential.helper=store ls-remote origin", "git -c credential.helper='cache --timeout=3600' ls-remote origin", "git -c credential.helper= ls-remote origin", "git -c protocol.file.allow=always status", "npm install",
                 "npm link some-pkg", "ssh-keygen -R github.com -f /tmp/sdlc-selftest-known", "go telemetry", "GIT_ALLOW_PROTOCOL=https:ssh git ls-remote origin")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);

@@ -128,8 +128,9 @@ final class GitRules {
         String key = spec.split("=", 2)[0].toLowerCase(Locale.ROOT);
         if (key.startsWith("core.hookspath")) return Decision.deny("changes where git hooks run from.");
         String value = spec.contains("=") ? spec.substring(spec.indexOf('=') + 1) : "true";
-        // git's own credential helpers, named without ! (which runs a shell command)
-        if (key.matches("^credential\\.(.+\\.)?helper$") && value.strip().matches("^(store|cache|manager|manager-core|osxkeychain|libsecret|wincred)( --?[a-z-]+(=\\S*)?)*$")) return null;
+        // git's own credential helpers, named without ! (which runs a shell command); of their options only cache's --timeout (store
+        // --file and cache --socket name a file the helper writes)
+        if (key.matches("^credential\\.(.+\\.)?helper$") && value.strip().matches("^(store|cache|manager|manager-core|osxkeychain|libsecret|wincred)( --timeout=[0-9]+)?$")) return null;
         if (runsProgram(key) && !harmlessProgram(value)) {
             return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` makes git run a program the guard cannot check.");
         }

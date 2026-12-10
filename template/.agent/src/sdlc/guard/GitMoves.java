@@ -184,10 +184,11 @@ final class GitMoves {
 
     private Decision checkout(List<String> rest) {
         WriteRules.GitArgs w = WriteRules.gitArgs(CHECKOUT, CHECKOUT_SHORT, rest);
-        // a pathspec after --, or a commit and pathspecs: the write rules read those; an option the guard does not know asks there
+        // a pathspec after --, or a commit and pathspecs: the write rules read those; an option the guard does not know asks there.
+        // A -- with nothing after it names no path: git checkout main -- moves to main as git checkout main does
         // -f throws away what the working tree and the index changed, which is no commit's
         List<String> forced = w.flags().contains("force") ? g.repo.dirty(false, false) : List.of();
-        if (w.dashes() || w.unknown() != null) return null;
+        if (w.dashes() && !w.after().isEmpty() || w.unknown() != null) return null;
         if (w.before().isEmpty()) return forced.isEmpty() ? MOVES_NOTHING : judge("git checkout -f", forced);
         String word = w.before().get(0);
         List<String> to = commitsNamed(word, true);
