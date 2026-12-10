@@ -45,6 +45,7 @@ final class WorkflowTests {
                     && sdlc.util.Fs.name(Path.of("a").resolve("b.txt")).equals("b.txt") && sdlc.util.Fs.parent(top).equals(top));
             Files.writeString(draft, "# PROJ-7 - LLD - pay\n\n## Work breakdown\n\n```yaml\n# sdlc-tasks\ntasks:\n  - id: T1\n    title: Refund policy\n"
                     + "    scope: [src/main/java/com/acme/refund/**, src/test/java/com/acme/refund/**]\n    acceptance:\n      - Given day 31, then refused\n"
+                    + "      - Given the policy source, then it has no node: import (TS-25)\n"
                     + "  - id: T2\n    title: Refund API\n    dependsOn: [T1]\n    scope: [src/main/java/com/acme/api/**]\n    acceptance:\n      - Given a paid order, then 201\n```\n");
             check("offline: LLD published to the wiki", w.docs.publish("PROJ-7", "lld", draft) == 0 && wiki.pages.size() == 1
                     && wiki.pages.values().iterator().next().title().equals("PROJ-7 - LLD - pay"));
@@ -76,6 +77,9 @@ final class WorkflowTests {
             check("offline: a task waits for the one it depends on", w.tasks.start(t2) == 1);
             check("offline: task start moves the task and the story", w.tasks.start(t1) == 0
                     && "In Progress".equals(tracker.status.get(t1)) && "In Progress".equals(tracker.status.get("PROJ-7")));
+            check("offline: task start prints an acceptance line with a colon in its text as written (T12)",
+                    said.out.contains("Acceptance criteria:\n  - Given day 31, then refused\n  - Given the policy source, then it has no node: import (TS-25)")
+                    && tracker.descriptions.get(t1).contains("* Given the policy source, then it has no node: import (TS-25)\n"));
             expect("offline: edit inside the started task's scope", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/refund/Policy.java\"}"), Decision.Kind.ALLOW);
             expect("offline: edit in the other task's scope", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/api/Api.java\"}"), Decision.Kind.DENY);
             wiki.edit(page, "<p>changed after the tasks were created</p>", "dev");

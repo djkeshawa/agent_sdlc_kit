@@ -70,8 +70,27 @@ public final class Tasks {
                 if (tooBroad(s)) throw new UsageException(id + ": scope '" + s + "' is too broad or outside the repository (name at least "
                         + Ctx.cfg.num("guard.minScopeDepth", 2) + " folders before the first wildcard, e.g. " + scopeExample() + ")");
             }
+            task.put("acceptance", lines(task.get("acceptance")));
             if (Work.strings(task.get("acceptance")).isEmpty()) throw new UsageException(id + ": acceptance criteria are missing");
             out.add(task);
+        }
+        return out;
+    }
+
+    // Acceptance criteria are text. YAML reads a list item with ': ' in it ("- then it has no node: import") as a map of one key:
+    // such an item is put back as the text it was written as, so it is not shown as {then it has no node=import}.
+    private static Object lines(Object acceptance) {
+        if (!(acceptance instanceof List<?> l)) return acceptance;
+        List<Object> out = new ArrayList<>();
+        for (Object x : l) {
+            if (x instanceof Map<?, ?> m && m.size() == 1) {
+                Map.Entry<?, ?> e = m.entrySet().iterator().next();
+                if (e.getValue() == null || e.getValue() instanceof String) {
+                    out.add(e.getKey() + ":" + (e.getValue() == null ? "" : " " + e.getValue()));
+                    continue;
+                }
+            }
+            out.add(x);
         }
         return out;
     }

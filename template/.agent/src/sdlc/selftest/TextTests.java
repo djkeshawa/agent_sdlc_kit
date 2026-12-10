@@ -67,6 +67,12 @@ final class TextTests {
         List<Map<String, Object>> tasks = Tasks.parse(lld);
         check("tasks block", tasks.size() == 1 && "T1".equals(tasks.get(0).get("id")));
         check("tasks from storage", Tasks.parseStorage(Markdown.toStorage(lld).storage()).size() == 1);
+        // T12: an acceptance line with ': ' in its text is a one-key map in YAML; it is text as written, never {key=value}
+        List<Map<String, Object>> colon = Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/main/java/a/**]\n    acceptance:\n"
+                + "      - Given the rules source, then it has no node: import and no process use (TS-25)\n      - Given a paid order, then 201\n");
+        check("tasks: an acceptance line with a colon in its text is read as written", List.of("Given the rules source, then it has no node: import and no process use (TS-25)",
+                "Given a paid order, then 201").equals(sdlc.core.Work.strings(colon.get(0).get("acceptance"))));
+        check("tasks: a list item of key: value elsewhere in YAML is still a map", sdlc.util.Yaml.parse("- k: v\n") instanceof List<?> l && l.get(0) instanceof Map<?, ?>);
         check("tasks refuse broad scope", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/**]\n    acceptance: [a]\n")));
         check("tasks refuse missing acceptance", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/main/java/a/**]\n")));
         check("tasks refuse wildcard-first scope", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [\"**/src/**\"]\n    acceptance: [a]\n")));
