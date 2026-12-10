@@ -123,7 +123,8 @@ public final class Loops {
         qa.add(Store.map("round", round, "commit", Git.shortHead(), "commitId", head, "verdict", verdict, "pass", passes, "fail", fails, "skipped", skipped, "file", Ctx.rel(filed), "at", Instant.now().toString()));
         if (verdict.equals("PASS")) Mistakes.fixAll(story, null, List.of("qa"));
         Work.save(story, state);
-        System.out.println("Recorded QA round " + round + ": " + verdict + " (" + passes + " pass, " + fails + " fail, " + skipped + " skipped).");
+        System.out.println("Recorded QA round " + round + ": " + verdict + (passes + fails + skipped > 0 ? " (" + passes + " pass, " + fails + " fail, " + skipped + " skipped)."
+                : ", but no scenario line was read, so no pass or fail count: write one line per scenario, `- TS-05 PASS - <command> - <key output>` (a table is not read)."));
         return 0;
     }
 

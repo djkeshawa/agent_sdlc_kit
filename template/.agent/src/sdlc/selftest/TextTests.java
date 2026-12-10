@@ -67,10 +67,29 @@ final class TextTests {
         List<Map<String, Object>> tasks = Tasks.parse(lld);
         check("tasks block", tasks.size() == 1 && "T1".equals(tasks.get(0).get("id")));
         check("tasks from storage", Tasks.parseStorage(Markdown.toStorage(lld).storage()).size() == 1);
+        // T12: an acceptance line with ': ' in its text is a one-key map in YAML; it is text as written, never {key=value}
+        List<Map<String, Object>> colon = Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/main/java/a/**]\n    acceptance:\n"
+                + "      - Given the rules source, then it has no node: import and no process use (TS-25)\n      - Given a paid order, then 201\n");
+        check("tasks: an acceptance line with a colon in its text is read as written", List.of("Given the rules source, then it has no node: import and no process use (TS-25)",
+                "Given a paid order, then 201").equals(sdlc.core.Work.strings(colon.get(0).get("acceptance"))));
+        check("tasks: a list item of key: value elsewhere in YAML is still a map", sdlc.util.Yaml.parse("- k: v\n") instanceof List<?> l && l.get(0) instanceof Map<?, ?>);
         check("tasks refuse broad scope", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/**]\n    acceptance: [a]\n")));
         check("tasks refuse missing acceptance", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/main/java/a/**]\n")));
         check("tasks refuse wildcard-first scope", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [\"**/src/**\"]\n    acceptance: [a]\n")));
         check("tasks refuse the whole java source root", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/main/java/**]\n    acceptance: [a]\n")));
+        // T17: the agents' copy of the test design keeps a hold-out scenario's id and title, not its text
+        String design = "# PROJ-1 - Test scenarios\n\n## Fees\n\n### TS-01 Free stay\n\n- Hold-out: yes\n- Level: e2e\n- When `fee 08:00 08:30` runs\n- Then 0.00\n\n"
+                + "### TS-02 Paid stay\n\n- Hold-out: no\n- When `fee 08:00 09:31` runs\n- Then 4.00\n\n### TS-03 Lost ticket\n\n- Level: e2e\n- Hold-out: yes\n- Given `--lost`\n\n# Open questions\n\n1. Rounding?\n";
+        String kept = sdlc.workflow.Holdout.withoutHeldOut(design);
+        check("hold-out: the copy keeps a hold-out scenario's id and title with a note, and leaves out its text", kept.contains("### TS-01 Free stay\n\n- Hold-out: text kept from the implementer\n")
+                && kept.contains("### TS-03 Lost ticket\n\n- Hold-out: text kept from the implementer\n") && !kept.contains("08:30") && !kept.contains("--lost") && !kept.contains("Level: e2e"));
+        check("hold-out: the copy keeps every other scenario and section as written", kept.contains("### TS-02 Paid stay\n\n- Hold-out: no\n- When `fee 08:00 09:31` runs\n- Then 4.00\n")
+                && kept.startsWith("# PROJ-1 - Test scenarios\n\n## Fees\n\n") && kept.endsWith("# Open questions\n\n1. Rounding?\n"));
+        check("hold-out: a heading inside a hold-out scenario goes with it, the next one of its level stays",
+                sdlc.workflow.Holdout.withoutHeldOut("## TS-04 Combined\n\n- Hold-out: yes\n\n### Steps\n\n- secret step\n\n## TS-05 Open\n\n- Then 1\n")
+                        .equals("## TS-04 Combined\n\n- Hold-out: text kept from the implementer\n\n## TS-05 Open\n\n- Then 1\n"));
+        check("hold-out: a test design without hold-out scenarios is copied unchanged",
+                sdlc.workflow.Holdout.withoutHeldOut(design.replace("Hold-out: yes", "Hold-out: no")).equals(design.replace("Hold-out: yes", "Hold-out: no")));
         check("scope breadth", Tasks.tooBroad("{src,lib}/**") && Tasks.tooBroad("../x/**") && !Tasks.tooBroad("src/main/java/com/acme/refund/**") && !Tasks.tooBroad("pom.xml"));
         check("four eyes on approvals", Approvals.sameAccount("70121:abc", "70121:abc") && !Approvals.sameAccount("70121:abc", "") && !Approvals.sameAccount("", "") && !Approvals.sameAccount("a", "b"));
         check("patch targets", FileRules.diffTargets("--- a/src/A.java\n+++ b/src/A.java\n@@ -1 +1 @@\n--- not a file\n+x\n--- /dev/null\n+++ b/src/New.java\n", 1).equals(List.of("src/A.java", "src/New.java")));

@@ -45,6 +45,7 @@ final class WorkflowTests {
                     && sdlc.util.Fs.name(Path.of("a").resolve("b.txt")).equals("b.txt") && sdlc.util.Fs.parent(top).equals(top));
             Files.writeString(draft, "# PROJ-7 - LLD - pay\n\n## Work breakdown\n\n```yaml\n# sdlc-tasks\ntasks:\n  - id: T1\n    title: Refund policy\n"
                     + "    scope: [src/main/java/com/acme/refund/**, src/test/java/com/acme/refund/**]\n    acceptance:\n      - Given day 31, then refused\n"
+                    + "      - Given the policy source, then it has no node: import (TS-25)\n"
                     + "  - id: T2\n    title: Refund API\n    dependsOn: [T1]\n    scope: [src/main/java/com/acme/api/**]\n    acceptance:\n      - Given a paid order, then 201\n```\n");
             check("offline: LLD published to the wiki", w.docs.publish("PROJ-7", "lld", draft) == 0 && wiki.pages.size() == 1
                     && wiki.pages.values().iterator().next().title().equals("PROJ-7 - LLD - pay"));
@@ -76,11 +77,38 @@ final class WorkflowTests {
             check("offline: a task waits for the one it depends on", w.tasks.start(t2) == 1);
             check("offline: task start moves the task and the story", w.tasks.start(t1) == 0
                     && "In Progress".equals(tracker.status.get(t1)) && "In Progress".equals(tracker.status.get("PROJ-7")));
+            check("offline: task start prints an acceptance line with a colon in its text as written (T12)",
+                    said.out.contains("Acceptance criteria:\n  - Given day 31, then refused\n  - Given the policy source, then it has no node: import (TS-25)")
+                    && tracker.descriptions.get(t1).contains("* Given the policy source, then it has no node: import (TS-25)\n"));
             expect("offline: edit inside the started task's scope", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/refund/Policy.java\"}"), Decision.Kind.ALLOW);
             expect("offline: edit in the other task's scope", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/api/Api.java\"}"), Decision.Kind.DENY);
+            // T15: starting the next task while an earlier one has fewer review rounds than loops.review.min warns (no refusal; the PR gate refuses later)
+            check("offline: task start of the first task warns of no earlier task", said.out.stream().noneMatch(l -> l.contains("review round")));
+            java.util.Map<String, Object> state = sdlc.core.Work.state("PROJ-7");
+            java.util.Map<String, Object> first = sdlc.core.Work.taskState(state, t1);
+            first.put("status", "approved");
+            sdlc.core.Work.list(first, "reviews").add(Store.map("round", 1, "verdict", "APPROVE", "commit", "abc1234"));
+            sdlc.core.Work.save("PROJ-7", state);
+            said.out.clear();
+            check("offline: task start of the next task while an earlier one has too few review rounds starts it, with a warning",
+                    w.tasks.start(t2) == 0 && said.out.stream().filter(l -> l.contains("WARNING") && l.contains(t1 + " [T1] has 1 of 2 review rounds")).count() == 1);
+            state = sdlc.core.Work.state("PROJ-7");
+            sdlc.core.Work.list(sdlc.core.Work.taskState(state, t1), "reviews").add(Store.map("round", 2, "verdict", "APPROVE", "commit", "abc1235"));
+            sdlc.core.Work.save("PROJ-7", state);
+            said.out.clear();
+            check("offline: no warning once the earlier task has its review rounds", w.tasks.start(t2) == 0 && said.out.stream().noneMatch(l -> l.contains("review round")));
             wiki.edit(page, "<p>changed after the tasks were created</p>", "dev");
             check("offline: task start refused once the LLD changed", w.tasks.start(t1) == 1);
             Store.write(Ctx.work("current.json"), Store.map());
+
+            // T17: docs pull copies the test design for the agents without the text of the scenarios QE holds out
+            sdlc.workflow.Wiki.Page td = wiki.publish("QE", "", "PROJ-7 - Test scenarios", sdlc.util.Markdown.toStorage("# PROJ-7 refunds\n\n## Refunds\n\n"
+                    + "### TS-01 Refund on day 30\n\n- Hold-out: yes\n- Level: e2e\n- Given an order paid 30 days ago\n- Then the refund is 201\n\n"
+                    + "### TS-02 Refund on day 31 is refused\n\n- Hold-out: no\n- Level: unit\n- Given an order paid 31 days ago\n- Then 422\n").storage());
+            check("offline: docs pull copies the test design", w.docs.pull("PROJ-7") == 0 && Files.exists(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md")));
+            String copy = Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md"));
+            check("offline: the copy keeps a hold-out scenario's id and title, not its text (T17)", copy.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
+                    && !copy.contains("30 days ago") && copy.contains("### TS-02 Refund on day 31 is refused") && copy.contains("Given an order paid 31 days ago"));
 
             Repo onMain = new Repo() {
                 public String branch() { return "main"; }

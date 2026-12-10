@@ -13,6 +13,11 @@
 # transfer rule, gap G5 and the time budget): 4511 not as root. Then 4 of the transfer rule
 # reading past a `--` that an earlier option takes as its value (3 denied, 1 plain fetch of a ref
 # after `--` allowed): 4515 not as root, so the floor is 4512.
+# 2026-12-10, fixes of the kit trials: 3 of an acceptance line with ': ' in its text (T12): 4518.
+# Then 3 of the QA record's counts (T13): 4521.
+# Then 3 of the warning of `task start` while an earlier task has too few review rounds (T15): 4524.
+# Then 6 of the hold-out scenarios kept out of the test design's copy in sources (T17): 4530
+# not as root, so the floor is 4527.
 #
 # One line with digits only follows.
-4512
+4527
