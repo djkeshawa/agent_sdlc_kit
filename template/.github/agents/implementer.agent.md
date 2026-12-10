@@ -6,6 +6,6 @@ tools: ['read', 'search', 'edit', 'execute', 'todo', 'sonarqube/*']
 Follow docs/agent/project-profile.md first, then the java-* or js-* skills.
 1. `java .agent/Sdlc.java status`: confirm the task and scope. Read the task's acceptance criteria, its TS scenarios in .sdlc/<STORY>/sources, and the LLD sections it implements.
 2. Per criterion: failing test first (watch it fail), then code, then refactor.
-3. Link each TS of the task in docs/test-links/<STORY>.md (`| TS-01 | path#testName |`); `java .agent/Sdlc.java trace`.
+3. Link each TS of the task in docs/test-links/<STORY>.md (`| TS-01 | path#testName |`); `java .agent/Sdlc.java trace`. A test linked to a TS runs that TS's own data and checks its whole Then. A TS whose text is kept from you is QE's hold-out: no test for it here and no guess, its row is `| TS-nn | other-repo: QE hold-out |`.
 4. Verify with everything available: `java .agent/Sdlc.java verify` (build, tests, lint, coverage), IDE problems/SonarQube for IDE diagnostics, SonarQube MCP rule descriptions. Never skip or weaken a check.
 5. Commit `feat(<TASK>): ...`. Do not push. Before this commit write every file of the task: code, tests, the test-links rows of step 3, the task's part of the README and any other doc. A commit after the last review voids that review and QA, so nothing of the task may follow later except fixes for findings, which are reviewed again. If the scope or LLD blocks you, report BLOCKED with the reason.

@@ -117,8 +117,12 @@ public final class Docs {
             Path f = dir.resolve(name);
             String approval = d.ours() ? w.approvals.statusLine(d.key(), d.type()) : "";
             String md = Markdown.toMarkdown(p.storage());
-            // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only.
-            if (d.type().equals("testDesign")) md = Holdout.withoutHeldOut(md);
+            // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only,
+            // on every page, since a test design under another title is pulled as a related page.
+            int held = Holdout.count(md);
+            md = Holdout.withoutHeldOut(md);
+            if (held > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) index.append("- NOTE: ").append(held).append(" hold-out scenario(s) of ").append(p.title())
+                    .append(" are hidden here, and holdout.jenkinsJob is not set, so no job runs them: ask QE who does.\n");
             Store.writeText(f, "<!-- " + d.type() + " | " + p.title() + " | space " + p.space() + " | version " + p.version() + " | " + p.url() + " -->\n"
                     + (approval.isEmpty() ? "" : "<!-- " + approval + " -->\n") + "# " + p.title() + "\n\n" + md);
             counts.merge(d.type(), 1, Integer::sum);
@@ -211,6 +215,14 @@ public final class Docs {
         return "image/jpeg";
     }
 
+    /** A page as `confluence get` prints it. The text of a scenario QE holds out is shown by no command: agents run these too. */
+    public static String shown(Wiki.Page p, boolean storage) {
+        String md = Markdown.toMarkdown(p.storage());
+        if (!storage) return "# " + p.title() + "  (v" + p.version() + ", " + p.url() + ")\n\n" + Holdout.withoutHeldOut(md);
+        if (Holdout.count(md) > 0) throw new UsageException("page " + p.id() + " marks hold-out scenarios: --storage would show the text that is kept from the implementer");
+        return p.storage();
+    }
+
     public int publish(String key, String type, Path file) throws IOException {
         if (!type.equals("testDesign") && !type.equals("lld") && !type.equals("solution")) throw new UsageException("type must be test-design, lld or solution");
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
@@ -221,33 +233,35 @@ public final class Docs {
             List<String> problems = Solution.parse(md).problems(Catalog.load());
             if (!problems.isEmpty()) throw new UsageException("the solution design is not ready to publish:\n- " + String.join("\n- ", problems));
         }
+        // A scenario held out is hidden from every agent here, so somebody else has to run it: without QE's job nobody would.
+        int held = type.equals("testDesign") ? Holdout.count(md) : 0;
+        if (held > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) throw new UsageException(held + " scenario(s) are marked \"Hold-out: yes\", but holdout.jenkinsJob"
+                + " is not set in .agent/sdlc.yml: nobody would run them, and the implementer could not read them. Remove the marks, or set the job QE runs them in.");
         if (type.equals("testDesign") && Ctx.cfg.bool("confluence.mindmapImage", true)) md = MindMap.addImage(md, file);
         Markdown.Converted c = Markdown.toStorage(md, Ctx.cfg.str("confluence.mermaidMacro"));
         String title = title(type, key);
         // The same text again makes no new version: a new version would void the approval of text nobody changed.
+        // A picture that could not be uploaded counts as a change, so that a picture never reaches a version already approved.
         String sent = Approvals.hash(c.storage());
         Path record = Work.storyDir(key).resolve("published-" + type + ".json");
         Map<String, Object> last = Store.read(record);
+        String gate = Ctx.cfg.str("gates." + type, "required");
         Wiki.Ref now = w.wiki.byTitle(space, title);
-        if (now != null && sent.equals(last.get("sent")) && now.id().equals(String.valueOf(last.get("id"))) && sameVersion(now.version(), last.get("version"))) {
-            // A picture that could not be uploaded last time is tried again: an upload makes no new version of the page.
-            if ("false".equals(String.valueOf(last.get("attached"))) && attach(now.id(), file, c.images())) {
-                last.put("attached", true);
-                Store.write(record, last);
-            }
+        if (now != null && sent.equals(last.get("sent")) && now.id().equals(String.valueOf(last.get("id"))) && sameVersion(now.version(), last.get("version"))
+                && !"false".equals(String.valueOf(last.get("attached")))) {
             w.console.out(label(type) + " v" + now.version() + " is unchanged, so nothing was published and an approval of this version still counts: " + now.url());
+            if (!gate.equals("off")) w.console.out("Its approval line:\n\n    " + Approvals.line(key, type, w.wiki.page(now.id())) + "\n");
             return 0;
         }
         Wiki.Page page = w.wiki.publish(space, Ctx.cfg.str("confluence.publish." + type + ".parentId"), title, c.storage());
         boolean attached = attach(page.id(), file, c.images());
-        Store.write(record, Store.map("id", page.id(), "version", page.version(), "url", page.url(), "title", title, "sent", sent, "attached", attached));
-        String line = Approvals.line(key, type, w.wiki.page(page.id()));
+        Wiki.Page live = w.wiki.page(page.id());
+        String line = Approvals.line(key, type, live);
         w.console.out("Published " + label(type) + " v" + page.version() + ": " + page.url());
-        String gate = Ctx.cfg.str("gates." + type, "required");
         if (!gate.equals("off")) {
-            Approvals.Earlier was = w.approvals.earlier(key, type, page);
-            String link = was == null ? "" : w.wiki.compare(page, was.version());
-            String since = was == null ? "" : "v" + was.version() + " was approved by " + was.by() + "; the page history shows what changed since then"
+            Approvals.Earlier was = w.approvals.earlier(key, type, live);
+            String link = was == null ? "" : w.wiki.compare(live, was.version());
+            String since = was == null ? "" : "A comment by " + was.by() + " approved v" + was.version() + "; the page history shows what changed since then"
                     + (link.isEmpty() ? "" : ": " + link) + ".";
             w.issues.comment(key, Approvals.BOT_MARK + " " + label(type) + " v" + page.version() + " published: [" + title + "|" + page.url() + "]\n"
                     + (since.isEmpty() ? "" : since + "\n")
@@ -256,10 +270,12 @@ public final class Docs {
             w.console.out("\nApproval (" + gate + "): the approver posts this line as a NEW Jira comment on " + key + ":\n\n    " + line + "\n");
             w.console.out("A comment with the line was added to " + key + " for the approver. Any later page edit needs a new approval.");
         }
+        // Written last: if asking the approver failed, the next publish of the same draft asks again.
+        Store.write(record, Store.map("id", page.id(), "version", page.version(), "url", page.url(), "title", title, "sent", sent, "attached", attached));
         return 0;
     }
 
-    /** Uploads the draft's pictures to the page. False when an upload failed, so that a later publish of the same draft tries again. */
+    /** Uploads the draft's pictures to the page. False when an upload failed, so that a later publish of the same draft publishes again. */
     private boolean attach(String pageId, Path file, List<String> images) throws IOException {
         Path draftDir = file.toAbsolutePath().normalize().getParent();
         boolean all = true;

@@ -141,6 +141,36 @@ public final class Gates {
         return Decision.allow();
     }
 
+    /**
+     * What a reviewer of new commits needs: the commit the last review saw. Empty when there is no such review, or no commit since it.
+     * With a review per task that is the active task's own last review. With a review per story it is the oldest of the tasks' last
+     * reviews, so that no commit a task's review has not seen is left out.
+     */
+    static String laterRound(Map<String, Object> state) {
+        Map<String, Object> seenBy = null;
+        List<String> fresh = new ArrayList<>();
+        boolean perTask = Ctx.cfg.str("loops.review.each", "story").equals("task");
+        Work.Task active = perTask ? Work.currentTask() : null;
+        if (perTask && active == null) return "";
+        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
+            if (active != null && !active.key().equals(e.getKey())) continue;
+            Map<String, Object> t = Json.obj(e.getValue());
+            List<Object> reviews = Work.list(t, "reviews");
+            if (reviews.isEmpty()) {
+                if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
+                continue;
+            }
+            Map<String, Object> last = Json.obj(reviews.get(reviews.size() - 1));
+            if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
+        }
+        if (seenBy == null || Loops.sameCommit(seenBy, Git.head())) return "";
+        String seen = String.valueOf(seenBy.get("commit")), was = "the last one (" + seenBy.get("verdict") + ", " + seenBy.get("file") + ") saw " + seen;
+        if (!sdlc.util.Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", seen, "HEAD").ok())
+            return "Next review: " + was + ", which is not in this branch's history any more. Review the whole change.";
+        return "Next review is a later round: " + was + ". Review `git diff " + seen + "..HEAD` and its BLOCKING findings, not the whole change again."
+                + (fresh.isEmpty() ? "" : " No review yet of " + String.join(", ", fresh) + ": review " + (fresh.size() == 1 ? "that task" : "those tasks") + " whole.");
+    }
+
     public static List<String> summary(String story) {
         List<String> out = new ArrayList<>();
         Map<String, Object> state = Work.state(story);
@@ -151,6 +181,8 @@ public final class Gates {
             String last = reviews.isEmpty() ? "-" : String.valueOf(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
             out.add(String.format("%-10s %-9s reviews %d (min %d, max %d), last: %s  %s", e.getKey(), t.getOrDefault("status", "new"), reviews.size(), min, max, last, t.getOrDefault("title", "")));
         }
+        String later = laterRound(state);
+        if (!later.isEmpty()) out.add(later);
         List<Object> qa = Work.list(state, "qa");
         out.add("QA: " + (qaRequired(state) ? "required" : "not required") + ", rounds " + qa.size() + (qa.isEmpty() ? "" : ", last " + Json.obj(qa.get(qa.size() - 1)).get("verdict")));
         List<Object> ci = Work.list(state, "ci");

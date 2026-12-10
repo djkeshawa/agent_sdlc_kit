@@ -205,7 +205,14 @@ combinations), writes them as black-box API or end-to-end tests in **QE's own re
 runs them in its own Jenkins job against the PR build. They never exist in the component's
 repository, so no agent can read or tune for them. `docs pull` copies the test design into
 `.sdlc/<STORY>/sources/` with only the id and title of each hold-out scenario (the copy the
-agents read); its text stays on the Confluence page.
+agents read); its text stays on the Confluence page. `confluence get` prints such a page the
+same way, and refuses `--storage` for it. `docs publish` refuses a test design that marks
+hold-out scenarios while `holdout.jenkinsJob` is not set: nobody would run them, and the
+implementer could not read them. An agent that writes the test design has the text in its own
+draft (`.sdlc/<STORY>/drafts/`), so the kit's test designer marks none: hold-out scenarios are
+only hidden when QE writes them on the page. A scenario is recognised by a `##` to `####`
+heading that starts with its `TS-nn` id and a `Hold-out: yes` line below it; a scenario written
+as a table row or under another heading form is not hidden.
 
 ```bash
 java .agent/Sdlc.java holdout status <STORY> [--build N]

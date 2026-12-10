@@ -70,14 +70,14 @@ final class WorkflowTests {
             w.docs.publish("PROJ-9", "lld", again);
             java.util.List<sdlc.workflow.IssueTracker.Comment> asked = tracker.comments.get("PROJ-9");
             check("republish: a changed draft makes a new version", wiki.page(nine).version() == 2 && wiki.page(nine).storage().contains("day 32"));
-            check("republish: a line from someone who is no approver names no approved version", !asked.get(asked.size() - 1).body().contains("was approved by"));
+            check("republish: a line from someone who is no approver names no approved version", !asked.get(asked.size() - 1).body().contains("approved v"));
             tracker.say("PROJ-9", Approvals.line("PROJ-9", "lld", wiki.page(nine)), "lead", false);
             Files.writeString(again, Files.readString(again).replace("day 32", "day 33"));
             w.docs.publish("PROJ-9", "lld", again);
             asked = tracker.comments.get("PROJ-9");
             check("republish: the request names the approved version and links the wiki's own comparison with it",
-                    asked.get(asked.size() - 1).body().contains("v2 was approved by lead") && asked.get(asked.size() - 1).body().contains("https://wiki.test/" + nine + "?compare=2..3")
-                    && String.join("\n", said.out).contains("v2 was approved by lead"));
+                    asked.get(asked.size() - 1).body().contains("A comment by lead approved v2") && asked.get(asked.size() - 1).body().contains("https://wiki.test/" + nine + "?compare=2..3")
+                    && String.join("\n", said.out).contains("A comment by lead approved v2"));
             check("republish: the approval of the version before does not cover the new one", !w.approvals.check("PROJ-9", "lld").approved());
             wiki.edit(nine, "<p>edited in the wiki</p>", "dev");
             check("republish: after an edit in the wiki the same draft is published again", w.docs.publish("PROJ-9", "lld", again) == 0
@@ -87,9 +87,12 @@ final class WorkflowTests {
             wiki.attachFails = true;
             w.docs.publish("PROJ-9", "lld", again);
             wiki.attachFails = false;
-            check("republish: a picture that could not be uploaded is tried again with the same draft, and makes no new version",
-                    wiki.page(nine).version() == 6 && w.docs.publish("PROJ-9", "lld", again) == 0 && wiki.page(nine).version() == 6 && wiki.attachments == 1);
-            check("republish: a picture that was uploaded is not sent again", w.docs.publish("PROJ-9", "lld", again) == 0 && wiki.attachments == 1);
+            check("republish: after a picture could not be uploaded, the same draft is published again as a new version, never onto the version before",
+                    wiki.page(nine).version() == 6 && w.docs.publish("PROJ-9", "lld", again) == 0 && wiki.page(nine).version() == 7 && wiki.attachments == 1);
+            int outBefore = said.out.size();
+            check("republish: once the picture is uploaded the draft counts as unchanged, and the approval line is printed again", w.docs.publish("PROJ-9", "lld", again) == 0
+                    && wiki.page(nine).version() == 7 && wiki.attachments == 1
+                    && String.join("\n", said.out.subList(outBefore, said.out.size())).contains(Approvals.line("PROJ-9", "lld", wiki.page(nine))));
             Config gated = Ctx.cfg;
             Ctx.cfg = Config.parse(rules + "  lld: off\n");
             try {
@@ -97,7 +100,31 @@ final class WorkflowTests {
                 down.down = true;
                 Files.writeString(again, Files.readString(again).replace("day 33", "day 34"));
                 check("republish: with the gate off, publishing reads no comment from the tracker",
-                        new Workflow(down, wiki, said).docs.publish("PROJ-9", "lld", again) == 0 && wiki.page(nine).version() == 7);
+                        new Workflow(down, wiki, said).docs.publish("PROJ-9", "lld", again) == 0 && wiki.page(nine).version() == 8);
+            } finally {
+                Ctx.cfg = gated;
+            }
+            // Who the request names as the earlier approver: never the account that saved the page, and nothing is published twice when asking failed.
+            Ctx.cfg = Config.parse("stack: java-maven\nproject:\n  team: pay\njira:\n  projectKeys: [PROJ]\nconfluence:\n  publish:\n    lld: {space: DEV}\n    testDesign: {space: QE}\n");
+            try {
+                tracker.say("PROJ-9", Markers.APPROVAL_WORD + " PROJ-9 lld " + nine + "v8 0123456789ab", "bot", false);
+                Files.writeString(again, Files.readString(again).replace("day 34", "day 35"));
+                w.docs.publish("PROJ-9", "lld", again);
+                asked = tracker.comments.get("PROJ-9");
+                check("republish: a line posted by the account that saved the page is not named as an approval", wiki.page(nine).version() == 9
+                        && !asked.get(asked.size() - 1).body().contains("approved v8") && asked.get(asked.size() - 1).body().contains("A comment by lead approved v2"));
+                tracker.down = true;
+                Files.writeString(again, Files.readString(again).replace("day 35", "day 36"));
+                boolean failed = false;
+                try {
+                    w.docs.publish("PROJ-9", "lld", again);
+                } catch (IllegalStateException e) {
+                    failed = true;
+                }
+                tracker.down = false;
+                int comments = tracker.comments.get("PROJ-9").size();
+                check("republish: when asking the approver failed, the same draft is not taken as unchanged: the next publish asks", failed
+                        && w.docs.publish("PROJ-9", "lld", again) == 0 && tracker.comments.get("PROJ-9").size() == comments + 1);
             } finally {
                 Ctx.cfg = gated;
             }
@@ -170,6 +197,29 @@ final class WorkflowTests {
             String copy = Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md"));
             check("offline: the copy keeps a hold-out scenario's id and title, not its text (T17)", copy.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
                     && !copy.contains("30 days ago") && copy.contains("### TS-02 Refund on day 31 is refused") && copy.contains("Given an order paid 31 days ago"));
+            check("offline: docs pull says in its index that the hidden scenarios have no job to run them",
+                    Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/index.md")).contains("NOTE: 1 hold-out scenario(s) of PROJ-7 - Test scenarios are hidden here"));
+            String got = sdlc.workflow.Docs.shown(wiki.page(td.id()), false);
+            check("offline: confluence get prints a hold-out scenario's id and title, not its text", got.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
+                    && !got.contains("30 days ago") && got.contains("Given an order paid 31 days ago"));
+            boolean raw = false;
+            try {
+                sdlc.workflow.Docs.shown(wiki.page(td.id()), true);
+            } catch (sdlc.core.UsageException e) {
+                raw = e.getMessage().contains("hold-out");
+            }
+            check("offline: confluence get --storage is refused for a page with hold-out scenarios, and works for any other page",
+                    raw && sdlc.workflow.Docs.shown(wiki.page(page), true).contains("changed after the tasks were created"));
+            Path heldDraft = tmp.resolve("held-design.md");
+            Files.writeString(heldDraft, "# PROJ-7 refunds\n\n## Refunds\n\n### TS-01 Refund on day 30\n\n- Hold-out: yes\n- Given an order paid 30 days ago\n- Then 201\n");
+            int versionBefore = wiki.page(td.id()).version();
+            boolean refusedHeld = false;
+            try {
+                w.docs.publish("PROJ-7", "testDesign", heldDraft);
+            } catch (sdlc.core.UsageException e) {
+                refusedHeld = e.getMessage().contains("1 scenario(s) are marked") && e.getMessage().contains("holdout.jenkinsJob");
+            }
+            check("offline: a test design with hold-out scenarios is not published while no job of QE runs them", refusedHeld && wiki.page(td.id()).version() == versionBefore);
 
             Repo onMain = new Repo() {
                 public String branch() { return "main"; }

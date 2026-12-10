@@ -79,13 +79,15 @@ public final class Approvals {
 
     record Earlier(int version, String by) {}
 
-    /** The newest earlier version of the page that an approver approved, or null: what a new version is compared with. */
+    /** The newest earlier version of the page that a comment of an approver names, or null: what a new version is compared with.
+     *  Only a pointer for the approver: the text of that version is not checked here, the gate checks the live page. */
     Earlier earlier(String key, String type, Wiki.Page page) {
         Pattern line = Pattern.compile(Pattern.quote(Markers.APPROVAL_WORD + " " + key + " " + typeName(type) + " " + page.id()) + "v(\\d{1,9}) [0-9a-f]{12}");
         List<String> approvers = Ctx.cfg.list("gates.approvers." + type), bots = Ctx.cfg.list("gates.botAccounts");
         Earlier found = null;
         for (IssueTracker.Comment c : w.issues.comments(key)) {
             if (c.body().contains(BOT_MARK) || c.edited() || bots.contains(c.authorId()) || !approvers.isEmpty() && !approvers.contains(c.authorId())) continue;
+            if (!Ctx.cfg.bool("gates.allowSelfApproval", false) && sameAccount(c.authorId(), page.author())) continue;
             for (String l : c.body().lines().map(Approvals::plain).toList()) {
                 Matcher m = line.matcher(l);
                 if (!m.matches()) continue;

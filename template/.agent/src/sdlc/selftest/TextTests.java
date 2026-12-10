@@ -90,6 +90,12 @@ final class TextTests {
                         .equals("## TS-04 Combined\n\n- Hold-out: text kept from the implementer\n\n## TS-05 Open\n\n- Then 1\n"));
         check("hold-out: a test design without hold-out scenarios is copied unchanged",
                 sdlc.workflow.Holdout.withoutHeldOut(design.replace("Hold-out: yes", "Hold-out: no")).equals(design.replace("Hold-out: yes", "Hold-out: no")));
+        String under = "### TS-01 Late refund\n\n- Level: unit\n\n#### Data\n\n- Hold-out: yes\n- Given 31 days\n\n### TS-02 Other\n\n- Hold-out: no\n";
+        String notes = "### TS-01 Late refund\n\n- Hold-out: no\n- Given 31 days\n\n# Notes\n\nA scenario with Hold-out: yes is QE's.\n";
+        check("hold-out: a mark under a sub-heading of the scenario is counted as it is hidden, and a mark in a later section is neither",
+                sdlc.workflow.Holdout.count(under) == 1 && !sdlc.workflow.Holdout.withoutHeldOut(under).contains("31 days")
+                        && sdlc.workflow.Holdout.count(notes) == 0 && sdlc.workflow.Holdout.withoutHeldOut(notes).equals(notes)
+                        && sdlc.workflow.Holdout.count(sdlc.workflow.Holdout.withoutHeldOut(under)) == 0);
         check("scope breadth", Tasks.tooBroad("{src,lib}/**") && Tasks.tooBroad("../x/**") && !Tasks.tooBroad("src/main/java/com/acme/refund/**") && !Tasks.tooBroad("pom.xml"));
         check("four eyes on approvals", Approvals.sameAccount("70121:abc", "70121:abc") && !Approvals.sameAccount("70121:abc", "") && !Approvals.sameAccount("", "") && !Approvals.sameAccount("a", "b"));
         check("patch targets", FileRules.diffTargets("--- a/src/A.java\n+++ b/src/A.java\n@@ -1 +1 @@\n--- not a file\n+x\n--- /dev/null\n+++ b/src/New.java\n", 1).equals(List.of("src/A.java", "src/New.java")));
