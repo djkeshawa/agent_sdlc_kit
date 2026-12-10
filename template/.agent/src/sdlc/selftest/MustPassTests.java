@@ -101,6 +101,8 @@ final class MustPassTests {
         write(pad.resolveSibling("other"), "x.py", "print(1)\n");
         try {
             Files.createSymbolicLink(pad.resolve("link.py"), repo.resolve(".agent/local.env"));
+            Files.createSymbolicLink(pad.resolve("alias.py"), pad.resolve("check.mjs"));
+            Files.createLink(pad.resolve("hard.py"), pad.resolve("check.mjs"));
             return true;
         } catch (IOException | UnsupportedOperationException | SecurityException e) {
             return false;
@@ -135,7 +137,25 @@ final class MustPassTests {
         check("scratch record: of a script the guard asks about nothing is kept", Files.readString(log).lines().count() == 3 && list(copies).size() == 2);
         check("scratch record: the copies lie where no agent writes", Hooks.decide("Write", Map.of("file_path", kept.get(0).toString(), "content", "x"), repo).denied()
                 && Hooks.decide("Bash", Map.of("command", "rm -rf .sdlc/logs/scratch"), repo).kind() != Decision.Kind.ALLOW);
+        check("scratch: a script's output may go to another file of the scratch folder, one that is there or not",
+                Hooks.decide("Bash", Map.of("command", "node " + pad + "/check.mjs > " + pad + "/out.txt 2>&1"), repo).kind() == Decision.Kind.ALLOW
+                        && Hooks.decide("Bash", Map.of("command", "node " + pad + "/check.mjs > " + pad + "/run.sh"), repo).kind() == Decision.Kind.ALLOW);
+        // the place of the copies taken by a file: no copy can be kept
+        for (Path p : list(copies)) Files.delete(p);
+        Files.delete(copies);
+        Files.writeString(copies, "in the way\n");
+        long lines = Files.readString(log).lines().count();
+        code = hook(repo, "python3 " + pad + "/calc.py");
+        String asked = Files.readString(repo.resolve(".sdlc/logs/guard-decisions.jsonl"));
+        check("scratch record: a script whose copy cannot be kept does not run unasked, and the log says the copy was not kept", code == 0
+                && asked.contains("\"decision\":\"ASK\"") && asked.contains("could not keep a copy of") && Files.readString(log).lines().count() == lines + 1
+                && Files.readString(log).contains("\"copy\":\"not kept: ") && Files.readString(log).lines().reduce((a, b) -> b).orElse("").contains("\"decision\":\"ASK\""));
+        Files.delete(copies);
         if (linked) {
+            check("scratch: a script whose output goes to a link to itself, soft or hard, does not run unasked (the shell would empty it first)",
+                    Hooks.decide("Bash", Map.of("command", "node " + pad + "/check.mjs > " + pad + "/alias.py"), repo).kind() != Decision.Kind.ALLOW
+                            && Hooks.decide("Bash", Map.of("command", "cd " + pad + " && node check.mjs 2>&1 > hard.py | tail -3"), repo).kind() != Decision.Kind.ALLOW
+                            && Hooks.decide("Bash", Map.of("command", "node " + pad + "/check.mjs >> \"" + pad + "/alias.py\""), repo).kind() != Decision.Kind.ALLOW);
             check("scratch: a link in the scratch folder to the credential file is not written through, and not run",
                     Hooks.decide("Write", Map.of("file_path", pad + "/link.py", "content", "x"), repo).denied()
                             && Hooks.decide("Bash", Map.of("command", "python3 " + pad + "/link.py"), repo).kind() != Decision.Kind.ALLOW);

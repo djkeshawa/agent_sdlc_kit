@@ -28,6 +28,9 @@ final class Scratch {
     private static final Pattern AFTER = Pattern.compile("(?s)[^|&;\\n\\r$`()]*(\\|(?!\\|)\\s*(head|tail|grep|wc|cat|sort|uniq|cut|tr|nl|less|more|column|jq)\\b[^|&;\\n\\r$`()<>]*)*"
             + "\\s*(&\\s*|((;|&&|\\|\\||\\n|\\r).*)?)");
 
+    // a file the script's own words send output to: the shell opens it before the script starts
+    private static final Pattern OUTPUT = Pattern.compile(">\\s*([^\\s|&;<>]+)");
+
     private final Guard g;
     private final Map<Path, byte[]> runs = new LinkedHashMap<>();
     String line; // the whole line the agent typed (ShellRules sets it for the outermost check)
@@ -77,6 +80,8 @@ final class Scratch {
                 why = "the file belongs to another user";
             } else if (!runsFirst(name(file))) {
                 why = "the line does something else before it or beside it, or names the file twice, so the file could change before it runs";
+            } else if (writesTo(file)) {
+                why = "the line sends its output to the script itself (under another name), which empties the file before it runs";
             } else {
                 runs.put(file, Files.readAllBytes(file));
                 return Decision.allow();
@@ -86,6 +91,25 @@ final class Scratch {
         }
         return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word) + "` is in the scratch folder, and a script from there runs only when the guard can keep a copy of what runs: "
                 + why + ". Write the file in one command (or with the Write tool), then run it as the first command of the next line.");
+    }
+
+    // An output file among the script's words that is the script under another name (a link to it): the shell would open
+    // and empty it before the script runs. A file that is not there yet cannot be one.
+    private boolean writesTo(Path script) throws IOException {
+        String after = line.substring(line.indexOf(name(script)) + name(script).length());
+        java.util.regex.Matcher m = OUTPUT.matcher(after);
+        while (m.find()) {
+            String word = m.group(1).replace("\"", "").replace("'", "");
+            if (word.startsWith("&")) continue; // 2>&1
+            try {
+                Path p = Path.of(ShellRules.expandHome(word).replace('\\', '/'));
+                Path target = p.isAbsolute() ? p : g.folders.base().resolve(p);
+                if (Files.exists(target) && Files.isSameFile(target, script)) return true;
+            } catch (RuntimeException e) {
+                return true; // a name the guard cannot read as a path
+            }
+        }
+        return false;
     }
 
     private static String name(Path file) {
@@ -102,7 +126,8 @@ final class Scratch {
         return AFTER.matcher(after).matches();
     }
 
-    // Saves the text of every script this check let run (once per text) and says what was kept: file, sha256, copy.
+    // Saves the text of every script this check let run (once per text) and says what was kept: file, sha256, copy; or, when
+    // the copy could not be saved, file and problem: then the script must not run unasked.
     List<Map<String, String>> keep(Path folder) {
         List<Map<String, String>> out = new ArrayList<>();
         for (Map.Entry<Path, byte[]> e : runs.entrySet()) {
@@ -116,7 +141,7 @@ final class Scratch {
                 if (!Files.exists(copy)) Files.write(copy, e.getValue());
                 kept.put("copy", g.root.relativize(copy).toString().replace('\\', '/'));
             } catch (IOException | NoSuchAlgorithmException | RuntimeException x) {
-                kept.put("copy", "not kept: " + x);
+                kept.put("problem", String.valueOf(x));
             }
             out.add(kept);
         }

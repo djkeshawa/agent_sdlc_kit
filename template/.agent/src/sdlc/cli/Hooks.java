@@ -66,15 +66,21 @@ public final class Hooks {
         Map<String, Object> args = toolArgs(input);
         Guard guard = guard(args, shellFolder(input));
         Decision d = decide(guard, tool, args);
+        // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be
+        // read. A script whose copy cannot be kept does not run unasked.
+        List<Map<String, String>> kept = d.denied() ? List.of() : guard.keepScratchRuns(Ctx.work("logs", "scratch"));
+        for (Map<String, String> k : kept) {
+            if (k.containsKey("problem")) {
+                d = d.strictest(new Decision(Decision.Kind.ASK, "the guard could not keep a copy of `" + sdlc.util.SafeOut.oneLine(k.get("file")) + "` in .sdlc/logs/scratch ("
+                        + sdlc.util.SafeOut.oneLine(k.get("problem")) + "), and a script from the scratch folder runs only with a copy kept. Approve only if you read the script."));
+            }
+        }
         if (d.kind() != Decision.Kind.ALLOW) {
             Store.log("guard-decisions", Store.map("tool", tool, "decision", d.kind().name(), "reason", d.reason(), "story", Work.currentStory(), "branch", Git.branch()));
         }
-        // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be read
-        if (!d.denied()) {
-            for (Map<String, String> kept : guard.keepScratchRuns(Ctx.work("logs", "scratch"))) {
-                Store.log("scratch-runs", Store.map("file", kept.get("file"), "sha256", kept.get("sha256"), "copy", kept.get("copy"), "decision", d.kind().name(),
-                        "story", Work.currentStory(), "branch", Git.branch()));
-            }
+        for (Map<String, String> k : kept) {
+            Store.log("scratch-runs", Store.map("file", k.get("file"), "sha256", k.get("sha256"), "copy", k.containsKey("problem") ? "not kept: " + k.get("problem") : k.get("copy"),
+                    "decision", d.kind().name(), "story", Work.currentStory(), "branch", Git.branch()));
         }
         return emit(d, format);
     }
