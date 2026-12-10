@@ -44,7 +44,10 @@ public final class ShellRules {
     private static final int MAX_ROUNDS = 64;
     private static final Pattern FD_FOLDER = Pattern.compile("/dev/+fd/+[^/\\s'\"]+/+[^\\s'\"]|/proc/+[^/\\s'\"]+/+fd/+[^/\\s'\"]+/+[^\\s'\"]");
     private static final Pattern FD_PATH = Pattern.compile("/dev/+fd/|/proc/+[^/\\s'\"]+/+fd/|/dev/+std(out|err|in)");
-    private static final Pattern FD_OPEN = Pattern.compile("([0-9]|\\{[A-Za-z_][A-Za-z0-9_]*\\})<|(^|[\\s;&|(`{])exec\\s");
+    private static final Pattern FD_OPEN = Pattern.compile("([0-9]|\\{[A-Za-z_][A-Za-z0-9_]*\\})<");
+    // a < with no number opens descriptor 0 (not <<, <<<, <( or <&): then /dev/stdin, /dev/fd/0 and /proc/.../fd/0 are that file
+    private static final Pattern STDIN_OPEN = Pattern.compile("(^|[^<0-9}])<(?![<(&])");
+    private static final Pattern STDIN_PATH = Pattern.compile("/dev/+stdin|/dev/+fd/+0+(?![0-9])|/proc/+[^/\\s'\"]+/+fd/+0+(?![0-9])");
     // the value a round gives a name the line may leave as it was: the guard reads it as if the line had not set it
     private static final String UNCHANGED = "\u0000unchanged";
     // the names the shell sets itself, as it runs: never surely what a NAME=value word set
@@ -189,14 +192,15 @@ public final class ShellRules {
     // /dev/fd/N, /proc/self/fd/N, /dev/stdout and /dev/stderr name what descriptor N holds: the terminal or a pipe, unless the line
     // opens it on a file or folder (exec 3<.git, cmd 3<dir, exec 1<AGENTS.md), which the guard does not follow. A name below one
     // (/dev/fd/3/hooks/pre-commit) is a file in the folder it holds, and needs a person; so does one of these names on a line that
-    // opens a descriptor.
+    // opens a descriptor (N<), and /dev/stdin, /dev/fd/0 or /proc/.../fd/0 on a line with a plain < (cat R < AGENTS.md > /dev/stdin
+    // rewrites AGENTS.md).
     private static Decision descriptors(String line) {
         if (FD_FOLDER.matcher(line).find()) {
             return Decision.ask("the line names a file below /dev/fd/N or /proc/.../fd/N, in the folder a descriptor holds, which the guard does not follow. "
                     + "Name the file by its path.");
         }
-        if (FD_PATH.matcher(line).find() && FD_OPEN.matcher(line).find()) {
-            return Decision.ask("the line opens a descriptor (N<, exec) and names /dev/fd, /dev/stdout or /dev/stderr, which may then be a file the guard does not "
+        if (FD_PATH.matcher(line).find() && FD_OPEN.matcher(line).find() || STDIN_PATH.matcher(line).find() && STDIN_OPEN.matcher(line).find()) {
+            return Decision.ask("the line opens a descriptor (N<, or < for /dev/stdin) and names /dev/fd, /dev/stdout or /dev/stderr, which may then be a file the guard does not "
                     + "follow. Name the file by its path.");
         }
         return Decision.allow();
