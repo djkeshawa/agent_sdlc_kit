@@ -97,6 +97,14 @@ public final class Holdout {
         return sb.append(md, copied, md.length()).toString();
     }
 
+    /** How many scenarios of a test design are marked as held out. */
+    public static int count(String md) {
+        Matcher h = TS_BLOCK.matcher(md);
+        int n = 0;
+        while (h.find()) if (marked(h.group(2))) n++;
+        return n;
+    }
+
     private static boolean marked(String body) {
         return body.toLowerCase(java.util.Locale.ROOT).matches("(?s).*hold-?out\\W+(yes|true).*");
     }

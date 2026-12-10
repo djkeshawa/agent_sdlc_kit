@@ -211,6 +211,14 @@ public final class Docs {
         return "image/jpeg";
     }
 
+    /** A page as `confluence get` prints it. The text of a scenario QE holds out is shown by no command: agents run these too. */
+    public static String shown(Wiki.Page p, boolean storage) {
+        String md = Markdown.toMarkdown(p.storage());
+        if (!storage) return "# " + p.title() + "  (v" + p.version() + ", " + p.url() + ")\n\n" + Holdout.withoutHeldOut(md);
+        if (Holdout.count(md) > 0) throw new UsageException("page " + p.id() + " marks hold-out scenarios: --storage would show the text that is kept from the implementer");
+        return p.storage();
+    }
+
     public int publish(String key, String type, Path file) throws IOException {
         if (!type.equals("testDesign") && !type.equals("lld") && !type.equals("solution")) throw new UsageException("type must be test-design, lld or solution");
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
@@ -221,6 +229,10 @@ public final class Docs {
             List<String> problems = Solution.parse(md).problems(Catalog.load());
             if (!problems.isEmpty()) throw new UsageException("the solution design is not ready to publish:\n- " + String.join("\n- ", problems));
         }
+        // A scenario held out is hidden from every agent here, so somebody else has to run it: without QE's job nobody would.
+        int held = type.equals("testDesign") ? Holdout.count(md) : 0;
+        if (held > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) throw new UsageException(held + " scenario(s) are marked \"Hold-out: yes\", but holdout.jenkinsJob"
+                + " is not set in .agent/sdlc.yml: nobody would run them, and the implementer could not read them. Remove the marks, or set the job QE runs them in.");
         if (type.equals("testDesign") && Ctx.cfg.bool("confluence.mindmapImage", true)) md = MindMap.addImage(md, file);
         Markdown.Converted c = Markdown.toStorage(md, Ctx.cfg.str("confluence.mermaidMacro"));
         String title = title(type, key);

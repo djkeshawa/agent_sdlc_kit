@@ -269,9 +269,7 @@ public final class Main {
                 default -> usage();
             };
             case "confluence" -> {
-                Wiki.Page p = w.wiki.page(need(a, 2, "PAGE_ID"));
-                System.out.println(opt.containsKey("storage") ? p.storage()
-                        : "# " + p.title() + "  (v" + p.version() + ", " + p.url() + ")\n\n" + Markdown.toMarkdown(p.storage()));
+                System.out.println(sdlc.workflow.Docs.shown(w.wiki.page(need(a, 2, "PAGE_ID")), opt.containsKey("storage")));
                 yield 0;
             }
             default -> usage();

@@ -197,6 +197,27 @@ final class WorkflowTests {
             String copy = Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md"));
             check("offline: the copy keeps a hold-out scenario's id and title, not its text (T17)", copy.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
                     && !copy.contains("30 days ago") && copy.contains("### TS-02 Refund on day 31 is refused") && copy.contains("Given an order paid 31 days ago"));
+            String got = sdlc.workflow.Docs.shown(wiki.page(td.id()), false);
+            check("offline: confluence get prints a hold-out scenario's id and title, not its text", got.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
+                    && !got.contains("30 days ago") && got.contains("Given an order paid 31 days ago"));
+            boolean raw = false;
+            try {
+                sdlc.workflow.Docs.shown(wiki.page(td.id()), true);
+            } catch (sdlc.core.UsageException e) {
+                raw = e.getMessage().contains("hold-out");
+            }
+            check("offline: confluence get --storage is refused for a page with hold-out scenarios, and works for any other page",
+                    raw && sdlc.workflow.Docs.shown(wiki.page(page), true).contains("changed after the tasks were created"));
+            Path heldDraft = tmp.resolve("held-design.md");
+            Files.writeString(heldDraft, "# PROJ-7 refunds\n\n## Refunds\n\n### TS-01 Refund on day 30\n\n- Hold-out: yes\n- Given an order paid 30 days ago\n- Then 201\n");
+            int versionBefore = wiki.page(td.id()).version();
+            boolean refusedHeld = false;
+            try {
+                w.docs.publish("PROJ-7", "testDesign", heldDraft);
+            } catch (sdlc.core.UsageException e) {
+                refusedHeld = e.getMessage().contains("1 scenario(s) are marked") && e.getMessage().contains("holdout.jenkinsJob");
+            }
+            check("offline: a test design with hold-out scenarios is not published while no job of QE runs them", refusedHeld && wiki.page(td.id()).version() == versionBefore);
 
             Repo onMain = new Repo() {
                 public String branch() { return "main"; }
