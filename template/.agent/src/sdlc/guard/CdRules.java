@@ -65,10 +65,12 @@ final class CdRules {
         }
     }
 
-    // True where the line goes on after command n with one command at least, and each is a plain reader with no redirect,
-    // no variable and no command's output in its words. The readers are still checked by every other rule, from the new folder.
+    // True where command n is the first of the line, the line goes on after it with one command at least, and each is a plain
+    // reader with no redirect, no variable and no command's output in its words. The first: a function or an alias made
+    // earlier on the line could carry a reader's name (cat() { ...; }; cd ... && cat). The readers are still checked by
+    // every other rule, from the new folder.
     static boolean readsOnly(List<List<String>> commands, int n) {
-        if (n + 1 >= commands.size()) return false;
+        if (n != 0 || commands.size() < 2) return false;
         for (List<String> words : commands.subList(n + 1, commands.size())) {
             if (words.isEmpty() || !READERS.contains(words.get(0))) return false;
             for (String w : words) if (w.contains(">") || w.contains("<") || w.contains("$") || w.contains("`")) return false;

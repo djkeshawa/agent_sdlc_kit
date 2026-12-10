@@ -602,3 +602,11 @@ refused
 == must not pass: a cd into the kit's own folder, reads or not
 $ cd .agent && cat sdlc.yml
 refused
+
+== must not pass: a function with a reader's name, made before the cd into a story's folder
+$ cat() { echo x > state.json; }; cd .sdlc/PAY-200 && cat
+refused
+
+== must not pass: an alias with a reader's name, made before the cd into a story's folder
+$ alias ls='rm state.json'; cd .sdlc/PAY-200 && ls
+refused
