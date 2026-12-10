@@ -167,10 +167,23 @@ OK    SonarQube: token valid
 
 ## Step 7. Teach the agents your codebase
 
-Open the repository in VS Code, open Copilot Chat and run `/analyse`. The analyst writes
+**Do this step after step 9**, when the kit is merged. The guard refuses every agent write on a
+protected branch (`develop`, `main`), so the profile is written on a branch of its own:
+
+```bash
+git fetch origin
+git switch -c chore/PAY-1-project-profile origin/develop
+```
+
+Then run `/analyse PAY-1` in Copilot Chat (VS Code), Claude Code or Codex. The analyst writes
 `docs/agent/project-profile.md`: your stack, structure, the patterns to follow (each with
-evidence files) and what not to copy. Review it like any PR; agents follow it before the
-generic skills.
+evidence files) and what not to copy. It commits the profile on this branch
+(`docs(PAY-1): project profile`). Review it like any PR; agents follow it before the generic
+skills.
+
+Merge this pull request **before the first story**. `/feature` cuts each story branch from
+`origin/develop`, so a story started before the merge has no profile. A story branch cut from
+this branch instead carries the profile commit into its own pull request: do that only knowingly.
 
 ## Step 8. The hook test
 
@@ -302,4 +315,4 @@ Open the PR and merge it the normal way. Then, once:
 - `.github/CODEOWNERS`: replace `@your-org/tech-leads` with your tech-leads team.
 - Branch protection for `develop` and `main`, and PR builds in Jenkins: [docs/05](05-ci-jenkins-sonar.md).
 
-Done. [docs/04](04-daily-workflow.md) walks one story from ticket to merge.
+Then do step 7 (the project profile). Done. [docs/04](04-daily-workflow.md) walks one story from ticket to merge.
