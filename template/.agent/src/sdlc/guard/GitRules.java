@@ -57,7 +57,7 @@ final class GitRules {
             case "commit" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*n[a-zA-Z]*$")) ? Decision.deny("`-n` skips the git hooks.")
                     : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`.") : Decision.allow();
             case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`. Work on a feature branch.")
-                    : sub.equals("rebase") && rest.stream().anyMatch(a -> shortGroup(a, 'x') || abbrev(a, "--exec", 4))
+                    : sub.equals("rebase") && rest.stream().anyMatch(a -> shortGroup(a, 'x') || abbrev(a, "--exec", 3))
                             ? Decision.ask("`git rebase --exec` runs a command at every commit, which the guard cannot check.") : Decision.allow();
             case "remote" -> switch (first) {
                 case "set-url" -> Decision.deny("changes where git pushes to and fetches from.");
@@ -70,9 +70,9 @@ final class GitRules {
             case "lfs" -> lfs(first, rest);
             case "difftool", "mergetool" -> rest.stream().anyMatch(a -> shortGroup(a, 'x') || abbrev(a, "--extcmd", 5))
                     ? Decision.ask("runs a program of the command's choosing on the files.") : Decision.allow();
-            case "grep" -> rest.stream().takeWhile(a -> !a.equals("--")).anyMatch(a -> abbrev(a, "--open-files-in-pager", 4) || a.matches("^-[^-]*O.*$"))
+            case "grep" -> rest.stream().takeWhile(a -> !a.equals("--")).anyMatch(a -> abbrev(a, "--open-files-in-pager", 3) || a.matches("^-[^-]*O.*$"))
                     ? Decision.ask("`git grep -O` runs a program of the command's choosing on the files it finds, which the guard cannot check.") : Decision.allow();
-            case "fetch", "pull", "ls-remote", "clone", "archive" -> rest.stream().anyMatch(a -> abbrev(a, "--upload-pack", 5) || abbrev(a, "--exec", 4)
+            case "fetch", "pull", "ls-remote", "clone", "archive" -> rest.stream().anyMatch(a -> abbrev(a, "--upload-pack", 3) || abbrev(a, "--exec", 3)
                     || !sub.equals("fetch") && !sub.equals("pull") && a.matches("^-[^-]*u.*$"))
                     ? Decision.ask("`git " + sub + " --upload-pack` or `--exec` runs a program of the command's choosing, which the guard cannot check.") : Decision.allow();
             case "daemon", "instaweb" -> Decision.deny("serves the repository on the network.");
@@ -83,9 +83,9 @@ final class GitRules {
             case "reset" -> rest.stream().anyMatch(a -> abbrev(a, "--hard", 3)) ? Decision.ask("`git reset --hard` throws away uncommitted work.") : Decision.allow();
             // clean deletes without -f when clean.requireForce is off (git -c, or set earlier): only a dry run passes
             case "clean" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[xX][a-zA-Z]*$")) ? Decision.deny("`git clean -x` deletes ignored files such as local settings and state.")
-                    : rest.stream().takeWhile(a -> !a.equals("--")).anyMatch(a -> a.matches("^-[a-df-zA-Z]*n[a-zA-Z]*$") || abbrev(a, "--dry-run", 4)) ? Decision.allow()
+                    : rest.stream().takeWhile(a -> !a.equals("--")).anyMatch(a -> a.matches("^-[a-df-zA-Z]*n[a-zA-Z]*$") || abbrev(a, "--dry-run", 3)) ? Decision.allow()
                     : Decision.ask("`git clean` deletes untracked files (with -f or --force, or when clean.requireForce is off). Run `git clean -n` to see which.");
-            case "branch" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[dDmMfF][a-zA-Z]*$") || abbrev(a, "--delete", 4) || abbrev(a, "--force", 4) || abbrev(a, "--move", 4))
+            case "branch" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[dDmMfF][a-zA-Z]*$") || abbrev(a, "--delete", 3) || abbrev(a, "--force", 3) || abbrev(a, "--move", 3))
                     ? Decision.ask("deletes, renames or resets a branch.") : Decision.allow();
             case "update-ref", "filter-branch", "filter-repo", "replace" -> Decision.deny("rewrites git history or refs.");
             case "checkout-index" -> rest.stream().anyMatch(x -> x.startsWith("--p") || x.equals("--temp") || abbrev(x, "--temp", 3))
@@ -278,13 +278,13 @@ final class GitRules {
         List<String> positional = new ArrayList<>();
         for (String a : rest) {
             if (a.startsWith("--")) {
-                if (abbrev(a, "--force", 5) || abbrev(a, "--force-with-lease", 9) || abbrev(a, "--force-if-includes", 9) || abbrev(a, "--mirror", 5)) {
+                if (abbrev(a, "--force", 3) || abbrev(a, "--force-with-lease", 3) || abbrev(a, "--force-if-includes", 3) || abbrev(a, "--mirror", 3)) {
                     return Decision.deny("force pushes rewrite shared history.");
                 }
-                if (abbrev(a, "--tags", 4) || abbrev(a, "--follow-tags", 5)) return Decision.deny("pushes tags.");
-                if (abbrev(a, "--delete", 5) || abbrev(a, "--prune", 5) || abbrev(a, "--all", 4)) return Decision.deny("deletes or pushes every remote branch.");
-                if (abbrev(a, "--repo", 4)) return Decision.deny("pushes to an address instead of the repository's remote. Push to `origin`.");
-                if (abbrev(a, "--receive-pack", 5) || abbrev(a, "--exec", 4)) return Decision.deny("makes the push run a program of the command's choosing.");
+                if (abbrev(a, "--tags", 3) || abbrev(a, "--follow-tags", 3)) return Decision.deny("pushes tags.");
+                if (abbrev(a, "--delete", 3) || abbrev(a, "--prune", 3) || abbrev(a, "--all", 3)) return Decision.deny("deletes or pushes every remote branch.");
+                if (abbrev(a, "--repo", 3)) return Decision.deny("pushes to an address instead of the repository's remote. Push to `origin`.");
+                if (abbrev(a, "--receive-pack", 3) || abbrev(a, "--exec", 3)) return Decision.deny("makes the push run a program of the command's choosing.");
             } else if (a.startsWith("-") && a.length() > 1) {
                 if (a.contains("f")) return Decision.deny("force pushes rewrite shared history.");
                 if (a.contains("d")) return Decision.deny("deletes a remote branch.");

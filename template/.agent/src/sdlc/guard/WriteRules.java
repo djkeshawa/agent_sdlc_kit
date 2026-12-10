@@ -1751,25 +1751,25 @@ final class WriteRules {
                 String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
                 String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
                 backups |= flag.equals("--backup");
-                noMismatch |= GitRules.abbrev(flag, "--no-backup-if-mismatch", 6) || GitRules.abbrev(flag, "--posix", 4);
-                boolean takes = GitRules.abbrev(flag, "--directory", 5) || GitRules.abbrev(flag, "--strip", 4)
-                        || !git && (GitRules.abbrev(flag, "--input", 4) || GitRules.abbrev(flag, "--output", 4) || GitRules.abbrev(flag, "--reject-file", 4)
-                                || GitRules.abbrev(flag, "--prefix", 4) || GitRules.abbrev(flag, "--basename-prefix", 4) || GitRules.abbrev(flag, "--suffix", 4))
-                        || git && GitRules.abbrev(flag, "--build-fake-ancestor", 4);
+                noMismatch |= GitRules.abbrev(flag, "--no-backup-if-mismatch", 6) || GitRules.abbrev(flag, "--posix", 3);
+                boolean takes = GitRules.abbrev(flag, "--directory", 3) || GitRules.abbrev(flag, "--strip", 3)
+                        || !git && (GitRules.abbrev(flag, "--input", 3) || GitRules.abbrev(flag, "--output", 3) || GitRules.abbrev(flag, "--reject-file", 3)
+                                || GitRules.abbrev(flag, "--prefix", 3) || GitRules.abbrev(flag, "--basename-prefix", 3) || GitRules.abbrev(flag, "--suffix", 3))
+                        || git && GitRules.abbrev(flag, "--build-fake-ancestor", 3);
                 if (!takes) {
                     if (value == null && (git ? Set.of("--include", "--exclude", "--whitespace", "--patch-format", "--resolvemsg", "--quoted-cr")
                             : Set.of("--ifdef", "--fuzz", "--get", "--version-control", "--debug", "--quoting-style", "--reject-format", "--read-only")).contains(flag)) k++;
                     continue;
                 }
                 if (value == null) value = k + 1 < rest.size() ? rest.get(++k) : "";
-                if (GitRules.abbrev(flag, "--directory", 5)) dir = value;
-                else if (GitRules.abbrev(flag, "--strip", 4)) {
+                if (GitRules.abbrev(flag, "--directory", 3)) dir = value;
+                else if (GitRules.abbrev(flag, "--strip", 3)) {
                     strip = value.matches("\\d{1,4}") ? Integer.valueOf(value) : null;
                     unknownStrip |= strip == null;
-                } else if (GitRules.abbrev(flag, "--input", 4)) inputs.add(value);
-                else if (GitRules.abbrev(flag, "--basename-prefix", 4)) baseBackup = value;
-                else if (GitRules.abbrev(flag, "--prefix", 4)) backup = value;
-                else if (GitRules.abbrev(flag, "--suffix", 4)) suffix = value;
+                } else if (GitRules.abbrev(flag, "--input", 3)) inputs.add(value);
+                else if (GitRules.abbrev(flag, "--basename-prefix", 3)) baseBackup = value;
+                else if (GitRules.abbrev(flag, "--prefix", 3)) backup = value;
+                else if (GitRules.abbrev(flag, "--suffix", 3)) suffix = value;
                 else outputs.add(value);
                 continue;
             }
