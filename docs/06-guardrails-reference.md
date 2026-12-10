@@ -92,7 +92,7 @@ layer-1 and layer-2 rules (532 checks, with the multi-component ones).
 | Downloaded code piped into an interpreter (`curl ... \| sh`, `iwr ... \| iex`) | deny | - | - | - |
 | Machine changes (`sudo`, `su`, `chown`, `mkfs`, `dd`, `setx`, `reg`, `shutdown`) | deny | - | - | - |
 | Printing the environment (`env`, `printenv`, `set`, `Get-ChildItem env:`, `ps e`, `/proc/<pid>/environ`), `$...TOKEN` variables | deny | - | - | - |
-| Recursive deletes outside build output; deleting outside the project or `.git` | ask / deny | - | - | - |
+| Recursive deletes outside build output; deleting outside the project or `.git` (the file `mktemp` made on the same line may be deleted: `tmp=$(mktemp); git diff > "$tmp"; rm -f "$tmp"`, also in a `trap`) | ask / deny | - | - | - |
 | Encoded PowerShell (`-EncodedCommand`) | deny | - | - | - |
 | Running the hooks, `setup`, `upgrade` or `config apply` by hand; `tests lock` (QE's approval); `mandate approve` (a person's decision); `eval` (its report shows the ground truth) | deny | - | - | - |
 | The same commands of the tool written out behind a program that runs another (`timeout`, `nice`, `stdbuf`, `script`, `expect`, `socat`, `find -exec`, ...) | deny | - | - | - |

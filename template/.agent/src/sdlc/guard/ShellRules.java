@@ -1059,12 +1059,15 @@ public final class ShellRules {
         return prefix + (value == null ? "$HOME" : value) + rest.substring(1);
     }
 
+    // the name the guard reads for the file or folder mktemp makes: a new one in the folder for temporary files
+    static String mktempFile() {
+        String tmp = System.getenv("TMPDIR");
+        return (tmp == null || tmp.isBlank() ? "/tmp" : tmp.replaceAll("/+$", "")) + "/tmp.XXXXXXXXXX";
+    }
+
     private String known(String word) {
         // a file mktemp makes, with no name of the line's choosing, is in the folder for temporary files
-        if (MKTEMP.matcher(word.strip()).matches()) {
-            String tmp = System.getenv("TMPDIR");
-            return (tmp == null || tmp.isBlank() ? "/tmp" : tmp.replaceAll("/+$", "")) + "/tmp.XXXXXXXXXX";
-        }
+        if (MKTEMP.matcher(word.strip()).matches()) return mktempFile();
         String w = HERE.matcher(word).replaceFirst(".");
         return TOP.matcher(w).replaceFirst(Matcher.quoteReplacement(g.root.toString().replace('\\', '/')));
     }

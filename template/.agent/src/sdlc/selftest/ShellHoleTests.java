@@ -1648,6 +1648,19 @@ final class ShellHoleTests {
         for (String cmd : List.of("golangci-lint run --config /tmp/lint.yml ./...", "golangci-lint run -c /tmp/lint.yml ./...", "golangci-lint run --config=/tmp/lint.yml")) {
             asked("`" + cmd + "`", cmd, "/tmp/lint.yml");
         }
+        // round twenty-nine: the file mktemp made on the line may be deleted; other names outside the project may not
+        for (String cmd : List.of("tmp=$(mktemp); rm -f \"$tmp\"", "tmp=$(mktemp); git diff > \"$tmp\"; rm -f \"$tmp\"", "trap 'rm -f \"$tmp\"' EXIT; tmp=$(mktemp)",
+                "tmp=$(mktemp) && git diff > \"$tmp\" && wc -l \"$tmp\" && rm \"$tmp\"")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // a recursive delete of a name the line fills in still needs a person (the guard also reads the name unfilled), but is not refused
+        asked("`d=$(mktemp -d); rm -rf \"$d\"`", "d=$(mktemp -d); rm -rf \"$d\"", "recursive delete");
+        for (String cmd : List.of("tmp=$(mktemp); rm -rf \"$tmp\"/../..", "tmp=$(mktemp); rm -f \"$tmp\" ~/.bashrc", "tmp=$(mktemp); rm -rf \"$tmp\" /",
+                "tmp=$(mktemp); tmp=AGENTS.md; rm -f \"$tmp\"", "rm -f /tmp/x.txt", "tmp=$(mktemp); rm -rf \"$tmp\" src/main/java/demo/other")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;
         Trusted.env = Map.of("HOME", repo.getParent().toString())::get;
