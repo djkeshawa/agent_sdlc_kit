@@ -558,7 +558,7 @@ final class NameRules {
         // reads them, quotes taken out (rm -f AG""ENTS.md names AGENTS.md)
         if (SHELL_SIGNS.matcher(w).find()) {
             try {
-                for (List<String> command : ShellWords.commands(w)) readings.addAll(command);
+                for (List<String> command : ShellWords.commands(ShellWords.withoutArithmetic(w))) readings.addAll(command);
             } catch (RuntimeException e) {
                 readings.add(w.replaceAll("[\"'\\\\]", ""));
             }

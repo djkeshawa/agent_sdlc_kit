@@ -204,7 +204,9 @@ public final class ShellRules {
                         + "Approve only if it cannot name a credential or guardrail file."));
             }
         }
-        return result.strictest(descriptors(line));
+        List<List<String>> both = new ArrayList<>(commands);
+        both.addAll(bash.commands());
+        return result.strictest(descriptors(line)).strictest(Arithmetic.check(line, both));
     }
 
     // /dev/fd/N, /proc/self/fd/N, /dev/stdout and /dev/stderr name what descriptor N holds: the terminal or a pipe, unless the line

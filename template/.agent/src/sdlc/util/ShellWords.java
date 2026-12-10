@@ -331,6 +331,8 @@ public final class ShellWords {
                 while (end < s.length() && s.charAt(end) != '`') end += s.charAt(end) == '\\' ? 2 : 1;
                 out.add(s.substring(i + 1, Math.min(end, s.length())));
                 i = end;
+            } else if (c == '$' && arithmetic(s, i)) {
+                i += 2; // $((...)) is arithmetic: only the $(...) and `...` in it run
             } else if (c == '$' && i + 1 < s.length() && s.charAt(i + 1) == '(') {
                 int depth = 1, j = i + 2;
                 while (j < s.length() && depth > 0) {
@@ -351,6 +353,10 @@ public final class ShellWords {
         while (back.find()) out.add(back.group(1));
         int i = line.indexOf("$(");
         while (i >= 0) {
+            if (arithmetic(line, i)) { // $((...)) is arithmetic: only the $(...) and `...` in it run
+                i = line.indexOf("$(", i + 3);
+                continue;
+            }
             int depth = 1;
             int j = i + 2;
             while (j < line.length() && depth > 0) {
@@ -362,5 +368,42 @@ public final class ShellWords {
             i = line.indexOf("$(", j);
         }
         return out;
+    }
+
+    /** Whether the $(( at at is arithmetic, as bash reads it: the ( it opens with closes just before the ) of the $( does, and
+     *  nothing in it is quoted. Otherwise ($((cd a); ls)) it is a $(...) whose commands start with a subshell. */
+    public static boolean arithmetic(String s, int at) {
+        return arithmeticEnd(s, at) > 0;
+    }
+
+    // the index after the )) that ends the arithmetic $(( at at, or -1 where it is none
+    private static int arithmeticEnd(String s, int at) {
+        if (!s.startsWith("$((", at)) return -1;
+        int depth = 0;
+        for (int j = at + 1; j < s.length(); j++) {
+            char c = s.charAt(j);
+            if (c == '\\' || c == '\'' || c == '"' || c == '`') return -1;
+            if (c == '(') depth++;
+            else if (c == ')' && --depth == 1) return j + 1 < s.length() && s.charAt(j + 1) == ')' ? j + 2 : -1;
+        }
+        return -1;
+    }
+
+    /** The text with each arithmetic $((...)) left out but for the $(...) in it, which run: the * and [ ] of arithmetic are no
+     *  pattern, and its names no file ($((3 * 2)) names no file; $(( $(cat x) )) runs cat x). */
+    public static String withoutArithmetic(String s) {
+        int at = s.indexOf("$((");
+        if (at < 0) return s;
+        StringBuilder out = new StringBuilder();
+        int from = 0;
+        for (; at >= 0; at = s.indexOf("$((", at + 1)) {
+            if (at < from) continue;
+            int end = arithmeticEnd(s, at);
+            if (end < 0) continue;
+            out.append(s, from, at).append(' ');
+            for (String sub : substitutions(s.substring(at + 3, end - 2))) out.append("$(").append(sub).append(") ");
+            from = end;
+        }
+        return out.append(s, from, s.length()).toString();
     }
 }

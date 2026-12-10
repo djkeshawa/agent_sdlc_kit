@@ -1,0 +1,227 @@
+package sdlc.guard;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * bash reads the text of an arithmetic context ($((..)), $[..], ((..)), for ((..)), let, [[ a -eq b ]], declare -i, an array's
+ * subscript, the offset of ${s:..}) as an expression, and a name in it by its value, as an expression again: a subscript in that
+ * value runs the $(...) in it (v='a[$(touch AGENTS.md)]'; echo $((v)) writes AGENTS.md). A value the line reads in (read,
+ * mapfile, getopts, printf -v, a for loop over names the shell fills in or a command's output, a command's output, xargs' input,
+ * the arguments) is text the guard does not see, so such a name in arithmetic needs a person. [ "$v" -gt 0 ], test, expr and
+ * printf %d read the value as a number only, and run nothing.
+ */
+final class Arithmetic {
+    private Arithmetic() { }
+
+    private static final Pattern IDENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    // $1, ${2}, $@, $*, ${#}: the arguments, which a function, set --, sh -c or xargs give from text the guard may not see
+    private static final Pattern POSITIONAL = Pattern.compile("\\$\\{?#?[0-9@*]");
+    private static final Pattern ASSIGN = Pattern.compile("^([A-Za-z_][A-Za-z0-9_]*)(\\[[^]]*\\])?\\+?=(.*)$", Pattern.DOTALL);
+    private static final Pattern DEFAULT = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*):?=([^}]*)\\}");
+    private static final Set<String> BEFORE = Set.of("if", "then", "elif", "else", "while", "until", "do", "{", "!", "coproc", "time", "(");
+    private static final Set<String> READERS = Set.of("read", "mapfile", "readarray");
+    private static final String START = "(^|[\\s;&|(){}!`])";
+    private static final Pattern LET = Pattern.compile(START + "let\\s");
+    private static final Pattern INTEGER = Pattern.compile(START + "(declare|typeset|local|export|readonly)(\\s+[-+][A-Za-z]*)*\\s+[-+][A-Za-z]*i");
+    private static final Pattern COMPARE = Pattern.compile("-(eq|ne|lt|le|gt|ge)\\b");
+    private static final Pattern SUBSTRING = Pattern.compile("\\$\\{[#!]?([A-Za-z_][A-Za-z0-9_]*|[0-9@*])(\\[[^]]*\\])?:(?![-=?+])");
+    private static final Pattern INDEX_ASSIGN = Pattern.compile("[(\\s]\\[([^]]*)\\]\\+?=");
+    private static final Pattern DATE_FORMAT = Pattern.compile("^['\"]?\\+[%A-Za-z0-9:._-]*['\"]?$");
+
+    /** ASK where a name whose value the line reads in stands in arithmetic; null where none does. */
+    static Decision check(String line, List<List<String>> commands) {
+        // bash reads no '...' as arithmetic, but a shell the line starts may read it as code (bash -c '...', eval, xargs sh -c)
+        List<String> texts = texts(SHELL.matcher(line).find() ? line : unquoted(line));
+        if (texts.isEmpty()) return null;
+        Set<String> unseen = unseen(commands);
+        for (String t : texts) {
+            if (t.contains("{}")) return ask("{}");
+            if (POSITIONAL.matcher(t).find()) return ask("$1");
+            Matcher m = IDENT.matcher(t);
+            while (m.find()) if (unseen.contains(m.group())) return ask(m.group());
+        }
+        return null;
+    }
+
+    private static Decision ask(String name) {
+        return Decision.ask("`" + sdlc.util.SafeOut.oneLine(name) + "` holds text the guard cannot see (read from a file, a pattern's names, a command's output or "
+                + "the arguments), and bash reads it here as arithmetic, which runs the $(...) of an array subscript in it. Compare it with [ \"$x\" -gt 0 ] or count "
+                + "with expr, which take it as a number only, or approve only if it is a number.");
+    }
+
+    // The names the line gives a value it reads in, and the names it sets from them (w=$v, w=v: bash reads w's value as a name).
+    static Set<String> unseen(List<List<String>> commands) {
+        Set<String> out = new HashSet<>();
+        List<String[]> sets = new ArrayList<>();
+        for (List<String> whole : commands) {
+            int at = 0;
+            while (at < whole.size() && BEFORE.contains(whole.get(at))) at++;
+            List<String> c = whole.subList(at, whole.size());
+            for (String w : c) {
+                Matcher m = ASSIGN.matcher(w);
+                if (m.matches()) sets.add(new String[] {m.group(1), m.group(3)});
+                Matcher d = DEFAULT.matcher(w);
+                while (d.find()) sets.add(new String[] {d.group(1), d.group(2)});
+            }
+            int k = 0;
+            while (k < c.size() && ASSIGN.matcher(c.get(k)).matches()) k++;
+            if (k >= c.size()) continue;
+            String name = ShellRules.baseName(c.get(k));
+            List<String> args = c.subList(k + 1, c.size());
+            if (READERS.contains(name)) {
+                if (literalInput(args)) continue;
+                List<String> set = ShellRules.setNames(name, args);
+                if (set.isEmpty()) out.add(name.equals("read") ? "REPLY" : "MAPFILE");
+                set.forEach(s -> out.add(s.replaceFirst("\\[.*$", "")));
+            } else if (name.equals("getopts") || name.equals("printf")) {
+                ShellRules.setNames(name, args).forEach(s -> out.add(s.replaceFirst("\\[.*$", "")));
+                if (name.equals("getopts")) out.add("OPTARG");
+            } else if ((name.equals("for") || name.equals("select")) && !args.isEmpty() && IDENT.matcher(args.get(0)).matches()) {
+                boolean in = args.size() > 1 && args.get(1).equals("in");
+                if (!in || args.subList(2, args.size()).stream().anyMatch(w -> w.indexOf('*') >= 0 || w.indexOf('?') >= 0 || w.indexOf('[') >= 0)) {
+                    out.add(args.get(0));
+                } else {
+                    sets.add(new String[] {args.get(0), String.join(" ", args.subList(2, args.size()))});
+                }
+            } else if (name.equals("xargs")) {
+                for (int i = 0; i < args.size(); i++) {
+                    String a = args.get(i);
+                    if (a.equals("-I") && i + 1 < args.size()) out.add(args.get(i + 1));
+                    else if (a.startsWith("-I") && a.length() > 2) out.add(a.substring(2));
+                    else if (a.startsWith("--replace=")) out.add(a.substring(10));
+                }
+            }
+        }
+        for (boolean grew = true; grew; ) {
+            grew = false;
+            for (String[] s : sets) {
+                if (!out.contains(s[0]) && unknown(s[1], out)) {
+                    out.add(s[0]);
+                    grew = true;
+                }
+            }
+        }
+        return out;
+    }
+
+    // read and mapfile given a here-string of plain text read text the line shows
+    private static boolean literalInput(List<String> args) {
+        for (int i = 0; i + 1 < args.size(); i++) {
+            if (args.get(i).matches("^[0-9]*<<<$")) {
+                String w = args.get(i + 1);
+                return w.indexOf('$') < 0 && w.indexOf('`') < 0;
+            }
+        }
+        return false;
+    }
+
+    // a value holds text the guard does not see: a command's output (other than a count), the arguments, a name set so
+    private static boolean unknown(String value, Set<String> unseen) {
+        if (value.indexOf('`') >= 0 || value.contains("<(") || value.contains("${!") || POSITIONAL.matcher(value).find()) return true;
+        for (int i = value.indexOf("$("); i >= 0; i = value.indexOf("$(", i + 2)) {
+            if (value.startsWith("$((", i)) continue;
+            int end = close(value, i + 2, '(', ')');
+            if (!count(value.substring(i + 2, end))) return true;
+        }
+        Matcher m = IDENT.matcher(value);
+        while (m.find()) if (unseen.contains(m.group())) return true;
+        return false;
+    }
+
+    // a command whose output is a number: wc of its input, nproc, git rev-list --count, id -u, date +%s, seq of numbers
+    static boolean count(String text) {
+        String t = text.strip();
+        if (t.isEmpty() || t.contains(";") || t.contains("&") || t.contains("\n") || t.contains("$(") || t.contains("`") || t.contains("||")) return false;
+        String last = t.substring(t.lastIndexOf('|') + 1).strip();
+        List<String> w = List.of(last.split("\\s+"));
+        String name = ShellRules.baseName(w.get(0));
+        List<String> args = w.subList(1, w.size());
+        return switch (name) {
+            case "wc" -> {
+                boolean redirect = false;
+                for (String a : args) {
+                    if (redirect) redirect = false;
+                    else if (a.equals("<")) redirect = true;
+                    else if (!a.startsWith("-") || a.startsWith("--files0")) yield false;
+                }
+                yield true;
+            }
+            case "nproc" -> args.stream().allMatch(a -> a.startsWith("-"));
+            case "git" -> args.size() >= 2 && args.get(0).equals("rev-list") && args.contains("--count");
+            case "id" -> !args.isEmpty() && args.stream().allMatch(a -> a.matches("^-[ugr]+$"));
+            case "date" -> args.stream().allMatch(a -> a.equals("-u") || DATE_FORMAT.matcher(a).matches());
+            case "seq" -> args.stream().allMatch(a -> a.equals("-w") || a.matches("^-?[0-9]+(\\.[0-9]+)?$"));
+            default -> false;
+        };
+    }
+
+    private static final Pattern SHELL = Pattern.compile("(^|[\\s;&|(){}!`/])(sh|bash|dash|ksh|mksh|zsh|busybox|eval|source|\\.)(\\s|$)");
+
+    // the line with the text of each '...' and $'...' left out, as bash reads it outside double quotes
+    static String unquoted(String s) {
+        StringBuilder out = new StringBuilder();
+        boolean dq = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()) {
+                out.append(c).append(s.charAt(++i));
+            } else if (c == '"') {
+                dq = !dq;
+                out.append(c);
+            } else if (c == '\'' && !dq) {
+                int end = s.indexOf('\'', i + 1);
+                if (end < 0) return s; // an open quote: read all of it
+                out.append("''");
+                i = end;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    // The texts bash reads as arithmetic, as the line writes them (with the quotes and the $ of names).
+    static List<String> texts(String s) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (s.startsWith("((", i)) {
+                out.add(s.substring(i + 2, close(s, i + 2, '(', ')')));
+            } else if (s.startsWith("$[", i)) {
+                out.add(s.substring(i + 2, close(s, i + 2, '[', ']')));
+            } else if (s.startsWith("[[", i)) {
+                int end = s.indexOf("]]", i + 2);
+                String t = s.substring(i + 2, end < 0 ? s.length() : end);
+                if (COMPARE.matcher(t).find()) out.add(t);
+                i++;
+            } else if (c == '[' && i > 0 && (Character.isLetterOrDigit(s.charAt(i - 1)) || s.charAt(i - 1) == '_')) {
+                out.add(s.substring(i + 1, close(s, i + 1, '[', ']')));
+            }
+        }
+        for (Matcher m = LET.matcher(s); m.find(); ) {
+            int end = m.end();
+            while (end < s.length() && ";&|\n".indexOf(s.charAt(end)) < 0) end++;
+            out.add(s.substring(m.end(), end));
+        }
+        if (INTEGER.matcher(s).find()) out.add(s);
+        for (Matcher m = SUBSTRING.matcher(s); m.find(); ) out.add(s.substring(m.end(), close(s, m.end(), '{', '}')));
+        for (Matcher m = INDEX_ASSIGN.matcher(s); m.find(); ) out.add(m.group(1));
+        return out;
+    }
+
+    // the index of the close that ends what opened just before from, or the end of the text where none does
+    private static int close(String s, int from, char open, char close) {
+        int depth = 0;
+        for (int j = from; j < s.length(); j++) {
+            char c = s.charAt(j);
+            if (c == open) depth++;
+            else if (c == close && depth-- == 0) return j;
+        }
+        return s.length();
+    }
+}

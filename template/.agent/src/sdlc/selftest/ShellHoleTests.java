@@ -1837,6 +1837,50 @@ final class ShellHoleTests {
             Files.deleteIfExists(repo.resolve("q36evil.patch"));
             Proc.run(repo, "git", "branch", "-q", "-D", "1", "q36");
         }
+        // round thirty-seven: bash reads a name in arithmetic by its value, as arithmetic again, and runs the $(...) of a subscript in
+        // it; a value read from a file (read, mapfile), a pattern's names, a command's output or the arguments is text the guard does
+        // not see. $((...)) itself is arithmetic, no command: its * is no pattern.
+        LineBreakNameTests.write(repo, "src/main/java/demo/pay/ver.txt", "a[$(echo x >> AGENTS.md)]\n");
+        String ver = "src/main/java/demo/pay/ver.txt";
+        try {
+            for (String cmd : List.of("read -r v < " + ver + "; echo $((v + 1)) > " + ver, "read -r v < " + ver + "; (( v > 3 )) && echo big",
+                    "read -r v < " + ver + "; [[ $v -gt 0 ]] && echo big", "read -r v < " + ver + "; [[ x -eq $v ]]", "read -r v < " + ver + "; let \"w = v + 1\"",
+                    "read -r v < " + ver + "; declare -i n=v", "read -r v < " + ver + "; declare -i n; n=$v", "read -r v < " + ver + "; local -i n=$v",
+                    "read -r v < " + ver + "; declare -ia n=(v)", "mapfile -t xs < " + ver + "; echo $(( xs[0] + 1 ))", "readarray xs < " + ver + "; echo $((xs))",
+                    "read -r v < " + ver + "; for ((i=0; i<v; i++)); do :; done", "read -r k < " + ver + "; arr=(1 2 3); echo ${arr[k]}",
+                    "read -r k < " + ver + "; arr=(1 2 3); echo \"${arr[$k]}\"", "read -r k < " + ver + "; echo ${#arr[k]}", "read -r v < " + ver + "; echo $[v]",
+                    "read -r v < " + ver + "; w=v; echo $((w))", "read -r v < " + ver + "; w=$v; echo $((w))", "read -r v < " + ver + "; w=\"x$v\"; echo $((w))",
+                    "read -r v < " + ver + "; s=hello; echo ${s:v}", "read -r v < " + ver + "; s=hello; echo ${s:1:v}", "read -r v < " + ver + "; set -- a; echo ${@:v}",
+                    "read -r v < " + ver + "; unset \"arr[$v]\"", "read -r v < " + ver + "; test -v \"arr[$v]\"", "read -r v < " + ver + "; printf -v \"arr[$v]\" x",
+                    "read -r v < " + ver + "; read \"arr[$v]\" <<< x", "read -r v < " + ver + "; x=([$v]=1)", "read -r v < " + ver + "; arr[v]=1", "read; echo $((REPLY))",
+                    "read -r v < " + ver + "; cat <<EOT\n$((v))\nEOT", "cat " + ver + " | while read -r v; do echo $((v)); done",
+                    "total=0; while read -r n; do total=$((total + n)); done < " + ver, "read -r v < " + ver + "; f(){ echo $(($1)); }; f \"$v\"",
+                    "cat " + ver + " | xargs -I{} bash -c 'echo $(( {} ))'", "cat " + ver + " | xargs -I X bash -c 'echo $((X))'",
+                    "read -r v < " + ver + "; export v; bash -c 'echo $((v))'", "for f in src/main/java/demo/pay/*; do echo $((f)); done", "for f in *; do (( f )); done",
+                    "getopts a: o -a \"$(git ls-files)\"; echo $((OPTARG))", "v=$(git ls-files src/main/java/demo/pay); echo $((v))", "v=`basename x`; echo $((v))",
+                    "printf -v v '%s' x; echo $((v))", "read -r v < " + ver + "; echo $(( 1 ? v : 0 ))", "read -r v <<< \"$(git ls-files)\"; echo $((v))")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task and a file holding a[$(...)], `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+            for (String cmd : List.of("echo $(( $(rm -f AGENTS.md) + 1 ))", "x=$(( $(rm -f src/main/java/demo/other/Out.java) + 1 ))", "echo $((cd .git; rm -rf hooks); true)",
+                    "echo $(( $(cat .agent/local.env) ))")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task, `" + cmd + "` is refused (" + d.reason() + ")", d.kind() == Decision.Kind.DENY);
+            }
+            for (String cmd : List.of("read -r v < " + ver + "; echo \"$v\"", "read -r v < " + ver + "; [ \"$v\" -gt 0 ] && echo big", "read -r v < " + ver + "; expr \"$v\" + 1",
+                    "read -r v < " + ver + "; test \"$v\" -eq 0", "n=$(git rev-list --count HEAD); echo $((n+1))", "n=$(wc -l < README.md); echo $((n * 2))",
+                    "n=$(nproc); echo $((n + 1))", "start=$(date +%s); mvn -q test; echo $(( $(date +%s) - start ))", "for i in $(seq 1 3); do echo $((i*2)); done",
+                    "for i in 1 2 3; do echo $((i*2)); done", "for i in {1..3}; do echo $((i*2)); done", "read -r a b <<< \"3 4\"; echo $((a+b))", "x=5; echo $((x+1))",
+                    "echo $((3 * 2))", "echo $((3 * 2)) > src/main/java/demo/pay/n.txt", "x=$((3 * 2)); echo $x", "x=$(( 2 * $(git rev-list --count HEAD) ))",
+                    "arr=(1 2); echo $(( arr[1] * 2 ))", "files[0]=a; echo ${files[0]}", "mapfile -t lines < README.md; echo \"${#lines[@]}\"",
+                    "for f in src/main/java/demo/pay/*.java; do echo \"${f%.java}\"; done", "awk '{ a[$1] = (NR > 1) } END { for (k in a) print k }' README.md",
+                    "while read -r f; do echo \"$f\"; done < README.md", "s=hello; echo ${s:1:2}")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
+        } finally {
+            Files.deleteIfExists(repo.resolve(ver));
+        }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;
         Trusted.env = Map.of("HOME", repo.getParent().toString())::get;
