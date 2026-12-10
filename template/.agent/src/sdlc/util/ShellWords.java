@@ -116,7 +116,13 @@ public final class ShellWords {
                     while (i + 1 < line.length() && Character.isDigit(line.charAt(i + 1))) i++;
                     continue;
                 }
-                if (c == '>') words.add(op);
+                if (c == '<' && op.endsWith("<<") && i + 1 < line.length() && line.charAt(i + 1) == '<') {
+                    words.add(op + "<"); // a here-string: the word after it is text fed to the command
+                    i++;
+                    continue;
+                }
+                boolean plainIn = c == '<' && op.equals(digit + "<") && !(i + 1 < line.length() && "<>(".indexOf(line.charAt(i + 1)) >= 0);
+                if (c == '>' || plainIn) words.add(op); // < FILE: the word after it is the file the command reads
             } else if (Character.isWhitespace(c)) {
                 flush(words, w, inWord);
                 inWord = false;

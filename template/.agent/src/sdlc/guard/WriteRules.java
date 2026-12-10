@@ -1785,9 +1785,9 @@ final class WriteRules {
         if (name.equals("git")) {
             int at = GitRules.subcommand(args);
             String sub = at < args.size() ? args.get(at) : "";
-            return sub.equals("apply") || sub.equals("am") ? patch("git " + sub, args.subList(at + 1, args.size())) : null;
+            return sub.equals("apply") || sub.equals("am") ? patch("git " + sub, args.subList(at + 1, args.size()), c.stdin()) : null;
         }
-        if (name.equals("patch")) return patch(name, args);
+        if (name.equals("patch")) return patch(name, args, c.stdin());
         boolean extract = switch (name) {
             case "tar", "bsdtar" -> first.matches("^-?[a-zA-Z]*x[a-zA-Z]*$") || args.stream().anyMatch(a -> a.equals("--extract") || a.equals("--get") || a.matches("^-[a-zA-Z]*x[a-zA-Z]*$"));
             case "unzip" -> !unzipLists(args);
@@ -1833,7 +1833,8 @@ final class WriteRules {
     // line writes, is not taken as the one that runs.
     private static final String PATCH_VALUED = "BdDFgioprVxYz";
 
-    private Decision patch(String what, List<String> rest) {
+    // stdin: the file the shell gives the command to read (< FILE), the patch when no patch file is named or it is -
+    private Decision patch(String what, List<String> rest, String stdin) {
         boolean git = what.startsWith("git ");
         // git apply --check, --stat, --numstat and --summary and patch --dry-run only report, unless the word is the value of another
         // option (git apply --exclude --check, patch -B --dry-run) or git apply is told to apply after all (--apply, --no-check)
@@ -1909,6 +1910,13 @@ final class WriteRules {
         List<String> files = new ArrayList<>(inputs);
         files.addAll(positional);
         if (!git) outputs.addAll(positional);
+        // patch reads its patch from the -i file, else the second name, else its input; git apply and git am read theirs from
+        // the files named, else from their input; - names the input
+        boolean fromInput = git ? files.isEmpty() : inputs.isEmpty() && positional.size() < 2;
+        if (stdin != null && (fromInput || files.contains("-"))) {
+            files.replaceAll(f -> f.equals("-") ? stdin : f);
+            if (fromInput) files.add(stdin);
+        }
         int s = strip != null ? strip : git ? 1 : -1;
         Set<String> names = new LinkedHashSet<>();
         boolean unread = files.isEmpty() || files.contains("-");

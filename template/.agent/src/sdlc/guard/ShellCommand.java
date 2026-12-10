@@ -2,7 +2,12 @@ package sdlc.guard;
 
 import java.util.List;
 
-record ShellCommand(List<String> raw, List<String> words) {
+// stdin: the file of the command's `< FILE` (or `0< FILE`), which ShellRules takes out of its words; null when it has none.
+record ShellCommand(List<String> raw, List<String> words, String stdin) {
+    ShellCommand(List<String> raw, List<String> words) {
+        this(raw, words, null);
+    }
+
     String cmd() {
         return words.get(0);
     }
@@ -17,8 +22,8 @@ record ShellCommand(List<String> raw, List<String> words) {
 
     private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&|<&|<<<|<<-?|<)$");
 
-    // The words after the name less the shell's redirections and their targets (2> /dev/null, > out.txt). The words keep the file
-    // of `< FILE` without its `<`: the rules that read a word as a project or test folder pass /dev/null by.
+    // The words after the name less the shell's redirections and their targets (2> /dev/null, > out.txt). `< FILE` and `<<< TEXT`
+    // never reach a command: ShellRules takes them out first.
     List<String> plainArgs() {
         List<String> args = args(), out = new java.util.ArrayList<>();
         for (int k = 0; k < args.size(); k++) {

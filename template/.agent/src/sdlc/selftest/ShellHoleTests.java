@@ -482,7 +482,7 @@ final class ShellHoleTests {
     private static void fourthWrites(Path repo) throws IOException {
         for (String cmd : List.of("git diff --output=AGENTS.md", "git log -1 --output=AGENTS.md", "git show --output AGENTS.md HEAD", "git bundle create AGENTS.md HEAD",
                 "git archive -o AGENTS.md HEAD README.md", "git archive --output=AGENTS.md HEAD README.md", "git merge-file AGENTS.md README.md README.md",
-                "sort README.md -o AGENTS.md", "sort -uoAGENTS.md README.md", "uniq README.md AGENTS.md", "xxd -r -p <<< 6869 AGENTS.md", "gzip AGENTS.md",
+                "sort README.md -o AGENTS.md", "sort -uoAGENTS.md README.md", "uniq README.md AGENTS.md", "xxd -r -p <<< 6869 - AGENTS.md", "gzip AGENTS.md",
                 "printf '1d\\nw\\nq\\n' | ed -s AGENTS.md", "csplit -s -f AGENTS -b '.md%.0d' README.md 1", "csplit -s -f AG README.md 1", "split -l1 README.md AGEN",
                 "strace -o AGENTS.md true", "strace -oAGENTS.md true", "cp -l AGENTS.md docs/h.txt", "cp --link AGENTS.md docs/h2.txt", "cp -s \"$PWD/AGENTS.md\" docs/h3.txt",
                 "busybox ash -c 'rm -f AGENTS.md'", "busybox hush -c 'rm -f AGENTS.md'", "toybox rm -f AGENTS.md", "rbash -c 'rm -f AGENTS.md'", "setpriv rm -f AGENTS.md",
@@ -1746,6 +1746,37 @@ final class ShellHoleTests {
             Files.deleteIfExists(mk);
         }
         for (String cmd : List.of("git apply --check /tmp/x.patch", "git apply --stat /tmp/x.patch", "git apply --check -v /tmp/x.patch", "git apply -p1 --check /tmp/x.patch", "patch --dry-run -p1 -i /tmp/x.patch", "patch -p1 --dry-run < /tmp/x.patch", "git clean -n -e target", "git clean -nd -e target", "git clean -dn --exclude=target", "zip -q target/a.zip README.md", "zip -qr target/a.zip src/main/java/demo/pay", "tar -czf target/a.tgz src/main/java/demo/pay", "tar --create --file=target/a.tar README.md", "iconv -f utf-8 -t ascii -c -o target/x.txt README.md", "iconv -f utf-8 -t utf-8 --output=target/y.txt README.md", "unzip -l /tmp/b.zip", "unzip -Psecret -l /tmp/b.zip", "unzip -t /tmp/b.zip", "git format-patch -o target/patches -2", "ruff check src/main/java/demo/pay", "prettier --check src/main/java/demo/other/x.js", "prettier -c src/main/java/demo/other/x.js", "gofmt -l src/main/java/demo/other", "black --check src/main/java/demo/other", "black -q --check --diff src/main/java/demo/other", "black --check --exclude build src/main/java/demo/other", "file README.md", "file -b --mime-type README.md", "mypy src/main/java/demo/pay", "mypy --linecount-r target/mypy src/main/java/demo/pay", "git reset HEAD~1", "git reset -q HEAD~1 && git status --short")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // round thirty-five: `< FILE` and `<<< TEXT` give a command no words (git checkout -f </dev/null checks out no path, git stash
+        // </dev/null is a push), and a git move that takes a file that looks like a guardrail file (.github/new.yml) asks
+        Path agents = repo.resolve("AGENTS.md"), gh = repo.resolve(".github"), ghNew = gh.resolve("new.yml");
+        String kept = Files.readString(agents);
+        boolean made = !Files.isDirectory(gh);
+        Files.writeString(agents, kept + "changed\n");
+        Files.createDirectories(gh);
+        Files.writeString(ghNew, "x: 1\n");
+        try {
+            for (String cmd : List.of("git checkout -f </dev/null", "git checkout -f < README.md", "git checkout -f 0</dev/null", "git checkout -f <<< README.md",
+                    "git checkout -f <README.md", "git stash </dev/null", "git stash push < README.md", "git checkout -f HEAD -- </dev/null", "git stash -u",
+                    "git stash -u </dev/null", "git stash --include-untracked", "git stash push -u -m x")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+        } finally {
+            Files.writeString(agents, kept);
+            Files.deleteIfExists(ghNew);
+            if (made) Files.deleteIfExists(gh);
+        }
+        for (String cmd : List.of("ruff format </dev/null", "patch -p1 < --dry-run", "git apply < --check", "git apply --check < /tmp/x.patch -v --apply", "cat < .agent/local.env",
+                "cat 0<.agent/local.env", "xargs rm < README.md", "xargs rm <<< AGENTS.md", "sh <<< 'rm AGENTS.md'")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("sort < README.md", "git status < /dev/null", "git checkout -- src/main/java/demo/pay/In.java < /dev/null", "wc -l < AGENTS.md",
+                "while read -r l; do echo \"$l\"; done < README.md", "grep -c x <<< \"$HOME\"", "cat 0< README.md", "git diff --stat </dev/null", "mvn -q test </dev/null",
+                "git stash list", "git stash show")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }

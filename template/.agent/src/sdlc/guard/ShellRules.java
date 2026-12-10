@@ -97,12 +97,12 @@ public final class ShellRules {
         this.g = g;
         this.env = new EnvRules(g);
         this.cd = new CdRules(g);
-        this.moves = new GitMoves(g);
+        this.names = new NameRules(g);
+        this.moves = new GitMoves(g, names);
         this.build = new BuildRules(g);
         this.run = new RunRules(g, this, build);
         this.write = new WriteRules(g);
         this.find = new FindRules(g, this, write);
-        this.names = new NameRules(g);
         ReadRules read = new ReadRules(g);
         this.rules = List.of(
                 env::powershellAssignment,
@@ -530,7 +530,43 @@ public final class ShellRules {
         return result;
     }
 
-    Decision command(List<String> raw) {
+    private static final Pattern INPUT = Pattern.compile("^[0-9]*<(<<)?$");
+
+    // `< FILE` and `<<< TEXT` are no words of the command: bash opens FILE for it to read, and feeds it TEXT. Read as words they
+    // would pass for its operands (git checkout -f </dev/null is no checkout of a path). They are taken out before any rule reads
+    // the command; FILE is checked as `cat FILE` is, and TEXT as the text of a here-document is.
+    Decision command(List<String> given) {
+        List<String> raw = new ArrayList<>(), files = new ArrayList<>(), texts = new ArrayList<>();
+        String stdin = null;
+        for (int k = 0; k < given.size(); k++) {
+            String w = given.get(k);
+            if (!INPUT.matcher(w).matches()) {
+                raw.add(w);
+            } else if (k + 1 < given.size()) {
+                String next = given.get(++k);
+                (w.endsWith("<<<") ? texts : files).add(next);
+                if (w.equals("<") || w.equals("0<")) stdin = next;
+                else if (w.matches("^0*<<<$")) stdin = null;
+            }
+        }
+        if (raw.size() == given.size()) return words(raw, null);
+        Decision result = raw.isEmpty() ? Decision.allow() : words(raw, stdin);
+        if (result.denied()) return result;
+        for (String f : files) {
+            Decision d = words(List.of("cat", f), null);
+            if (d.denied()) return d;
+            result = result.strictest(d);
+        }
+        if (naming && !raw.isEmpty() && !sink(raw)) {
+            for (String t : texts) {
+                if (names.mentions(t, false)) return result.strictest(Decision.ask("`" + brief(raw.get(0)) + "` reads a here-string a program may run as code, and its text names `"
+                        + brief(t) + "`, which is or looks like a guardrail file. Approve only if it changes no guardrail file."));
+            }
+        }
+        return result;
+    }
+
+    private Decision words(List<String> raw, String stdin) {
         List<String> words = new ArrayList<>(raw);
         List<String> assigned = new ArrayList<>();
         Decision question = Decision.allow();
@@ -561,7 +597,7 @@ public final class ShellRules {
         Decision inFolder = gitFolder(words);
         if (inFolder != null && inFolder.denied()) return inFolder;
         question = question.strictest(inFolder);
-        ShellCommand command = new ShellCommand(raw, LongOptions.complete(words));
+        ShellCommand command = new ShellCommand(raw, LongOptions.complete(words), stdin);
         for (ShellRule rule : rules) {
             Decision d = rule.check(command);
             if (d != null) return d.denied() ? d : d.strictest(question).strictest(beyond(command, assigned));

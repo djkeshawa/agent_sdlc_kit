@@ -153,7 +153,8 @@ public final class BashReading {
             return;
         }
         if (c == '<') {
-            if (s.startsWith("<<<", i)) {
+            if (s.startsWith("<<<", i)) { // a here-string: the word after it is text fed to the command, not one of its words
+                words.add(fd + "<<<");
                 i += 3;
             } else if (next == '<') {
                 i += 2;
@@ -166,7 +167,8 @@ public final class BashReading {
             } else if (next == '&') {
                 i += 2;
                 while (i < s.length() && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '-')) i++;
-            } else {
+            } else { // < FILE: the command reads FILE; the word after it is no word of the command's own
+                words.add(fd + "<");
                 i++;
             }
             return;

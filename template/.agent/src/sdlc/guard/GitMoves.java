@@ -68,9 +68,11 @@ final class GitMoves {
             "count-objects", "verify-commit", "verify-tag", "diff-tree", "diff-index", "diff-files", "check-attr", "range-diff", "cherry");
 
     private final Guard g;
+    private final NameRules names;
 
-    GitMoves(Guard g) {
+    GitMoves(Guard g, NameRules names) {
         this.g = g;
+        this.names = names;
     }
 
     // args: the words after git.
@@ -520,9 +522,11 @@ final class GitMoves {
 
     private Decision judge(String what, List<String> files) {
         if (files == null) return cannotTell(what);
+        // a file that looks like a guardrail file counts as one (.github/dependabot.yml): the line never names it, so the name rule,
+        // which asks for such a name on the line, cannot see it
         List<String> guarded = new ArrayList<>(), outside = new ArrayList<>();
         for (String f : files) {
-            if (g.files.isProtected(f)) guarded.add(f);
+            if (g.files.isProtected(f) || names.mentions(f, false)) guarded.add(f);
             else if (outsideScope(f)) outside.add(f);
         }
         if (guarded.isEmpty() && outside.isEmpty()) return Decision.allow();
