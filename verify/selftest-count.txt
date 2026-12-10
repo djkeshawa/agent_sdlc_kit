@@ -18,6 +18,9 @@
 # Then 3 of the warning of `task start` while an earlier task has too few review rounds (T15): 4524.
 # Then 6 of the hold-out scenarios kept out of the test design's copy in sources (T17): 4530
 # not as root, so the floor is 4527.
+# Main at pull request 50 counted 4579 not as root (the floor was not raised then). Then 15 of
+# one review per story, a finding that blocks only when reproduced, and loops.review.each:
+# 4594 not as root, so the floor is 4591.
 #
 # One line with digits only follows.
-4527
+4591

@@ -216,10 +216,12 @@ public final class Tasks {
             }
         }
         Map<String, Object> t = Work.taskState(state, taskKey);
+        // With one review for the whole story, after its last task, a dependency that is started is enough; with a review per task it must be approved.
+        List<String> ready = Ctx.cfg.reviewEachTask() ? List.of("approved") : List.of("started", "approved");
         for (String dep : Work.strings(t.get("dependsOn"))) {
             for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
-                if (dep.equals(Json.obj(e.getValue()).get("id")) && !"approved".equals(Json.obj(e.getValue()).get("status"))) {
-                    w.console.err(taskKey + " depends on " + dep + " (" + e.getKey() + "), which is not approved yet.");
+                if (dep.equals(Json.obj(e.getValue()).get("id")) && !ready.contains(Work.str(Json.obj(e.getValue()).get("status")))) {
+                    w.console.err(taskKey + " depends on " + dep + " (" + e.getKey() + "), which is not " + (ready.size() == 1 ? "approved" : "started") + " yet.");
                     return 1;
                 }
             }
@@ -262,6 +264,10 @@ public final class Tasks {
         w.console.out("Acceptance criteria:\n  - " + String.join("\n  - ", Work.strings(t.get("acceptance"))));
         if (!Work.strings(t.get("scenarios")).isEmpty()) w.console.out("Test scenarios to link in " + Ctx.rel(Trace.linksFile(story)) + ": " + Work.strings(t.get("scenarios")));
         if (!time.line().isEmpty()) w.console.out(time.line());
+        if (!Ctx.cfg.reviewEachTask()) {
+            w.console.out("Review: once for the whole story, after its last task (loops.review.each: story).");
+            return 0;
+        }
         String unreviewed = fewReviews(state, taskKey);
         if (!unreviewed.isEmpty()) w.console.out(unreviewed);
         return 0;
@@ -269,7 +275,7 @@ public final class Tasks {
 
     // A warning, no refusal: the tasks started before this one that have fewer review rounds than loops.review.min (the PR gate refuses them later).
     private static String fewReviews(Map<String, Object> state, String taskKey) {
-        int min = Ctx.cfg.num("loops.review.min", 2);
+        int min = Ctx.cfg.num("loops.review.min", 1);
         List<String> few = new ArrayList<>();
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             Map<String, Object> other = Json.obj(e.getValue());

@@ -53,7 +53,7 @@ public final class Gates {
         List<String> out = new ArrayList<>();
         Map<String, Object> state = Work.state(story);
         Map<String, Object> tasks = Work.tasks(state);
-        int min = Ctx.cfg.num("loops.review.min", 2);
+        int min = Ctx.cfg.num("loops.review.min", 1);
         if (tasks.isEmpty()) out.add("the story has no tasks (java .agent/Sdlc.java tasks create " + story + ")");
         String head = Git.head();
         for (Map.Entry<String, Object> e : tasks.entrySet()) {
@@ -144,7 +144,7 @@ public final class Gates {
     public static List<String> summary(String story) {
         List<String> out = new ArrayList<>();
         Map<String, Object> state = Work.state(story);
-        int min = Ctx.cfg.num("loops.review.min", 2), max = Ctx.cfg.num("loops.review.max", 5);
+        int min = Ctx.cfg.num("loops.review.min", 1), max = Ctx.cfg.num("loops.review.max", 5);
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             Map<String, Object> t = Json.obj(e.getValue());
             List<Object> reviews = Work.list(t, "reviews");

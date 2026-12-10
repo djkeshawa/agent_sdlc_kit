@@ -48,7 +48,8 @@ story -> epic), so an HLD titled with the epic key is found for every story of t
    per task, in dependency order:
       sdlc task start PAY-101  -> agents may now edit ONLY this task's paths; Jira -> In Progress
       implementer: failing test -> code -> green; links TS in docs/test-links; sdlc verify; commit
-      reviewer (blind: task key only): verdict file -> sdlc review record   (min 2, max 5 rounds)
+   reviewer (blind: story key only), after the last task: verdict file -> sdlc review record PAY-100
+                                  (min 1, max 5 rounds; loops.review.each: task reviews each task)
    qa-verifier (if the test design has integration / contract / e2e scenarios) -> sdlc qa record
    git push; gh pr create      -> the PR gate refuses until every loop passed at this HEAD
                                   Jira -> In Review, PR linked on the story

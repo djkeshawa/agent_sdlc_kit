@@ -12,8 +12,9 @@ description: 'How to review a change in this repository against its approved LLD
   not read it).
 - **RV-02 Blocking needs a citation and evidence.** Cite an acceptance criterion, a scenario
   `TS-..`, a rule id (`P-..`, `JV-..`, `JT-..`) or a defect class (correctness, security, data loss, regression,
-  performance), *and* show it: a failing input, a command and its output, or file:line with
-  the exact path through the code.
+  performance), *and* reproduce it: the command you ran and what it printed
+  (`repro: <command> -> <output>`). A finding you could not reproduce is ADVISORY
+  (`sdlc review record` refuses a BLOCKING one without `repro:`).
 - **RV-03 Advisory is advisory.** Naming, style and ideas never block. Keep the list short.
 - **RV-04 Tests prove behaviour.** For each criterion, ask: would this test fail if the code
   were wrong? A test that only executes code is a finding.

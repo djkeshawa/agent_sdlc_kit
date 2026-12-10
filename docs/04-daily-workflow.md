@@ -94,8 +94,8 @@ sdlc tasks create PAY-9
 Running it again finds the existing sub-tasks instead of creating new ones.
 
 **Per task:** `sdlc task start PAY-10` checks the LLD is still the approved version, refuses a
-task whose `dependsOn` is not approved yet, moves the task and the story to In Progress, and
-limits agent edits to the task's scope. The implementer writes a failing test, watches it fail
+task whose `dependsOn` is not started yet (not approved yet with `loops.review.each: task`),
+moves the task and the story to In Progress, and limits agent edits to the task's scope. The implementer writes a failing test, watches it fail
 (`sdlc verify`), writes the code, links each scenario in `docs/test-links/PAY-9.md`:
 
 ```
@@ -105,20 +105,25 @@ limits agent edits to the task's scope. The implementer writes a failing test, w
 
 then `sdlc verify` (green) and commits `feat(PAY-10): add refund window policy`.
 
-The reviewer gets only the task key, reads the LLD, test design, profile and the diff, and
-files a report ending in `VERDICT:` and `REVIEWED_COMMIT:`. `sdlc review record` refuses a
-report for another commit than HEAD, an APPROVE with BLOCKING findings, uncommitted changes, a
-copy of the previous round's report, a second round on the commit the round before it reviewed
-(commit the fix first; the one confirmation round after an approval is allowed while below
-`loops.review.min`), and rounds past `loops.review.max`. A real round 1:
+After the story's last task the reviewer gets only the story key (with `loops.review.each: task`,
+the task key after each task). It reads the LLD, test design, profile and the diff, runs the tests
+and the program on the edges, and files a report ending in `VERDICT:` and `REVIEWED_COMMIT:`.
+`sdlc review record PAY-9` records it as a round of every started or approved task.
+`sdlc review record` refuses a report for another commit than HEAD, an APPROVE with BLOCKING
+findings, a BLOCKING finding without `repro:` (a finding blocks only when it was reproduced),
+uncommitted changes, a copy of the previous round's report, a second round on the commit the
+round before it reviewed (commit the fix first; with `loops.review.min: 2` the one confirmation
+round after an approval may review the same commit), and rounds past `loops.review.max`. A real
+round 1:
 
 ```
 VERDICT: CHANGES_REQUESTED
 REVIEWED_COMMIT: 56fdcaa
-- [BLOCKING] No boundary test for day 30 at .../RefundPolicyTest.java:13 - cites TS-02
+- [BLOCKING] F1 .../RefundPolicyTest.java:13 - no boundary test for day 30 - cites TS-02 - repro: mvn test -Dtest=RefundPolicyTest -> Tests run: 3, Failures: 0 (day 30 never tried)
 ```
 
-The implementer fixes it, the reviewer approves round 2, and the next task starts.
+The implementer fixes it (after `task start` of the task whose paths hold the file), and the
+reviewer approves round 2.
 
 **The time budget.** With `loops.time.maxMinutes` set (say 120), the story's first `task start`
 starts its clock, and `status`, `task start`, `task finish` and `tasks list` show where it stands,

@@ -77,7 +77,7 @@ public final class Main {
             mandate draft <ID>                   finish a drafted mandate (version, id, locked tests' blob ids) and check it; never approves
             mandate list                         every mandate in docs/mandates, valid or not
             verify | trace [<STORY>] | check-pr [--title "..."] [--story KEY]
-            review record <TASK> --file <report> | qa record [<STORY>] --file <report>
+            review record <TASK|STORY> --file <report> | qa record [<STORY>] --file <report>
             ci status|failures|wait [--pr N]     read the PR's Jenkins and SonarQube results
             sync [<STORY>]                       move Jira tickets to match the work
             retro [<STORY>] [--comment]          mistakes found and fixed, loops, hook refusals
@@ -239,7 +239,7 @@ public final class Main {
             case "repos" -> Repos.sync();
             case "tasks" -> c1.equals("create") ? w.tasks.create(need(a, 2, "STORY")) : w.tasks.list(pos(a, 2));
             case "task" -> c1.equals("start") ? w.tasks.start(need(a, 2, "TASK")) : w.tasks.finish();
-            case "review" -> Loops.recordReview(need(a, 2, "TASK"), file(opt));
+            case "review" -> Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt));
             case "qa" -> Loops.recordQa(a.length > 2 && !a[2].startsWith("--") ? a[2] : "", file(opt));
             case "ci" -> switch (c1) {
                 case "wait" -> Ci.waitFor(w.issues, opt);

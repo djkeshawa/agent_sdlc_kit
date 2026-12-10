@@ -27,8 +27,9 @@ final class WorkflowTests {
 
     static void run(Path tmp) throws IOException {
         Config saved = Ctx.cfg;
-        Ctx.cfg = Config.parse("stack: java-maven\nproject:\n  team: pay\njira:\n  projectKeys: [PROJ]\nconfluence:\n  publish:\n    lld: {space: DEV}\n    testDesign: {space: QE}\n"
-                + "gates:\n  approvers:\n    lld: [lead]\n  botAccounts: [bot]\n");
+        String rules = "stack: java-maven\nproject:\n  team: pay\njira:\n  projectKeys: [PROJ]\nconfluence:\n  publish:\n    lld: {space: DEV}\n    testDesign: {space: QE}\n"
+                + "gates:\n  approvers:\n    lld: [lead]\n  botAccounts: [bot]\n";
+        Ctx.cfg = Config.parse(rules + "loops:\n  review: {each: task, min: 2}\n");
         try {
             Fakes.Tracker tracker = new Fakes.Tracker();
             Fakes.Wiki wiki = new Fakes.Wiki();
@@ -97,6 +98,22 @@ final class WorkflowTests {
             sdlc.core.Work.save("PROJ-7", state);
             said.out.clear();
             check("offline: no warning once the earlier task has its review rounds", w.tasks.start(t2) == 0 && said.out.stream().noneMatch(l -> l.contains("review round")));
+            // loops.review.each: story (the default): the review comes once, after the story's last task, so a started dependency is enough
+            Config taskMode = Ctx.cfg;
+            Ctx.cfg = Config.parse(rules);
+            state = sdlc.core.Work.state("PROJ-7");
+            first = sdlc.core.Work.taskState(state, t1);
+            first.put("status", "started");
+            sdlc.core.Work.list(first, "reviews").clear();
+            sdlc.core.Work.save("PROJ-7", state);
+            said.out.clear();
+            check("offline: in story mode a task starts once the task it depends on is started, and task start says the review is once for the whole story",
+                    w.tasks.start(t2) == 0 && said.out.contains("Review: once for the whole story, after its last task (loops.review.each: story).")
+                    && said.out.stream().noneMatch(l -> l.contains("WARNING")));
+            Ctx.cfg = taskMode;
+            said.err.clear();
+            check("offline: in task mode the same task waits until the task it depends on is approved", w.tasks.start(t2) == 1
+                    && String.join("\n", said.err).contains("which is not approved yet"));
             wiki.edit(page, "<p>changed after the tasks were created</p>", "dev");
             check("offline: task start refused once the LLD changed", w.tasks.start(t1) == 1);
             Store.write(Ctx.work("current.json"), Store.map());

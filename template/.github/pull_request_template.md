@@ -14,7 +14,7 @@
 ### How it was verified
 - [ ] `java .agent/Sdlc.java verify` passed for the pushed commit (paste the last line)
 - [ ] `java .agent/Sdlc.java trace PROJ-000` passed
-- [ ] Every task approved by the blind reviewer after at least 2 rounds (`java .agent/Sdlc.java status`)
+- [ ] Every task approved by the blind reviewer after at least `loops.review.min` rounds (`java .agent/Sdlc.java status`)
 - [ ] QA scenarios (integration / contract / e2e) passed, if the test design has them
 
 ### Agent disclosure

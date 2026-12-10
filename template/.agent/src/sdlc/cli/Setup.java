@@ -102,7 +102,7 @@ public final class Setup {
         System.out.println("Jira: " + Ctx.cfg.str("jira.url") + " " + Ctx.cfg.projectKeys() + " (" + (Ctx.cfg.cloud() ? "cloud" : "data center") + ")");
         System.out.println("Confluence: " + Ctx.cfg.str("confluence.url") + " search " + Ctx.cfg.list("confluence.searchSpaces"));
         System.out.println("Gates: test design " + Ctx.cfg.str("gates.testDesign") + ", LLD " + Ctx.cfg.str("gates.lld"));
-        System.out.println("Loops: review " + Ctx.cfg.num("loops.review.min", 2) + ".." + Ctx.cfg.num("loops.review.max", 5) + ", QA max " + Ctx.cfg.num("loops.qa.max", 3) + ", CI max " + Ctx.cfg.num("loops.ci.max", 3));
+        System.out.println("Loops: review " + Ctx.cfg.num("loops.review.min", 1) + ".." + Ctx.cfg.num("loops.review.max", 5) + " per " + (Ctx.cfg.reviewEachTask() ? "task" : "story") + ", QA max " + Ctx.cfg.num("loops.qa.max", 3) + ", CI max " + Ctx.cfg.num("loops.ci.max", 3));
         problems.forEach(p -> System.out.println("PROBLEM " + p));
         System.out.println(problems.isEmpty() ? "Configuration OK." : problems.size() + " problem(s).");
         return problems.isEmpty() ? 0 : 1;
