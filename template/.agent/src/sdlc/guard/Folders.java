@@ -56,9 +56,11 @@ public final class Folders {
     // What the earlier git commands of the line change (pending: the command being read): a fetch only the remote-tracking
     // branches and FETCH_HEAD; a stash push the working tree back to HEAD and a new stash entry, holding the files listed; any other
     // command what a commit's name means, HEAD, the index or the working tree (other), the stash too when it is a stash command.
-    enum GitChange { FETCH, STASH_PUSH, STASH_OTHER, OTHER }
+    // A reset without --hard, --keep or --merge to another commit (git reset HEAD~1, --soft) changes no file but leaves HEAD or the
+    // index where the guard did not read them (UNSETTLED): a later move of the line, which the guard reads from what it read, asks.
+    enum GitChange { FETCH, STASH_PUSH, STASH_OTHER, OTHER, UNSETTLED }
 
-    private boolean fetched, moved, stashed, pushes, pendingFetch, pendingOther, pendingStash;
+    private boolean fetched, moved, stashed, pushes, pendingFetch, pendingOther, pendingStash, unsettled, pendingUnsettled;
     private List<String> pendingPush, pushed = new ArrayList<>();
 
     // stashPush: the files a stash push takes (null: the guard cannot list them).
@@ -74,7 +76,12 @@ public final class Folders {
                 pendingOther = true;
             }
             case OTHER -> pendingOther = true;
+            case UNSETTLED -> pendingUnsettled = true;
         }
+    }
+
+    boolean gitUnsettled() {
+        return unsettled;
     }
 
     // An earlier git command of the line changed HEAD, a branch, the index or the working tree.
@@ -106,16 +113,17 @@ public final class Folders {
         fetched |= pendingFetch;
         moved |= pendingOther;
         stashed |= pendingStash;
+        unsettled |= pendingUnsettled;
         if (pendingPush != null) {
             pushed.addAll(pendingPush);
             pushes = true;
         }
-        pendingFetch = pendingOther = pendingStash = false;
+        pendingFetch = pendingOther = pendingStash = pendingUnsettled = false;
         pendingPush = null;
     }
 
     void forgetGit() {
-        fetched = moved = stashed = pushes = pendingFetch = pendingOther = pendingStash = false;
+        fetched = moved = stashed = pushes = pendingFetch = pendingOther = pendingStash = unsettled = pendingUnsettled = false;
         pendingPush = null;
         pushed = new ArrayList<>();
     }

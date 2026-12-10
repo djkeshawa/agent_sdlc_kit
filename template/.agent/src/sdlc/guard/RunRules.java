@@ -287,6 +287,7 @@ final class RunRules {
                     String line = args.get(k).equals("-TT") && k + 1 < args.size() ? args.get(k + 1) : longValue(args.get(k), args, k, "--unzip-command", 4);
                     if (line != null) d = strictest(d, shell.check(line));
                 }
+                for (String[] o : WriteRules.zipOptions(args)) if ((o[0].equals("-TT") || o[0].equals("--unzip-command")) && o[1] != null) d = strictest(d, shell.check(o[1]));
             }
             case "man" -> {
                 for (int k = 0; k < args.size(); k++) {
@@ -408,6 +409,8 @@ final class RunRules {
             // linters and formatters load the plugins their settings name: Python modules, JavaScript files
             case "mypy", "dmypy", "flake8", "pylint" -> d = buildFiles(name, g.folders.base(), PY_LINT_FILES);
             case "eslint", "prettier", "stylelint" -> d = buildFiles(name, g.folders.base(), JS_LINT_FILES);
+            // ruff's settings turn fixing on (fix = true), whatever the command says
+            case "ruff" -> d = buildFiles(name, g.folders.base(), f -> f.matches("^(.*/)?(\\.?ruff\\.toml|pyproject\\.toml)$"));
             // golangci-lint's settings name where it writes its reports (output.formats.*.path), and --config names another settings file
             case "golangci-lint" -> {
                 d = buildFiles(name, g.folders.base(), GO_LINT_FILES);

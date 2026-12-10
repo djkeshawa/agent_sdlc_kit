@@ -245,6 +245,22 @@ final class NameRules {
     private static final Set<String> ROOT_CONSUMERS = Set.of("docker", "podman", "buildah", "nerdctl", "pip", "pip3", "uv", "pipx", "poetry", "pdm", "pytest", "py.test",
             "python", "python3", "node", "deno", "bun", "java", "kotlin", "scala", "code", "idea", "open", "xdg-open", "ag", "ack", "fd", "fdfind", "entr", "watchexec", "ctags");
 
+    // Whether one of the words stands as an option of its own, not as the value of the option before it (black --exclude --check
+    // excludes the files named --check and formats the rest): the word before it is no option, has its value after =, or is one
+    // of the options that take none.
+    private static final Set<String> FLAGS = Set.of("--check", "--diff", "--check-only", "-c", "-q", "--quiet", "-v", "--verbose", "--color", "--no-color", "--fast", "--safe",
+            "--preview", "--unstable", "--pyi", "--ipynb", "-S", "--skip-string-normalization", "-C", "--skip-magic-trailing-comma", "--skip-source-first-line");
+
+    private static boolean standsAlone(List<String> args, Set<String> words) {
+        for (int k = 0; k < args.size(); k++) {
+            if (args.get(k).equals("--")) return false;
+            if (!words.contains(args.get(k))) continue;
+            String before = k == 0 ? "" : args.get(k - 1);
+            if (!before.startsWith("-") || before.contains("=") || FLAGS.contains(before)) return true;
+        }
+        return false;
+    }
+
     static boolean readsOnly(String program, List<String> args) {
         if (FOLDER_READERS.contains(program)) {
             return !program.equals("golangci-lint") || args.stream().noneMatch(a -> a.equals("--fix") || a.equals("fmt"));
@@ -252,12 +268,15 @@ final class NameRules {
         String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
         java.util.function.Predicate<String> has = o -> args.stream().anyMatch(a -> a.equals(o) || a.startsWith(o + "="));
         return switch (program) {
-            case "gofmt" -> args.stream().noneMatch(a -> a.equals("-w") || a.startsWith("-w=") || a.matches("^-[a-z]*w$"));
-            case "black", "isort" -> has.test("--check") || has.test("--diff") || has.test("--check-only") || program.equals("isort") && has.test("-c");
-            case "ruff" -> sub.equals("check") || sub.isEmpty() ? !has.test("--fix") && !has.test("--fix-only") && !has.test("--unsafe-fixes") || has.test("--diff")
-                    : sub.equals("format") ? has.test("--check") || has.test("--diff") : !sub.equals("clean");
-            case "prettier" -> !has.test("--write") && !has.test("-w");
-            case "clang-format" -> args.stream().noneMatch(a -> a.equals("-i") || a.matches("^-[a-z]*i[a-z]*$") && !a.startsWith("--"));
+            // go's flags and LLVM's take one dash or two and a value after = (gofmt --w=true, clang-format --i)
+            case "gofmt" -> args.stream().noneMatch(a -> a.matches("^--?w(=.*)?$") || a.matches("^-[a-z]*w$"));
+            case "black", "isort" -> standsAlone(args, Set.of("--check", "--diff", "--check-only")) || program.equals("isort") && standsAlone(args, Set.of("-c"));
+            // ruff --config takes settings inline (--config 'fix = true') or another settings file
+            case "ruff" -> !has.test("--config") && (sub.equals("check") || sub.isEmpty() ? !has.test("--fix") && !has.test("--fix-only") && !has.test("--unsafe-fixes")
+                    || has.test("--diff") : sub.equals("format") ? has.test("--check") || has.test("--diff") : !sub.equals("clean"));
+            // prettier reads -lw as -l -w
+            case "prettier" -> !has.test("--write") && args.stream().noneMatch(a -> a.matches("^-[a-zA-Z]*w[a-zA-Z]*$"));
+            case "clang-format" -> args.stream().noneMatch(a -> a.matches("^--?i(=.*)?$") || a.matches("^-[a-z]*i[a-z]*$") && !a.startsWith("--"));
             case "eslint" -> !has.test("--fix");
             case "rustfmt" -> has.test("--check");
             case "go" -> Set.of("build", "test", "vet", "list", "doc", "version", "env", "run", "help", "tool").contains(sub);
@@ -397,7 +416,8 @@ final class NameRules {
             // -o and -O write a log; -k and --lesskey-* read key bindings, whose #env section sets LESSOPEN; + runs a command of less's
             case "less", "more" -> a.matches("^-[^-]*[oOk].*$") || a.startsWith("--log") || a.startsWith("--LOG") || a.startsWith("--lesskey") || a.startsWith("+");
             case "rg" -> a.equals("--pre") || a.startsWith("--pre=");
-            case "file" -> a.equals("-C") || a.startsWith("--comp");
+            // file -C compiles the magic file into the folder file runs in, alone or in a group (-bC)
+            case "file" -> a.matches("^-[a-zA-Z0-9]*C.*$") || a.startsWith("--comp");
             // sort -o and -T write, --compress-program runs a program; uniq and xxd write their second file; tree -o writes
             case "sort" -> a.matches("^-[^-]*[oT].*$") || a.startsWith("--o") || a.startsWith("--t") || a.startsWith("--c");
             case "tree" -> a.startsWith("-o") || a.startsWith("--o");

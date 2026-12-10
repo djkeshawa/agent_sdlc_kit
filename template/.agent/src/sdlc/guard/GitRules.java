@@ -83,7 +83,7 @@ final class GitRules {
             case "reset" -> rest.stream().anyMatch(a -> abbrev(a, "--hard", 3)) ? Decision.ask("`git reset --hard` throws away uncommitted work.") : Decision.allow();
             // clean deletes without -f when clean.requireForce is off (git -c, or set earlier): only a dry run passes
             case "clean" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[xX][a-zA-Z]*$")) ? Decision.deny("`git clean -x` deletes ignored files such as local settings and state.")
-                    : rest.stream().takeWhile(a -> !a.equals("--")).anyMatch(a -> a.matches("^-[a-df-zA-Z]*n[a-zA-Z]*$") || abbrev(a, "--dry-run", 3)) ? Decision.allow()
+                    : cleanDryRun(rest) ? Decision.allow()
                     : Decision.ask("`git clean` deletes untracked files (with -f or --force, or when clean.requireForce is off). Run `git clean -n` to see which.");
             case "branch" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[dDmMfF][a-zA-Z]*$") || abbrev(a, "--delete", 3) || abbrev(a, "--force", 3) || abbrev(a, "--move", 3))
                     ? Decision.ask("deletes, renames or resets a branch.") : Decision.allow();
@@ -121,6 +121,37 @@ final class GitRules {
     // a group of short options holding the letter (-x, -fx, -yx): git reads each letter, and the first that takes a value the rest
     static boolean shortGroup(String arg, char letter) {
         return arg.length() > 1 && arg.charAt(0) == '-' && arg.charAt(1) != '-' && arg.indexOf(letter) > 0;
+    }
+
+    // git clean -n or --dry-run, read as git reads the options: the pattern of -e and --exclude is a value, not an option
+    // (git clean -f -e -n deletes). An option the reading does not know, or a --no- one (--no-dry-run), is no dry run.
+    private static boolean cleanDryRun(List<String> rest) {
+        boolean dry = false;
+        for (int k = 0; k < rest.size(); k++) {
+            String a = rest.get(k);
+            if (a.equals("--")) break;
+            if (!a.startsWith("-") || a.equals("-")) continue;
+            if (a.startsWith("--")) {
+                if (abbrev(a, "--exclude", 3)) {
+                    if (!a.contains("=")) k++;
+                } else if (abbrev(a, "--dry-run", 3)) {
+                    dry = true;
+                } else if (!abbrev(a, "--quiet", 3) && !abbrev(a, "--force", 3) || a.contains("=")) {
+                    return false;
+                }
+                continue;
+            }
+            for (int p = 1; p < a.length(); p++) {
+                char o = a.charAt(p);
+                if (o == 'e') {
+                    if (p + 1 == a.length()) k++;
+                    break;
+                }
+                if (o == 'n') dry = true;
+                else if ("dfq".indexOf(o) < 0) return false;
+            }
+        }
+        return dry;
     }
 
     static boolean abbrev(String arg, String full, int min) {

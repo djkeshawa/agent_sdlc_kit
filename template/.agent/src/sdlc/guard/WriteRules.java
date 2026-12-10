@@ -219,8 +219,9 @@ final class WriteRules {
                 List<String> rest = plain.subList(at + 1, plain.size());
                 for (int k = 0; k < rest.size(); k++) {
                     String a = rest.get(k);
-                    if ((a.equals("-o") || a.equals("--output-directory")) && k + 1 < rest.size()) dir = rest.get(++k);
-                    else if (a.startsWith("--output-directory=")) dir = a.substring(a.indexOf('=') + 1);
+                    boolean output = GitRules.abbrev(a, "--output-directory", 3);
+                    if ((a.equals("-o") || output && !a.contains("=")) && k + 1 < rest.size()) dir = rest.get(++k);
+                    else if (output && a.contains("=")) dir = a.substring(a.indexOf('=') + 1);
                     else if (a.startsWith("-o") && a.length() > 2) dir = a.substring(2);
                 }
                 targets.add(dir.replaceAll("/+$", "") + "/git-" + (sub.equals("bugreport") ? "bugreport.txt" : "diagnostics.zip"));
@@ -508,6 +509,7 @@ final class WriteRules {
                         if (k + 1 < args.size()) targets.add(args.get(k + 1));
                     } else if (a.matches("^-(O|lf).+")) targets.add(a.substring(a.startsWith("-O") ? 2 : 3));
                 }
+                for (String[] o : zipOptions(args)) if (Set.of("-O", "--output-file", "-lf", "--logfile-path").contains(o[0]) && o[1] != null) targets.add(o[1]);
             }
             case "cpio" -> {
                 if (args.stream().noneMatch(a -> a.equals("--create") || a.matches("^-[a-zA-Z]*o[a-zA-Z]*$"))) return;
@@ -613,6 +615,49 @@ final class WriteRules {
                     if (rel.startsWith("..") || freeOutput(rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) continue;
                     asks.add(Decision.ask("`javac " + args.get(k - 1) + " " + SafeOut.oneLine(dir) + "` writes class files into folders named after each package, which the guard "
                             + "cannot list. Approve only if no package names a guardrail folder or code outside the task."));
+                }
+            }
+            // file -C compiles each magic file of -m (else magic) into NAME.mgc in the folder file runs in
+            case "file" -> {
+                boolean compile = false;
+                List<String> magic = new ArrayList<>();
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if (a.equals("--")) break;
+                    if (a.startsWith("--")) {
+                        compile |= a.startsWith("--comp");
+                        if (a.startsWith("--magic-file=")) magic.add(a.substring("--magic-file=".length()));
+                        else if (a.equals("--magic-file") && k + 1 < args.size()) magic.add(args.get(++k));
+                        continue;
+                    }
+                    if (!a.startsWith("-")) continue;
+                    for (int p = 1; p < a.length(); p++) {
+                        char o = a.charAt(p);
+                        compile |= o == 'C';
+                        if ("eFfmP".indexOf(o) < 0) continue;
+                        String value = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                        if (o == 'm') magic.add(value);
+                        break;
+                    }
+                }
+                if (compile && magic.isEmpty()) magic.add("magic");
+                for (String m : compile ? magic : List.<String>of()) {
+                    for (String one : m.split(":")) if (!one.isEmpty()) targets.add(baseName(one.replaceAll("/+$", "")) + ".mgc");
+                }
+            }
+            // iconv -co FILE: -c, -l and -s take no value, -f, -t and -o the rest of the word or the next word
+            case "iconv" -> {
+                for (int k = 0; k < args.size(); k++) {
+                    String a = args.get(k);
+                    if (a.equals("--")) break;
+                    if (!a.startsWith("-") || a.startsWith("--")) continue;
+                    for (int p = 1; p < a.length(); p++) {
+                        char o = a.charAt(p);
+                        if ("fto".indexOf(o) < 0) continue;
+                        String value = p + 1 < a.length() ? a.substring(p + 1) : k + 1 < args.size() ? args.get(++k) : "";
+                        if (o == 'o' && !value.isEmpty()) targets.add(value);
+                        break;
+                    }
                 }
             }
             default -> {
@@ -912,6 +957,41 @@ final class WriteRules {
             "--temp-path", "--suffixes", "--from-date", "--before-date", "--output-file", "--password", "--compression-method", "--split-size",
             "--dot-size", "--logfile-path", "--unzip-command", "--unicode");
 
+    // zip's reading of its options, as zip -so lists them: one-letter and two-letter options share a group, a two-letter one read
+    // first (-qTT is -q -TT), and an option with a value takes the rest of the word, after an = or not, or else the next word
+    // (-TT=cmd, -TTcmd, -Onew.zip, -O new.zip). Each option comes as its name and its value (null when it takes none).
+    private static final Set<String> ZIP_TWO = Set.of("db", "dc", "dd", "dg", "ds", "du", "dv", "DF", "FF", "FI", "FS", "fd", "fz", "h2", "ll", "lf", "la", "li", "mm",
+            "MM", "nw", "RE", "sp", "sv", "sb", "sc", "sd", "sf", "so", "su", "sU", "tt", "TT", "UN", "ws");
+    private static final Set<String> ZIP_SHORT_VALUED = Set.of("b", "ds", "lf", "n", "O", "P", "s", "t", "tt", "TT", "UN", "Z");
+
+    static List<String[]> zipOptions(List<String> args) {
+        List<String[]> out = new ArrayList<>();
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.equals("--")) break;
+            if (!a.startsWith("-") || a.equals("-")) continue;
+            if (a.startsWith("--")) {
+                int eq = a.indexOf('=');
+                String option = eq < 0 ? a : a.substring(0, eq);
+                String value = eq >= 0 ? a.substring(eq + 1) : ZIP_VALUED.contains(option) ? (k + 1 < args.size() ? args.get(++k) : "") : null;
+                out.add(new String[] {option, value});
+                continue;
+            }
+            String rest = a.substring(1);
+            while (!rest.isEmpty()) {
+                String o = rest.length() >= 2 && ZIP_TWO.contains(rest.substring(0, 2)) ? rest.substring(0, 2) : rest.substring(0, 1);
+                rest = rest.substring(o.length());
+                if (ZIP_SHORT_VALUED.contains(o)) {
+                    out.add(new String[] {"-" + o, !rest.isEmpty() ? rest.replaceFirst("^=", "") : k + 1 < args.size() ? args.get(++k) : ""});
+                    break;
+                }
+                out.add(new String[] {"-" + o, null});
+                if (rest.startsWith("-")) rest = rest.substring(1);
+            }
+        }
+        return out;
+    }
+
     static List<String> zipOperands(List<String> args) {
         List<String> out = new ArrayList<>();
         boolean ended = false;
@@ -952,6 +1032,7 @@ final class WriteRules {
     private Decision landing(String name, List<String> args, List<String> targets) {
         String dir = null, suffix = null, control = null;
         boolean noDir = false, tree = name.equals("mv"), makeDirs = false, ended = false, backup = false, link = name.equals("ln"), symbolic = false;
+        boolean parents = false;
         String valued = name.equals("install") ? "mogS" : "S";
         List<String> ops = new ArrayList<>();
         for (int k = 0; k < args.size(); k++) {
@@ -970,6 +1051,7 @@ final class WriteRules {
                 if (flag.length() >= 3 && "--target-directory".startsWith(flag)) dir = value != null ? value : k + 1 < args.size() ? args.get(++k) : "";
                 else if (flag.length() > 5 && "--no-target-directory".startsWith(flag)) noDir = true;
                 else if (flag.length() > 4 && ("--recursive".startsWith(flag) || "--archive".startsWith(flag))) tree |= name.equals("cp");
+                else if (flag.length() > 3 && "--parents".startsWith(flag)) parents = name.equals("cp");
                 else if (flag.equals("--directory")) makeDirs = name.equals("install");
                 else if (GitRules.abbrev(flag, "--link", 3) || GitRules.abbrev(flag, "--symbolic-link", 4)) {
                     link |= name.equals("cp");
@@ -1029,7 +1111,7 @@ final class WriteRules {
             }
         }
         int first = targets.size();
-        Decision d = landing(name, dest, dir != null, noDir, tree, sources, targets);
+        Decision d = landing(name, dest, dir != null, noDir, tree, parents, sources, targets);
         if (d != null || !backup || "none".equals(backupKind(control))) return d;
         for (String t : new ArrayList<>(targets.subList(first, targets.size()))) {
             targets.add(t + ".~1~");
@@ -1056,7 +1138,8 @@ final class WriteRules {
         return hits.size() == 1 ? hits.iterator().next() : null;
     }
 
-    private Decision landing(String name, String dest, boolean dir, boolean noDir, boolean tree, List<String> sources, List<String> targets) {
+    // cp --parents puts each file at its whole name below the folder (cp --parents a/b.txt out writes out/a/b.txt).
+    private Decision landing(String name, String dest, boolean dir, boolean noDir, boolean tree, boolean parents, List<String> sources, List<String> targets) {
         targets.add(dest);
         List<String> files = new ArrayList<>();
         for (String s : sources) {
@@ -1084,7 +1167,7 @@ final class WriteRules {
                     return Decision.deny("`mv` takes `" + SafeOut.oneLine(rel.isEmpty() ? "." : rel) + "` away with the guardrail files below it. Move the other files by name.");
                 }
             }
-            String land = into ? dest.replaceAll("/+$", "") + "/" + baseName(s) : dest;
+            String land = parents ? dest.replaceAll("/+$", "") + "/" + s.replaceAll("^/+", "") : into ? dest.replaceAll("/+$", "") + "/" + baseName(s) : dest;
             targets.add(land);
             if (!tree) continue;
             Decision d = tree(name, s, land, targets);
@@ -1457,9 +1540,10 @@ final class WriteRules {
             String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
             String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
             boolean separate = flag.length() > 4 && "--separate-git-dir".startsWith(flag) && (sub.equals("init") || sub.equals("clone"));
-            boolean output = flag.length() > 4 && ("--output".startsWith(flag) || "--output-directory".startsWith(flag)) || separate;
-            boolean shortOut = (sub.equals("archive") || sub.equals("format-patch")) && a.startsWith("-o") && !a.startsWith("--");
-            if (shortOut) value = a.length() > 2 ? a.substring(2) : k + 1 < rest.size() ? rest.get(++k) : "";
+            boolean output = flag.length() >= 3 && ("--output".startsWith(flag) || "--output-directory".startsWith(flag)) || separate;
+            // -o alone or in a group of one-letter options (format-patch -ko DIR, archive -vo FILE): the rest of the word or the next word
+            boolean shortOut = (sub.equals("archive") || sub.equals("format-patch")) && a.matches("^-[a-zA-Z0-9]*o.*$") && !a.startsWith("--");
+            if (shortOut) value = a.indexOf('o') + 1 < a.length() ? a.substring(a.indexOf('o') + 1) : k + 1 < rest.size() ? rest.get(++k) : "";
             else if (output && value == null) value = k + 1 < rest.size() ? rest.get(++k) : "";
             if (separate) targets.add(under(base, value) + "/config");
             else if (output || shortOut) targets.add(folder ? value + "/0001-x.patch" : value);
@@ -1474,10 +1558,10 @@ final class WriteRules {
             String a = rest.get(k);
             if (a.equals("--")) break;
             String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
-            boolean output = a.startsWith("--") && flag.length() > 4 && ("--output".startsWith(flag) || "--output-directory".startsWith(flag));
-            boolean shortOut = (sub.equals("archive") || sub.equals("format-patch")) && a.startsWith("-o") && !a.startsWith("--");
+            boolean output = a.startsWith("--") && flag.length() >= 3 && ("--output".startsWith(flag) || "--output-directory".startsWith(flag));
+            boolean shortOut = (sub.equals("archive") || sub.equals("format-patch")) && a.matches("^-[a-zA-Z0-9]*o.*$") && !a.startsWith("--");
             if (!output && !shortOut) continue;
-            String value = shortOut ? (a.length() > 2 ? a.substring(2) : k + 1 < rest.size() ? rest.get(k + 1) : "")
+            String value = shortOut ? (a.indexOf('o') + 1 < a.length() ? a.substring(a.indexOf('o') + 1) : k + 1 < rest.size() ? rest.get(k + 1) : "")
                     : a.contains("=") ? a.substring(a.indexOf('=') + 1) : k + 1 < rest.size() ? rest.get(k + 1) : "";
             if (!value.isEmpty()) targets.add(folder ? value + "/0001-x.patch" : value);
         }
@@ -1674,6 +1758,26 @@ final class WriteRules {
         return out;
     }
 
+    // unzip -l, -p, -t, -v, -z and -Z list, print or test and write nothing. The password of -P and the folder of -d are values,
+    // the rest of the word or the next word (unzip -o -Psecret extracts), and so are the names after -x.
+    private static boolean unzipLists(List<String> args) {
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.equals("-x")) break;
+            if (!a.startsWith("-") || a.equals("-") || a.startsWith("--")) continue;
+            for (int p = 1; p < a.length(); p++) {
+                char o = a.charAt(p);
+                if (o == 'P' || o == 'd') {
+                    if (p + 1 == a.length()) k++;
+                    break;
+                }
+                if (o == 'x') break;
+                if ("lptvzZ".indexOf(o) >= 0) return true;
+            }
+        }
+        return false;
+    }
+
     Decision patchOrArchive(ShellCommand c) {
         String name = c.name();
         List<String> args = c.args();
@@ -1686,7 +1790,7 @@ final class WriteRules {
         if (name.equals("patch")) return patch(name, args);
         boolean extract = switch (name) {
             case "tar", "bsdtar" -> first.matches("^-?[a-zA-Z]*x[a-zA-Z]*$") || args.stream().anyMatch(a -> a.equals("--extract") || a.equals("--get") || a.matches("^-[a-zA-Z]*x[a-zA-Z]*$"));
-            case "unzip" -> args.stream().noneMatch(a -> a.matches("^-[a-zA-Z]*[lptvzZ][a-zA-Z]*$"));
+            case "unzip" -> !unzipLists(args);
             case "7z", "7za" -> first.equals("x") || first.equals("e");
             case "jar" -> first.matches("^-?[a-zA-Z]*x[a-zA-Z]*$") || args.contains("--extract");
             case "cpio" -> args.stream().anyMatch(a -> a.equals("--extract") || a.matches("^-[a-zA-Z]*i[a-zA-Z]*$"));
@@ -1731,7 +1835,9 @@ final class WriteRules {
 
     private Decision patch(String what, List<String> rest) {
         boolean git = what.startsWith("git ");
-        if (rest.stream().anyMatch(a -> Set.of("--check", "--stat", "--numstat", "--summary", "--dry-run").contains(a))) return null;
+        // git apply --check, --stat, --numstat and --summary and patch --dry-run only report, unless the word is the value of another
+        // option (git apply --exclude --check, patch -B --dry-run) or git apply is told to apply after all (--apply, --no-check)
+        boolean report = false, applies = false;
         Integer strip = null;
         String dir = "", backup = null, baseBackup = null, suffix = null;
         List<String> inputs = new ArrayList<>(), outputs = new ArrayList<>(), positional = new ArrayList<>();
@@ -1751,14 +1857,17 @@ final class WriteRules {
                 String flag = a.contains("=") ? a.substring(0, a.indexOf('=')) : a;
                 String value = a.contains("=") ? a.substring(a.indexOf('=') + 1) : null;
                 backups |= flag.equals("--backup");
+                report |= git ? what.equals("git apply") && Set.of("--check", "--stat", "--numstat", "--summary").contains(flag) : flag.equals("--dry-run");
+                applies |= git && (GitRules.abbrev(flag, "--apply", 4) || flag.startsWith("--no-"));
                 noMismatch |= GitRules.abbrev(flag, "--no-backup-if-mismatch", 6) || GitRules.abbrev(flag, "--posix", 3);
                 boolean takes = GitRules.abbrev(flag, "--directory", 3) || GitRules.abbrev(flag, "--strip", 3)
                         || !git && (GitRules.abbrev(flag, "--input", 3) || GitRules.abbrev(flag, "--output", 3) || GitRules.abbrev(flag, "--reject-file", 3)
                                 || GitRules.abbrev(flag, "--prefix", 3) || GitRules.abbrev(flag, "--basename-prefix", 3) || GitRules.abbrev(flag, "--suffix", 3))
                         || git && GitRules.abbrev(flag, "--build-fake-ancestor", 3);
                 if (!takes) {
-                    if (value == null && (git ? Set.of("--include", "--exclude", "--whitespace", "--patch-format", "--resolvemsg", "--quoted-cr")
-                            : Set.of("--ifdef", "--fuzz", "--get", "--version-control", "--debug", "--quoting-style", "--reject-format", "--read-only")).contains(flag)) k++;
+                    if (value == null && (git ? List.of("--include", "--exclude", "--whitespace", "--patch-format", "--resolvemsg", "--quoted-cr")
+                            : List.of("--ifdef", "--fuzz", "--get", "--version-control", "--debug", "--quoting-style", "--reject-format", "--read-only"))
+                            .stream().anyMatch(v -> GitRules.abbrev(flag, v, 3))) k++;
                     continue;
                 }
                 if (value == null) value = k + 1 < rest.size() ? rest.get(++k) : "";
@@ -1795,6 +1904,7 @@ final class WriteRules {
                 break;
             }
         }
+        if (report && !applies) return null;
         if (unknownStrip) return Decision.deny("`" + what + "` strips a number of folders from the names that the guard cannot read. Give -p a plain number.");
         List<String> files = new ArrayList<>(inputs);
         files.addAll(positional);

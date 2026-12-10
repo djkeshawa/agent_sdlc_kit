@@ -97,7 +97,9 @@ final class GitMoves {
         d = stale(sub, rest, d);
         Folders.GitChange change = change(sub, rest);
         if (change != null) g.folders.gitWillChange(change, pushing);
+        if (unsettles) g.folders.gitWillChange(Folders.GitChange.UNSETTLED, null);
         pushing = null;
+        unsettles = false;
         return d == null || d == MOVES_NOTHING || d.kind() == Decision.Kind.ALLOW ? null : d;
     }
 
@@ -124,6 +126,10 @@ final class GitMoves {
             if (!popsNewest(sub, rest)) return staleAsk(sub, d);
             Decision taken = judge("git stash " + rest.get(0), pushed);
             return g.repo.commit("refs/stash") == null ? taken : taken.strictest(d);
+        }
+        if (d == MOVES_NOTHING && g.folders.gitUnsettled()) {
+            return Decision.ask("an earlier `git reset` of this line moved HEAD or the index to another commit, so the guard cannot tell what `git "
+                    + SafeOut.oneLine(sub) + "` then changes. Run it on its own.");
         }
         return g.folders.gitMoved() ? staleAsk(sub, d) : d;
     }
@@ -169,6 +175,8 @@ final class GitMoves {
 
     // The files the stash push being read takes (null: the command is no stash push, or the guard cannot list them).
     private List<String> pushing;
+    // a soft or mixed reset to another commit (git reset HEAD~1): set by reset, passed on by check
+    private boolean unsettles;
 
     private static boolean popsNewest(String sub, List<String> rest) {
         if (!sub.equals("stash") || rest.isEmpty() || !Set.of("pop", "apply").contains(rest.get(0))) return false;
@@ -232,7 +240,11 @@ final class GitMoves {
         String sha = g.repo.commit(word);
         if (sha == null) return UNNAMED;
         if (sha.equals(g.repo.commit("HEAD"))) return MOVES_NOTHING;
-        return judge("git reset " + word, changesTo(List.of(sha)));
+        if (tree) return judge("git reset " + word, changesTo(List.of(sha)));
+        // a soft or mixed reset to another commit changes no file: what a later command of the line writes from HEAD or the index
+        // is no longer what the guard read
+        unsettles = true;
+        return MOVES_NOTHING;
     }
 
     private Decision merge(List<String> rest) {

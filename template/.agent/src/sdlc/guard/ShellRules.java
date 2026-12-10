@@ -546,6 +546,7 @@ public final class ShellRules {
                 if (variable != null) question = question.strictest(variable);
                 assigned.add(words.remove(0));
             } else if (WRAPPERS.contains(baseName(w)) && words.size() > 1) {
+                words = new ArrayList<>(LongOptions.complete(words));
                 // a wrapper named with a path is a file like any other: one that nobody reviewed asks, whatever it is called
                 Decision file = w.contains("/") || w.contains("\\") ? run.scriptFile(new ShellCommand(List.of(w), List.of(w))) : null;
                 Decision forms = wrapperForms(baseName(w), words.subList(1, words.size()));
@@ -560,7 +561,7 @@ public final class ShellRules {
         Decision inFolder = gitFolder(words);
         if (inFolder != null && inFolder.denied()) return inFolder;
         question = question.strictest(inFolder);
-        ShellCommand command = new ShellCommand(raw, words);
+        ShellCommand command = new ShellCommand(raw, LongOptions.complete(words));
         for (ShellRule rule : rules) {
             Decision d = rule.check(command);
             if (d != null) return d.denied() ? d : d.strictest(question).strictest(beyond(command, assigned));

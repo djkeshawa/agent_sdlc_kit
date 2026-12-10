@@ -593,11 +593,17 @@ final class ShellHoleTests {
         LineBreakNameTests.git(repo, "switch", "-q", "feature/PROJ-1-holes");
         try {
             for (String cmd : List.of("git checkout -q side", "git switch -q side", "git switch -q -c y side", "git checkout -q -b y side", "git checkout -q -B y side",
-                    "git switch -q --detach side", "git merge -q side", "git cherry-pick side", "git reset -q side && git stash -q", "git reset -q side",
-                    "git rebase -q side", "git revert --no-edit HEAD", "git --shallow-file log checkout -q side -- AGENTS.md", "git --shallow-file log rm -q AGENTS.md",
+                    "git switch -q --detach side", "git merge -q side", "git cherry-pick side", "git reset -q side && git stash -q",
+                    "git reset -q side && git reset -q --hard", "git reset -q --soft side; git checkout -q -f -b y5", "git rebase -q side", "git revert --no-edit HEAD", "git --shallow-file log checkout -q side -- AGENTS.md", "git --shallow-file log rm -q AGENTS.md",
                     "git --attr-source side checkout -q side")) {
                 held(repo, "`" + cmd + "`", cmd, "AGENTS.md");
             }
+            // a soft or mixed reset to another commit moves HEAD and the index and changes no file
+            for (String cmd : List.of("git reset -q side", "git reset -q --soft side")) {
+                Decision d = shell(cmd);
+                check("shell hole: `" + cmd + "` changes no file and is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
+            asked("a branch made after git reset to another commit", "git reset -q side && git checkout -q -b y6", "an earlier `git reset` of this line");
             Files.writeString(repo.resolve("AGENTS.md"), AGENTS + "# person\n");
             LineBreakNameTests.git(repo, "stash", "-q");
             held(repo, "a stash apply that changes AGENTS.md", "git stash apply -q", "AGENTS.md");
@@ -626,6 +632,7 @@ final class ShellHoleTests {
             reset(repo);
             LineBreakNameTests.git(repo, "branch", "-q", "-D", "side");
             Proc.run(repo, "git", "branch", "-q", "-D", "y");
+            Proc.run(repo, "git", "branch", "-q", "-D", "y5");
         }
     }
 
@@ -1705,6 +1712,25 @@ final class ShellHoleTests {
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
         for (String cmd : List.of("git clean -n", "git clean -nd", "git clean --dry-run -d", "git clean -fdn", "git clean -f -n -- src/main/java/demo/pay", "git reset -q", "git reset --soft HEAD~1", "git reset -q HEAD -- src/main/java/demo/pay/In.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        // round thirty-four: GNU programs and zip read a long option cut short (tar --ext, make --fil=, zip --out, iconv --o), zip reads
+        // -TT=cmd and -qTT, a report flag that is an option's value (git clean -e -n, git apply --exclude --check, patch -B --dry-run) or
+        // that --apply undoes reports nothing, and the formatters' other spellings write
+        for (String cmd : List.of("git apply --stat --apply /tmp/x.patch", "git apply --check --apply /tmp/x.patch", "git apply --numstat --app /tmp/x.patch", "git apply --summary --apply -v /tmp/x.patch", "git apply --exclude --check /tmp/x.patch", "git apply --exc --check /tmp/x.patch", "git apply --check --no-check /tmp/x.patch", "git am --exclude --check /tmp/x.patch", "patch -B --dry-run -p1 -i /tmp/x.patch", "patch -p1 -B --dry-run < /tmp/x.patch", "patch --pre --dry-run -p1 -i /tmp/x.patch", "zip -q /tmp/a.zip --out src/main/java/demo/other/Out.java README.md", "zip -q /tmp/a.zip --output-f src/main/java/demo/other/Out.java README.md", "zip -q /tmp/a.zip README.md --logf src/main/java/demo/other/Out.java", "zip -qO src/main/java/demo/other/Out.java /tmp/a.zip README.md", "zip -qOsrc/main/java/demo/other/Out.java /tmp/a.zip README.md", "zip -qlfsrc/main/java/demo/other/Out.java /tmp/a.zip README.md", "zip -T -TT='sh /tmp/x.sh' /tmp/z.zip README.md", "zip -T -TT=/tmp/x.sh /tmp/z.zip README.md", "zip -qTT /tmp/x.sh -T /tmp/z.zip README.md", "zip -T -TT/tmp/x.sh /tmp/z.zip README.md", "zip -T --unz /tmp/x.sh /tmp/z.zip README.md", "git clean -f -e -n", "git clean -f --exclude --dry-run", "git clean -fe -n", "git clean -f -n --no-dry-run", "git clean -f -e -n -d", "tar --ext -f /tmp/b.tar", "tar --extr -f /tmp/b.tar", "tar --ge -f /tmp/b.tar", "tar --cre -f src/main/java/demo/other/Out.java README.md", "tar --crea --file=src/main/java/demo/other/Out.java README.md", "tar -x -f /tmp/b.tar -C /tmp/x --abs", "tar -cf /tmp/t.tar --checkpoint=1 --checkpoint-=exec='cp README.md src/main/java/demo/other/Out.java' README.md", "make --fil=/tmp/m.mk", "make --makef=/tmp/m.mk", "make --fi /tmp/m.mk", "env --ch=/tmp make", "iconv -f utf-8 -t utf-8 --o src/main/java/demo/other/Out.java README.md", "iconv -f utf-8 -t utf-8 -co src/main/java/demo/other/Out.java README.md", "iconv -c -f utf-8 -t utf-8 --outp=src/main/java/demo/other/Out.java README.md", "unzip -o -Pz /tmp/b.zip", "unzip -oPt /tmp/b.zip", "unzip -o -Pl /tmp/b.zip", "unzip -o -P -l /tmp/b.zip", "cp --ar /tmp/c7/. .", "cp --parents ../../other/Out.java src/main/java/demo/pay/q", "git format-patch -1 -ko src/main/java/demo/other", "git bugreport --o src/main/java/demo/other", "git diagnose --o src/main/java/demo/other", "git bugreport --output-d=src/main/java/demo/other", "ruff check --config 'fix = true' src/main/java/demo/other", "ruff check --config=fix=true src/main/java/demo/other", "prettier -lw src/main/java/demo/other/x.js", "prettier -cw src/main/java/demo/other/x.js", "clang-format --i src/main/java/demo/other/Out.java", "clang-format -i=true src/main/java/demo/other/Out.java", "gofmt --w src/main/java/demo/other/x.go", "gofmt --w=true src/main/java/demo/other/x.go", "black --exclude --check src/main/java/demo/other", "black --include --diff src/main/java/demo/other/tool.py", "cd src/main/java/demo/other && file --co -m /tmp/m", "printf 'AGENTS.md\\n' | xargs --repl=@ sh -c 'echo x > @'", "mypy --linecount-r src/main/java/demo/other src/main/java/demo/pay/t.py", "mypy --txt-r src/main/java/demo/other src/main/java/demo/pay/t.py", "cd src/main/java/demo/other && file -bC -m /tmp/m", "cd ~ && file -C -m /tmp/m")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        // make -C runs the makefile of a folder outside the repository: --di= and --dir are --directory
+        Path mk = repo.getParent().resolve("mk34");
+        Files.createDirectories(mk);
+        Files.writeString(mk.resolve("Makefile"), "all:\n\t@true\n");
+        for (String cmd : List.of("make --di=" + mk, "make --dir " + mk, "make --directory=" + mk)) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("git apply --check /tmp/x.patch", "git apply --stat /tmp/x.patch", "git apply --check -v /tmp/x.patch", "git apply -p1 --check /tmp/x.patch", "patch --dry-run -p1 -i /tmp/x.patch", "patch -p1 --dry-run < /tmp/x.patch", "git clean -n -e target", "git clean -nd -e target", "git clean -dn --exclude=target", "zip -q target/a.zip README.md", "zip -qr target/a.zip src/main/java/demo/pay", "tar -czf target/a.tgz src/main/java/demo/pay", "tar --create --file=target/a.tar README.md", "iconv -f utf-8 -t ascii -c -o target/x.txt README.md", "iconv -f utf-8 -t utf-8 --output=target/y.txt README.md", "unzip -l /tmp/b.zip", "unzip -Psecret -l /tmp/b.zip", "unzip -t /tmp/b.zip", "git format-patch -o target/patches -2", "ruff check src/main/java/demo/pay", "prettier --check src/main/java/demo/other/x.js", "prettier -c src/main/java/demo/other/x.js", "gofmt -l src/main/java/demo/other", "black --check src/main/java/demo/other", "black -q --check --diff src/main/java/demo/other", "black --check --exclude build src/main/java/demo/other", "file README.md", "file -b --mime-type README.md", "mypy src/main/java/demo/pay", "mypy --linecount-r target/mypy src/main/java/demo/pay", "git reset HEAD~1", "git reset -q HEAD~1 && git status --short")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
