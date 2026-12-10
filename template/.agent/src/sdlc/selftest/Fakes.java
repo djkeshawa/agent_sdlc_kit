@@ -38,7 +38,12 @@ final class Fakes {
             for (String p = parent.get(key); p != null && out.size() < 5; p = parent.get(p)) out.add(p);
             return out;
         }
-        public List<Comment> comments(String key) { return comments.getOrDefault(key, List.of()); }
+        boolean down;
+
+        public List<Comment> comments(String key) {
+            if (down) throw new IllegalStateException("the tracker is down");
+            return comments.getOrDefault(key, List.of());
+        }
         public void comment(String key, String body, boolean fromAgent) { say(key, body, "bot", false); }
         public List<Transition> transitions(String key) { return List.of(); }
         public boolean transition(String key, String to, boolean fromAgent) { return forward(key, to); }
@@ -70,7 +75,13 @@ final class Fakes {
         }
 
         public sdlc.workflow.Wiki.Page page(String id) { return pages.get(id); }
-        public void attach(String pageId, String fileName, byte[] data, String mime) { }
+        boolean attachFails;
+        int attachments;
+
+        public void attach(String pageId, String fileName, byte[] data, String mime) {
+            if (attachFails) throw new IllegalStateException("upload refused");
+            attachments++;
+        }
         public void ping() { }
         public String compare(sdlc.workflow.Wiki.Page p, int from) { return p.url() + "?compare=" + from + ".." + p.version(); }
 

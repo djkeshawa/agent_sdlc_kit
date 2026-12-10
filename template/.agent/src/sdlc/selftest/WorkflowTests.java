@@ -82,6 +82,25 @@ final class WorkflowTests {
             wiki.edit(nine, "<p>edited in the wiki</p>", "dev");
             check("republish: after an edit in the wiki the same draft is published again", w.docs.publish("PROJ-9", "lld", again) == 0
                     && wiki.page(nine).version() == 5 && !wiki.page(nine).storage().contains("edited in the wiki"));
+            Files.write(again.resolveSibling("flow.png"), new byte[] {1, 2, 3});
+            Files.writeString(again, Files.readString(again) + "\n![flow](flow.png)\n");
+            wiki.attachFails = true;
+            w.docs.publish("PROJ-9", "lld", again);
+            wiki.attachFails = false;
+            check("republish: a picture that could not be uploaded is tried again with the same draft, and makes no new version",
+                    wiki.page(nine).version() == 6 && w.docs.publish("PROJ-9", "lld", again) == 0 && wiki.page(nine).version() == 6 && wiki.attachments == 1);
+            check("republish: a picture that was uploaded is not sent again", w.docs.publish("PROJ-9", "lld", again) == 0 && wiki.attachments == 1);
+            Config gated = Ctx.cfg;
+            Ctx.cfg = Config.parse(rules + "  lld: off\n");
+            try {
+                Fakes.Tracker down = new Fakes.Tracker();
+                down.down = true;
+                Files.writeString(again, Files.readString(again).replace("day 33", "day 34"));
+                check("republish: with the gate off, publishing reads no comment from the tracker",
+                        new Workflow(down, wiki, said).docs.publish("PROJ-9", "lld", again) == 0 && wiki.page(nine).version() == 7);
+            } finally {
+                Ctx.cfg = gated;
+            }
             String line = Approvals.line("PROJ-7", "lld", wiki.page(page));
             tracker.say("PROJ-7", line, "dev", false);
             check("offline: a non-approver does not count", String.join(" ", w.approvals.check("PROJ-7", "lld").reasons()).contains("not in gates.approvers"));

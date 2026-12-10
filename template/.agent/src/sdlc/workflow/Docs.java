@@ -230,32 +230,25 @@ public final class Docs {
         Map<String, Object> last = Store.read(record);
         Wiki.Ref now = w.wiki.byTitle(space, title);
         if (now != null && sent.equals(last.get("sent")) && now.id().equals(String.valueOf(last.get("id"))) && sameVersion(now.version(), last.get("version"))) {
+            // A picture that could not be uploaded last time is tried again: an upload makes no new version of the page.
+            if ("false".equals(String.valueOf(last.get("attached"))) && attach(now.id(), file, c.images())) {
+                last.put("attached", true);
+                Store.write(record, last);
+            }
             w.console.out(label(type) + " v" + now.version() + " is unchanged, so nothing was published and an approval of this version still counts: " + now.url());
             return 0;
         }
         Wiki.Page page = w.wiki.publish(space, Ctx.cfg.str("confluence.publish." + type + ".parentId"), title, c.storage());
-        Path draftDir = file.toAbsolutePath().normalize().getParent();
-        for (String img : c.images()) {
-            Path p = attachable(draftDir, img);
-            if (p == null) {
-                w.console.err("[sdlc] not uploading " + img + ": only image files (png, jpg, gif, svg) inside the draft's folder are attached.");
-                continue;
-            }
-            try {
-                w.wiki.attach(page.id(), sdlc.util.Fs.name(p), Files.readAllBytes(p), mime(img));
-            } catch (RuntimeException e) {
-                w.console.err("[sdlc] could not attach " + img + " (" + e.getMessage() + "); the page has the list version.");
-            }
-        }
-        Store.write(record, Store.map("id", page.id(), "version", page.version(), "url", page.url(), "title", title, "sent", sent));
+        boolean attached = attach(page.id(), file, c.images());
+        Store.write(record, Store.map("id", page.id(), "version", page.version(), "url", page.url(), "title", title, "sent", sent, "attached", attached));
         String line = Approvals.line(key, type, w.wiki.page(page.id()));
         w.console.out("Published " + label(type) + " v" + page.version() + ": " + page.url());
-        Approvals.Earlier was = w.approvals.earlier(key, type, page);
-        String link = was == null ? "" : w.wiki.compare(page, was.version());
-        String since = was == null ? "" : "v" + was.version() + " was approved by " + was.by() + "; the page history shows what changed since then"
-                + (link.isEmpty() ? "" : ": " + link) + ".";
         String gate = Ctx.cfg.str("gates." + type, "required");
         if (!gate.equals("off")) {
+            Approvals.Earlier was = w.approvals.earlier(key, type, page);
+            String link = was == null ? "" : w.wiki.compare(page, was.version());
+            String since = was == null ? "" : "v" + was.version() + " was approved by " + was.by() + "; the page history shows what changed since then"
+                    + (link.isEmpty() ? "" : ": " + link) + ".";
             w.issues.comment(key, Approvals.BOT_MARK + " " + label(type) + " v" + page.version() + " published: [" + title + "|" + page.url() + "]\n"
                     + (since.isEmpty() ? "" : since + "\n")
                     + "Approver: review the page (edit it in Confluence if needed, then ask for a new approval line), and approve this exact version by posting this line as a NEW comment:\n{noformat}" + line + "{noformat}", false);
@@ -264,6 +257,26 @@ public final class Docs {
             w.console.out("A comment with the line was added to " + key + " for the approver. Any later page edit needs a new approval.");
         }
         return 0;
+    }
+
+    /** Uploads the draft's pictures to the page. False when an upload failed, so that a later publish of the same draft tries again. */
+    private boolean attach(String pageId, Path file, List<String> images) throws IOException {
+        Path draftDir = file.toAbsolutePath().normalize().getParent();
+        boolean all = true;
+        for (String img : images) {
+            Path p = attachable(draftDir, img);
+            if (p == null) {
+                w.console.err("[sdlc] not uploading " + img + ": only image files (png, jpg, gif, svg) inside the draft's folder are attached.");
+                continue;
+            }
+            try {
+                w.wiki.attach(pageId, sdlc.util.Fs.name(p), Files.readAllBytes(p), mime(img));
+            } catch (RuntimeException e) {
+                w.console.err("[sdlc] could not attach " + img + " (" + e.getMessage() + "); the page has the list version.");
+                all = false;
+            }
+        }
+        return all;
     }
 
     private static boolean sameVersion(String now, Object recorded) {
