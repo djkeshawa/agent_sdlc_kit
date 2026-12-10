@@ -56,6 +56,7 @@ final class ConfigApplyTests {
             folders(repo);
             claudeMd(repo);
             applied(repo);
+            chats();
         } finally {
             System.setOut(out);
             Ctx.root = savedRoot;
@@ -345,6 +346,17 @@ final class ConfigApplyTests {
         check("config apply: with Copilot only, no name becomes a path, and an agent's own name is left as Copilot takes it", refusal(Setup::configApply) == null);
         Ctx.cfg = Config.parse(YML);
         write(repo, AGENT_FILE, agent("helper", "'Helps.'"));
+    }
+
+    // setup and doctor tell where to type /analyse: in the chat of each tool that sdlc.yml names, not always Copilot Chat.
+    private static void chats() {
+        Ctx.cfg = Config.parse("stack: java-maven\ntools: [claude]\n");
+        check("setup and doctor: with tools [claude], /analyse is typed in Claude Code", Setup.chats().equals("Claude Code"));
+        Ctx.cfg = Config.parse("stack: java-maven\ntools: [copilot, claude, codex]\n");
+        check("setup and doctor: with three tools, each chat is named", Setup.chats().equals("Copilot Chat or Claude Code or Codex"));
+        Ctx.cfg = Config.parse("stack: java-maven\n");
+        check("setup and doctor: with no tools line, the default [copilot] names Copilot Chat", Setup.chats().equals("Copilot Chat"));
+        Ctx.cfg = Config.parse(YML);
     }
 
     // The source is refused with one line that names the file, the field and the value, and no file of the repository changes.

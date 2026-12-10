@@ -64,9 +64,24 @@ public final class Setup {
                   1. Fill in .agent/local.env (tokens) and .agent/sdlc.yml (Jira, Confluence, CI)
                   2. java .agent/Sdlc.java doctor          check every connection
                   3. Open the folder in VS Code, run the hook test (docs/02-setup.md, step 8)
-                  4. In Copilot Chat: /analyse              learn this codebase once
-                  5. Commit on a branch: git switch -c chore/<KEY>-agent-kit""");
+                  4. In %s: /analyse   learn this codebase once
+                  5. Commit on a branch: git switch -c chore/<KEY>-agent-kit""".formatted(chats()));
         return self;
+    }
+
+    // Where a person types /analyse: the chat of each tool that `tools:` in sdlc.yml names.
+    public static String chats() {
+        List<String> names = new ArrayList<>();
+        for (String t : Ctx.cfg.list("tools")) {
+            String name = switch (t) {
+                case "copilot" -> "Copilot Chat";
+                case "claude" -> "Claude Code";
+                case "codex" -> "Codex";
+                default -> "";
+            };
+            if (!name.isEmpty() && !names.contains(name)) names.add(name);
+        }
+        return names.isEmpty() ? "your coding agent" : String.join(" or ", names);
     }
 
     private static void addLines(Path file, List<String> lines) throws IOException {
@@ -250,7 +265,7 @@ public final class Setup {
                 return "token valid";
             });
         }
-        bad += line("project profile (" + Ctx.cfg.str("analyse.output") + ")", Files.exists(Ctx.root.resolve(Ctx.cfg.str("analyse.output"))), "run /analyse in Copilot Chat once");
+        bad += line("project profile (" + Ctx.cfg.str("analyse.output") + ")", Files.exists(Ctx.root.resolve(Ctx.cfg.str("analyse.output"))), "run /analyse in " + chats() + " once");
         System.out.println(bad == 0 ? "\nAll good." : "\n" + bad + " problem(s). See the troubleshooting guide.");
         return bad == 0 ? 0 : 1;
     }
