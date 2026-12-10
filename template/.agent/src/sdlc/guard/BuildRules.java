@@ -85,7 +85,7 @@ final class BuildRules {
             java.nio.file.Path sources = task == null ? null : g.root.resolve(".sdlc").resolve(task.story()).resolve("sources");
             if (sources != null && java.nio.file.Files.isDirectory(sources)) {
                 try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.list(sources)) {
-                    for (java.nio.file.Path f : files.filter(f -> f.getFileName().toString().startsWith("lld")).toList()) {
+                    for (java.nio.file.Path f : files.filter(f -> String.valueOf(f.getFileName()).startsWith("lld")).toList()) {
                         java.util.regex.Matcher m = java.util.regex.Pattern.compile("`(@?[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?)(@[^`\\s]*)?`").matcher(java.nio.file.Files.readString(f));
                         while (m.find()) sb.append(m.group(1)).append('\n');
                     }
