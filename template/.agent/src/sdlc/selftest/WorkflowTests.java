@@ -82,6 +82,21 @@ final class WorkflowTests {
                     && tracker.descriptions.get(t1).contains("* Given the policy source, then it has no node: import (TS-25)\n"));
             expect("offline: edit inside the started task's scope", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/refund/Policy.java\"}"), Decision.Kind.ALLOW);
             expect("offline: edit in the other task's scope", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/api/Api.java\"}"), Decision.Kind.DENY);
+            // T15: starting the next task while an earlier one has fewer review rounds than loops.review.min warns (no refusal; the PR gate refuses later)
+            check("offline: task start of the first task warns of no earlier task", said.out.stream().noneMatch(l -> l.contains("review round")));
+            java.util.Map<String, Object> state = sdlc.core.Work.state("PROJ-7");
+            java.util.Map<String, Object> first = sdlc.core.Work.taskState(state, t1);
+            first.put("status", "approved");
+            sdlc.core.Work.list(first, "reviews").add(Store.map("round", 1, "verdict", "APPROVE", "commit", "abc1234"));
+            sdlc.core.Work.save("PROJ-7", state);
+            said.out.clear();
+            check("offline: task start of the next task while an earlier one has too few review rounds starts it, with a warning",
+                    w.tasks.start(t2) == 0 && said.out.stream().filter(l -> l.contains("WARNING") && l.contains(t1 + " [T1] has 1 of 2 review rounds")).count() == 1);
+            state = sdlc.core.Work.state("PROJ-7");
+            sdlc.core.Work.list(sdlc.core.Work.taskState(state, t1), "reviews").add(Store.map("round", 2, "verdict", "APPROVE", "commit", "abc1235"));
+            sdlc.core.Work.save("PROJ-7", state);
+            said.out.clear();
+            check("offline: no warning once the earlier task has its review rounds", w.tasks.start(t2) == 0 && said.out.stream().noneMatch(l -> l.contains("review round")));
             wiki.edit(page, "<p>changed after the tasks were created</p>", "dev");
             check("offline: task start refused once the LLD changed", w.tasks.start(t1) == 1);
             Store.write(Ctx.work("current.json"), Store.map());

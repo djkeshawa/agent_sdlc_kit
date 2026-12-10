@@ -262,7 +262,22 @@ public final class Tasks {
         w.console.out("Acceptance criteria:\n  - " + String.join("\n  - ", Work.strings(t.get("acceptance"))));
         if (!Work.strings(t.get("scenarios")).isEmpty()) w.console.out("Test scenarios to link in " + Ctx.rel(Trace.linksFile(story)) + ": " + Work.strings(t.get("scenarios")));
         if (!time.line().isEmpty()) w.console.out(time.line());
+        String unreviewed = fewReviews(state, taskKey);
+        if (!unreviewed.isEmpty()) w.console.out(unreviewed);
         return 0;
+    }
+
+    // A warning, no refusal: the tasks started before this one that have fewer review rounds than loops.review.min (the PR gate refuses them later).
+    private static String fewReviews(Map<String, Object> state, String taskKey) {
+        int min = Ctx.cfg.num("loops.review.min", 2);
+        List<String> few = new ArrayList<>();
+        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
+            Map<String, Object> other = Json.obj(e.getValue());
+            if (e.getKey().equals(taskKey) || !List.of("started", "approved").contains(Work.str(other.get("status")))) continue;
+            int rounds = Work.list(other, "reviews").size();
+            if (rounds < min) few.add(e.getKey() + " [" + Work.str(other.get("id")) + "] has " + rounds + " of " + min + " review rounds");
+        }
+        return few.isEmpty() ? "" : "WARNING: " + String.join(", ", few) + " (loops.review.min): review it again before the pull request, which needs them.";
     }
 
     static String storyOf(String taskKey) {
