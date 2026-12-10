@@ -304,8 +304,8 @@ final class NameRules {
     }
 
     // Formatters and fixers that, given no file, change those below the folder they run in.
-    static boolean walksHere(String program, List<String> given) {
-        List<String> args = plain(given); // ruff format >/dev/null: /dev/null is where the output goes, not a file ruff is given
+    // args: without redirections (ruff 2>/dev/null format)
+    static boolean walksHere(String program, List<String> args) {
         String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
         java.util.function.Predicate<String> has = o -> args.stream().anyMatch(a -> a.equals(o) || a.startsWith(o + "="));
         return switch (program) {

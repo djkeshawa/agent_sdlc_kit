@@ -596,10 +596,12 @@ public final class ShellRules {
         boolean absolute = pattern.startsWith("/");
         Path start;
         try {
-            start = absolute ? Path.of("/") : g.folders.base();
+            Path base = g.folders.base();
+            start = absolute ? base.getRoot() : base;
         } catch (RuntimeException e) {
             return List.of();
         }
+        if (start == null) return List.of();
         String[] parts = pattern.split("/", -1);
         List<Map.Entry<Path, String>> at = new ArrayList<>(List.of(Map.entry(start, absolute ? "/" : "")));
         for (int k = 0; k < parts.length; k++) {
@@ -621,7 +623,7 @@ public final class ShellRules {
                 if (!Files.isDirectory(e.getKey())) continue;
                 try (java.util.stream.Stream<Path> list = Files.list(e.getKey())) {
                     for (Path p : (Iterable<Path>) list::iterator) {
-                        String name = p.getFileName().toString();
+                        String name = String.valueOf(p.getFileName());
                         if (name.startsWith(".") && !part.startsWith(".")) continue;
                         if (match.matcher(name).matches()) next.add(Map.entry(p, join + name));
                         if (next.size() > MAX_FILLED) return null;
