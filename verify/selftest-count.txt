@@ -21,6 +21,9 @@
 # Main at pull request 50 counted 4579 not as root (the floor was not raised then). Then 15 of
 # one review per story, a finding that blocks only when reproduced, and loops.review.each:
 # 4594 not as root, so the floor is 4591.
+# Then 10 more of that pull request (52) and 37 of the agent's scratch folder (53: the must-pass
+# entries, the record of a script run, a redirect onto the script, a copy that cannot be kept):
+# 4641 not as root, so the floor is 4638.
 #
 # One line with digits only follows.
-4591
+4638
