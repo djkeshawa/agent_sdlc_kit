@@ -11,7 +11,8 @@ import java.util.Set;
 // commands with quoting of their own. A quote in a comment or in a here-document then shifts nothing, and what $(...) runs is read.
 // Where bash itself reads a construct in a way that depends on its version, the reading says so (unsure), and the guard refuses.
 public final class BashReading {
-    public record Result(List<List<String>> commands, List<String> substitutions, String unsure, List<Fed> fed, List<ShellWords.Link> links) {}
+    // globs: the words whose *, ? or [ the shell left unquoted, which it fills in with the names of files that match.
+    public record Result(List<List<String>> commands, List<String> substitutions, String unsure, List<Fed> fed, List<ShellWords.Link> links, Set<String> globs) {}
 
     // The text of a here-document, the command it is given to, and the commands that command pipes into, in order (an empty
     // one: a pipe the line does not finish).
@@ -34,6 +35,14 @@ public final class BashReading {
     private List<String> words = new ArrayList<>();
     private final StringBuilder w = new StringBuilder();
     private boolean inWord;
+    // whether a quote or a backslash took part in the word: such a word is no descriptor number before a redirection ("1">x)
+    private boolean quotedWord;
+    // The signs bash expands in a word when they stand unquoted: { } and , of a brace expansion, and *, ? and [ of a pattern. The
+    // word holds them as these marks until it ends, so that a quoted or escaped sign stays a plain one.
+    private static final char OPEN = '\uE000', CLOSE = '\uE001', COMMA = '\uE002', STAR = '\uE003', QUESTION = '\uE004', BRACKET = '\uE005';
+    private static final String SIGNS = "{},*?[", MARKS = "" + OPEN + CLOSE + COMMA + STAR + QUESTION + BRACKET;
+    private static final int MAX_WORDS = 1000;
+    private Set<String> globs = new java.util.LinkedHashSet<>();
     // where each command of out stands (shared with the readings of $(...), which start a level deeper)
     private List<ShellWords.Link> links = new ArrayList<>();
     private int base, open;
@@ -53,7 +62,7 @@ public final class BashReading {
     public static Result read(String line) {
         BashReading r = new BashReading(line, 0, 0, new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), Collections.newSetFromMap(new IdentityHashMap<>()), new int[1]);
         r.list(false);
-        return new Result(r.out, r.subs, r.unsure, r.fed, r.links);
+        return new Result(r.out, r.subs, r.unsure, r.fed, r.links, r.globs);
     }
 
     // Commands up to the end, or up to the ) that closes a $( when closing is set. True when that ) was met.
@@ -67,10 +76,12 @@ public final class BashReading {
             } else if (c == '\\') {
                 w.append(next == 0 ? '\\' : next);
                 inWord = true;
+                quotedWord = true;
                 i += next == 0 ? 1 : 2;
             } else if (c == '#' && !inWord) {
                 while (i < s.length() && s.charAt(i) != '\n') i++;
             } else if (c == '\'') {
+                quotedWord = true;
                 int end = s.indexOf('\'', i + 1);
                 if (end < 0) {
                     w.append(c);
@@ -83,8 +94,10 @@ public final class BashReading {
             } else if (c == '$' && next == '\'') {
                 i = Math.min(s.length(), ShellWords.ansiC(s, i + 2, w) + 1);
                 inWord = true;
+                quotedWord = true;
             } else if (c == '"' || c == '$' && next == '"') {
                 if (c == '$') i++;
+                quotedWord = true;
                 quoted(false);
             } else if (c == '`') {
                 backtick();
@@ -131,7 +144,8 @@ public final class BashReading {
                 flush();
                 i++;
             } else {
-                w.append(c);
+                int sign = SIGNS.indexOf(c);
+                w.append(sign >= 0 ? MARKS.charAt(sign) : c);
                 inWord = true;
                 i++;
             }
@@ -142,8 +156,14 @@ public final class BashReading {
 
     private void redirect(char c, char next) {
         String fd = "";
-        if (inWord && !w.isEmpty() && w.chars().allMatch(d -> d >= '0' && d <= '9')) {
+        String named = w.toString();
+        if (inWord && !quotedWord && !w.isEmpty() && w.chars().allMatch(d -> d >= '0' && d <= '9')) {
             fd = w.toString();
+            w.setLength(0);
+            inWord = false;
+        } else if (inWord && !quotedWord && named.length() > 2 && named.charAt(0) == OPEN && named.charAt(named.length() - 1) == CLOSE
+                && named.substring(1, named.length() - 1).matches("[A-Za-z_][A-Za-z0-9_]*")) {
+            fd = "10"; // {name}>file: bash opens a descriptor of 10 or more and keeps its number in name
             w.setLength(0);
             inWord = false;
         }
@@ -161,12 +181,15 @@ public final class BashReading {
                 boolean tabs = i < s.length() && s.charAt(i) == '-';
                 if (tabs) i++;
                 heredoc(tabs);
-            } else if (next == '>') {
-                words.add(fd + ">");
+            } else if (next == '>') { // N<> FILE: opens FILE to read and write (made when missing)
+                words.add(fd + "<>");
                 i += 2;
-            } else if (next == '&') {
+            } else if (next == '&') { // N<&M: N reads what M holds, which ShellRules cannot see
                 i += 2;
+                int from = i;
                 while (i < s.length() && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '-')) i++;
+                words.add(fd + "<&");
+                words.add(s.substring(from, i));
             } else { // < FILE: the command reads FILE; the word after it is no word of the command's own
                 words.add(fd + "<");
                 i++;
@@ -492,15 +515,100 @@ public final class BashReading {
 
     private void flush() {
         if (inWord) {
-            String word = w.toString();
+            String marked = w.toString();
+            String word = plain(marked);
             if (depth > 0 && words.isEmpty() && word.equals("case")) {
                 unsure("a case statement inside $(...) or `...` ends its patterns with ), which shells read in different ways. Write it in plain steps.");
             }
-            words.add(word);
+            // a NAME=value word sets a name: bash expands no braces in it
+            boolean assignment = words.isEmpty() && word.matches("(?s)^[A-Za-z_][A-Za-z0-9_]*=.*");
+            List<String> expanded = marked.indexOf(OPEN) >= 0 && !assignment ? braces(marked) : List.of(marked);
+            if (expanded == null) {
+                unsure("a brace expansion makes more than " + MAX_WORDS + " words. Name the files or run it in parts.");
+                expanded = List.of(marked);
+            }
+            for (String e : expanded) {
+                String plain = plain(e);
+                if (plain.isEmpty() && !quotedWord && expanded.size() > 1) continue; // {-f,}: bash drops the empty word
+                if (!assignment && (e.indexOf(STAR) >= 0 || e.indexOf(QUESTION) >= 0 || e.indexOf(BRACKET) >= 0)) globs.add(plain);
+                words.add(plain);
+            }
         }
         w.setLength(0);
         inWord = false;
+        quotedWord = false;
     }
+
+    private static String plain(String marked) {
+        StringBuilder out = new StringBuilder(marked.length());
+        for (char c : marked.toCharArray()) {
+            int m = MARKS.indexOf(c);
+            out.append(m >= 0 ? SIGNS.charAt(m) : c);
+        }
+        return out.toString();
+    }
+
+    // Bash's brace expansion of a marked word: a{b,c}d is abd and acd, {1..3} and {a..c} are sequences, braces nest, and a brace
+    // with neither a comma nor a sequence inside it is a plain sign ({}, {v}). Null: more than MAX_WORDS words.
+    private static List<String> braces(String marked) {
+        List<String> out = new ArrayList<>();
+        return expand(marked, out) ? out : null;
+    }
+
+    private static boolean expand(String word, List<String> out) {
+        for (int o = word.indexOf(OPEN); o >= 0; o = word.indexOf(OPEN, o + 1)) {
+            int level = 0, close = -1;
+            List<Integer> commas = new ArrayList<>();
+            for (int k = o + 1; k < word.length() && close < 0; k++) {
+                char c = word.charAt(k);
+                if (c == OPEN) level++;
+                else if (c == CLOSE && level > 0) level--;
+                else if (c == CLOSE) close = k;
+                else if (c == COMMA && level == 0) commas.add(k);
+            }
+            if (close < 0) break;
+            List<String> alternatives = new ArrayList<>();
+            if (!commas.isEmpty()) {
+                int from = o + 1;
+                for (int k : commas) {
+                    alternatives.add(word.substring(from, k));
+                    from = k + 1;
+                }
+                alternatives.add(word.substring(from, close));
+            } else {
+                alternatives = sequence(word.substring(o + 1, close));
+                if (alternatives == null) continue;
+            }
+            String prefix = word.substring(0, o), suffix = word.substring(close + 1);
+            for (String a : alternatives) if (!expand(prefix + a + suffix, out)) return false;
+            return true;
+        }
+        out.add(word);
+        return out.size() <= MAX_WORDS;
+    }
+
+    // {1..5}, {5..1..2}, {a..e}: the words of a sequence; null when the text is none
+    private static List<String> sequence(String inside) {
+        java.util.regex.Matcher m = SEQUENCE.matcher(inside);
+        if (!m.matches()) return null;
+        boolean numbers = m.group(1).length() > 1 || Character.isDigit(m.group(1).charAt(0));
+        if (numbers != (m.group(2).length() > 1 || Character.isDigit(m.group(2).charAt(0)))) return null;
+        long a, b, step;
+        try {
+            a = numbers ? Long.parseLong(m.group(1)) : m.group(1).charAt(0);
+            b = numbers ? Long.parseLong(m.group(2)) : m.group(2).charAt(0);
+            step = m.group(4) == null ? 1 : Math.max(1, Math.abs(Long.parseLong(m.group(4))));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        List<String> out = new ArrayList<>();
+        for (long v = a; (a <= b ? v <= b : v >= b) && out.size() <= MAX_WORDS; v += a <= b ? step : -step) {
+            out.add(numbers ? Long.toString(v) : String.valueOf((char) v));
+        }
+        return out;
+    }
+
+    private static final java.util.regex.Pattern SEQUENCE = java.util.regex.Pattern.compile("^(-?[0-9]+|[A-Za-z])\\.\\.(-?[0-9]+|[A-Za-z])(\\.\\.(-?[0-9]+))?$");
 
     private void endCommand(String after) {
         flush();
@@ -515,6 +623,7 @@ public final class BashReading {
     // A reading of $(...), `...` or a here-document's text inside this one: its commands go to the same lists, a level deeper.
     private BashReading inner(BashReading r) {
         r.links = links;
+        r.globs = globs;
         r.base = base + open + 1;
         r.opens = true;
         return r;

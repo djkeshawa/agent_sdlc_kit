@@ -143,7 +143,7 @@ final class NameRules {
         boolean task = g.task() != null;
         if (c.name().equals("javac") && c.args().stream().anyMatch(a -> Set.of("-d", "--directory").contains(a))) return null;
         String program = c.name();
-        List<String> args = c.args();
+        List<String> args = plain(c.args()); // ruff 2>/dev/null format: a redirection is no word of the program's
         // python -m black is black
         if ((program.equals("python") || program.equals("python3")) && args.size() >= 2 && args.get(0).equals("-m")) {
             program = args.get(1);
@@ -159,7 +159,7 @@ final class NameRules {
             words.remove(c.cmd());
         }
         // a formatter run without a file changes those below the folder it runs in (ruff format, cargo fmt, go fmt)
-        if (walksHere(program, args) && words.stream().noneMatch(this::exists)) words.add(".");
+        if (walksHere(program, args) && plain(args).stream().noneMatch(this::exists)) words.add(".");
         // a word with blanks may be a program's own command (sqlite3 x.db '.output FILE'): its parts that hold a / are read instead
         for (String w : List.copyOf(words)) {
             if (!w.matches("(?s).*\\s.*")) continue;
@@ -304,7 +304,8 @@ final class NameRules {
     }
 
     // Formatters and fixers that, given no file, change those below the folder they run in.
-    static boolean walksHere(String program, List<String> args) {
+    static boolean walksHere(String program, List<String> given) {
+        List<String> args = plain(given); // ruff format >/dev/null: /dev/null is where the output goes, not a file ruff is given
         String sub = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
         java.util.function.Predicate<String> has = o -> args.stream().anyMatch(a -> a.equals(o) || a.startsWith(o + "="));
         return switch (program) {

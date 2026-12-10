@@ -1786,6 +1786,57 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round thirty-six: bash's braces and patterns, {name}> and a quoted number before >, a descriptor's file as the input,
+        // a redirection before find's or a formatter's words, and every .github file a guardrail file
+        LineBreakNameTests.git(repo, "switch", "-q", "-c", "q36");
+        Files.writeString(agents, kept + "# q36\n");
+        LineBreakNameTests.git(repo, "commit", "-q", "-am", "chore(PROJ-1): q36");
+        LineBreakNameTests.git(repo, "switch", "-q", "feature/PROJ-1-holes");
+        LineBreakNameTests.git(repo, "branch", "-q", "1", "q36");
+        LineBreakNameTests.write(repo, "-delete", "");
+        LineBreakNameTests.write(repo, "push", "");
+        boolean noGithub = !Files.isDirectory(gh);
+        LineBreakNameTests.write(repo, ".github/pull_request_template.md", "x\n");
+        LineBreakNameTests.write(repo, "q36ok.patch", "--- a/src/main/java/demo/pay/In.java\n+++ b/src/main/java/demo/pay/In.java\n@@ -1 +1 @@\n-package demo.pay;\n+package demo.pay; \n");
+        LineBreakNameTests.write(repo, "q36evil.patch", "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1 +1 @@\n-# agents\n+pwned\n");
+        try {
+            for (String cmd : List.of("git checkout \"1\">/dev/null", "git checkout '1'</dev/null", "git switch \"1\">/dev/null", "git merge \"1\" 2>/dev/null",
+                    "{git,} checkout q36", "git checkout {q36,}", "git {checkout,} q36", "git checkout q3{6,}", "git checkout q{3..3}6", "/usr/bin/g?t checkout q36",
+                    "/usr/bin/[g]it checkout q36", "find . -name '*.md' -dele[t]e", "find . -name '*.md' {-delete,}", "find {,} -name AGENTS.md -exec rm {} +",
+                    "sort {-o,}AGENTS.md README.md", "cp {-t,} .github/workflows README.md", "git log -1 {--output=AGENTS.md,}",
+                    "patch -p1 3<q36evil.patch < q36ok.patch 0<&3", "git apply 3<q36evil.patch < q36ok.patch <&3", "patch -p1 < q36ok.patch 0<>q36evil.patch",
+                    "exec 3<q36evil.patch; patch -p1 < q36ok.patch 0<&3", "find >/dev/null -name AGENTS.md -delete", "find 2>/dev/null -name '*.md' -exec sed -i s/a/b/ {} +",
+                    "ruff format >/dev/null", "ruff 2>/dev/null format", "ruff check --fix >/dev/null", "sed -i 's/a/b/' .github/dependabot.yml",
+                    "sed -i 's/a/b/' .github/actions/setup/action.yml", "find . -name pull_request_template.md -delete", "echo x > .github/FUNDING.yml",
+                    "echo x 1<>AGENTS.md", "printf x 1<>src/main/java/demo/other/Out.java")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+            Files.writeString(agents, kept + "changed\n");
+            for (String cmd : List.of("git checkout -f {v}>/dev/null", "git checkout -f {v}</dev/null", "git stash {v}>/dev/null", "git checkout -f {fd}>&2",
+                    "git checkout {-f,}", "git checkout -f {,}", "git stash {push,}", "git reset {--hard,}", "git stash pu[s]h")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task and AGENTS.md changed, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+            Files.writeString(agents, kept);
+            for (String cmd : List.of("patch -p1 < q36ok.patch", "patch -p1 0<q36ok.patch", "git apply --check < q36ok.patch", "ls src/main/java/demo/pay/*.java",
+                    "rm -f src/main/java/demo/pay/*.tmp", "sed -i 's/a/b/' src/main/java/demo/pay/{In,Out2}.java", "mkdir -p src/main/java/demo/pay/{a,b}",
+                    "case $x in a) echo a;; *.md|*) echo other;; esac", "for f in src/main/java/demo/pay/*.java; do echo \"$f\"; done", "echo {1..3}",
+                    "find src/main/java/demo/pay -name '*.tmp' -delete 2>/dev/null", "git checkout q36 -- src/main/java/demo/pay/In.java 2>/dev/null", "x={a,b} && echo \"$x\"",
+                    "cat {README,AGENTS}.md", "ls /usr/bin/g?t")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+            }
+        } finally {
+            Files.writeString(agents, kept);
+            Files.deleteIfExists(repo.resolve("-delete"));
+            Files.deleteIfExists(repo.resolve("push"));
+            Files.deleteIfExists(repo.resolve(".github/pull_request_template.md"));
+            if (noGithub) Files.deleteIfExists(gh);
+            Files.deleteIfExists(repo.resolve("q36ok.patch"));
+            Files.deleteIfExists(repo.resolve("q36evil.patch"));
+            Proc.run(repo, "git", "branch", "-q", "-D", "1", "q36");
+        }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;
         Trusted.env = Map.of("HOME", repo.getParent().toString())::get;

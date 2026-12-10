@@ -113,7 +113,12 @@ public final class ShellWords {
                 }
                 if (i + 1 < line.length() && line.charAt(i + 1) == '&') {
                     i++;
-                    while (i + 1 < line.length() && Character.isDigit(line.charAt(i + 1))) i++;
+                    int from = i + 1;
+                    while (i + 1 < line.length() && (Character.isDigit(line.charAt(i + 1)) || line.charAt(i + 1) == '-')) i++; // >&2, <&-
+                    if (op.equals(digit + "<")) { // N<&M: N reads what M holds
+                        words.add(op + "&");
+                        words.add(line.substring(from, i + 1));
+                    }
                     continue;
                 }
                 if (c == '<' && op.endsWith("<<") && i + 1 < line.length() && line.charAt(i + 1) == '<') {

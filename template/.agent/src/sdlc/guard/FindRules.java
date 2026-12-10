@@ -42,7 +42,8 @@ final class FindRules {
 
     Decision check(ShellCommand c) {
         if (!c.name().equals("find")) return null;
-        List<String> args = c.args();
+        // find >/dev/null -name x -delete starts at .: a redirection's file is no folder find is given
+        List<String> args = c.plainArgs();
         int k = 0;
         boolean follow = false;
         while (k < args.size() && args.get(k).matches("^-([HLP]+|D|O\\d*)$")) {

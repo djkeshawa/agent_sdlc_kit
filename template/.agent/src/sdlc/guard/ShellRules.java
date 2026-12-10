@@ -1,5 +1,6 @@
 package sdlc.guard;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -90,6 +91,9 @@ public final class ShellRules {
     private final List<ShellRule> rules;
     private int depth;
     private boolean naming = true;
+    // the words of the line being read whose *, ? or [ bash leaves unquoted, and whether such words are being filled in now
+    private Set<String> globs = Set.of();
+    private boolean filling, caseLine;
     private Map<List<String>, Decision> seen;
     private static final int MAX_NESTING = 12;
 
@@ -138,6 +142,17 @@ public final class ShellRules {
     }
 
     private Decision line(String line) {
+        Set<String> outer = globs;
+        boolean outerCase = caseLine;
+        try {
+            return lineRead(line);
+        } finally {
+            globs = outer;
+            caseLine = outerCase;
+        }
+    }
+
+    private Decision lineRead(String line) {
         if (line.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
@@ -146,6 +161,9 @@ public final class ShellRules {
         // there no longer hides the lines after it. Each reading is checked, so each only ever adds to what is refused; the name
         // rule reads the commands as bash reads them, as text that runs nothing names no file.
         BashReading.Result bash = BashReading.read(line);
+        globs = bash.globs();
+        // the patterns of a case statement (*) a|b) ...) read as commands of one word: bash fills none of them in
+        caseLine = bash.commands().stream().anyMatch(c -> !c.isEmpty() && c.get(0).equals("case"));
         boolean naming = this.naming;
         Decision result;
         try {
@@ -530,12 +548,125 @@ public final class ShellRules {
         return result;
     }
 
-    private static final Pattern INPUT = Pattern.compile("^[0-9]*<(<<)?$");
+    private static final Pattern INPUT = Pattern.compile("^[0-9]*<(<<|&|>)?$");
 
     // `< FILE` and `<<< TEXT` are no words of the command: bash opens FILE for it to read, and feeds it TEXT. Read as words they
     // would pass for its operands (git checkout -f </dev/null is no checkout of a path). They are taken out before any rule reads
     // the command; FILE is checked as `cat FILE` is, and TEXT as the text of a here-document is.
     Decision command(List<String> given) {
+        // bash fills in an unquoted pattern with the names of the files that match it, in its own folder (/usr/bin/g?t is git,
+        // -dele[t]e beside a file named -delete is -delete): the command is checked with those names too
+        Decision filled = null;
+        if (!filling && !globs.isEmpty()) {
+            List<String> names = filledNames(given);
+            if (names == null) {
+                filled = Decision.ask("a pattern of the line names more than " + MAX_FILLED + " files, which the shell fills in and the guard does not read. Name fewer files.");
+            } else if (!names.equals(given)) {
+                filling = true;
+                try {
+                    filled = command(names);
+                } finally {
+                    filling = false;
+                }
+                if (filled.denied()) return filled;
+            }
+        }
+        Decision d = redirected(given);
+        return d.denied() || filled == null ? d : d.strictest(filled);
+    }
+
+    private static final int MAX_FILLED = 1000;
+
+    // The words with each unquoted pattern that matches files replaced by their names, sorted; a pattern that matches none
+    // stays as it is. Null: more than MAX_FILLED names.
+    private List<String> filledNames(List<String> words) {
+        if (caseLine && words.size() == 1) return words;
+        List<String> out = new ArrayList<>();
+        for (String w : words) {
+            List<String> names = globs.contains(w) && FileRules.isGlob(w) ? matching(w) : List.of();
+            if (names == null) return null;
+            if (names.isEmpty()) out.add(w);
+            else out.addAll(names);
+            if (out.size() > MAX_FILLED) return null;
+        }
+        return out;
+    }
+
+    private List<String> matching(String pattern) {
+        boolean absolute = pattern.startsWith("/");
+        Path start;
+        try {
+            start = absolute ? Path.of("/") : g.folders.base();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+        String[] parts = pattern.split("/", -1);
+        List<Map.Entry<Path, String>> at = new ArrayList<>(List.of(Map.entry(start, absolute ? "/" : "")));
+        for (int k = 0; k < parts.length; k++) {
+            String part = parts[k];
+            boolean last = k == parts.length - 1;
+            if (part.isEmpty()) {
+                if (last && k > 0) at.removeIf(e -> !Files.isDirectory(e.getKey()));
+                continue;
+            }
+            List<Map.Entry<Path, String>> next = new ArrayList<>();
+            Pattern match = FileRules.isGlob(part) ? globPattern(part) : null;
+            for (Map.Entry<Path, String> e : at) {
+                String join = e.getValue().isEmpty() || e.getValue().endsWith("/") ? e.getValue() : e.getValue() + "/";
+                if (match == null) {
+                    Path p = e.getKey().resolve(part);
+                    if (Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) next.add(Map.entry(p, join + part));
+                    continue;
+                }
+                if (!Files.isDirectory(e.getKey())) continue;
+                try (java.util.stream.Stream<Path> list = Files.list(e.getKey())) {
+                    for (Path p : (Iterable<Path>) list::iterator) {
+                        String name = p.getFileName().toString();
+                        if (name.startsWith(".") && !part.startsWith(".")) continue;
+                        if (match.matcher(name).matches()) next.add(Map.entry(p, join + name));
+                        if (next.size() > MAX_FILLED) return null;
+                    }
+                } catch (java.io.IOException | RuntimeException x) {
+                    // a folder the guard cannot list fills in nothing it can see
+                }
+            }
+            at = next;
+            if (at.isEmpty()) return List.of();
+        }
+        List<String> names = new ArrayList<>();
+        for (Map.Entry<Path, String> e : at) names.add(e.getValue() + (pattern.endsWith("/") ? "/" : ""));
+        java.util.Collections.sort(names);
+        return names;
+    }
+
+    // A part of a pattern as bash matches it: * any run, ? one sign, [...] one of a set ([!...] and [^...] none of it)
+    static Pattern globPattern(String part) {
+        StringBuilder re = new StringBuilder();
+        for (int k = 0; k < part.length(); k++) {
+            char c = part.charAt(k);
+            int close = c == '[' ? part.indexOf(']', k + 2) : -1;
+            if (c == '*') {
+                re.append(".*");
+            } else if (c == '?') {
+                re.append('.');
+            } else if (c == '[' && close > 0) {
+                String set = part.substring(k + 1, close);
+                boolean not = set.startsWith("!") || set.startsWith("^");
+                if (not) set = set.substring(1);
+                re.append('[').append(not ? "^" : "").append(set.replace("\\", "\\\\").replace("[", "\\[")).append(']');
+                k = close;
+            } else {
+                re.append(Pattern.quote(String.valueOf(c)));
+            }
+        }
+        try {
+            return Pattern.compile(re.toString(), Pattern.DOTALL);
+        } catch (java.util.regex.PatternSyntaxException e) {
+            return Pattern.compile(Pattern.quote(part));
+        }
+    }
+
+    private Decision redirected(List<String> given) {
         List<String> raw = new ArrayList<>(), files = new ArrayList<>(), texts = new ArrayList<>();
         String stdin = null;
         for (int k = 0; k < given.size(); k++) {
@@ -543,10 +674,17 @@ public final class ShellRules {
             if (!INPUT.matcher(w).matches()) {
                 raw.add(w);
             } else if (k + 1 < given.size()) {
-                String next = given.get(++k);
-                (w.endsWith("<<<") ? texts : files).add(next);
-                if (w.equals("<") || w.equals("0<")) stdin = next;
-                else if (w.matches("^0*<<<$")) stdin = null;
+                String next = given.get(++k), fd = w.replaceAll("[<>&]+$", "");
+                boolean input = fd.isEmpty() || fd.equals("0");
+                if (w.endsWith("<>")) { // N<> FILE opens FILE to write too: the write rules read it as N> FILE
+                    raw.add(fd + ">");
+                    raw.add(next);
+                } else if (!w.endsWith("<&")) {
+                    (w.endsWith("<<<") ? texts : files).add(next);
+                }
+                // what the command reads (the last of these redirections wins): FILE of < FILE; none the guard sees after
+                // <<<, <& (a descriptor's file) or <> (a file opened to write too)
+                if (input) stdin = w.equals(fd + "<") ? next : null;
             }
         }
         if (raw.size() == given.size()) return words(raw, null);

@@ -122,6 +122,7 @@ public final class Defaults {
               protected:
                 - .agent/**
                 - .githooks/**
+                - .github/**
                 - .github/hooks/**
                 - .github/agents/**
                 - .github/prompts/**
