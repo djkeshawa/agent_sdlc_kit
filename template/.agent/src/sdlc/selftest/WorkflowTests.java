@@ -197,6 +197,8 @@ final class WorkflowTests {
             String copy = Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md"));
             check("offline: the copy keeps a hold-out scenario's id and title, not its text (T17)", copy.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
                     && !copy.contains("30 days ago") && copy.contains("### TS-02 Refund on day 31 is refused") && copy.contains("Given an order paid 31 days ago"));
+            check("offline: docs pull says in its index that the hidden scenarios have no job to run them",
+                    Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/index.md")).contains("NOTE: 1 hold-out scenario(s) of PROJ-7 - Test scenarios are hidden here"));
             String got = sdlc.workflow.Docs.shown(wiki.page(td.id()), false);
             check("offline: confluence get prints a hold-out scenario's id and title, not its text", got.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
                     && !got.contains("30 days ago") && got.contains("Given an order paid 31 days ago"));

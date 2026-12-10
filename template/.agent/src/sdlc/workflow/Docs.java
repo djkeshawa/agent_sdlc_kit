@@ -117,8 +117,12 @@ public final class Docs {
             Path f = dir.resolve(name);
             String approval = d.ours() ? w.approvals.statusLine(d.key(), d.type()) : "";
             String md = Markdown.toMarkdown(p.storage());
-            // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only.
-            if (d.type().equals("testDesign")) md = Holdout.withoutHeldOut(md);
+            // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only,
+            // on every page, since a test design under another title is pulled as a related page.
+            int held = Holdout.count(md);
+            md = Holdout.withoutHeldOut(md);
+            if (held > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) index.append("- NOTE: ").append(held).append(" hold-out scenario(s) of ").append(p.title())
+                    .append(" are hidden here, and holdout.jenkinsJob is not set, so no job runs them: ask QE who does.\n");
             Store.writeText(f, "<!-- " + d.type() + " | " + p.title() + " | space " + p.space() + " | version " + p.version() + " | " + p.url() + " -->\n"
                     + (approval.isEmpty() ? "" : "<!-- " + approval + " -->\n") + "# " + p.title() + "\n\n" + md);
             counts.merge(d.type(), 1, Integer::sum);

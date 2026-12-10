@@ -149,7 +149,9 @@ public final class Gates {
     static String laterRound(Map<String, Object> state) {
         Map<String, Object> seenBy = null;
         List<String> fresh = new ArrayList<>();
-        Work.Task active = Ctx.cfg.str("loops.review.each", "story").equals("task") ? Work.currentTask() : null;
+        boolean perTask = Ctx.cfg.str("loops.review.each", "story").equals("task");
+        Work.Task active = perTask ? Work.currentTask() : null;
+        if (perTask && active == null) return "";
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             if (active != null && !active.key().equals(e.getKey())) continue;
             Map<String, Object> t = Json.obj(e.getValue());

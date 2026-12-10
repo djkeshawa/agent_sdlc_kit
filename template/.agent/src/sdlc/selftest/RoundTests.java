@@ -215,6 +215,9 @@ final class RoundTests {
             Work.taskState(perTask, "PROJ-32").put("reviews", new java.util.ArrayList<Object>(List.of(
                     Store.map("round", 1, "commit", newer.substring(0, 7), "verdict", "APPROVE", "file", "r32.md", "at", "2026-01-02T00:00:00Z"))));
             Work.save(each, perTask);
+            Work.setCurrent(each, "");
+            check("later round, a review per task: with no active task nothing is due", sdlc.workflow.Gates.summary(each).stream().noneMatch(l -> l.contains("Next review")));
+            Work.setCurrent(each, "PROJ-32");
             check("later round: a record from before the full commit id was kept is matched by its short commit",
                     sdlc.workflow.Gates.summary(each).stream().noneMatch(l -> l.contains("later round")));
         } finally {

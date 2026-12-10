@@ -83,6 +83,17 @@ public final class Holdout {
     // title, as the hold-out digest shows them); its text (level, steps, data) stays with QE. Its section ends at the next heading of its
     // own level or a higher one, so headings inside it go with it.
     public static String withoutHeldOut(String md) {
+        return strip(md, new int[1]);
+    }
+
+    /** How many scenarios withoutHeldOut hides: counted by the same sections, so the two never disagree. */
+    public static int count(String md) {
+        int[] hidden = new int[1];
+        strip(md, hidden);
+        return hidden[0];
+    }
+
+    private static String strip(String md, int[] hidden) {
         Matcher h = TS_SECTION.matcher(md);
         StringBuilder sb = new StringBuilder();
         int copied = 0, from = 0;
@@ -93,16 +104,9 @@ public final class Holdout {
             if (!marked(md.substring(h.end(), end))) continue;
             sb.append(md, copied, h.start()).append(h.group()).append("\n\n- Hold-out: text kept from the implementer\n\n");
             copied = from = end;
+            hidden[0]++;
         }
         return sb.append(md, copied, md.length()).toString();
-    }
-
-    /** How many scenarios of a test design are marked as held out. */
-    public static int count(String md) {
-        Matcher h = TS_BLOCK.matcher(md);
-        int n = 0;
-        while (h.find()) if (marked(h.group(2))) n++;
-        return n;
     }
 
     private static boolean marked(String body) {
