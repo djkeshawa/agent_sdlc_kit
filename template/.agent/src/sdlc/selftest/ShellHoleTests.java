@@ -748,7 +748,7 @@ final class ShellHoleTests {
                 Proc.run(repo, "git", "branch", "-q", "-D", "tmp6");
                 Proc.run(repo, "git", "tag", "-d", "t6");
             }
-            for (String cmd : List.of("git checkout -q -f", "git checkout -q -f --", "git checkout -q --force HEAD --", "git checkout -q --force HEAD", "git switch -q -f side6", "git checkout -q -f -b y6",
+            for (String cmd : List.of("git reset -q --mer", "git reset -q --me", "git reset -q --merge", "git reset -q --har", "git checkout -q -f", "git checkout -q -f --", "git checkout -q --force HEAD --", "git checkout -q --force HEAD", "git switch -q -f side6", "git checkout -q -f -b y6",
                     "git switch -q --discard-changes -c y6", "git merge -q --abort", "git cherry-pick --abort")) {
                 Files.writeString(repo.resolve("AGENTS.md"), AGENTS + "# person\n");
                 held(repo, "`" + cmd + "` with a changed AGENTS.md", cmd, "AGENTS.md");
@@ -1697,6 +1697,16 @@ final class ShellHoleTests {
         for (String cmd : List.of("if true; then d=src/main/java/demo/pay; fi; echo ok >> \"$d/In.java\"", "greet() { who=src/main/java/demo/pay; }; greet; echo ok >> \"$who/In.java\"", "for x in 1; do base=src/main/java/demo/pay; done; echo ok >> \"$base/In.java\"", "case feature in feature) d=src/main/java/demo/pay;; *) d=src/main/java/demo/pay;; esac; sed -i 's/a/b/' \"$d/In.java\"")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` asks: the name may not be set (" + d.reason() + ")", d.kind() == Decision.Kind.ASK);
+        }
+        // round thirty-three: git reads a long option cut short (git clean --fo, git reset --har, --me) and short options grouped (git
+        // difftool -yx, git rebase -fx); git clean deletes without -f when clean.requireForce is off, so only a dry run passes
+        for (String cmd : List.of("git clean --force -d", "git clean --forc -d", "git clean --fo", "git clean --f -d", "git clean -d", "git clean", "git -c clean.requireForce=false clean -d", "git clean -d --force -- src/main/java/demo/other", "git clean -f -en", "git reset --har", "git reset --ha HEAD", "git reset --h", "git -c core.bare=false reset --har", "git difftool -yx cp HEAD~1", "git difftool -y -x cp", "git mergetool -yx cp", "git rebase -fx ./tool.sh HEAD~1", "git rebase --no-stat -fx 'cp README.md src/main/java/demo/other/Out.java' HEAD~1", "git rebase --ex true HEAD~1", "git branch --del topic", "git branch --forc topic HEAD~1", "git branch --mov topic t2")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("git clean -n", "git clean -nd", "git clean --dry-run -d", "git clean -fdn", "git clean -f -n -- src/main/java/demo/pay", "git reset -q", "git reset --soft HEAD~1", "git reset -q HEAD -- src/main/java/demo/pay/In.java")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;

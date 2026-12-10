@@ -221,6 +221,12 @@ final class GitMoves {
         // with pathspecs, reset changes the index of those files only, from which a later checkout writes them: that checkout is checked
         // (--hard, --keep and --merge take no pathspec: a second word there is what the shell reads the input from, or git stops)
         boolean tree = w.flags().contains("hard") || w.flags().contains("keep") || w.flags().contains("merge");
+        // --hard or --merge with no commit resets to HEAD: what the working tree and the index changed is thrown away (git reads
+        // --har and --me as those, which the flags already are)
+        if (tree && w.before().isEmpty() && !w.flags().contains("keep") && !w.flags().contains("pathspec-from-file")) {
+            List<String> lost = g.repo.dirty(false, false);
+            return lost.isEmpty() ? MOVES_NOTHING : judge("git reset --" + (w.flags().contains("hard") ? "hard" : "merge"), lost);
+        }
         if (w.flags().contains("pathspec-from-file") || !tree && (!w.after().isEmpty() || w.before().size() != 1) || w.before().isEmpty()) return MOVES_NOTHING;
         String word = w.before().get(0);
         String sha = g.repo.commit(word);
