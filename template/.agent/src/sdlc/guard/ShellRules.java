@@ -142,7 +142,9 @@ public final class ShellRules {
         try {
             for (int n = 0; n < commands.size(); n++) {
                 List<String> words = commands.get(n).stream().map(w -> substitute(w, vars)).toList();
+                cd.onlyReadsFollow = CdRules.readsOnly(commands, n);
                 Decision d = command(words);
+                cd.onlyReadsFollow = false;
                 if (d.denied()) return d;
                 result = result.strictest(d).strictest(unresolved(opened(marked.get(n).stream().map(w -> substitute(w, vars)).toList())));
                 cd.follow(words, lineStart);
