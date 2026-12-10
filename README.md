@@ -97,7 +97,10 @@ java .agent/Sdlc.java doctor
 git switch -c chore/PROJ-1-agent-kit && git add -A && git commit -m "chore(PROJ-1): add agent kit"
 ```
 
-Then in Copilot Chat, Claude Code or Codex: `/analyse` once, and per story `/test-design`,
+Open a pull request for that branch and merge it. Then in Copilot Chat, Claude Code or Codex:
+`/analyse` once, on a branch of its own (`git switch -c chore/PROJ-1-project-profile origin/develop`),
+and merge that too: `/feature` cuts each story branch from the base branch, so a story started
+before these two merges has no kit or no profile. After that, per story: `/test-design`,
 `/design`, `/feature`. For Claude Code or Codex, set `tools: [copilot, claude, codex]` in
 `sdlc.yml` and run `java .agent/Sdlc.java config apply` first. Do the hook test in [docs/02-setup.md](docs/02-setup.md#step-8-the-hook-test) once.
 
