@@ -1050,7 +1050,7 @@ public final class ShellRules {
                 break;
             }
             String after = substitution(c, link) ? ";" : link.after();
-            boolean here = depth == 0 && link.level() == 0 && !link.opens() && (before.equals(";") || before.equals("\n"))
+            boolean here = depth == 0 && link.level() == 0 && (before.equals(";") || before.equals("\n"))
                     && !Set.of("|", "&", "(").contains(after);
             int from = Set.of("export", "readonly", "declare", "typeset").contains(c.get(0)) ? 1 : 0;
             boolean only = from < c.size() && c.subList(from, c.size()).stream().allMatch(w -> ASSIGNMENT.matcher(w).matches());
