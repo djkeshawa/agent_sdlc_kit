@@ -57,6 +57,50 @@ final class WorkflowTests {
             check("offline: the tool's own comment is no approval", !w.approvals.check("PROJ-7", "lld").approved());
             check("offline: tasks refused before approval", w.tasks.create("PROJ-7") == 1 && tracker.created.isEmpty());
             check("offline: the refusal says what is missing", String.join("\n", said.err).contains("is NOT approved"));
+            // An approval covers one version of a page, so the tool makes no version nobody needs, and says what changed since the approved one.
+            check("republish: the same draft again makes no new version and no new comment", w.docs.publish("PROJ-7", "lld", draft) == 0
+                    && wiki.page(page).version() == 1 && tracker.comments.get("PROJ-7").size() == 1 && String.join("\n", said.out).contains("LLD v1 is unchanged"));
+            Path again = tmp.resolve(".sdlc/PROJ-9/drafts/lld.md");
+            sdlc.util.Fs.makeParent(again);
+            Files.writeString(again, Files.readString(draft).replace("PROJ-7", "PROJ-9"));
+            w.docs.publish("PROJ-9", "lld", again);
+            String nine = wiki.byTitle("DEV", "PROJ-9 - LLD - pay").id();
+            tracker.say("PROJ-9", Approvals.line("PROJ-9", "lld", wiki.page(nine)), "dev", false);
+            Files.writeString(again, Files.readString(again).replace("day 31", "day 32"));
+            w.docs.publish("PROJ-9", "lld", again);
+            java.util.List<sdlc.workflow.IssueTracker.Comment> asked = tracker.comments.get("PROJ-9");
+            check("republish: a changed draft makes a new version", wiki.page(nine).version() == 2 && wiki.page(nine).storage().contains("day 32"));
+            check("republish: a line from someone who is no approver names no approved version", !asked.get(asked.size() - 1).body().contains("was approved by"));
+            tracker.say("PROJ-9", Approvals.line("PROJ-9", "lld", wiki.page(nine)), "lead", false);
+            Files.writeString(again, Files.readString(again).replace("day 32", "day 33"));
+            w.docs.publish("PROJ-9", "lld", again);
+            asked = tracker.comments.get("PROJ-9");
+            check("republish: the request names the approved version and links the wiki's own comparison with it",
+                    asked.get(asked.size() - 1).body().contains("v2 was approved by lead") && asked.get(asked.size() - 1).body().contains("https://wiki.test/" + nine + "?compare=2..3")
+                    && String.join("\n", said.out).contains("v2 was approved by lead"));
+            check("republish: the approval of the version before does not cover the new one", !w.approvals.check("PROJ-9", "lld").approved());
+            wiki.edit(nine, "<p>edited in the wiki</p>", "dev");
+            check("republish: after an edit in the wiki the same draft is published again", w.docs.publish("PROJ-9", "lld", again) == 0
+                    && wiki.page(nine).version() == 5 && !wiki.page(nine).storage().contains("edited in the wiki"));
+            Files.write(again.resolveSibling("flow.png"), new byte[] {1, 2, 3});
+            Files.writeString(again, Files.readString(again) + "\n![flow](flow.png)\n");
+            wiki.attachFails = true;
+            w.docs.publish("PROJ-9", "lld", again);
+            wiki.attachFails = false;
+            check("republish: a picture that could not be uploaded is tried again with the same draft, and makes no new version",
+                    wiki.page(nine).version() == 6 && w.docs.publish("PROJ-9", "lld", again) == 0 && wiki.page(nine).version() == 6 && wiki.attachments == 1);
+            check("republish: a picture that was uploaded is not sent again", w.docs.publish("PROJ-9", "lld", again) == 0 && wiki.attachments == 1);
+            Config gated = Ctx.cfg;
+            Ctx.cfg = Config.parse(rules + "  lld: off\n");
+            try {
+                Fakes.Tracker down = new Fakes.Tracker();
+                down.down = true;
+                Files.writeString(again, Files.readString(again).replace("day 33", "day 34"));
+                check("republish: with the gate off, publishing reads no comment from the tracker",
+                        new Workflow(down, wiki, said).docs.publish("PROJ-9", "lld", again) == 0 && wiki.page(nine).version() == 7);
+            } finally {
+                Ctx.cfg = gated;
+            }
             String line = Approvals.line("PROJ-7", "lld", wiki.page(page));
             tracker.say("PROJ-7", line, "dev", false);
             check("offline: a non-approver does not count", String.join(" ", w.approvals.check("PROJ-7", "lld").reasons()).contains("not in gates.approvers"));

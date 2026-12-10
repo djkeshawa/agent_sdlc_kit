@@ -149,4 +149,9 @@ public final class Confluence implements Wiki {
         }
         Store.log("atlassian", Store.map("action", "confluence-attach", "page", pageId, "file", fileName));
     }
+
+    @Override
+    public String compare(Page page, int from) {
+        return base() + "/pages/diffpagesbyversion.action?pageId=" + page.id() + "&selectedPageVersions=" + from + "&selectedPageVersions=" + page.version();
+    }
 }
