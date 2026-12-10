@@ -101,9 +101,10 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 | LLD approved before tasks and code | `tasks create` and `task start` (also re-checks that the page did not change since) |
 | Four eyes: the person who saved the page version cannot approve it (`gates.allowSelfApproval`) | `approval check`, `tasks create`, `task start` |
 | Task scopes are narrow: at least `guard.minScopeDepth` folders before the first wildcard (Java 4, Node 2), nothing outside the repository | `tasks create` |
-| Task dependencies (`dependsOn`) approved first | `task start` |
+| Task dependencies (`dependsOn`) started first (approved first with `loops.review.each: task`) | `task start` |
 | Verified build before finishing | Stop hook (up to `guard.maxStopBlocks` times), pre-push hook |
-| Review rounds: report for HEAD, no uncommitted changes, no contradictory or copied report, min..max | `review record`, PR gate |
+| Review rounds: report for HEAD, no uncommitted changes, no contradictory or copied report, min..max. A review of the story is a round of every started or approved task | `review record`, PR gate |
+| A BLOCKING finding blocks only when it was reproduced: without `repro: <command> -> <output>` the report is not recorded | `review record` |
 | A round on the same commit as the round before it is refused and uses up no round: a review round (except the one confirmation round after an approval while below `loops.review.min`), a failed QA round, a failed CI round | `review record`, `qa record`, `ci wait` |
 | QA passed at HEAD when the test design has integration / contract / e2e scenarios | PR gate |
 | Every scenario linked to a real test | `trace`, PR gate |

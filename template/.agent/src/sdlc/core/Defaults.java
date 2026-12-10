@@ -78,8 +78,9 @@ public final class Defaults {
               allowSelfApproval: false
             loops:
               review:
-                min: 2
+                min: 1
                 max: 5
+                each: story
               qa:
                 max: 3
               ci:

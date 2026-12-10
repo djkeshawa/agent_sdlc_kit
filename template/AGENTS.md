@@ -11,7 +11,7 @@ runs); a refusal means "change your approach", never "find a way around it". One
 1. QE: `/test-design KEY` -> test scenarios + mind map in Confluence -> a QE lead approves in Jira.
 2. Developer: `/design KEY` -> this team's LLD in Confluence -> a tech lead approves in Jira.
 3. Developer: `/feature STORY` -> Jira sub-tasks from the approved LLD -> per task: implement
-   (test-first) -> verify -> blind review (2..5 rounds) -> QA -> PR -> CI auto-fix loop.
+   (test-first) -> verify; then one blind review of the story (1..5 rounds) -> QA -> PR -> CI auto-fix loop.
 4. Humans merge. Agents never approve, merge, tag or push to protected branches.
 
 `/mandate ID`, for any change: draft `docs/mandates/ID.json`, then stop. A person approves it

@@ -434,6 +434,9 @@ check("review for another commit refused", code != 0 and "not the current HEAD" 
 code, out = review(T1, "APPROVE", extra="- [BLOCKING] contradiction src/A.java:1")
 check("APPROVE with a BLOCKING finding refused", code != 0, out)
 code, out = review(T1, "CHANGES_REQUESTED", extra="- [BLOCKING] No boundary test for day 30 at " + TP + "RefundPolicyTest.java:4 - cites TS-02")
+check("a BLOCKING finding without repro: is not recorded", code != 0 and "a finding blocks only when it was reproduced" in out, out)
+code, out = review(T1, "CHANGES_REQUESTED", extra="- [BLOCKING] No boundary test for day 30 at " + TP + "RefundPolicyTest.java:4 - cites TS-02"
+                   + " - repro: java RefundPolicyTest -> passes, day 30 is never tried")
 check("review round 1: changes requested, mistake logged", code == 0, out)
 agent_write(TP + "RefundPolicyTest.java", (PROJ / TP / "RefundPolicyTest.java").read_text().replace(
     "    public static void main", "    static void allowsRefundOnDay30() {\n        if (!RefundPolicy.allowed(30)) throw new AssertionError(\"day 30 is allowed\");\n    }\n\n    public static void main").replace(
@@ -479,8 +482,8 @@ agent_write("docs/test-links/PAY-100.md", (PROJ / "docs/test-links/PAY-100.md").
             + "| TS-01 | " + TA + "RefundControllerTest.java#refundsPaidOrderInWindow |\n| TS-03 | " + TA + "RefundControllerTest.java#otherCustomersOrderIsNotFound |\n")
 check("verify T2", sdlc("verify")[0] == 0)
 check("T2 commit", commit("feat(PAY-102): add refund API")[0] == 0)
-check("T2 review round 1", review(T2, "APPROVE", extra="Looks right.")[0] == 0)
-check("T2 review round 2 (confirmation)", review(T2, "APPROVE", extra="Confirmed after re-check.")[0] == 0)
+code, out = review("PAY-100", "APPROVE", extra="Looks right.")
+check("one review of the story is a round of each started or approved task", code == 0 and T1 + " (round 3)" in out and T2 + " (round 1)" in out, out)
 
 d, why = bash('gh pr create --base develop --title "PAY-100: Refunds for paid orders" --body x')
 check("PR gate refuses before QA passed", d == "deny" and "QA" in why, why)

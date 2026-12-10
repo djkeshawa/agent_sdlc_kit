@@ -20,7 +20,7 @@ Jira story (product owner) + one pager / HLD in Confluence
    |
    |  /feature STORY     (developer) -> Jira sub-tasks from the approved LLD, then per task:
    |      task start (edits limited to the task's paths) -> implementer (test first) -> verify
-   |      -> blind reviewer (2..5 rounds) -> QA scenarios -> PR (gate) -> Jenkins + SonarQube
+   |      then one blind review of the story (1..5 rounds) -> QA scenarios -> PR (gate) -> Jenkins + SonarQube
    |      -> CI auto-fix loop (fix reviewed before every push, max 3 failed rounds)
    |
    |  HUMAN GATE: a human reviews and merges the PR

@@ -218,6 +218,7 @@ public final class Config {
     public boolean cloud() { return !str("jira.deployment", "cloud").toLowerCase().matches("datacenter|data-center|server|dc"); }
     public String baseBranch() { return str("delivery.baseBranch", "develop"); }
     public List<String> projectKeys() { return list("jira.projectKeys"); }
+    public boolean reviewEachTask() { return str("loops.review.each", "story").equals("task"); }
 
     public String verifyCommand() {
         String cmd = Ctx.WINDOWS ? str("build.verifyWindows", str("build.verify")) : str("build.verify");
@@ -258,8 +259,9 @@ public final class Config {
             String g = str("gates." + gate);
             if (!g.matches("required|optional|off")) p.add("gates." + gate + " must be required, optional or off");
         }
-        int min = num("loops.review.min", 2), max = num("loops.review.max", 5);
+        int min = num("loops.review.min", 1), max = num("loops.review.max", 5);
         if (min < 1 || max < min) p.add("loops.review: need 1 <= min <= max");
+        if (!str("loops.review.each", "story").matches("story|task")) p.add("loops.review.each must be story or task");
         if (!str("delivery.qa").matches("auto|always|never")) p.add("delivery.qa must be auto, always or never");
         if (!str("loops.time.maxMinutes", "0").matches("[0-9]{1,6}")) p.add("loops.time.maxMinutes must be a whole number of minutes, 0 for no time budget");
         for (String re : List.of("git.branchPattern", "git.commitPattern")) {
