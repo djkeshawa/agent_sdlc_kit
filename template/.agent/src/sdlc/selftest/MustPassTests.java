@@ -22,13 +22,14 @@ import sdlc.util.Proc;
 
 // Ordinary developer commands that the guard must let through (must-pass.txt). Each goes through the guard as a Claude Code
 // tool call in a Node project with a task started. An entry marked known is a false alarm of today's guard: it must still get
-// the answer written in its mark, and a guard that allows it fails here until the mark is taken out.
+// the answer written in its mark, and a guard that allows it fails here until the mark is taken out. An entry marked refused is
+// the other side of a rule that lets ordinary work through: the guard must ask about it or refuse it.
 final class MustPassTests {
     private MustPassTests() {}
 
     static final String LIST = ".agent/src/sdlc/selftest/must-pass.txt";
     static final String STORY = "PAY-200", TASK = "PAY-201";
-    static final List<String> SCOPE = List.of("src/sim/**", "src/render/**", "e2e/pagoda/**", "docs/test-links/PAY-200.md");
+    static final List<String> SCOPE = List.of("src/sim/**", "src/render/**", "e2e/pagoda/**", "docs/test-links/PAY-200.md", "package.json");
 
     record Entry(String name, String tool, String path, String text, String known) {}
 
@@ -52,6 +53,11 @@ final class MustPassTests {
             int ask = 0, deny = 0;
             List<String> threw = new ArrayList<>();
             for (Entry e : parsed.entries()) {
+                // Windows has no /tmp: there the path is one outside the project like any other, and the refusal is right
+                if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && e.text().contains(" /tmp/")) {
+                    System.out.println("(must-pass: \"" + e.name() + "\" is not asked on Windows, which has no /tmp)");
+                    continue;
+                }
                 String fault;
                 try {
                     fault = fault(e, Hooks.decide(e.tool(), args(repo, e), repo));
@@ -65,7 +71,8 @@ final class MustPassTests {
                 if (e.known() != null && e.known().startsWith("ask: ")) ask++;
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
             }
-            System.out.println("must-pass list: " + parsed.entries().size() + " ordinary commands, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
+            long refused = parsed.entries().stream().filter(e -> "refused".equals(e.known())).count();
+            System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
             if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
         } finally {
             Ctx.root = savedRoot;
@@ -77,6 +84,7 @@ final class MustPassTests {
     // null when the guard's answer is what the entry asks for; else what is wrong.
     static String fault(Entry e, Decision d) {
         String said = d.kind().name().toLowerCase(Locale.ROOT) + ": " + d.reason();
+        if ("refused".equals(e.known())) return d.kind() == Decision.Kind.ALLOW ? "the guard allows it, and it must ask or refuse" : null;
         if (e.known() == null) return d.kind() == Decision.Kind.ALLOW ? null : "not allowed, the guard answers " + said;
         if (d.kind() == Decision.Kind.ALLOW) return "marked as a known false alarm, but the guard now allows it: take the mark out";
         return said.equals(e.known()) ? null : "marked known as \"" + e.known() + "\", but the guard now answers \"" + said + "\"";
@@ -107,6 +115,9 @@ final class MustPassTests {
             } else if (line.equals(">") || line.startsWith("> ")) {
                 if (body == null || known != null) problems.add("line " + (i + 1) + ": a \"> \" line that goes on with no command");
                 else body.append('\n').append(line.length() > 1 ? line.substring(2) : "");
+            } else if (line.equals("refused")) {
+                if (tool == null || known != null) problems.add("line " + (i + 1) + ": a mark with no command, or a second mark");
+                known = "refused";
             } else if (line.startsWith("known ask: ") || line.startsWith("known deny: ")) {
                 if (tool == null || known != null) problems.add("line " + (i + 1) + ": a mark with no command, or a second mark");
                 known = line.substring(6);
@@ -202,8 +213,11 @@ final class MustPassTests {
         git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                 "commit", "-q", "-m", "chore(PAY-200): the starter project");
         git(repo, "switch", "-q", "-c", "feature/PAY-200-pagoda-day");
+        // an edit of package.json that is not committed: the package it adds is named by nobody yet
+        write(repo, "package.json", Files.readString(repo.resolve("package.json")).replace("\"three\":", "\"left-pad\":\"^1.3.0\",\"three\":"));
         for (String bin : List.of("eslint", "playwright", "tsc", "vite", "vitest")) write(repo, "node_modules/.bin/" + bin, "");
         Files.createDirectories(repo.resolve(".sdlc/" + STORY + "/drafts"));
+        write(repo, ".sdlc/" + STORY + "/sources/lld-5002.md", "# LLD\n\nT1 adds `zod@^3` for the input check.\n");
         Ctx.init(repo);
         Map<String, Object> state = Work.state(STORY);
         Map<String, Object> t = Work.taskState(state, TASK);

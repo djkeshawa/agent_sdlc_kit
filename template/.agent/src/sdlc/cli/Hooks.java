@@ -87,7 +87,7 @@ public final class Hooks {
         Object command = args.get("command");
         if (command instanceof List<?> argv) command = ShellWords.join(argv.stream().map(String::valueOf).toList());
         if (command instanceof String cmd) {
-            Decision d = guard.shell.check(cmd);
+            Decision d = guard.shell.check(cmd, tool.equals("Bash"));
             if (d.denied() || !cmd.contains("*** ")) return d;
             List<String> patched = FileRules.paths(Map.of("input", cmd));
             return patched.isEmpty() ? d : d.strictest(guard.files.checkEdit(patched));

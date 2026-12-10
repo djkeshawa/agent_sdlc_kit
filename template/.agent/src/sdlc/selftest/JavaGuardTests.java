@@ -54,6 +54,9 @@ final class JavaGuardTests {
         expect("gh api write", shell("gh api -X PUT repos/o/r/branches/develop/protection"), Decision.Kind.DENY);
         expect("gh pr checks ok", shell("gh pr checks 12 --json name,bucket"), Decision.Kind.ALLOW);
         expect("skip tests", shell("./mvnw -B -DskipTests package"), Decision.Kind.DENY);
+        expect("skip tests set to true", shell("./mvnw -B -DskipTests=true package"), Decision.Kind.DENY);
+        expect("a skip switch set to false keeps the tests on", shell("./mvnw -q -B -ntp package -DskipTests=false"), Decision.Kind.ALLOW);
+        expect("a switch that ignores failures, set to false or not", shell("./mvnw verify -Dmaven.test.failure.ignore=false -DfailOnViolation=false"), Decision.Kind.DENY);
         expect("fail never", shell("mvn verify -fn"), Decision.Kind.DENY);
         expect("sonar skip chained", shell("cd app && mvn verify -Dsonar.skip=true"), Decision.Kind.DENY);
         expect("mvn deploy", shell("mvn -B deploy"), Decision.Kind.DENY);

@@ -460,7 +460,9 @@ public final class FileRules {
             Decision d = scope(rel);
             if (d.denied()) return d;
             result = result.strictest(d);
-            if (Glob.any(g.cfg.list("paths.ask"), rel)) {
+            // the approved design gave this very file to the task, by name: that is the approval the question would ask for
+            boolean named = g.task() != null && g.task().scope().contains(rel);
+            if (!named && Glob.any(g.cfg.list("paths.ask"), rel)) {
                 result = result.strictest(Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it."));
             }
         }

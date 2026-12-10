@@ -15,7 +15,7 @@ import sdlc.util.ShellWords;
 
 public final class ShellRules {
     static final Set<String> COPIERS = Set.of("cp", "copy", "copy-item", "cpi", "xcopy", "robocopy");
-    static final Pattern BUILD_OUTPUT = Pattern.compile("^(.*/)?(target|build|out|dist|coverage|node_modules|\\.next)(/.*)?$");
+    static final Pattern BUILD_OUTPUT = Pattern.compile("^(.*/)?(target|build|out|dist|coverage|node_modules|\\.next|test-results|playwright-report)(/.*)?$");
     static final Pattern ASSIGNMENT = Pattern.compile("^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", Pattern.DOTALL);
 
     private static final Set<String> WRAPPERS = Set.of("env", "command", "exec", "time", "nohup", "nice", "builtin", "xargs",
@@ -29,6 +29,7 @@ public final class ShellRules {
     private static final Pattern SECRET_VAR = Pattern.compile("\\$(\\{)?(env:)?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_KEY|APIKEY|CREDENTIAL)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PIPE_TO_SHELL = Pattern.compile("(?i)\\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\\b[^;&]*\\|\\s*(sudo\\s+)?(bash|sh|zsh|dash|ksh|python3?|node|perl|ruby|pwsh|powershell|iex|invoke-expression)\\b");
     private static final Pattern VAR_REF = Pattern.compile("\\$\\{?([A-Za-z_][A-Za-z0-9_]*)\\}?");
+    private static final Pattern EXIT_CODES = Pattern.compile("\\$\\{PIPESTATUS\\[[0-9@*]\\]\\}");
     private static final Set<String> SAFE_ENV = Set.of("HOME", "PWD", "USER", "TMPDIR", "TMP", "TEMP", "USERPROFILE");
     private static final Set<String> DECLARERS = Set.of("export", "declare", "local", "readonly", "typeset");
     private static final Set<String> PREDICTABLE = Set.of("date", "pwd", "whoami", "hostname", "uname", "nproc", "id", "mktemp", "basename", "dirname",
@@ -43,6 +44,7 @@ public final class ShellRules {
     private final WriteRules write;
     private final List<ShellRule> rules;
     private int depth;
+    private boolean scriptShell;
     private Map<List<String>, Decision> seen;
     private static final int MAX_NESTING = 12;
 
@@ -76,6 +78,18 @@ public final class ShellRules {
                 this::infrastructure);
     }
 
+    // The line goes to a POSIX shell as one script (Claude Code's Bash tool: bash -c). A terminal that takes the line as typed
+    // (PowerShell, cmd, fish) would run the lines of a heredoc one by one, so there every line stays a command.
+    public Decision check(String line, boolean posixScript) {
+        boolean before = scriptShell;
+        scriptShell = posixScript;
+        try {
+            return check(line);
+        } finally {
+            scriptShell = before;
+        }
+    }
+
     public Decision check(String line) {
         depth++;
         try {
@@ -90,18 +104,21 @@ public final class ShellRules {
         if (line.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
-        List<List<String>> commands = ShellWords.commands(line);
+        // the text of a file written with cat > FILE <<WORD is data: its words are no commands (only where a POSIX shell reads the line)
+        String run = scriptShell ? ShellWords.withoutFileText(line, false) : line;
+        String expanded = scriptShell ? ShellWords.withoutFileText(line, true) : line;
+        List<List<String>> commands = ShellWords.commands(run, false, true);
         Decision result = commands(commands);
         if (result.denied()) return result;
-        if (line.indexOf('\\') >= 0) { // sh/bash read local.e\nv as local.env; cmd and PowerShell keep the backslash: check both
-            List<List<String>> posix = ShellWords.commands(line, true);
+        if (run.indexOf('\\') >= 0) { // sh/bash read local.e\nv as local.env; cmd and PowerShell keep the backslash: check both
+            List<List<String>> posix = ShellWords.commands(run, true, true);
             if (!posix.equals(commands)) {
                 Decision d = commands(posix);
                 if (d.denied()) return d;
                 result = result.strictest(d);
             }
         }
-        for (String nested : ShellWords.substitutions(line)) {
+        for (String nested : ShellWords.substitutions(expanded)) {
             Decision d = check(nested);
             if (d.denied()) return d;
             result = result.strictest(d);
@@ -115,16 +132,19 @@ public final class ShellRules {
         return result;
     }
 
-    private Decision commands(List<List<String>> commands) {
+    // The words come with the $ of single quotes marked (ShellWords.LITERAL_DOLLAR). Every rule reads them as typed; only the
+    // question "does a variable build this path" leaves the marked ones out.
+    private Decision commands(List<List<String>> marked) {
         Decision result = Decision.allow();
+        List<List<String>> commands = marked.stream().map(c -> c.stream().map(w -> w.replace(ShellWords.LITERAL_DOLLAR, '$')).toList()).toList();
         Map<String, String> vars = assignments(commands);
         Path lineStart = g.folders.cd();
         try {
-            for (List<String> raw : commands) {
-                List<String> words = raw.stream().map(w -> substitute(w, vars)).toList();
+            for (int n = 0; n < commands.size(); n++) {
+                List<String> words = commands.get(n).stream().map(w -> substitute(w, vars)).toList();
                 Decision d = command(words);
                 if (d.denied()) return d;
-                result = result.strictest(d).strictest(unresolved(words));
+                result = result.strictest(d).strictest(unresolved(opened(marked.get(n).stream().map(w -> substitute(w, vars)).toList())));
                 cd.follow(words, lineStart);
             }
         } finally {
@@ -293,7 +313,35 @@ public final class ShellRules {
         return build.isTool(c.cmd()) ? build.check(c.args()).strictest(runner) : runner;
     }
 
+    // curl to this machine itself (the project's own dev server), printing the answer or dropping it: nothing leaves the machine and
+    // no file is written or sent. Every other option, or a file given with @, asks as before; so does -L, which would follow a
+    // redirect to another host.
+    private static final Pattern LOCAL_URL = Pattern.compile("(?i)(https?://)?(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d{1,5})?(/[A-Za-z0-9_./?&=%+,~:-]*)?");
+    private static final Set<String> CURL_PLAIN = Set.of("-s", "-S", "-sS", "-f", "-fsS", "-sf", "-i", "-I", "-v", "-sI", "-si", "--silent", "--show-error", "--fail", "--head", "--include", "--verbose");
+    private static final Set<String> CURL_WITH_TEXT = Set.of("-w", "--write-out", "-m", "--max-time", "--connect-timeout", "--retry", "-X", "--request", "-H", "--header", "-d", "--data", "--data-raw", "--json");
+
+    private static boolean localRequest(ShellCommand c) {
+        if (!c.name().equals("curl") || !c.cmd().equals("curl")) return false;
+        List<String> args = c.args();
+        int urls = 0;
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (CURL_PLAIN.contains(a)) continue;
+            if (a.equals("-o") || a.equals("--output")) {
+                if (i + 1 >= args.size() || !args.get(++i).equals("/dev/null")) return false;
+            } else if (CURL_WITH_TEXT.contains(a)) {
+                if (i + 1 >= args.size() || args.get(++i).startsWith("@") || args.get(i).contains("$")) return false;
+            } else if (LOCAL_URL.matcher(a).matches()) {
+                urls++;
+            } else {
+                return false;
+            }
+        }
+        return urls > 0;
+    }
+
     private Decision network(ShellCommand c) {
+        if (localRequest(c)) return Decision.allow();
         return NETWORK.contains(c.name()) ? Decision.ask("`" + c.name() + "` talks to the network. Approve only if you know the destination and nothing secret is sent.") : null;
     }
 
@@ -336,11 +384,22 @@ public final class ShellRules {
         return sb.toString();
     }
 
+    // echo and printf open no file: of their words only a file their output goes to can be a path
+    private static List<String> opened(List<String> words) {
+        int first = 0;
+        while (first < words.size() && Set.of("do", "then", "else", "{", "!").contains(words.get(first))) first++;
+        if (first == words.size() || !Set.of("echo", "printf").contains(words.get(first))) return words;
+        List<String> targets = new ArrayList<>();
+        for (int i = first; i + 1 < words.size(); i++) if (words.get(i).matches("[0-9]?>>?|&>")) targets.add(words.get(i + 1));
+        return targets;
+    }
+
     private static Decision unresolved(List<String> words) {
-        for (String w : words) {
-            if (ASSIGNMENT.matcher(w).matches()) continue;
+        for (String word : words) {
+            if (ASSIGNMENT.matcher(word).matches()) continue;
+            String w = EXIT_CODES.matcher(word).replaceAll("0"); // exit codes of the last pipeline: numbers, never a path
             if (VAR_REF.matcher(w).find() && (w.contains("/") || w.contains("\\") || w.contains(".") || FileRules.isGlob(w))) {
-                return Decision.ask("`" + sdlc.util.SafeOut.oneLine(w) + "` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.");
+                return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word.replace(ShellWords.LITERAL_DOLLAR, '$')) + "` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file.");
             }
         }
         return Decision.allow();
