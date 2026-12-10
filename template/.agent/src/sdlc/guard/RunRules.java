@@ -143,7 +143,7 @@ final class RunRules {
     Decision inlineCode(ShellCommand c) {
         String name = c.name();
         if (name.equals("node") && c.args().size() == 2 && Set.of("-e", "-p", "--eval", "--print").contains(c.args().get(0)) && plainJs(c.args().get(1))) return Decision.allow();
-        if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval"))) {
+        if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval") || a.startsWith("--eval=") || a.startsWith("--print="))) {
             return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code.");
         }
         return null;

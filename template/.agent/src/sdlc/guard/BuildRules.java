@@ -63,20 +63,20 @@ final class BuildRules {
         if (args.get(0).equals("ci")) return false;
         String named = named();
         for (String p : packages) {
-            if (!p.matches("@?[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?(@[A-Za-z0-9^~.*_-]+)?")) return false;
-            String name = p.lastIndexOf('@') > 0 ? p.substring(0, p.lastIndexOf('@')) : p;
-            if (!named.contains("\n" + name + "\n")) return false;
+            // the bare name only: a version beside it (zod@latest) would change what package.json and the lock file hold
+            if (!p.matches("@?[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)?") || !named.contains("\n" + p + "\n")) return false;
         }
         return true;
     }
 
-    // One name a line: the packages of package.json, and each package the story's approved design names between backticks.
+    // One name a line: the packages of the committed package.json, and each package the story's approved design names between backticks.
     private String named() {
         StringBuilder sb = new StringBuilder("\n");
         try {
-            java.nio.file.Path pkg = g.root.resolve("package.json");
-            if (java.nio.file.Files.isRegularFile(pkg)) {
-                Object json = sdlc.util.Json.parse(java.nio.file.Files.readString(pkg));
+            // package.json as committed: an edit of it that nobody has reviewed yet names nothing
+            sdlc.util.Proc pkg = sdlc.util.Proc.run(g.root, "git", "show", "HEAD:package.json");
+            if (pkg.ok()) {
+                Object json = sdlc.util.Json.parse(pkg.out());
                 for (String part : List.of("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")) {
                     if (sdlc.util.Json.at(json, part) instanceof java.util.Map<?, ?> m) m.keySet().forEach(k -> sb.append(k).append('\n'));
                 }

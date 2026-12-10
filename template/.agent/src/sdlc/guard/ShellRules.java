@@ -314,9 +314,10 @@ public final class ShellRules {
     }
 
     // curl to this machine itself (the project's own dev server), printing the answer or dropping it: nothing leaves the machine and
-    // no file is written or sent. Every other option, or a file given with @, asks as before.
+    // no file is written or sent. Every other option, or a file given with @, asks as before; so does -L, which would follow a
+    // redirect to another host.
     private static final Pattern LOCAL_URL = Pattern.compile("(?i)(https?://)?(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d{1,5})?(/[A-Za-z0-9_./?&=%+,~:-]*)?");
-    private static final Set<String> CURL_PLAIN = Set.of("-s", "-S", "-sS", "-f", "-fsS", "-sf", "-i", "-I", "-v", "-L", "-sL", "-sI", "-si", "--silent", "--show-error", "--fail", "--head", "--include", "--verbose");
+    private static final Set<String> CURL_PLAIN = Set.of("-s", "-S", "-sS", "-f", "-fsS", "-sf", "-i", "-I", "-v", "-sI", "-si", "--silent", "--show-error", "--fail", "--head", "--include", "--verbose");
     private static final Set<String> CURL_WITH_TEXT = Set.of("-w", "--write-out", "-m", "--max-time", "--connect-timeout", "--retry", "-X", "--request", "-H", "--header", "-d", "--data", "--data-raw", "--json");
 
     private static boolean localRequest(ShellCommand c) {

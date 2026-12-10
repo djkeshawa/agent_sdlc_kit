@@ -208,6 +208,8 @@ final class MustPassTests {
         git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                 "commit", "-q", "-m", "chore(PAY-200): the starter project");
         git(repo, "switch", "-q", "-c", "feature/PAY-200-pagoda-day");
+        // an edit of package.json that is not committed: the package it adds is named by nobody yet
+        write(repo, "package.json", Files.readString(repo.resolve("package.json")).replace("\"three\":", "\"left-pad\":\"^1.3.0\",\"three\":"));
         for (String bin : List.of("eslint", "playwright", "tsc", "vite", "vitest")) write(repo, "node_modules/.bin/" + bin, "");
         Files.createDirectories(repo.resolve(".sdlc/" + STORY + "/drafts"));
         write(repo, ".sdlc/" + STORY + "/sources/lld-5002.md", "# LLD\n\nT1 adds `zod@^3` for the input check.\n");

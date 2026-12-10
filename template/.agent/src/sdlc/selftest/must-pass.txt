@@ -532,7 +532,7 @@ refused
 $ curl -s http://localhost:8080/ http://example.org/
 refused
 
-== must not pass: a package nobody named
+== must not pass: a package nobody named (package.json holds it only in an edit that is not committed)
 $ npm install left-pad
 refused
 
@@ -559,4 +559,20 @@ refused
 
 == must not pass: a path that leaves the temp folder
 $ rm -f /tmp/../etc/hosts
+refused
+
+== must not pass: a named package at another version
+$ npm install zod@latest
+refused
+
+== must not pass: curl to this machine that follows a redirect
+$ curl -sL http://localhost:8080/
+refused
+
+== must not pass: a folder deep below the temp folder
+$ rm -rf /tmp/a/b/c/d
+refused
+
+== must not pass: inline code given with --eval=
+$ node --eval='console.log(process.env)'
 refused

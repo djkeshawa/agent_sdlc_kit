@@ -127,8 +127,8 @@ final class WriteRules {
         return g.files.checkEdit(targets.stream().map(t -> prefix + t).toList());
     }
 
-    // A scratch file below the system's temp folder is the agent's own to delete. A whole folder goes only from the third level
-    // down (/tmp/a/b/c), so that no command clears the temp folder of every program at once; a link out of the temp folder does not count.
+    // One scratch file below the system's temp folder may be deleted by name. A whole folder is refused as before: the guard
+    // cannot tell whose it is. A link out of the temp folder does not count.
     private boolean inTemp(String arg, boolean recursive) {
         if (arg.contains("$") || arg.contains("`") || FileRules.isGlob(arg)) return false;
         try {
@@ -143,7 +143,7 @@ final class WriteRules {
                 if (!java.nio.file.Files.isDirectory(temp)) continue;
                 temp = temp.toRealPath();
                 if (real.startsWith(temp) && !real.equals(temp) && !real.startsWith(g.root) && !g.root.startsWith(real)
-                        && temp.relativize(real).getNameCount() >= (recursive ? 3 : 1)) return true;
+                        && !recursive && !java.nio.file.Files.isDirectory(real)) return true;
             }
         } catch (java.io.IOException | RuntimeException e) {
             return false;
