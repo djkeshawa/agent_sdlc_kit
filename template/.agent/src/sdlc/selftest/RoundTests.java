@@ -147,6 +147,8 @@ final class RoundTests {
                 && out.contains("repro: <command> -> <what it printed>") && out.contains("ADVISORY"));
         out = review(story, story, "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - no test for day 31 - cites TS-02 - repro:   ");
         check("review: a BLOCKING finding with an empty repro: is not recorded", code == 1 && out.contains("a finding blocks only when it was reproduced"));
+        out = review(story, story, "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - no test for day 31 - cites TS-02 - repro: seen");
+        check("review: a BLOCKING finding whose repro: names no command and output (no ->) is not recorded", code == 1 && out.contains("a finding blocks only when it was reproduced"));
         check("review: a refused finding uses up no round", reviewCount(story, "PROJ-21") == 0 && reviewCount(story, "PROJ-22") == 1);
         out = review(story, story, "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - no test for day 31 - cites TS-02 - Repro: mvn test -Dtest=PolicyTest -> Tests run: 1, Failures: 1");
         check("story review: recorded as a round of every started or approved task, not of a new one", code == 0 && reviewCount(story, "PROJ-21") == 1

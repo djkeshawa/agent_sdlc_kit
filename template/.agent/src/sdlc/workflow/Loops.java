@@ -25,7 +25,7 @@ public final class Loops {
     private static final Pattern FINDING = Pattern.compile("(?m)^\\s*-\\s*\\[(BLOCKING|ADVISORY)\\]\\s*(.+)$");
     private static final Pattern CITES = Pattern.compile("(?i)cites\\s+([A-Za-z]+-?[0-9]*|[a-z][a-z -]+?)(?:\\s+-|\\s*$|,)");
     private static final Pattern LOCATION = Pattern.compile("([\\w./\\\\-]+\\.[A-Za-z]+(?::\\d+)?)");
-    private static final Pattern REPRO = Pattern.compile("(?i)repro:\\s*\\S");
+    private static final Pattern REPRO = Pattern.compile("(?i)repro:\\s*\\S.*?->\\s*\\S"); // a command, an arrow, what it printed
     private static final Pattern CASE = Pattern.compile("(?m)^\\s*-\\s*(TS-[0-9]+)\\s+(PASS|FAIL|SKIPPED)\\b\\s*-?\\s*(.*)$");
 
     private Loops() {}
