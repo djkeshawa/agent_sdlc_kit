@@ -53,7 +53,7 @@ every setting and its default. The minimum:
 | `confluence.url` | Cloud: `https://yourcompany.atlassian.net/wiki` (may be a different site than Jira) | |
 | `confluence.searchSpaces` | every space with one pagers, HLDs, test designs and LLDs, including other teams' | space keys from the space URLs |
 | `confluence.publish.testDesign.space`/`.parentId`, `confluence.publish.lld.space`/`.parentId` | where the agents publish (step 5) | |
-| `ci.jenkins.url`, `ci.sonar.url`, `ci.sonar.projectKey` | your existing CI | [docs/05](05-ci-jenkins-sonar.md) |
+| `ci.jenkins.url`, `ci.sonar.url`, `ci.sonar.projectKey` | your existing CI. No Jenkins or SonarQube? Leave them `""` (the default): `doctor` skips their lines and the tool reads no Jenkins log or SonarQube result. This does not switch the CI loop off: `ci wait` still waits for the checks GitHub shows on the pull request | [docs/05](05-ci-jenkins-sonar.md) |
 | `gates.approvers.testDesign`, `gates.approvers.lld` | the QE leads' and tech leads' account ids (Cloud) or usernames (Data Center). Empty = any human | Cloud: open the person's Jira profile; the id is the last part of the URL (`.../people/70121:c2af...`) |
 | `gates.botAccounts` | the account id of the bot user whose token the tool uses | the author of the `[sdlc-bot]` comments, once you have published something |
 | `delivery.baseBranch` | `develop` (or `main`) | |
@@ -167,16 +167,29 @@ OK    SonarQube: token valid
 
 ## Step 7. Teach the agents your codebase
 
-Open the repository in VS Code, open Copilot Chat and run `/analyse`. The analyst writes
+**Do this step after step 9**, when the kit is merged. The guard refuses every agent write on a
+protected branch (`develop`, `main`), so the profile is written on a branch of its own:
+
+```bash
+git fetch origin
+git switch -c chore/PAY-1-project-profile origin/develop
+```
+
+Then run `/analyse PAY-1` in Copilot Chat (VS Code), Claude Code or Codex. The analyst writes
 `docs/agent/project-profile.md`: your stack, structure, the patterns to follow (each with
-evidence files) and what not to copy. Review it like any PR; agents follow it before the
-generic skills.
+evidence files) and what not to copy. It commits the profile on this branch
+(`docs(PAY-1): project profile`). Review it like any PR; agents follow it before the generic
+skills.
+
+Merge this pull request **before the first story**. `/feature` cuts each story branch from
+`origin/develop`, so a story started before the merge has no profile. A story branch cut from
+this branch instead carries the profile commit into its own pull request: do that only knowingly.
 
 ## Step 8. The hook test
 
 Do this once per machine, for every coding agent you use, and after upgrades. It proves the
 guardrails fire on **your** machine. 8.1-8.5 are for Copilot in VS Code; 8.6 sets up Claude Code
-and Codex.
+and Codex; 8.7 is for Claude Code running with nobody at the keyboard.
 
 **8.1 Copilot policy.** Your Copilot admin (GitHub org/enterprise -> Settings -> Copilot ->
 Policies) must allow agent mode, MCP servers, and editor preview features if hooks are still
@@ -271,6 +284,23 @@ Not seeing a hook fire? `touch .sdlc/hook-debug` makes the tool log every hook c
 to `.sdlc/logs/hook-payloads.jsonl` (delete the file to stop). An empty log means the tool never
 called the hook: check trust (Codex), `/hooks` (Claude Code), or the settings (Copilot).
 
+**8.7 Claude Code with nobody at the keyboard (`claude -p`).** The generated
+`.claude/settings.json` holds the kit's hooks and no permissions, so Claude Code asks you before
+each shell command. In a headless run (`claude -p`) nobody answers, and each of those commands is
+refused: the agent cannot even run `java .agent/Sdlc.java status`. The flags that worked in the
+kit's trial runs:
+
+```bash
+claude -p "/feature PAY-9" --permission-mode acceptEdits \
+  --allowedTools Read Edit Write Glob Grep Bash Skill Agent Task TodoWrite
+```
+
+With these flags Claude Code lets every shell command and every edit through on its own side, so
+the kit's guard hook is the gate for shell commands, as it is for edits. Where the guard would ask a person (for
+example an edit of `package.json` or `pom.xml`, or a command it cannot read), nobody is there to
+say yes: a guard "ask" is a stop. The agent cannot do that step; a person does it, or approves it
+in an interactive session.
+
 ## Step 9. Commit the kit and protect the branches
 
 ```bash
@@ -285,4 +315,4 @@ Open the PR and merge it the normal way. Then, once:
 - `.github/CODEOWNERS`: replace `@your-org/tech-leads` with your tech-leads team.
 - Branch protection for `develop` and `main`, and PR builds in Jenkins: [docs/05](05-ci-jenkins-sonar.md).
 
-Done. [docs/04](04-daily-workflow.md) walks one story from ticket to merge.
+Then do step 7 (the project profile). Done. [docs/04](04-daily-workflow.md) walks one story from ticket to merge.
