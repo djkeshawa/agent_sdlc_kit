@@ -63,12 +63,12 @@ layer-1 and layer-2 rules (part of the kit's self tests, about 4,500 checks in a
 | Starting another implementer or ci-fixer after `loops.review.max` rounds | deny | - | - | - |
 | Network tools (`curl`, `wget`, `ssh`, `scp`, `Invoke-WebRequest`, ...) | ask | - | - | - |
 | Inline interpreter code (`node -e`, `python -c`, `perl -e`, `ruby -e`, `deno eval`, ...), which could write files the guard cannot see | ask | - | - | - |
-| Running a file nobody reviewed (`sh x.sh`, `python3 x.py`, `node x.js`, `java X.java`, `./x.sh`, `source x.sh`): outside the repository, in `.sdlc/`, not committed, or changed outside the task scope. Committed files, in-scope changes and build output (`target/`, `dist/`, `node_modules/`) run freely | ask | - | - | - |
+| Running a file nobody reviewed (`sh x.sh`, `python3 x.py`, `node x.js`, `java X.java`, `./x.sh`, `source x.sh`): outside the repository, in `.sdlc/`, not committed, or changed outside the task scope. Committed files, in-scope changes and build output (`target/`, `dist/`, `node_modules/`) run freely. A script in the agent's scratch folder (Claude Code: `<temp>/claude-.../scratchpad`) runs when it is there before the line starts, is the first thing the line does and has nothing but plain readers (`head`, `tail`, `grep`, ...) beside it: the guard keeps a copy of its text in `.sdlc/logs/scratch/` and a line in `.sdlc/logs/scratch-runs.jsonl` (the script file only, as it was when the line was checked; not a file it loads) | ask | - | - | - |
 | Packages downloaded and run on the spot: `npx <pkg>` when it is not in `node_modules/.bin`, `npx --yes`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bun x` | ask | - | - | - |
 | Downloaded code piped into an interpreter (`curl ... \| sh`, `iwr ... \| iex`) | deny | - | - | - |
 | Machine changes (`sudo`, `su`, `chown`, `mkfs`, `dd`, `setx`, `reg`, `shutdown`) | deny | - | - | - |
 | Printing the environment (`env`, `printenv`, `set`, `Get-ChildItem env:`, `ps e`, `/proc/<pid>/environ`), `$...TOKEN` variables | deny | - | - | - |
-| Recursive deletes outside build output; deleting outside the project or `.git` | ask / deny | - | - | - |
+| Recursive deletes outside build output; deleting outside the project or `.git`. The agent's scratch folder is its own: files and folders below it are written and deleted freely | ask / deny | - | - | - |
 | Encoded PowerShell (`-EncodedCommand`) | deny | - | - | - |
 | Running the hooks, `setup`, `upgrade` or `config apply` by hand; `tests lock` (QE's approval); `mandate approve` (a person's decision); `eval` (its report shows the ground truth) | deny | - | - | - |
 | The same commands of the tool written out behind a program that runs another (`timeout`, `nice`, `stdbuf`, `script`, `expect`, `socat`, `find -exec`, ...) | deny | - | - | - |

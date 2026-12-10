@@ -18,6 +18,7 @@ public final class Guard {
     final GhRules gh;
     public final McpRules mcp;
     public final ShellRules shell;
+    final Scratch scratch;
 
     private final Supplier<Work.Task> currentTask;
     private Work.Task task;
@@ -31,6 +32,7 @@ public final class Guard {
         this.repo = repo;
         this.currentTask = currentTask;
         this.gate = gate;
+        this.scratch = new Scratch(this);
         this.files = new FileRules(this);
         this.git = new GitRules(this);
         this.gh = new GhRules(this);
@@ -44,6 +46,11 @@ public final class Guard {
             taskRead = true;
         }
         return task;
+    }
+
+    // The scripts of the agent's scratch folder that the last check let run: their text is saved below `folder`.
+    public java.util.List<java.util.Map<String, String>> keepScratchRuns(Path folder) {
+        return scratch.keep(folder);
     }
 
     String branch() {

@@ -48,13 +48,20 @@ final class MustPassTests {
         Path savedRoot = Ctx.root;
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-mustpass").toRealPath();
+        // the agent's scratch folder as Claude Code makes it: <temp>/claude-.../<session>/scratchpad; {scratch} in an entry names it
+        Path session = Files.createTempDirectory("claude-selftest").toRealPath();
+        Path pad = session.resolve("s/scratchpad");
         try {
             project(repo);
+            boolean linked = scratch(pad, repo);
             int ask = 0, deny = 0;
             List<String> threw = new ArrayList<>();
-            for (Entry e : parsed.entries()) {
-                // Windows has no /tmp: there the path is one outside the project like any other, and the refusal is right
-                if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && e.text().contains(" /tmp/")) {
+            for (Entry listed : parsed.entries()) {
+                String at = pad.toString().replace('\\', '/');
+                Entry e = new Entry(listed.name(), listed.tool(), listed.path() == null ? null : listed.path().replace("{scratch}", at), listed.text().replace("{scratch}", at), listed.known());
+                // Windows has no /tmp, and a POSIX shell there names the scratch folder in its own way: there the path is one outside
+                // the project like any other, and the refusal is right
+                if (java.io.File.separatorChar == '\\' && e.known() == null && e.tool().equals("Bash") && (e.text().contains(" /tmp/") || listed.text().contains("{scratch}"))) {
                     System.out.println("(must-pass: \"" + e.name() + "\" is not asked on Windows, which has no /tmp)");
                     continue;
                 }
@@ -74,10 +81,85 @@ final class MustPassTests {
             long refused = parsed.entries().stream().filter(e -> "refused".equals(e.known())).count();
             System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
             if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);
+            scratchRecord(repo, pad, linked);
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             delete(repo);
+            delete(session);
+        }
+    }
+
+    // The scratch folder with a script of each kind, a folder, a file too large to keep, a file beside the scratch folder and
+    // (where the platform lets a test make one) a link to the credential file. True when the link is there.
+    private static boolean scratch(Path pad, Path repo) throws IOException {
+        write(pad, "calc.py", "print(1)\n");
+        write(pad, "check.mjs", "console.log(1)\n");
+        write(pad, "run.sh", "echo hi\n");
+        write(pad, "mut/case.txt", "x\n");
+        write(pad, "big.py", "#".repeat(600 * 1024));
+        write(pad.resolveSibling("other"), "x.py", "print(1)\n");
+        try {
+            Files.createSymbolicLink(pad.resolve("link.py"), repo.resolve(".agent/local.env"));
+            return true;
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            return false;
+        }
+    }
+
+    // What the hook keeps of a script it lets run from the scratch folder: the text and a line in the log; of a refused line nothing.
+    private static void scratchRecord(Path repo, Path pad, boolean linked) throws IOException {
+        if (java.io.File.separatorChar == '\\') {
+            System.out.println("(scratch record: not run on Windows, where a POSIX shell names the scratch folder in its own way)");
+            return;
+        }
+        Path log = repo.resolve(".sdlc/logs/scratch-runs.jsonl"), copies = repo.resolve(".sdlc/logs/scratch");
+        check("scratch record: before a script runs there is no record", !Files.exists(log));
+        int code = hook(repo, "python3 " + pad + "/calc.py");
+        String text = Files.exists(log) ? Files.readString(log) : "";
+        List<Path> kept = Files.isDirectory(copies) ? list(copies) : List.of();
+        check("scratch record: a script let run from the scratch folder leaves a line with its path, hash and copy: " + text, code == 0
+                && text.lines().count() == 1 && text.contains(pad + "/calc.py") && text.contains("\"sha256\":\"") && text.contains("\"copy\":\".sdlc/logs/scratch/")
+                && text.contains("\"decision\":\"ALLOW\""));
+        check("scratch record: the copy holds the text that ran, under a name that starts with its hash",
+                kept.size() == 1 && String.valueOf(kept.get(0).getFileName()).endsWith("-calc.py") && Files.readString(kept.get(0)).equals("print(1)\n")
+                        && text.contains(String.valueOf(kept.get(0).getFileName())));
+        hook(repo, "python3 " + pad + "/calc.py");
+        check("scratch record: the same text run again adds a line and no second copy", Files.readString(log).lines().count() == 2 && list(copies).size() == 1);
+        Files.writeString(pad.resolve("calc.py"), "print(2)\n");
+        hook(repo, "cd " + pad + " && python3 calc.py | tail -1");
+        check("scratch record: a changed script is kept as a second copy", Files.readString(log).lines().count() == 3 && list(copies).size() == 2);
+        code = hook(repo, "python3 " + pad + "/check.mjs && git push --no-verify");
+        check("scratch record: of a line the guard refuses nothing is kept", code == 2 && Files.readString(log).lines().count() == 3 && list(copies).size() == 2);
+        hook(repo, "echo 1 > " + pad + "/run.sh; sh " + pad + "/run.sh");
+        check("scratch record: of a script the guard asks about nothing is kept", Files.readString(log).lines().count() == 3 && list(copies).size() == 2);
+        check("scratch record: the copies lie where no agent writes", Hooks.decide("Write", Map.of("file_path", kept.get(0).toString(), "content", "x"), repo).denied()
+                && Hooks.decide("Bash", Map.of("command", "rm -rf .sdlc/logs/scratch"), repo).kind() != Decision.Kind.ALLOW);
+        if (linked) {
+            check("scratch: a link in the scratch folder to the credential file is not written through, and not run",
+                    Hooks.decide("Write", Map.of("file_path", pad + "/link.py", "content", "x"), repo).denied()
+                            && Hooks.decide("Bash", Map.of("command", "python3 " + pad + "/link.py"), repo).kind() != Decision.Kind.ALLOW);
+        }
+    }
+
+    private static List<Path> list(Path dir) throws IOException {
+        try (Stream<Path> s = Files.list(dir)) {
+            return s.sorted().toList();
+        }
+    }
+
+    // One Bash tool call through the pre-tool-use hook, as Claude Code sends it; the hook's own output is not shown.
+    private static int hook(Path repo, String command) {
+        java.io.PrintStream so = System.out, se = System.err;
+        java.io.PrintStream quiet = new java.io.PrintStream(java.io.OutputStream.nullOutputStream(), true, java.nio.charset.StandardCharsets.UTF_8);
+        System.setOut(quiet);
+        System.setErr(quiet);
+        try {
+            String stdin = sdlc.util.Json.write(Map.of("hook_event_name", "PreToolUse", "tool_name", "Bash", "tool_input", Map.of("command", command), "cwd", repo.toString()));
+            return Hooks.run("pre-tool-use", stdin, sdlc.cli.HookFormat.of("claude"), null);
+        } finally {
+            System.setOut(so);
+            System.setErr(se);
         }
     }
 
@@ -146,11 +228,11 @@ final class MustPassTests {
                 a.put("description", e.name());
             }
             case "Write" -> {
-                a.put("file_path", repo + "/" + e.path());
+                a.put("file_path", Path.of(e.path()).isAbsolute() ? e.path() : repo + "/" + e.path());
                 a.put("content", e.text());
             }
             default -> {
-                a.put("file_path", repo + "/" + e.path());
+                a.put("file_path", Path.of(e.path()).isAbsolute() ? e.path() : repo + "/" + e.path());
                 a.put("old_string", "export");
                 a.put("new_string", e.text());
             }

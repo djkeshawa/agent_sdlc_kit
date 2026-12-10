@@ -128,8 +128,9 @@ final class WriteRules {
     }
 
     // One scratch file below the system's temp folder may be deleted by name. A whole folder is refused as before: the guard
-    // cannot tell whose it is. A link out of the temp folder does not count.
+    // cannot tell whose it is, unless it lies in the agent's scratch folder (Scratch). A link out of the temp folder does not count.
     private boolean inTemp(String arg, boolean recursive) {
+        if (g.scratch.below(arg) != null) return true; // the agent's own scratch folder: its files and folders
         if (arg.contains("$") || arg.contains("`") || FileRules.isGlob(arg)) return false;
         try {
             java.nio.file.Path p = java.nio.file.Path.of(arg.replace('\\', '/'));

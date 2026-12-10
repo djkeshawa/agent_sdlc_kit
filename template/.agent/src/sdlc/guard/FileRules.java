@@ -448,6 +448,7 @@ public final class FileRules {
             }
         }
         for (String path : paths) for (String rel : writeTargets(path)) {
+            if (rel.startsWith("..") && g.scratch.below(path) != null) continue; // the agent's own scratch folder
             if (rel.startsWith("..")) return Decision.deny("`" + path + "` is outside the repository.");
             if (isSecret(path) || isSecret(rel)) return Decision.deny("`" + rel + "` holds credentials or hidden test data. Agents never touch it.");
             if (sdlc.core.Locks.isLocked(g.root, rel)) return Decision.deny("`" + rel + "` is an acceptance test locked by QE (" + sdlc.core.Locks.DIR + "). Make the code pass it; if the test is wrong, ask QE to change and lock it again.");

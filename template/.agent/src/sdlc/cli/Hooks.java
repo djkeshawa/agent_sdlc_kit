@@ -63,9 +63,18 @@ public final class Hooks {
 
     static int preToolUse(Map<String, Object> input, HookFormat format) {
         String tool = toolName(input);
-        Decision d = decide(tool, toolArgs(input), shellFolder(input));
+        Map<String, Object> args = toolArgs(input);
+        Guard guard = guard(args, shellFolder(input));
+        Decision d = decide(guard, tool, args);
         if (d.kind() != Decision.Kind.ALLOW) {
             Store.log("guard-decisions", Store.map("tool", tool, "decision", d.kind().name(), "reason", d.reason(), "story", Work.currentStory(), "branch", Git.branch()));
+        }
+        // a script of the agent's scratch folder that may run (or that a person may approve): its text is kept, so what ran can be read
+        if (!d.denied()) {
+            for (Map<String, String> kept : guard.keepScratchRuns(Ctx.work("logs", "scratch"))) {
+                Store.log("scratch-runs", Store.map("file", kept.get("file"), "sha256", kept.get("sha256"), "copy", kept.get("copy"), "decision", d.kind().name(),
+                        "story", Work.currentStory(), "branch", Git.branch()));
+            }
         }
         return emit(d, format);
     }
@@ -75,9 +84,13 @@ public final class Hooks {
     }
 
     public static Decision decide(String tool, Map<String, Object> args, Path shellFolder) {
+        return decide(guard(args, shellFolder), tool, args);
+    }
+
+    private static Guard guard(Map<String, Object> args, Path shellFolder) {
         Path base = shellFolder == null ? Ctx.root : shellFolder;
         Path workdir = Guard.folder(Ctx.root, base, args.containsKey("workdir") ? args.get("workdir") : args.get("cwd"));
-        return decide(Gates.guard(workdir != null ? workdir : shellFolder), tool, args);
+        return Gates.guard(workdir != null ? workdir : shellFolder);
     }
 
     private static Decision decide(Guard guard, String tool, Map<String, Object> args) {
