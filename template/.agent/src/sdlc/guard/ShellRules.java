@@ -1064,7 +1064,9 @@ public final class ShellRules {
     // function's body, case), each starting with what its parent surely set. A NAME=value command (nothing but such words, or
     // under export/readonly/declare/typeset), not in a pipe or in the background, sets its names in its frame when it starts its
     // and-or list (at the line's start, after ; or a line break, first in its frame), and for the commands joined to it by && when
-    // it comes after && or ||. A frame's settings go when it closes. The names the shell sets itself (PWD at each cd, REPLY at
+    // it comes after && or ||. A frame's settings go when it closes, but for a { } group that starts its and-or list and is not
+    // piped or put in the background (it always runs, in this shell), and an if with an else, so started, whose every branch set
+    // the name (one of them always runs): those names stay set after the } or the fi. The names the shell sets itself (PWD at each cd, REPLY at
     // read, OPTARG at getopts, ...) are never surely set, nor is anything after a case, whose patterns' ) the plain reading takes
     // for the end of a subshell. A trap's command runs at the end: it sees what the line has set then.
     private static List<Map<String, String>> settled(List<List<String>> commands, List<ShellWords.Link> links) {
@@ -1101,16 +1103,30 @@ public final class ShellRules {
             Frame top = frames.peek();
             if (!before.equals("&&")) top.chain.clear();
             int s = 0;
-            if (!c.isEmpty() && Set.of("fi", "done").contains(c.get(0))) close(frames, Set.of("cond"));
+            String after = substitution(c, link) ? ";" : link.after();
+            boolean kept = !cases && !Set.of("|", "&").contains(after);
+            if (!c.isEmpty() && c.get(0).equals("fi")) {
+                Frame cond = branch(frames);
+                if (cond != null) {
+                    frames.pop();
+                    if (kept && cond.alone && cond.otherwise) keep(frames.peek(), cond.branches);
+                }
+            } else if (!c.isEmpty() && c.get(0).equals("done")) close(frames, Set.of("cond"));
             else if (!c.isEmpty() && c.get(0).equals("esac")) close(frames, Set.of("case"));
-            else if (!c.isEmpty() && c.get(0).equals("}")) close(frames, Set.of("brace", "func"));
+            else if (!c.isEmpty() && c.get(0).equals("}")) {
+                Frame group = close(frames, Set.of("brace", "func"));
+                if (group != null && group.kind.equals("brace") && kept && group.alone) keep(frames.peek(), List.of(group.own));
+            }
             if (!c.isEmpty() && Set.of("fi", "done", "esac", "}").contains(c.get(0))) s = 1;
             for (; s < c.size(); s++) {
                 String w = c.get(s);
-                if (Set.of("if", "while", "until", "for", "select").contains(w)) frames.push(new Frame(link.level(), "cond", sees(frames.peek(), before)));
-                else if (w.equals("then") || w.equals("do")) frames.push(new Frame(link.level(), "body", sees(frames.peek(), before)));
+                if (Set.of("if", "while", "until", "for", "select").contains(w)) {
+                    frames.push(new Frame(link.level(), "cond", sees(frames.peek(), before)));
+                    frames.peek().alone = w.equals("if") && first && !before.equals("|") && !before.equals("&");
+                } else if (w.equals("then") || w.equals("do")) frames.push(new Frame(link.level(), "body", sees(frames.peek(), before)));
                 else if (w.equals("else") || w.equals("elif")) {
-                    while (frames.size() > 1 && !frames.peek().kind.equals("cond")) frames.pop();
+                    Frame cond = branch(frames);
+                    if (cond != null) cond.otherwise = w.equals("else");
                     frames.push(new Frame(link.level(), "body", sees(frames.peek(), before)));
                 } else if (w.equals("case")) {
                     cases = true;
@@ -1118,6 +1134,7 @@ public final class ShellRules {
                 } else if (w.equals("{")) {
                     boolean function = s == 0 && i > 0 && links.get(i - 1).after().equals("(");
                     frames.push(new Frame(link.level(), function ? "func" : "brace", sees(frames.peek(), before)));
+                    frames.peek().alone = first && !before.equals("|") && !before.equals("&");
                 } else if (w.equals("function")) {
                     frames.push(new Frame(link.level(), "func", sees(frames.peek(), before)));
                     s += s + 2 < c.size() && c.get(s + 2).equals("{") ? 2 : 1;
@@ -1131,7 +1148,6 @@ public final class ShellRules {
             at.add(sees);
             int from = !rest.isEmpty() && Set.of("export", "readonly", "declare", "typeset").contains(rest.get(0)) ? 1 : 0;
             boolean only = from < rest.size() && rest.subList(from, rest.size()).stream().allMatch(w -> ASSIGNMENT.matcher(w).matches());
-            String after = substitution(c, link) ? ";" : link.after();
             boolean alone = !cases && !Set.of("|", "&", ")").contains(after) && !before.equals("|") && !before.equals("&");
             if (only && alone) {
                 for (String w : rest.subList(from, rest.size())) {
@@ -1139,6 +1155,7 @@ public final class ShellRules {
                     if (!m.matches() || SHELL_SET.contains(m.group(1))) continue;
                     if (first) {
                         top.set.put(m.group(1), m.group(2));
+                        top.own.put(m.group(1), m.group(2));
                         top.chain.remove(m.group(1));
                     } else {
                         top.chain.put(m.group(1), m.group(2));
@@ -1156,6 +1173,11 @@ public final class ShellRules {
         final String kind;
         final Map<String, String> set;
         final Map<String, String> chain = new HashMap<>();
+        // what the frame itself surely set; for an if, what each finished branch set, and whether it has an else
+        final Map<String, String> own = new HashMap<>();
+        final List<Map<String, String>> branches = new ArrayList<>();
+        boolean alone;
+        boolean otherwise;
 
         Frame(int level, String kind, Map<String, String> set) {
             this.level = level;
@@ -1171,10 +1193,37 @@ public final class ShellRules {
         return m;
     }
 
-    // fi, done, esac and } close the frames down to the one they end
-    private static void close(java.util.ArrayDeque<Frame> frames, Set<String> kinds) {
+    // done, esac and } close the frames down to the one they end, and give it
+    private static Frame close(java.util.ArrayDeque<Frame> frames, Set<String> kinds) {
         while (frames.size() > 1) {
-            if (kinds.contains(frames.pop().kind)) return;
+            Frame f = frames.pop();
+            if (kinds.contains(f.kind)) return f;
+        }
+        return null;
+    }
+
+    // else, elif and fi end a branch of an if: the frames down to its condition close, and what the branch's bodies set is one
+    // branch of it. The condition's frame stays on top
+    private static Frame branch(java.util.ArrayDeque<Frame> frames) {
+        Map<String, String> set = new HashMap<>();
+        while (frames.size() > 1 && !frames.peek().kind.equals("cond")) {
+            Frame f = frames.pop();
+            if (f.kind.equals("body")) f.own.forEach(set::putIfAbsent);
+        }
+        if (frames.size() <= 1) return null;
+        frames.peek().branches.add(set);
+        return frames.peek();
+    }
+
+    // the names every one of the branches set stay set in the frame the block ran in
+    private static void keep(Frame f, List<Map<String, String>> branches) {
+        if (branches.isEmpty()) return;
+        for (Map.Entry<String, String> e : branches.get(0).entrySet()) {
+            if (branches.stream().allMatch(b -> b.containsKey(e.getKey()))) {
+                f.set.put(e.getKey(), e.getValue());
+                f.own.put(e.getKey(), e.getValue());
+                f.chain.remove(e.getKey());
+            }
         }
     }
 

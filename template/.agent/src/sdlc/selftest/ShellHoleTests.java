@@ -1682,6 +1682,20 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
+        // round thirty-two: a { } group that starts its and-or list, not piped or in the background, and an if with an else whose
+        // every branch set a name, leave it set after the } or the fi; a branch that may not run, a loop, a function or a case do not
+        for (String cmd : List.of("if false; then d=/tmp/; else (d=/tmp/); fi; echo x >> \"${d}src/main/java/demo/other/Out.java\"", "if false; then d=/tmp/; else d=/tmp/ | true; fi; echo x >> \"${d}src/main/java/demo/other/Out.java\"", "if false; then d=/tmp/; elif true; then :; else d=/tmp/; fi; echo x >> \"${d}src/main/java/demo/other/Out.java\"", "if false; then d=/tmp/; elif true; then d=/tmp/; fi; echo x >> \"${d}src/main/java/demo/other/Out.java\"", "true && if false; then d=/tmp/; else d=/tmp/; fi; echo x >> \"${d}AGENTS.md\"", "if false; then d=/tmp/; else d=/tmp/; fi | true; echo x >> \"${d}AGENTS.md\"", "if false; then d=/tmp/; else d=/tmp/; fi & wait; echo x >> \"${d}AGENTS.md\"", "{ d=/tmp/; } | true; echo x >> \"${d}AGENTS.md\"", "{ d=/tmp/; } & wait; echo x >> \"${d}AGENTS.md\"", "false && { d=/tmp/; }; echo x >> \"${d}AGENTS.md\"", "{ false && d=/tmp/; }; echo x >> \"${d}AGENTS.md\"", "{ d=/tmp/; unset d; }; echo x >> \"${d}AGENTS.md\"", "{ d=/tmp/; read -r d < /dev/null; }; echo x >> \"${d}AGENTS.md\"", "{ ( d=/tmp/ ); }; echo x >> \"${d}AGENTS.md\"", "f() { d=/tmp/; }; { :; }; echo x >> \"${d}AGENTS.md\"", "{ PWD=/tmp; }; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "if true; then if false; then d=/tmp/; fi; else d=/tmp/; fi; echo x >> \"${d}AGENTS.md\"", "case a in a) { d=/tmp/; };; esac; echo x >> \"${d}AGENTS.md\"", "{ d=/tmp/; }; d=$(cat /dev/null); echo x >> \"${d}AGENTS.md\"", "d=src/main/java/demo/pay/; { d=/tmp/; } | true; echo x >> \"${d}../other/Out.java\"")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("{ d=src/main/java/demo/pay; }; echo ok >> \"$d/In.java\"", "if [ -f pom.xml ]; then pkg=src/main/java/demo/pay; else pkg=src/main/java/demo/pay; fi; echo ok >> \"$pkg/In.java\"", "{ out=src/main/java/demo/pay/In.java; }; echo ok >> \"$out\"", "if git rev-parse --verify HEAD >/dev/null 2>&1; then d=src/main/java/demo/pay; else d=src/main/java/demo/pay; fi; cp README.md \"$d/notes.txt\"", "if git diff --quiet; then msg=target/clean.txt; elif true; then msg=target/a.txt; else msg=target/dirty.txt; fi; git status > \"$msg\"", "{ d=src/main/java/demo/pay; mkdir -p \"$d\"; }; sed -i s/a/b/ \"$d/In.java\"", "if [ -f pom.xml ]; then if [ -d target ]; then o=target/a.txt; else o=target/b.txt; fi; else o=build/x.txt; fi; echo x > \"$o\"")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("if true; then d=src/main/java/demo/pay; fi; echo ok >> \"$d/In.java\"", "greet() { who=src/main/java/demo/pay; }; greet; echo ok >> \"$who/In.java\"", "for x in 1; do base=src/main/java/demo/pay; done; echo ok >> \"$base/In.java\"", "case feature in feature) d=src/main/java/demo/pay;; *) d=src/main/java/demo/pay;; esac; sed -i 's/a/b/' \"$d/In.java\"")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` asks: the name may not be set (" + d.reason() + ")", d.kind() == Decision.Kind.ASK);
+        }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;
         Trusted.env = Map.of("HOME", repo.getParent().toString())::get;
