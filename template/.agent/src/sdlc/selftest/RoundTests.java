@@ -37,7 +37,7 @@ final class RoundTests {
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-rounds").toRealPath();
         try {
-            write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PROJ]\n");
+            write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PROJ]\nloops:\n  review: {min: 2}\n");
             write(repo, "src/A.java", "class A {}\n");
             git(repo, "init", "-q", "-b", "develop");
             commit(repo, "chore(PROJ-7): base");
@@ -51,6 +51,7 @@ final class RoundTests {
             reviews(repo);
             qa(repo);
             ci(repo);
+            storyReviews(repo);
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
@@ -65,10 +66,10 @@ final class RoundTests {
 
     private static void reviews(Path repo) throws IOException {
         String c1 = head(repo);
-        String out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1.substring(0, 7), "- [BLOCKING] F1 src/A.java:1 - no test - cites TS-01");
+        String out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1.substring(0, 7), "- [BLOCKING] F1 src/A.java:1 - no test - cites TS-01 - repro: mvn test -> 1 failure");
         check("rounds: review round 1 on a commit is recorded", code == 0 && reviewCount("PROJ-8") == 1);
 
-        out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1.substring(0, 7), "- [BLOCKING] F1 src/A.java:1 - still no test, said again - cites TS-01");
+        out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1.substring(0, 7), "- [BLOCKING] F1 src/A.java:1 - still no test, said again - cites TS-01 - repro: mvn test -> 1 failure");
         check("rounds: a second review of the same commit is refused", code == 1 && out.contains("NOT RECORDED") && out.contains("is the same commit as review round 1 of PROJ-8"));
         check("rounds: the refusal says to commit the fix first, then review again", out.contains("commit the fix first, then review again"));
         check("rounds: a refused duplicate review does not use up a round", reviewCount("PROJ-8") == 1 && !Files.exists(Work.storyDir(STORY).resolve("rounds/PROJ-8-review-2.md")));
@@ -83,17 +84,17 @@ final class RoundTests {
         Map<String, Object> first = Json.obj(Work.list(Work.taskState(state, "PROJ-8"), "reviews").get(0));
         first.remove("commitId");
         Work.save(STORY, state);
-        out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - again - cites TS-01");
+        out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - again - cites TS-01 - repro: mvn test -> 1 failure");
         check("rounds: a round recorded with only its short sha is resolved to the full id of the same commit", code == 1 && out.contains("is the same commit as review round 1") && reviewCount("PROJ-8") == 1);
 
-        out = review(repo, "PROJ-8", "CHANGES_REQUESTED", "", "- [BLOCKING] F1 src/A.java:1 - no commit named - cites TS-01");
+        out = review(repo, "PROJ-8", "CHANGES_REQUESTED", "", "- [BLOCKING] F1 src/A.java:1 - no commit named - cites TS-01 - repro: mvn test -> 1 failure");
         check("rounds: a report without REVIEWED_COMMIT is still refused, as before", code == 1 && out.contains("REVIEWED_COMMIT () is not the current HEAD"));
         check("rounds: a report without REVIEWED_COMMIT does not use up a round", reviewCount("PROJ-8") == 1);
 
         write(repo, "src/A.java", "class A { int fixed; }\n");
         commit(repo, "fix(PROJ-8): the fix");
         String c2 = head(repo);
-        out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c2.substring(0, 7), "- [BLOCKING] F2 src/A.java:1 - another gap - cites TS-02");
+        out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c2.substring(0, 7), "- [BLOCKING] F2 src/A.java:1 - another gap - cites TS-02 - repro: mvn test -> 1 failure");
         check("rounds: a review of a new commit is accepted", code == 0 && reviewCount("PROJ-8") == 2 && out.contains("Recorded review round 2 of PROJ-8"));
         check("rounds: a round keeps the full id of the commit it reviewed", c2.equals(Json.str(lastReview("PROJ-8"), "commitId")));
 
@@ -113,8 +114,70 @@ final class RoundTests {
         check("rounds: another task's first round on a commit an earlier task reviewed is accepted", code == 0 && reviewCount("PROJ-9") == 1);
         out = review(repo, "PROJ-9", "APPROVE", c3, "PROJ-9 confirmed after the implementer re-checked.");
         check("rounds: the one confirmation round after an approval, below loops.review.min, may review the same commit", code == 0 && reviewCount("PROJ-9") == 2);
-        out = review(repo, "PROJ-9", "CHANGES_REQUESTED", c3.substring(0, 7), "- [BLOCKING] F3 src/A.java:1 - third look - cites TS-03");
+        out = review(repo, "PROJ-9", "CHANGES_REQUESTED", c3.substring(0, 7), "- [BLOCKING] F3 src/A.java:1 - third look - cites TS-03 - repro: mvn test -> 1 failure");
         check("rounds: a third round on the same commit is refused once the confirmation round was used", code == 1 && out.contains("is the same commit as review round 2 of PROJ-9") && reviewCount("PROJ-9") == 2);
+    }
+
+    // loops.review.each: story (the default): one review of the whole story is a round of every task that is started or approved.
+    private static void storyReviews(Path repo) throws IOException {
+        Ctx.cfg = Config.parse("stack: java-maven\njira:\n  projectKeys: [PROJ]\n");
+        check("story review: by default one review round is enough, once for the whole story", Ctx.cfg.num("loops.review.min", 0) == 1
+                && Ctx.cfg.str("loops.review.each").equals("story") && Ctx.cfg.problems().stream().noneMatch(p -> p.contains("loops.review")));
+        check("story review: loops.review.each other than story or task is refused",
+                Config.parse("stack: java-maven\nloops:\n  review: {each: sometimes}\n").problems().contains("loops.review.each must be story or task"));
+        String story = "PROJ-20";
+        Map<String, Object> state = Work.state(story);
+        for (String t : List.of("PROJ-21", "PROJ-22", "PROJ-23")) Work.tasks(state).put(t, Store.map("status", "new", "reviews", new java.util.ArrayList<Object>()));
+        Work.save(story, state);
+        Work.setCurrent(story, "PROJ-21");
+        String c1 = head(repo);
+        String out = review(story, story, "APPROVE", c1, "Nothing started yet.");
+        check("story review: refused while no task of the story is started or approved", code == 1 && out.contains("NOT RECORDED")
+                && out.contains("no task of PROJ-20 is started or approved") && reviewCount(story, "PROJ-21") == 0);
+
+        state = Work.state(story);
+        Work.taskState(state, "PROJ-21").put("status", "started");
+        Map<String, Object> approved = Work.taskState(state, "PROJ-22");
+        approved.put("status", "approved");
+        Work.list(approved, "reviews").add(Store.map("round", 1, "commit", "0000000", "commitId", "0".repeat(40), "verdict", "APPROVE", "at", "2026-01-01T00:00:00Z"));
+        Work.save(story, state);
+        out = review(story, story, "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - no test for day 31 - cites TS-02");
+        check("review: a BLOCKING finding without repro: is not recorded, and the message names it", code == 1 && out.contains("NOT RECORDED")
+                && out.contains("F1 src/A.java:1 - no test for day 31") && out.contains("a finding blocks only when it was reproduced")
+                && out.contains("repro: <command> -> <what it printed>") && out.contains("ADVISORY"));
+        out = review(story, story, "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - no test for day 31 - cites TS-02 - repro:   ");
+        check("review: a BLOCKING finding with an empty repro: is not recorded", code == 1 && out.contains("a finding blocks only when it was reproduced"));
+        out = review(story, story, "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - no test for day 31 - cites TS-02 - repro: seen");
+        check("review: a BLOCKING finding whose repro: names no command and output (no ->) is not recorded", code == 1 && out.contains("a finding blocks only when it was reproduced"));
+        check("review: a refused finding uses up no round", reviewCount(story, "PROJ-21") == 0 && reviewCount(story, "PROJ-22") == 1);
+        out = review(story, story, "CHANGES_REQUESTED", c1, "- [BLOCKING] F1 src/A.java:1 - no test for day 31 - cites TS-02 - Repro: mvn test -Dtest=PolicyTest -> Tests run: 1, Failures: 1");
+        check("story review: recorded as a round of every started or approved task, not of a new one", code == 0 && reviewCount(story, "PROJ-21") == 1
+                && reviewCount(story, "PROJ-22") == 2 && reviewCount(story, "PROJ-23") == 0 && out.contains("PROJ-21 (round 1)") && out.contains("PROJ-22 (round 2)"));
+        String filed = ".sdlc/" + story + "/rounds/" + story + "-review-2.md";
+        check("story review: one filed copy of the report for every task it covers", Files.exists(repo.resolve(filed))
+                && filed.equals(Json.str(lastReview(story, "PROJ-21"), "file")) && filed.equals(Json.str(lastReview(story, "PROJ-22"), "file")));
+        check("story review: changes requested puts every covered task back to started", "started".equals(status(story, "PROJ-21")) && "started".equals(status(story, "PROJ-22"))
+                && "new".equals(status(story, "PROJ-23")));
+        out = review(story, story, "APPROVE", c1, "Approved without a fix.");
+        check("story review: a second review of the same commit is refused", code == 1 && out.contains("is the same commit as review round 1 of PROJ-21") && reviewCount(story, "PROJ-21") == 1);
+
+        write(repo, "src/A.java", "class A { int fixed; int again; int qa; int ci; int day31; }\n");
+        commit(repo, "fix(PROJ-21): test day 31");
+        out = review(story, story, "APPROVE", head(repo), "- [ADVISORY] F2 src/A.java:1 - the name could be clearer");
+        check("story review: an approval of the fix, with an ADVISORY finding and no repro:, is recorded for every covered task", code == 0
+                && reviewCount(story, "PROJ-21") == 2 && reviewCount(story, "PROJ-22") == 3 && "approved".equals(status(story, "PROJ-21")) && "approved".equals(status(story, "PROJ-22")));
+        List<String> gate = sdlc.workflow.Gates.prProblems(story, null);
+        check("story review: the PR gate takes it as the review of each task it covered", gate.stream().noneMatch(p -> p.startsWith("PROJ-21") || p.startsWith("PROJ-22"))
+                && gate.stream().noneMatch(p -> p.contains("after the last review")) && gate.contains("PROJ-23: 0 review round(s), at least 1 needed"));
+
+        state = Work.state(story);
+        Map<String, Object> spent = Work.taskState(state, "PROJ-21");
+        spent.put("status", "started");
+        for (int r = 3; r <= 5; r++) Work.list(spent, "reviews").add(Store.map("round", r, "commit", "1111111", "verdict", "CHANGES_REQUESTED", "at", "2026-01-02T00:00:0" + r + "Z"));
+        Work.save(story, state);
+        out = review(story, story, "APPROVE", head(repo), "Approved once more.");
+        check("story review: refused when a covered task is out of rounds and not approved", code == 1 && out.contains("PROJ-21 already used all 5 review rounds")
+                && reviewCount(story, "PROJ-22") == 3);
     }
 
     private static void qa(Path repo) throws IOException {
@@ -156,7 +219,11 @@ final class RoundTests {
     }
 
     private static String review(Path repo, String task, String verdict, String sha, String body) throws IOException {
-        Path report = Work.storyDir(STORY).resolve("inbox/review-" + (++reports) + ".md");
+        return review(STORY, task, verdict, sha, body);
+    }
+
+    private static String review(String story, String task, String verdict, String sha, String body) throws IOException {
+        Path report = Work.storyDir(story).resolve("inbox/review-" + (++reports) + ".md");
         sdlc.util.Fs.makeParent(report);
         Files.writeString(report, "Review of " + task + "\n" + body + "\nVERDICT: " + verdict + "\n" + (sha.isEmpty() ? "" : "REVIEWED_COMMIT: " + sha + "\n"));
         return capture(() -> Loops.recordReview(task, report));
@@ -170,11 +237,23 @@ final class RoundTests {
     }
 
     private static int reviewCount(String task) {
-        return Work.list(Work.taskState(Work.state(STORY), task), "reviews").size();
+        return reviewCount(STORY, task);
+    }
+
+    private static int reviewCount(String story, String task) {
+        return Work.list(Work.taskState(Work.state(story), task), "reviews").size();
+    }
+
+    private static String status(String story, String task) {
+        return Json.str(Work.taskState(Work.state(story), task), "status");
     }
 
     private static Map<String, Object> lastReview(String task) {
-        List<Object> r = Work.list(Work.taskState(Work.state(STORY), task), "reviews");
+        return lastReview(STORY, task);
+    }
+
+    private static Map<String, Object> lastReview(String story, String task) {
+        List<Object> r = Work.list(Work.taskState(Work.state(story), task), "reviews");
         return Json.obj(r.get(r.size() - 1));
     }
 
