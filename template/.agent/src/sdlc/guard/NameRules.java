@@ -46,6 +46,8 @@ final class NameRules {
         // a lone pattern is a case branch (`*)`, `*.md)`), which bash's reading takes for a command; one that runs a file is the
         // run rules' to check
         if (c != null && assigned.isEmpty() && c.words().size() == 1 && FileRules.isGlob(c.cmd())) return null;
+        // let's words are arithmetic, no names: its * multiplies (let 'n = a * b'); the $(...) in them are checked on their own
+        if (c != null && c.name().equals("let")) return null;
         List<String> words = new ArrayList<>();
         for (String a : assigned) words.add(a.substring(a.indexOf('=') + 1));
         List<String> patterns = c == null ? List.of() : patterns(c);

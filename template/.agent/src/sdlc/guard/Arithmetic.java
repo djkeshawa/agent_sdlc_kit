@@ -7,6 +7,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.util.ShellWords;
+
 /**
  * bash reads the text of an arithmetic context ($((..)), $[..], ((..)), for ((..)), let, [[ a -eq b ]], declare -i, an array's
  * subscript, the offset of ${s:..}) as an expression, and a name in it by its value, as an expression again: a subscript in that
@@ -39,7 +41,8 @@ final class Arithmetic {
     private static final Pattern DATE_FORMAT = Pattern.compile("^['\"]?\\+[%A-Za-z0-9:._-]*['\"]?$");
 
     /** ASK where a name whose value the line reads in stands in arithmetic; null where none does. */
-    static Decision check(String line, List<List<String>> commands) {
+    static Decision check(String line, List<List<String>> given) {
+        List<List<String>> commands = evaluated(given, 0);
         // bash reads no '...' as arithmetic, but a shell the line starts may read it as code (bash -c '...', eval, xargs sh -c)
         List<String> texts = texts(SHELL.matcher(line).find() ? line : unquoted(line));
         texts.addAll(operands(commands));
@@ -116,6 +119,20 @@ final class Arithmetic {
                     grew = true;
                 }
             }
+        }
+        return out;
+    }
+
+    // the commands with those eval runs from its words added (eval 'read -r v < f' sets v in this shell)
+    static List<List<String>> evaluated(List<List<String>> commands, int depth) {
+        List<List<String>> out = new ArrayList<>(commands);
+        if (depth >= 4) return out;
+        for (List<String> c : commands) {
+            int at = 0;
+            while (at < c.size() && (BEFORE.contains(c.get(at)) || ASSIGN.matcher(c.get(at)).matches() || WRAPPERS.contains(c.get(at)) && !c.get(at).equals("eval")
+                    || at > 0 && WRAPPERS.contains(c.get(at - 1)) && c.get(at).matches("^-[pvV]+$"))) at++;
+            if (at >= c.size() || !c.get(at).equals("eval") || at + 1 >= c.size()) continue;
+            out.addAll(evaluated(ShellWords.commands(String.join(" ", c.subList(at + 1, c.size()))), depth + 1));
         }
         return out;
     }

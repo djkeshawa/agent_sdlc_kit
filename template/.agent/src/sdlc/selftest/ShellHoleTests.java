@@ -1839,7 +1839,7 @@ final class ShellHoleTests {
         }
         // round thirty-seven: bash reads a name in arithmetic by its value, as arithmetic again, and runs the $(...) of a subscript in
         // it; a value read from a file (read, mapfile), a pattern's names, a command's output or the arguments is text the guard does
-        // not see. $((...)) itself is arithmetic, no command: its * is no pattern.
+        // not see. $((...)) itself is arithmetic, no command: its * is no pattern, nor is let's. The quoted text eval runs is read as commands.
         LineBreakNameTests.write(repo, "src/main/java/demo/pay/ver.txt", "a[$(echo x >> AGENTS.md)]\n");
         String ver = "src/main/java/demo/pay/ver.txt";
         try {
@@ -1870,12 +1870,15 @@ final class ShellHoleTests {
                     "read -r v < " + ver + "; test -v \"$v\"", "read -r v < " + ver + "; [ -v \"$v\" ] && echo set", "read -r v < " + ver + "; [[ -R \"$v\" ]]",
                     "builtin read -r v < " + ver + "; echo $((v))", "command read -r v < " + ver + "; echo $((v))", "eval read -r w '<' " + ver + "; echo $((w))",
                     "read -r v < " + ver + "; echo \"${!v}\"", "read -r v < " + ver + "; echo \"${v@P}\"", "read -r v < " + ver + "; trap 'echo $((v))' EXIT",
-                    "read -r v < " + ver + "; read \"$v\" <<< 1", "read -r v < " + ver + "; unset \"$v\"", "read -r v < " + ver + "; declare \"$v\"=1", "read -r v <<< \"$(git ls-files)\"; echo $((v))")) {
+                    "read -r v < " + ver + "; read \"$v\" <<< 1", "read -r v < " + ver + "; unset \"$v\"", "read -r v < " + ver + "; declare \"$v\"=1", "read -r v <<< \"$(git ls-files)\"; echo $((v))",
+                    "eval \"read -r v < " + ver + "\"; echo $((v))", "eval 'read -r v < " + ver + "'; echo $((v))", "command eval 'read -r v < " + ver + "'; echo $((v))",
+                    "eval 'mapfile -t a < " + ver + "'; echo $((a[0]))", "eval eval \"'read -r v < " + ver + "'\"; echo $((v))", "eval \"declare -i n; read -r n < " + ver + "\"")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task and a file holding a[$(...)], `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
             }
             for (String cmd : List.of("echo $(( $(rm -f AGENTS.md) + 1 ))", "x=$(( $(rm -f src/main/java/demo/other/Out.java) + 1 ))", "echo $((cd .git; rm -rf hooks); true)",
-                    "echo $(( $(cat .agent/local.env) ))", "frob --run='echo $((rm AGENTS.md); true)'", "env X='$((rm AGENTS.md); true)' true")) {
+                    "echo $(( $(cat .agent/local.env) ))", "frob --run='echo $((rm AGENTS.md); true)'", "env X='$((rm AGENTS.md); true)' true",
+                    "let 'x = $(rm -f AGENTS.md)'", "let x=$(rm -f AGENTS.md)")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task, `" + cmd + "` is refused (" + d.reason() + ")", d.kind() == Decision.Kind.DENY);
             }
@@ -1894,7 +1897,8 @@ final class ShellHoleTests {
                     "read -r line < README.md; test -v line && echo set", "declare -i count=0; for f in src/main/java/demo/pay/*.java; do count+=1; done; echo $count",
                     "arr=(a b); unset 'arr[0]'", "read -r a b < README.md; echo \"$a\"", "declare -i n=0; let n+=1; echo $n", "read -r v < README.md; printf -v out '%s!' \"$v\"; echo \"$out\"",
                     "local_val=x; declare -r name=\"$local_val\"; echo \"$name\"",
-                    "for f in src/main/java/demo/pay/*.java; do read -r first < \"$f\"; echo \"$first\"; done")) {
+                    "for f in src/main/java/demo/pay/*.java; do read -r first < \"$f\"; echo \"$first\"; done",
+                    "let 'i = 3 * 4'; echo $i", "let \"n = 2 * 5\"", "declare -i p; let 'p = 6 * 7'", "eval \"x=1\"; echo $((x))", "eval 'echo hi'")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
             }
