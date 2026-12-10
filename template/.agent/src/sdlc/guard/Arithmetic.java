@@ -31,6 +31,8 @@ final class Arithmetic {
     // a name a declare -i makes an integer: each word after the options (n, n=0, n+=1, n[0]=1)
     private static final Pattern DECLARED = Pattern.compile("(?:^|\\s)([A-Za-z_][A-Za-z0-9_]*)(?=[\\[+=\\s]|$)");
     private static final Pattern ARRAY = Pattern.compile("(^|[\\s;&|(){}!`])([A-Za-z_][A-Za-z0-9_]*)\\+?=\\(([^)]*)\\)?");
+    private static final Pattern NAMED = Pattern.compile("\\$\\{!([A-Za-z_][A-Za-z0-9_]*)\\}|\\$\\{([A-Za-z_][A-Za-z0-9_]*)@P\\}");
+    private static final Pattern ELEMENT = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*\\[(.*)\\]$", Pattern.DOTALL);
     private static final Pattern COMPARE = Pattern.compile("-(eq|ne|lt|le|gt|ge)\\b");
     private static final Pattern SUBSTRING = Pattern.compile("\\$\\{[#!]?([A-Za-z_][A-Za-z0-9_]*|[0-9@*])(\\[[^]]*\\])?:(?![-=?+])");
     private static final Pattern INDEX_ASSIGN = Pattern.compile("[(\\s]\\[([^]]*)\\]\\+?=");
@@ -40,8 +42,12 @@ final class Arithmetic {
     static Decision check(String line, List<List<String>> commands) {
         // bash reads no '...' as arithmetic, but a shell the line starts may read it as code (bash -c '...', eval, xargs sh -c)
         List<String> texts = texts(SHELL.matcher(line).find() ? line : unquoted(line));
-        if (texts.isEmpty()) return null;
+        texts.addAll(operands(commands));
+        List<String> integers = integers(line);
+        if (texts.isEmpty() && integers.isEmpty()) return null;
         Set<String> unseen = unseen(line, commands);
+        // a name declare -i makes an integer takes each value it is given as arithmetic, however it comes (read, mapfile, printf -v, ${n:=v})
+        for (String n : integers) if (unseen.contains(n)) return ask(n);
         for (String t : texts) {
             if (t.contains("{}")) return ask("{}");
             if (POSITIONAL.matcher(t).find()) return ask("$1");
@@ -74,8 +80,7 @@ final class Arithmetic {
                 Matcher d = DEFAULT.matcher(w);
                 while (d.find()) sets.add(new String[] {d.group(1), d.group(2)});
             }
-            int k = 0;
-            while (k < c.size() && ASSIGN.matcher(c.get(k)).matches()) k++;
+            int k = start(c);
             if (k >= c.size()) continue;
             String name = ShellRules.baseName(c.get(k));
             List<String> args = c.subList(k + 1, c.size());
@@ -111,6 +116,73 @@ final class Arithmetic {
                     grew = true;
                 }
             }
+        }
+        return out;
+    }
+
+    // where a command's own name stands: after NAME=value words and the builtin, command, exec and eval it is run through
+    private static int start(List<String> c) {
+        int k = 0;
+        while (k < c.size() && (ASSIGN.matcher(c.get(k)).matches() || WRAPPERS.contains(c.get(k)) || k > 0 && WRAPPERS.contains(c.get(k - 1)) && c.get(k).matches("^-[pvV]+$"))) k++;
+        return k;
+    }
+
+    private static final Set<String> WRAPPERS = Set.of("builtin", "command", "exec", "eval");
+    private static final Set<String> DECLARERS = Set.of("declare", "typeset", "local", "export", "readonly");
+
+    // The names builtins take as operands, which bash reads with their subscripts as arithmetic (read "a[$v]", unset 'a[k]',
+    // [ -v "$v" ], printf -v "$v"), and let's words and the values a declare -i gives, which it reads as arithmetic: as the
+    // shell gives them, quotes taken out (let 'x = v', declare -i n='v').
+    static List<String> operands(List<List<String>> commands) {
+        List<String> out = new ArrayList<>();
+        for (List<String> whole : commands) {
+            int at = 0;
+            while (at < whole.size() && BEFORE.contains(whole.get(at))) at++;
+            List<String> c = whole.subList(at, whole.size());
+            int k = start(c);
+            if (k >= c.size()) continue;
+            String name = ShellRules.baseName(c.get(k));
+            List<String> args = new ArrayList<>();
+            for (int i = k + 1; i < c.size(); i++) {
+                if (c.get(i).matches("^[0-9]*(<|<<<|<&|<>|>|>>|>&|>\\|)$")) i++; // a redirection and its file or text
+                else args.add(c.get(i));
+            }
+            switch (name) {
+                case "let" -> out.addAll(args);
+                case "read", "mapfile", "readarray", "unset" -> args.stream().filter(a -> !a.startsWith("-")).forEach(a -> computed(out, a));
+                case "printf", "getopts" -> ShellRules.setNames(name, args).forEach(a -> computed(out, a));
+                case "test", "[", "[[" -> {
+                    for (int i = 0; i + 1 < args.size(); i++) if (args.get(i).equals("-v") || args.get(i).equals("-R")) computed(out, args.get(i + 1));
+                }
+                default -> {
+                    if (!DECLARERS.contains(name)) break;
+                    boolean integer = args.stream().anyMatch(a -> a.matches("^[-+][A-Za-z]*i[A-Za-z]*$"));
+                    for (String a : args) {
+                        if (a.startsWith("-") || a.startsWith("+")) continue;
+                        int eq = a.indexOf('=');
+                        computed(out, eq < 0 ? a : a.substring(0, eq));
+                        if (integer && eq >= 0) out.add(a.substring(eq + 1));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    // a name operand the shell computes ($v, `...`) or that has a subscript (a[k]), which bash reads as arithmetic; a plain name is none
+    private static void computed(List<String> out, String operand) {
+        Matcher element = ELEMENT.matcher(operand);
+        if (element.matches()) out.add(element.group(1)); // a[k]: the subscript; the name is the one set
+        else if (operand.indexOf('$') >= 0 || operand.indexOf('`') >= 0 || operand.indexOf('[') >= 0) out.add(operand);
+    }
+
+    // the names a declare -i (typeset -i, local -li, ...) of the line makes integers
+    static List<String> integers(String s) {
+        List<String> out = new ArrayList<>();
+        for (Matcher m = INTEGER.matcher(s); m.find(); ) {
+            int end = m.end();
+            while (end < s.length() && ";&|\n".indexOf(s.charAt(end)) < 0) end++;
+            for (Matcher n = DECLARED.matcher(s.substring(m.end(), end)); n.find(); ) out.add(n.group(1));
         }
         return out;
     }
@@ -168,7 +240,7 @@ final class Arithmetic {
         };
     }
 
-    private static final Pattern SHELL = Pattern.compile("(^|[\\s;&|(){}!`/])(sh|bash|dash|ksh|mksh|zsh|busybox|eval|source|\\.)(\\s|$)");
+    private static final Pattern SHELL = Pattern.compile("(^|[\\s;&|(){}!`/])(sh|bash|dash|ksh|mksh|zsh|busybox|eval|source|trap|\\.)(\\s|$)");
 
     // the line with the text of each '...' and $'...' left out, as bash reads it outside double quotes
     static String unquoted(String s) {
@@ -223,6 +295,8 @@ final class Arithmetic {
         }
         for (Matcher m = SUBSTRING.matcher(s); m.find(); ) out.add(s.substring(m.end(), close(s, m.end(), '{', '}')));
         for (Matcher m = INDEX_ASSIGN.matcher(s); m.find(); ) out.add(m.group(1));
+        // ${!v} reads the name v holds, subscript and all; ${v@P} expands v's value as a prompt, $(...) in it run
+        for (Matcher m = NAMED.matcher(s); m.find(); ) out.add(m.group(1) != null ? m.group(1) : m.group(2));
         return out;
     }
 

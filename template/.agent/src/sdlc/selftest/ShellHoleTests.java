@@ -1863,7 +1863,14 @@ final class ShellHoleTests {
                     "read -r v < " + ver + "; declare -i n=0; n+=v", "read -r v < " + ver + "; declare -i n=0; n[1]=$v", "read -r k < " + ver + "; arr=(\"$k\"); echo $((arr[0]))",
                     "read -r k < " + ver + "; arr+=(\"$k\"); echo $((arr))", "read -r k < " + ver + "; declare -a arr=(1 \"$k\"); echo $((arr[1]))",
                     "read -r k < " + ver + "; arr=(\"$k\"); for x in \"${!arr[@]}\"; do echo $((arr[x])); done",
-                    "read -r k < " + ver + "; declare -A m; m[$k]=1; for x in \"${!m[@]}\"; do echo $((x)); done", "read -r k < " + ver + "; x=k; for i in \"${!x}\"; do echo $((i)); done", "read -r k < " + ver + "; echo ${#arr[k]}; echo $(( ${#k} + k ))", "read -r kv < " + ver + "; for n in ${!k*}; do echo $((n)); done", "read -r v <<< \"$(git ls-files)\"; echo $((v))")) {
+                    "read -r k < " + ver + "; declare -A m; m[$k]=1; for x in \"${!m[@]}\"; do echo $((x)); done", "read -r k < " + ver + "; x=k; for i in \"${!x}\"; do echo $((i)); done", "read -r k < " + ver + "; echo ${#arr[k]}; echo $(( ${#k} + k ))", "read -r kv < " + ver + "; for n in ${!k*}; do echo $((n)); done",
+                    "declare -i n; read -r n < " + ver, "declare -i n; mapfile -t n < " + ver, "declare -li n; read -r n < " + ver, "typeset -i n; read -r n < " + ver,
+                    "read -r v < " + ver + "; declare -i n; : \"${n:=$v}\"", "read -r v < " + ver + "; declare -i n; printf -v n %s \"$v\"",
+                    "read -r v < " + ver + "; let 'x = v'", "read -r v < " + ver + "; declare -i n='v'", "read -r v < " + ver + "; [[ -v $v ]]",
+                    "read -r v < " + ver + "; test -v \"$v\"", "read -r v < " + ver + "; [ -v \"$v\" ] && echo set", "read -r v < " + ver + "; [[ -R \"$v\" ]]",
+                    "builtin read -r v < " + ver + "; echo $((v))", "command read -r v < " + ver + "; echo $((v))", "eval read -r w '<' " + ver + "; echo $((w))",
+                    "read -r v < " + ver + "; echo \"${!v}\"", "read -r v < " + ver + "; echo \"${v@P}\"", "read -r v < " + ver + "; trap 'echo $((v))' EXIT",
+                    "read -r v < " + ver + "; read \"$v\" <<< 1", "read -r v < " + ver + "; unset \"$v\"", "read -r v < " + ver + "; declare \"$v\"=1", "read -r v <<< \"$(git ls-files)\"; echo $((v))")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task and a file holding a[$(...)], `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
             }
@@ -1883,7 +1890,11 @@ final class ShellHoleTests {
                     "arr=(a b c); for i in \"${!arr[@]}\"; do echo \"${arr[$i]}\"; done", "declare -A m=([x]=1 [y]=2); for k in \"${!m[@]}\"; do echo \"${m[$k]}\"; done",
                     "read -r out < " + ver + "; declare -i n=0; echo \"$out\"", "name=$(basename src/main/java/demo/pay/In.java); declare -i n=0; echo \"$name\"",
                     "declare -i total=0; for f in src/main/java/demo/pay/*.java; do echo \"$f\"; done", "arr=(1 2 3); echo $(( arr[1] + arr[2] ))",
-                    "mapfile -t lines < README.md; for ((i=0;i<${#lines[@]};i++)); do echo \"${lines[i]}\"; done")) {
+                    "mapfile -t lines < README.md; for ((i=0;i<${#lines[@]};i++)); do echo \"${lines[i]}\"; done",
+                    "read -r line < README.md; test -v line && echo set", "declare -i count=0; for f in src/main/java/demo/pay/*.java; do count+=1; done; echo $count",
+                    "arr=(a b); unset 'arr[0]'", "read -r a b < README.md; echo \"$a\"", "declare -i n=0; let n+=1; echo $n", "read -r v < README.md; printf -v out '%s!' \"$v\"; echo \"$out\"",
+                    "local_val=x; declare -r name=\"$local_val\"; echo \"$name\"",
+                    "for f in src/main/java/demo/pay/*.java; do read -r first < \"$f\"; echo \"$first\"; done")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
             }
