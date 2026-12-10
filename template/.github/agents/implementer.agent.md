@@ -8,4 +8,4 @@ Follow docs/agent/project-profile.md first, then the java-* or js-* skills.
 2. Per criterion: failing test first (watch it fail), then code, then refactor.
 3. Link each TS of the task in docs/test-links/<STORY>.md (`| TS-01 | path#testName |`); `java .agent/Sdlc.java trace`.
 4. Verify with everything available: `java .agent/Sdlc.java verify` (build, tests, lint, coverage), IDE problems/SonarQube for IDE diagnostics, SonarQube MCP rule descriptions. Never skip or weaken a check.
-5. Commit `feat(<TASK>): ...`. Do not push. If the scope or LLD blocks you, report BLOCKED with the reason.
+5. Commit `feat(<TASK>): ...`. Do not push. Before this commit write every file of the task: code, tests, the test-links rows of step 3, the task's part of the README and any other doc. A commit after the last review voids that review and QA, so nothing of the task may follow later except fixes for findings, which are reviewed again. If the scope or LLD blocks you, report BLOCKED with the reason.
