@@ -28,6 +28,9 @@ final class Arithmetic {
     private static final String START = "(^|[\\s;&|(){}!`])";
     private static final Pattern LET = Pattern.compile(START + "let\\s");
     private static final Pattern INTEGER = Pattern.compile(START + "(declare|typeset|local|export|readonly)(\\s+[-+][A-Za-z]*)*\\s+[-+][A-Za-z]*i");
+    // a name a declare -i makes an integer: each word after the options (n, n=0, n+=1, n[0]=1)
+    private static final Pattern DECLARED = Pattern.compile("(?:^|\\s)([A-Za-z_][A-Za-z0-9_]*)(?=[\\[+=\\s]|$)");
+    private static final Pattern ARRAY = Pattern.compile("(^|[\\s;&|(){}!`])([A-Za-z_][A-Za-z0-9_]*)\\+?=\\(([^)]*)\\)?");
     private static final Pattern COMPARE = Pattern.compile("-(eq|ne|lt|le|gt|ge)\\b");
     private static final Pattern SUBSTRING = Pattern.compile("\\$\\{[#!]?([A-Za-z_][A-Za-z0-9_]*|[0-9@*])(\\[[^]]*\\])?:(?![-=?+])");
     private static final Pattern INDEX_ASSIGN = Pattern.compile("[(\\s]\\[([^]]*)\\]\\+?=");
@@ -38,11 +41,12 @@ final class Arithmetic {
         // bash reads no '...' as arithmetic, but a shell the line starts may read it as code (bash -c '...', eval, xargs sh -c)
         List<String> texts = texts(SHELL.matcher(line).find() ? line : unquoted(line));
         if (texts.isEmpty()) return null;
-        Set<String> unseen = unseen(commands);
+        Set<String> unseen = unseen(line, commands);
         for (String t : texts) {
             if (t.contains("{}")) return ask("{}");
             if (POSITIONAL.matcher(t).find()) return ask("$1");
-            Matcher m = IDENT.matcher(t);
+            // ${#x} and ${#arr[@]} are lengths, numbers; a subscript in one is a text of its own
+            Matcher m = IDENT.matcher(t.replaceAll("\\$\\{#[^}]*\\}", " 0 "));
             while (m.find()) if (unseen.contains(m.group())) return ask(m.group());
         }
         return null;
@@ -55,9 +59,11 @@ final class Arithmetic {
     }
 
     // The names the line gives a value it reads in, and the names it sets from them (w=$v, w=v: bash reads w's value as a name).
-    static Set<String> unseen(List<List<String>> commands) {
+    static Set<String> unseen(String line, List<List<String>> commands) {
         Set<String> out = new HashSet<>();
         List<String[]> sets = new ArrayList<>();
+        // an array's elements (arr=("$v"), arr+=(...), declare -a arr=(...)): each word in the ( ), as the line writes it
+        for (Matcher m = ARRAY.matcher(line); m.find(); ) sets.add(new String[] {m.group(2), m.group(3)});
         for (List<String> whole : commands) {
             int at = 0;
             while (at < whole.size() && BEFORE.contains(whole.get(at))) at++;
@@ -83,7 +89,7 @@ final class Arithmetic {
                 if (name.equals("getopts")) out.add("OPTARG");
             } else if ((name.equals("for") || name.equals("select")) && !args.isEmpty() && IDENT.matcher(args.get(0)).matches()) {
                 boolean in = args.size() > 1 && args.get(1).equals("in");
-                if (!in || args.subList(2, args.size()).stream().anyMatch(w -> w.indexOf('*') >= 0 || w.indexOf('?') >= 0 || w.indexOf('[') >= 0)) {
+                if (!in || args.subList(2, args.size()).stream().map(w -> w.replaceAll("\\$\\{[^}]*\\}", "")).anyMatch(w -> w.indexOf('*') >= 0 || w.indexOf('?') >= 0 || w.indexOf('[') >= 0)) {
                     out.add(args.get(0));
                 } else {
                     sets.add(new String[] {args.get(0), String.join(" ", args.subList(2, args.size()))});
@@ -122,7 +128,9 @@ final class Arithmetic {
 
     // a value holds text the guard does not see: a command's output (other than a count), the arguments, a name set so
     private static boolean unknown(String value, Set<String> unseen) {
-        if (value.indexOf('`') >= 0 || value.contains("<(") || value.contains("${!") || POSITIONAL.matcher(value).find()) return true;
+        if (value.indexOf('`') >= 0 || value.contains("<(") || POSITIONAL.matcher(value).find()) return true;
+        // ${!x} and ${!pre*} name what another name holds; ${!arr[@]} is the keys of arr, which the line sets (arr=(a b), arr[k]=v)
+        if (value.replaceAll("\\$\\{![A-Za-z_][A-Za-z0-9_]*\\[[@*]\\]\\}", "").contains("${!")) return true;
         for (int i = value.indexOf("$("); i >= 0; i = value.indexOf("$(", i + 2)) {
             if (value.startsWith("$((", i)) continue;
             int end = close(value, i + 2, '(', ')');
@@ -208,9 +216,21 @@ final class Arithmetic {
             while (end < s.length() && ";&|\n".indexOf(s.charAt(end)) < 0) end++;
             out.add(s.substring(m.end(), end));
         }
-        if (INTEGER.matcher(s).find()) out.add(s);
+        for (Matcher m = INTEGER.matcher(s); m.find(); ) {
+            int end = m.end();
+            while (end < s.length() && ";&|\n".indexOf(s.charAt(end)) < 0) end++;
+            for (Matcher n = DECLARED.matcher(s.substring(m.end(), end)); n.find(); ) out.addAll(values(s, n.group(1)));
+        }
         for (Matcher m = SUBSTRING.matcher(s); m.find(); ) out.add(s.substring(m.end(), close(s, m.end(), '{', '}')));
         for (Matcher m = INDEX_ASSIGN.matcher(s); m.find(); ) out.add(m.group(1));
+        return out;
+    }
+
+    // what the line gives NAME (NAME=v, NAME+=v, NAME[i]=v, NAME=(v w)): bash reads each as arithmetic once NAME is an integer
+    private static List<String> values(String s, String name) {
+        List<String> out = new ArrayList<>();
+        Pattern set = Pattern.compile("(^|[\\s;&|(){}!`])" + Pattern.quote(name) + "(\\[[^]]*\\])?\\+?=(\\([^)]*\\)|\"[^\"]*\"|'[^']*'|[^\\s;&|)]*)");
+        for (Matcher m = set.matcher(s); m.find(); ) out.add(m.group(3));
         return out;
     }
 

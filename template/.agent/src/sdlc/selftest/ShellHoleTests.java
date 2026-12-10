@@ -1859,7 +1859,11 @@ final class ShellHoleTests {
                     "read -r v < " + ver + "; export v; bash -c 'echo $((v))'", "for f in src/main/java/demo/pay/*; do echo $((f)); done", "for f in *; do (( f )); done",
                     "getopts a: o -a \"$(git ls-files)\"; echo $((OPTARG))", "v=$(git ls-files src/main/java/demo/pay); echo $((v))", "v=`basename x`; echo $((v))",
                     "printf -v v '%s' x; echo $((v))", "v=$(basename " + ver + "); echo $((v))", "v=$(dirname " + ver + "); echo $((v))",
-                    "echo $(( $(cat " + ver + ") + 1 ))", "read -r v < " + ver + "; echo $(( 1 ? v : 0 ))", "read -r v <<< \"$(git ls-files)\"; echo $((v))")) {
+                    "echo $(( $(cat " + ver + ") + 1 ))", "read -r v < " + ver + "; echo $(( 1 ? v : 0 ))", "read -r v < " + ver + "; local -i a b=$v",
+                    "read -r v < " + ver + "; declare -i n=0; n+=v", "read -r v < " + ver + "; declare -i n=0; n[1]=$v", "read -r k < " + ver + "; arr=(\"$k\"); echo $((arr[0]))",
+                    "read -r k < " + ver + "; arr+=(\"$k\"); echo $((arr))", "read -r k < " + ver + "; declare -a arr=(1 \"$k\"); echo $((arr[1]))",
+                    "read -r k < " + ver + "; arr=(\"$k\"); for x in \"${!arr[@]}\"; do echo $((arr[x])); done",
+                    "read -r k < " + ver + "; declare -A m; m[$k]=1; for x in \"${!m[@]}\"; do echo $((x)); done", "read -r k < " + ver + "; x=k; for i in \"${!x}\"; do echo $((i)); done", "read -r k < " + ver + "; echo ${#arr[k]}; echo $(( ${#k} + k ))", "read -r kv < " + ver + "; for n in ${!k*}; do echo $((n)); done", "read -r v <<< \"$(git ls-files)\"; echo $((v))")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task and a file holding a[$(...)], `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
             }
@@ -1875,7 +1879,11 @@ final class ShellHoleTests {
                     "echo $((3 * 2))", "echo $((3 * 2)) > src/main/java/demo/pay/n.txt", "x=$((3 * 2)); echo $x", "x=$(( 2 * $(git rev-list --count HEAD) ))",
                     "arr=(1 2); echo $(( arr[1] * 2 ))", "files[0]=a; echo ${files[0]}", "mapfile -t lines < README.md; echo \"${#lines[@]}\"",
                     "for f in src/main/java/demo/pay/*.java; do echo \"${f%.java}\"; done", "awk '{ a[$1] = (NR > 1) } END { for (k in a) print k }' README.md",
-                    "while read -r f; do echo \"$f\"; done < README.md", "s=hello; echo ${s:1:2}")) {
+                    "while read -r f; do echo \"$f\"; done < README.md", "s=hello; echo ${s:1:2}",
+                    "arr=(a b c); for i in \"${!arr[@]}\"; do echo \"${arr[$i]}\"; done", "declare -A m=([x]=1 [y]=2); for k in \"${!m[@]}\"; do echo \"${m[$k]}\"; done",
+                    "read -r out < " + ver + "; declare -i n=0; echo \"$out\"", "name=$(basename src/main/java/demo/pay/In.java); declare -i n=0; echo \"$name\"",
+                    "declare -i total=0; for f in src/main/java/demo/pay/*.java; do echo \"$f\"; done", "arr=(1 2 3); echo $(( arr[1] + arr[2] ))",
+                    "mapfile -t lines < README.md; for ((i=0;i<${#lines[@]};i++)); do echo \"${lines[i]}\"; done")) {
                 Decision d = shell(cmd);
                 check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
             }
