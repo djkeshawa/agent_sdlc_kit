@@ -168,6 +168,15 @@ final class RoundTests {
         check("later round: after a fix, status tells the reviewer to review only the commits since the last review, and names its report",
                 sdlc.workflow.Gates.summary(story).stream().anyMatch(l -> l.startsWith("Next review is a later round: the last one (CHANGES_REQUESTED, " + filed + ") saw ")
                         && l.contains("Review `git diff " + c1.substring(0, 7)) && l.contains("..HEAD`")));
+        check("later round: a task that is not started is not named", "new".equals(status(story, "PROJ-23"))
+                && sdlc.workflow.Gates.summary(story).stream().noneMatch(l -> l.contains("No review yet of")));
+        Map<String, Object> st23 = Work.state(story);
+        Work.taskState(st23, "PROJ-23").put("status", "started");
+        Work.save(story, st23);
+        check("later round: a started task with no review yet is named, to be reviewed whole",
+                sdlc.workflow.Gates.summary(story).stream().anyMatch(l -> l.contains("later round") && l.endsWith("No review yet of PROJ-23: review that task whole.")));
+        Work.taskState(st23, "PROJ-23").put("status", "new");
+        Work.save(story, st23);
         out = review(story, story, "APPROVE", head(repo), "- [ADVISORY] F2 src/A.java:1 - the name could be clearer");
         check("later round: once the new commit is reviewed, status names no later round", sdlc.workflow.Gates.summary(story).stream().noneMatch(l -> l.contains("later round")));
         check("story review: an approval of the fix, with an ADVISORY finding and no repro:, is recorded for every covered task", code == 0

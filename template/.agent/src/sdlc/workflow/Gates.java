@@ -144,15 +144,23 @@ public final class Gates {
     /** What a reviewer of new commits needs: the commit the newest review saw. Empty when no review was recorded, or none since it. */
     static String laterRound(Map<String, Object> state) {
         Map<String, Object> newest = null;
-        for (Object task : Work.tasks(state).values()) {
-            List<Object> reviews = Work.list(Json.obj(task), "reviews");
-            if (reviews.isEmpty()) continue;
+        List<String> fresh = new ArrayList<>();
+        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
+            Map<String, Object> t = Json.obj(e.getValue());
+            List<Object> reviews = Work.list(t, "reviews");
+            if (reviews.isEmpty()) {
+                if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
+                continue;
+            }
             Map<String, Object> last = Json.obj(reviews.get(reviews.size() - 1));
             if (newest == null || String.valueOf(last.get("at")).compareTo(String.valueOf(newest.get("at"))) > 0) newest = last;
         }
-        if (newest == null || Git.head().startsWith(String.valueOf(newest.get("commitId")))) return "";
-        return "Next review is a later round: the last one (" + newest.get("verdict") + ", " + newest.get("file") + ") saw " + newest.get("commit")
-                + ". Review `git diff " + newest.get("commit") + "..HEAD` and its BLOCKING findings, not the whole change again.";
+        if (newest == null || Loops.sameCommit(newest, Git.head())) return "";
+        String seen = String.valueOf(newest.get("commit")), was = "the last one (" + newest.get("verdict") + ", " + newest.get("file") + ") saw " + seen;
+        if (!sdlc.util.Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", seen, "HEAD").ok())
+            return "Next review: " + was + ", which is not in this branch's history any more. Review the whole change.";
+        return "Next review is a later round: " + was + ". Review `git diff " + seen + "..HEAD` and its BLOCKING findings, not the whole change again."
+                + (fresh.isEmpty() ? "" : " No review yet of " + String.join(", ", fresh) + ": review " + (fresh.size() == 1 ? "that task" : "those tasks") + " whole.");
     }
 
     public static List<String> summary(String story) {

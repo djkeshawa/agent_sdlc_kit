@@ -106,7 +106,9 @@ public final class Loops {
         String what = ofStory ? "the review of " + story + " as a round of " + String.join(", ", rounds) : "review round " + last + " of " + key;
         System.out.println("Recorded " + what + ": " + verdict + " (" + blocking.size() + " blocking finding(s)" + (fixed > 0 ? ", " + fixed + " earlier mistake(s) marked fixed" : "") + ").");
         if (verdict.equals("APPROVE") && fewest < min) System.out.println("Minimum is " + min + " rounds: run a confirmation round (implementer re-checks, then review again).");
-        else if (!verdict.equals("APPROVE")) System.out.println(last >= max ? "That was the last allowed round: hand over to the human." : "Send the blocking findings to the implementer. Rounds left: " + (max - last) + ".");
+        else if (!verdict.equals("APPROVE")) System.out.println(last >= max ? "That was the last allowed round: hand over to the human." : blocking.stream().anyMatch(b -> b.contains("SAME CLASS AS round"))
+                ? "A finding is of the same class as an earlier round's: start no implementer run, stop and ask a person. Rounds left: " + (max - last) + "."
+                : "Send the blocking findings to the implementer. Rounds left: " + (max - last) + ".");
         return 0;
     }
 
