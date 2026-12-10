@@ -576,3 +576,29 @@ refused
 == must not pass: inline code given with --eval=
 $ node --eval='console.log(process.env)'
 refused
+
+== trial runs: reading a story's files from inside its folder (trial js-haiku-2)
+$ cd .sdlc/PAY-200 && cat sources/lld-5002.md
+
+== trial runs: listing and reading from inside a story's sources folder
+$ cd .sdlc/PAY-200/sources && ls -la && head -20 lld-5002.md
+
+== must not pass: a write after a cd into a story's folder
+$ cd .sdlc/PAY-200 && echo x > task.json
+refused
+
+== must not pass: a cd into a story's folder with nothing read after it
+$ cd .sdlc/PAY-200
+refused
+
+== must not pass: another command after a cd into a story's folder
+$ cd .sdlc/PAY-200 && cat sources/lld-5002.md && rm sources/lld-5002.md
+refused
+
+== must not pass: a credential file read by way of a story's folder
+$ cd .sdlc/PAY-200 && cat ../../.agent/local.env
+refused
+
+== must not pass: a cd into the kit's own folder, reads or not
+$ cd .agent && cat sdlc.yml
+refused
