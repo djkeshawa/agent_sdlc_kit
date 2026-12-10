@@ -42,8 +42,15 @@ public final class ShellRules {
     private static final Pattern HERE = Pattern.compile("^(\\$\\{PWD\\}|\\$PWD|\\$\\(\\s*pwd(\\s+-[LP])?\\s*\\)|`\\s*pwd(\\s+-[LP])?\\s*`|~\\+)(?=/|$)");
     private static final Pattern TOP = Pattern.compile("^(\\$\\(\\s*git\\s+rev-parse\\s+--show-toplevel\\s*\\)|`\\s*git\\s+rev-parse\\s+--show-toplevel\\s*`)(?=/|$)");
     private static final int MAX_ROUNDS = 64;
+    private static final Pattern FD_FOLDER = Pattern.compile("/dev/+fd/+[^/\\s'\"]+/+[^\\s'\"]|/proc/+[^/\\s'\"]+/+fd/+[^/\\s'\"]+/+[^\\s'\"]");
+    private static final Pattern FD_PATH = Pattern.compile("/dev/+fd/|/proc/+[^/\\s'\"]+/+fd/|/dev/+std(out|err|in)");
+    private static final Pattern FD_OPEN = Pattern.compile("([0-9]|\\{[A-Za-z_][A-Za-z0-9_]*\\})<|(^|[\\s;&|(`{])exec\\s");
     // the value a round gives a name the line may leave as it was: the guard reads it as if the line had not set it
     private static final String UNCHANGED = "\u0000unchanged";
+    // the names the shell sets itself, as it runs: never surely what a NAME=value word set
+    private static final Set<String> SHELL_SET = Set.of("PWD", "OLDPWD", "REPLY", "OPTARG", "OPTIND", "MAPFILE", "COPROC", "BASH_REMATCH", "DIRSTACK",
+            "PIPESTATUS", "RANDOM", "SRANDOM", "SECONDS", "LINENO", "EPOCHSECONDS", "EPOCHREALTIME", "BASHPID", "BASH_COMMAND", "FUNCNAME", "HISTCMD",
+            "COLUMNS", "LINES", "_");
     private static final Set<String> TEXT_SINKS = Set.of("cat", "tee", "read", "mapfile", "readarray", "grep", "head", "tail", "wc", "sort", "uniq", "diff", "git", "gh",
             "apply_patch", "echo", "printf", "base64", "tr", "cut", "column", "less", "more", "true", ":");
     private static final Set<String> SETTERS = Set.of("read", "mapfile", "readarray", "unset", "export", "declare", "typeset", "local", "readonly", "printf");
@@ -176,7 +183,23 @@ public final class ShellRules {
                         + "Approve only if it cannot name a credential or guardrail file."));
             }
         }
-        return result;
+        return result.strictest(descriptors(line));
+    }
+
+    // /dev/fd/N, /proc/self/fd/N, /dev/stdout and /dev/stderr name what descriptor N holds: the terminal or a pipe, unless the line
+    // opens it on a file or folder (exec 3<.git, cmd 3<dir, exec 1<AGENTS.md), which the guard does not follow. A name below one
+    // (/dev/fd/3/hooks/pre-commit) is a file in the folder it holds, and needs a person; so does one of these names on a line that
+    // opens a descriptor.
+    private static Decision descriptors(String line) {
+        if (FD_FOLDER.matcher(line).find()) {
+            return Decision.ask("the line names a file below /dev/fd/N or /proc/.../fd/N, in the folder a descriptor holds, which the guard does not follow. "
+                    + "Name the file by its path.");
+        }
+        if (FD_PATH.matcher(line).find() && FD_OPEN.matcher(line).find()) {
+            return Decision.ask("the line opens a descriptor (N<, exec) and names /dev/fd, /dev/stdout or /dev/stderr, which may then be a file the guard does not "
+                    + "follow. Name the file by its path.");
+        }
+        return Decision.allow();
     }
 
     // Code that runs later than it is read: a function's body runs where the function is called, a trap's action where the signal
@@ -274,13 +297,11 @@ public final class ShellRules {
     private Decision commands(List<List<String>> commands, List<ShellWords.Link> links) {
         Map<String, String> vars = assignments(commands);
         Decision result = settings(commands);
-        for (Map<String, String> round : rounds(commands, vars, settled(commands, links))) {
+        List<Map<String, String>> settled = settled(commands, links);
+        for (Map<String, String> round : rounds(commands, vars, settled)) {
             Map<String, String> set = new HashMap<>(vars);
-            round.forEach((name, value) -> {
-                if (UNCHANGED.equals(value)) set.remove(name);
-                else set.put(name, value);
-            });
-            Decision d = commands(commands, links, set);
+            set.putAll(round);
+            Decision d = commands(commands, links, set, settled);
             if (d.denied()) return d;
             result = result.strictest(d);
         }
@@ -295,7 +316,7 @@ public final class ShellRules {
     // one that sets it for one command, `PWD=/tmp true`; one in a subshell, a pipe, a function, a branch or a loop; one after
     // && or ||) leaves the name as it was too: the line is also read with the name unchanged (UNCHANGED). A name is only taken
     // as set when the first word of the line that names it sets it, alone in its command, in this shell, and the command runs.
-    private List<Map<String, String>> rounds(List<List<String>> commands, Map<String, String> vars, java.util.Set<String> settled) {
+    private List<Map<String, String>> rounds(List<List<String>> commands, Map<String, String> vars, List<Map<String, String>> settled) {
         Map<String, java.util.Set<String>> choices = new java.util.LinkedHashMap<>();
         java.util.Set<String> unknown = new java.util.HashSet<>(), assigned = new java.util.HashSet<>();
         for (List<String> line : commands) {
@@ -321,7 +342,11 @@ public final class ShellRules {
                 while (other.find()) unknown.add(other.group(1) != null ? other.group(1) : other.group(2) != null ? other.group(2) : other.group(3));
             }
         }
-        choices.forEach((name, values) -> { if (assigned.contains(name) && !settled.contains(name)) values.add(UNCHANGED); });
+        java.util.Set<String> unsure = new java.util.HashSet<>();
+        for (int i = 0; i < commands.size(); i++) {
+            for (String name : reads(commands.get(i))) if (!settled.get(i).containsKey(name)) unsure.add(name);
+        }
+        choices.forEach((name, values) -> { if (assigned.contains(name) && unsure.contains(name)) values.add(UNCHANGED); });
         List<Map<String, String>> rounds = new ArrayList<>(List.of(new HashMap<>()));
         for (String name : unknown) rounds.get(0).put(name, null);
         for (Map.Entry<String, java.util.Set<String>> e : choices.entrySet()) {
@@ -399,7 +424,7 @@ public final class ShellRules {
     private static final Set<String> CLOSERS = Set.of("fi", "done", "esac", "}");
     private static final Set<String> KEYWORDS = Set.of("fi", "done", "esac", "}", "then", "else", "do", "{", "!");
 
-    private Decision commands(List<List<String>> commands, List<ShellWords.Link> links, Map<String, String> vars) {
+    private Decision commands(List<List<String>> commands, List<ShellWords.Link> links, Map<String, String> round, List<Map<String, String>> settled) {
         Decision result = Decision.allow();
         Path lineStart = g.folders.cd();
         // a nested line (sh -c) runs in a shell of its own: its cd, pushd and popd leave this one's as they were
@@ -458,6 +483,7 @@ public final class ShellRules {
                             + "folder the commands after it run. Join them to the cd with &&, or name their paths from the repository root."));
                     unsureAt = -1;
                 }
+                Map<String, String> vars = seen(round, settled, k % commands.size());
                 List<String> words = raw.stream().map(w -> known(substitute(home(w, vars), vars))).toList();
                 Decision d = command(words);
                 if (d.denied()) return d;
@@ -1029,47 +1055,149 @@ public final class ShellRules {
         return INFRASTRUCTURE.contains(c.name()) ? Decision.ask("`" + c.name() + "` can change shared infrastructure.") : null;
     }
 
-    // The names the line surely sets before it reads them: the first word that names them (NAME=value, $NAME, ${NAME}, ~ for HOME)
-    // is NAME=value in a command of nothing but such words (or export/readonly/declare/typeset of them), outside any subshell, pipe,
-    // block (if, a loop, case, { }, a function) and not after && or ||. Without the links of the line, none.
-    private static java.util.Set<String> settled(List<List<String>> commands, List<ShellWords.Link> links) {
-        java.util.Set<String> settled = new java.util.HashSet<>(), seen = new java.util.HashSet<>();
-        if (links == null || links.size() != commands.size()) return settled;
-        int depth = 0;
+    // The names each command of the line surely sees set, and the NAME=value word that set them: the line is walked as the shell
+    // runs it, in frames (a subshell or $(...), the condition and the body of if, while, until, for and select, a { } group, a
+    // function's body, case), each starting with what its parent surely set. A NAME=value command (nothing but such words, or
+    // under export/readonly/declare/typeset), not in a pipe or in the background, sets its names in its frame when it starts its
+    // and-or list (at the line's start, after ; or a line break, first in its frame), and for the commands joined to it by && when
+    // it comes after && or ||. A frame's settings go when it closes. The names the shell sets itself (PWD at each cd, REPLY at
+    // read, OPTARG at getopts, ...) are never surely set, nor is anything after a case, whose patterns' ) the plain reading takes
+    // for the end of a subshell. A trap's command runs at the end: it sees what the line has set then.
+    private static List<Map<String, String>> settled(List<List<String>> commands, List<ShellWords.Link> links) {
+        List<Map<String, String>> at = new ArrayList<>();
+        if (links == null || links.size() != commands.size()) {
+            for (int i = 0; i < commands.size(); i++) at.add(Map.of());
+            return at;
+        }
+        java.util.ArrayDeque<Frame> frames = new java.util.ArrayDeque<>();
+        frames.push(new Frame(0, "line", new HashMap<>()));
+        boolean cases = false;
+        List<Integer> traps = new ArrayList<>();
         for (int i = 0; i < commands.size(); i++) {
             List<String> c = commands.get(i);
-            if (c.isEmpty()) continue;
             ShellWords.Link link = links.get(i);
             // the operator before it at its own level: the commands of a $(...) in it come first, a level deeper. The plain reading
             // splits NAME=$(...) at its (, and loses the operator after the ): there it is read as going on, as bash's reading,
             // also checked, has them all
-            String before = ";";
+            String before = "";
             for (int j = i - 1; j >= 0; j--) {
                 if (links.get(j).level() > link.level()) continue;
                 before = substitution(commands.get(j), links.get(j)) ? ";" : links.get(j).after();
                 break;
             }
+            // a deeper level closes as the line comes back up; a new ( closes what an earlier one left at its level
+            while (frames.size() > 1 && (frames.peek().level > link.level() || link.opens() && link.level() > 0 && frames.peek().level == link.level())) {
+                frames.pop();
+            }
+            boolean first = before.isEmpty() || before.equals(";") || before.equals("\n") || link.opens();
+            if (link.level() > frames.peek().level || link.opens() && link.level() > 0) {
+                frames.push(new Frame(link.level(), "sub", sees(frames.peek(), before)));
+                first = true;
+            }
+            Frame top = frames.peek();
+            if (!before.equals("&&")) top.chain.clear();
+            int s = 0;
+            if (!c.isEmpty() && Set.of("fi", "done").contains(c.get(0))) close(frames, Set.of("cond"));
+            else if (!c.isEmpty() && c.get(0).equals("esac")) close(frames, Set.of("case"));
+            else if (!c.isEmpty() && c.get(0).equals("}")) close(frames, Set.of("brace", "func"));
+            if (!c.isEmpty() && Set.of("fi", "done", "esac", "}").contains(c.get(0))) s = 1;
+            for (; s < c.size(); s++) {
+                String w = c.get(s);
+                if (Set.of("if", "while", "until", "for", "select").contains(w)) frames.push(new Frame(link.level(), "cond", sees(frames.peek(), before)));
+                else if (w.equals("then") || w.equals("do")) frames.push(new Frame(link.level(), "body", sees(frames.peek(), before)));
+                else if (w.equals("else") || w.equals("elif")) {
+                    while (frames.size() > 1 && !frames.peek().kind.equals("cond")) frames.pop();
+                    frames.push(new Frame(link.level(), "body", sees(frames.peek(), before)));
+                } else if (w.equals("case")) {
+                    cases = true;
+                    frames.push(new Frame(link.level(), "case", sees(frames.peek(), before)));
+                } else if (w.equals("{")) {
+                    boolean function = s == 0 && i > 0 && links.get(i - 1).after().equals("(");
+                    frames.push(new Frame(link.level(), function ? "func" : "brace", sees(frames.peek(), before)));
+                } else if (w.equals("function")) {
+                    frames.push(new Frame(link.level(), "func", sees(frames.peek(), before)));
+                    s += s + 2 < c.size() && c.get(s + 2).equals("{") ? 2 : 1;
+                } else if (!w.equals("!")) break;
+                first = true;
+            }
+            if (frames.peek() != top) top = frames.peek();
+            Map<String, String> sees = sees(top, first ? "" : before);
+            List<String> rest = c.subList(Math.min(s, c.size()), c.size());
+            if (!rest.isEmpty() && rest.get(0).equals("trap")) traps.add(i);
+            at.add(sees);
+            int from = !rest.isEmpty() && Set.of("export", "readonly", "declare", "typeset").contains(rest.get(0)) ? 1 : 0;
+            boolean only = from < rest.size() && rest.subList(from, rest.size()).stream().allMatch(w -> ASSIGNMENT.matcher(w).matches());
             String after = substitution(c, link) ? ";" : link.after();
-            boolean here = depth == 0 && link.level() == 0 && (before.equals(";") || before.equals("\n"))
-                    && !Set.of("|", "&", "(").contains(after);
-            int from = Set.of("export", "readonly", "declare", "typeset").contains(c.get(0)) ? 1 : 0;
-            boolean only = from < c.size() && c.subList(from, c.size()).stream().allMatch(w -> ASSIGNMENT.matcher(w).matches());
-            // a trap's command runs when the shell exits, after the rest of the line
-            for (String w : c.get(0).equals("trap") ? List.<String>of() : c) {
-                Matcher m = ASSIGNMENT.matcher(w);
-                String value = m.matches() ? m.group(2) : w;
-                Matcher ref = PLAIN_VAR.matcher(value);
-                while (ref.find()) seen.add(ref.group(1) != null ? ref.group(1) : ref.group(2));
-                if (value.equals("~") || value.startsWith("~/") || w.contains(":~") || w.contains("=~")) seen.add("HOME");
-                if (m.matches()) {
-                    if (here && only && !seen.contains(m.group(1))) settled.add(m.group(1));
-                    seen.add(m.group(1));
+            boolean alone = !cases && !Set.of("|", "&", ")").contains(after) && !before.equals("|") && !before.equals("&");
+            if (only && alone) {
+                for (String w : rest.subList(from, rest.size())) {
+                    Matcher m = ASSIGNMENT.matcher(w);
+                    if (!m.matches() || SHELL_SET.contains(m.group(1))) continue;
+                    if (first) {
+                        top.set.put(m.group(1), m.group(2));
+                        top.chain.remove(m.group(1));
+                    } else {
+                        top.chain.put(m.group(1), m.group(2));
+                    }
                 }
             }
-            if (Set.of("if", "while", "until", "for", "select", "case", "{").contains(c.get(0))) depth++;
-            if (Set.of("fi", "done", "esac", "}").contains(c.get(0))) depth = Math.max(0, depth - 1);
         }
-        return settled;
+        Map<String, String> end = new HashMap<>(frames.getLast().set);
+        for (int t : traps) at.set(t, end);
+        return at;
+    }
+
+    private static final class Frame {
+        final int level;
+        final String kind;
+        final Map<String, String> set;
+        final Map<String, String> chain = new HashMap<>();
+
+        Frame(int level, String kind, Map<String, String> set) {
+            this.level = level;
+            this.kind = kind;
+            this.set = set;
+        }
+    }
+
+    // what a command sees surely set in a frame: what the frame has set, and what its && chain has set when it is joined by &&
+    private static Map<String, String> sees(Frame f, String before) {
+        Map<String, String> m = new HashMap<>(f.set);
+        if (before.equals("&&")) m.putAll(f.chain);
+        return m;
+    }
+
+    // fi, done, esac and } close the frames down to the one they end
+    private static void close(java.util.ArrayDeque<Frame> frames, Set<String> kinds) {
+        while (frames.size() > 1) {
+            if (kinds.contains(frames.pop().kind)) return;
+        }
+    }
+
+    // the names a command reads: $NAME, ${NAME}, and HOME in ~ at a word's start or after = or :
+    private static java.util.Set<String> reads(List<String> c) {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (String w : c) {
+            Matcher ref = PLAIN_VAR.matcher(w);
+            while (ref.find()) names.add(ref.group(1) != null ? ref.group(1) : ref.group(2));
+            if (w.startsWith("~") || w.contains("=~") || w.contains(":~")) names.add("HOME");
+        }
+        return names;
+    }
+
+    // the names of one command: a round's values, but a name the round leaves UNCHANGED is the value that surely holds there, if
+    // one does, and otherwise read as the line had not set it
+    private Map<String, String> seen(Map<String, String> round, List<Map<String, String>> settled, int i) {
+        if (!round.containsValue(UNCHANGED)) return round;
+        Map<String, String> vars = new HashMap<>(round);
+        vars.values().removeIf(UNCHANGED::equals);
+        Map<String, String> plain = new HashMap<>(vars);
+        round.forEach((name, value) -> {
+            if (!UNCHANGED.equals(value)) return;
+            String set = i < settled.size() ? settled.get(i).get(name) : null;
+            if (set != null) vars.put(name, known(substitute(set, plain)));
+        });
+        return vars;
     }
 
     private static boolean substitution(List<String> c, ShellWords.Link link) {

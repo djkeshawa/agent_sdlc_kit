@@ -136,6 +136,7 @@ final class GitRules {
         if (key.startsWith("alias.") || key.startsWith("include.") || key.startsWith("includeif.")) {
             return Decision.deny("defines a git alias or config include the guard cannot check. Run the git command directly.");
         }
+        if (key.equals(OUTPUT_KEY)) return Decision.deny("`format.outputDirectory` moves where git format-patch writes, which the guard does not follow. Use format-patch -o.");
         return null;
     }
 
@@ -152,9 +153,12 @@ final class GitRules {
 
     private static final java.util.regex.Pattern PROGRAM_KEY = java.util.regex.Pattern.compile("^(core\\.(fsmonitor|pager|editor|sshcommand|askpass|gitproxy|worktree)|sequence\\.editor"
             + "|diff\\.external|diff\\..+\\.(textconv|command)|difftool\\..+|mergetool\\..+|merge\\..+\\.driver|filter\\..+|gpg\\.program|gpg\\..+\\.program|pager\\..+"
-            + "|uploadpack\\.packobjectshook|sendemail\\..+|browser\\..+\\.cmd|man\\..+\\.cmd|trailer\\..+\\.(command|cmd)|interactive\\.difffilter|init\\.templatedir"
+            + "|uploadpack\\.packobjectshook|sendemail\\..+|browser\\..+\\.(cmd|path)|man\\..+\\.(cmd|path)|tar\\..+\\.command|imap\\.tunnel|instaweb\\..+|guitool\\..+|web\\.browser|trailer\\..+\\.(command|cmd)|interactive\\.difffilter|init\\.templatedir"
             + "|submodule\\..+\\.update|protocol\\.ext\\.allow|protocol\\.allow|remote\\..+\\.(uploadpack|receivepack|vcs)|url\\..+\\.(insteadof|pushinsteadof)"
             + "|core\\.alternaterefscommand|credential\\.helper|credential\\..+\\.helper|gpg\\.ssh\\.defaultkeycommand)$");
+
+    // where git format-patch writes when no -o is given
+    private static final String OUTPUT_KEY = "format.outputdirectory";
 
     static boolean runsProgram(String key) {
         return PROGRAM_KEY.matcher(key.toLowerCase(Locale.ROOT)).matches();
@@ -231,6 +235,9 @@ final class GitRules {
             String name = a.toLowerCase(Locale.ROOT);
             if (runsProgram(name) && !unset && k + 1 < keys.size() && !harmlessProgram(keys.get(k + 1))) {
                 return Decision.deny("`" + sdlc.util.SafeOut.oneLine(a) + "` makes git run a program the guard cannot check.");
+            }
+            if (name.equals(OUTPUT_KEY) && !unset) {
+                return Decision.deny("`format.outputDirectory` moves where git format-patch writes, which the guard does not follow. Use format-patch -o.");
             }
             if (name.startsWith("core.hookspath") || name.startsWith("user.") || name.startsWith("credential") || name.startsWith("url.") || name.startsWith("remote.")
                     || name.startsWith("alias.") || name.startsWith("include.") || name.startsWith("includeif.")) {
