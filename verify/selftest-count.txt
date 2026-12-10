@@ -23,7 +23,7 @@
 # 4594 not as root, so the floor is 4591.
 # Then 10 more of that pull request (52) and 37 of the agent's scratch folder (53: the must-pass
 # entries, the record of a script run, a redirect onto the script, a copy that cannot be kept):
-# 4650 not as root, so the floor is 4647.
+# 4653 not as root, so the floor is 4650.
 #
 # One line with digits only follows.
-4647
+4650

@@ -161,9 +161,15 @@ final class RoundTests {
         out = review(story, story, "APPROVE", c1, "Approved without a fix.");
         check("story review: a second review of the same commit is refused", code == 1 && out.contains("is the same commit as review round 1 of PROJ-21") && reviewCount(story, "PROJ-21") == 1);
 
+        check("later round: with no commit since the last review, status names no later round",
+                sdlc.workflow.Gates.summary(story).stream().noneMatch(l -> l.contains("later round")));
         write(repo, "src/A.java", "class A { int fixed; int again; int qa; int ci; int day31; }\n");
         commit(repo, "fix(PROJ-21): test day 31");
+        check("later round: after a fix, status tells the reviewer to review only the commits since the last review, and names its report",
+                sdlc.workflow.Gates.summary(story).stream().anyMatch(l -> l.startsWith("Next review is a later round: the last one (CHANGES_REQUESTED, " + filed + ") saw ")
+                        && l.contains("Review `git diff " + c1.substring(0, 7)) && l.contains("..HEAD`")));
         out = review(story, story, "APPROVE", head(repo), "- [ADVISORY] F2 src/A.java:1 - the name could be clearer");
+        check("later round: once the new commit is reviewed, status names no later round", sdlc.workflow.Gates.summary(story).stream().noneMatch(l -> l.contains("later round")));
         check("story review: an approval of the fix, with an ADVISORY finding and no repro:, is recorded for every covered task", code == 0
                 && reviewCount(story, "PROJ-21") == 2 && reviewCount(story, "PROJ-22") == 3 && "approved".equals(status(story, "PROJ-21")) && "approved".equals(status(story, "PROJ-22")));
         List<String> gate = sdlc.workflow.Gates.prProblems(story, null);
