@@ -1661,6 +1661,16 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
+        // round thirty: a NAME=value word that may leave NAME as it was (a word a command is given, one command's own setting, a
+        // subshell, a pipe, a function, a branch, after && or ||, or after the name was read) is read both ways
+        for (String cmd : List.of("PWD=/tmp true; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "echo PWD=/tmp; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "(PWD=/tmp); echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", ": PWD=/tmp; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "PWD=/tmp | true; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "f(){ local PWD=/tmp; }; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "git log --grep PWD=/tmp; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "false && PWD=/tmp; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "if false; then PWD=/tmp; fi; echo x >> \"$PWD/src/main/java/demo/other/Out.java\"", "echo x >> \"$PWD/src/main/java/demo/other/Out.java\"; PWD=/tmp", "PWD=/tmp true; cd \"$PWD/src/main/java/demo/other\" && echo x >> Out.java", "PWD=/tmp true; sed -i s/a/b/ \"$PWD/src/main/java/demo/other/Out.java\"", "echo HOME=/tmp; cp README.md \"$HOME/.bashrc\"", ": HOME=/tmp; echo x >> ~/.bashrc", ": HOME=/tmp && echo x >> ~/.profile", "cd ~ && PWD=/tmp true && echo x >> \"$PWD/.bashrc\"", ": KUBECONFIG=$(mktemp); rm -f \"$KUBECONFIG\"", "X=$(mktemp) | true; rm -f \"$X\"", ": KUBECONFIG=/tmp/kc; echo x >> \"$KUBECONFIG\"")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        }
+        for (String cmd : List.of("n=docs/x.md; echo x > \"$n\"", "f=src/main/java/demo/pay/In.java; sed -i s/a/b/ \"$f\"", "export OUT=target/x.txt; echo x > \"$OUT\"", "tmp=$(mktemp); git diff > \"$tmp\"", "a=$(date +%s); b=target/run.txt; echo \"$a\" > \"$b\"", "echo x > \"$PWD/src/main/java/demo/pay/In.java\"", "LANG=C sort README.md", "for f in src/main/java/demo/pay/*.java; do sed -i s/a/b/ \"$f\"; done")) {
+            Decision d = shell(cmd);
+            check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
+        }
         // a checkout in the home folder: its own files are not the home folder's, a name that leaves it is
         java.util.function.Function<String, String> env = Trusted.env;
         Trusted.env = Map.of("HOME", repo.getParent().toString())::get;

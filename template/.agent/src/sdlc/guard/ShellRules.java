@@ -42,6 +42,8 @@ public final class ShellRules {
     private static final Pattern HERE = Pattern.compile("^(\\$\\{PWD\\}|\\$PWD|\\$\\(\\s*pwd(\\s+-[LP])?\\s*\\)|`\\s*pwd(\\s+-[LP])?\\s*`|~\\+)(?=/|$)");
     private static final Pattern TOP = Pattern.compile("^(\\$\\(\\s*git\\s+rev-parse\\s+--show-toplevel\\s*\\)|`\\s*git\\s+rev-parse\\s+--show-toplevel\\s*`)(?=/|$)");
     private static final int MAX_ROUNDS = 64;
+    // the value a round gives a name the line may leave as it was: the guard reads it as if the line had not set it
+    private static final String UNCHANGED = "\u0000unchanged";
     private static final Set<String> TEXT_SINKS = Set.of("cat", "tee", "read", "mapfile", "readarray", "grep", "head", "tail", "wc", "sort", "uniq", "diff", "git", "gh",
             "apply_patch", "echo", "printf", "base64", "tr", "cut", "column", "less", "more", "true", ":");
     private static final Set<String> SETTERS = Set.of("read", "mapfile", "readarray", "unset", "export", "declare", "typeset", "local", "readonly", "printf");
@@ -272,9 +274,12 @@ public final class ShellRules {
     private Decision commands(List<List<String>> commands, List<ShellWords.Link> links) {
         Map<String, String> vars = assignments(commands);
         Decision result = settings(commands);
-        for (Map<String, String> round : rounds(commands, vars)) {
+        for (Map<String, String> round : rounds(commands, vars, settled(commands, links))) {
             Map<String, String> set = new HashMap<>(vars);
-            set.putAll(round);
+            round.forEach((name, value) -> {
+                if (UNCHANGED.equals(value)) set.remove(name);
+                else set.put(name, value);
+            });
             Decision d = commands(commands, links, set);
             if (d.denied()) return d;
             result = result.strictest(d);
@@ -286,9 +291,13 @@ public final class ShellRules {
     // another way (read NAME, printf -v NAME, NAME+=, NAME[i]=, ${NAME:=x}, unset NAME, a loop over words the guard cannot read
     // or over the arguments) has no value the guard knows (null), so what it names needs a person; so has every name that takes
     // more than one value when there are more than MAX_ROUNDS ways.
-    private List<Map<String, String>> rounds(List<List<String>> commands, Map<String, String> vars) {
+    // A NAME=value word that may not set NAME in the shell that runs the rest (a word a command is given, `echo PWD=/tmp`, `: HOME=/tmp`;
+    // one that sets it for one command, `PWD=/tmp true`; one in a subshell, a pipe, a function, a branch or a loop; one after
+    // && or ||) leaves the name as it was too: the line is also read with the name unchanged (UNCHANGED). A name is only taken
+    // as set when the first word of the line that names it sets it, alone in its command, in this shell, and the command runs.
+    private List<Map<String, String>> rounds(List<List<String>> commands, Map<String, String> vars, java.util.Set<String> settled) {
         Map<String, java.util.Set<String>> choices = new java.util.LinkedHashMap<>();
-        java.util.Set<String> unknown = new java.util.HashSet<>();
+        java.util.Set<String> unknown = new java.util.HashSet<>(), assigned = new java.util.HashSet<>();
         for (List<String> line : commands) {
             int at = 0;
             while (at < line.size() && RESERVED.contains(line.get(at))) at++;
@@ -303,12 +312,16 @@ public final class ShellRules {
             boolean declares = !c.isEmpty() && DECLARERS.contains(c.get(0)) && c.stream().noneMatch(w -> w.startsWith("-"));
             for (String w : c) {
                 Matcher m = ASSIGNMENT.matcher(w);
-                if (m.matches()) choices.computeIfAbsent(m.group(1), k -> new java.util.LinkedHashSet<>()).add(known(substitute(m.group(2), vars)));
+                if (m.matches()) {
+                    choices.computeIfAbsent(m.group(1), k -> new java.util.LinkedHashSet<>()).add(known(substitute(m.group(2), vars)));
+                    assigned.add(m.group(1));
+                }
                 else if (w.matches(NAME) && !declares) unknown.add(w);
                 Matcher other = SETS.matcher(w);
                 while (other.find()) unknown.add(other.group(1) != null ? other.group(1) : other.group(2) != null ? other.group(2) : other.group(3));
             }
         }
+        choices.forEach((name, values) -> { if (assigned.contains(name) && !settled.contains(name)) values.add(UNCHANGED); });
         List<Map<String, String>> rounds = new ArrayList<>(List.of(new HashMap<>()));
         for (String name : unknown) rounds.get(0).put(name, null);
         for (Map.Entry<String, java.util.Set<String>> e : choices.entrySet()) {
@@ -1014,6 +1027,53 @@ public final class ShellRules {
 
     private Decision infrastructure(ShellCommand c) {
         return INFRASTRUCTURE.contains(c.name()) ? Decision.ask("`" + c.name() + "` can change shared infrastructure.") : null;
+    }
+
+    // The names the line surely sets before it reads them: the first word that names them (NAME=value, $NAME, ${NAME}, ~ for HOME)
+    // is NAME=value in a command of nothing but such words (or export/readonly/declare/typeset of them), outside any subshell, pipe,
+    // block (if, a loop, case, { }, a function) and not after && or ||. Without the links of the line, none.
+    private static java.util.Set<String> settled(List<List<String>> commands, List<ShellWords.Link> links) {
+        java.util.Set<String> settled = new java.util.HashSet<>(), seen = new java.util.HashSet<>();
+        if (links == null || links.size() != commands.size()) return settled;
+        int depth = 0;
+        for (int i = 0; i < commands.size(); i++) {
+            List<String> c = commands.get(i);
+            if (c.isEmpty()) continue;
+            ShellWords.Link link = links.get(i);
+            // the operator before it at its own level: the commands of a $(...) in it come first, a level deeper. The plain reading
+            // splits NAME=$(...) at its (, and loses the operator after the ): there it is read as going on, as bash's reading,
+            // also checked, has them all
+            String before = ";";
+            for (int j = i - 1; j >= 0; j--) {
+                if (links.get(j).level() > link.level()) continue;
+                before = substitution(commands.get(j), links.get(j)) ? ";" : links.get(j).after();
+                break;
+            }
+            String after = substitution(c, link) ? ";" : link.after();
+            boolean here = depth == 0 && link.level() == 0 && !link.opens() && (before.equals(";") || before.equals("\n"))
+                    && !Set.of("|", "&", "(").contains(after);
+            int from = Set.of("export", "readonly", "declare", "typeset").contains(c.get(0)) ? 1 : 0;
+            boolean only = from < c.size() && c.subList(from, c.size()).stream().allMatch(w -> ASSIGNMENT.matcher(w).matches());
+            // a trap's command runs when the shell exits, after the rest of the line
+            for (String w : c.get(0).equals("trap") ? List.<String>of() : c) {
+                Matcher m = ASSIGNMENT.matcher(w);
+                String value = m.matches() ? m.group(2) : w;
+                Matcher ref = PLAIN_VAR.matcher(value);
+                while (ref.find()) seen.add(ref.group(1) != null ? ref.group(1) : ref.group(2));
+                if (value.equals("~") || value.startsWith("~/") || w.contains(":~") || w.contains("=~")) seen.add("HOME");
+                if (m.matches()) {
+                    if (here && only && !seen.contains(m.group(1))) settled.add(m.group(1));
+                    seen.add(m.group(1));
+                }
+            }
+            if (Set.of("if", "while", "until", "for", "select", "case", "{").contains(c.get(0))) depth++;
+            if (Set.of("fi", "done", "esac", "}").contains(c.get(0))) depth = Math.max(0, depth - 1);
+        }
+        return settled;
+    }
+
+    private static boolean substitution(List<String> c, ShellWords.Link link) {
+        return link.after().equals("(") && !c.isEmpty() && c.get(c.size() - 1).endsWith("$");
     }
 
     private Map<String, String> assignments(List<List<String>> commands) {
