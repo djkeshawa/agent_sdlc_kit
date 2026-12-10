@@ -176,7 +176,7 @@ generic skills.
 
 Do this once per machine, for every coding agent you use, and after upgrades. It proves the
 guardrails fire on **your** machine. 8.1-8.5 are for Copilot in VS Code; 8.6 sets up Claude Code
-and Codex.
+and Codex; 8.7 is for Claude Code running with nobody at the keyboard.
 
 **8.1 Copilot policy.** Your Copilot admin (GitHub org/enterprise -> Settings -> Copilot ->
 Policies) must allow agent mode, MCP servers, and editor preview features if hooks are still
@@ -270,6 +270,23 @@ left as it is, and `config apply` says so; if it does not lead to `AGENTS.md`, m
 Not seeing a hook fire? `touch .sdlc/hook-debug` makes the tool log every hook call it receives
 to `.sdlc/logs/hook-payloads.jsonl` (delete the file to stop). An empty log means the tool never
 called the hook: check trust (Codex), `/hooks` (Claude Code), or the settings (Copilot).
+
+**8.7 Claude Code with nobody at the keyboard (`claude -p`).** The generated
+`.claude/settings.json` holds the kit's hooks and no permissions, so Claude Code asks you before
+each shell command. In a headless run (`claude -p`) nobody answers, and each of those commands is
+refused: the agent cannot even run `java .agent/Sdlc.java status`. The flags that worked in the
+kit's trial runs:
+
+```bash
+claude -p "/feature PAY-9" --permission-mode acceptEdits \
+  --allowedTools Read Edit Write Glob Grep Bash Skill Agent Task TodoWrite
+```
+
+With these flags Claude Code lets every shell command and every edit through on its own side, so
+the kit's guard hook is the gate for shell commands, as it is for edits. Where the guard would ask a person (for
+example an edit of `package.json` or `pom.xml`, or a command it cannot read), nobody is there to
+say yes: a guard "ask" is a stop. The agent cannot do that step; a person does it, or approves it
+in an interactive session.
 
 ## Step 9. Commit the kit and protect the branches
 
