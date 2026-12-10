@@ -93,6 +93,7 @@ public final class ShellRules {
     public Decision check(String line) {
         depth++;
         try {
+            if (depth == 1) g.scratch.line = line;
             if (depth > MAX_NESTING) return Decision.deny("the command nests commands more than " + MAX_NESTING + " levels deep ($(...), sh -c, eval); the guard cannot check that. Write it in plain steps.");
             return line(line);
         } finally {

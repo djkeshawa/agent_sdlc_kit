@@ -1,0 +1,151 @@
+package sdlc.guard;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+// The agent's own scratch folder. Claude Code gives each session one below the system's temp folder
+// (<temp>/claude-<user>/.../scratchpad) and tells the agent to keep its throwaway files there. Below it the agent may write
+// and delete files and run scripts. A script can do what the guard cannot read from the command, so a script from there runs
+// only when the guard can keep the text that runs: the file is there before the line starts, and nothing in the line can
+// change it first. The copies go to .sdlc/logs/scratch, where a person can read what ran. The scratch folder itself, a path
+// that leaves it over a link, and a project that lies below one do not count.
+final class Scratch {
+    private static final int LARGEST = 512 * 1024;
+    // what may stand in the line before the script's name: a cd, then the words of the script's own command
+    private static final Pattern BEFORE = Pattern.compile("\\s*(cd\\s+[^\\s;|&<>()`$'\"]+\\s*(&&|;)\\s*)?[^;|&<>()`$\\n\\r]*");
+    // and after it: its own words, a pipe into plain readers only (what runs beside the script could change it), then nothing,
+    // a lone & at the end, or commands that run when the script is done
+    private static final Pattern AFTER = Pattern.compile("(?s)[^|&;\\n\\r$`()]*(\\|(?!\\|)\\s*(head|tail|grep|wc|cat|sort|uniq|cut|tr|nl|less|more|column|jq)\\b[^|&;\\n\\r$`()<>]*)*"
+            + "\\s*(&\\s*|((;|&&|\\|\\||\\n|\\r).*)?)");
+
+    // a file the script's own words send output to: the shell opens it before the script starts
+    private static final Pattern OUTPUT = Pattern.compile(">\\s*([^\\s|&;<>]+)");
+
+    private final Guard g;
+    private final Map<Path, byte[]> runs = new LinkedHashMap<>();
+    String line; // the whole line the agent typed (ShellRules sets it for the outermost check)
+
+    Scratch(Guard g) {
+        this.g = g;
+    }
+
+    // The real path of a file or folder below a scratch folder, or null.
+    Path below(String word) {
+        if (word == null || word.isBlank() || word.contains("$") || word.contains("`") || FileRules.isGlob(word)) return null;
+        try {
+            Path p = Path.of(ShellRules.expandHome(word).replace('\\', '/'));
+            Path abs = (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
+            Path existing = abs;
+            while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
+            if (existing == null) return null;
+            Path real = existing.toRealPath().resolve(existing.relativize(abs)).normalize();
+            if (real.startsWith(g.root) || g.root.startsWith(real)) return null;
+            for (String t : List.of("/tmp", "/var/tmp", System.getProperty("java.io.tmpdir"))) {
+                Path temp = Path.of(t);
+                if (!Files.isDirectory(temp)) continue;
+                temp = temp.toRealPath();
+                if (!real.startsWith(temp)) continue;
+                Path rel = temp.relativize(real);
+                if (rel.getNameCount() < 3 || !rel.getName(0).toString().startsWith("claude")) continue;
+                for (int i = 1; i < rel.getNameCount() - 1; i++) if (rel.getName(i).toString().equals("scratchpad")) return real;
+            }
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+        return null;
+    }
+
+    // null: not a file of the scratch folder, the other rules decide. Else the script may run and its text is kept, or the
+    // guard asks and says how to run it so that a copy can be kept.
+    Decision run(String word) {
+        Path file = below(word);
+        if (file == null) return null;
+        String why;
+        try {
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                why = "the file is not there yet";
+            } else if (Files.size(file) > LARGEST) {
+                why = "the file is larger than " + LARGEST / 1024 + " KB";
+            } else if (!Files.getOwner(file).equals(Files.getOwner(g.root))) {
+                why = "the file belongs to another user";
+            } else if (!runsFirst(name(file))) {
+                why = "the line does something else before it or beside it, or names the file twice, so the file could change before it runs";
+            } else if (writesTo(file)) {
+                why = "the line sends its output to the script itself (under another name), which empties the file before it runs";
+            } else {
+                runs.put(file, Files.readAllBytes(file));
+                return Decision.allow();
+            }
+        } catch (IOException | RuntimeException e) {
+            why = "the file cannot be read";
+        }
+        return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word) + "` is in the scratch folder, and a script from there runs only when the guard can keep a copy of what runs: "
+                + why + ". Write the file in one command (or with the Write tool), then run it as the first command of the next line.");
+    }
+
+    // An output file among the script's words that is the script under another name (a link to it): the shell would open
+    // and empty it before the script runs. A file that is not there yet cannot be one.
+    private boolean writesTo(Path script) throws IOException {
+        String after = line.substring(line.indexOf(name(script)) + name(script).length());
+        java.util.regex.Matcher m = OUTPUT.matcher(after);
+        while (m.find()) {
+            String word = m.group(1).replace("\"", "").replace("'", "");
+            if (word.startsWith("&")) continue; // 2>&1
+            try {
+                Path p = Path.of(ShellRules.expandHome(word).replace('\\', '/'));
+                Path target = p.isAbsolute() ? p : g.folders.base().resolve(p);
+                if (Files.exists(target) && Files.isSameFile(target, script)) return true;
+            } catch (RuntimeException e) {
+                return true; // a name the guard cannot read as a path
+            }
+        }
+        return false;
+    }
+
+    private static String name(Path file) {
+        Path n = file.getFileName();
+        return n == null ? "" : n.toString();
+    }
+
+    private boolean runsFirst(String name) {
+        if (name.isEmpty()) return false;
+        if (line == null) return false;
+        int at = line.indexOf(name);
+        if (at < 0 || line.indexOf(name, at + 1) >= 0 || !BEFORE.matcher(line.substring(0, at)).matches()) return false;
+        String after = line.substring(at + name.length()).replaceAll("[0-9]*>&[0-9-]+", " ").replace("&>", ">"); // 2>&1 is no second command
+        return AFTER.matcher(after).matches();
+    }
+
+    // Saves the text of every script this check let run (once per text) and says what was kept: file, sha256, copy; or, when
+    // the copy could not be saved, file and problem: then the script must not run unasked.
+    List<Map<String, String>> keep(Path folder) {
+        List<Map<String, String>> out = new ArrayList<>();
+        for (Map.Entry<Path, byte[]> e : runs.entrySet()) {
+            Map<String, String> kept = new LinkedHashMap<>();
+            kept.put("file", e.getKey().toString());
+            try {
+                String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(e.getValue()));
+                kept.put("sha256", sha);
+                Path copy = folder.resolve(sha.substring(0, 16) + "-" + name(e.getKey()).replaceAll("[^A-Za-z0-9._-]", "_"));
+                Files.createDirectories(folder);
+                if (!Files.exists(copy)) Files.write(copy, e.getValue());
+                kept.put("copy", g.root.relativize(copy).toString().replace('\\', '/'));
+            } catch (IOException | NoSuchAlgorithmException | RuntimeException x) {
+                kept.put("problem", String.valueOf(x));
+            }
+            out.add(kept);
+        }
+        runs.clear();
+        return out;
+    }
+}
