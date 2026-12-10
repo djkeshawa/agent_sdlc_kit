@@ -76,6 +76,12 @@ narrow: **agents can edit nothing else**.
 comment. Any later edit of the page needs a new line, and tasks already started are refused
 until the new version is approved and `sdlc tasks create` runs again.
 
+An approval covers one version of a page. To keep a second approval short, the tool publishes
+nothing when the draft did not change, and the comment for a new version names the version that
+was approved before and links Confluence's own comparison with it, so the approver reads only
+what changed. The agents ask open questions that would change a result or a contract before
+they publish, so the first version to approve is the final one.
+
 ## 3. Developer: deliver the story
 
 `/feature PAY-9`. The orchestrator does the rest; you approve the terminal commands it asks

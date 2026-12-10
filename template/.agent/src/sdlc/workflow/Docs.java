@@ -224,6 +224,15 @@ public final class Docs {
         if (type.equals("testDesign") && Ctx.cfg.bool("confluence.mindmapImage", true)) md = MindMap.addImage(md, file);
         Markdown.Converted c = Markdown.toStorage(md, Ctx.cfg.str("confluence.mermaidMacro"));
         String title = title(type, key);
+        // The same text again makes no new version: a new version would void the approval of text nobody changed.
+        String sent = Approvals.hash(c.storage());
+        Path record = Work.storyDir(key).resolve("published-" + type + ".json");
+        Map<String, Object> last = Store.read(record);
+        Wiki.Ref now = w.wiki.byTitle(space, title);
+        if (now != null && sent.equals(last.get("sent")) && now.id().equals(String.valueOf(last.get("id"))) && sameVersion(now.version(), last.get("version"))) {
+            w.console.out(label(type) + " v" + now.version() + " is unchanged, so nothing was published and an approval of this version still counts: " + now.url());
+            return 0;
+        }
         Wiki.Page page = w.wiki.publish(space, Ctx.cfg.str("confluence.publish." + type + ".parentId"), title, c.storage());
         Path draftDir = file.toAbsolutePath().normalize().getParent();
         for (String img : c.images()) {
@@ -238,16 +247,30 @@ public final class Docs {
                 w.console.err("[sdlc] could not attach " + img + " (" + e.getMessage() + "); the page has the list version.");
             }
         }
-        Store.write(Work.storyDir(key).resolve("published-" + type + ".json"), Store.map("id", page.id(), "version", page.version(), "url", page.url(), "title", title));
+        Store.write(record, Store.map("id", page.id(), "version", page.version(), "url", page.url(), "title", title, "sent", sent));
         String line = Approvals.line(key, type, w.wiki.page(page.id()));
         w.console.out("Published " + label(type) + " v" + page.version() + ": " + page.url());
+        Approvals.Earlier was = w.approvals.earlier(key, type, page);
+        String link = was == null ? "" : w.wiki.compare(page, was.version());
+        String since = was == null ? "" : "v" + was.version() + " was approved by " + was.by() + "; the page history shows what changed since then"
+                + (link.isEmpty() ? "" : ": " + link) + ".";
         String gate = Ctx.cfg.str("gates." + type, "required");
         if (!gate.equals("off")) {
             w.issues.comment(key, Approvals.BOT_MARK + " " + label(type) + " v" + page.version() + " published: [" + title + "|" + page.url() + "]\n"
+                    + (since.isEmpty() ? "" : since + "\n")
                     + "Approver: review the page (edit it in Confluence if needed, then ask for a new approval line), and approve this exact version by posting this line as a NEW comment:\n{noformat}" + line + "{noformat}", false);
+            if (!since.isEmpty()) w.console.out(since);
             w.console.out("\nApproval (" + gate + "): the approver posts this line as a NEW Jira comment on " + key + ":\n\n    " + line + "\n");
             w.console.out("A comment with the line was added to " + key + " for the approver. Any later page edit needs a new approval.");
         }
         return 0;
+    }
+
+    private static boolean sameVersion(String now, Object recorded) {
+        try {
+            return recorded != null && Double.parseDouble(now) == Double.parseDouble(String.valueOf(recorded));
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 }

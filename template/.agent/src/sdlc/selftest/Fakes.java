@@ -72,6 +72,7 @@ final class Fakes {
         public sdlc.workflow.Wiki.Page page(String id) { return pages.get(id); }
         public void attach(String pageId, String fileName, byte[] data, String mime) { }
         public void ping() { }
+        public String compare(sdlc.workflow.Wiki.Page p, int from) { return p.url() + "?compare=" + from + ".." + p.version(); }
 
         public List<sdlc.workflow.Wiki.Ref> titled(String words, List<String> spaces) {
             return pages.values().stream().filter(p -> p.title().contains(words) && (spaces.isEmpty() || spaces.contains(p.space()))).map(Wiki::ref).toList();

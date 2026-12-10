@@ -18,4 +18,9 @@ public interface Wiki {
     void attach(String pageId, String fileName, byte[] data, String mime);
 
     void ping();
+
+    /** A link to the wiki's own comparison of version {@code from} with the page as it is now, or "" when it has none. */
+    default String compare(Page page, int from) {
+        return "";
+    }
 }

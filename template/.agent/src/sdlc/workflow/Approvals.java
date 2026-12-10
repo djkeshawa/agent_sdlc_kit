@@ -2,6 +2,8 @@ package sdlc.workflow;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
 import sdlc.core.Markers;
@@ -73,6 +75,25 @@ public final class Approvals {
         }
         if (reasons.isEmpty()) reasons.add("no approval comment yet");
         return new Result(false, "", doc, reasons, expected);
+    }
+
+    record Earlier(int version, String by) {}
+
+    /** The newest earlier version of the page that an approver approved, or null: what a new version is compared with. */
+    Earlier earlier(String key, String type, Wiki.Page page) {
+        Pattern line = Pattern.compile(Pattern.quote(Markers.APPROVAL_WORD + " " + key + " " + typeName(type) + " " + page.id()) + "v(\\d{1,9}) [0-9a-f]{12}");
+        List<String> approvers = Ctx.cfg.list("gates.approvers." + type), bots = Ctx.cfg.list("gates.botAccounts");
+        Earlier found = null;
+        for (IssueTracker.Comment c : w.issues.comments(key)) {
+            if (c.body().contains(BOT_MARK) || c.edited() || bots.contains(c.authorId()) || !approvers.isEmpty() && !approvers.contains(c.authorId())) continue;
+            for (String l : c.body().lines().map(Approvals::plain).toList()) {
+                Matcher m = line.matcher(l);
+                if (!m.matches()) continue;
+                int v = Integer.parseInt(m.group(1));
+                if (v < page.version() && (found == null || v > found.version())) found = new Earlier(v, c.authorName());
+            }
+        }
+        return found;
     }
 
     public static boolean sameAccount(String approver, String pageAuthor) {
