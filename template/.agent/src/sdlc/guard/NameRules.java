@@ -25,7 +25,6 @@ final class NameRules {
             "describe", "check-ignore");
     private static final Set<String> TEXT = Set.of("echo", "printf");
     private static final Set<String> FIND_TESTS = Set.of("-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-lname", "-ilname");
-    private static final Pattern INPUT = Pattern.compile("^[0-9]*<$");
     private static final Set<String> CLOSERS = Set.of("done", "fi", "esac", "}", ")");
     private static final Pattern OUTPUT = Pattern.compile("^[0-9]*(>>?|>\\||&>>?|<>|>&)$");
     private static final Pattern GIT_SEGMENT = Pattern.compile("(^|[^a-z0-9_.-])\\.git($|[^a-z0-9_-])");
@@ -89,13 +88,6 @@ final class NameRules {
             words = readerOutputs(c.name(), c.args());
             if (words.isEmpty()) return null;
         }
-        // the file after < is only read (while read -r l; do ...; done < ~/.profile)
-        List<String> read = new ArrayList<>();
-        for (int k = 0; k < words.size(); k++) {
-            if (INPUT.matcher(words.get(k)).matches()) k++;
-            else read.add(words.get(k));
-        }
-        words = read;
         for (String w : words) {
             if (!LAST_ARG.matcher(w).find()) continue;
             return Decision.ask("`" + c.name() + "` is given `" + SafeOut.oneLine(w) + "`: `$_` is the last word of the command before, which the guard "

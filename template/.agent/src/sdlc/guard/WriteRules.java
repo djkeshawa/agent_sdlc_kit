@@ -63,7 +63,8 @@ final class WriteRules {
             redirected.putIfAbsent(raw.get(i + 1), raw.get(i));
         }
         if (WRITERS.contains(name)) targets.addAll(args.stream().filter(a -> !a.startsWith("-")).toList());
-        if (ShellRules.COPIERS.contains(name) && !args.isEmpty()) targets.add(args.get(args.size() - 1));
+        // landing reads where cp writes (the -t folder, else its last name); with -t its last name is a source
+        if (ShellRules.COPIERS.contains(name) && !LANDERS.contains(name) && !args.isEmpty()) targets.add(args.get(args.size() - 1));
         if (LANDERS.contains(name)) {
             Decision d = landing(name, args, targets);
             if (d != null) return d;

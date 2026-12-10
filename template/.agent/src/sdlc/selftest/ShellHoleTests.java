@@ -1626,16 +1626,16 @@ final class ShellHoleTests {
         for (String cmd : List.of("golangci-lint run --output.text.path ~/.bashrc ./...", "golangci-lint run --output.sarif.path src/main/java/demo/other/Out.java ./...",
                 "golangci-lint run --trace-path ~/.bashrc ./...", "golangci-lint run --trace-path=src/main/java/demo/other/Out.java", "go build -o=$HOME/app .",
                 "go build -o=src/main/java/demo/other/app .", "go test -c -o=$HOME/x.test .", "go tool cover -html=c.out -o=src/main/java/demo/other/Out.java",
-                "cp --t ~ README.md", "uniq --all-repeated README.md ~/.bashrc", "uniq --group README.md src/main/java/demo/other/Out.java")) {
+                "cp --t ~ README.md", "golangci-lint run --some.future-report ~/r ./...", "golangci-lint run --some.future-report=src/main/java/demo/other/r ./...", "uniq --all-repeated README.md ~/.bashrc", "uniq --group README.md src/main/java/demo/other/Out.java")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
-        for (String cmd : List.of("cp --t .claude README.md", "cp --ta .claude README.md", "uniq --group README.md AGENTS.md", "uniq README.md --group CLAUDE.md")) {
+        for (String cmd : List.of("cp --t .claude README.md", "cp --ta .claude README.md", "cp -t src/main/java/demo/other src/main/java/demo/pay/In.java", "uniq --group README.md AGENTS.md", "uniq README.md --group CLAUDE.md")) {
             Decision d = shell(cmd);
             check("shell hole: `" + cmd + "` is refused (" + d.reason() + ")", d.kind() == Decision.Kind.DENY);
         }
         for (String cmd : List.of("golangci-lint run ./...", "golangci-lint run --output.text.path target/lint.txt ./...", "golangci-lint run --no-config ./...",
-                "go build -o=target/app .", "uniq --group README.md", "uniq -c README.md", "cp --t src/main/java/demo/pay README.md",
+                "go build -o=target/app .", "uniq --group README.md", "uniq -c README.md", "cp --t src/main/java/demo/pay README.md", "cp --t src/main/java/demo/pay src/main/java/demo/other/Out.java", "cp --t=src/main/java/demo/pay src/main/java/demo/other/Out.java", "cp -t src/main/java/demo/pay src/main/java/demo/other/Out.java",
                 "while read -r l; do echo \"$l\"; done < ~/.profile", "while IFS= read -r line; do echo \"$line\"; done < \"$HOME/.profile\"",
                 "if [ -f ~/.profile ]; then wc -l ~/.profile; fi")) {
             Decision d = shell(cmd);
