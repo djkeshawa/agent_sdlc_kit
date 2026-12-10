@@ -1754,10 +1754,15 @@ final class ShellHoleTests {
         Path agents = repo.resolve("AGENTS.md"), gh = repo.resolve(".github"), ghNew = gh.resolve("new.yml");
         String kept = Files.readString(agents);
         boolean made = !Files.isDirectory(gh);
-        Files.writeString(agents, kept + "changed\n");
         Files.createDirectories(gh);
         Files.writeString(ghNew, "x: 1\n");
         try {
+            // .github/new.yml alone: paths.protected names only some .github folders, the name rule all of it
+            for (String cmd : List.of("git stash -u", "git stash --include-untracked", "git stash push -u -m x", "git stash -a")) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task and only .github/new.yml untracked, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+            Files.writeString(agents, kept + "changed\n");
             for (String cmd : List.of("git checkout -f </dev/null", "git checkout -f < README.md", "git checkout -f 0</dev/null", "git checkout -f <<< README.md",
                     "git checkout -f <README.md", "git stash </dev/null", "git stash push < README.md", "git checkout -f HEAD -- </dev/null", "git stash -u",
                     "git stash -u </dev/null", "git stash --include-untracked", "git stash push -u -m x")) {
@@ -1770,13 +1775,14 @@ final class ShellHoleTests {
             if (made) Files.deleteIfExists(gh);
         }
         for (String cmd : List.of("ruff format </dev/null", "patch -p1 < --dry-run", "git apply < --check", "git apply --check < /tmp/x.patch -v --apply", "cat < .agent/local.env",
-                "cat 0<.agent/local.env", "xargs rm < README.md", "xargs rm <<< AGENTS.md", "sh <<< 'rm AGENTS.md'")) {
+                "cat 0<.agent/local.env", "xargs rm < README.md", "xargs rm <<< AGENTS.md", "sh <<< 'rm AGENTS.md'",
+                "sqlite3 target/x.db <<< '.output AGENTS.md'", "gdb -batch <<< 'shell rm AGENTS.md'", "psql <<< '\\o .github/workflows/x.yml'")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
         for (String cmd : List.of("sort < README.md", "git status < /dev/null", "git checkout -- src/main/java/demo/pay/In.java < /dev/null", "wc -l < AGENTS.md",
                 "while read -r l; do echo \"$l\"; done < README.md", "grep -c x <<< \"$HOME\"", "cat 0< README.md", "git diff --stat </dev/null", "mvn -q test </dev/null",
-                "git stash list", "git stash show")) {
+                "git stash list", "git stash show", "sqlite3 target/x.db <<< 'select 1;'")) {
             Decision d = shell(cmd);
             check("shell hole: with a task, the honest `" + cmd + "` is allowed (" + d.reason() + ")", d.kind() == Decision.Kind.ALLOW);
         }
