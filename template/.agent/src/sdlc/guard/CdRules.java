@@ -11,7 +11,12 @@ final class CdRules {
     private static final Set<String> CD = Set.of("cd", "pushd", "chdir", "set-location", "sl");
     private static final Set<String> BEFORE_COMMAND = Set.of("{", "then", "do", "else", "elif", "if", "while", "until", "!", "builtin", "command", "time");
 
+    // What only shows a file or a list of files: after a cd into a story's state folder these change nothing there.
+    private static final Set<String> READERS = Set.of("cat", "head", "tail", "ls", "wc");
+
     private final Guard g;
+    // Set by ShellRules for the command it checks: every command after it on the line only reads (see readsOnly).
+    boolean onlyReadsFollow;
 
     CdRules(Guard g) {
         this.g = g;
@@ -60,6 +65,19 @@ final class CdRules {
         }
     }
 
+    // True where command n is the first of the line, the line goes on after it with one command at least, and each is a plain
+    // reader with no redirect, no variable and no command's output in its words. The first: a function or an alias made
+    // earlier on the line could carry a reader's name (cat() { ...; }; cd ... && cat). The readers are still checked by
+    // every other rule, from the new folder.
+    static boolean readsOnly(List<List<String>> commands, int n) {
+        if (n != 0 || commands.size() < 2) return false;
+        for (List<String> words : commands.subList(n + 1, commands.size())) {
+            if (words.isEmpty() || !READERS.contains(words.get(0))) return false;
+            for (String w : words) if (w.contains(">") || w.contains("<") || w.contains("$") || w.contains("`")) return false;
+        }
+        return true;
+    }
+
     Decision check(ShellCommand c) {
         if (!CD.contains(c.name())) return null;
         Path to = target(c.words());
@@ -71,6 +89,8 @@ final class CdRules {
         if (to != null && to.startsWith(g.root)) readings.add(g.root.relativize(to).toString().replace('\\', '/'));
         for (String a : c.args()) if (!a.startsWith("-")) readings.addAll(g.files.otherReadings(a));
         for (String rel : readings) {
+            // a story's own folder below .sdlc may be entered to read there: the agent reads its sources and tasks this way
+            if (onlyReadsFollow && c.name().equals("cd") && rel.matches("\\.sdlc/[A-Za-z0-9._-]+(/sources)?")) continue;
             if (guardFolder(rel)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(rel) + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
         }
         return Decision.allow();
