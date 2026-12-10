@@ -1722,13 +1722,28 @@ final class ShellHoleTests {
             Decision d = shell(cmd);
             check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
         }
+        // ruff reads its settings, which can turn fixing on (fix = true): one not committed is checked like a script
+        Files.writeString(repo.resolve("ruff.toml"), "fix = true\n");
+        try {
+            Decision rf = shell("ruff check src/main/java/demo/other");
+            check("shell hole: with a task, `ruff check` with a ruff.toml not committed is not allowed (" + rf.reason() + ")", rf.kind() != Decision.Kind.ALLOW);
+        } finally {
+            Files.delete(repo.resolve("ruff.toml"));
+        }
+        Decision rc = shell("ruff check src/main/java/demo/other");
+        check("shell hole: with a task, the honest `ruff check` of code outside the scope is allowed (" + rc.reason() + ")", rc.kind() == Decision.Kind.ALLOW);
         // make -C runs the makefile of a folder outside the repository: --di= and --dir are --directory
-        Path mk = repo.getParent().resolve("mk34");
+        Path mk = Files.createTempDirectory("sdlc-mk34");
         Files.createDirectories(mk);
         Files.writeString(mk.resolve("Makefile"), "all:\n\t@true\n");
-        for (String cmd : List.of("make --di=" + mk, "make --dir " + mk, "make --directory=" + mk)) {
-            Decision d = shell(cmd);
-            check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+        try {
+            for (String cmd : List.of("make --di=" + mk, "make --dir " + mk, "make --directory=" + mk)) {
+                Decision d = shell(cmd);
+                check("shell hole: with a task, `" + cmd + "` is not allowed (" + d.reason() + ")", d.kind() != Decision.Kind.ALLOW);
+            }
+        } finally {
+            Files.deleteIfExists(mk.resolve("Makefile"));
+            Files.deleteIfExists(mk);
         }
         for (String cmd : List.of("git apply --check /tmp/x.patch", "git apply --stat /tmp/x.patch", "git apply --check -v /tmp/x.patch", "git apply -p1 --check /tmp/x.patch", "patch --dry-run -p1 -i /tmp/x.patch", "patch -p1 --dry-run < /tmp/x.patch", "git clean -n -e target", "git clean -nd -e target", "git clean -dn --exclude=target", "zip -q target/a.zip README.md", "zip -qr target/a.zip src/main/java/demo/pay", "tar -czf target/a.tgz src/main/java/demo/pay", "tar --create --file=target/a.tar README.md", "iconv -f utf-8 -t ascii -c -o target/x.txt README.md", "iconv -f utf-8 -t utf-8 --output=target/y.txt README.md", "unzip -l /tmp/b.zip", "unzip -Psecret -l /tmp/b.zip", "unzip -t /tmp/b.zip", "git format-patch -o target/patches -2", "ruff check src/main/java/demo/pay", "prettier --check src/main/java/demo/other/x.js", "prettier -c src/main/java/demo/other/x.js", "gofmt -l src/main/java/demo/other", "black --check src/main/java/demo/other", "black -q --check --diff src/main/java/demo/other", "black --check --exclude build src/main/java/demo/other", "file README.md", "file -b --mime-type README.md", "mypy src/main/java/demo/pay", "mypy --linecount-r target/mypy src/main/java/demo/pay", "git reset HEAD~1", "git reset -q HEAD~1 && git status --short")) {
             Decision d = shell(cmd);
