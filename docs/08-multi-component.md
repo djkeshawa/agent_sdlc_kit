@@ -289,7 +289,8 @@ Only kit-owned files are copied (`.agent/Sdlc.java`, `.agent/src`, `.agent/bin`,
 `.agent/templates`, `.agent/org.yml`, `.githooks`, `.github/agents`, `prompts`, `skills`,
 `instructions`, `hooks`, `copilot-instructions.md`, `AGENTS.md`). `.agent/sdlc.yml`,
 `local.env`, `CODEOWNERS`, the PR template and `docs/agent/lessons.md` stay yours (the lessons
-file is created only when it is missing), agent model lines are re-applied from
+file is created only when it is missing; add the CODEOWNERS line and the checklist line for
+`docs/agent/review-decisions/` by hand, from the kit's template), agent model lines are re-applied from
 your `sdlc.yml`, and files you added (your own skills or agents) are kept and listed. The version
 is pinned in `.agent/kit.version` (`config check` shows it). Agents are refused: a human runs it
 and commits on a branch, and CODEOWNERS review the guardrail changes.

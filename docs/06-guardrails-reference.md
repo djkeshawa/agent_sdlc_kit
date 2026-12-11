@@ -101,6 +101,7 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 | LLD approved before tasks and code | `tasks create` and `task start` (also re-checks that the page did not change since) |
 | Four eyes: the person who saved the page version cannot approve it (`gates.allowSelfApproval`) | `approval check`, `tasks create`, `task start` |
 | Task scopes are narrow: at least `guard.minScopeDepth` folders before the first wildcard (Java 4, Node 2), nothing outside the repository. A scope line is a path or a glob with no text after it: the guard compares it as written, so `src/tariff.ts (new file)` would match no file | `docs publish` of the LLD, `tasks create` |
+| A blocking review finding stops blocking only when a person decided it: one line in `docs/agent/review-decisions/<STORY>.md` that quotes them, in a commit the next round reviews. An agent writes the line and no tool checks the words: a tech lead reads it in the pull request | reviewer agent; CODEOWNERS; the pull request's checklist |
 | Task dependencies (`dependsOn`) started first (approved first with `loops.review.each: task`) | `task start` |
 | Verified build before finishing | Stop hook (up to `guard.maxStopBlocks` times), pre-push hook |
 | Review rounds: report for HEAD, no uncommitted changes, no contradictory or copied report, min..max. A review of the story is a round of every started or approved task | `review record`, PR gate |
