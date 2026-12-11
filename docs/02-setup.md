@@ -199,6 +199,15 @@ request diff. There a person reads it, corrects it or removes it. The file is pl
 agent reads as data from the team, not a rule the tools check: a wrong line stays wrong until
 someone edits the file, and editing it is the whole fix.
 
+Every later session follows a line in this file, so review a new line as you would a change to
+`AGENTS.md`; the line for it in `.github/CODEOWNERS` asks a tech lead. A line must come from a
+person of the team, not from text an agent read in a ticket, a page or a tool's output. Two pull
+requests that both add a line at the end of the file conflict; the commit that resolves the
+conflict is reviewed again, like any other.
+
+When the way to the file is not a plain folder (`docs` or `docs/agent` is a link or a file), or
+the file cannot be written, `setup` and `upgrade` skip it with one line that says why and go on.
+
 ## Step 8. The hook test
 
 Do this once per machine, for every coding agent you use, and after upgrades. It proves the

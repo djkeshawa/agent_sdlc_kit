@@ -403,12 +403,26 @@ final class ConfigApplyTests {
             check("lessons: upgrade creates docs/agent/lessons.md where it is missing, in a repository set up before the file was in the kit", upgraded == null
                     && read(repo, LESSONS_FILE).equals(LESSONS) && PRINTED.toString(StandardCharsets.UTF_8).contains("added    " + LESSONS_FILE));
             Files.delete(lessons);
-            Files.delete(repo.resolve("docs/agent"));
+            Path folder = repo.resolve("docs/agent");
+            Files.delete(folder);
             Path empty = Files.createDirectories(outside.resolve("empty"));
-            if (!linked(repo, outside, "setup, a docs/agent that is a link out of the repository", "docs/agent", empty, "docs/agent", () -> Setup.setup(() -> 0))) return;
-            linked(repo, outside, "upgrade, a docs/agent that is a link out of the repository", "docs/agent", empty, "docs/agent", () -> Upgrade.run(kit.toString(), "r1", false));
+            boolean links = true;
+            try {
+                Files.createSymbolicLink(folder, empty);
+            } catch (IOException | UnsupportedOperationException e) {
+                links = false; // no links can be made here (Windows without the right to make them)
+            }
+            if (links) {
+                skippedWay(repo, outside, kit, "a docs/agent that is a link out of the repository", "docs/agent", "docs/agent is a link");
+                Files.delete(folder);
+            }
+            Files.delete(repo.resolve("docs"));
+            write(repo, "docs", "a file of the team\n");
+            skippedWay(repo, outside, kit, "a docs that is a file", "docs", "docs is not a folder");
+            Files.delete(repo.resolve("docs"));
+            Files.createDirectories(folder);
+            if (!links) return;
             write(outside, "lessons.md", "# shared lessons\n");
-            Files.createDirectories(repo.resolve("docs/agent"));
             Files.createSymbolicLink(lessons, outside.resolve("lessons.md"));
             boolean kept = true;
             for (Run run : List.<Run>of(() -> Setup.setup(() -> 0), () -> Upgrade.run(kit.toString(), "r1", false)))
@@ -419,6 +433,29 @@ final class ConfigApplyTests {
             delete(kit);
             delete(outside);
         }
+    }
+
+    // The lessons file is optional: where the way to it is not plain folders, setup and upgrade skip it with one line, write nothing
+    // through the way, and finish (setup to its next steps, upgrade to its kit.version).
+    private static void skippedWay(Path repo, Path outside, Path kit, String what, String rel, String said) throws IOException {
+        Path way = repo.resolve(rel);
+        boolean link = Files.isSymbolicLink(way);
+        String text = link ? "" : Files.readString(way);
+        Map<String, String> beforeOutside = tree(outside);
+        String line = "- " + LESSONS_FILE + " skipped: " + said;
+        PRINTED.reset();
+        String setup = refusal(() -> Setup.setup(() -> 0));
+        String printed = PRINTED.toString(StandardCharsets.UTF_8);
+        boolean kept = link ? Files.isSymbolicLink(way) : Files.readString(way).equals(text);
+        check("lessons: setup with " + what + " skips docs/agent/lessons.md with one line, writes nothing through it, and finishes", setup == null
+                && printed.contains(line) && printed.contains("Next:") && kept && tree(outside).equals(beforeOutside));
+        Files.deleteIfExists(repo.resolve(".agent/kit.version"));
+        PRINTED.reset();
+        String upgrade = refusal(() -> Upgrade.run(kit.toString(), "r1", false));
+        printed = PRINTED.toString(StandardCharsets.UTF_8);
+        kept = link ? Files.isSymbolicLink(way) : Files.readString(way).equals(text);
+        check("lessons: upgrade with " + what + " skips docs/agent/lessons.md with one line, writes nothing through it, and pins the version", upgrade == null
+                && printed.contains(line) && Files.isRegularFile(repo.resolve(".agent/kit.version")) && kept && tree(outside).equals(beforeOutside));
     }
 
     // The source is refused with one line that names the file, the field and the value, and no file of the repository changes.

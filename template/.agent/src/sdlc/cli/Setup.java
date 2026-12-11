@@ -38,7 +38,6 @@ public final class Setup {
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException(Ctx.root + " is not a git repository");
         // setup writes these and makes the hooks runnable: not through a link
         for (String f : List.of(".gitignore", ".gitattributes", ".agent/local.env", ".agent/local.env.example", ".agent/bin/sdlc")) Links.target(Ctx.root.resolve(f));
-        lessonsTarget();
         Links.none(Ctx.root.resolve(".githooks"));
         if (Files.isDirectory(Ctx.root.resolve(".githooks"))) {
             try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
@@ -99,22 +98,30 @@ public final class Setup {
     }
 
     // The team's lessons are its own lines: setup and upgrade create the file where nothing is, and never write over what is there.
-    static boolean lessons() throws IOException {
-        Path file = lessonsTarget();
-        if (file == null) return false;
-        sdlc.util.Fs.makeParent(file);
+    // The file is optional: a way to it that is not plain folders, or a failed write, skips it with a line and the command goes on.
+    static boolean lessons() {
+        Path file = Ctx.root.resolve(LESSONS);
+        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return false;
+        Path at = Ctx.root;
+        for (String part : List.of("docs", "agent")) {
+            at = at.resolve(part);
+            if (Files.isSymbolicLink(at)) return skipped(Links.rel(at) + " is a link, and the kit writes no file through a link");
+            if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return skipped(Links.rel(at) + " is not a folder");
+        }
         try {
+            sdlc.util.Fs.makeParent(file);
             Files.writeString(file, LESSONS_TEXT, StandardOpenOption.CREATE_NEW);
             return true;
         } catch (FileAlreadyExistsException e) {
             return false;
+        } catch (IOException e) {
+            return skipped("it could not be written (" + e + ")");
         }
     }
 
-    // Where the file is missing, the way to it is checked with the other files before the first is written.
-    static Path lessonsTarget() {
-        Path file = Ctx.root.resolve(LESSONS);
-        return Files.exists(file, LinkOption.NOFOLLOW_LINKS) ? null : Links.target(file);
+    private static boolean skipped(String why) {
+        System.out.println("- " + LESSONS + " skipped: " + why + ". Make it yourself if you want it (docs/02-setup.md, step 7)");
+        return false;
     }
 
     private static void addLines(Path file, List<String> lines) throws IOException {

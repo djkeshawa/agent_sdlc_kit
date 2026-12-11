@@ -51,7 +51,6 @@ public final class Upgrade {
                 wants.put(rel, expected(rel, Files.readString(root.resolve(rel))));
             }
             Links.target(Ctx.root.resolve(".agent/kit.version"));
-            Setup.lessonsTarget();
             for (String rel : theirs) {
                 Path to = Ctx.root.resolve(rel);
                 String want = wants.get(rel);
