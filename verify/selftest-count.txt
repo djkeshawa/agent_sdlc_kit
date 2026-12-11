@@ -31,6 +31,8 @@
 # file, and going on: 4682 not as root, so the floor is 4679.
 # 2026-12-11: 8 of `publish` refusing a scenario id that is not TS- and digits (TS-08b) and a task's
 # scope line with a note in brackets behind the path: 4690 not as root, so the floor is 4687.
+# Then 1 of a scenario's title read behind "TS-08:" as behind "TS-08": 4691 not as root, so the floor
+# is 4688.
 #
 # One line with digits only follows.
-4687
+4688

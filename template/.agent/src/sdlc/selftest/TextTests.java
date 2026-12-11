@@ -93,6 +93,9 @@ final class TextTests {
         check("scenario ids: TS- and digits only, followed by a space or the end of the heading",
                 sdlc.workflow.Holdout.badIds("# PROJ-1\n\n## Refunds\n\n### TS-01 Paid order is refunded\n\n#### TS-120\n\n## TS-08b Late\n\n### TS-8.1 x\n\n"
                         + "#### TS-A1 y\n\n### TS-08:b z\n\n### TS-08b again\n\n##### TS-9x deeper\n\n- TS-7c in a line\n").equals(List.of("TS-08b", "TS-8.1", "TS-A1", "TS-08:b")));
+        check("scenario titles: a colon or a stop behind the id does not cost the title, and the first heading of an id counts",
+                sdlc.workflow.Holdout.titles("## Refunds\n\n### TS-01 Paid order is refunded\n\n### TS-08: With a colon\n\n#### TS-09. With a stop\n\n### TS-01 Again\n\n### TS-08b Lettered\n")
+                        .equals(java.util.Map.of("TS-01", "Paid order is refunded", "TS-08", "With a colon", "TS-09", "With a stop")));
         check("scenario ids: a test design with good ids, a colon or a stop behind the digits, and headings that are not scenarios has none bad",
                 sdlc.workflow.Holdout.badIds("## Refunds\n\n### TS-01 Paid order is refunded\r\n### TS-120\n### TS-08: With a colon\n#### TS-09. With a stop\n## Traceability\n\n| TS-08b | R-1 |\n").isEmpty());
         // T17: the agents' copy of the test design keeps a hold-out scenario's id and title, not its text

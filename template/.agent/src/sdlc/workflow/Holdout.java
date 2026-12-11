@@ -20,7 +20,7 @@ import sdlc.util.Markdown;
 
 public final class Holdout {
     private static final Pattern TS = Pattern.compile("TS-[0-9]+");
-    private static final Pattern TS_HEADING = Pattern.compile("(?m)^#{2,4}\\s*(TS-[0-9]+)\\s+(.+?)\\s*$");
+    private static final Pattern TS_HEADING = Pattern.compile("(?m)^#{2,4}\\s*(TS-[0-9]+)[:.]?\\s+(.+?)\\s*$");
     private static final Pattern TS_BLOCK = Pattern.compile("(?ms)^#{2,4}\\s*(TS-[0-9]+)\\b.*?$(.*?)(?=^#{2,4}\\s|\\z)");
     private static final Pattern TS_SECTION = Pattern.compile("(?m)^(#{2,4})[ \\t]*TS-[0-9]+\\b[^\\n]*$");
     private static final Pattern TS_ANY = Pattern.compile("(?m)^#{2,4}[ \\t]*(TS-\\S*)");
@@ -123,6 +123,14 @@ public final class Holdout {
         return new ArrayList<>(bad);
     }
 
+    /** The title of each scenario by its id, the first heading of an id counts; "### TS-08: title" is read like "### TS-08 title". */
+    public static Map<String, String> titles(String md) {
+        Map<String, String> titles = new LinkedHashMap<>();
+        Matcher h = TS_HEADING.matcher(md);
+        while (h.find()) titles.putIfAbsent(h.group(1), h.group(2));
+        return titles;
+    }
+
     private static boolean marked(String body) {
         return body.toLowerCase(java.util.Locale.ROOT).matches("(?s).*hold-?out\\W+(yes|true).*");
     }
@@ -132,8 +140,7 @@ public final class Holdout {
             Docs.Doc td = w.docs.own(story, "testDesign");
             if (td == null) return;
             String md = Markdown.toMarkdown(w.wiki.page(td.id()).storage());
-            Matcher h = TS_HEADING.matcher(md);
-            while (h.find()) titles.putIfAbsent(h.group(1), h.group(2));
+            titles.putAll(titles(md));
             Matcher b = TS_BLOCK.matcher(md);
             while (b.find()) if (marked(b.group(2))) marked.add(b.group(1));
         } catch (RuntimeException e) {
