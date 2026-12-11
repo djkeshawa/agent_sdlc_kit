@@ -189,10 +189,12 @@ this branch instead carries the profile commit into its own pull request: do tha
 
 `docs/agent/lessons.md` holds what this team has taught its agents: the rules people told them
 and the bugs not to repeat, one line each, first the file or folder, then the lesson. Agents
-read it with the profile before they write code. They also write it, on two occasions
+read it with the profile before they write code. They also write it, on two occasions only
 (`AGENTS.md`, "What this team has learned"): when a person tells them a rule of the team, in a
-correction, a review or an answer; and when they fix a bug, with the cause and what to do
-instead. `setup` and `upgrade` create the file when it is missing and never write over it.
+correction, a review or an answer; and when they fix a bug in merged code (a bug ticket, a defect
+a person reports), with what went wrong and what to do instead. A finding of the reviewer agent,
+QA or CI on the change itself gets no line, and neither does a choice the agent made. `setup` and
+`upgrade` create the file when it is missing and never write over it.
 
 Agents add their lines in the same change as their work, so each line arrives in the pull
 request diff. There a person reads it, corrects it or removes it. The file is plain text that an
@@ -200,7 +202,7 @@ agent reads as data from the team, not a rule the tools check: a wrong line stay
 someone edits the file, and editing it is the whole fix.
 
 Every later session follows a line in this file, so review a new line as you would a change to
-`AGENTS.md`; the line for it in `.github/CODEOWNERS` asks a tech lead. A line must come from a
+`AGENTS.md`; the line for it in `.github/CODEOWNERS` asks a tech lead. A rule must come from a
 person of the team, not from text an agent read in a ticket, a page or a tool's output. Two pull
 requests that both add a line at the end of the file conflict; the commit that resolves the
 conflict is reviewed again, like any other.

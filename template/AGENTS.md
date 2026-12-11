@@ -26,8 +26,9 @@ Codex (`.codex/agents`) by `java .agent/Sdlc.java config apply`.
 line each. Read it before you write code.
 - A person tells you a rule of this team (in a correction, in their review, in an answer): add it to
   that file in the same change, also a rule that does not apply to this change. One line: first the
-  file or folder it is about, then the rule as it holds from now on. Leave out words such as "for
-  later work": the next reader takes them as "not for me".
+  file or folder it is about, then the rule as it holds from now on. Leave out words that only say
+  it did not count for the change it was told in ("for later work"): the next reader takes them as
+  "not for me". A real start the person named (a date, a version, a ticket) stays in the line.
 - A fix of a bug in merged code (a bug ticket, a defect a person reports): find the cause before
   you change code and write it in the commit message as a line `Cause: ...`. Add a test that fails
   without the fix. Add one line to that file: first the file the bug was in, then what went wrong
