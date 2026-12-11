@@ -743,7 +743,7 @@ final class MultiRepoTests {
             check("upgrade --check: up to date afterwards", Upgrade.run(tmp.resolve("kit").toString(), "r4", true) == 0);
         } finally {
             System.setOut(out);
-            for (String f : List.of(".agent/Sdlc.java", ".agent/org.yml", ".agent/kit.version", ".github/agents/reviewer.agent.md", ".github/skills/our-own/SKILL.md")) Files.deleteIfExists(tmp.resolve(f));
+            for (String f : List.of(".agent/Sdlc.java", ".agent/org.yml", ".agent/kit.version", ".github/agents/reviewer.agent.md", ".github/skills/our-own/SKILL.md", "docs/agent/lessons.md")) Files.deleteIfExists(tmp.resolve(f));
         }
         expect("upgrade: agents cannot run it", shell("java .agent/Sdlc.java upgrade --from ../kit"), Decision.Kind.DENY);
     }

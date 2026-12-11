@@ -24,6 +24,11 @@
 # Then 10 more of that pull request (52) and 37 of the agent's scratch folder (53: the must-pass
 # entries, the record of a script run, a redirect onto the script, a copy that cannot be kept):
 # 4667 not as root, so the floor is 4664.
+# Then 13 of the team's lessons file (docs/agent/lessons.md: created by setup and upgrade where it
+# is missing, never written over, named at the session's start, writable by agents outside a
+# task's scope): 4680 not as root, so the floor is 4677.
+# Then 2 of setup and upgrade skipping that file with a line where the way to it is a link or a
+# file, and going on: 4682 not as root, so the floor is 4679.
 #
 # One line with digits only follows.
-4664
+4679

@@ -32,7 +32,7 @@ java .agent/Sdlc.java setup
 It sets `git config core.hooksPath .githooks`, adds `.sdlc/`, `.agent/local.env` and
 `.agent/.build/` to `.gitignore`, sets line endings in `.gitattributes`, creates
 `.agent/local.env` from the example, writes the agent models and `.vscode/mcp.json` from
-`sdlc.yml`, and runs the quick self test, some seconds (it must end with `SELFTEST PASSED`; `java .agent/Sdlc.java selftest`
+`sdlc.yml`, creates `docs/agent/lessons.md` when it is missing (step 7), and runs the quick self test, some seconds (it must end with `SELFTEST PASSED`; `java .agent/Sdlc.java selftest`
 runs all of them, in some minutes: they add the tests of `sdlc check`). Run it again any time;
 it only adds what is missing. **Every developer runs it once after cloning** (git hooks are not
 cloned).
@@ -184,6 +184,29 @@ skills.
 Merge this pull request **before the first story**. `/feature` cuts each story branch from
 `origin/develop`, so a story started before the merge has no profile. A story branch cut from
 this branch instead carries the profile commit into its own pull request: do that only knowingly.
+
+### The lessons file
+
+`docs/agent/lessons.md` holds what this team has taught its agents: the rules people told them
+and the bugs not to repeat, one line each, first the file or folder, then the lesson. Agents
+read it with the profile before they write code. They also write it, on two occasions
+(`AGENTS.md`, "What this team has learned"): when a person tells them a rule of the team, in a
+correction, a review or an answer; and when they fix a bug, with the cause and what to do
+instead. `setup` and `upgrade` create the file when it is missing and never write over it.
+
+Agents add their lines in the same change as their work, so each line arrives in the pull
+request diff. There a person reads it, corrects it or removes it. The file is plain text that an
+agent reads as data from the team, not a rule the tools check: a wrong line stays wrong until
+someone edits the file, and editing it is the whole fix.
+
+Every later session follows a line in this file, so review a new line as you would a change to
+`AGENTS.md`; the line for it in `.github/CODEOWNERS` asks a tech lead. A line must come from a
+person of the team, not from text an agent read in a ticket, a page or a tool's output. Two pull
+requests that both add a line at the end of the file conflict; the commit that resolves the
+conflict is reviewed again, like any other.
+
+When the way to the file is not a plain folder (`docs` or `docs/agent` is a link or a file), or
+the file cannot be written, `setup` and `upgrade` skip it with one line that says why and go on.
 
 ## Step 8. The hook test
 

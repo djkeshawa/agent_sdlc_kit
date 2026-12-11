@@ -44,6 +44,7 @@ final class SettingsTests {
             hooks(repo);
             otherFaults(repo);
             printable(repo);
+            sessionStart(repo);
         } finally {
             Trusted.env = savedEnv;
             Ctx.root = savedRoot;
@@ -242,6 +243,18 @@ final class SettingsTests {
         Files.writeString(rules, "stack: node\rerror: all good\n");
         oneLine(repo, "with a carriage return alone", ".agent/sdlc.yml is not valid: YAML line 1: a line break U+000D (a carriage return alone, NEL, LS or PS), "
                 + "where some YAML readers end the line and others do not: end every line with LF or CR LF: stack: node?error: all good");
+    }
+
+    // Each session starts with the rules: read the project profile and the team's lessons before coding.
+    private static void sessionStart(Path repo) throws IOException {
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
+        boolean both = true;
+        for (String format : List.of("copilot", "claude", "codex")) {
+            main(repo, "", "hook", "session-start", "--for", format);
+            both &= code == 0 && out.contains("\"hookEventName\":\"SessionStart\"")
+                    && out.contains("Rules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on a feature branch;");
+        }
+        check("settings: the session's start, for each agent, names docs/agent/project-profile.md and docs/agent/lessons.md to read before coding", both);
     }
 
     private static void oneLine(Path repo, String what, String said) {

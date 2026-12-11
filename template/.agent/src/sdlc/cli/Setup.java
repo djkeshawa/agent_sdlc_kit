@@ -1,8 +1,11 @@
 package sdlc.cli;
 
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,6 +23,15 @@ import sdlc.workflow.Wiki;
 
 public final class Setup {
     private Setup() {}
+
+    static final String LESSONS = "docs/agent/lessons.md";
+    private static final String LESSONS_TEXT = """
+            # Lessons
+
+            What people told agents in this repository, and bugs not to repeat. One line each: first the file
+            or folder, then the lesson. Agents add lines (see AGENTS.md); people correct or remove them in review.
+
+            """;
 
     public static int setup(java.util.function.IntSupplier selfTest) throws IOException {
         System.out.println("Setting up the agent SDLC kit in " + Ctx.root);
@@ -51,6 +63,7 @@ public final class Setup {
         }
         Files.createDirectories(Ctx.work());
         configApply();
+        if (lessons()) System.out.println("- created " + LESSONS + ": agents add the team's rules and bug lessons to it (AGENTS.md); commit it");
         List<String> problems = Ctx.cfg.problems();
         if (!problems.isEmpty()) {
             System.out.println("\nFix these in .agent/sdlc.yml:");
@@ -82,6 +95,33 @@ public final class Setup {
             if (!name.isEmpty() && !names.contains(name)) names.add(name);
         }
         return names.isEmpty() ? "your coding agent" : String.join(" or ", names);
+    }
+
+    // The team's lessons are its own lines: setup and upgrade create the file where nothing is, and never write over what is there.
+    // The file is optional: a way to it that is not plain folders, or a failed write, skips it with a line and the command goes on.
+    static boolean lessons() {
+        Path file = Ctx.root.resolve(LESSONS);
+        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return false;
+        Path at = Ctx.root;
+        for (String part : List.of("docs", "agent")) {
+            at = at.resolve(part);
+            if (Files.isSymbolicLink(at)) return skipped(Links.rel(at) + " is a link, and the kit writes no file through a link");
+            if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return skipped(Links.rel(at) + " is not a folder");
+        }
+        try {
+            sdlc.util.Fs.makeParent(file);
+            Files.writeString(file, LESSONS_TEXT, StandardOpenOption.CREATE_NEW);
+            return true;
+        } catch (FileAlreadyExistsException e) {
+            return false;
+        } catch (IOException e) {
+            return skipped("it could not be written (" + e + ")");
+        }
+    }
+
+    private static boolean skipped(String why) {
+        System.out.println("- " + LESSONS + " skipped: " + why + ". Make it yourself if you want it (docs/02-setup.md, step 7)");
+        return false;
     }
 
     private static void addLines(Path file, List<String> lines) throws IOException {

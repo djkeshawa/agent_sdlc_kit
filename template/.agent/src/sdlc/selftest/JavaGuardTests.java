@@ -465,6 +465,8 @@ final class JavaGuardTests {
         expect("edit inbox ok", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/.sdlc/PROJ-1/inbox/review.md\"}"), Decision.Kind.ALLOW);
         expect("code without task", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/A.java\"}"), Decision.Kind.DENY);
         expect("docs without task", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/docs/agent/project-profile.md\"}"), Decision.Kind.ALLOW);
+        expect("the team's lessons without task", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/docs/agent/lessons.md\"}"), Decision.Kind.ALLOW);
+        expect("a line added to the team's lessons by shell without task", shell("echo '- src/x: y' >> docs/agent/lessons.md"), Decision.Kind.ALLOW);
         expect("apply_patch guardrail", tool("apply_patch", "{\"input\":\"*** Begin Patch\\n*** Update File: " + json(tmp) + "/.agent/sdlc.yml\\n*** End Patch\"}"), Decision.Kind.DENY);
         expect("read secret", tool("read_file", "{\"filePath\":\"" + json(tmp) + "/.agent/local.env\"}"), Decision.Kind.DENY);
         expect("read code", tool("read_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/A.java\"}"), Decision.Kind.ALLOW);
@@ -481,6 +483,9 @@ final class JavaGuardTests {
         expect("edit in scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.ALLOW);
         expect("cli args string in scope", toolCli("edit", "{\"path\":\"src/test/java/com/acme/orders/ATest.java\"}"), Decision.Kind.ALLOW);
         expect("edit out of scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/billing/B.java\"}"), Decision.Kind.DENY);
+        expect("the team's lessons outside the task's scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/docs/agent/lessons.md\"}"), Decision.Kind.ALLOW);
+        expect("a line added to the team's lessons by shell outside the task's scope", shell("echo '- src/x: y' >> docs/agent/lessons.md"), Decision.Kind.ALLOW);
+        expect("the team's lessons by apply_patch outside the task's scope", tool("apply_patch", "{\"input\":\"*** Begin Patch\\n*** Update File: " + json(tmp) + "/docs/agent/lessons.md\\n*** End Patch\"}"), Decision.Kind.ALLOW);
         expect("bash -lc force push", shell("bash -lc 'git push --force origin HEAD'"), Decision.Kind.DENY);
         expect("argv command array", tool("Bash", "{\"command\":[\"bash\",\"-lc\",\"git push --force\"]}"), Decision.Kind.DENY);
         expect("apply_patch in shell out of scope", tool("Bash", "{\"command\":\"apply_patch <<'EOF'\\n*** Begin Patch\\n*** Update File: src/main/java/com/acme/billing/B.java\\n*** End Patch\\nEOF\"}"), Decision.Kind.DENY);
