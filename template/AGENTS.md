@@ -37,6 +37,22 @@ no task and no scope. Do not ask a person first.
 - Nothing else gets a line in that file or a `Cause:` line: not a finding of the reviewer agent, QA
   or CI on this change, not a choice you made yourself, and no `Cause: none`.
 
+## When a person reviews the work
+A person's message or pull request comment that asks for changes is work of the story. The session
+the person talks to handles it, in this order (the orchestrator's step 4b has the details). A
+subagent that meets one of these cases reports it and stops.
+1. A team rule in it: add the line to `docs/agent/lessons.md` and commit it, first and at once.
+2. A change inside a task's scope that no approved page (LLD, test design) contradicts:
+   `task start` that task and make it.
+3. A code or test file outside every task's scope, or a change that contradicts an approved page:
+   do not ask the person how to go on, and do not ask them to widen a scope. Have ONE new version
+   of the page published that names every file the changes need, then ask once for its approval
+   and name the published version. Make no code or test edit for it before
+   `java .agent/Sdlc.java approval check <STORY> lld` says approved. Then `docs pull <STORY>`,
+   `tasks create <STORY>`, `task start`.
+4. A rule older commits of the branch do not meet (a line every commit message must end with):
+   never rewrite history, and do not ask a person to. Note it in the pull request's body.
+
 ## Hard rules
 - Code edits only after `java .agent/Sdlc.java task start <TASK>`, only inside the task's scope,
   with edit tools and shell commands alike.
