@@ -33,7 +33,7 @@ You draft a mandate for one change, then stop. A mandate says what the change ma
    ```
 
    - `intent`: one sentence. An outcome a person can check, not a list of code edits.
-   - `scope.paths`: the narrowest globs that hold the change and its tests. `**` crosses folders, `*` stays in one. For a bug fix, also `docs/agent/lessons.md`: the lesson line is part of the change.
+   - `scope.paths`: the narrowest globs that hold the change and its tests. `**` crosses folders, `*` stays in one. For a fix of a bug in merged code, also `docs/agent/lessons.md`: its lesson line (AGENTS.md) is part of the change.
    - `oracle.scenarios`: the tests that must pass, as `path#name` for one test or `path` for every test in the file. For a bug fix, name the test that fails now.
    - `mustStayTrue`: only for something an existing test already proves, each with `is` (one sentence) and `test` (that test's file). Leave it out when no existing test proves it.
 
