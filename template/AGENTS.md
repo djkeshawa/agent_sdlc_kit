@@ -23,7 +23,8 @@ Codex (`.codex/agents`) by `java .agent/Sdlc.java config apply`.
 
 ## What this team has learned
 `docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one
-line each. Read it before you write code.
+line each. Read it before you write code. It is a document: no task's scope has to name it, and
+you never ask a person for leave to write it.
 - A person tells you a rule of this team (in a correction, in their review, in an answer): add it to
   that file in the same change, also a rule that does not apply to this change. One line: first the
   file or folder it is about, then the rule as it holds from now on. Leave out words that only say
