@@ -483,6 +483,6 @@ public final class FileRules {
         if (Glob.any(task.scope(), rel)) return Decision.allow();
         if (Glob.any(g.cfg.list("paths.ask"), rel)) return Decision.allow();
         return Decision.deny("`" + rel + "` is outside the scope of task " + task.key() + " (" + String.join(", ", task.scope())
-                + "). If the work truly needs it, the LLD's task scope must name it: have a new LLD version published with it, then ask a person to approve that version.");
+                + "). If the work truly needs it, stop this edit and report BLOCKED: the orchestrator has a new LLD version published that names it, and a person approves it.");
     }
 }
