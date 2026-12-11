@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,14 @@ final class ConfigApplyTests {
     private static final String PROMPT = "---\nname: %s\ndescription: %s\nagent: %s\nargument-hint: %s\n---\nDo it.\n";
     private static final ByteArrayOutputStream PRINTED = new ByteArrayOutputStream();
     private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', (byte) 0xff, (byte) 0xfe, 0, (byte) 0x80, (byte) 0xc3};
+    private static final String LESSONS_FILE = "docs/agent/lessons.md";
+    private static final String LESSONS = """
+            # Lessons
+
+            What people told agents in this repository, and bugs not to repeat. One line each: first the file
+            or folder, then the lesson. Agents add lines (see AGENTS.md); people correct or remove them in review.
+
+            """;
     private static final String TOKEN ="JIRA_API_TOKEN=selftest-made-up-not-a-token-7f3a"; // guard:allow-secret (a made-up value)
 
     static void run() throws IOException {
@@ -57,6 +66,7 @@ final class ConfigApplyTests {
             claudeMd(repo);
             applied(repo);
             chats();
+            lessons(repo);
         } finally {
             System.setOut(out);
             Ctx.root = savedRoot;
@@ -357,6 +367,58 @@ final class ConfigApplyTests {
         Ctx.cfg = Config.parse("stack: java-maven\n");
         check("setup and doctor: with no tools line, the default [copilot] names Copilot Chat", Setup.chats().equals("Copilot Chat"));
         Ctx.cfg = Config.parse(YML);
+    }
+
+    // docs/agent/lessons.md holds the team's own lines: setup and upgrade create it where it is missing, and no command of the kit
+    // writes over it, deletes it, or writes through a link to make it.
+    private static void lessons(Path repo) throws IOException {
+        Path lessons = repo.resolve(LESSONS_FILE);
+        Files.createDirectories(repo.resolve(".githooks"));
+        write(repo, ".agent/local.env.example", "JIRA_TOKEN=\n");
+        Path kit = Files.createTempDirectory("sdlc-config-apply-kit").toRealPath();
+        Path outside = Files.createTempDirectory("sdlc-config-apply-lessons").toRealPath();
+        try {
+            write(kit, ".agent/Sdlc.java", "class Sdlc {}\n");
+            write(kit, AGENT_FILE, agent("helper", "'Helps.'"));
+            Files.deleteIfExists(lessons);
+            PRINTED.reset();
+            String setup = refusal(() -> Setup.setup(() -> 0));
+            check("lessons: setup creates docs/agent/lessons.md where it is missing, with the lines that say what it is", setup == null
+                    && read(repo, LESSONS_FILE).equals(LESSONS) && PRINTED.toString(StandardCharsets.UTF_8).contains("- created " + LESSONS_FILE));
+            byte[] team = (LESSONS + "- src/main/java/com/acme/orders: money is a BigDecimal, never a double\r\n").getBytes(StandardCharsets.UTF_8);
+            Files.write(lessons, team);
+            boolean same = true;
+            for (Run run : List.<Run>of(() -> Setup.setup(() -> 0), Setup::configApply, () -> Upgrade.run(kit.toString(), "r1", true),
+                    () -> Upgrade.run(kit.toString(), "r1", false))) {
+                String message = refusal(run);
+                same &= message == null && Arrays.equals(Files.readAllBytes(lessons), team);
+            }
+            check("lessons: setup, config apply, upgrade --check and upgrade leave a team's docs/agent/lessons.md byte for byte as it was", same);
+            Files.delete(lessons);
+            refusal(Setup::configApply);
+            String checked = refusal(() -> Upgrade.run(kit.toString(), "r1", true));
+            check("lessons: config apply and upgrade --check do not create docs/agent/lessons.md", checked == null && !Files.exists(lessons, LinkOption.NOFOLLOW_LINKS));
+            PRINTED.reset();
+            String upgraded = refusal(() -> Upgrade.run(kit.toString(), "r1", false));
+            check("lessons: upgrade creates docs/agent/lessons.md where it is missing, in a repository set up before the file was in the kit", upgraded == null
+                    && read(repo, LESSONS_FILE).equals(LESSONS) && PRINTED.toString(StandardCharsets.UTF_8).contains("added    " + LESSONS_FILE));
+            Files.delete(lessons);
+            Files.delete(repo.resolve("docs/agent"));
+            Path empty = Files.createDirectories(outside.resolve("empty"));
+            if (!linked(repo, outside, "setup, a docs/agent that is a link out of the repository", "docs/agent", empty, "docs/agent", () -> Setup.setup(() -> 0))) return;
+            linked(repo, outside, "upgrade, a docs/agent that is a link out of the repository", "docs/agent", empty, "docs/agent", () -> Upgrade.run(kit.toString(), "r1", false));
+            write(outside, "lessons.md", "# shared lessons\n");
+            Files.createDirectories(repo.resolve("docs/agent"));
+            Files.createSymbolicLink(lessons, outside.resolve("lessons.md"));
+            boolean kept = true;
+            for (Run run : List.<Run>of(() -> Setup.setup(() -> 0), () -> Upgrade.run(kit.toString(), "r1", false)))
+                kept &= refusal(run) == null && Files.isSymbolicLink(lessons) && Files.readString(outside.resolve("lessons.md")).equals("# shared lessons\n");
+            check("lessons: a docs/agent/lessons.md that is a link is the team's: setup and upgrade leave it and what it leads to as they are", kept);
+            Files.delete(lessons);
+        } finally {
+            delete(kit);
+            delete(outside);
+        }
     }
 
     // The source is refused with one line that names the file, the field and the value, and no file of the repository changes.

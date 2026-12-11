@@ -51,6 +51,7 @@ public final class Upgrade {
                 wants.put(rel, expected(rel, Files.readString(root.resolve(rel))));
             }
             Links.target(Ctx.root.resolve(".agent/kit.version"));
+            Setup.lessonsTarget();
             for (String rel : theirs) {
                 Path to = Ctx.root.resolve(rel);
                 String want = wants.get(rel);
@@ -74,6 +75,7 @@ public final class Upgrade {
                         + (version.isBlank() ? "" : " --version " + version));
                 return n == 0 ? 0 : 1;
             }
+            if (Setup.lessons()) System.out.println("added    " + Setup.LESSONS + " (the team's; the kit never writes over it)");
             Store.write(Ctx.root.resolve(".agent/kit.version"), Store.map("version", label, "from", from, "at", Instant.now().toString(), "files", theirs.size()));
             System.out.println(n + " kit file(s) updated to " + label + ". Next: java .agent/Sdlc.java selftest, config apply (if you use Claude Code or Codex), "
                     + "then commit on a branch; CODEOWNERS review the guardrail changes.");

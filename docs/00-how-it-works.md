@@ -19,6 +19,7 @@ matter: *what* to test and build (approving the test design and the LLD) and *wh
 | Test design: requirements, scenarios `TS-..`, mind map | Confluence, page `{key} - Test scenarios` | `qe-designer` agent for QE | QE lead, in Jira |
 | LLD: contracts, data, sequences, **work breakdown** | Confluence, page `{key} - LLD - {team}` | `designer` agent for a developer | tech lead, in Jira |
 | Project profile: this codebase's conventions | `docs/agent/project-profile.md` in the repo | `analyst` agent, once | PR review |
+| Lessons: rules people told agents, bugs not to repeat | `docs/agent/lessons.md` in the repo | any agent, one line at a time ([docs/02, step 7](02-setup.md#the-lessons-file)) | PR review |
 | Test links: `TS-..` -> test method | `docs/test-links/<STORY>.md` in the repo | `implementer` agent | PR review |
 
 Pages are found by the **Jira key in their title**, following the issue's parents (sub-task ->

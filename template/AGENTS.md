@@ -21,6 +21,16 @@ The agents (orchestrator, analyst, qe-designer, designer, implementer, reviewer,
 ci-fixer) are defined in `.github/agents` and generated for Claude Code (`.claude/agents`) and
 Codex (`.codex/agents`) by `java .agent/Sdlc.java config apply`.
 
+## What this team has learned
+`docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one
+line each. Read it before you write code.
+- A person tells you a rule of this team (in a correction, a review, an answer): add it to that
+  file in the same change, also a rule that does not apply to this change. One line: first the file
+  or folder it is about, then the rule.
+- A bug fix: find the cause before you change code and write it in the commit message as a line
+  `Cause: ...`. Add a test that fails without the fix. Add one line to that file: first the file the
+  bug was in, then what went wrong and what to do instead in new code.
+
 ## Hard rules
 - Code edits only after `java .agent/Sdlc.java task start <TASK>`, only inside the task's scope,
   with edit tools and shell commands alike.

@@ -203,7 +203,7 @@ public final class Hooks {
     }
 
     static int sessionStart(HookFormat format) {
-        String text = Status.text() + "\nRules: read docs/agent/project-profile.md before coding; work only on a feature branch; edit code only inside "
+        String text = Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on a feature branch; edit code only inside "
                 + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
                 + "branches. Humans approve the test design and the LLD and merge pull requests.";
         System.out.println(Json.write(format.context("SessionStart", text)));

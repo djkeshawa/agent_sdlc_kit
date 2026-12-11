@@ -1,8 +1,11 @@
 package sdlc.cli;
 
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,11 +24,21 @@ import sdlc.workflow.Wiki;
 public final class Setup {
     private Setup() {}
 
+    static final String LESSONS = "docs/agent/lessons.md";
+    private static final String LESSONS_TEXT = """
+            # Lessons
+
+            What people told agents in this repository, and bugs not to repeat. One line each: first the file
+            or folder, then the lesson. Agents add lines (see AGENTS.md); people correct or remove them in review.
+
+            """;
+
     public static int setup(java.util.function.IntSupplier selfTest) throws IOException {
         System.out.println("Setting up the agent SDLC kit in " + Ctx.root);
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException(Ctx.root + " is not a git repository");
         // setup writes these and makes the hooks runnable: not through a link
         for (String f : List.of(".gitignore", ".gitattributes", ".agent/local.env", ".agent/local.env.example", ".agent/bin/sdlc")) Links.target(Ctx.root.resolve(f));
+        lessonsTarget();
         Links.none(Ctx.root.resolve(".githooks"));
         if (Files.isDirectory(Ctx.root.resolve(".githooks"))) {
             try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
@@ -51,6 +64,7 @@ public final class Setup {
         }
         Files.createDirectories(Ctx.work());
         configApply();
+        if (lessons()) System.out.println("- created " + LESSONS + ": agents add the team's rules and bug lessons to it (AGENTS.md); commit it");
         List<String> problems = Ctx.cfg.problems();
         if (!problems.isEmpty()) {
             System.out.println("\nFix these in .agent/sdlc.yml:");
@@ -82,6 +96,25 @@ public final class Setup {
             if (!name.isEmpty() && !names.contains(name)) names.add(name);
         }
         return names.isEmpty() ? "your coding agent" : String.join(" or ", names);
+    }
+
+    // The team's lessons are its own lines: setup and upgrade create the file where nothing is, and never write over what is there.
+    static boolean lessons() throws IOException {
+        Path file = lessonsTarget();
+        if (file == null) return false;
+        sdlc.util.Fs.makeParent(file);
+        try {
+            Files.writeString(file, LESSONS_TEXT, StandardOpenOption.CREATE_NEW);
+            return true;
+        } catch (FileAlreadyExistsException e) {
+            return false;
+        }
+    }
+
+    // Where the file is missing, the way to it is checked with the other files before the first is written.
+    static Path lessonsTarget() {
+        Path file = Ctx.root.resolve(LESSONS);
+        return Files.exists(file, LinkOption.NOFOLLOW_LINKS) ? null : Links.target(file);
     }
 
     private static void addLines(Path file, List<String> lines) throws IOException {
