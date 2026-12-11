@@ -61,7 +61,8 @@ public final class Loops {
             boolean confirmation = "APPROVE".equals(previous.get("verdict")) && reviews.size() < min;
             if (sameCommit(previous, reviewed) && !confirmation) {
                 return refuse("REVIEWED_COMMIT (" + commit + ") is the same commit as review round " + reviews.size() + " of " + task + " (" + previous.get("commit")
-                        + "). A new round reviews a new commit: commit the fix first, then review again. This report did not use up a round.");
+                        + "). A new round reviews a new commit: commit the fix first, then review again. If a person decided the finding and no code changes,"
+                        + " the commit is their decision, one line in docs/agent/review-decisions/" + story + ".md. This report did not use up a round.");
             }
         }
         List<String> dirty = Git.dirtyFiles().stream().filter(f -> !f.startsWith(".sdlc/")).map(sdlc.util.SafeOut::oneLine).toList();

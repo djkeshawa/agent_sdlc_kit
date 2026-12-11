@@ -37,6 +37,9 @@ no task and no scope. Do not ask a person first.
   and what to do instead in new code.
 - Nothing else gets a line in that file or a `Cause:` line: not a finding of the reviewer agent, QA
   or CI on this change, not a choice you made yourself, and no `Cause: none`.
+- A person accepts a finding of the reviewer agent as it is, or says it is no defect: that is no
+  team rule. Write their decision as one line in `docs/agent/review-decisions/<STORY>.md` (round
+  and finding, what they decided, their words in quotes, the date), commit it, then review again.
 
 ## When a person reviews the work
 A person's message or pull request comment that asks for changes is work of the story. The session

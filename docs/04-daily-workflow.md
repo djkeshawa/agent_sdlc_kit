@@ -119,7 +119,12 @@ and the program on the edges, and files a report ending in `VERDICT:` and `REVIE
 findings, a BLOCKING finding without `repro:` (a finding blocks only when it was reproduced),
 uncommitted changes, a copy of the previous round's report, a second round on the commit the
 round before it reviewed (commit the fix first; with `loops.review.min: 2` the one confirmation
-round after an approval may review the same commit), and rounds past `loops.review.max`. A real
+round after an approval may review the same commit), and rounds past `loops.review.max`. When a
+person accepts a blocking finding as it is, or says it is no defect, no code changes: the agent
+writes the decision as one line in `docs/agent/review-decisions/<STORY>.md` (round, finding, the
+person's words in quotes, the date) and commits it. The next round reviews that commit and lists
+the finding as advisory. The file is in the pull request's diff, where a tech lead reads it
+(`.github/CODEOWNERS`): an agent writes the line, so check that the words are yours. A real
 round 1:
 
 ```

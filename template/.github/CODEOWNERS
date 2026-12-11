@@ -16,6 +16,7 @@
 /sonar-project.properties     @your-org/tech-leads
 /docs/adr/                    @your-org/tech-leads
 /docs/agent/lessons.md        @your-org/tech-leads
+/docs/agent/review-decisions/ @your-org/tech-leads
 /catalog-info.yaml            @your-org/tech-leads
 /docs/test-locks/             @your-org/qe-leads
 /docs/agent/contracts/        @your-org/architects
