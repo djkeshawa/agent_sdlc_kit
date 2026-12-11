@@ -21,9 +21,11 @@
 - Written by: <human | Copilot agents + human>
 - Review / QA / CI rounds: <from `java .agent/Sdlc.java retro PROJ-000`>
 - Anything not verified or left open:
+- Review findings a person decided (lines of `docs/agent/review-decisions/PROJ-000.md`), or none:
 
 ### Reviewer checklist (human)
 - [ ] The change does what the approved LLD and test design ask, nothing more
 - [ ] Tests would fail if the code were wrong
 - [ ] No secrets, no disabled tests, no skipped or weakened checks
+- [ ] Each line of `docs/agent/review-decisions/PROJ-000.md`, if the file is in this change, is a decision a named person made
 - [ ] Jenkins green, SonarQube quality gate passed
