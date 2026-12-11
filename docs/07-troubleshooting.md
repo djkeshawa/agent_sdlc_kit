@@ -46,6 +46,8 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | Approval comment ignored | Bot comments (`gates.botAccounts`, or containing `[sdlc-bot]`) never count. Pasting the line inside a code block is fine. |
 | `the LLD has no work breakdown` | The LLD needs a ```` ```yaml ```` block starting with `# sdlc-tasks` (see `.agent/templates/lld.md`). |
 | `scope 'src/**' is too broad` | Narrow the task's scope in the LLD: name at least `guard.minScopeDepth` folders before the first wildcard (Java 4: `src/main/java/com/acme/refund/**`; Node 2: `src/refund/**`). |
+| `T1: scope 'src/tariff.ts (new file)' ends with a note in brackets` | A scope line is a path or a glob and nothing more. Remove the note from the LLD's `# sdlc-tasks` block and publish again. |
+| `scenario id(s) the trace and the gates cannot read: TS-08b` | A scenario id is `TS-` and digits only. Give the scenario the next free number (e.g. `TS-09`) in the test design and publish again. |
 | `the person who saved this version of the page cannot approve it` | Four eyes: someone other than the page's last author approves. A team of one sets `gates.allowSelfApproval: true`. |
 | `VERIFY REFUSED: MAVEN_OPTS passes -DskipTests to the build` | A variable in your terminal switches checks off. `unset MAVEN_OPTS` (or the variable named) and run `verify` again. |
 | An agent is asked to approve `python3 x.py` / `sh x.sh` / `npx <pkg>` | The file is not committed (or the package is not installed), so nobody has reviewed what it runs. Read it, then approve, or commit the script first. |

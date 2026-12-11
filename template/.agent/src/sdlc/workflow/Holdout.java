@@ -2,8 +2,10 @@ package sdlc.workflow;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,6 +23,7 @@ public final class Holdout {
     private static final Pattern TS_HEADING = Pattern.compile("(?m)^#{2,4}\\s*(TS-[0-9]+)\\s+(.+?)\\s*$");
     private static final Pattern TS_BLOCK = Pattern.compile("(?ms)^#{2,4}\\s*(TS-[0-9]+)\\b.*?$(.*?)(?=^#{2,4}\\s|\\z)");
     private static final Pattern TS_SECTION = Pattern.compile("(?m)^(#{2,4})[ \\t]*TS-[0-9]+\\b[^\\n]*$");
+    private static final Pattern TS_ANY = Pattern.compile("(?m)^#{2,4}[ \\t]*(TS-\\S*)");
 
     private final Workflow w;
 
@@ -107,6 +110,14 @@ public final class Holdout {
             hidden[0]++;
         }
         return sb.append(md, copied, md.length()).toString();
+    }
+
+    /** The ids of scenario headings that are not TS- and digits only (TS-08b, TS-8.1): the trace, the tasks and the gates read no other. */
+    public static List<String> badIds(String md) {
+        Set<String> bad = new LinkedHashSet<>();
+        Matcher h = TS_ANY.matcher(md);
+        while (h.find()) if (!h.group(1).matches("TS-[0-9]+")) bad.add(h.group(1));
+        return new ArrayList<>(bad);
     }
 
     private static boolean marked(String body) {

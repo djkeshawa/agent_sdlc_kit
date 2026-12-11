@@ -220,6 +220,41 @@ final class WorkflowTests {
                 refusedHeld = e.getMessage().contains("1 scenario(s) are marked") && e.getMessage().contains("holdout.jenkinsJob");
             }
             check("offline: a test design with hold-out scenarios is not published while no job of QE runs them", refusedHeld && wiki.page(td.id()).version() == versionBefore);
+            Path lettered = tmp.resolve("lettered-design.md");
+            Files.writeString(lettered, "# PROJ-7 refunds\n\n## Refunds\n\n### TS-01 Refund on day 30\n\n- Then 201\n\n### TS-08b Refund on day 30 at midnight\n\n- Then 201\n\n### TS-8.1 x\n\n- Then 422\n");
+            String idsRefused = "";
+            try {
+                w.docs.publish("PROJ-7", "testDesign", lettered);
+            } catch (sdlc.core.UsageException e) {
+                idsRefused = e.getMessage();
+            }
+            check("offline: a test design with a scenario id the trace cannot read is not published, and the refusal names the ids",
+                    idsRefused.contains("TS-08b, TS-8.1") && idsRefused.contains("next free number") && wiki.page(td.id()).version() == versionBefore);
+            // The hold-out readers see no scenario under "### TS-08b", so its "Hold-out: yes" would reach the implementer's copy unhidden
+            Path heldLettered = tmp.resolve("held-lettered-design.md");
+            String heldLetteredText = "# PROJ-7 refunds\n\n## Refunds\n\n### TS-08b Refund at midnight\n\n- Hold-out: yes\n- Given an order paid at 23:59\n- Then 201\n";
+            Files.writeString(heldLettered, heldLetteredText);
+            String heldIdRefused = "";
+            try {
+                w.docs.publish("PROJ-7", "testDesign", heldLettered);
+            } catch (sdlc.core.UsageException e) {
+                heldIdRefused = e.getMessage();
+            }
+            check("offline: a hold-out scenario under a lettered id, which the hold-out readers do not see, is refused for its id",
+                    sdlc.workflow.Holdout.count(heldLetteredText) == 0 && heldIdRefused.contains("TS-08b") && heldIdRefused.contains("next free number")
+                            && wiki.page(td.id()).version() == versionBefore);
+            Path notedLld = tmp.resolve("noted-lld.md");
+            Files.writeString(notedLld, "# PROJ-8 - LLD - pay\n\n```yaml\n# sdlc-tasks\ntasks:\n  - id: T1\n    title: Tariff\n    scope:\n      - src/main/java/com/acme/tariff/Tariff.java (new file)\n"
+                    + "    acceptance:\n      - Given a stay, then a fee\n```\n");
+            int pagesBefore = wiki.pages.size();
+            String scopeRefused = "";
+            try {
+                w.docs.publish("PROJ-8", "lld", notedLld);
+            } catch (sdlc.core.UsageException e) {
+                scopeRefused = e.getMessage();
+            }
+            check("offline: an LLD with a note behind a scope path is not published", scopeRefused.contains("T1: scope 'src/main/java/com/acme/tariff/Tariff.java (new file)'")
+                    && wiki.pages.size() == pagesBefore);
 
             Repo onMain = new Repo() {
                 public String branch() { return "main"; }

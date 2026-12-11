@@ -229,6 +229,9 @@ public final class Docs {
         if (space.isBlank()) throw new UsageException("confluence.publish." + type + ".space is not set in .agent/sdlc.yml");
         String md = Files.readString(file);
         if (type.equals("lld")) Tasks.parse(md);
+        List<String> badIds = type.equals("testDesign") ? Holdout.badIds(md) : List.of();
+        if (!badIds.isEmpty()) throw new UsageException("scenario id(s) the trace and the gates cannot read: " + String.join(", ", badIds)
+                + ". A scenario id is TS- and digits only (TS-08, never TS-08b or TS-8.1): give the scenario the next free number.");
         if (type.equals("solution")) {
             List<String> problems = Solution.parse(md).problems(Catalog.load());
             if (!problems.isEmpty()) throw new UsageException("the solution design is not ready to publish:\n- " + String.join("\n- ", problems));
