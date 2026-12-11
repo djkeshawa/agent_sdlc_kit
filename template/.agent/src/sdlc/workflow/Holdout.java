@@ -112,11 +112,14 @@ public final class Holdout {
         return sb.append(md, copied, md.length()).toString();
     }
 
-    /** The ids of scenario headings that are not TS- and digits only (TS-08b, TS-8.1): the trace, the tasks and the gates read no other. */
+    /**
+     * The ids of scenario headings that are not TS- and digits only (TS-08b, TS-8.1): the trace, the tasks and the gates read no other.
+     * One colon or full stop behind the digits ("### TS-08: title") is no fault: every reader of the id stops at the digits.
+     */
     public static List<String> badIds(String md) {
         Set<String> bad = new LinkedHashSet<>();
         Matcher h = TS_ANY.matcher(md);
-        while (h.find()) if (!h.group(1).matches("TS-[0-9]+")) bad.add(h.group(1));
+        while (h.find()) if (!h.group(1).matches("TS-[0-9]+[:.]?")) bad.add(h.group(1));
         return new ArrayList<>(bad);
     }
 

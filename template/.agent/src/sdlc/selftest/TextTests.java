@@ -92,9 +92,9 @@ final class TextTests {
                 + "    scope:\n      - src/main/java/my folder/a.java\n      - \"src/main/java/{a,b}/**\"\n      - docs/a(b).md\n      - docs/old (v1)/a.md\n    acceptance: [a]\n").size() == 1);
         check("scenario ids: TS- and digits only, followed by a space or the end of the heading",
                 sdlc.workflow.Holdout.badIds("# PROJ-1\n\n## Refunds\n\n### TS-01 Paid order is refunded\n\n#### TS-120\n\n## TS-08b Late\n\n### TS-8.1 x\n\n"
-                        + "#### TS-A1 y\n\n### TS-08: z\n\n### TS-08b again\n\n##### TS-9x deeper\n\n- TS-7c in a line\n").equals(List.of("TS-08b", "TS-8.1", "TS-A1", "TS-08:")));
-        check("scenario ids: a test design with good ids and headings that are not scenarios has none bad",
-                sdlc.workflow.Holdout.badIds("## Refunds\n\n### TS-01 Paid order is refunded\r\n### TS-120\n## Traceability\n\n| TS-08b | R-1 |\n").isEmpty());
+                        + "#### TS-A1 y\n\n### TS-08:b z\n\n### TS-08b again\n\n##### TS-9x deeper\n\n- TS-7c in a line\n").equals(List.of("TS-08b", "TS-8.1", "TS-A1", "TS-08:b")));
+        check("scenario ids: a test design with good ids, a colon or a stop behind the digits, and headings that are not scenarios has none bad",
+                sdlc.workflow.Holdout.badIds("## Refunds\n\n### TS-01 Paid order is refunded\r\n### TS-120\n### TS-08: With a colon\n#### TS-09. With a stop\n## Traceability\n\n| TS-08b | R-1 |\n").isEmpty());
         // T17: the agents' copy of the test design keeps a hold-out scenario's id and title, not its text
         String design = "# PROJ-1 - Test scenarios\n\n## Fees\n\n### TS-01 Free stay\n\n- Hold-out: yes\n- Level: e2e\n- When `fee 08:00 08:30` runs\n- Then 0.00\n\n"
                 + "### TS-02 Paid stay\n\n- Hold-out: no\n- When `fee 08:00 09:31` runs\n- Then 4.00\n\n### TS-03 Lost ticket\n\n- Level: e2e\n- Hold-out: yes\n- Given `--lost`\n\n# Open questions\n\n1. Rounding?\n";
