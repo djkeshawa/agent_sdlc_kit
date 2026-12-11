@@ -24,6 +24,7 @@ import sdlc.util.Yaml;
 public final class Tasks {
     private static final Pattern FENCED = Pattern.compile("(?s)```ya?ml\\s*\\n(#\\s*sdlc-tasks.*?)```");
     private static final Pattern TS_LEVEL = Pattern.compile("(?im)^#{2,4}\\s*(TS-[0-9]+)\\b.*?$((?:(?!^#{2,4}\\s*TS-).)*)", Pattern.DOTALL);
+    private static final Pattern NOTE = Pattern.compile("\\s\\([^)]*\\)\\s*$");
 
     private final Workflow w;
 
@@ -67,6 +68,8 @@ public final class Tasks {
             List<String> scope = Work.strings(task.get("scope"));
             if (scope.isEmpty()) throw new UsageException(id + ": scope (allowed paths) is missing");
             for (String s : scope) {
+                if (NOTE.matcher(s).find()) throw new UsageException(id + ": scope '" + s + "' ends with a note in brackets. A scope line is a path or a glob"
+                        + " and nothing more: the guard compares it as written, so no file would match it. Remove the note.");
                 if (tooBroad(s)) throw new UsageException(id + ": scope '" + s + "' is too broad or outside the repository (name at least "
                         + Ctx.cfg.num("guard.minScopeDepth", 2) + " folders before the first wildcard, e.g. " + scopeExample() + ")");
             }

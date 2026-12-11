@@ -2,8 +2,10 @@ package sdlc.workflow;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -18,9 +20,10 @@ import sdlc.util.Markdown;
 
 public final class Holdout {
     private static final Pattern TS = Pattern.compile("TS-[0-9]+");
-    private static final Pattern TS_HEADING = Pattern.compile("(?m)^#{2,4}\\s*(TS-[0-9]+)\\s+(.+?)\\s*$");
+    private static final Pattern TS_HEADING = Pattern.compile("(?m)^#{2,4}\\s*(TS-[0-9]+)[:.]?\\s+(.+?)\\s*$");
     private static final Pattern TS_BLOCK = Pattern.compile("(?ms)^#{2,4}\\s*(TS-[0-9]+)\\b.*?$(.*?)(?=^#{2,4}\\s|\\z)");
     private static final Pattern TS_SECTION = Pattern.compile("(?m)^(#{2,4})[ \\t]*TS-[0-9]+\\b[^\\n]*$");
+    private static final Pattern TS_ANY = Pattern.compile("(?m)^#{2,4}[ \\t]*(TS-\\S*)");
 
     private final Workflow w;
 
@@ -109,6 +112,25 @@ public final class Holdout {
         return sb.append(md, copied, md.length()).toString();
     }
 
+    /**
+     * The ids of scenario headings that are not TS- and digits only (TS-08b, TS-8.1): the trace, the tasks and the gates read no other.
+     * One colon or full stop behind the digits ("### TS-08: title") is no fault: every reader of the id stops at the digits.
+     */
+    public static List<String> badIds(String md) {
+        Set<String> bad = new LinkedHashSet<>();
+        Matcher h = TS_ANY.matcher(md);
+        while (h.find()) if (!h.group(1).matches("TS-[0-9]+[:.]?")) bad.add(h.group(1));
+        return new ArrayList<>(bad);
+    }
+
+    /** The title of each scenario by its id, the first heading of an id counts; "### TS-08: title" is read like "### TS-08 title". */
+    public static Map<String, String> titles(String md) {
+        Map<String, String> titles = new LinkedHashMap<>();
+        Matcher h = TS_HEADING.matcher(md);
+        while (h.find()) titles.putIfAbsent(h.group(1), h.group(2));
+        return titles;
+    }
+
     private static boolean marked(String body) {
         return body.toLowerCase(java.util.Locale.ROOT).matches("(?s).*hold-?out\\W+(yes|true).*");
     }
@@ -118,8 +140,7 @@ public final class Holdout {
             Docs.Doc td = w.docs.own(story, "testDesign");
             if (td == null) return;
             String md = Markdown.toMarkdown(w.wiki.page(td.id()).storage());
-            Matcher h = TS_HEADING.matcher(md);
-            while (h.find()) titles.putIfAbsent(h.group(1), h.group(2));
+            titles.putAll(titles(md));
             Matcher b = TS_BLOCK.matcher(md);
             while (b.find()) if (marked(b.group(2))) marked.add(b.group(1));
         } catch (RuntimeException e) {

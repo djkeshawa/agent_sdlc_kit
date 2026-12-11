@@ -24,13 +24,17 @@ Codex (`.codex/agents`) by `java .agent/Sdlc.java config apply`.
 ## What this team has learned
 `docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one
 line each. Read it before you write code.
-- A person tells you a rule of this team (in a correction, in their review, in an answer; not a
-  finding of the reviewer agent): add it to that file in the same change, also a rule that does not
-  apply to this change. One line: first the file or folder it is about, then the rule.
-- A fix of a bug in merged code (a bug ticket, a defect a person reports; not a finding of the
-  reviewer agent, QA or CI on this change): find the cause before you change code and write it in
-  the commit message as a line `Cause: ...`. Add a test that fails without the fix. Add one line to
-  that file: first the file the bug was in, then what went wrong and what to do instead in new code.
+- A person tells you a rule of this team (in a correction, in their review, in an answer): add it to
+  that file in the same change, also a rule that does not apply to this change. One line: first the
+  file or folder it is about, then the rule as it holds from now on. Leave out words that only say
+  it did not count for the change it was told in ("for later work"): the next reader takes them as
+  "not for me". A real start the person named (a date, a version, a ticket) stays in the line.
+- A fix of a bug in merged code (a bug ticket, a defect a person reports): find the cause before
+  you change code and write it in the commit message as a line `Cause: ...`. Add a test that fails
+  without the fix. Add one line to that file: first the file the bug was in, then what went wrong
+  and what to do instead in new code.
+- Nothing else gets a line in that file or a `Cause:` line: not a finding of the reviewer agent, QA
+  or CI on this change, not a choice you made yourself, and no `Cause: none`.
 
 ## Hard rules
 - Code edits only after `java .agent/Sdlc.java task start <TASK>`, only inside the task's scope,

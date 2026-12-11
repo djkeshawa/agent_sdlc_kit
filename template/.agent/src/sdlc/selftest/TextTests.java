@@ -77,6 +77,27 @@ final class TextTests {
         check("tasks refuse missing acceptance", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/main/java/a/**]\n")));
         check("tasks refuse wildcard-first scope", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [\"**/src/**\"]\n    acceptance: [a]\n")));
         check("tasks refuse the whole java source root", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n    scope: [src/main/java/**]\n    acceptance: [a]\n")));
+        // A scope line is compared as written: "src/tariff.ts (new file)" matched no file, so the guard refused every write to src/tariff.ts
+        String noted = "";
+        try {
+            Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T2\n    title: x\n    scope:\n      - src/main/java/a/**\n      - src/tariff.ts (new file)\n    acceptance: [a]\n");
+        } catch (sdlc.core.UsageException e) {
+            noted = e.getMessage();
+        }
+        check("tasks refuse a scope line with a note in brackets behind the path, and say which task and line", noted.startsWith("T2: scope 'src/tariff.ts (new file)'")
+                && noted.contains("a path or a glob and nothing more"));
+        check("tasks refuse a note in brackets behind a glob in a flow list", throwsUsage(() -> Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n"
+                + "    scope: [\"src/main/java/a/** (tests too) \"]\n    acceptance: [a]\n")));
+        check("tasks keep a scope with a space in a folder name, braces, or brackets inside a file name", Tasks.fromYaml("# sdlc-tasks\ntasks:\n  - id: T1\n    title: x\n"
+                + "    scope:\n      - src/main/java/my folder/a.java\n      - \"src/main/java/{a,b}/**\"\n      - docs/a(b).md\n      - docs/old (v1)/a.md\n    acceptance: [a]\n").size() == 1);
+        check("scenario ids: TS- and digits only, followed by a space or the end of the heading",
+                sdlc.workflow.Holdout.badIds("# PROJ-1\n\n## Refunds\n\n### TS-01 Paid order is refunded\n\n#### TS-120\n\n## TS-08b Late\n\n### TS-8.1 x\n\n"
+                        + "#### TS-A1 y\n\n### TS-08:b z\n\n### TS-08b again\n\n##### TS-9x deeper\n\n- TS-7c in a line\n").equals(List.of("TS-08b", "TS-8.1", "TS-A1", "TS-08:b")));
+        check("scenario titles: a colon or a stop behind the id does not cost the title, and the first heading of an id counts",
+                sdlc.workflow.Holdout.titles("## Refunds\n\n### TS-01 Paid order is refunded\n\n### TS-08: With a colon\n\n#### TS-09. With a stop\n\n### TS-01 Again\n\n### TS-08b Lettered\n")
+                        .equals(java.util.Map.of("TS-01", "Paid order is refunded", "TS-08", "With a colon", "TS-09", "With a stop")));
+        check("scenario ids: a test design with good ids, a colon or a stop behind the digits, and headings that are not scenarios has none bad",
+                sdlc.workflow.Holdout.badIds("## Refunds\n\n### TS-01 Paid order is refunded\r\n### TS-120\n### TS-08: With a colon\n#### TS-09. With a stop\n## Traceability\n\n| TS-08b | R-1 |\n").isEmpty());
         // T17: the agents' copy of the test design keeps a hold-out scenario's id and title, not its text
         String design = "# PROJ-1 - Test scenarios\n\n## Fees\n\n### TS-01 Free stay\n\n- Hold-out: yes\n- Level: e2e\n- When `fee 08:00 08:30` runs\n- Then 0.00\n\n"
                 + "### TS-02 Paid stay\n\n- Hold-out: no\n- When `fee 08:00 09:31` runs\n- Then 4.00\n\n### TS-03 Lost ticket\n\n- Level: e2e\n- Hold-out: yes\n- Given `--lost`\n\n# Open questions\n\n1. Rounding?\n";
