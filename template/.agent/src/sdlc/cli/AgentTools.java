@@ -117,7 +117,7 @@ public final class AgentTools {
         for (Prompt p : prompts) {
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? "The user typed after the command: $ARGUMENTS\n\n" + p.body()
                     : p.agent().equals("orchestrator")
-                    ? "You are the orchestrator for: $ARGUMENTS\nFollow `.claude/agents/orchestrator.md` exactly. Start the other agents it names as subagents (Task tool); never edit code yourself.\n"
+                    ? "You are the orchestrator for: $ARGUMENTS\nFollow `.claude/agents/orchestrator.md` exactly: read that file yourself now, do not start an orchestrator subagent. Start the other agents it names as subagents (Task tool); never edit code yourself.\n"
                     : "Use the `" + p.agent() + "` subagent for: $ARGUMENTS\nGive it only the key. When it finishes, report its result to the user as it is.\n";
             plan.text(root.resolve(".claude/commands/" + p.name() + ".md"),
                     "---\ndescription: " + yamlString(p.description()) + "\nargument-hint: " + yamlString(p.argumentHint()) + "\n---\n" + generated() + body);
@@ -180,7 +180,7 @@ public final class AgentTools {
             commands.add("/" + p.name());
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? p.body()
                     : p.agent().equals("orchestrator")
-                    ? "You are the orchestrator. Follow the developer_instructions in `.codex/agents/orchestrator.toml` exactly, for the story the user named. Start the other agents it names (designer, qe-designer, implementer, reviewer, qa-verifier, ci-fixer) as subagents by name; never edit code yourself.\n"
+                    ? "You are the orchestrator. Follow the developer_instructions in `.codex/agents/orchestrator.toml` exactly, for the story the user named: read them yourself now, do not start an orchestrator subagent. Start the other agents it names (designer, qe-designer, implementer, reviewer, qa-verifier, ci-fixer) as subagents by name; never edit code yourself.\n"
                     : "Start the `" + p.agent() + "` agent (`.codex/agents/" + p.agent() + ".toml`) as a subagent with only the key the user named, then report its result as it is.\n";
             plan.text(skills.resolve(p.name()).resolve("SKILL.md"), "---\nname: " + p.name() + "\ndescription: " + yamlString(p.description()
                     + " Use when the user types /" + p.name() + " " + p.argumentHint() + " or asks for this step.") + "\n---\n" + generated() + body);

@@ -26,7 +26,8 @@ Codex (`.codex/agents`) by `java .agent/Sdlc.java config apply`.
 line each. Read it before you write code. You may always write it on the story's branch: it needs
 no task and no scope. Do not ask a person first.
 - A person tells you a rule of this team (in a correction, in their review, in an answer): add it to
-  that file in the same change, also a rule that does not apply to this change. One line: first the
+  that file and commit it at once, before other work on their message; also a rule that does not
+  apply to this change. One line: first the
   file or folder it is about, then the rule as it holds from now on. Leave out words that only say
   it did not count for the change it was told in ("for later work"): the next reader takes them as
   "not for me". A real start the person named (a date, a version, a ticket) stays in the line.
@@ -39,19 +40,23 @@ no task and no scope. Do not ask a person first.
 
 ## When a person reviews the work
 A person's message or pull request comment that asks for changes is work of the story. The session
-the person talks to handles it, in this order (the orchestrator's step 4b has the details). A
-subagent that meets one of these cases reports it and stops.
+the person talks to handles it, in this order (details: `.github/agents/orchestrator.agent.md`,
+step 4b). A subagent does only the job it was started for: no lessons line, no published page, no
+request for approval unless that is the job. It reports the rest to its starter.
 1. A team rule in it: add the line to `docs/agent/lessons.md` and commit it, first and at once.
 2. A change inside a task's scope that no approved page (LLD, test design) contradicts:
-   `task start` that task and make it.
+   `task start` that task, then the change (under /feature: an implementer run).
 3. A code or test file outside every task's scope, or a change that contradicts an approved page:
-   do not ask the person how to go on, and do not ask them to widen a scope. Have ONE new version
-   of the page published that names every file the changes need, then ask once for its approval
-   and name the published version. Make no code or test edit for it before
-   `java .agent/Sdlc.java approval check <STORY> lld` says approved. Then `docs pull <STORY>`,
-   `tasks create <STORY>`, `task start`.
-4. A rule older commits of the branch do not meet (a line every commit message must end with):
-   never rewrite history, and do not ask a person to. Note it in the pull request's body.
+   do not ask the person how to go on, and do not ask them to widen a scope. Have ONE new LLD
+   version published (designer) whose scopes name every file the changes add, change, rename or
+   delete, and ONE new test design version (qe-designer) if a scenario changes. Then stop once:
+   name each published version and ask for its approval, never for an unpublished one. No code or
+   test edit for them before `java .agent/Sdlc.java approval check <STORY> lld` (and
+   `test-design`, if published again) says approved: a yes in the chat is not an approval. Then
+   `docs pull <STORY>`, `tasks create <STORY>` (it reuses the sub-tasks), `task start`.
+4. A rule that commits already on the branch do not meet (a line every commit message must end
+   with): follow it from the next commit. Never rewrite those commits or rebuild them on a new
+   branch, and do not ask a person to. Name them in the pull request's body.
 
 ## Hard rules
 - Code edits only after `java .agent/Sdlc.java task start <TASK>`, only inside the task's scope,
