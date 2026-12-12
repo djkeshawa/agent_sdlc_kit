@@ -148,7 +148,7 @@ final class PrReport {
                 String link = throughLink(Path.of(out));
                 if (link != null) throw new UsageException("--out " + out + " " + link + ": the report is not written there");
             }
-            write(out, String.join("\n", print(judge(id, ref, name, mb.out().strip(), reports, host))) + "\n");
+            write("--pr-report", out, String.join("\n", print(judge(id, ref, name, mb.out().strip(), reports, host))) + "\n");
         } finally {
             if (replace == null) Proc.ENV.remove(NO_REPLACE);
             else Proc.ENV.put(NO_REPLACE, replace);
@@ -213,7 +213,7 @@ final class PrReport {
     }
 
     // The rules at the tip of the base branch; text there that is not valid is a usage error that says where, as nothing can be judged without them.
-    private static Config rules(String ref, String name) {
+    static Config rules(String ref, String name) {
         try {
             return Trusted.config(ref);
         } catch (Config.Invalid e) {
@@ -793,7 +793,7 @@ final class PrReport {
         return fence + (pad ? " " : "") + clean + (pad ? " " : "") + fence;
     }
 
-    private static String value(Map<String, String> opt, String key, String what) {
+    static String value(Map<String, String> opt, String key, String what) {
         String v = opt.get(key);
         if (v == null) return null;
         if (v.equals("true") || v.isBlank()) throw new UsageException(what);
@@ -805,7 +805,7 @@ final class PrReport {
         return v == null ? null : Path.of(v);
     }
 
-    private static String variable() {
+    static String variable() {
         for (String v : Trusted.BASE_VARIABLES) {
             String s = Trusted.env.apply(v);
             if (s != null && !s.isBlank()) return v;
@@ -813,19 +813,19 @@ final class PrReport {
         return "";
     }
 
-    private static String rev(String ref) {
+    static String rev(String ref) {
         Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref);
         if (!p.ok() || p.out().isBlank()) throw new UsageException("git rev-parse " + ref + " failed: " + p.err().strip());
         return p.out().strip();
     }
 
-    private static String brief(String sha) {
+    static String brief(String sha) {
         return sha.length() > 12 ? sha.substring(0, 12) : sha;
     }
 
     // The path was checked for links inside the checkout before; the file itself is opened without following one. Between the check and the
     // write a folder could be swapped for a link, but nothing of the pull request runs in this job to do so.
-    private static void write(String file, String text) {
+    static void write(String option, String file, String text) {
         String clean = SafeOut.clean(text);
         if (file == null) {
             PrintStream out = SafeOut.stream(System.out);
@@ -839,6 +839,6 @@ final class PrReport {
         } catch (IOException e) {
             throw new UsageException("cannot write the report to " + file + (Files.isSymbolicLink(f) ? ": it is a link, and a report is not written through one" : ": " + e.getMessage()));
         }
-        SafeOut.stream(System.out).println("sdlc check --pr-report: the report is in " + file);
+        SafeOut.stream(System.out).println("sdlc check " + option + ": the report is in " + file);
     }
 }

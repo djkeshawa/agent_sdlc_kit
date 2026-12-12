@@ -2,14 +2,12 @@ package sdlc.check;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.PrintStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +22,6 @@ import sdlc.core.Trusted;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
 import sdlc.util.Proc;
-import sdlc.util.SafeOut;
 
 // sdlc check --landed, the reconciler of the base branch: each commit that landed on it, first parent only, is mapped to the record of a verdict on
 // its tree, or listed as an exception with why. Like --pr-report it runs nothing of the checkout: it reads git objects, and the records folder as
@@ -47,9 +44,9 @@ final class Landed {
             if (!OPTIONS.contains(k)) throw new UsageException("--" + k + " does not go with --landed: the base comes from " + Trusted.BASE_VARIABLES.get(0) + ", and nothing is run");
         }
         if (!opt.get("landed").equals("true")) throw new UsageException("--landed takes no value, not '" + opt.get("landed") + "'");
-        String records = value(opt, "records", "--records takes the folder that holds the records of verdicts, one <tree>.json each");
-        String out = value(opt, "out", "--out takes the file to write the report to");
-        String since = value(opt, "since", "--since takes the last commit of the base branch that an earlier run walked");
+        String records = PrReport.value(opt, "records", "--records takes the folder that holds the records of verdicts, one <tree>.json each");
+        String out = PrReport.value(opt, "out", "--out takes the file to write the report to");
+        String since = PrReport.value(opt, "since", "--since takes the last commit of the base branch that an earlier run walked");
         if (since != null && since.startsWith("-")) throw new UsageException("--since takes a commit, not '" + since + "'");
         int max = max(opt);
         String event = Trusted.eventBase();
@@ -67,10 +64,10 @@ final class Landed {
         // a replace ref of the checkout would show another commit or tree in the place of the one that landed
         Proc.ENV.put(NO_REPLACE, "1");
         try {
-            String tip = rev(ref + "^{commit}");
-            Config rules = rules(ref, name);
+            String tip = PrReport.rev(ref + "^{commit}");
+            Config rules = PrReport.rules(ref, name);
             Ctx.cfg = rules != null ? rules : Config.parse("stack: java-maven\n");
-            write(out, report(name, tip, rules != null, records, since, max));
+            PrReport.write("--landed", out, report(name, tip, rules != null, records, since, max));
         } finally {
             if (replace == null) Proc.ENV.remove(NO_REPLACE);
             else Proc.ENV.put(NO_REPLACE, replace);
@@ -82,8 +79,8 @@ final class Landed {
         List<String> md = new ArrayList<>();
         md.add("## sdlc check --landed: what landed on " + PrReport.code(name));
         md.add("");
-        md.add("- base: " + PrReport.code(name) + " at " + tip + ", named by " + variable());
-        md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + brief(tip) + (rules ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
+        md.add("- base: " + PrReport.code(name) + " at " + tip + ", named by " + PrReport.variable());
+        md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + PrReport.brief(tip) + (rules ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
         md.add("- run: nothing of the checkout; git objects and the records folder are read as data");
 
         String from = null, sinceProblem = null;
@@ -140,7 +137,7 @@ final class Landed {
         for (Walked w : walked) {
             if (w.covered() != null) continue;
             none = false;
-            md.add("- " + brief(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + brief(w.tree()) + ":");
+            md.add("- " + PrReport.brief(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + PrReport.brief(w.tree()) + ":");
             for (String e : w.exceptions()) md.add("  - " + e);
         }
         if (none) md.add("None.");
@@ -148,7 +145,7 @@ final class Landed {
         md.add("### Covered");
         md.add("");
         if (covered == 0) md.add("None.");
-        for (Walked w : walked) if (w.covered() != null) md.add("- " + brief(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + brief(w.tree()) + ": " + w.covered());
+        for (Walked w : walked) if (w.covered() != null) md.add("- " + PrReport.brief(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + PrReport.brief(w.tree()) + ": " + w.covered());
         md.add("");
         md.add("### What this report does not say");
         md.add("");
@@ -242,13 +239,13 @@ final class Landed {
             for (TreeRecord.Obligation o : record.obligations()) if (o.state().equals("violated")) why.add("the record says that this obligation is violated: " + PrReport.code(o.what()));
             if (!record.approval().result().equals("satisfied")) why.add("the record says the approval is " + record.approval().result() + approval(record.approval()));
         }
-        String covered = record != null && why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + brief(record.mandateBlob()) + ", scope " + record.scope()
+        String covered = record != null && why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + PrReport.brief(record.mandateBlob()) + ", scope " + record.scope()
                 + ", approval satisfied" + approval(record.approval()) + (brought.isEmpty() ? "; the mandate came with an earlier commit of the base branch" : "") : null;
         return new Walked(commit, tree, subject(commit), has, why, covered);
     }
 
     private static String approval(TreeRecord.Approval a) {
-        return (a.review() == null ? "" : " in review " + a.review()) + (a.login() == null ? "" : " by " + PrReport.code(a.login())) + (a.commit() == null ? "" : " on " + brief(a.commit()));
+        return (a.review() == null ? "" : " in review " + a.review()) + (a.login() == null ? "" : " by " + PrReport.code(a.login())) + (a.commit() == null ? "" : " on " + PrReport.brief(a.commit()));
     }
 
     // A record file, read as data: never through a link, at most MAX_RECORD_BYTES, strict UTF-8 and strict JSON.
@@ -298,56 +295,5 @@ final class Landed {
             // said below
         }
         throw new UsageException("--max takes how many commits to walk, a whole number from 1, not '" + v + "'");
-    }
-
-    // The same as the report on a pull request does: the rules at the tip of the base branch, and text there that is not valid is a usage error.
-    private static Config rules(String ref, String name) {
-        try {
-            return Trusted.config(ref);
-        } catch (Config.Invalid e) {
-            throw new UsageException(e.file + " at the tip of the base branch " + name + " is not valid: " + e.reason);
-        }
-    }
-
-    private static String value(Map<String, String> opt, String key, String what) {
-        String v = opt.get(key);
-        if (v == null) return null;
-        if (v.equals("true") || v.isBlank()) throw new UsageException(what);
-        return v;
-    }
-
-    private static String variable() {
-        for (String v : Trusted.BASE_VARIABLES) {
-            String s = Trusted.env.apply(v);
-            if (s != null && !s.isBlank()) return v;
-        }
-        return "";
-    }
-
-    private static String rev(String ref) {
-        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref);
-        if (!p.ok() || p.out().isBlank()) throw new UsageException("git rev-parse " + ref + " failed: " + p.err().strip());
-        return p.out().strip();
-    }
-
-    private static String brief(String sha) {
-        return sha.length() > 12 ? sha.substring(0, 12) : sha;
-    }
-
-    private static void write(String file, String text) {
-        String clean = SafeOut.clean(text);
-        if (file == null) {
-            PrintStream out = SafeOut.stream(System.out);
-            out.print(clean);
-            out.flush();
-            return;
-        }
-        Path f = Path.of(file);
-        try {
-            Files.writeString(f, clean, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException e) {
-            throw new UsageException("cannot write the report to " + file + (Files.isSymbolicLink(f) ? ": it is a link, and a report is not written through one" : ": " + e.getMessage()));
-        }
-        SafeOut.stream(System.out).println("sdlc check --landed: the report is in " + file);
     }
 }
