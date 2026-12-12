@@ -20,19 +20,36 @@ The demo exercises the text scan only. It removes its temporary repository after
 
 ## 2. Pick one small bug fix
 
-Choose a **trusted** checkout with a passing build, a local change and a test for the fix.
-Both commands below include committed changes since the merge base, staged edits, unstaged
-edits and untracked files that Git sees. Run them from your project. Supply the actual
-path to your launcher and your normal target branch. Use `HEAD` for uncommitted edits alone.
+Start in a **trusted** project with a passing build. Pick a bug fix and its regression
+test. Use the same base for all three commands.
+
+| Where is the fix? | Base | What gets checked |
+| --- | --- | --- |
+| Still in your working tree | `HEAD` | Staged edits, unstaged edits and untracked files Git sees |
+| Committed on a feature branch | Your target branch, for example `origin/main` | Changes since the common ancestor, including any local edits |
+
+From the project directory, replace the launcher path with the one you extracted.
 
 ```sh
-"/path/to/sdlc-pilot" scan origin/main
-"/path/to/sdlc-pilot" check origin/main
+"/path/to/sdlc-pilot" doctor HEAD
+"/path/to/sdlc-pilot" scan HEAD
+"/path/to/sdlc-pilot" check HEAD
 ```
 
 In PowerShell use `& "C:\Tools\pilot\sdlc-pilot.cmd" check HEAD`.
 With the portable JAR use `java -jar "/path/to/sdlc-pilot.jar" check HEAD`.
-If the base is missing, check `git branch -a` for the right name and fetch it through your usual process.
+
+**Start with doctor.** Omit the base to use `HEAD`. This local setup check reads Git
+history and looks for build files from your current folder up to the repository root.
+For a workspace with several modules, run it from the module you want to check. It does
+not install dependencies, run tests or contact team services. Exit 0 means the prerequisites it
+detected look available. Exit 2 means review the setup hints. Exit 3 means check the
+command, checkout or Git history. A passing setup check cannot guarantee a working build.
+
+**Seeing NO CHANGE after committing?** Run `git branch -a` and use the branch you intend
+to merge into in place of `HEAD`. If that branch is missing locally, fetch it through your
+usual process. For a shallow checkout, ensure both branches have enough local history
+to locate their common ancestor with `git merge-base origin/main HEAD`.
 
 - **scan** inspects the diff for changes such as a deleted test or a disabled check.
   It skips the build. Git can still run filters configured on your machine.
@@ -82,7 +99,7 @@ run concurrently, try `check HEAD --parallel`. First warm the build cache with t
 suite. Keep the default sequential mode for tests using shared ports, databases or files.
 The same three replay rounds still apply to sensitive tests.
 
-## 3. Read the last line
+## 3. Read the last line of scan or check
 
 | Result | Exit | What to do |
 | --- | --- | --- |

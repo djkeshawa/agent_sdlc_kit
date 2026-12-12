@@ -24,14 +24,18 @@ java -jar sdlc-pilot.jar demo
 
 The offline demo disables a test in a temporary repository, detects it, then restores
 it. For your own trusted checkout, run the following from the project directory.
-With the bundled runtime, replace `java -jar /path/to/sdlc-pilot.jar` with the launcher path. Use your own target branch or `HEAD` for uncommitted work.
+With the bundled runtime, replace `java -jar /path/to/sdlc-pilot.jar` with the launcher path.
+Use `HEAD` for edits you have yet to commit. If you already committed the fix, replace
+`HEAD` in all three commands with your target branch, for example `origin/main`.
 
 ```sh
-java -jar /path/to/sdlc-pilot.jar scan origin/main
-java -jar /path/to/sdlc-pilot.jar check origin/main
+java -jar /path/to/sdlc-pilot.jar doctor HEAD
+java -jar /path/to/sdlc-pilot.jar scan HEAD
+java -jar /path/to/sdlc-pilot.jar check HEAD
 ```
 
-**Scan** reads a diff without running the build. **Check** also runs changed tests
+**Doctor** checks local Git history and build prerequisites without running the build.
+**Scan** reads the diff. **Check** also runs changed tests
 through Maven Surefire, Gradle, Jest or Vitest. Git filters and builds run with your local
 permissions. Keep your normal test suite and human review.
 
