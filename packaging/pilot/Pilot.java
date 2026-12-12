@@ -20,13 +20,14 @@ public final class Pilot {
     private static final String HELP = """
             SDLC pilot | Local feedback for one change
               java -jar sdlc-pilot.jar demo
+              java -jar sdlc-pilot.jar doctor [base]   Check local setup only (default HEAD)
               java -jar sdlc-pilot.jar scan  <base>     Inspect the diff without running tests
               java -jar sdlc-pilot.jar check <base>     Also run changed tests before and after
 
               Options for check: --acceptance DIR (reviewer tests), --parallel (independent Maven or Jest runs)
 
             Use HEAD for uncommitted work or a branch such as origin/main for a feature.
-            Use a trusted local repository. Git filters can run in both modes.
+            Use a trusted local repository. Git filters can run during scan and check.
             Check executes project code and may download build dependencies.
             Keep your full test suite and normal review. This trial cannot approve a merge.
             """;
@@ -51,7 +52,10 @@ public final class Pilot {
             return 0;
         }
         if (args.length == 1 && args[0].equals("demo")) return PilotDemo.run();
-        if (args.length < 2 || !List.of("scan", "check").contains(args[0]) || args[1].isBlank() || args[1].startsWith("-")) {
+        boolean doctor = args[0].equals("doctor");
+        String base = args.length == 1 ? "HEAD" : args[1];
+        boolean valid = doctor ? args.length <= 2 : args.length >= 2 && List.of("scan", "check").contains(args[0]);
+        if (!valid || base.isBlank() || base.startsWith("-")) {
             System.err.print(HELP);
             return 3;
         }
@@ -66,6 +70,7 @@ public final class Pilot {
         if (System.getenv("GIT_DIR") != null || System.getenv("GIT_WORK_TREE") != null || System.getenv("GIT_INDEX_FILE") != null) {
             throw new UsageException("Run from a checkout in a terminal without Git directory or index overrides.");
         }
+        if (doctor) return PilotDoctor.run(base);
         Ctx.init(Path.of("").toAbsolutePath());
         if (!Proc.run(Ctx.root, "git", "merge-base", args[1], "HEAD").ok()) {
             throw new UsageException("Check that Git is installed and that HEAD and " + args[1] + " exist locally and share history.");

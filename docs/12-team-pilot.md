@@ -27,8 +27,9 @@ adapter. Team workflow verification continues to use the configured build script
 ### Suggested invitation
 
 > Could you try this on one small bug fix you already plan to review? Unzip the folder
-> outside the project, read START.md and run the demo. Then try scan and check on your
-> branch. Keep your usual build and review. Even if the tool stops early, please return
+> outside the project, read START.md and run the demo. Then run `doctor` in your project.
+> Try `scan` and `check` with the same base. Keep your usual build and review.
+> Even if the tool stops early, please return
 > one row of feedback and a sentence about what you would change. Leave out code,
 > repository names, tickets, logs and customer data.
 

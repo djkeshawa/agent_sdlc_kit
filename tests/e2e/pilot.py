@@ -40,7 +40,8 @@ def test(build, modules, work):
     with zipfile.ZipFile(work / "sdlc-pilot.zip") as archive:
         check(sorted(archive.namelist()) == ["LICENSE", "START.md", "feedback.csv", jar.name], "only handoff files distributed")
         archive.extractall(work)
-    run(pilot + ["help"], 0, "check <base>")
+    run(pilot + ["help"], 0, "doctor [base]", "check <base>")
+    subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/pilot_doctor.py", jar], check=True, timeout=180)
     run(pilot + ["setup"], 3, "scan  <base>")
     run(pilot + ["scan", "HEAD"], 3, "Check that Git")
     check(list(repo.iterdir()) == [], "help, invalid command and missing repository leave the folder alone")
@@ -135,6 +136,16 @@ def test(build, modules, work):
     report = run(pilot + ["scan", "HEAD"], 1, "possible secret")
     run(full + ["--no-run"], 1, "possible secret")
     check(fake not in report, "same secret rule, no matched text in the pilot output")
+
+    # The same change moves from a working diff to a feature branch during review.
+    git("switch", "-q", "-c", "example-fix")
+    git("add", source.name, spec.name)
+    git("-c", "user.name=trial", "-c", "user.email=test@example.invalid", "commit", "-qm", "example fix")
+    (repo / "app.yml").unlink()
+    run(pilot + ["doctor", "main"], 0, "Includes committed changes", "Vitest | Local runner found")
+    run(pilot + ["scan", "HEAD"], 2, "NO CHANGE")
+    run(pilot + ["scan", "main"], 0, "2 changed files", "SCAN ONLY")
+    check(not git("status", "--porcelain"), "a committed fix is visible against its target branch in a clean checkout")
     print(f"{count}/{count} pilot checks passed")
 
 
