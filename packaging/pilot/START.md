@@ -78,6 +78,20 @@ Try one `.test.js` or `.spec.ts` file first. Jest also supports files in `__test
 The pilot uses the current dependencies for both versions. Run type checks, lint,
 browser tests and the full suite separately.
 
+### Choose an independent assertion
+
+Before Git setup, try `java -jar sdlc-pilot.jar cases quota 7`. If the requirement
+allows one refund per ID, write a separate test that charges 7, cancels, retries
+and cancels again. Assert that the second cancellation fails and the balance
+stays at 7. Check the example against the quoted rule before using it.
+The command suggests inputs without reading the project or running tests.
+
+For a trusted flat project without a build manifest, try `check HEAD --standalone`.
+This adds root-level `*Test.java` main programs (project JDK with javac) and
+`*.test.cjs` files using Node assert (local node). It runs project code directly.
+One result covers the entire file. A compile error or missing tool is inconclusive.
+Doctor checks the usual builds only.
+
 ### Optional reviewer tests
 
 To check a separate rule, put new tests outside your repository. For example, the patch checks
@@ -114,7 +128,8 @@ For a Java reviewer file with a method named `expressStillCostsExtra`, use
 ```
 
 Read the `REQUIREMENT` lines alongside every `ACCEPTANCE` line. Omit `case` to use the
-whole file. Optional `knownFault` has `file`, `find` and `replace` fields for one exact
+whole file. With `--standalone`, files owned by the standalone runner require
+that whole-file form. The runner rejects named case selections. Optional `knownFault` has `file`, `find` and `replace` fields for one exact
 substitution in a disposable project source copy. The named case must fail by assertion on
 that fault. A surviving or inconclusive control requires review. Optional `medianBudgetMs`
 compares three fresh single-file runs with a wall-time cap. The initial acceptance run can

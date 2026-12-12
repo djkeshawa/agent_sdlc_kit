@@ -83,8 +83,8 @@ final class Acceptance {
 
     void preflight(Change change, List<Runner> runners) {
         try (Scratch copy = Scratch.of(change.head, "review-preflight")) {
-            prepare(copy, runners);
-            plan.validateFaults(copy.dir, runners);
+            var groups = prepare(copy, runners);
+            if (plan != null) plan.validate(copy.dir, runners, groups);
         } catch (IOException e) {
             throw ReviewPlan.invalid(e.getMessage());
         }
@@ -102,11 +102,13 @@ final class Acceptance {
                 if (Files.isSymbolicLink(at)) throw invalid(file);
             }
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new UsageException("Acceptance test would replace a project path: " + file);
+            Files.createDirectories(parent);
+            Files.write(target, tests.get(file), StandardOpenOption.CREATE_NEW);
+        }
+        for (String file : tests.keySet()) {
             Runner owner = runners.stream().filter(r -> r.runs(copy.dir, file)).findFirst()
                     .orElseThrow(() -> new UsageException("No supported runner for acceptance test: " + file));
             groups.computeIfAbsent(owner, key -> new ArrayList<>()).add(file);
-            Files.createDirectories(parent);
-            Files.write(target, tests.get(file), StandardOpenOption.CREATE_NEW);
         }
         return groups;
     }

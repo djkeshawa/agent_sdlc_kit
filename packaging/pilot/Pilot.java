@@ -20,11 +20,13 @@ public final class Pilot {
     private static final String HELP = """
             SDLC pilot | Local feedback for one change
               java -jar sdlc-pilot.jar demo
+              java -jar sdlc-pilot.jar cases minimum|maximum|split|quota N   Suggest inputs offline
               java -jar sdlc-pilot.jar doctor [base]   Check local setup only (default HEAD)
               java -jar sdlc-pilot.jar scan  <base>     Inspect the diff without running tests
               java -jar sdlc-pilot.jar check <base>     Also run changed tests before and after
 
-              Options for check: --acceptance DIR (reviewer tests), --review-plan FILE (requires --acceptance)
+              Options for check: --standalone (root Java main or Node assert files, trusted local checkout only)
+                                 --acceptance DIR (reviewer tests), --review-plan FILE (requires --acceptance)
                                  --parallel (independent Maven or Jest runs)
 
             Use HEAD for uncommitted work or a branch such as origin/main for a feature.
@@ -53,6 +55,7 @@ public final class Pilot {
             return 0;
         }
         if (args.length == 1 && args[0].equals("demo")) return PilotDemo.run();
+        if (args[0].equals("cases")) return PilotCases.run(args);
         boolean doctor = args[0].equals("doctor");
         String base = args.length == 1 ? "HEAD" : args[1];
         boolean valid = doctor ? args.length <= 2 : args.length >= 2 && List.of("scan", "check").contains(args[0]);
@@ -60,10 +63,11 @@ public final class Pilot {
             System.err.print(HELP);
             return 3;
         }
-        boolean runTests = args[0].equals("check"), parallel = false;
+        boolean runTests = args[0].equals("check"), parallel = false, standalone = false;
         String directory = null, plan = null;
         for (int i = 2; i < args.length; i++) {
             if (runTests && args[i].equals("--parallel") && !parallel) parallel = true;
+            else if (runTests && args[i].equals("--standalone") && !standalone) standalone = true;
             else if (runTests && args[i].equals("--acceptance") && directory == null && i + 1 < args.length && !args[i + 1].startsWith("-")) directory = args[++i];
             else if (runTests && args[i].equals("--review-plan") && plan == null && i + 1 < args.length && !args[i + 1].startsWith("-")) plan = args[++i];
             else throw new UsageException("Unexpected or incomplete option: " + args[i]);
@@ -80,8 +84,9 @@ public final class Pilot {
         Change change = Change.of(args[1]);
         System.out.println("Base " + SafeOut.oneLine(args[1]) + " | Merge base " + change.base.substring(0, 10)
                 + " | " + change.files.size() + (change.files.size() == 1 ? " changed file" : " changed files"));
-        Acceptance suite = plan == null ? null : Acceptance.load(directory, plan);
-        List<Runner> runners = Runners.withJest();
+        boolean precheck = plan != null || standalone;
+        Acceptance suite = precheck ? Acceptance.load(directory, plan) : null;
+        List<Runner> runners = standalone ? Standalone.appendTo(Runners.withJest()) : Runners.withJest();
         if (suite != null) suite.preflight(change, runners);
         if (change.isEmpty()) {
             if (suite != null && !suite.check(change, runners, 900, System.out)) return 1;
@@ -89,7 +94,7 @@ public final class Pilot {
             return 2;
         }
         List<Finding> findings = Integrity.scan(change);
-        if (plan == null) suite = Acceptance.load(directory);
+        if (!precheck) suite = Acceptance.load(directory);
         if (runTests) System.err.println("Preparing temporary copies and checking test setup.");
         Witness.Result result;
         try (Sides sides = new Sides(change, runners, parallel)) {

@@ -131,7 +131,7 @@ class AllocationReviewerTest {
     run("bill-401-pilot", java, [*pilot, "check", "HEAD", *options], 2,
         ("Candidate only", "baseline did not compile", "REQUIREMENT | PASS | BILL-401", "known fault DETECTED", "INCOMPLETE |"),
         ("CAUGHT |", "EVIDENCE |"))
-    run("bill-401-full", java, [*full, *options], 0,
+    run("bill-401-full", java, [*full, "--standalone", *options], 0,
         ("Candidate only", "baseline did not compile", "REQUIREMENT | PASS | BILL-401", "known fault DETECTED"))
     plan(JAVA_REVIEW, case, (JAVA_SOURCE, CORRECT, "invalid Java"))
     run("bill-401-compile-error-in-control", java, [*full, *options], 1,
@@ -157,7 +157,7 @@ class AllocationReviewerTest {
                         "test('below threshold', () => expect(require('./shipping.cjs')(49)).toBe(false));\n")
     args = ["--acceptance", review_js, "--review-plan", work / "review.json"]
     plan(reviewer, "at threshold", (price, ">= 50", "> 50"), 30_000)
-    run("jest-fault-and-budget", js, [*pilot, "check", "HEAD", *args], 0,
+    run("jest-fault-and-budget", js, [*pilot, "check", "HEAD", "--standalone", *args], 0,
         ("REQUIREMENT | PASS | SHIP-402", "known fault DETECTED", "ms (3 samples)", "EVIDENCE |"))
     plan(reviewer, "below threshold", (price, ">= 50", "> 50"))
     run("jest-unrelated-failure", js, [*full, *args], 1, ("REQUIREMENT | INCOMPLETE", "known fault INCONCLUSIVE"))

@@ -119,7 +119,7 @@ record ReviewPlan(List<Requirement> requirements) {
 
     private static boolean source(String path) {
         if (!path.matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*\\.(?:java|[cm]?[jt]s|[jt]sx)")) return false;
-        if (path.endsWith(".java") && !("/" + path).contains("/src/main/java/")) return false;
+        if (path.endsWith(".java") && path.contains("/") && !("/" + path).contains("/src/main/java/")) return false;
         if (Integrity.isTestFile(path) || Runners.Vitest.testSide(path)) return false;
         for (String part : path.toLowerCase(Locale.ROOT).split("/")) {
             if (part.isEmpty() || part.startsWith(".") || part.matches("node_modules|vendor|deps|dependencies|target|dist|out|build|scripts|config|configs|test|tests|__tests__|__mocks__|fixtures|coverage")
@@ -159,10 +159,16 @@ record ReviewPlan(List<Requirement> requirements) {
         return requirements.stream().anyMatch(r -> r.fault() != null);
     }
 
-    void validateFaults(Path root, List<Runner> runners) throws IOException {
+    void validate(Path root, List<Runner> runners, Map<Runner, List<String>> groups) throws IOException {
         for (Requirement r : requirements) {
+            boolean wholeFile = groups.entrySet().stream()
+                    .anyMatch(group -> group.getKey() instanceof Standalone && group.getValue().contains(r.file()));
+            if (wholeFile && !r.name().isEmpty()) throw invalid(r.id() + " uses a whole-file runner, omit case for " + r.file());
             Fault fault = r.fault();
             if (fault == null) continue;
+            if (fault.file().endsWith(".java") && !fault.file().contains("/") && !(wholeFile && r.file().endsWith(".java"))) {
+                throw invalid("root Java known-fault source requires a standalone Java reviewer test: " + fault.file());
+            }
             if (runners.stream().anyMatch(runner -> runner.support(fault.file()) || runner.runs(root, fault.file()))) {
                 throw invalid("known-fault source is a test or test support file: " + fault.file());
             }

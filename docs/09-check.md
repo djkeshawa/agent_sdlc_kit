@@ -19,6 +19,28 @@ sdlc check
 From a repository that has the kit installed, the same command is
 `java .agent/Sdlc.java check`.
 
+## Standalone tests in a trusted local project
+
+In a flat project use `sdlc check --base HEAD --standalone` or
+`java -jar sdlc-pilot.jar check HEAD --standalone`. The usual runners keep priority.
+The extra runner skips trees with links, Maven, Gradle, Node package or Java module manifests.
+It runs project code with your permissions.
+
+- Root `*Test.java` files need a matching class in the default package with
+  `public static void main(String[] args)`. The project JDK (JAVA_HOME or PATH) compiles
+  the driver and referenced sources with `javac -proc:none` into a fresh directory
+  and runs with `java -ea`.
+- Root `*.test.cjs` scripts must require Node's built-in assert module. The runner executes
+  the file directly using node on PATH and uses no package script.
+
+Each whole file produces one observation. A recognizable uncaught assertion pointing to
+the test before the change and a clean exit afterwards can show sensitivity. Compilation
+failures, timeouts, other exits and unfamiliar traces leave replay inconclusive. Output is
+trusted, and a clean exit cannot show which assertions ran. The runner measures the whole
+file, with no case-level results or line coverage. The option requires a local executing
+check. Scan, doctor, no-run, PR, landed, history and stop-hook modes reject it. A mandate
+requires current approval and an in-scope change.
+
 ## Independent acceptance tests
 
 A reviewer can add a requirement check without changing the patch or its regression evidence.
@@ -71,7 +93,9 @@ test named `express still costs extra` in `../review-tests/express.test.js` can 
 Only `file` is required within an entry. It must exactly match a loaded reviewer path with
 forward slashes. Omit `case` to select the entire file. Case names follow mandate conventions.
 Use the reported test name or its unambiguous short name. For Java, a method selection includes
-its parameterized invocations. Requirement IDs start with an uppercase letter and use
+its parameterized invocations. With `--standalone`, omit `case` for files owned by
+the whole-file runner. It rejects all named selections, including `"whole file"`.
+Requirement IDs start with an uppercase letter and use
 uppercase letters, digits and hyphen-delimited parts, up to 48 characters.
 
 The verifier snapshots both inputs before the project's tests start. It rejects links,
@@ -83,7 +107,8 @@ acceptance files still run and any original finding still applies.
 - A known fault replaces one exact UTF-8 literal in a regular project source in a fresh checkout
   from the candidate snapshot. It requires exactly one match. The path must use letters, digits,
   underscores, periods, slashes or hyphens, with no hidden or traversal components. Java sources
-  must be under `src/main/java/`. JavaScript and TypeScript source extensions are supported.
+  must be under `src/main/java/`. For a root standalone Java reviewer test, a root Java
+  source is also allowed. JavaScript and TypeScript source extensions are supported.
   Test, test support, dependency, generated, configuration and build paths are excluded. Source
   files are limited to 1 MB and each literal to 4,096 characters. Use a trusted reviewer plan.
   A **DETECTED** result requires an assertion failure in a selected case that previously passed,
@@ -518,6 +543,7 @@ uncommitted changes are checked, and the report says so.
 | Option | Effect |
 | --- | --- |
 | `--base REF` | Compare with this branch, tag or commit |
+| `--standalone` | Opt-in local whole-file runner for flat Java or CommonJS projects. |
 | `--acceptance DIR` | Additional reviewer tests for a local check or mandate. Requires execution. |
 | `--review-plan FILE` | External versioned requirement plan. Requires `--acceptance` and a local executing check. |
 | `--parallel` | Run independent Maven or Jest replay pairs concurrently in a local check or mandate. |

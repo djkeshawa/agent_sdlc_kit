@@ -62,6 +62,7 @@ public final class Main {
             mandate check|show <ID>              what one change may do (docs/mandates/<ID>.json): is it valid | print it as a card
             mandate list                         every mandate in docs/mandates, valid or not
             check --mandate <ID> [--require-approval] [--require-evidence]   check scope and obligations
+              --standalone                      trusted local check only, root Java main and Node assert files
               --acceptance DIR                  run separate reviewer tests on the candidate (also with --mandate)
               --review-plan FILE                map requirements to reviewer tests (requires --acceptance)
               --parallel                        overlap Maven or Jest before/after runs for independent builds

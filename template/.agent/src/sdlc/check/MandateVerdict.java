@@ -82,12 +82,13 @@ final class MandateVerdict {
         Mandate m = read.mandate();
         Change change = Change.of(opt.get("base"));
         boolean planned = opt.containsKey("review-plan");
-        if (planned) {
-            suite.requireNoFault();
+        boolean standalone = opt.containsKey("standalone");
+        if (planned) suite.requireNoFault();
+        if (planned || standalone) {
             opt = new LinkedHashMap<>(opt);
             opt.put("require-approval", "true");
         }
-        Result r = judge(read, change, runners, runs, timeout, opt, planned ? suite : null);
+        Result r = judge(read, change, runners, runs, timeout, opt, planned || standalone ? suite : null);
         PrintStream out = sdlc.util.SafeOut.stream(System.out);
         print(out, m, change, r);
         if (opt.containsKey("require-approval") && !r.scope().equals("INSIDE")) {
