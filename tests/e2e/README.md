@@ -207,13 +207,15 @@ them), Windows, a live agent session in an IDE, and the real services
 
 ## Reviewer plans
 
-Run the focused reviewer-plan checks with a JDK 21, compiled kit classes, and the
-pilot JAR extracted from the distribution. Point `JEST_MODULES` at a local Jest
-30.2.0 installation. Maven needs JUnit Jupiter 5.11.4 and Surefire 3.5.2.
+The pilot package smoke run compiles and runs `ReviewPlanTest.java` once against
+the supplied full kit JAR or class directory. It uses a separate temporary
+class directory and treats compiler warnings as errors.
+
+For the real Maven and Jest reviewer fixtures, use JDK 21, the full kit classes
+and the pilot JAR extracted from the distribution. Point `JEST_MODULES` at a
+local Jest 30.2.0 installation. Maven needs JUnit Jupiter 5.11.4 and Surefire 3.5.2.
 
 ```sh
-javac -Xlint:all -Werror -cp "$CLASSES" -d "$SCRATCH" tests/e2e/ReviewPlanTest.java
-java -cp "$CLASSES:$SCRATCH" sdlc.check.ReviewPlanTest
 python3 -I tests/e2e/review_plan.py "$CLASSES" "$PILOT_JAR" "$JEST_MODULES" "$SCRATCH/review-logs"
 ```
 

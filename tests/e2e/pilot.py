@@ -40,6 +40,11 @@ def test(build, modules, work):
     with zipfile.ZipFile(work / "sdlc-pilot.zip") as archive:
         check(sorted(archive.namelist()) == ["LICENSE", "START.md", "feedback.csv", jar.name], "only handoff files distributed")
         archive.extractall(work)
+    review_classes = Path(tempfile.mkdtemp(prefix="review-classes-", dir=work))
+    run(["javac", "-Xlint:all", "-Werror", "-cp", build, "-d", review_classes, ROOT / "tests/e2e/ReviewPlanTest.java"])
+    review_classpath = os.pathsep.join((str(review_classes), str(build)))
+    print(run(["java", "-cp", review_classpath, "sdlc.check.ReviewPlanTest"]), end="", flush=True)
+
     run(pilot + ["help"], 0, "doctor [base]", "check <base>")
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/pilot_doctor.py", jar], check=True, timeout=180)
     # Generate edge cases offline, before a repository exists.

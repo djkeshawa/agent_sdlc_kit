@@ -86,7 +86,8 @@ def verify(full_classes, pilot_jar, modules, out, work):
     def plan(file, case, fault=None, budget=None):
         spec = {"file": file, "case": case}
         if fault:
-            spec["knownFault"] = dict(zip(("file", "find", "replace"), fault))
+            source, literal, replacement = fault
+            spec["knownFault"] = {"file": source, "find": literal, "replace": replacement}
         if budget:
             spec["medianBudgetMs"] = budget
         return write(work, "review.json", json.dumps({"version": 1, "requirements": {
