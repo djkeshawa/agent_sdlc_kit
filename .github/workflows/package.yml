@@ -32,7 +32,10 @@ jobs:
       - name: Check the pilot runtime after extraction
         shell: bash
         run: |
-          python3 -I packaging/pilot.py --bundle
+          # Exercise both module discovery paths without another runtime build.
+          options=()
+          if [ "$RUNNER_OS" = Linux ]; then options=(--jmods "$JAVA_HOME/jmods"); fi
+          python3 -I packaging/pilot.py --bundle "${options[@]}"
           dest="$RUNNER_TEMP/extracted pilot"
           unzip -q dist/sdlc-pilot-*.zip -d "$dest"
           launchers=("$dest"/sdlc-pilot-*/sdlc-pilot)

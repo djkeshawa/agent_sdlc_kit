@@ -29,8 +29,20 @@ def runtime(work, files, jmods):
     launcher = folder / ("sdlc-pilot.cmd" if system == "windows" else "sdlc-pilot")
     shutil.copyfile(PILOT / launcher.name, launcher)
     launcher.chmod(0o755)
-    module_path = ["--module-path", jmods] if jmods else []
-    subprocess.run(["java", "-m", "jdk.jlink/jdk.tools.jlink.internal.Main", *module_path, "--add-modules", "java.base,java.net.http,java.xml",
+    modules = ("java.base", "java.net.http", "java.xml")
+    module_path = []
+    if jmods:
+        # Only pass the private staging directory to jlink. A caller's path
+        # is used exclusively for file operations, even if it looks like an option.
+        staged = work / "jmods"
+        staged.mkdir()
+        for module in modules:
+            source = jmods / (module + ".jmod")
+            if not source.is_file():
+                raise SystemExit(f"Missing JDK module: {source}")
+            shutil.copyfile(source, staged / source.name)
+        module_path = ["--module-path", staged]
+    subprocess.run(["java", "-m", "jdk.jlink/jdk.tools.jlink.internal.Main", *module_path, "--add-modules", ",".join(modules),
                     "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-6", "--output", folder / "runtime"], check=True)
     subprocess.run([launcher, "demo"], cwd=work, check=True, timeout=90)
     archive = work / (name + ".zip")
