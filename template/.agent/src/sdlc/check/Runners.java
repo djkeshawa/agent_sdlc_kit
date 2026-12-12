@@ -186,6 +186,10 @@ public final class Runners {
                 + (run.retriesUnknown() == null ? "" : " [retries not known: " + run.retriesUnknown() + "]");
     }
 
+    static List<Runner> withJest() {
+        return List.of(new Maven(), new Gradle(), new Jest(), new Vitest());
+    }
+
     static List<Runner> all() {
         return List.of(new Maven(), new Gradle(), new Vitest());
     }

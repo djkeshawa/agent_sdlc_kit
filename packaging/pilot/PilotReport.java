@@ -44,8 +44,8 @@ final class PilotReport {
         };
     }
 
-    static int print(PrintStream out, List<Finding> findings, Witness.Result result) {
-        boolean review = false;
+    static int print(PrintStream out, List<Finding> findings, Witness.Result result, boolean accepted) {
+        boolean review = !accepted;
         for (Finding f : findings) {
             boolean problem = f.level() == Finding.Level.PROBLEM;
             review |= problem;

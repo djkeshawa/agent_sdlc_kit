@@ -21,8 +21,8 @@ the portable `dist/sdlc-pilot.zip`. They still need Git and their normal project
 
 Record the source revision and checksum. Use your internal distribution process to
 share the matching ZIP and checksum. For the JavaScript trial, pick a repository
-with local Jest or Vitest and a small bug fix. The Jest adapter belongs to this
-pilot only. Full workflow verification continues to use the configured build scripts.
+with local Jest or Vitest and a small bug fix. The pilot and full local check share the Jest
+adapter. Team workflow verification continues to use the configured build scripts.
 
 ### Suggested invitation
 

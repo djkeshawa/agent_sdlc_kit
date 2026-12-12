@@ -19,6 +19,39 @@ sdlc check
 From a repository that has the kit installed, the same command is
 `java .agent/Sdlc.java check`.
 
+## Independent acceptance tests
+
+A reviewer can add a requirement check without changing the patch or its regression evidence.
+For example, if standard shipping becomes free at 50 and express must always be charged, place a
+test in `../review-tests/express.test.js` that checks express at 50 and 70. For Java, use a path
+like `../review-tests/src/test/java/demo/ExpressTest.java`. Keep only the tests for this project
+in the directory. Use the same imports and package as in the project.
+
+```sh
+sdlc check --base HEAD --acceptance ../review-tests
+```
+
+The verifier reads the external files before the build starts. It adds them to a fresh temporary
+copy of the candidate and runs them once using the project's test runners. They cannot supply
+before/after evidence or replace an existing file. The directory must be separate from the
+repository, contain only regular supported tests and their directories, and have no links.
+The limits are 1,024 entries and 10 MB of content. Use normal test names. An empty directory,
+unsupported file or collision is a usage error. An acceptance failure, missing result, skipped
+test or retry prevents a passing decision. The acceptance result never clears an earlier failure.
+With `--mandate`, checks that prevent project execution also prevent acceptance testing.
+
+This provides independent **test authorship**. The project still runs its own build with your
+permissions and can see these tests. Use trusted checkouts and tests. Keep normal CI and human
+review. A passing sample cannot prove that every requirement is covered.
+
+### Faster replay
+
+`--parallel` overlaps the candidate and baseline test processes for Maven and Jest in separate
+temporary directories. It keeps repeat counts, time limits and any additional checks. Gradle,
+Vitest and checks requiring isolated retries stay sequential. Use it when both builds can run
+at the same time. Warm dependency caches first and avoid shared ports, databases or writable
+fixtures. Omit the flag for sequential execution.
+
 ## What it prints
 
 ```text
@@ -420,6 +453,9 @@ uncommitted changes are checked, and the report says so.
 | Option | Effect |
 | --- | --- |
 | `--base REF` | Compare with this branch, tag or commit |
+| `--acceptance DIR` | Additional reviewer tests for a local check or mandate. Requires execution. |
+| `--parallel` | Run independent Maven or Jest replay pairs concurrently in a local check or mandate. |
+| `--require-approval`, `--require-evidence` | Optional [mandate requirements](10-mandate.md#requiring-approval-and-evidence). |
 | `--runs N` | Runs per side for a test that looks sensitive, and as it was and after the change for an edited file whose skips or counts say something (default 3). With `--mandate`, the scenarios and what must stay true have one run of their own after the change (what must stay true also one before it), and their lines read that run and every other run after the change the check made of their files |
 | `--timeout S` | Seconds one test run may take (default 900) |
 | `--no-run` | Read the diff only; run no tests |
@@ -448,7 +484,17 @@ also when an obligation is violated or a commit is not covered, and 3 on a usage
 | --- | --- | --- |
 | Java with Maven | Surefire, through `./mvnw` when the repository has it, else `mvn`. In a multi-module build it runs the module of each test with the modules it needs | A JDK and Maven, as for your normal build |
 | Java with Gradle | The task `test` of the test's project, through `./gradlew` when the repository has it, else `gradle` (below) | A JDK and Gradle, as for your normal build |
+| Local JavaScript and TypeScript with Jest | The installed Jest CLI with `--ci --runInBand --runTestsByPath` and its JSON report | Node, declared and installed Jest, and the project's own transforms |
 | JavaScript and TypeScript with Vitest | `vitest run` with its JUnit reporter, and a reporter of the check's own beside it (below) | Node.js, and `npm install` already done in the repository |
+
+For local checks including mandates, declare Jest in the nearest package manifest and
+install dependencies before checking. Use `.test` or `.spec` files, or tests in `__tests__`.
+The adapter uses installed dependencies on both versions and requires symlink permissions.
+In a package declaring both runners a simple script such as `jest --ci` or `vitest run` selects
+one. A composite script leaves the result inconclusive. The verifier never runs that script.
+It accepts structured matcher failures as assertions and treats unclassified Jest exceptions
+as inconclusive. The Vitest configuration probe does not inspect Jest's dynamic configuration.
+Automatic hooks, history and CI base-branch checks retain their existing runner selection.
 
 Test files of other kinds are listed under "Not checked". Integration tests run by Maven
 Failsafe are not run, and neither are tests of a Gradle test task other than `test`.
@@ -1723,7 +1769,7 @@ Claude Code, in `.claude/settings.json`:
   (`const r = /'/; it /* ' */ .skip(...)`, or `const r = /'\//; it //'` and `.skip(` on the next
   line); a pytest skip mark applied elsewhere through a name (`skip_slow = pytest.mark.skip(...)`
   is a note where it is written; `@skip_slow` is not seen); a test moved into a class or a `describe` block
-  that is already switched off; an empty test. For a file a runner owns (Maven Surefire, Gradle test, Vitest),
+  that is already switched off; an empty test. For a file a runner owns (Maven Surefire, Gradle test, Vitest or local Jest),
   `sdlc check` reports how many tests that ran before the change do not run now, whatever the
   source says; for a file no runner owns, and in `check-pr`, which runs no test, nothing does.
 - `check-pr` lints the same test files as `sdlc check`: those named or placed like test files

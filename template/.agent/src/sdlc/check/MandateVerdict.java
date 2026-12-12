@@ -35,7 +35,7 @@ final class MandateVerdict {
         }
     }
 
-    record Result(String scope, List<String> outside, String approval, List<Line> lines, String unresolved) {
+    record Result(String scope, List<String> outside, String approval, List<Line> lines, String unresolved, boolean testsAllowed) {
         boolean failed() {
             return scope.equals("OUTSIDE") || lines.stream().anyMatch(l -> l.state() == State.VIOLATED);
         }
@@ -75,15 +75,32 @@ final class MandateVerdict {
         return BUILD_ANY.matcher(path).matches() || SHADOW_ANY.matcher(path).matches();
     }
 
-    static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout) {
+    static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout, Acceptance suite) {
         String id = opt.get("mandate");
         Mandate.requireId(id);
         Mandate.Loaded read = Mandate.loaded(Ctx.root, id);
         Mandate m = read.mandate();
         Change change = Change.of(opt.get("base"));
-        Result r = judge(read, change, runners, runs, timeout, opt.containsKey("no-run"));
-        print(sdlc.util.SafeOut.stream(System.out), m, change, r);
-        return r.failed() ? 1 : 0;
+        Result r = judge(read, change, runners, runs, timeout, opt);
+        PrintStream out = sdlc.util.SafeOut.stream(System.out);
+        print(out, m, change, r);
+        if (opt.containsKey("require-approval") && !r.scope().equals("INSIDE")) {
+            out.println("BLOCKED | A current local approval and an in-scope change are required. Project tests were not started.");
+            return 1;
+        }
+        boolean failed = r.failed();
+        if (opt.containsKey("require-evidence") && (r.unresolved() != null || r.lines().stream().anyMatch(l -> l.state() != State.SATISFIED))) {
+            out.println("BLOCKED | Every mandate obligation needs evidence. Resolve any uncovered approval concern.");
+            failed = true;
+        }
+        if (suite != null) {
+            if (!r.testsAllowed()) {
+                out.println("ACCEPTANCE | NOT RUN | The mandate did not clear the build for testing.");
+                return 1;
+            }
+            if (!suite.check(change, runners, timeout, out)) failed = true;
+        }
+        return failed ? 1 : 0;
     }
 
     static final String SCENARIOS = "scenarios found, ran and passed", TRUTHS = "what must stay true passes before and after",
@@ -216,7 +233,7 @@ final class MandateVerdict {
         return changed ? "the build changed, so no test result of this run can be relied on" : "the build may have changed, so no test result of this run can be relied on";
     }
 
-    static Result judge(Mandate.Loaded read, Change change, List<Runner> runners, int runs, int timeout, boolean noRun) {
+    private static Result judge(Mandate.Loaded read, Change change, List<Runner> runners, int runs, int timeout, Map<String, String> opt) {
         Mandate m = read.mandate();
         List<String> outside = outside(m, change);
 
@@ -233,7 +250,8 @@ final class MandateVerdict {
         String scope = !outside.isEmpty() ? "OUTSIDE" : inForce ? "INSIDE" : "AMENDED";
 
         FromGit git = fromGit(m, change);
-        Sides sides = new Sides(change, runners);
+        boolean noRun = opt.containsKey("no-run") || opt.containsKey("require-approval") && !scope.equals("INSIDE");
+        Sides sides = new Sides(change, runners, opt.containsKey("parallel"));
         // Before anything of the change runs, and before the tests are let run: what Vitest reads, by its own account of the code before the change.
         // Only where the tests would run on it: obligation 2 satisfied by git, or unknown only by Vitest values the text reading cannot read.
         if (!noRun && (git.build() == State.SATISFIED || git.unreadOnly())) {
@@ -257,7 +275,7 @@ final class MandateVerdict {
             lines.add(new Line(s, SCENARIOS, false, why));
             if (!m.mustStayTrue().isEmpty()) lines.add(new Line(s, TRUTHS, false, why));
             lines.add(new Line(s, WITNESS, false, why));
-            return new Result(scope, outside, approval, lines, unresolved);
+            return new Result(scope, outside, approval, lines, unresolved, false);
         }
 
         int own = lines.size();
@@ -368,7 +386,7 @@ final class MandateVerdict {
                 lines.set(i, new Line(l.state(), l.what(), l.independent(), details, l.source()));
             }
         }
-        return new Result(scope, outside, approval, lines, unresolved);
+        return new Result(scope, outside, approval, lines, unresolved, true);
     }
 
     private static void count(List<String> parts, Witness.Result w, Kind kind, String one, String many) {

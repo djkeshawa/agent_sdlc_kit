@@ -18,7 +18,14 @@ final class Sides implements AutoCloseable {
     private Scratch truths;
     private final Map<Runner, Scratch> oldTests = new IdentityHashMap<>();
 
+    final boolean parallel;
+
     Sides(Change change, List<Runner> runners) {
+        this(change, runners, false);
+    }
+
+    Sides(Change change, List<Runner> runners, boolean parallel) {
+        this.parallel = parallel;
         this.change = change;
         this.runners = runners;
     }

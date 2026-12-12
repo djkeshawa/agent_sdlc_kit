@@ -66,6 +66,10 @@ unzip dist/sdlc-pilot-linux-x64.zip -d "$rt"
 python3 -I tests/e2e/pilot_js.py "$rt/sdlc-pilot-linux-x64/sdlc-pilot" "$rt/node_modules"
 ```
 
+Append the full CLI JAR or compiled classes directory as the third argument to also check
+Jest mandate evidence, missing approval, separate reviewer tests and parallel replay.
+The Maven `acceptance` shape tests a partial fix against an independent JUnit requirement.
+
 For Jest 29, use a fresh fixture folder and substitute jest@29.7.0. The suite exercises
 Node URL parsing, a Next.js TypeScript route using next/jest, React JSX rendering, Vue
 computed values and Angular signals. It also checks retries, missing imports, disabled
