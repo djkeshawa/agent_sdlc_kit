@@ -69,6 +69,7 @@ final class PilotReport {
             String test = v.file() + (v.name().isEmpty() ? "" : " > " + v.name());
             out.println(mark + " | " + SafeOut.oneLine(test) + " | " + explain(v.kind()));
             if (!v.detail().isBlank()) out.println("  " + SafeOut.oneLine(v.detail()));
+            if (Witness.candidateOnly(result, v)) out.println("  " + Witness.CANDIDATE_ONLY);
         }
         if (caught.isEmpty()) out.println("No changed test showed a failing assertion before and a pass after.");
         out.println("Run the full suite and review correctness separately.");

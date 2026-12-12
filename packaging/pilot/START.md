@@ -94,6 +94,38 @@ Look for `ACCEPTANCE` on each file. A failed or incomplete result prompts REVIEW
 reviewer test cannot supply a missing regression test. Use a trusted project and trusted tests.
 The project controls the runner and can read the tests. Keep secrets out of them.
 
+To track the rule as a requirement, save `../review.json` beside the reviewer directory.
+For a Java reviewer file with a method named `expressStillCostsExtra`, use
+
+```json
+{
+  "version": 1,
+  "requirements": {
+    "SHIP-402": {
+      "file": "src/test/java/ExpressTest.java",
+      "case": "expressStillCostsExtra"
+    }
+  }
+}
+```
+
+```sh
+"/path/to/sdlc-pilot" check HEAD --acceptance ../review-tests --review-plan ../review.json
+```
+
+Read the `REQUIREMENT` lines alongside every `ACCEPTANCE` line. Omit `case` to use the
+whole file. Optional `knownFault` has `file`, `find` and `replace` fields for one exact
+substitution in a disposable project source copy. The named case must fail by assertion on
+that fault. A surviving or inconclusive control requires review. Optional `medianBudgetMs`
+compares three fresh single-file runs with a wall-time cap. The initial acceptance run can
+count if it ran only that file. The time includes runner and
+build startup. Scratch checkout and cleanup are outside the measured time. Use trusted inputs
+and a generous budget for your machine. Known faults and budgets together are limited to four.
+
+A new Java API can make the original version fail to compile with the changed test. A
+candidate-only line reports the clean execution and the missing baseline result. It leaves
+that test's before/after evidence incomplete.
+
 For Maven and Jest projects where two builds can safely share installed dependencies and
 run concurrently, try `check HEAD --parallel`. First warm the build cache with the normal
 suite. Keep the default sequential mode for tests using shared ports, databases or files.

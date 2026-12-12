@@ -53,7 +53,8 @@ public final class Check {
 
     private static int check(Map<String, String> opt) {
         boolean policy = opt.containsKey("require-approval") || opt.containsKey("require-evidence");
-        boolean replay = opt.containsKey("acceptance") || opt.containsKey("parallel");
+        boolean planned = opt.containsKey("review-plan");
+        boolean replay = opt.containsKey("acceptance") || opt.containsKey("parallel") || planned;
         if ((policy || replay) && (opt.containsKey("pr-report") || opt.containsKey("landed") || opt.containsKey("since") || opt.containsKey("stop-hook"))) {
             throw new UsageException("Use these options only with a local check or check --mandate.");
         }
@@ -67,14 +68,16 @@ public final class Check {
         int runs = number(opt, "runs", 3);
         int timeout = number(opt, "timeout", 900);
         if (sdlc.core.Trusted.inCi()) {
+            if (planned) throw new UsageException("Use --review-plan only in a local check.");
             sdlc.core.Config trusted = sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) ? sdlc.core.Trusted.rules(sdlc.core.Trusted.baseRef()) : null;
             sdlc.core.Ctx.cfg = trusted != null ? trusted : sdlc.core.Config.parse("stack: java-maven\n");
         }
-        Acceptance suite = Acceptance.load(opt.get("acceptance"));
+        Acceptance suite = Acceptance.load(opt.get("acceptance"), opt.get("review-plan"));
         if (opt.containsKey("mandate")) return MandateVerdict.run(opt, runners(opt), runs, timeout, suite);
         if (opt.containsKey("since")) return since(opt, runs, timeout);
         if (opt.containsKey("stop-hook")) return stopHook(opt, opt.containsKey("runs") ? runs : 1, timeout);
         Change change = Change.of(opt.get("base"));
+        if (planned) suite.preflight(change, runners(opt));
         PrintStream out = sdlc.util.SafeOut.stream(System.out);
         String sha = change.base.length() > 7 ? change.base.substring(0, 7) : change.base;
         if (change.isEmpty()) {
@@ -147,6 +150,8 @@ public final class Check {
             failed |= section(out, w, Kind.NOT_RUN_NOW, n -> n + (n == 1 ? " test that ran before the change does" : " tests that ran before the change do") + " not run now", true);
             section(out, w, Kind.UNSTABLE, n -> n + " gave different results from run to run", true);
             section(out, w, Kind.UNKNOWN, n -> n + " could not be judged", true);
+            w.verdicts().stream().filter(v -> Witness.candidateOnly(w, v)).map(Verdict::file).distinct()
+                    .forEach(file -> out.println("  " + file + " | " + Witness.CANDIDATE_ONLY));
             if (w.verdicts().stream().anyMatch(Verdict::newCode)) {
                 out.println("      A test of code that did not exist before the change cannot fail there for the right reason, so it is not counted either way.");
             }

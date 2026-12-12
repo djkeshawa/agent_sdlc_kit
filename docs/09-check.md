@@ -44,6 +44,71 @@ This provides independent **test authorship**. The project still runs its own bu
 permissions and can see these tests. Use trusted checkouts and tests. Keep normal CI and human
 review. A passing sample cannot prove that every requirement is covered.
 
+### Requirement plans
+
+With `--acceptance`, add `--review-plan ../review.json` to a local check. Save the UTF-8 JSON file
+outside both the checkout and the reviewer test directory. For example, a reviewer with a Jest
+test named `express still costs extra` in `../review-tests/express.test.js` can use this plan.
+
+```json
+{
+  "version": 1,
+  "requirements": {
+    "SHIP-402": {
+      "file": "express.test.js",
+      "case": "express still costs extra",
+      "knownFault": {
+        "file": "src/shipping.js",
+        "find": "kind === 'express'",
+        "replace": "kind === 'standard'"
+      },
+      "medianBudgetMs": 10000
+    }
+  }
+}
+```
+
+Only `file` is required within an entry. It must exactly match a loaded reviewer path with
+forward slashes. Omit `case` to select the entire file. Case names follow mandate conventions.
+Use the reported test name or its unambiguous short name. For Java, a method selection includes
+its parameterized invocations. Requirement IDs start with an uppercase letter and use
+uppercase letters, digits and hyphen-delimited parts, up to 48 characters.
+
+The verifier snapshots both inputs before the project's tests start. It rejects links,
+unknown or duplicate keys, unsupported versions, unloaded files and unsafe paths. Plans are
+limited to 64 KiB and 32 requirements. A requirement reports PASS, FAIL or INCOMPLETE from
+observed candidate results. Skips, retries, ambiguous or missing results cannot pass. All
+acceptance files still run and any original finding still applies.
+
+- A known fault replaces one exact UTF-8 literal in a regular project source in a fresh checkout
+  from the candidate snapshot. It requires exactly one match. The path must use letters, digits,
+  underscores, periods, slashes or hyphens, with no hidden or traversal components. Java sources
+  must be under `src/main/java/`. JavaScript and TypeScript source extensions are supported.
+  Test, test support, dependency, generated, configuration and build paths are excluded. Source
+  files are limited to 1 MB and each literal to 4,096 characters. Use a trusted reviewer plan.
+  A **DETECTED** result requires an assertion failure in a selected case that previously passed,
+  with unchanged case identities and no unrelated failure in the rerun. **SURVIVED** means the
+  entire suite still passed. Compilation, setup, load, timeout and other errors are
+  **INCONCLUSIVE**. A surviving or inconclusive fault makes the requirement non-green.
+- A budget is an integer from 1 to 120,000 milliseconds for the whole file. Three sequential
+  single-file runs use fresh candidate checkouts and must reproduce the clean case results.
+  A clean initial acceptance run counts when it already measured just that file. Budgets on
+  the same file share the samples. The median must be at or below the budget.
+  Wall time includes runner startup, the project's compilation or transforms, and report
+  processing. It excludes preparing and removing the scratch copy. Installed dependencies and
+  their caches can remain warm. Use headroom for machine and cache variation. This is a local
+  suite budget measured on the candidate and has no baseline speed comparison.
+
+Declare at most four known faults and budgets combined. Each extra runner call uses the local
+timeout capped at 120 seconds. Plans with a full-kit mandate require current approval and
+in-scope changes. Known faults are unavailable with an active mandate. Report, hook and
+`--no-run` modes do not accept plans.
+
+If a new Java API keeps the replay from compiling on the baseline, independently verified
+passing candidate tests are displayed as candidate-only evidence. Keep the new API test and
+consider a known fault or a separate test that compiles on both versions. Before/after
+replay stays inconclusive for that case. A reviewer requirement pass is candidate evidence.
+
 ### Faster replay
 
 `--parallel` overlaps the candidate and baseline test processes for Maven and Jest in separate
@@ -454,6 +519,7 @@ uncommitted changes are checked, and the report says so.
 | --- | --- |
 | `--base REF` | Compare with this branch, tag or commit |
 | `--acceptance DIR` | Additional reviewer tests for a local check or mandate. Requires execution. |
+| `--review-plan FILE` | External versioned requirement plan. Requires `--acceptance` and a local executing check. |
 | `--parallel` | Run independent Maven or Jest replay pairs concurrently in a local check or mandate. |
 | `--require-approval`, `--require-evidence` | Optional [mandate requirements](10-mandate.md#requiring-approval-and-evidence). |
 | `--runs N` | Runs per side for a test that looks sensitive, and as it was and after the change for an edited file whose skips or counts say something (default 3). With `--mandate`, the scenarios and what must stay true have one run of their own after the change (what must stay true also one before it), and their lines read that run and every other run after the change the check made of their files |

@@ -204,3 +204,20 @@ Real Maven or Gradle builds in the flow (`maven.py` and `gradle.py` run `sdlc ch
 them), Windows, a live agent session in an IDE, and the real services
 (Jira and Confluence: [the live run](#the-live-run) does; Jenkins, SonarQube and GitHub: nothing here does).
 [docs/02](../../docs/02-setup.md#step-8-the-hook-test) has the hook test to do once per machine.
+
+## Reviewer plans
+
+Run the focused reviewer-plan checks with a JDK 21, compiled kit classes, and the
+pilot JAR extracted from the distribution. Point `JEST_MODULES` at a local Jest
+30.2.0 installation. Maven needs JUnit Jupiter 5.11.4 and Surefire 3.5.2.
+
+```sh
+javac -Xlint:all -Werror -cp "$CLASSES" -d "$SCRATCH" tests/e2e/ReviewPlanTest.java
+java -cp "$CLASSES:$SCRATCH" sdlc.check.ReviewPlanTest
+python3 -I tests/e2e/review_plan.py "$CLASSES" "$PILOT_JAR" "$JEST_MODULES" "$SCRATCH/review-logs"
+```
+
+The tests create disposable repositories and write bounded command logs in the
+supplied directory. The Maven fixture covers a new overload whose changed test
+fails to compile on the baseline, then verifies the reviewer assertion against
+a known fault and an actual partial fix.

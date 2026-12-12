@@ -128,6 +128,16 @@ final class Witness {
         }
     }
 
+    static final String CANDIDATE_ONLY = "Candidate only: passed after the change. The baseline did not compile, so before evidence is missing. "
+            + "Keep the new API test and use a reviewer known fault or a test that can also compile against the baseline.";
+
+    static boolean candidateOnly(Result result, Verdict v) {
+        if (!v.file().endsWith(".java") || !v.newCode() || v.kind() != Kind.UNKNOWN
+                || !v.bare().equals("before the change the file " + DOES_NOT_COMPILE)) return false;
+        List<FileRun> after = result.after().getOrDefault(v.file(), List.of());
+        return !after.isEmpty() && after.stream().allMatch(run -> MandateVerdict.outcome(run, v.file(), "") == MandateVerdict.State.SATISFIED);
+    }
+
     static Set<String> muted = Set.of();
     static boolean heirs = true;
     static java.util.function.LongSupplier clock = System::nanoTime;
