@@ -74,6 +74,9 @@ final class MandateFlowTests {
 
         String first = verdict();
         check("mandate: a mandate nobody approved gives scope AMENDED, and the command does not fail", first.contains("Scope     AMENDED") && first.contains("not approved") && code == 0);
+        String denied = strict();
+        check("mandate: required approval prevents running an unapproved project", code == 1 && denied.contains("AMENDED") && denied.contains("BLOCKED")
+                && denied.contains("not run") && !denied.contains("1 fails before"));
         check("mandate: the mandate's own file is not counted against the scope", !first.contains("docs/mandates/fix.json"));
         check("mandate: locked tests and build files are read from git", first.contains("satisfied locked tests are the files the mandate names (1)   [read from git]")
                 && first.contains("satisfied build files and test configuration are unchanged   [read from git]"));
@@ -148,15 +151,21 @@ final class MandateFlowTests {
         String inside = verdict();
         check("mandate: an approved mandate and a change inside it give scope INSIDE", inside.contains("Scope     INSIDE") && inside.contains("their own approval, recorded on this machine") && code == 0);
 
+        String enabled = strict();
+        check("mandate: current approval and complete evidence pass together", code == 0 && enabled.contains("INSIDE") && enabled.contains("1 fails before"));
+        acceptance(repo);
+
         write(repo, "elsewhere.txt", "x\n");
         String outside = verdict();
         check("mandate: a file outside the paths gives scope OUTSIDE and fails", outside.contains("Scope     OUTSIDE") && outside.contains("            elsewhere.txt") && code == 1);
+        check("mandate: required scope blocks project execution outside the plan", strict().contains("Project tests were not started") && code == 1);
         Files.delete(repo.resolve("elsewhere.txt"));
 
         String approvedText = Files.readString(repo.resolve("docs/mandates/fix.json"));
         write(repo, "docs/mandates/fix.json", approvedText.replace("The fix is applied", "The fix is applied, and more"));
         String edited = verdict();
         check("mandate: a mandate edited after approval is AMENDED", edited.contains("Scope     AMENDED") && edited.contains("edited since it was approved"));
+        check("mandate: an edit invalidates a required approval", strict().contains("edited since") && code == 1);
         write(repo, "docs/mandates/fix.json", approvedText);
 
         write(repo, "tests/keep.t", "stays: pass\nextra: pass\n");
@@ -787,6 +796,36 @@ final class MandateFlowTests {
             try (Stream<Path> s = Files.walk(repo.resolve(folder))) {
                 for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
             }
+        }
+    }
+
+    private static String strict() {
+        return report(Map.of("mandate", "fix", "selftest-runner", "true", "runs", "1", "require-approval", "true", "require-evidence", "true"));
+    }
+
+    private static void acceptance(Path repo) throws IOException {
+        Path suite = Files.createTempDirectory("reviewer tests");
+        try {
+            String path = "tests/independent.t";
+            Map<String, String> options = Map.of("mandate", "fix", "acceptance", suite.toString(), "selftest-runner", "true", "runs", "1");
+            write(suite, path, "review: needs fixed\n");
+            check("acceptance: supplied tests see the fix in their own copy", report(options).contains("ACCEPTANCE | PASS") && code == 0 && !Files.exists(repo.resolve(path)));
+            write(suite, path, "missing: fail\n");
+            String failed = report(options);
+            check("acceptance: a failed requirement blocks a change with genuine evidence", failed.contains("1 fails before") && failed.contains("ACCEPTANCE | FAIL") && code == 1);
+            write(suite, path, "deferred: skip\n");
+            check("acceptance: a skipped requirement is inconclusive and blocks", report(options).contains("ACCEPTANCE | INCOMPLETE") && code == 1);
+            Files.delete(suite.resolve(path));
+            write(suite, "tests/fix.t", "shadow: pass\n");
+            boolean refused = false;
+            try {
+                report(options);
+            } catch (sdlc.core.UsageException e) {
+                refused = e.getMessage().contains("would replace");
+            }
+            check("acceptance: a supplied test cannot replace a project file", refused && Files.readString(repo.resolve("tests/fix.t")).startsWith("fixed:"));
+        } finally {
+            sdlc.util.Fs.removeTree(suite);
         }
     }
 

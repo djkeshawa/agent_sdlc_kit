@@ -40,6 +40,20 @@ file catches the change. The [full CLI](packaging/README.md) keeps its stricter
 policy and additional reports. To prepare a ZIP from source, run `python3 packaging/pilot.py`
 with Python 3.10+ and JDK 21+. See [how to run a team pilot](docs/12-team-pilot.md).
 
+### Check a requirement the patch might miss
+
+A test at the free-shipping threshold can catch a fix while missing a broken express-shipping rule.
+Put a reviewer-written test for express shipping in a separate directory, using its normal path
+relative to the project root. Run it in addition to the change’s own tests.
+
+```sh
+java -jar /path/to/sdlc-pilot.jar check HEAD --acceptance ../review-tests
+```
+
+The [full local check](docs/09-check.md#independent-acceptance-tests) also runs Jest. For independent
+Maven and Jest builds, try `--parallel` to run both copies concurrently. Teams can opt into
+[required mandate approval and evidence](docs/10-mandate.md#requiring-approval-and-evidence).
+
 ## What the kit can enforce
 
 Local hooks catch common mistakes. A program running as the developer retains the

@@ -605,8 +605,24 @@ says a thing is not a function or not a constructor, or cannot read a property o
 a file of the code under test: there it is a fault of that code and counts. Thrown in the test
 itself, it cannot be told from a test that reads what the code returned, so it is `unknown`.
 
-The command fails (exit code 1) for `OUTSIDE` or a `violated` line. `AMENDED` and `unknown` do
-not fail it; they are there for you to read.
+By default, `OUTSIDE` and `violated` give exit 1. `AMENDED` and `unknown` are advisory.
+
+## Requiring approval and evidence
+
+```sh
+sdlc check --mandate fix-search --require-approval --require-evidence
+```
+
+- `--require-approval` needs a current local approval and an in-scope change. A missing or stale
+  approval or unrelated edit gives exit 1 before project tests start. A person must review and
+  approve the mandate. This flag never creates an approval.
+- `--require-evidence` requires every reported obligation to be satisfied and any approval concern
+  to have a named test. Missing or inconclusive evidence gives exit 1. Use it with test execution.
+- Add `--acceptance ../review-tests` for [reviewer tests](09-check.md#independent-acceptance-tests)
+  in a separate copy. A failure or incomplete run gives exit 1 even with good regression evidence.
+
+The flags work independently. Local approval is recorded on this machine and does not establish
+an independent reviewer identity. The advisory PR report remains separate and runs no project tests.
 
 ## What a verdict does not say
 
@@ -619,7 +635,7 @@ not fail it; they are there for you to read.
 - Approval is yours alone and lives in the repository's git folder on your machine. A clone
   does not carry it, and nobody else can check it. Approval by another person, read from the
   code host, is the next step.
-- Tests can be run for Maven (Surefire), Gradle (its task `test`) and Vitest only. A Gradle test
+- Local tests can run under Maven (Surefire), Gradle (its task `test`), Jest and Vitest. A Gradle test
   is named by its method, as Surefire names it, also where Gradle's report gives only its display
   name ([docs/09](09-check.md#which-tests-it-can-run)).
 - `scope.apis` is accepted and not checked.

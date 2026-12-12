@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 
-def test(launcher, modules, work):
+def test(launcher, modules, work, full=None):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_") and k not in ("SDLC_BASE_BRANCH", "GITHUB_BASE_REF", "CHANGE_TARGET")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, NEXT_TELEMETRY_DISABLED="1")
     command = ["java", "-jar", launcher] if launcher.suffix == ".jar" else [launcher]
@@ -23,7 +23,7 @@ def test(launcher, modules, work):
         repo = work / name
         repo.mkdir()
         run(repo, ["git", "init", "-q", "--template=", "-b", "main"])
-        (repo / ".gitignore").write_text("node_modules/\n")
+        (repo / ".gitignore").write_text("node_modules\n")
         (repo / "node_modules").symlink_to(modules, target_is_directory=True)
         directory = repo / prefix
         directory.mkdir(parents=True, exist_ok=True)
@@ -54,6 +54,37 @@ def test(launcher, modules, work):
     repo = project("Node backend", ["jest"], node, load + caught + "\ntest('below', () => expect(free(49)).toBe(false));")
     check(repo, 0, "CAUGHT | price.test.js > boundary", "NOTE | price.test.js > below", "EVIDENCE |")
     spec = repo / "price.test.js"
+    if full:
+        tool = ["java", "-cp", full, "sdlc.Main"]
+        check_full = tool + ["check", "--base", "HEAD", "--no-lines", "--runs", "2"]
+        run(repo, check_full, 1, "[Jest]", "below", "does not test the change")
+        spec.write_text(load + caught)
+        plan = repo / "docs/mandates/shipping.json"
+        plan.parent.mkdir(parents=True)
+        plan.write_text(json.dumps({"intent": "Free shipping begins at 50", "scope": {"paths": ["price.js", spec.name]},
+                                    "oracle": {"scenarios": [spec.name + "#boundary"]}}))
+        run(repo, tool + ["mandate", "draft", "shipping"])
+        mandate = check_full + ["--mandate", "shipping"]
+        run(repo, mandate + ["--require-approval"], 1, "AMENDED", "Project tests were not started")
+        suite = work / "independent"
+        suite.mkdir()
+        external = suite / "review.test.js"
+        external.write_text(load + "test('above', () => expect(free(51)).toBe(true));\n")
+        policy = mandate + ["--require-evidence", "--parallel", "--acceptance", suite]
+        run(repo, policy, 0, "AMENDED", "satisfied scenarios found, ran and passed: 1 of 1", "1 fails before", "ACCEPTANCE | PASS")
+        (repo / "price.js").write_text(node.replace("> 50", "=== 50"))
+        run(repo, policy, 1, "1 fails before", "ACCEPTANCE | FAIL", "above")
+        run(repo, command + ["check", "HEAD", "--parallel", "--acceptance", suite], 1, "CAUGHT |", "ACCEPTANCE | FAIL", "REVIEW |")
+        (repo / "price.js").write_text(node.replace("> 50", ">= 50") + "\n")
+        spec.write_text(load + "test('different', () => expect(free(50)).toBe(true));\n")
+        run(repo, mandate + ["--require-evidence"], 1, "unknown", "BLOCKED")
+        spec.write_text(load + "test('boundary', () => { if (!free(50)) throw new Error('unavailable'); });\n")
+        run(repo, mandate + ["--require-evidence"], 1, "unknown", "BLOCKED")
+        plan.unlink()
+        spec.write_text(load + caught + "\ntest('below', () => expect(free(49)).toBe(false));\n")
+        if (repo / external.name).exists():
+            raise RuntimeError("reviewer test leaked into the checkout")
+        print("PASS full Jest check, mandate, required approval and independent acceptance", flush=True)
     (repo / "second.spec.js").write_text(load + "test('below', () => expect(free(49)).toBe(false));\n")
     check(repo, 1, "REVIEW | second.spec.js > below", "CAUGHT | price.test.js > boundary")
     (repo / "second.spec.js").unlink()
@@ -102,4 +133,4 @@ def test(launcher, modules, work):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pilot js ") as tmp:
-        test(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(tmp))
+        test(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(tmp), Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None)
