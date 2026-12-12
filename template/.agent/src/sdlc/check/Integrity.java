@@ -16,8 +16,8 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Ctx;
 import sdlc.util.Json;
-import sdlc.workflow.Checks;
 
 public final class Integrity {
     private static final int MAX_DETAIL = 140;
@@ -90,7 +90,7 @@ public final class Integrity {
         return gradle;
     }
 
-    public static final int LONGEST = 2000;
+    public static final int LONGEST = DiffRules.MAX_TEST_LINE;
     private static final int SCAN = 500;
 
     private static final String DOT = "\\s*\\??\\.\\s*";
@@ -1443,8 +1443,8 @@ public final class Integrity {
                         + " characters and " + (unread == 1 ? "was" : "were") + " not read for switches; the run of the file judges its tests");
             }
         }
-        for (String hit : Checks.disabledTests(added)) {
-            if (!seen(hitLine(hit), l -> Checks.containsDisabled(withoutBuiltInSwitches(l)))) continue;
+        for (String hit : DiffRules.disabledTests(Ctx.cfg, added)) {
+            if (!seen(hitLine(hit), l -> DiffRules.containsDisabled(Ctx.cfg, withoutBuiltInSwitches(l)))) continue;
             switchedOff(hitPath(hit), hitLine(hit));
         }
     }
@@ -1614,17 +1614,10 @@ public final class Integrity {
                     + "paths:\n  test: [\"**/src/test/**\", \"**/*.test.*\", \"**/*.spec.*\", \"**/__tests__/**\", \"**/test/**\", \"**/tests/**\"]\n");
 
     private void secrets() {
-        List<String> hits;
-        sdlc.core.Config own = sdlc.core.Ctx.cfg;
-        try {
-            boolean configured = sdlc.core.Trusted.inCi()
-                    ? sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) && sdlc.core.Trusted.config(sdlc.core.Trusted.baseRef()) != null
-                    : java.nio.file.Files.isRegularFile(sdlc.core.Ctx.root.resolve(".agent/sdlc.yml"));
-            if (!configured) sdlc.core.Ctx.cfg = EVERY_LANGUAGE;
-            hits = Checks.secrets(added);
-        } finally {
-            sdlc.core.Ctx.cfg = own;
-        }
+        boolean configured = sdlc.core.Trusted.inCi()
+                ? sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) && sdlc.core.Trusted.config(sdlc.core.Trusted.baseRef()) != null
+                : java.nio.file.Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"));
+        List<String> hits = DiffRules.secrets(configured ? Ctx.cfg : EVERY_LANGUAGE, added);
         for (String hit : hits) {
             if (GENERATED.matcher(hitPath(hit)).matches()) note("possible secret in a generated file", hitPath(hit), hitLine(hit));
             else problem("possible secret", hitPath(hit), hitLine(hit));
