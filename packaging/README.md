@@ -1,4 +1,41 @@
-# Packaging: the sdlc tool without a JDK
+# Packaging
+
+## Local trial
+
+For a first evaluation, build the [standalone pilot](pilot/START.md) with
+`python3 packaging/pilot.py` from the repository root. This needs Python 3.10+,
+JDK 21+ and Git 2.30+. It runs the demo and writes `dist/sdlc-pilot.zip` with a
+matching SHA-256 file. Add `--bundle` for a platform ZIP with a local runtime.
+Build on the target OS with a full JDK and its matching jmods. If packaged separately,
+supply their directory with `--jmods /path/to/jmods`. Keep the runtime and its license files
+together. Rebuild when updating the JDK. The runtime launches the verifier. Java builds
+still need the project's own JDK. See the [team pilot guide](../docs/12-team-pilot.md).
+
+The pilot offers only `demo`, `scan` and `check`. Its policy for supplementary tests
+is local to that JAR. Use the full distribution for mandates, CI reports, history,
+coverage and the standard exit codes.
+
+## Guided team installer
+
+Build from a clean kit Git checkout using Python 3.10+ and a full JDK 17+ with
+support for Java 17 compilation.
+
+```sh
+python3 -I packaging/installer.py
+python3 -I tests/e2e/installer.py dist/sdlc-init.jar
+```
+
+Give colleagues `dist/sdlc-team.zip` and its SHA-256 file. The ZIP includes the
+[quick start](init/START.md), launchers, the team guides, license and the installer.
+The same installer is available separately as `dist/sdlc-init.jar`. Keep it outside
+the target project. It uses the current checkout's tracked template files. Review the
+kit source before distribution. Python is used only to build and test the package.
+
+The installer runs from the target project root. A full JDK remains necessary for
+the installed source launcher and Git hooks. The local pilot has its own runtime option.
+The installer never commits or publishes a team's configuration.
+
+## Full tool without a JDK
 
 Two ways to run the tool with no Java installed and nothing copied into your repository:
 

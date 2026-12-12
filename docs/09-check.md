@@ -1,5 +1,10 @@
 # 9. `sdlc check`: the change in front of you
 
+This page describes the full CLI. The [standalone pilot](../packaging/pilot/START.md)
+uses the same test observations with its own local reporting policy. In particular,
+a passing boundary test beside a test that catches the change is advisory in the pilot.
+The standard check and mandate keep the stricter rule below.
+
 `sdlc check` needs no configuration, no account and no tracker. It works in any git repository,
 with or without the rest of the kit, and it writes nothing to your working tree or index (but for
 Vitest's own cache in the ignored `node_modules`: see [Which tests it can run](#which-tests-it-can-run)).

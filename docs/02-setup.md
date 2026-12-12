@@ -1,25 +1,81 @@
 # 2. Setup
 
-One person does steps 1-6 and 9 once per repository (about an hour, plus waiting for tokens and
-access). Every developer then does steps 2, 4, 6 and 8 on their own machine (15 minutes).
+Use this guide for the **full delivery workflow**. For one local change, start with
+[the standalone trial](../packaging/pilot/START.md) or [the full check](09-check.md).
+Neither requires copying the template or installing hooks.
+
+## Guided installation
+
+Extract **sdlc-team.zip** outside the project. Have a full JDK 17+ and Git 2.30+.
+Run the following in the target repository, using the path to your installer.
+
+```sh
+java -jar "/path/to/sdlc-team/sdlc-init.jar"
+```
+
+Choose **2** for the team workflow. The installer recognizes an existing team configuration.
+For the first installation, work on a clean dedicated branch. Gather the values from
+steps 3 and 5 first. Answers become shared configuration. For custom organization
+policies or existing hooks, use the manual instructions below to reconcile files.
+
+- Append `--plan` to review without installing. During a normal run type `files` to see
+  each path, `APPLY` to proceed, or press Enter at the confirmation to cancel.
+- The installer generates files in a temporary directory, compares them with your checkout
+  and refuses conflicting replacements. It can append missing setup entries to
+  `.gitignore` and `.gitattributes`. It sets the clone's Git hook path to `.githooks`.
+- If application stops midway, rerun on the same branch. Once the ignore rules
+  are in place, `.sdlc/init.pending` holds the owner and project settings during copying.
+  Review the regenerated plan. Any file that differs still requires manual reconciliation.
+  Cancelling during the initial questions saves no answers.
+- After local checks, complete **steps 4, 6 and 8**. Service checks run only if you
+  choose them. For a first installation, finish **step 9, then step 7**.
+  For multi-component work, also set the solution publishing space, parent and
+  approvers as described in [the multi-component guide](08-multi-component.md).
+
+## Manual installation
+
+| Who | Order | Ready when |
+| --- | --- | --- |
+| Repository owner, once | 1–6, 8, 9, then 7 | Kit and project profile are merged separately on the configured base. |
+| Developer joining a configured repository | 2, 4, 6, 8 | Doctor succeeds and your agent passes the hook test. |
+
+Allow about an hour for the first installation, plus access requests, and about
+15 minutes for a fresh clone of a configured repository.
 
 Examples use project key `PAY`, team `payments`, base branch `develop`.
 
-## Step 1. Copy the kit into your repository
+## Step 1. Check the target before copying
 
-```bash
-cp -r agent_sdlc_kit/template/. /path/to/your-repo/
+Start on a dedicated branch from a clean checkout. Check for existing hooks and
+configuration first. Run this from the target repository.
+
+```sh
+git status --short
+git config --get core.hooksPath
 ```
 
-Windows (PowerShell): `Copy-Item -Recurse -Force agent_sdlc_kit\template\* C:\path\to\your-repo\`
-(and the dot folders: `.agent`, `.githooks`, `.github`, `.vscode`).
+No output from the second command means Git uses its default hooks folder.
+Setup points this clone at `.githooks`. If your team already has hooks, agree
+how to retain them before setup. Review existing `AGENTS.md`, `.agent`, `.githooks`,
+`.github`, `.vscode` and agent-specific settings. Merge any overlapping instructions,
+CODEOWNERS, PR templates and settings by hand. Keep local credentials out of the copy.
 
-If your repository already has some of these files, merge instead of overwriting:
-`.github/copilot-instructions.md` (append yours below the kit's), `.github/CODEOWNERS` (add the
-kit's lines), `.github/pull_request_template.md`, `.vscode/settings.json` (merge the keys).
-`.github/workflows/sdlc-pr-report.yml` is the advisory report on a pull request: it runs no test
-until you set its image ([docs/05, 5.7](05-ci-jenkins-sonar.md#57-github-actions-the-advisory-report-on-a-pull-request));
-delete it if you do not want it.
+For a repository with no overlaps, copy the contents of a clean kit template, including
+dot folders. Replace the paths in the following examples.
+
+```bash
+git switch -c chore/PAY-1-agent-kit
+cp -R /path/to/agent_sdlc_kit/template/. .
+```
+
+In PowerShell, use `git switch -c chore/PAY-1-agent-kit` and then
+
+```powershell
+Get-ChildItem -Force C:\path\to\agent_sdlc_kit\template | Copy-Item -Destination . -Recurse
+```
+
+The [advisory PR report](05-ci-jenkins-sonar.md#57-github-actions-the-advisory-report-on-a-pull-request)
+is optional and stays inactive until configured.
 
 ## Step 2. Run setup
 
@@ -58,15 +114,16 @@ every setting and its default. The minimum:
 | `gates.botAccounts` | the account id of the bot user whose token the tool uses | the author of the `[sdlc-bot]` comments, once you have published something |
 | `delivery.baseBranch` | `develop` (or `main`) | |
 
-Then:
+Choose your agents under `tools` (step 8.6), then validate and regenerate their settings.
 
 ```bash
 java .agent/Sdlc.java config check
+java .agent/Sdlc.java config apply
 ```
 
 ## Step 4. Tokens in `.agent/local.env`
 
-`local.env` is git-ignored, and the hooks refuse every agent attempt to read it. Environment
+`local.env` is git-ignored, and hooks block direct agent reads. Code running under your account can still access it. Use narrowly scoped credentials. Environment
 variables with the same names win over the file (useful with a keyring or a secrets manager).
 
 **Use a bot user if you can.** Ask the Jira admin for a normal (non-admin) user such as
@@ -329,15 +386,18 @@ in an interactive session.
 ## Step 9. Commit the kit and protect the branches
 
 ```bash
-git switch -c chore/PAY-1-agent-kit
-git add -A
+git status --short
+git check-ignore .agent/local.env
+```
+
+Confirm the ignore check prints `.agent/local.env`. Review the changes on your installation branch, replace the placeholder team in CODEOWNERS, then stage only the intended files with `git add <paths>`.
+
+```bash
+git diff --cached --stat
 git commit -m "chore(PAY-1): add agent SDLC kit"
 git push -u origin HEAD
 ```
 
-Open the PR and merge it the normal way. Then, once:
-
-- `.github/CODEOWNERS`: replace `@your-org/tech-leads` with your tech-leads team.
-- Branch protection for `develop` and `main`, and PR builds in Jenkins: [docs/05](05-ci-jenkins-sonar.md).
+Open and merge the PR through your normal review. Configure [branch protection and Jenkins builds](05-ci-jenkins-sonar.md).
 
 Then do step 7 (the project profile). Done. [docs/04](04-daily-workflow.md) walks one story from ticket to merge.

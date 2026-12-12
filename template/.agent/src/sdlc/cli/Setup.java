@@ -74,11 +74,14 @@ public final class Setup {
         System.out.println("""
 
                 Next:
-                  1. Fill in .agent/local.env (tokens) and .agent/sdlc.yml (Jira, Confluence, CI)
-                  2. java .agent/Sdlc.java doctor          check every connection
-                  3. Open the folder in VS Code, run the hook test (docs/02-setup.md, step 8)
-                  4. In %s: /analyse   learn this codebase once
-                  5. Commit on a branch: git switch -c chore/<KEY>-agent-kit""".formatted(chats()));
+                  1. Set your tokens in .agent/local.env. Keep this file out of Git.
+                  2. On first installation, configure .agent/sdlc.yml, then run java .agent/Sdlc.java config apply
+                  3. Run java .agent/Sdlc.java doctor and test the hooks in each agent you use (setup guide, step 8).
+
+                First installation only:
+                  4. Review and merge the kit on its own branch. A missing project profile is expected until the next step.
+                  5. From the updated base, create a separate branch and run /analyse in %s.
+                  6. Review and merge the profile before starting /feature. Run doctor again.""".formatted(chats()));
         return self;
     }
 
@@ -305,7 +308,7 @@ public final class Setup {
                 return "token valid";
             });
         }
-        bad += line("project profile (" + Ctx.cfg.str("analyse.output") + ")", Files.exists(Ctx.root.resolve(Ctx.cfg.str("analyse.output"))), "run /analyse in " + chats() + " once");
+        bad += line("project profile (" + Ctx.cfg.str("analyse.output") + ")", Files.exists(Ctx.root.resolve(Ctx.cfg.str("analyse.output"))), "after merging the kit, run /analyse in " + chats() + " on a separate branch and merge the profile before /feature");
         System.out.println(bad == 0 ? "\nAll good." : "\n" + bad + " problem(s). See the troubleshooting guide.");
         return bad == 0 ? 0 : 1;
     }

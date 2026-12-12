@@ -29,6 +29,34 @@ jobs:
           java-version: '21'
       - name: Build the bundle
         run: sh packaging/build.sh
+      - name: Check the pilot runtime after extraction
+        shell: bash
+        run: |
+          # Exercise both module discovery paths without another runtime build.
+          options=()
+          if [ "$RUNNER_OS" = Linux ]; then options=(--jmods "$JAVA_HOME/jmods"); fi
+          python3 -I packaging/pilot.py --bundle "${options[@]}"
+          dest="$RUNNER_TEMP/extracted pilot"
+          unzip -q dist/sdlc-pilot-*.zip -d "$dest"
+          launchers=("$dest"/sdlc-pilot-*/sdlc-pilot)
+          "${launchers[0]}" demo
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.image
+        with:
+          node-version: '22'
+      - name: Exercise guided installation in disposable repositories
+        if: matrix.image
+        run: |
+          python3 -I packaging/installer.py
+          python3 -I tests/e2e/installer.py dist/sdlc-init.jar
+      - name: Compare the standalone pilot and the packaged CLI with real Vitest
+        if: matrix.image
+        run: |
+          rt="$RUNNER_TEMP/pilot-vitest"
+          mkdir -p "$rt"
+          cp tests/e2e/vitest-runtime/package*.json "$rt/"
+          (cd "$rt" && npm ci --ignore-scripts --no-audit --no-fund)
+          python3 -I tests/e2e/pilot.py "dist/${{ matrix.bundle }}/lib/sdlc.jar" "$rt/node_modules"
       - name: Build the image
         if: matrix.image
         run: docker build -f packaging/Dockerfile --build-arg SDLC_VERSION="$(cat dist/${{ matrix.bundle }}/VERSION)" -t sdlc:smoke .

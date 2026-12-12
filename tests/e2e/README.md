@@ -17,8 +17,9 @@ shell out of its environment, so the run stays in its temporary folder and talks
 ## What it does
 
 `run.py` starts `mock.py` on a free local port, runs `flow.py` against `template/` in a
-temporary folder, then stops the mock. Then it runs `conformance.py`, whose last line is
-`N/M conformance cases passed`.
+temporary folder, then stops the mock. At the same time, `conformance.py` replays up to four
+independent cases at once in separate repositories. Its report follows the flow in the log.
+Both processes must succeed.
 
 | File | Role |
 | --- | --- |
@@ -32,7 +33,7 @@ temporary folder, then stops the mock. Then it runs `conformance.py`, whose last
 | `multi.py` | the multi-component checks (scoping eval, catalog, solution design, stories, contracts, locks, hold-outs), run by `flow.py` in its namespace |
 | `prreport.py` | `sdlc check --pr-report` as CI runs it: the tool's classes from outside the checkout, the base from the event, a pull request that edits `sdlc.yml` and the tool in the checkout. Run by `flow.py` in its namespace; by hand `python3 -I tests/e2e/prreport.py BUILD WORKDIR` |
 | `attacks.py` | the three local attacks on `sdlc check --pr-report` (an edited `sdlc.yml`, an edited tool, a changed base branch name), each against its honest twin, with the report step of the installed workflow, real Docker and the kit's image named by its digest: `python3 -I tests/e2e/attacks.py --build REPO WORKDIR` (or `--image IMAGE`). Not part of `run.py`; `sh verify/run.sh package` runs it ([docs/11](../../docs/11-verification.md#the-attacks-on-the-report-on-a-pull-request)) |
-| `conformance.py` | replays the conformance cases of [spec/conformance](../../spec/conformance/README.md) against `sdlc check --mandate`: `run.py` runs it after the flow for the cases that run no test; `sh verify/run.sh real` runs it with `--runs` for the cases that run tests (below) |
+| `conformance.py` | replays the conformance cases of [spec/conformance](../../spec/conformance/README.md) against `sdlc check --mandate`: `run.py` runs it alongside the flow for the cases that run no test; `sh verify/run.sh real` runs it with `--runs` for the cases that run tests (below) |
 | `run.py` | starts and stops everything |
 | `live.py` | the same tool against a real Jira and Confluence test project. Not part of `run.py`; `sh verify/run.sh live` runs it ([below](#the-live-run)) |
 
@@ -48,6 +49,28 @@ It also replays the spellings that once got past the guard, and must stay refuse
 escaped and decoded secret paths, `-DskipTests` through a wrapper shell or `MAVEN_OPTS`, git
 settings that run a program, `gh pr new`, `gh pr review -a`, `cd` followed by a relative path,
 a symbolic link in the drafts folder, patches and archives, and scripts nobody reviewed.
+
+## JavaScript pilot compatibility
+
+Run the pilot against temporary Git repositories with Node 22 and an existing set of test
+packages. The suite accepts either the extracted launcher or the portable JAR. Use a
+separate npm prefix for fixtures. The following versions reproduce the Linux examples.
+
+```sh
+rt=$(mktemp -d)
+npm install --prefix "$rt" --no-save --ignore-scripts --no-audit --no-fund \
+  jest@30.2.0 vitest@3.2.4 vue@3.5.22 @angular/core@20.3.0 \
+  react@19.2.0 react-dom@19.2.0 next@16.0.10
+python3 -I packaging/pilot.py --bundle
+unzip dist/sdlc-pilot-linux-x64.zip -d "$rt"
+python3 -I tests/e2e/pilot_js.py "$rt/sdlc-pilot-linux-x64/sdlc-pilot" "$rt/node_modules"
+```
+
+For Jest 29, use a fresh fixture folder and substitute jest@29.7.0. The suite exercises
+Node URL parsing, a Next.js TypeScript route using next/jest, React JSX rendering, Vue
+computed values and Angular signals. It also checks retries, missing imports, disabled
+tests and runner selection in packages using both Jest and Vitest. It covers unit tests.
+Browser interactions, framework CLI builds and type checking stay in the project suite.
 
 ## Real Vitest
 
@@ -93,7 +116,7 @@ python3 tests/e2e/gradle.py BUILD WORKDIR [--show] [--only NAME]
 ## Conformance cases that run tests
 
 The conformance cases whose `runTests` is `true` hold a small Maven, Gradle or Vitest project,
-and are not part of `run.py`: `sh verify/run.sh real` replays them after `maven.py`, `gradle.py`
+and run separately from `run.py`. The real layer replays them after `maven.py`, `gradle.py`
 and `vitest.py`, with the same Maven (`mvn` on the PATH, or the pinned container with the layer's
 Maven repository), the same Gradle (`gradle` on the PATH, or the pinned Gradle 9.9.2 container
 with the Gradle user home of `gradle.py`) and the same Vitest (`vitest-runtime/`). By hand:
@@ -161,8 +184,9 @@ What to know before you run it:
 
 ## When to run it
 
-After any change in `template/.agent/src`. The flow runs the self test too (in `setup` and at
-the end), so this one command covers both. CI runs it on every push and pull request
+After any change in `template/.agent/src`. The flow checks the quick self tests during
+`setup`. Run `sh verify/run.sh selftest` for the full suite and coverage. CI runs the flow
+on every push to main and every pull request
 (`.github/workflows/selftest.yml`).
 
 Add a check to `flow.py` when you add a rule that needs the whole flow to prove (a gate, a

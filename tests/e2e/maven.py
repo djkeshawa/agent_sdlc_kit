@@ -148,6 +148,16 @@ def rmtree(path):
     shutil.rmtree(path, onerror=again)
 
 
+# These pairs check different parts of the same report. Keep them in one
+# shard and share a run only while every input to the build still matches.
+SHARED = {
+    "qe-made-abstract-nested-idle": "made-abstract-nested-idle",
+    "qe-nested-fails-heir-in-change": "abstract-nested-fails",
+    "qe-nested-mid": "abstract-nested-mid",
+    "qe-wrapper": "wrapper",
+}
+
+
 class Part:
     """The shapes of part K of N, by their names: it stands where the set of --only stands. A shape and the checks that read it
     go by one name, so they fall in one part. The checks on the hang shapes that name no shape run in part 0."""
@@ -157,7 +167,7 @@ class Part:
         self.k, self.n = k, n
 
     def __contains__(self, name):
-        return zlib.crc32(name.encode()) % self.n == self.k
+        return zlib.crc32(SHARED.get(name, name).encode()) % self.n == self.k
 
     def __iter__(self):
         return iter(["hang"] if self.k == 0 else [])
@@ -197,6 +207,8 @@ def main():
         else:
             (d / f).write_text(t)
 
+    reports = {}
+
     def shape(name, base, change, surefire="", runs="1", pom=None, more_env=None, args=(), forced=(), links=None, timeout=None, ignore="target/\nout/\n"):
         """base and change: per file its text (or bytes); None in change deletes the file. Returns None when --only names another shape,
         else the exit code, the report from its tests to the lines of the change (or to Not checked), and the whole output.
@@ -204,11 +216,18 @@ def main():
         links: files of base that are symbolic links, with where each points. ignore: the text of .gitignore."""
         if only and name not in only:
             return None
+        project = pom or POM % surefire
+        inputs = (base, change, project, runs, more_env, args, forced, links, timeout, ignore)
+        source = SHARED.get(name)
+        if not both and source in reports and reports[source][0] == inputs:
+            if show:
+                print("=== %s uses the report of %s" % (name, source), flush=True)
+            return reports[source][1]
         d = work / name
         if d.exists():
             shutil.rmtree(d)
         d.mkdir(parents=True)
-        (d / "pom.xml").write_text(pom or POM % surefire)
+        (d / "pom.xml").write_text(project)
         (d / ".gitignore").write_text(ignore)
         for f, t in base.items():
             put(d, f, t)
@@ -242,7 +261,10 @@ def main():
             check("real maven: %s: the exit code is the same with and without the measurement of the lines" % name, plain == code, "exit %d with, %d without" % (code, plain))
             check("real maven: %s: the report before the lines of the change is the same with and without their measurement" % name,
                   end >= 0 and out[:end] == plain_out[:plain_end], "with:\n%s\nwithout:\n%s" % (out, plain_out))
-        return code, out[out.find("Tests this change adds or edits"):end].rstrip(), out
+        report = code, out[out.find("Tests this change adds or edits"):end].rstrip(), out
+        if name in SHARED.values():
+            reports[name] = inputs, report
+        return report
 
     def modules(name, main0, main1, test0, test1):
         """A parent project with one module, core: the test file is in the module, the build starts at the parent."""

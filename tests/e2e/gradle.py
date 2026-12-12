@@ -143,7 +143,13 @@ def main():
 
     def probe(*a, timeout=900, env_more=None):
         e = dict(env, **(env_more or {}))
-        r = subprocess.run(java + ["-cp", str(build), str(work / "probe" / "Probe.java"), *a], cwd=work, capture_output=True, text=True, env=e, timeout=timeout)
+        # Compile the driver once per fresh work folder. Each call still starts
+        # a new JVM and the same real Gradle build as before.
+        driver = work / "probe"
+        if not (driver / "Probe.class").is_file():
+            subprocess.run(java + ["-m", "jdk.compiler/com.sun.tools.javac.Main", "-cp", str(build), str(driver / "Probe.java")],
+                           cwd=work, env=env, timeout=300, check=True)
+        r = subprocess.run(java + ["-cp", os.pathsep.join((str(driver), str(build))), "Probe", *a], cwd=work, capture_output=True, text=True, env=e, timeout=timeout)
         if show:
             print("=== probe %s\n%s%s" % (" ".join(a), r.stdout, r.stderr), flush=True)
         return r.stdout.strip() if r.returncode == 0 else "probe failed (exit %d): %s" % (r.returncode, (r.stdout + r.stderr).strip()[-2000:])

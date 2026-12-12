@@ -4,7 +4,7 @@
     python3 tests/e2e/run.py            (from the kit's root; Linux or macOS)
 
 It starts the mock services (mock.py) on a free local port, runs the whole flow (flow.py)
-against ../../template in a temporary folder, stops the mock and removes the folder. Then it
+against ../../template in a temporary folder, stops the mock and removes the folder. In parallel it
 replays the conformance cases of spec/conformance (conformance.py) against the same template.
 Options: --keep leaves the test project in place and prints where it is; --template DIR tests
 another copy of the template. Needs a JDK 17+, git and Python 3. Exit code 0 = every check passed."""
@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -52,6 +53,21 @@ def main():
     if not (template / ".agent" / "Sdlc.java").is_file():
         sys.exit("no template at %s" % template)
 
+    # Independent scratch repositories. Buffer the smaller report to keep the
+    # flow visible as it runs and the two summaries in their usual order.
+    command = [sys.executable, str(HERE / "conformance.py"), "--template", str(template)]
+    if args.keep:
+        command.append("--keep")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        cases = pool.submit(subprocess.run, command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        code = run_flow(template, args.keep)
+        report = cases.result()
+    print(flush=True)
+    sys.stdout.buffer.write(report.stdout)
+    sys.exit(code or report.returncode)
+
+
+def run_flow(template, keep):
     port = free_port()
     work = Path(tempfile.mkdtemp(prefix="sdlc-e2e-"))
     mock = subprocess.Popen([sys.executable, str(HERE / "mock.py"), str(port)])
@@ -65,13 +81,12 @@ def main():
             mock.wait(timeout=10)
         except subprocess.TimeoutExpired:
             mock.kill()
-    if args.keep or code != 0:
+            mock.wait()
+    if keep or code != 0:
         print("test project kept at %s" % (work / "run" / "payments"))
     else:
         shutil.rmtree(work, ignore_errors=True)
-    print(flush=True)
-    cases = subprocess.run([sys.executable, str(HERE / "conformance.py"), "--template", str(template)] + (["--keep"] if args.keep else [])).returncode
-    sys.exit(code or cases)
+    return code
 
 
 if __name__ == "__main__":
