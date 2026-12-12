@@ -52,51 +52,59 @@ public final class Main {
     private static final String USAGE = """
             usage: java .agent/Sdlc.java <command>      (fast: sh .agent/bin/sdlc | .agent\\bin\\sdlc.cmd)
 
+            Check one change locally
+            check [--base REF] [--runs N] [--timeout S] [--no-run] [--no-lines]   the change in front of you, nothing to configure: its tests before and after it
+            check --since 30d [--max N]          replay the check over recent commits
+            check --stop-hook                    report blocking findings once to an agent at Stop
+
+            Verify an agreed plan
+            mandate draft <ID>                   finish a drafted mandate (version, id, locked tests' blob ids) and check it; never approves
+            mandate check|show <ID>              what one change may do (docs/mandates/<ID>.json): is it valid | print it as a card
+            mandate list                         every mandate in docs/mandates, valid or not
+            check --mandate <ID>                 the change against its mandate: inside it or not, and what is known
+
+            Set up the team workflow
             setup                                one-time per clone: git hooks, ignores, MCP config, self test
             doctor | selftest | config check     check tools and connections | built-in tests | validate sdlc.yml
             config apply                         write agent models into .github/agents, regenerate .vscode/mcp.json
-            status                               branch, story, task, scope, loops, PR gate
+            upgrade --from <kit> [--version V] [--check]   pin this repo's kit to a version (a human runs it)
             analyse                              collect repository facts for /analyse
 
+            Deliver and review a story
+            status                               branch, story, task, scope, loops, PR gate
             docs find|pull <KEY>                 one pager, HLD, test design, LLDs (this and other teams) in Confluence
             docs publish <KEY> test-design|lld|solution --file <draft.md>
             approval line|check <KEY> test-design|lld|solution
             mindmap --file <test-design.md> [--out mindmap.png]
-            repos sync                           local read-only copies of related repositories
-
             tasks create|list <STORY>            Jira sub-tasks from the approved LLD's work breakdown
             task start <TASK> | task finish      scope edits to the task, move Jira
-            check [--base REF] [--runs N] [--timeout S] [--no-run] [--no-lines]   the change in front of you, nothing to configure: its tests before and after it
-            check --mandate <ID>                 the change against its mandate: inside it or not, and what is known
-            check --pr-report [--mandate <ID>] [--reports DIR] [--out FILE]   in CI: an advisory report on a pull request; runs nothing of it
-                  [--pull FILE --reviews FILE [--events FILE] [--commits FILE]]   the host's files: whether a review approved the mandate
-            check --since 30d [--max N]          the same, replayed over the recent commits of this branch
-            check --landed [--records DIR] [--since COMMIT] [--max N] [--out FILE]   in CI: each commit that landed on the base branch, against the records of verdicts
-            check --stop-hook                    for an agent's Stop hook: keeps the agent working while a new test proves nothing
-            mandate check|show <ID>              what one change may do (docs/mandates/<ID>.json): is it valid | print it as a card
-            mandate draft <ID>                   finish a drafted mandate (version, id, locked tests' blob ids) and check it; never approves
-            mandate list                         every mandate in docs/mandates, valid or not
             verify | trace [<STORY>] | check-pr [--title "..."] [--story KEY]
             review record <TASK|STORY> --file <report> | qa record [<STORY>] --file <report>
             ci status|failures|wait [--pr N]     read the PR's Jenkins and SonarQube results
             sync [<STORY>]                       move Jira tickets to match the work
             retro [<STORY>] [--comment]          mistakes found and fixed, loops, hook refusals
 
+            Report on pull requests and merges in CI
+            check --pr-report [--mandate <ID>] [--reports DIR] [--out FILE]   in CI: an advisory report on a pull request; runs nothing of it
+                  [--pull FILE --reviews FILE [--events FILE] [--commits FILE]]   the host's files: whether a review approved the mandate
+            check --landed [--records DIR] [--since COMMIT] [--max N] [--out FILE]   in CI: each commit that landed on the base branch, against the records of verdicts
+
+            Work with Jira and Confluence
             jira get <KEY> [--comments N] | jira search "<JQL>" | jira comment <KEY> --file F | --text T
             jira transitions <KEY> | jira transition <KEY> "<Status>" | jira link <KEY> <URL>
             confluence get <PAGE_ID> [--storage]  (--storage: raw page markup)
 
+            Coordinate repositories and acceptance tests
+            repos sync                           local read-only copies of related repositories
             catalog check|sync|graph            this repo's catalog-info.yaml | copy related repos' catalogs | page for agents
             catalog scan [--write]               dependencies found in this repo's code (HTTP calls, topics, queues, config)
             catalog cochange <EPIC>... [--min 2] components that changed together per epic (gh); hidden coupling
             catalog import-traces --file <json>  service calls seen by tracing (Jaeger dependencies or [{from,to,calls}])
-            upgrade --from <kit> [--version V] [--check]   pin this repo's kit to a version (a human runs it)
             stories create <EPIC>                one Jira story per component of the approved solution design
             feature status <EPIC>                solution approval, stories, LLDs and slices of a cross-component feature
             classify <KEY>                       lowest delivery lane the facts allow (lanes.enabled)
             tests lock <STORY> [--paths g1,g2]   QE: lock acceptance tests (drafts/acceptance and/or paths) | tests status [<STORY>]
             holdout status [<STORY>] [--build N] results of QE's hold-out scenarios (ids, titles, pass/fail only)
-
             eval collect <EPIC>...               scoping eval: case input + ground truth from commits per Jira key (gh)
             eval score [--runs r1,r2]            score agent answers in .sdlc/eval/inbox/<run>/ against the truth
             """;

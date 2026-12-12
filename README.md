@@ -1,13 +1,51 @@
 # Agentic SDLC kit
 
-A ready-to-copy setup that lets coding agents (GitHub Copilot, Claude Code or Codex) deliver Jira stories in a Java (or
-Node) repository **inside guardrails**. QE and developers design in Confluence, humans approve
-each design in Jira, agents can only edit the files the approved design allows, tests come
-first, a second agent reviews blind, and your existing Jenkins + SonarQube + GitHub branch
-protection refuse anything that slipped through. Humans approve designs and merge pull
-requests. Agents never do.
+Find out whether a change's tests would catch a missing fix. For teams using coding
+agents, the kit also checks agreed scope and coordinates work from design to review.
 
-## The flow in one picture
+## Choose the job you need
+
+| Your question | Start here | What you get |
+| --- | --- | --- |
+| Would these tests catch the bug? | [Local check](docs/09-check.md) or the trial below | Changed tests run against both versions, with findings for missing, skipped or inconclusive tests. No tracker required. |
+| Did the change stay within the agreed plan? | [Mandates](docs/10-mandate.md) | A person records the intended scope and tests to preserve. The report separates scope from test evidence. |
+| How does our team deliver an approved story? | [Team setup](docs/02-setup.md) and [daily workflow](docs/04-daily-workflow.md) | Jira and Confluence approvals, scoped tasks, a second review, QA and CI for Copilot, Claude Code or Codex. |
+
+## Try one change
+
+**Received a pilot ZIP?** Extract it outside your project and follow
+[START.md](packaging/pilot/START.md). With Java 21+ and Git 2.30+, run this inside the extracted folder.
+
+```sh
+java -jar sdlc-pilot.jar demo
+```
+
+The offline demo disables a test in a temporary repository, detects it, then restores
+it. For your own trusted checkout, run the following from the project directory.
+Replace the JAR path and use your own target branch or `HEAD` for uncommitted work.
+
+```sh
+java -jar /path/to/sdlc-pilot.jar scan origin/main
+java -jar /path/to/sdlc-pilot.jar check origin/main
+```
+
+**Scan** reads a diff without running the build. **Check** also runs changed tests
+through Maven Surefire, Gradle or Vitest. Git filters and builds run with your local
+permissions. Keep your normal test suite and human review.
+
+The pilot keeps a passing boundary test as a note when another assertion in the same
+file catches the change. The [full CLI](packaging/README.md) keeps its stricter
+policy and additional reports. To prepare a ZIP from source, run `python3 packaging/pilot.py`
+with Python 3.10+ and JDK 21+. See [how to run a team pilot](docs/12-team-pilot.md).
+
+## What the kit can enforce
+
+Local hooks catch common mistakes. A program running as the developer retains the
+developer's permissions. The standard CI check has no local task state to verify
+task paths. The separate PR report is advisory. Keep branch protection, required
+CI checks and human approval in place. See [the limits](docs/06-guardrails-reference.md#limits---be-honest-with-your-team).
+
+## Team delivery from design to merge
 
 ```
 Jira story (product owner) + one pager / HLD in Confluence
@@ -33,12 +71,14 @@ team's design held to its slice of the solution. [docs/08](docs/08-multi-compone
 Read [docs/00-how-it-works.md](docs/00-how-it-works.md) for the agents, the gates and the four
 guardrail layers.
 
-## What is in this folder
+<details>
+<summary>Repository and template contents</summary>
+
 
 ```
 agent_sdlc_kit/
 ├── README.md                      <- you are here
-├── docs/                          <- the guide (read in order)
+├── docs/                          <- guides by job
 ├── snippets/
 │   ├── pom-quality-plugins.xml    <- JaCoCo, Spotless, SpotBugs, enforcer, failsafe for your pom.xml
 │   ├── ArchitectureRulesTest.java <- ArchUnit rules (layers, no field injection, ...)
@@ -50,10 +90,10 @@ agent_sdlc_kit/
     ├── .agent/
     │   ├── sdlc.yml               <- the ONE file you configure
     │   ├── Sdlc.java              <- java .agent/Sdlc.java <command>  (JDK 17+, no build step)
-    │   ├── src/sdlc/              <- the tool, in layers: util, core, guard, workflow, integrations, cli, selftest
+    │   ├── src/sdlc/              <- the tool, in layers: util, core, check, mandate, guard, workflow, integrations, cli, selftest
     │   ├── bin/sdlc, sdlc.cmd     <- fast launchers for hooks
     │   ├── templates/             <- test design, LLD, project profile, solution design, catalog-info.yaml
-    │   └── local.env.example      <- your tokens go in local.env (git-ignored, agents can't read it)
+    │   └── local.env.example      <- your tokens go in local.env (git-ignored, use scoped credentials)
     ├── .githooks/                 <- pre-commit, commit-msg, pre-push
     ├── .github/
     │   ├── copilot-instructions.md, instructions/   <- rules every agent reads
@@ -68,6 +108,8 @@ agent_sdlc_kit/
     │   ├── CODEOWNERS, pull_request_template.md
     └── .vscode/settings.json, extensions.json
 ```
+
+</details>
 
 ## The guide
 
@@ -85,26 +127,19 @@ agent_sdlc_kit/
 | 9 | [`sdlc check`](docs/09-check.md) - the change in front of you, with nothing to configure: do its own tests notice it? | 10 min |
 | 10 | [Mandates](docs/10-mandate.md) - say what a change may do, approve it without the diff, check the change against it | 10 min |
 | 11 | [How the kit itself is verified](docs/11-verification.md) - for people who change the kit: the layers of checks and `sh verify/run.sh` | 5 min |
+| 12 | [Team pilot](docs/12-team-pilot.md) - handoff, feedback and adoption decision | pilot lead |
 
-## Quick start (if you already know the tools)
+## Installing the full workflow
 
-```bash
-cp -r agent_sdlc_kit/template/. /path/to/your-repo/
-cd /path/to/your-repo
-java .agent/Sdlc.java setup          # git hooks, ignores, MCP config, quick self test (seconds)
-# edit .agent/sdlc.yml (Jira, Confluence, CI) and .agent/local.env (tokens), then:
-java .agent/Sdlc.java doctor
-git switch -c chore/PROJ-1-agent-kit && git add -A && git commit -m "chore(PROJ-1): add agent kit"
-```
-
-Open a pull request for that branch and merge it. Then in Copilot Chat, Claude Code or Codex:
-`/analyse` once, on a branch of its own (`git switch -c chore/PROJ-1-project-profile origin/develop`),
-and merge that too: `/feature` cuts each story branch from the base branch, so a story started
-before these two merges has no kit or no profile. After that, per story: `/test-design`,
-`/design`, `/feature`. For Claude Code or Codex, set `tools: [copilot, claude, codex]` in
-`sdlc.yml` and run `java .agent/Sdlc.java config apply` first. Do the hook test in [docs/02-setup.md](docs/02-setup.md#step-8-the-hook-test) once.
+Follow the [setup checklist](docs/02-setup.md) before copying any files. Existing
+hooks, editor settings and repository instructions need to be reconciled. Merge
+the configured kit first, then create and merge the project profile with `/analyse`
+on a separate branch. Start `/test-design`, `/design` and `/feature` once both are on the base.
 
 ## What was tested
+
+<details>
+<summary>Full kit verification and earlier live trials</summary>
 
 - **Self test:** `java .agent/Sdlc.java selftest` - about 4,500 checks of the shell, file, MCP, git,
   secret, scope, gate and parsing rules, and of the multi-component additions (catalog, scans,
@@ -119,7 +154,7 @@ before these two merges has no kit or no profile. After that, per story: `/test-
   solution design publish and approval, one story per component, solution slice, feature
   status, locked acceptance tests (agent edit, pre-commit, verify, check-pr), a contract change
   without a recorded lane, hold-out results without their inputs, co-change, trace import and
-  kit upgrade. This test is in the repository: `python3 tests/e2e/run.py` (220 checks, needs only a JDK, git and Python 3; see [tests/e2e](tests/e2e/README.md)).
+  kit upgrade. This test is in the repository: `python3 tests/e2e/run.py` (needs only a JDK, git and Python 3; see [tests/e2e](tests/e2e/README.md)).
 - **Full flow against real services** (November 2026): Jira Cloud through the API gateway
   with a scoped bot token, Confluence Cloud on a second site, a private GitHub repository, a
   Jenkins LTS in Docker and SonarQube Cloud. Two human approvals posted in Jira, two Jira
@@ -156,6 +191,8 @@ before these two merges has no kit or no profile. After that, per story: `/test-
 Not tested: Jira/Confluence Data Center, a Windows machine, GitHub Enterprise Server, and a
 live VS Code + Copilot session (its hooks were driven with the payloads VS Code and the Copilot
 CLI send). Do the 10-minute hook test in docs/02 on your machine, with every tool you use.
+
+</details>
 
 ## License
 

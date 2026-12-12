@@ -158,6 +158,8 @@ yml += "\nbuild:\n  verify: sh build.sh\n"
 # setup runs the self tests, which take more than ten minutes on a slow runner
 code, out = run("java", ".agent/Sdlc.java", "setup", timeout=1800)
 check("setup (hooks path, ignores, local.env, self test)", code == 0 and "SELFTEST PASSED" in out, out)
+check("setup describes the kit merge, separate profile and first story in order",
+      0 <= out.find("merge the kit") < out.find("separate branch and run /analyse") < out.find("merge the profile before starting /feature"), out)
 check("setup set core.hooksPath", git("config", "core.hooksPath")[1].strip() == ".githooks")
 write(".agent/local.env", "JIRA_USER=bot@acme.test\nJIRA_TOKEN=jira-test-token\nJENKINS_USER=dev\nJENKINS_TOKEN=jenkins-test-token\nSONAR_TOKEN=sonar-test-token\n")
 code, out = sdlc("config", "check")
