@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import sdlc.core.Trusted;
 import sdlc.util.Proc;
 
 /** Trusted local replay only. A process reports one observation for the whole file. */
@@ -42,7 +43,10 @@ final class Standalone implements Runner {
         Path file = checkout.resolve(path);
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return false;
         try (var paths = Files.walk(checkout)) {
-            if (paths.skip(1).anyMatch(p -> Files.isSymbolicLink(p) || BUILD.matcher(p.getFileName().toString()).matches())) return false;
+            if (paths.skip(1).anyMatch(p -> {
+                Path name = p.getFileName();
+                return name == null || Files.isSymbolicLink(p) || BUILD.matcher(name.toString()).matches();
+            })) return false;
             String text = Files.readString(file);
             return JAVA.matcher(path).matches() ? MAIN.matcher(text).find() && !PACKAGE.matcher(text).find()
                     : ASSERT.matcher(text).find();
@@ -68,7 +72,8 @@ final class Standalone implements Runner {
     }
 
     private static String tool(String name) {
-        String home = System.getenv("JAVA_HOME");
+        // The kit may run from a bundled runtime. Use the project JDK selected outside the checkout.
+        String home = Trusted.env.apply("JAVA_HOME");
         return home == null || home.isBlank() ? name : Path.of(home).toAbsolutePath().resolve("bin")
                 .resolve(name + (Proc.WINDOWS ? ".exe" : "")).toString();
     }

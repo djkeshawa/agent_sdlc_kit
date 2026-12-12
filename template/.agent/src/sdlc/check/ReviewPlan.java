@@ -128,15 +128,22 @@ record ReviewPlan(List<Requirement> requirements) {
         return true;
     }
 
-    private static Path regular(Path path, String label) throws IOException {
-        Path absolute = path.toAbsolutePath();
+    // Check the supplied path components before normalization can remove a link followed by "..".
+    static boolean linkFree(Path absolute) {
         Path at = absolute.getRoot();
+        if (at == null) return false;
         for (Path part : absolute) {
             at = at.resolve(part);
-            if (Files.isSymbolicLink(at)) throw invalid(label + " must not use symbolic links");
+            if (Files.isSymbolicLink(at)) return false;
         }
-        if (!Files.isRegularFile(at, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
-        return at.normalize();
+        return true;
+    }
+
+    private static Path regular(Path path, String label) throws IOException {
+        Path absolute = path.toAbsolutePath();
+        if (!linkFree(absolute)) throw invalid(label + " must not use symbolic links");
+        if (!Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
+        return absolute.normalize();
     }
 
     private static String read(Path path, int limit) throws IOException {

@@ -69,6 +69,8 @@ assert.equal(require('./value.cjs'), 2);
     run(opt, 0, "EVIDENCE | 2 test files")
     assert Path(env["MARK"]).is_file()
     run(full, 0, "2 fail before")
+    run(full, 0, "2 fail before", JAVA_HOME="")
+    run(full, 0, "cannot start javac", JAVA_HOME=str(work / "missing-jdk"))
     assert before == {p.name: p.read_bytes() for p in repo.iterdir() if p.is_file()}
     assert head == run(["git", "rev-parse", "HEAD"])
     assert not run(["git", "diff", "--cached", "--name-only"])

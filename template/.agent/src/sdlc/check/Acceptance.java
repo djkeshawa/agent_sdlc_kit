@@ -37,14 +37,7 @@ final class Acceptance {
         try {
             Path path = Path.of(folder);
             if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw new UsageException("Expected an acceptance directory without a link: " + folder);
-            if (reviewPlan != null) {
-                Path absolute = path.toAbsolutePath();
-                Path at = absolute.getRoot();
-                for (Path part : absolute) {
-                    at = at.resolve(part);
-                    if (Files.isSymbolicLink(at)) throw invalid(folder);
-                }
-            }
+            if (reviewPlan != null && !ReviewPlan.linkFree(path.toAbsolutePath())) throw invalid(folder);
             Path root = path.toRealPath(), project = Ctx.root.toRealPath();
             if (root.startsWith(project) || project.startsWith(root)) throw new UsageException("Keep the acceptance directory separate from the repository.");
             long bytes = 0;
