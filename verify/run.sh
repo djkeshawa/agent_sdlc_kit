@@ -128,13 +128,26 @@ pinned() {
 }
 
 # The compiled tool, with debug information, in $work/classes. Every warning is an error.
+# Reuse only a successful compile in this invocation, with the same paths and contents.
+compiled=
 build_classes() {
+  find "$repo/template/.agent/src" -name '*.java' > "$work/java.list" || return 1
+  printf '%s\n' "$repo/template/.agent/Sdlc.java" >> "$work/java.list"
+  key=
+  if git hash-object --no-filters --stdin-paths < "$work/java.list" > "$work/java.hashes"; then
+    key=$(cat "$work/java.list" "$work/java.hashes" | sum256)
+    if [ -n "$key" ] && [ "$compiled" = "$key" ] && [ -f "$work/classes/sdlc/Main.class" ]; then
+      echo "Using classes compiled earlier in this run"
+      return 0
+    fi
+  fi
+  compiled=
   rm -rf "$work/classes"
   mkdir -p "$work/classes"
   # an argument file, one quoted path per line: a path of the repository may hold a blank
-  { find "$repo/template/.agent/src" -name '*.java'; printf '%s\n' "$repo/template/.agent/Sdlc.java"; } \
-    | sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$/"/' > "$work/sources.txt"
+  sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$/"/' < "$work/java.list" > "$work/sources.txt"
   if "$java" -m jdk.compiler/com.sun.tools.javac.Main -Xlint:all -Werror -g -encoding UTF-8 -d "$work/classes" "@$work/sources.txt"; then
+    compiled=$key
     return 0
   fi
   # the compiler writes some classes before it fails: they must not be taken for the tool by a later layer
@@ -178,18 +191,23 @@ layer_lint() {
   # shell scripts: named .sh, or with a first line that names sh, bash, dash or ksh; Python the same way
   : > "$work/shell.txt"
   : > "$work/python.txt"
+  # Read shebangs in one process instead of starting head, tr and two greps per file.
   while IFS= read -r f; do
-    [ -f "$repo/$f" ] || continue
-    case $f in
-      *.sh|*.bash) echo "$f" >> "$work/shell.txt" ;;
-      *.py|*.pyw) echo "$f" >> "$work/python.txt" ;;
-      *)
-        first=$(head -n 1 "$repo/$f" 2>/dev/null | tr -d '\000\r')
-        if printf '%s\n' "$first" | grep -Eq '^#! *(/[^ ]*/)?(env +(-S +)?)?(ba|da|k)?sh( |$)'; then echo "$f" >> "$work/shell.txt"; fi
-        if printf '%s\n' "$first" | grep -Eq '^#! *(/[^ ]*/)?(env +(-S +)?)?python[0-9.]*( |$)'; then echo "$f" >> "$work/python.txt"; fi
-        ;;
-    esac
-  done < "$work/files.txt"
+    if [ -f "$repo/$f" ]; then printf '%s\n' "$f"; fi
+  done < "$work/files.txt" | LC_ALL=C awk -v repo="$repo" -v shell="$work/shell.txt" -v python="$work/python.txt" '
+    /\.(sh|bash)$/ { print > shell; next }
+    /\.pyw?$/ { print > python; next }
+    {
+      path = repo "/" $0
+      got = (getline first < path)
+      close(path)
+      if (got < 0) exit 1
+      if (!got) next
+      gsub(/\r/, "", first)
+      if (first ~ /^#! *(\/[^ ]*\/)?(env +(-S +)?)?(ba|da|k)?sh( |$)/) print > shell
+      if (first ~ /^#! *(\/[^ ]*\/)?(env +(-S +)?)?python[0-9.]*( |$)/) print > python
+    }
+  ' || { result lint FAIL "could not identify the scripts to lint"; return; }
 
   sc=$(pinned shellcheck shellcheck 2>> "$log")
   rc=$?
@@ -320,7 +338,15 @@ layer_selftest() {
 layer_e2e() {
   log=$logs/e2e.log
   command -v python3 >/dev/null 2>&1 || { result e2e "NOT RUN" "python3 is missing"; return; }
-  (cd "$repo" && python3 tests/e2e/run.py) > "$log" 2>&1
+  (
+    # When the real layer owns Vitest, the flow still checks the reporter in setup.
+    case " $layers " in
+      *" real "*) case " ${VERIFY_REAL_PARTS:-maven gradle vitest conformance} " in
+        *" vitest "*) unset SDLC_E2E_VITEST_NODE_MODULES ;;
+      esac ;;
+    esac
+    cd "$repo" && python3 tests/e2e/run.py
+  ) > "$log" 2>&1
   rc=$?
   line=$(grep -E '^[0-9]+/[0-9]+ checks passed$' "$log" | tail -1)
   got=${line%%/*}
@@ -448,7 +474,7 @@ layer_real() {
     */*) PATH=$(cd "$(dirname "$java")" && pwd):$PATH; export PATH ;;
   esac
   mvnpath=$PATH
-  if path=$(maven_path); then
+  if { asked maven || asked conformance; } && path=$(maven_path); then
     mvnpath=$path
     # with Maven in a container, maven.py checks that no container of this run outlives a run that was killed
     if command -v mvn >/dev/null 2>&1; then label=; else label="sdlc-verify=$work"; fi
@@ -462,7 +488,7 @@ layer_real() {
     not="$not maven(mvn on the PATH, or Docker running)"
   fi
   gradlebin=
-  if path=$(gradle_path); then
+  if { asked gradle || asked conformance; } && path=$(gradle_path); then
     # with Gradle in a container, gradle.py checks that no container of this run outlives a run that was killed, and runs the
     # check itself in one, where it can see every process
     if command -v gradle >/dev/null 2>&1; then label='' image='' home=''; else label="sdlc-verify=$work" image=$gradle_image home=$cache/gradle gradlebin=$work/gradle-bin; fi

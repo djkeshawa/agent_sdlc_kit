@@ -34,6 +34,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -724,29 +726,48 @@ def main():
         else:
             examples_ok = check_examples(tool, work)
             runners = {}
-        for folder in entries:
-            try:
-                if folder.is_symlink():
-                    raise Broken("a link, not a folder: a case holds plain files only")
-                case = read_case(folder, units)
-                if case["runTests"] and not runners[case["runner"]][0]:
-                    not_run.append(case["runner"])
-                    print("NOT RUN %s: its runner %s is not here: %s" % (folder.name, case["runner"], runners[case["runner"]][1]), flush=True)
-                    continue
-                diffs, said, out = replay(folder, case, work / "cases" / folder.name, tool, {k: v[0] for k, v in runners.items()})
-            except Broken as e:
-                print("FAIL %s: not a complete case: %s" % (folder.name, e), flush=True)
-                continue
-            except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
-                print("FAIL %s: %s" % (folder.name, str(e).replace("\n", "\n      ")), flush=True)
-                continue
-            if args.show:
-                print("    " + out.strip().replace("\n", "\n    "), flush=True)
-            if diffs:
-                print("FAIL %s: %s\n      %s" % (folder.name, "; ".join(diffs), out.strip().replace("\n", "\n      ")[:3000]), flush=True)
+        # Repositories are independent. Keep one queue per real tool so two builds
+        # never share a Gradle home or Maven repository at the same time.
+        with ExitStack() as pools:
+            if args.runs:
+                workers = {k: pools.enter_context(ThreadPoolExecutor(max_workers=1)) for k in runners}
             else:
-                passed += 1
-                print("PASS %s: %s" % (folder.name, said), flush=True)
+                workers = {None: pools.enter_context(ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)))}
+            paths = {k: v[0] for k, v in runners.items()}
+            pending = []
+            for folder in entries:
+                try:
+                    if folder.is_symlink():
+                        raise Broken("a link, not a folder: a case holds plain files only")
+                    case = read_case(folder, units)
+                    if case["runTests"] and not runners[case["runner"]][0]:
+                        not_run.append(case["runner"])
+                        print("NOT RUN %s: its runner %s is not here: %s" % (folder.name, case["runner"], runners[case["runner"]][1]), flush=True)
+                        continue
+                    future = workers[case.get("runner")].submit(replay, folder, case, work / "cases" / folder.name, tool, paths)
+                    pending.append((folder, future))
+                except Broken as e:
+                    print("FAIL %s: not a complete case: %s" % (folder.name, e), flush=True)
+                    continue
+                except OSError as e:
+                    print("FAIL %s: %s" % (folder.name, e), flush=True)
+            # Collect in case order so logs are reproducible across machines.
+            for folder, future in pending:
+                try:
+                    diffs, said, out = future.result()
+                except Broken as e:
+                    print("FAIL %s: not a complete case: %s" % (folder.name, e), flush=True)
+                    continue
+                except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
+                    print("FAIL %s: %s" % (folder.name, str(e).replace("\n", "\n      ")), flush=True)
+                    continue
+                if args.show:
+                    print("    " + out.strip().replace("\n", "\n    "), flush=True)
+                if diffs:
+                    print("FAIL %s: %s\n      %s" % (folder.name, "; ".join(diffs), out.strip().replace("\n", "\n      ")[:3000]), flush=True)
+                else:
+                    passed += 1
+                    print("PASS %s: %s" % (folder.name, said), flush=True)
     finally:
         if args.keep:
             print("the repositories of the cases are kept in %s" % (work / "cases"))
