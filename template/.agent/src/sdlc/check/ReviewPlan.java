@@ -28,9 +28,10 @@ record ReviewPlan(List<Requirement> requirements) {
     private static final int PLAN_BYTES = 65_536;
     private static final int SOURCE_BYTES = 1_000_000;
     private static final int EXTRA_TIMEOUT = 120;
-    private static final Set<String> ASSERTIONS = Set.of("AssertionError", "java.lang.AssertionError",
-            "org.opentest4j.AssertionFailedError", "org.opentest4j.MultipleFailuresError",
-            "org.junit.ComparisonFailure", "junit.framework.AssertionFailedError", "junit.framework.ComparisonFailure");
+    // An aggregate failure can contain runtime errors that these reports do not classify individually.
+    private static final Set<String> ASSERTIONS = Set.of("AssertionError", "java.lang.AssertionError", "org.opentest4j.AssertionFailedError",
+            "org.junit.ComparisonFailure", "org.junit.internal.ArrayComparisonFailure",
+            "junit.framework.AssertionFailedError", "junit.framework.ComparisonFailure");
 
     record Requirement(String id, String file, String name, Fault fault, long budgetMs) {}
 

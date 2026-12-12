@@ -75,10 +75,13 @@ public final class ReviewPlanTest {
         check(ReviewPlan.detection(r, clean, clean).equals("SURVIVED"), "unchanged suite survives");
         var failure = observed("limit", Status.FAILED, "AssertionError");
         check(ReviewPlan.detection(r, clean, new FileRun(List.of(failure, other), null)).equals("DETECTED"), "selected assertion detects");
+        Case junit4 = observed("limit", Status.FAILED, "org.junit.internal.ArrayComparisonFailure");
+        check(ReviewPlan.detection(r, clean, new FileRun(List.of(junit4, other), null)).equals("DETECTED"), "JUnit 4 array comparison detects");
         for (FileRun fault : List.of(
                 new FileRun(List.of(limit, observed("other", Status.FAILED, "AssertionError")), null),
                 new FileRun(List.of(failure, observed("other", Status.ERRORED, "TypeError")), null),
                 new FileRun(List.of(observed("limit", Status.FAILED, "Unknown"), other), null),
+                new FileRun(List.of(observed("limit", Status.FAILED, "org.opentest4j.MultipleFailuresError"), other), null),
                 new FileRun(List.of(failure), null),
                 FileRun.broken(Witness.DOES_NOT_COMPILE), FileRun.timedOut(1))) {
             check(ReviewPlan.detection(r, clean, fault).equals("INCONCLUSIVE"), "unrelated or missing result cannot detect");
