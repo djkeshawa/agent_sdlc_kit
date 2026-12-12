@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+home=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+exec java -jar "$home/sdlc-init.jar" "$@"

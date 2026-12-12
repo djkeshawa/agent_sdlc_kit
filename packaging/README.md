@@ -15,6 +15,26 @@ The pilot offers only `demo`, `scan` and `check`. Its policy for supplementary t
 is local to that JAR. Use the full distribution for mandates, CI reports, history,
 coverage and the standard exit codes.
 
+## Guided team installer
+
+Build from a clean kit Git checkout using Python 3.10+ and a full JDK 17+ with
+support for Java 17 compilation.
+
+```sh
+python3 -I packaging/installer.py
+python3 -I tests/e2e/installer.py dist/sdlc-init.jar
+```
+
+Give colleagues `dist/sdlc-team.zip` and its SHA-256 file. The ZIP includes the
+[quick start](init/START.md), launchers, the team guides, license and the installer.
+The same installer is available separately as `dist/sdlc-init.jar`. Keep it outside
+the target project. It uses the current checkout's tracked template files. Review the
+kit source before distribution. Python is used only to build and test the package.
+
+The installer runs from the target project root. A full JDK remains necessary for
+the installed source launcher and Git hooks. The local pilot has its own runtime option.
+The installer never commits or publishes a team's configuration.
+
 ## Full tool without a JDK
 
 Two ways to run the tool with no Java installed and nothing copied into your repository:

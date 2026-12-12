@@ -41,6 +41,11 @@ jobs:
         if: matrix.image
         with:
           node-version: '22'
+      - name: Exercise guided installation in disposable repositories
+        if: matrix.image
+        run: |
+          python3 -I packaging/installer.py
+          python3 -I tests/e2e/installer.py dist/sdlc-init.jar
       - name: Compare the standalone pilot and the packaged CLI with real Vitest
         if: matrix.image
         run: |

@@ -9,7 +9,7 @@ agents, the kit also checks agreed scope and coordinates work from design to rev
 | --- | --- | --- |
 | Would these tests catch the bug? | [Local check](docs/09-check.md) or the trial below | Changed tests run against both versions, with findings for missing, skipped or inconclusive tests. No tracker required. |
 | Did the change stay within the agreed plan? | [Mandates](docs/10-mandate.md) | A person records the intended scope and tests to preserve. The report separates scope from test evidence. |
-| How does our team deliver an approved story? | [Team setup](docs/02-setup.md) and [daily workflow](docs/04-daily-workflow.md) | Jira and Confluence approvals, scoped tasks, a second review, QA and CI for Copilot, Claude Code or Codex. |
+| How does our team deliver an approved story? | [Guided setup](#installing-the-full-workflow) and [daily workflow](docs/04-daily-workflow.md) | Jira and Confluence approvals, scoped tasks, a second review, QA and CI for Copilot, Claude Code or Codex. |
 
 ## Try one change
 
@@ -133,10 +133,20 @@ agent_sdlc_kit/
 
 ## Installing the full workflow
 
-Follow the [setup checklist](docs/02-setup.md) before copying any files. Existing
-hooks, editor settings and repository instructions need to be reconciled. Merge
-the configured kit first, then create and merge the project profile with `/analyse`
-on a separate branch. Start `/test-design`, `/design` and `/feature` once both are on the base.
+Extract **sdlc-team.zip** outside the project. From the root of a trusted Git checkout
+with JDK 17+ and Git 2.30+, run
+
+```sh
+"/path/to/sdlc-team/sdlc" init
+```
+
+The [installer](packaging/init/START.md) detects a first installation or a developer
+joining a team. It shows the proposed changes before applying them. Append `--plan`
+for a preview only. A repository owner uses a dedicated branch and reviews the kit
+and project profile in two separate pull requests.
+
+See [team setup](docs/02-setup.md) for access, existing hooks and manual installation.
+Kit maintainers can [build the team ZIP](packaging/README.md#guided-team-installer) from source.
 
 ## What was tested
 

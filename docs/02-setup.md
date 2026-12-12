@@ -4,6 +4,36 @@ Use this guide for the **full delivery workflow**. For one local change, start w
 [the standalone trial](../packaging/pilot/START.md) or [the full check](09-check.md).
 Neither requires copying the template or installing hooks.
 
+## Guided installation
+
+Extract **sdlc-team.zip** outside the project. Have a full JDK 17+ and Git 2.30+.
+Run the following in the target repository, using the path to your installer.
+
+```sh
+java -jar "/path/to/sdlc-team/sdlc-init.jar"
+```
+
+Choose **2** for the team workflow. The installer recognizes an existing team configuration.
+For the first installation, work on a clean dedicated branch. Gather the values from
+steps 3 and 5 first. Answers become shared configuration. For custom organization
+policies or existing hooks, use the manual instructions below to reconcile files.
+
+- Append `--plan` to review without installing. During a normal run type `files` to see
+  each path, `APPLY` to proceed, or press Enter at the confirmation to cancel.
+- The installer generates files in a temporary directory, compares them with your checkout
+  and refuses conflicting replacements. It can append missing setup entries to
+  `.gitignore` and `.gitattributes`. It sets the clone's Git hook path to `.githooks`.
+- If application stops midway, rerun on the same branch. Once the ignore rules
+  are in place, `.sdlc/init.pending` holds the owner and project settings during copying.
+  Review the regenerated plan. Any file that differs still requires manual reconciliation.
+  Cancelling during the initial questions saves no answers.
+- After local checks, complete **steps 4, 6 and 8**. Service checks run only if you
+  choose them. For a first installation, finish **step 9, then step 7**.
+  For multi-component work, also set the solution publishing space, parent and
+  approvers as described in [the multi-component guide](08-multi-component.md).
+
+## Manual installation
+
 | Who | Order | Ready when |
 | --- | --- | --- |
 | Repository owner, once | 1–6, 8, 9, then 7 | Kit and project profile are merged separately on the configured base. |
