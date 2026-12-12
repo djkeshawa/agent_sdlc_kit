@@ -49,7 +49,7 @@ def test(build, modules, work):
         return run(["git", *args])
 
     git("init", "-q", "-b", "main", "--template=")
-    (repo / ".gitignore").write_text("node_modules/\n")
+    (repo / ".gitignore").write_text("node_modules\n")
     (repo / "node_modules").symlink_to(modules, target_is_directory=True)
     (repo / "package.json").write_text('{"type":"module","devDependencies":{"vitest":"3.2.4"}}\n')
     source = repo / "shipping.js"
@@ -72,7 +72,7 @@ def test(build, modules, work):
     run(pilot + ["demo"], 0, "REVIEW | ShippingTest.java | test switched off", "No blocking integrity findings", "Demo complete",
         GIT_DIR=str(repo / ".git"), GIT_WORK_TREE=str(repo), GITHUB_BASE_REF="main")
     check(snapshot() == before, "demo isolates inherited Git and CI settings")
-    run(pilot + ["check", "HEAD"], 2, "INCOMPLETE")
+    run(pilot + ["check", "HEAD"], 2, "INCOMPLETE", "No added or modified test recognized")
     check(snapshot() == before, "production edit alone gives no claim of test evidence")
 
     imp = "import {test, expect} from 'vitest'; import {free} from './shipping.js';\n"
@@ -88,8 +88,31 @@ def test(build, modules, work):
     run(full + ["--stop-hook"], 2, "passes with and without your change")
     check(snapshot() == before, "full CLI and Stop hook retain strict behavior")
     spec.write_text(imp + "test('paired', () => { expect(free(50)).toBe(true); expect(free(49)).toBe(false); });\n")
-    paired = run(pilot + ["check", "HEAD"], 0, "CAUGHT | shipping.test.js > paired", "EVIDENCE")
+    paired = run(pilot + ["check", "HEAD"], 0, "Detected for changed tests: Vitest", "CAUGHT | shipping.test.js > paired", "EVIDENCE")
     check("REVIEW |" not in paired, "grouping the two assertions gives the same outcome")
+    check("Setup |" not in paired, "an ignored installation is available without a tracked dependency warning")
+    (repo / "node_modules").unlink()
+    run(pilot + ["check", "HEAD"], 2, "No node_modules found", "INCOMPLETE")
+    (repo / "node_modules").symlink_to(modules, target_is_directory=True)
+    git("add", "-f", "node_modules")
+    run(pilot + ["check", "HEAD"], 0, "snapshot includes node_modules")
+    git("restore", "--staged", "node_modules")
+    check("node_modules" not in git("ls-files"), "missing and tracked dependencies get setup guidance")
+    suite = work / "external tests"
+    suite.mkdir()
+    independent = suite / "review.test.js"
+    independent.write_text(imp + guard)
+    run(pilot + ["check", "HEAD", "--acceptance", suite], 0, "Running reviewer tests", "ACCEPTANCE | PASS", "EVIDENCE |")
+    independent.write_text(imp + "test('high', () => expect(free(51)).toBe(true));\n")
+    source.write_text("export const free = n => n === 50;\n")
+    partial = run(pilot + ["check", "HEAD", "--acceptance", suite], 1, "CAUGHT |", "ACCEPTANCE | FAIL", "REVIEW |")
+    check("EVIDENCE |" not in partial and not (repo / independent.name).exists(), "reviewer tests catch an incomplete fix without entering the checkout")
+    source.write_text("export const free = n => n >= 50;\n")
+    run(full + ["--no-run", "--acceptance", suite], 3, "require test execution")
+    run(full + ["--acceptance", repo], 3, "separate from the repository")
+    run(full + ["--require-approval"], 3, "need --mandate")
+    run(full + ["--pr-report", "--acceptance", suite], 3, "only with a local check")
+    check(True, "incompatible enforcement flags and acceptance directories are refused")
     spec.write_text(imp + guard)
     run(pilot + ["check", "HEAD"], 1, "REVIEW | shipping.test.js > below")
     spec.write_text(imp + caught)

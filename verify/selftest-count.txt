@@ -35,4 +35,5 @@
 # is 4688.
 #
 # One line with digits only follows.
-4688
+# Eight additional checks cover opt-in approval and external acceptance tests.
+4696

@@ -61,7 +61,9 @@ public final class Main {
             mandate draft <ID>                   finish a drafted mandate (version, id, locked tests' blob ids) and check it; never approves
             mandate check|show <ID>              what one change may do (docs/mandates/<ID>.json): is it valid | print it as a card
             mandate list                         every mandate in docs/mandates, valid or not
-            check --mandate <ID>                 the change against its mandate: inside it or not, and what is known
+            check --mandate <ID> [--require-approval] [--require-evidence]   check scope and obligations
+              --acceptance DIR                  run separate reviewer tests on the candidate (also with --mandate)
+              --parallel                        overlap Maven or Jest before/after runs for independent builds
 
             Set up the team workflow
             setup                                one-time per clone: git hooks, ignores, MCP config, self test

@@ -295,6 +295,17 @@ def main():
          ["  1 fails before the change and passes after it, in 2 of 2 runs\n" + FILE + "        halves\n",
           "  1 test that was already in the edited files passes before and after (not counted)"], QUIET)
 
+    if not only or "acceptance" in only:
+        suite = work / "reviewer tests"
+        external = "src/test/java/demo/ReviewerTest.java"
+        put(suite, external, j5('    @Test void nullName() { assertEquals("", Calc.name(null)); }\n', cls="ReviewerTest"))
+        partial = FIXED.replace('s == null ? "" : ', '')
+        result = shape("acceptance", {MAIN: BROKEN, TEST: j5(ZERO)}, {MAIN: partial, TEST: j5(ZERO + HALVES)}, runs="2",
+                       args=("--parallel", "--acceptance", str(suite), "--no-lines"))
+        check("real maven: a partial fix has regression evidence but fails a separate reviewer test",
+              result[0] == 1 and "in 2 of 2 runs" in result[1] and "ACCEPTANCE | FAIL | " + external in result[2]
+              and "nullName" in result[2] and not (work / "acceptance" / external).exists(), result[2])
+
     said(shape("trivial", {MAIN: BROKEN, TEST: j5(ZERO)}, {MAIN: FIXED, TEST: j5(ZERO + "    @Test void idle() { assertTrue(true); }\n")}),
          "a new test that passes before and after does not test the change, and the check fails", 1,
          ["new test passes before and after, so it does not test the change", "idle"], ["fails before the change and passes after it", "not run now"])

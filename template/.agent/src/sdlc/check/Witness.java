@@ -713,12 +713,33 @@ final class Witness {
         return muted.contains(rule);
     }
 
+    private record Pair(Map<String, FileRun> after, Map<String, FileRun> before) {}
+
+    // Only the two separate scratch trees of an ordinary replay may overlap. Always wait
+    // for both processes before narrowing, restoring tests or removing either checkout.
+    private static Pair pair(boolean parallel, Runner runner, Scratch head, List<String> now, Scratch base, List<String> then, int timeout) {
+        if (!parallel || then.isEmpty()) {
+            return new Pair(run(runner, head.dir, now, timeout), then.isEmpty() ? Map.of() : run(runner, base.dir, then, timeout));
+        }
+        var before = java.util.concurrent.CompletableFuture.supplyAsync(() -> run(runner, base.dir, then, timeout));
+        Map<String, FileRun> after;
+        try {
+            after = run(runner, head.dir, now, timeout);
+        } catch (RuntimeException | Error e) {
+            before.handle((value, problem) -> null).join();
+            throw e;
+        }
+        return new Pair(after, before.join());
+    }
+
     private static List<Verdict> judge(Change change, Runner runner, List<String> files, Set<String> edited, Map<String, Integrity.Move> moved, Sides sides, int runs, int timeout,
             Budget budget, Map<String, List<FileRun>> afterRuns, boolean lone) {
         String by = runner.name();
         Scratch head = sides.head(), base = sides.base();
-        Map<String, FileRun> after = run(runner, head.dir, files, timeout);
-        Map<String, FileRun> before = new LinkedHashMap<>(run(runner, base.dir, files, timeout));
+        boolean parallel = sides.parallel && lone && (runner instanceof Runners.Maven || runner instanceof Jest);
+        Pair first = pair(parallel, runner, head, files, base, files, timeout);
+        Map<String, FileRun> after = first.after();
+        Map<String, FileRun> before = new LinkedHashMap<>(first.before());
         Map<String, FileRun> timedOut = new LinkedHashMap<>();
         for (String f : files) {
             FileRun b = before.get(f), a = after.get(f);
@@ -798,14 +819,17 @@ final class Witness {
         List<String> rerunOld = new ArrayList<>(switched);
         for (String f : movedShort) if (!rerunOld.contains(f)) rerunOld.add(f);
         for (String f : movedGrew) if (!rerunOld.contains(f)) rerunOld.add(f);
+        List<String> together = sensitive.stream().filter(f -> !alone.contains(f) && !timedOut.containsKey(f)).toList();
         for (int i = 1; i < runs && !again.isEmpty(); i++) {
-            Map<String, FileRun> now = run(runner, head.dir, new ArrayList<>(again), timeout);
+            Pair next = pair(parallel, runner, head, new ArrayList<>(again), base, alone.isEmpty() ? together : List.of(), timeout);
+            Map<String, FileRun> now = next.after();
             seen.saw(Side.AFTER, again, now);
             if (!sensitive.isEmpty()) {
-                List<String> together = sensitive.stream().filter(f -> !alone.contains(f) && !timedOut.containsKey(f)).toList();
-                Map<String, FileRun> b = new LinkedHashMap<>();
-                if (!alone.isEmpty()) restore(change, runner, base, files);
-                if (!together.isEmpty()) b.putAll(run(runner, base.dir, together, timeout));
+                Map<String, FileRun> b = new LinkedHashMap<>(next.before());
+                if (!alone.isEmpty()) {
+                    restore(change, runner, base, files);
+                    if (!together.isEmpty()) b.putAll(run(runner, base.dir, together, timeout));
+                }
                 // before the runs of a file alone, which put the other test files of the change back as the base has them
                 for (String f : sensitive) if (timedOut.containsKey(f)) b.put(f, narrowed(runner, f, now.get(f), after.get(f), timedOut.get(f), head, base, timeout, budget));
                 for (String f : sensitive) if (alone.contains(f)) b.put(f, runAlone(change, runner, files, f, base, timeout));
@@ -2147,6 +2171,9 @@ final class Witness {
 
     private static Verdict threw(String f, String name, JUnitXml.Case p, String by) {
         String type = p.type().strip();
+        // Jest serializes exceptions without a reliable type or stack. A missing API and
+        // a real failure can look identical. Only structured matcher failures count.
+        if (by.equals("Jest")) return Verdict.beforeFailed(f, name, "Threw before and passed after. Check the exception", by);
         if (ABSENT.contains(type)) return Verdict.beforeFailed(f, name, thrown(p), by);
         if (missing(p)) return Verdict.beforeFailed(f, name, "before the change it threw " + shortType(p) + " (\"" + brief(p.message()) + "\") "
                 + (p.frame().isEmpty() ? "with no place in the report" : "at " + p.frame()) + ", not inside the code under test, so what the test calls may not have existed", by);

@@ -856,7 +856,8 @@ Exit code, for a mandate that was judged: 1 when scope is `OUTSIDE` or any oblig
 `violated`; 0 otherwise. A mandate that cannot be read or is not valid is not judged: the
 verifier stops with exit code 3 and no verdict. `unknown`
 and `AMENDED` do not fail the command; they are printed, and a policy outside this tool decides
-what they mean for review.
+what they mean for review. The kit also offers [opt-in local requirements](../docs/10-mandate.md#requiring-approval-and-evidence)
+for approval, evidence and reviewer tests. They leave the v0 file format and default verdict rules intact.
 
 [conformance/](conformance/README.md) holds small changes, each with the verdict a verifier must
 give for it. The kit replays them on every run of its own check.

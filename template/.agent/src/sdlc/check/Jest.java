@@ -14,7 +14,7 @@ import sdlc.check.JUnitXml.Status;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 
-/** Local trial only. Use the project's Jest configuration and its own installed CLI. */
+/** Use the project's Jest configuration and its own installed CLI. */
 final class Jest implements Runner {
     private static final Pattern DIRECTORY = Pattern.compile("(?:.*/)?__tests__/.*\\.[cm]?[jt]sx?");
 

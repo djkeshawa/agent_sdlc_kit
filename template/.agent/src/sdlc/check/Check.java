@@ -52,6 +52,16 @@ public final class Check {
     }
 
     private static int check(Map<String, String> opt) {
+        boolean policy = opt.containsKey("require-approval") || opt.containsKey("require-evidence");
+        boolean replay = opt.containsKey("acceptance") || opt.containsKey("parallel");
+        if ((policy || replay) && (opt.containsKey("pr-report") || opt.containsKey("landed") || opt.containsKey("since") || opt.containsKey("stop-hook"))) {
+            throw new UsageException("Use these options only with a local check or check --mandate.");
+        }
+        for (String flag : List.of("require-approval", "require-evidence", "parallel")) {
+            if (!"true".equals(opt.getOrDefault(flag, "true"))) throw new UsageException("--" + flag + " takes no value.");
+        }
+        if (policy && !opt.containsKey("mandate")) throw new UsageException("--require-approval and --require-evidence need --mandate ID.");
+        if ((replay || opt.containsKey("require-evidence")) && opt.containsKey("no-run")) throw new UsageException("These options require test execution. Remove --no-run.");
         if (opt.containsKey("pr-report")) return PrReport.run(opt);
         if (opt.containsKey("landed")) return Landed.run(opt);
         int runs = number(opt, "runs", 3);
@@ -60,13 +70,15 @@ public final class Check {
             sdlc.core.Config trusted = sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) ? sdlc.core.Trusted.rules(sdlc.core.Trusted.baseRef()) : null;
             sdlc.core.Ctx.cfg = trusted != null ? trusted : sdlc.core.Config.parse("stack: java-maven\n");
         }
-        if (opt.containsKey("mandate")) return MandateVerdict.run(opt, runners(opt), runs, timeout);
+        Acceptance suite = Acceptance.load(opt.get("acceptance"));
+        if (opt.containsKey("mandate")) return MandateVerdict.run(opt, runners(opt), runs, timeout, suite);
         if (opt.containsKey("since")) return since(opt, runs, timeout);
         if (opt.containsKey("stop-hook")) return stopHook(opt, opt.containsKey("runs") ? runs : 1, timeout);
         Change change = Change.of(opt.get("base"));
         PrintStream out = sdlc.util.SafeOut.stream(System.out);
         String sha = change.base.length() > 7 ? change.base.substring(0, 7) : change.base;
         if (change.isEmpty()) {
+            if (suite != null) return suite.check(change, runners(opt), timeout, out) ? 0 : 1;
             out.println("sdlc check: nothing has changed against " + change.baseName + " (" + sha + ").");
             return 0;
         }
@@ -78,7 +90,7 @@ public final class Check {
         List<Finding> findings = Integrity.scan(change);
         boolean problem = findings.stream().anyMatch(f -> f.level() == Finding.Level.PROBLEM);
         // the copies stay until the lines are measured, on the copy after the change
-        Sides sides = new Sides(change, runners);
+        Sides sides = new Sides(change, runners, opt.containsKey("parallel"));
         try {
             // pass A and pass B: every verdict exists when this returns
             w = opt.containsKey("no-run") ? null : Witness.run(change, runners, runs, timeout, sides, new Witness.Limits(problem, Long.MAX_VALUE, ""));
@@ -107,6 +119,7 @@ public final class Check {
         out.println();
         out.println("Not checked");
         for (String line : notChecked(w, lines.notChecked())) out.println("  - " + line);
+        if (suite != null && !suite.check(change, runners, timeout, out)) failed = true;
         return failed ? 1 : 0;
     }
 
@@ -161,7 +174,7 @@ public final class Check {
             if (w.count(Kind.SENSITIVE_BY_ERROR) > 0) {
                 out.println("  An exception before the change may come from another cause, such as a broken set-up: look at the exception each such test threw.");
             }
-            if (w.verdicts().stream().anyMatch(v -> v.runner().equals("Vitest")) && change.files.stream().anyMatch(f -> f.path().matches("(.*/)?(package\\.json|package-lock\\.json|yarn\\.lock|pnpm-lock\\.yaml)"))) {
+            if (w.verdicts().stream().anyMatch(v -> v.runner().equals("Vitest") || v.runner().equals("Jest")) && change.files.stream().anyMatch(f -> f.path().matches("(.*/)?(package\\.json|package-lock\\.json|yarn\\.lock|pnpm-lock\\.yaml)"))) {
                 out.println("  The change touches package.json or a lock file. Both sides ran with the packages installed now, so a fix that is a new package version shows as passing on both.");
             }
         }
@@ -348,7 +361,9 @@ public final class Check {
     }
 
     private static List<Runner> runners(Map<String, String> opt) {
-        return opt.containsKey("selftest-runner") ? List.of(new SelfTestRunner()) : Runners.all();
+        if (opt.containsKey("selftest-runner")) return List.of(new SelfTestRunner());
+        // Never expand what the historical, CI or automatic hook paths execute.
+        return opt.containsKey("since") || opt.containsKey("stop-hook") || sdlc.core.Trusted.inCi() ? Runners.all() : Runners.withJest();
     }
 
     private static int since(Map<String, String> opt, int runs, int timeout) {
@@ -557,7 +572,7 @@ public final class Check {
 
     private static List<String> notChecked(Witness.Result w, List<String> lines) {
         List<String> out = new ArrayList<>();
-        if (w != null) for (String f : w.unsupported()) out.add("the test file " + f + ": no runner for it in this version (Maven Surefire, Gradle test and Vitest are supported)");
+        if (w != null) for (String f : w.unsupported()) out.add("the test file " + f + ": no runner for it in this version (Maven Surefire, Gradle test and Vitest are supported). Local checks also support Jest.");
         out.addAll(lines);
         out.add("whether tests that passed before the change still pass: run your full test suite");
         out.add(w == null ? "whether the change is correct or complete, or whether its tests would notice its absence: no test was run (--no-run), only the text checks (Integrity) were made"

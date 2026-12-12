@@ -43,6 +43,11 @@ If the base is missing, check `git branch -a` for the right name and fetch it th
 - This JAR has no reporting service. Keep terminal output local. Filenames, test names and
   error details can identify work. Share only the anonymous counts in the feedback sheet.
 
+During **check**, the pilot reports setup, replay and any reviewer test phase on standard error.
+It looks for runners for added or modified tests, flags missing or tracked `node_modules` and
+checks for the Surefire plugin directory in the default Maven cache. These hints are advisory.
+A custom cache may be in use and a populated cache may still lack required versions.
+
 ### JavaScript and TypeScript
 
 Use the project's Node version and install its dependencies as usual. The pilot calls
@@ -55,6 +60,27 @@ An ambiguous choice gives INCOMPLETE. The pilot never runs that script or its ex
 Try one `.test.js` or `.spec.ts` file first. Jest also supports files in `__tests__`.
 The pilot uses the current dependencies for both versions. Run type checks, lint,
 browser tests and the full suite separately.
+
+### Optional reviewer tests
+
+To check a separate rule, put new tests outside your repository. For example, the patch checks
+the shipping threshold and a reviewer checks the express exception. Use a path such as
+`../review-tests/src/test/java/ExpressTest.java` or `../review-tests/express.test.js`.
+Use the same package and imports as a normal test in that position. Then run
+
+```sh
+"/path/to/sdlc-pilot" check HEAD --acceptance ../review-tests
+```
+
+The pilot loads those files before replay. It runs them once on a fresh copy of the candidate.
+Look for `ACCEPTANCE` on each file. A failed or incomplete result prompts REVIEW. A passing
+reviewer test cannot supply a missing regression test. Use a trusted project and trusted tests.
+The project controls the runner and can read the tests. Keep secrets out of them.
+
+For Maven and Jest projects where two builds can safely share installed dependencies and
+run concurrently, try `check HEAD --parallel`. First warm the build cache with the normal
+suite. Keep the default sequential mode for tests using shared ports, databases or files.
+The same three replay rounds still apply to sensitive tests.
 
 ## 3. Read the last line
 

@@ -1,7 +1,10 @@
 package sdlc.check;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 import sdlc.core.Ctx;
@@ -19,6 +22,8 @@ public final class Pilot {
               java -jar sdlc-pilot.jar demo
               java -jar sdlc-pilot.jar scan  <base>     Inspect the diff without running tests
               java -jar sdlc-pilot.jar check <base>     Also run changed tests before and after
+
+              Options for check: --acceptance DIR (reviewer tests), --parallel (independent Maven or Jest runs)
 
             Use HEAD for uncommitted work or a branch such as origin/main for a feature.
             Use a trusted local repository. Git filters can run in both modes.
@@ -40,21 +45,22 @@ public final class Pilot {
         System.exit(code);
     }
 
-    private static List<Runner> runners() {
-        List<Runner> runners = new java.util.ArrayList<>(Runners.all());
-        runners.add(0, new Jest());
-        return runners;
-    }
-
     private static int run(String[] args) throws IOException {
         if (args.length == 0 || args.length == 1 && List.of("help", "--help").contains(args[0])) {
             System.out.print(HELP);
             return 0;
         }
         if (args.length == 1 && args[0].equals("demo")) return PilotDemo.run();
-        if (args.length != 2 || !List.of("scan", "check").contains(args[0]) || args[1].isBlank() || args[1].startsWith("-")) {
+        if (args.length < 2 || !List.of("scan", "check").contains(args[0]) || args[1].isBlank() || args[1].startsWith("-")) {
             System.err.print(HELP);
             return 3;
+        }
+        boolean runTests = args[0].equals("check"), parallel = false;
+        String directory = null;
+        for (int i = 2; i < args.length; i++) {
+            if (runTests && args[i].equals("--parallel") && !parallel) parallel = true;
+            else if (runTests && args[i].equals("--acceptance") && directory == null && i + 1 < args.length && !args[i + 1].startsWith("-")) directory = args[++i];
+            else throw new UsageException("Unexpected or incomplete option: " + args[i]);
         }
         if (Trusted.inCi()) throw new UsageException("Use the pilot locally outside a pull request job.");
         if (System.getenv("GIT_DIR") != null || System.getenv("GIT_WORK_TREE") != null || System.getenv("GIT_INDEX_FILE") != null) {
@@ -72,9 +78,54 @@ public final class Pilot {
             return 2;
         }
         List<Finding> findings = Integrity.scan(change);
-        boolean runTests = args[0].equals("check");
-        if (runTests) System.out.println("Running changed tests in temporary copies. This may take several minutes.");
-        Witness.Result result = runTests ? Witness.run(change, runners(), 3, 900) : null;
-        return PilotReport.print(System.out, findings, result);
+        Acceptance suite = Acceptance.load(directory);
+        if (runTests) System.err.println("Preparing temporary copies and checking test setup.");
+        List<Runner> runners = Runners.withJest();
+        Witness.Result result;
+        try (Sides sides = new Sides(change, runners, parallel)) {
+            if (runTests) {
+                preflight(change, runners, sides.head().dir);
+                System.err.println("Checking changed tests before and after the patch. This may take several minutes.");
+            }
+            result = runTests ? Witness.run(change, runners, 3, 900, sides) : null;
+        }
+        if (suite != null) System.err.println("Running reviewer tests on a fresh copy of the patch.");
+        boolean accepted = suite == null || suite.check(change, runners, 900, System.out);
+        return PilotReport.print(System.out, findings, result, accepted);
+    }
+
+    // Advisory only. Inspect the same candidate copy as Witness, before it links installed dependencies.
+    private static void preflight(Change change, List<Runner> runners, Path copy) {
+        var names = new LinkedHashSet<String>();
+        var notes = new LinkedHashSet<String>();
+        for (String path : change.paths("AM")) {
+            Runner owner = runners.stream().filter(r -> r.runs(copy, path)).findFirst().orElse(null);
+            if (owner == null) {
+                if (Integrity.testNamed(path)) notes.add("Check the test path and runner declaration for unrecognized tests.");
+                continue;
+            }
+            names.add(owner.name());
+            if (owner instanceof Jest || owner instanceof Runners.Vitest) {
+                String folder = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+                boolean installed = false;
+                for (String dir : NodePackages.folders(folder)) {
+                    if (Files.exists(copy.resolve(dir).resolve("node_modules"), LinkOption.NOFOLLOW_LINKS)) {
+                        notes.add("The snapshot includes node_modules. Check tracked dependencies and ignore local installs.");
+                    }
+                    installed |= Files.isDirectory(Ctx.root.resolve(dir).resolve("node_modules"));
+                }
+                if (!installed) notes.add("No node_modules found above a test. Install project dependencies before replay.");
+            }
+        }
+        if (names.isEmpty() && notes.isEmpty()) {
+            System.err.println("No added or modified test recognized. Add a regression test that fails on the original code.");
+        } else if (!names.isEmpty()) {
+            System.err.println("Detected for changed tests: " + String.join(", ", names));
+        }
+        if (names.contains("Maven Surefire") && !Files.isDirectory(Path.of(System.getProperty("user.home"), ".m2",
+                "repository", "org", "apache", "maven", "plugins", "maven-surefire-plugin"))) {
+            notes.add("Surefire is absent from the default Maven cache. Check any custom cache or run the normal suite first.");
+        }
+        for (String note : notes) System.err.println("Setup | " + note);
     }
 }
