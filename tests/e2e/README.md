@@ -226,3 +226,8 @@ The existing pilot end-to-end run also exercises the offline case generator and 
 `standalone.py` once with the portable pilot JAR it just built. To run only the flat
 Java and Node fixtures, use `python3 -I tests/e2e/standalone.py "$PILOT_JAR" "$CLASSES"`.
 Those fixtures also combine acceptance and review plans with the opt-in standalone runner.
+
+On POSIX the pilot integration runs `maven_probe.py` once. The fixture checks
+one successful discovery per scratch checkout and three actual launcher
+invocations per side in sequential and parallel replay. Its fake Maven launcher
+is for counting calls. Use real Maven for wall-time measurements.

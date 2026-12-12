@@ -55,6 +55,8 @@ def test(build, modules, work):
         run(pilot + ["cases", *args], 3)
     check(not list(repo.iterdir()), "case suggestions cover boundaries, rounding, retries and isolated accounts without project files")
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/standalone.py", jar, build], check=True, timeout=240)
+    if os.name == "posix":
+        subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/maven_probe.py", jar], check=True, timeout=120)
     run(pilot + ["setup"], 3, "scan  <base>")
     run(pilot + ["scan", "HEAD"], 3, "Check that Git")
     check(list(repo.iterdir()) == [], "help, invalid command and missing repository leave the folder alone")
