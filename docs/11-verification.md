@@ -361,6 +361,30 @@ What these attacks do not show:
 - The flow (layer 5) and the image's smoke test run the quick self tests; the bundle's smoke test runs all of them.
 | `package.yml` | 7: the bundle on Linux and macOS; the image, its smoke test and the attacks on the report on a pull request on Linux (macOS has no Docker there) | Linux and macOS |
 
+## Standalone pilot compatibility
+
+The Linux package job runs `tests/e2e/pilot.py` against the actual full JAR and the
+pinned Vitest from `tests/e2e/vitest-runtime`. To repeat with that runtime installed,
+pass the JAR (or compiled classes) and the runtime's node_modules directory.
+
+```sh
+python3 -I tests/e2e/pilot.py dist/sdlc-linux-x64/lib/sdlc.jar tests/e2e/vitest-runtime/node_modules
+```
+
+The test builds and unpacks the ZIP in a path containing spaces. It compares the
+pilot and full CLI on the same changes, checks the full Stop hook, and checks that
+staged and unstaged work survive. The shipping example deliberately has different
+policies. The pilot accepts a supporting test in the same file as a failing-then-passing
+assertion. The full CLI still flags it. Both report a switched-off test and a possible secret.
+
+The dependency direction is from the CLI and workflow into the verifier.
+`check/DiffRules` accepts explicit configuration for the shared line checks.
+`workflow/Checks` keeps the existing entry points for hooks and pull requests.
+`packaging/pilot.py` compiles from the separate pilot entry point with a fresh classpath
+and rejects classes outside `check`, `core`, `mandate` and `util`. This catches a new
+dependency on the agent guard, workflow, service clients or full command dispatcher.
+The pilot report interprets the verifier's results without changing them.
+
 ## What the layers do not cover
 
 Said plainly, so that nobody takes a green result for more than it is:

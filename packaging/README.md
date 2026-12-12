@@ -1,4 +1,17 @@
-# Packaging: the sdlc tool without a JDK
+# Packaging
+
+## Local trial with Java 21
+
+For a first evaluation, build the [standalone pilot](pilot/START.md) with
+`python3 packaging/pilot.py` from the repository root. This needs Python 3.10+,
+JDK 21+ and Git 2.30+. It runs the demo and writes `dist/sdlc-pilot.zip` with a
+printed checksum. See the [team pilot guide](../docs/12-team-pilot.md).
+
+The pilot offers only `demo`, `scan` and `check`. Its policy for supplementary tests
+is local to that JAR. Use the full distribution for mandates, CI reports, history,
+coverage and the standard exit codes.
+
+## Full tool without a JDK
 
 Two ways to run the tool with no Java installed and nothing copied into your repository:
 
