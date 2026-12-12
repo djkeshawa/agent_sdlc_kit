@@ -1,6 +1,8 @@
 """Build the local trial from source without installing the template or downloading tools."""
 import argparse
 import hashlib
+import platform
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -11,9 +13,39 @@ SOURCES = ROOT / "template/.agent/src"
 PILOT = ROOT / "packaging/pilot"
 
 
-def build(output):
+def runtime(work, files, jmods):
+    system = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system())
+    if not system:
+        raise SystemExit("Build the runtime on Linux, macOS or Windows.")
+    # Python and the JDK may run under different emulation.
+    settings = subprocess.check_output(["java", "-XshowSettings:properties", "-version"], stderr=subprocess.STDOUT, text=True)
+    machine = next(line.split("=", 1)[1].strip().lower() for line in settings.splitlines() if line.strip().startswith("os.arch ="))
+    arch = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(machine, machine)
+    name = f"sdlc-pilot-{system}-{arch}"
+    folder = work / name
+    folder.mkdir()
+    for file in files:
+        shutil.copyfile(file, folder / file.name)
+    launcher = folder / ("sdlc-pilot.cmd" if system == "windows" else "sdlc-pilot")
+    shutil.copyfile(PILOT / launcher.name, launcher)
+    launcher.chmod(0o755)
+    module_path = ["--module-path", jmods] if jmods else []
+    subprocess.run(["java", "-m", "jdk.jlink/jdk.tools.jlink.internal.Main", *module_path, "--add-modules", "java.base,java.net.http,java.xml",
+                    "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-6", "--output", folder / "runtime"], check=True)
+    subprocess.run([launcher, "demo"], cwd=work, check=True, timeout=90)
+    archive = work / (name + ".zip")
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for file in sorted(folder.rglob("*")):
+            # Store the contents of relative license links so ordinary ZIP extractors work.
+            if not file.resolve(strict=True).is_relative_to(folder.resolve()):
+                raise SystemExit(f"Runtime path points outside the bundle: {file}")
+            if file.is_file():
+                bundle.write(file, file.relative_to(work))
+    return archive
+
+
+def build(output, bundled=False, jmods=None):
     output.mkdir(parents=True, exist_ok=True)
-    archive = output / "sdlc-pilot.zip"
     with tempfile.TemporaryDirectory(dir=output) as folder:
         work = Path(folder)
         classes = work / "classes"
@@ -37,15 +69,29 @@ def build(output):
         subprocess.run(["java", "-m", "jdk.jartool/sun.tools.jar.Main", "--create", "--file", jar, "--date=2026-01-01T00:00:00Z",
                         "--main-class", "sdlc.check.Pilot", "-C", classes, "."], check=True)
         subprocess.run(["java", "-jar", jar, "demo"], cwd=work, check=True, timeout=90)
-        with zipfile.ZipFile(work / archive.name, "w") as bundle:
-            for file in [jar, ROOT / "LICENSE", PILOT / "START.md", PILOT / "feedback.csv"]:
-                bundle.writestr(zipfile.ZipInfo(file.name), file.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
-        (work / archive.name).replace(archive)
-    print("Built", archive)
-    print("SHA-256", hashlib.sha256(archive.read_bytes()).hexdigest())
+        files = [jar, ROOT / "LICENSE", PILOT / "START.md", PILOT / "feedback.csv"]
+        if bundled:
+            archive = runtime(work, files, jmods)
+        else:
+            archive = work / "sdlc-pilot.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                for file in files:
+                    bundle.writestr(zipfile.ZipInfo(file.name), file.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        checksum = work / (archive.name + ".sha256")
+        checksum.write_text(f"{digest}  {archive.name}\n", encoding="ascii", newline="\n")
+        archive.replace(output / archive.name)
+        checksum.replace(output / checksum.name)
+    print("Built", output / archive.name)
+    print("SHA-256", digest)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
-    build(parser.parse_args().out.resolve())
+    parser.add_argument("--bundle", action="store_true", help="Include a runtime for this OS and CPU")
+    parser.add_argument("--jmods", type=Path, help="Path to matching JDK modules if installed separately")
+    args = parser.parse_args()
+    if args.jmods and not args.bundle:
+        parser.error("--jmods requires --bundle")
+    build(args.out.resolve(), args.bundle, args.jmods)

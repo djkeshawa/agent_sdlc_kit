@@ -1,18 +1,18 @@
 # Try the SDLC check on one change
 
 Does a new test catch the bug you fixed? Use this local trial to find out before review.
-Keep the extracted folder **outside your repository**. You need Java 21 or newer and Git 2.30+.
-No agent, account, tokens, hooks or project setup are required.
+Extract the ZIP **outside your repository**. You need Git 2.30+ and your usual project tools.
+No agent, account, hooks or kit installation are required.
 
 ## 1. Run the offline example
 
-Open a terminal in this folder and run
+Open a terminal in the folder containing this file. Choose the command for your ZIP.
 
-```sh
-java -version
-git --version
-java -jar sdlc-pilot.jar demo
-```
+| ZIP contents | Command |
+| --- | --- |
+| Includes `runtime/` on Linux or macOS | `./sdlc-pilot demo` |
+| Includes `runtime/` on Windows | `.\sdlc-pilot.cmd demo` |
+| JAR only, with Java 21+ installed | `java -jar sdlc-pilot.jar demo` |
 
 The example disables a test in a temporary Git repository, finds the problem, restores the
 test and scans again. Expect **REVIEW**, then **No blocking integrity findings**.
@@ -23,24 +23,38 @@ The demo exercises the text scan only. It removes its temporary repository after
 Choose a **trusted** checkout with a passing build, a local change and a test for the fix.
 Both commands below include committed changes since the merge base, staged edits, unstaged
 edits and untracked files that Git sees. Run them from your project. Supply the actual
-path to the extracted JAR and your normal target branch. Use `HEAD` for uncommitted edits alone.
+path to your launcher and your normal target branch. Use `HEAD` for uncommitted edits alone.
 
 ```sh
-java -jar "/path/to/sdlc-pilot.jar" scan origin/main
-java -jar "/path/to/sdlc-pilot.jar" check origin/main
+"/path/to/sdlc-pilot" scan origin/main
+"/path/to/sdlc-pilot" check origin/main
 ```
 
-In PowerShell, use a path like `"C:\Tools\pilot\sdlc-pilot.jar"`.
+In PowerShell use `& "C:\Tools\pilot\sdlc-pilot.cmd" check HEAD`.
+With the portable JAR use `java -jar "/path/to/sdlc-pilot.jar" check HEAD`.
 If the base is missing, check `git branch -a` for the right name and fetch it through your usual process.
 
 - **scan** inspects the diff for changes such as a deleted test or a disabled check.
   It skips the build. Git can still run filters configured on your machine.
 - **check** adds test runs on temporary copies of both versions. Have the project's build
-  tools and dependencies ready. It supports Maven Surefire, Gradle's standard Java test task
-  and Vitest. Builds can run project code, access your environment, download dependencies
+  tools and dependencies ready. It supports Maven Surefire, Gradle's standard Java test task,
+  Jest and Vitest. Builds can run project code, access your environment, download dependencies
   and update caches. Use the same precautions as a local build. Allow several minutes.
 - This JAR has no reporting service. Keep terminal output local. Filenames, test names and
   error details can identify work. Share only the anonymous counts in the feedback sheet.
+
+### JavaScript and TypeScript
+
+Use the project's Node version and install its dependencies as usual. The pilot calls
+the local Jest or Vitest CLI directly. It needs a runner declared in `package.json`,
+an installed `node_modules` tree and permission to create directory symlinks. For TypeScript
+and JSX, keep your normal runner transforms in the project configuration. If the package
+names both runners, a simple test script like "jest --ci" or "vitest run" selects one.
+An ambiguous choice gives INCOMPLETE. The pilot never runs that script or its extra flags.
+
+Try one `.test.js` or `.spec.ts` file first. Jest also supports files in `__tests__`.
+The pilot uses the current dependencies for both versions. Run type checks, lint,
+browser tests and the full suite separately.
 
 ## 3. Read the last line
 

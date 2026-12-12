@@ -1,11 +1,15 @@
 # Packaging
 
-## Local trial with Java 21
+## Local trial
 
 For a first evaluation, build the [standalone pilot](pilot/START.md) with
 `python3 packaging/pilot.py` from the repository root. This needs Python 3.10+,
 JDK 21+ and Git 2.30+. It runs the demo and writes `dist/sdlc-pilot.zip` with a
-printed checksum. See the [team pilot guide](../docs/12-team-pilot.md).
+matching SHA-256 file. Add `--bundle` for a platform ZIP with a local runtime.
+Build on the target OS with a full JDK and its matching jmods. If packaged separately,
+supply their directory with `--jmods /path/to/jmods`. Keep the runtime and its license files
+together. Rebuild when updating the JDK. The runtime launches the verifier. Java builds
+still need the project's own JDK. See the [team pilot guide](../docs/12-team-pilot.md).
 
 The pilot offers only `demo`, `scan` and `check`. Its policy for supplementary tests
 is local to that JAR. Use the full distribution for mandates, CI reports, history,

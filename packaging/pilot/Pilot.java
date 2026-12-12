@@ -40,6 +40,12 @@ public final class Pilot {
         System.exit(code);
     }
 
+    private static List<Runner> runners() {
+        List<Runner> runners = new java.util.ArrayList<>(Runners.all());
+        runners.add(0, new Jest());
+        return runners;
+    }
+
     private static int run(String[] args) throws IOException {
         if (args.length == 0 || args.length == 1 && List.of("help", "--help").contains(args[0])) {
             System.out.print(HELP);
@@ -68,7 +74,7 @@ public final class Pilot {
         List<Finding> findings = Integrity.scan(change);
         boolean runTests = args[0].equals("check");
         if (runTests) System.out.println("Running changed tests in temporary copies. This may take several minutes.");
-        Witness.Result result = runTests ? Witness.run(change, Runners.all(), 3, 900) : null;
+        Witness.Result result = runTests ? Witness.run(change, runners(), 3, 900) : null;
         return PilotReport.print(System.out, findings, result);
     }
 }

@@ -14,7 +14,9 @@ agents, the kit also checks agreed scope and coordinates work from design to rev
 ## Try one change
 
 **Received a pilot ZIP?** Extract it outside your project and follow
-[START.md](packaging/pilot/START.md). With Java 21+ and Git 2.30+, run this inside the extracted folder.
+[START.md](packaging/pilot/START.md). You need Git 2.30+. A ZIP containing a runtime needs
+no Java installation. From the extracted folder run `./sdlc-pilot demo` (Windows uses `.\sdlc-pilot.cmd demo`).
+With the portable ZIP, use Java 21+ and run
 
 ```sh
 java -jar sdlc-pilot.jar demo
@@ -22,7 +24,7 @@ java -jar sdlc-pilot.jar demo
 
 The offline demo disables a test in a temporary repository, detects it, then restores
 it. For your own trusted checkout, run the following from the project directory.
-Replace the JAR path and use your own target branch or `HEAD` for uncommitted work.
+With the bundled runtime, replace `java -jar /path/to/sdlc-pilot.jar` with the launcher path. Use your own target branch or `HEAD` for uncommitted work.
 
 ```sh
 java -jar /path/to/sdlc-pilot.jar scan origin/main
@@ -30,7 +32,7 @@ java -jar /path/to/sdlc-pilot.jar check origin/main
 ```
 
 **Scan** reads a diff without running the build. **Check** also runs changed tests
-through Maven Surefire, Gradle or Vitest. Git filters and builds run with your local
+through Maven Surefire, Gradle, Jest or Vitest. Git filters and builds run with your local
 permissions. Keep your normal test suite and human review.
 
 The pilot keeps a passing boundary test as a note when another assertion in the same

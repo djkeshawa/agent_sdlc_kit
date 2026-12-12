@@ -863,7 +863,7 @@ public final class VitestStart {
         // null once the folders stand, or why they cannot.
         String build(String project) {
             try {
-                for (String dir : Runners.Vitest.folders(project)) {
+                for (String dir : NodePackages.folders(project)) {
                     Path work = Ctx.root.resolve(dir).resolve("node_modules");
                     String no = Files.isDirectory(work) ? folder(work, copy.resolve(dir).resolve("node_modules")) : null;
                     if (no != null) return no;

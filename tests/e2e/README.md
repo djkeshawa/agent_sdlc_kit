@@ -49,6 +49,28 @@ escaped and decoded secret paths, `-DskipTests` through a wrapper shell or `MAVE
 settings that run a program, `gh pr new`, `gh pr review -a`, `cd` followed by a relative path,
 a symbolic link in the drafts folder, patches and archives, and scripts nobody reviewed.
 
+## JavaScript pilot compatibility
+
+Run the pilot against temporary Git repositories with Node 22 and an existing set of test
+packages. The suite accepts either the extracted launcher or the portable JAR. Use a
+separate npm prefix for fixtures. The following versions reproduce the Linux examples.
+
+```sh
+rt=$(mktemp -d)
+npm install --prefix "$rt" --no-save --ignore-scripts --no-audit --no-fund \
+  jest@30.2.0 vitest@3.2.4 vue@3.5.22 @angular/core@20.3.0 \
+  react@19.2.0 react-dom@19.2.0 next@16.0.10
+python3 -I packaging/pilot.py --bundle
+unzip dist/sdlc-pilot-linux-x64.zip -d "$rt"
+python3 -I tests/e2e/pilot_js.py "$rt/sdlc-pilot-linux-x64/sdlc-pilot" "$rt/node_modules"
+```
+
+For Jest 29, use a fresh fixture folder and substitute jest@29.7.0. The suite exercises
+Node URL parsing, a Next.js TypeScript route using next/jest, React JSX rendering, Vue
+computed values and Angular signals. It also checks retries, missing imports, disabled
+tests and runner selection in packages using both Jest and Vitest. It covers unit tests.
+Browser interactions, framework CLI builds and type checking stay in the project suite.
+
 ## Real Vitest
 
 The self test runs the check's own reporter for Vitest under `node` when `node` is on the PATH

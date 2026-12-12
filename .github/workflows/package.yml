@@ -29,6 +29,14 @@ jobs:
           java-version: '21'
       - name: Build the bundle
         run: sh packaging/build.sh
+      - name: Check the pilot runtime after extraction
+        shell: bash
+        run: |
+          python3 -I packaging/pilot.py --bundle
+          dest="$RUNNER_TEMP/extracted pilot"
+          unzip -q dist/sdlc-pilot-*.zip -d "$dest"
+          launchers=("$dest"/sdlc-pilot-*/sdlc-pilot)
+          "${launchers[0]}" demo
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: matrix.image
         with:

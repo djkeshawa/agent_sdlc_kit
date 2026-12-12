@@ -1,4 +1,5 @@
 """Build and test the actual handoff ZIP against the same checkout as the full CLI."""
+import hashlib
 import os
 import subprocess
 import sys
@@ -34,6 +35,8 @@ def test(build, modules, work):
         print("PASS pilot:", label)
 
     run([sys.executable, "-I", ROOT / "packaging/pilot.py", "--out", work])
+    digest = hashlib.sha256((work / "sdlc-pilot.zip").read_bytes()).hexdigest()
+    check((work / "sdlc-pilot.zip.sha256").read_bytes() == f"{digest}  sdlc-pilot.zip\n".encode(), "checksum identifies the distributed ZIP")
     with zipfile.ZipFile(work / "sdlc-pilot.zip") as archive:
         check(sorted(archive.namelist()) == ["LICENSE", "START.md", "feedback.csv", jar.name], "only handoff files distributed")
         archive.extractall(work)

@@ -9,15 +9,20 @@ Adopting the agent workflow is a separate team decision.
 From a clean kit checkout, with Git 2.30+, JDK 21+ and Python 3.10+, run
 
 ```sh
-python3 packaging/pilot.py
+python3 packaging/pilot.py --bundle
 ```
 
-The build checks the package boundary and runs a disposable demo before writing
-`dist/sdlc-pilot.zip`. Record the source revision and printed SHA-256 with the pilot notes.
-Use your normal internal review and distribution process. Give colleagues the ZIP and
-its checksum. The ZIP contains the executable JAR, [a two-step trial](../packaging/pilot/START.md),
-a [feedback sheet](../packaging/pilot/feedback.csv) and the license. They need Java and
-Git, plus their normal project tools for test runs. They can leave the kit repository alone.
+This builds a ZIP for the builder's OS and JDK architecture, for example
+**dist/sdlc-pilot-linux-x64.zip**, plus its SHA-256 file. It includes the runtime,
+launcher, [instructions](../packaging/pilot/START.md), [feedback sheet](../packaging/pilot/feedback.csv)
+and licenses. The build checks the package boundary and runs a disposable demo.
+Build on each target platform. For colleagues with Java 21+, omit `--bundle` to make
+the portable `dist/sdlc-pilot.zip`. They still need Git and their normal project tools.
+
+Record the source revision and checksum. Use your internal distribution process to
+share the matching ZIP and checksum. For the JavaScript trial, pick a repository
+with local Jest or Vitest and a small bug fix. The Jest adapter belongs to this
+pilot only. Full workflow verification continues to use the configured build scripts.
 
 ### Suggested invitation
 
