@@ -14,12 +14,14 @@ runs); a refusal means "change your approach", never "find a way around it". One
    (test-first) -> verify; then one blind review of the story (1..5 rounds) -> QA -> PR -> CI auto-fix loop.
 4. Humans merge. Agents never approve, merge, tag or push to protected branches.
 
-`/mandate ID`, for any change: draft `docs/mandates/ID.json`, then stop. A person approves it
-with `java .agent/Sdlc.java mandate approve ID`. Never write `failsIf`.
+Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small: the
+test design is the scenario that fails today plus what must stay true; the LLD is one task.
+`java .agent/Sdlc.java status` and `docs find KEY` show where a ticket is. Both approvals are
+comments in Jira. `/mandate ID` is no step of this flow and opens no code edit: run it only when a
+person asks for one. They approve it with `java .agent/Sdlc.java mandate approve ID`. Never write `failsIf`.
 
-The agents (orchestrator, analyst, qe-designer, designer, implementer, reviewer, qa-verifier,
-ci-fixer) are defined in `.github/agents` and generated for Claude Code (`.claude/agents`) and
-Codex (`.codex/agents`) by `java .agent/Sdlc.java config apply`.
+The agents are defined in `.github/agents`; `java .agent/Sdlc.java config apply` generates them
+for Claude Code (`.claude/agents`) and Codex (`.codex/agents`).
 
 ## What this team has learned
 `docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one

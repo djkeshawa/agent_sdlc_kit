@@ -35,7 +35,8 @@ final class PromptTests {
             "the intent is not read from the diff", "Do not read the diff to write the intent",
             "the agent runs mandate draft until it passes", "Run `java .agent/Sdlc.java mandate draft <ID>`. When it reports a problem, fix the file and run it again, until it exits 0.",
             "the hand-over names the command a person runs", "for the person to run in a terminal: `java .agent/Sdlc.java mandate approve <ID>`",
-            "the agent stops after the hand-over", "Then stop. Do not start the change in this turn unless the user asked for that.");
+            "the agent stops after the hand-over", "Then stop. Do not start the change in this turn unless the user asked for that.",
+            "the agent runs it only when a person asks", "run this only when a person asks for a mandate");
 
     // The tool on its own (the packaged sdlc) carries no prompts; the kit's run counts these checks (verify/selftest-count.txt).
     static void run(Path kit) throws IOException {
@@ -98,6 +99,12 @@ final class PromptTests {
                     && read(repo.resolve(".codex/agents/" + name + ".toml")).contains("\nname = \"" + name + "\"\n");
         }
         check("prompts: every agent of the kit keeps a name config apply takes, and becomes a Claude Code and a Codex agent of that name", everyAgent);
+        String design = read(repo.resolve(".claude/commands/design.md"));
+        String designCodex = read(repo.resolve(".agents/skills/design/SKILL.md"));
+        String gate = "Before you start the designer, run `java .agent/Sdlc.java approval check <KEY> test-design` for the key the user named. If it says NOT APPROVED and `gates.testDesign` in .agent/sdlc.yml"
+                + " is not `optional` or `off`, say \"/test-design <KEY> first\" and stop: do not start the designer.";
+        check("prompts: /design checks the test design's approval before it starts the designer, for Claude Code and Codex",
+                design.contains(gate) && designCodex.contains(gate) && !read(repo.resolve(".claude/commands/test-design.md")).contains("approval check"));
         check("prompts: a prompt that names an agent still hands over to it",
                 read(repo.resolve(".claude/commands/analyse.md")).contains("Use the `analyst` subagent for: $ARGUMENTS")
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")

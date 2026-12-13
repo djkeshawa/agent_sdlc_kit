@@ -1,7 +1,9 @@
 # 4. Daily workflow: one story from ticket to merge
 
 This follows a real run of the kit (story `PAY-9` "Refunds for paid orders", two tasks).
-Replace the keys with yours. `sdlc` below means `java .agent/Sdlc.java`.
+Replace the keys with yours. `sdlc` below means `java .agent/Sdlc.java`. A bug or a task that
+changes code takes the same flow, small: the test design is the scenario that fails today plus
+what must stay true, and the LLD is one task.
 
 ## Before you start
 
@@ -40,8 +42,9 @@ sdlc approval check PAY-9 test-design
 
 ## 2. Developer: the LLD
 
-`/design PAY-9`. The designer agent pulls the sources again (now with the approved test
-design), reads other teams' LLDs and repositories, `docs/agent/project-profile.md` and the code,
+`/design PAY-9`. While the test design is not approved (and `gates.testDesign` is not `optional`
+or `off`), it says `/test-design PAY-9 first` and stops. Else the designer agent pulls the sources
+again (now with the approved test design), reads other teams' LLDs and repositories, `docs/agent/project-profile.md` and the code,
 and writes `.sdlc/PAY-9/drafts/lld.md` from `.agent/templates/lld.md`. Section 9 is the work
 breakdown the tool turns into Jira sub-tasks:
 

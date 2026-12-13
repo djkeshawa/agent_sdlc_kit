@@ -111,7 +111,8 @@ and the skills in their formats (`tools` in `sdlc.yml`, [docs/02 step 8](02-setu
 
 `/mandate ID` starts no other agent. The agent you chat with drafts the mandate of one change in
 `docs/mandates/ID.json`, then stops; a person approves it in a terminal
-([10. Mandates](10-mandate.md)).
+([10. Mandates](10-mandate.md)). It is no step of the ticket flow and opens no code edit: an agent
+runs it only when a person asks for a mandate.
 
 Tip: give the **reviewer a different model family** than the implementer (`agents.reviewer.model`
 in `sdlc.yml`, then `java .agent/Sdlc.java config apply`). Different models miss different things.

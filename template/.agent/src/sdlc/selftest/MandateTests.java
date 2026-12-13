@@ -333,6 +333,8 @@ final class MandateTests {
         check("mandate draft: it prints the card, then says the draft is not approved and how a person approves it", first.startsWith("Mandate d1\n")
                 && first.contains("This mandate is the file with blob " + Mandate.blobId(repo, "d1")) && first.contains("It is not approved")
                 && first.contains("sdlc mandate approve d1") && first.indexOf("sdlc mandate approve d1") > first.indexOf("Locked tests"));
+        check("mandate draft: its last line says code edits open with task start, and the draft holds them back only when a person asked",
+                first.stripTrailing().endsWith("\nCode edits open with task start, not with this approval. Wait for it only when a person asked you to."));
         check("mandate draft: it never approves", sdlc.mandate.SelfApproval.of(repo, "d1") == null);
         String checked = cli("mandate", "check", "d1");
         check("mandate draft: mandate check finds nothing to warn about in what it wrote", code == 0 && checked.contains("is a valid mandate") && !checked.contains("warning"));

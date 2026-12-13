@@ -85,6 +85,7 @@ final class MandateDraft {
         }
         out.println("This is a draft. It is not approved.");
         out.println("A person approves it in a terminal, with: sdlc mandate approve " + id);
+        out.println("Code edits open with task start, not with this approval. Wait for it only when a person asked you to.");
         return 0;
     }
 

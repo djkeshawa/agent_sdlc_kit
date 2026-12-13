@@ -9,7 +9,8 @@ This page is the how-to. The format and the rules are in
 are in [spec/conformance](../spec/conformance/README.md).
 
 Version 0 is for local use: the approval is your own, on your own machine, and every verdict
-says so. Nothing is enforced.
+says so. Nothing is enforced. A mandate is no step of the ticket flow (AGENTS.md): it opens no code
+edit, and an agent drafts one only when a person asks for it.
 
 ## The steps
 
@@ -45,7 +46,8 @@ sdlc check --mandate fix-search    # the change against the mandate
    - it refuses a draft that holds `failsIf`: that sentence is the approver's (step 2);
    - it checks the result as `sdlc mandate check` does, and writes nothing when it is not valid.
      When it is, it writes the file in the layout `approve` writes, prints the card, and says
-     that the mandate is not approved. Run again, it changes nothing.
+     that the mandate is not approved and that code edits open with `task start`, not with this
+     approval. Run again, it changes nothing.
 
    It never approves. A mandate that is approved as it is, it leaves alone. It exits 0 when the
    draft is ready for approval, 1 when it is not.
