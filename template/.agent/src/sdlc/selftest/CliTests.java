@@ -219,6 +219,18 @@ final class CliTests {
         Proc.run(repo, "git", "add", "notes.md");
         main(repo, "", "git-hook", "pre-commit");
         check("branch rule that is no regular expression: pre-commit blocks in plain words", code == 1 && err.contains("BLOCKED " + broken) && !err.contains("Unclosed group"));
+        String commitRule = "git.commitPattern in .agent/sdlc.yml is not a valid regular expression: ^(feat";
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  commitPattern: \"^(feat\"\n");
+        main(repo, "", "check-pr");
+        check("commit rule that is no regular expression: check-pr fails it in plain words", code != 0 && (out + err).contains("FAIL  " + commitRule)
+                && !(out + err).contains("PatternSyntax") && !(out + err).contains("Unclosed group"));
+        Path msg = repo.resolve(".git/COMMIT_EDITMSG");
+        Files.writeString(msg, "feat(PROJ-9): add refunds\n");
+        main(repo, "", "git-hook", "commit-msg", msg.toString());
+        check("commit rule that is no regular expression: the commit-msg hook refuses in plain words", code == 1 && err.contains("BLOCKED " + commitRule)
+                && !err.contains("hook error") && !err.contains("Unclosed group"));
+        main(repo, "", "config", "check");
+        check("commit rule that is no regular expression: config check names it", code != 0 && out.contains("git.commitPattern is not a valid regular expression"));
         Proc.run(repo, "git", "reset", "-q");
         Proc.run(repo, "git", "update-ref", "-d", "refs/remotes/origin/develop");
         Files.delete(current);

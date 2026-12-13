@@ -119,7 +119,10 @@ public final class GitHooks {
         String key = Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0);
         String pattern = Ctx.cfg.str("git.commitPattern", ".*");
         String example = "feat(" + key + "-123): add refund endpoint";
-        if (!first.matches(pattern)) {
+        String broken = Checks.commitRuleBroken();
+        if (broken != null) {
+            errors.add(broken);
+        } else if (!first.matches(pattern)) {
             errors.add("Commit subject '" + first + "' " + (example.matches(pattern) ? "must look like:  " + example : "must match git.commitPattern " + pattern));
         } else if (!Ctx.cfg.keyPattern().matcher(first).find()) {
             errors.add("Commit subject must name an issue of project(s) " + Ctx.cfg.projectKeys());

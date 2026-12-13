@@ -123,10 +123,12 @@ public final class Checks {
         Proc log = Proc.run(Ctx.root, "git", "log", "--no-merges", "--format=%s", base + "..HEAD");
         if (!log.ok()) throw new sdlc.core.UsageException("git log failed (" + log.err().strip() + ")");
         List<String> subjects = Git.lines(log.out());
-        List<String> bad = subjects.stream().filter(s -> !s.matches(Ctx.cfg.str("git.commitPattern", ".*")) && !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
         String pattern = Ctx.cfg.str("git.commitPattern", ".*");
+        String brokenRule = commitRuleBroken();
+        List<String> bad = brokenRule != null ? List.of() : subjects.stream().filter(s -> !s.matches(pattern) && !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
         String example = "feat(" + (Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0)) + "-123): add refund endpoint";
-        check(bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad
+        check(brokenRule == null && bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", brokenRule != null ? brokenRule
+                : bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad
                 + ". Reword them " + (example.matches(pattern) ? "like " + example : "to match " + pattern) + " (git commit --amend for the last one)", passes, fails);
         List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
         List<String> everyChange = Git.changed(base + "...HEAD");
@@ -288,6 +290,17 @@ public final class Checks {
         r.fails().forEach(f -> System.out.println("FAIL  " + f));
         System.out.println(r.ok() ? "RESULT: PASSED" : "RESULT: FAILED (" + r.fails().size() + ")");
         return r.ok() ? 0 : 1;
+    }
+
+    /** The plain refusal while git.commitPattern is no regular expression, as for git.branchPattern; null when it compiles. */
+    public static String commitRuleBroken() {
+        String pattern = Ctx.cfg.str("git.commitPattern", ".*");
+        try {
+            java.util.regex.Pattern.compile(pattern);
+            return null;
+        } catch (java.util.regex.PatternSyntaxException e) {
+            return "git.commitPattern in .agent/sdlc.yml is not a valid regular expression: " + pattern;
+        }
     }
 
     public static Map<String, String> options(String[] args, int from) {
