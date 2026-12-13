@@ -244,6 +244,7 @@ public final class Hooks {
 
     // The names git.branchPattern takes, so that a bug's bugfix/ branch reads as allowed as a story's feature/ one.
     private static String branches() {
+        if (!BranchRule.compiles()) return "a branch that git.branchPattern takes, once a person fixes it";
         String story = Work.currentStory();
         String forms = BranchRule.forms(story.isEmpty() ? BranchRule.sampleKey() : story);
         return forms.isEmpty() ? "a branch that matches git.branchPattern " + BranchRule.pattern() : "a branch named like " + forms;

@@ -17,10 +17,12 @@ public final class Status {
         StringBuilder sb = new StringBuilder();
         String branch = Git.branch(), story = Work.currentStory();
         sb.append("Branch: ").append(branch.isEmpty() ? "(detached)" : branch);
-        if (Ctx.cfg.isProtectedBranch(branch)) {
+        if (Ctx.cfg.isProtectedBranch(branch) && !BranchRule.compiles()) sb.append(" (PROTECTED - no branch is allowed until a person fixes git.branchPattern)");
+        else if (Ctx.cfg.isProtectedBranch(branch)) {
             String forms = BranchRule.forms(story.isEmpty() ? BranchRule.sampleKey() : story);
             sb.append(" (PROTECTED - before editing, create a branch ").append(forms.isEmpty() ? "that matches git.branchPattern " + BranchRule.pattern() : "named like " + forms).append(')');
         }
+        if (!BranchRule.compiles()) sb.append('\n').append(BranchRule.broken());
         sb.append("\nStack: ").append(Ctx.cfg.stack());
         if (story.isEmpty()) {
             sb.append("\nStory: none. Code edits are blocked until a task is started (java .agent/Sdlc.java task start <TASK>).");

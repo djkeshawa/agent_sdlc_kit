@@ -178,11 +178,14 @@ final class CliTests {
                 && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch named like feature/PROJ-123-short-name, or the same with bugfix/, hotfix/ or chore/)\n"));
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  branchPattern: \"^(feature\"\n");
         main(repo, "", "status");
-        check("branch refusals: status with a rule that is no regular expression still names the rule", code == 0
-                && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch that matches git.branchPattern ^(feature)\n"));
+        String broken = "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: ^(feature";
+        check("branch refusals: status with a rule that is no regular expression says so in plain words, and gives it as no rule to follow", code == 0
+                && out.startsWith("Branch: develop (PROTECTED - no branch is allowed until a person fixes git.branchPattern)\n" + broken + "\n")
+                && !out.contains("matches git.branchPattern"));
         main(repo, "{}", "hook", "session-start");
-        check("branch refusals: session start with a rule that is no regular expression still gives the context", code == 0
-                && out.contains("additionalContext") && out.contains("PROTECTED") && !err.contains("hook error"));
+        check("branch refusals: session start with a rule that is no regular expression gives the context, with the plain sentence and no rule to follow", code == 0
+                && out.contains("additionalContext") && out.contains("PROTECTED") && out.contains(broken) && !out.contains("matches git.branchPattern")
+                && out.contains("work only on a branch that git.branchPattern takes, once a person fixes it;") && !err.contains("hook error"));
         brokenRule(repo, w, said, current);
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES);
     }
@@ -207,7 +210,8 @@ final class CliTests {
         Proc.run(repo, "git", "update-ref", "refs/remotes/origin/develop", "develop");
         main(repo, "", "status");
         check("branch rule that is no regular expression: status of an active story lists it as a gap of the pull request", code == 0
-                && out.contains("PR gate: not ready") && out.contains(broken) && !(out + err).contains("PatternSyntax") && !(out + err).contains("Unclosed group"));
+                && out.contains("PR gate: not ready") && out.substring(out.indexOf("PR gate: not ready")).contains(broken)
+                && !(out + err).contains("PatternSyntax") && !(out + err).contains("Unclosed group"));
         main(repo, "", "check-pr");
         check("branch rule that is no regular expression: check-pr fails it as a check", code != 0 && (out + err).contains(broken)
                 && !(out + err).contains("PatternSyntax") && !(out + err).contains("Unclosed group"));
