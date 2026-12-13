@@ -114,14 +114,11 @@ def test(build, modules, work):
     run(pilot + ["cases", "minimum", "50"], 0, "49 | reject", "50 | accept", "51 | accept")
     run(pilot + ["cases", "maximum", "-2"], 0, "-3 | accept", "-2 | accept", "-1 | reject")
     run(pilot + ["cases", "minimum", "-9223372036854775808"], 0, "-9223372036854775809 | outside signed 64-bit range")
-    run(pilot + ["cases", "split", "1"], 0, "1 | 0 | 1", "2 | 1 | 1", "3 | 1 | 2",
-        "9007199254740993 | 3002399751580331 | 6004799503160662")
-    run(pilot + ["cases", "quota", "7"], 0, "B | charge x 7 | accept | 0", "A | retry x | accept | 7",
-        "A | cancel x again | reject | 7", "B | charge z 1 | reject | 0")
-    for args in [["minimum"], ["quota", "0"], ["split", "-1"], ["maximum", "9223372036854775808"],
-                 ["unknown", "5"], ["split", "1.2"], ["quota", "3", "--parallel"]]:
+    for args in [["minimum"], ["split", "10"], ["quota", "7"], ["maximum", "9223372036854775808"],
+                 ["unknown", "5"], ["minimum", "1.2"], ["maximum", "3", "--parallel"]]:
         run(pilot + ["cases", *args], 3)
-    check(not list(repo.iterdir()), "case suggestions cover boundaries, rounding, retries and isolated accounts without project files")
+    run(pilot + ["cases", "split", "9223372036854775808"], 3, "Use cases minimum|maximum N")
+    check(not list(repo.iterdir()), "case suggestions cover limits and refuse unknown cases without project files")
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/standalone.py", jar, build], check=True, timeout=240)
     if os.name == "posix":
         subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/maven_probe.py", jar], check=True, timeout=120)

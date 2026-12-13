@@ -23,7 +23,7 @@ public final class Pilot {
               java -jar sdlc-pilot.jar doctor [base]   Check local setup only (default HEAD)
               java -jar sdlc-pilot.jar scan  <base>     Inspect the diff without running tests
               java -jar sdlc-pilot.jar check <base>     Also run changed tests before and after
-              java -jar sdlc-pilot.jar cases minimum|maximum|split|quota N | rank FIELD:ORDER...
+              java -jar sdlc-pilot.jar cases minimum|maximum N | rank FIELD:ORDER...
               java -jar sdlc-pilot.jar review help    Plan reviewer evidence offline
 
               Options for check: --standalone (root Java main or Node assert files, trusted local checkout only)

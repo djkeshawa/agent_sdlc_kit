@@ -36,4 +36,6 @@
 #
 # One line with digits only follows.
 # Eight additional checks cover opt-in approval and external acceptance tests.
-4696
+# 2026-12-13: 1 of `cases split` and `cases quota` refused as unknown cases after their removal:
+# 4707 not as root, so the floor is 4704.
+4704
