@@ -208,7 +208,7 @@ public final class Tasks {
         String story = storyOf(taskKey);
         if (story == null) throw new UsageException(taskKey + " is not a task of any story here. Run: java .agent/Sdlc.java tasks create <STORY>");
         String branch = Git.branch();
-        if (Ctx.cfg.isProtectedBranch(branch) || !branch.contains(story)) {
+        if (Ctx.cfg.isProtectedBranch(branch) || !names(branch, story)) {
             List<String> names = BranchRule.names(story);
             w.console.err(names.isEmpty() ? "Switch to the story's branch first. Its name contains " + story + " and matches git.branchPattern " + BranchRule.pattern() + "."
                     : "Switch to the story's branch first. Its name contains " + story + ", like " + BranchRule.forms(story) + ":\n  git switch -c " + names.get(0) + " origin/" + Ctx.cfg.baseBranch());
@@ -295,6 +295,11 @@ public final class Tasks {
             if (rounds < min) few.add(e.getKey() + " [" + Work.str(other.get("id")) + "] has " + rounds + " of " + min + " review rounds");
         }
         return few.isEmpty() ? "" : "WARNING: " + String.join(", ", few) + " (loops.review.min): review it again before the pull request, which needs them.";
+    }
+
+    // The story's own key in the branch's name, not a longer key that holds it: PAY-10 is in feature/PAY-10-x, not in feature/PAY-100-x.
+    static boolean names(String branch, String story) {
+        return Pattern.compile("(?<![A-Za-z0-9])" + Pattern.quote(story) + "(?![0-9])").matcher(branch).find();
     }
 
     static String storyOf(String taskKey) {

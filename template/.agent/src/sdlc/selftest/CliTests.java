@@ -174,6 +174,17 @@ final class CliTests {
         Workflow w = new Workflow(new Fakes.Tracker(), new Fakes.Wiki(), said);
         check("branch refusals: task start refuses a branch the rule does not take, with the same words, and changes nothing", w.tasks.start("PROJ-9/T1") == 1
                 && said.err.equals(List.of(BranchRule.problem("fix/PROJ-9-meter-wrap"))) && Files.readString(state).equals(STATE.formatted("new")) && !Files.exists(current));
+        boolean otherKey = true;
+        for (String other : List.of("feature/PROJ-90-meter-wrap", "feature/XPROJ-9-meter-wrap")) {
+            Proc.run(repo, "git", "switch", "-q", "-c", other);
+            said.err.clear();
+            otherKey &= w.tasks.start("PROJ-9/T1") == 1 && String.join("\n", said.err).startsWith("Switch to the story's branch first. Its name contains PROJ-9,")
+                    && Files.readString(state).equals(STATE.formatted("new")) && !Files.exists(current);
+        }
+        check("branch refusals: task start of PROJ-9 refuses the branch of a longer key that holds it (PROJ-90, XPROJ-9), and changes nothing", otherKey);
+        Proc.run(repo, "git", "switch", "-q", "-c", "feature/PROJ-9");
+        check("branch refusals: task start starts on a name that ends with the key", w.tasks.start("PROJ-9/T1") == 0 && Files.readString(current).contains("PROJ-9/T1"));
+        Files.delete(current);
         Proc.run(repo, "git", "switch", "-q", "-c", "bugfix/PROJ-9-meter-wrap");
         check("branch refusals: task start starts on the valid name", w.tasks.start("PROJ-9/T1") == 0 && Files.readString(current).contains("PROJ-9/T1"));
         Proc.run(repo, "git", "switch", "-q", "-c", "develop");
