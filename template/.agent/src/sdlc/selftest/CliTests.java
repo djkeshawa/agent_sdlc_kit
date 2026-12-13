@@ -66,7 +66,7 @@ final class CliTests {
     // Only start starts and only finish finishes a task: `task help` lost the active task of a trial.
     private static void taskWords(Path repo) throws IOException {
         Path current = repo.resolve(".sdlc/current.json");
-        Files.createDirectories(current.getParent());
+        sdlc.util.Fs.makeParent(current);
         Files.writeString(current, TASK);
         main(repo, "", "task", "help");
         check("task words: task help prints the task lines of the usage and keeps the active task", code == 0 && err.isEmpty()
@@ -85,7 +85,7 @@ final class CliTests {
     private static void otherWords(Path repo, Path source) throws IOException {
         Path current = repo.resolve(".sdlc/current.json"), state = repo.resolve(".sdlc/PROJ-9/state.json");
         Files.writeString(current, TASK);
-        Files.createDirectories(state.getParent());
+        sdlc.util.Fs.makeParent(state);
         Files.writeString(state, STATE.formatted("started"));
         Files.writeString(repo.resolve(".sdlc/PROJ-9/review.md"), "VERDICT: APPROVE\n");
         Files.writeString(repo.resolve(".sdlc/PROJ-9/qa.md"), "VERDICT: PASS\n");
