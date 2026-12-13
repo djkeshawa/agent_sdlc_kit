@@ -20,13 +20,15 @@ public final class Pilot {
     private static final String HELP = """
             SDLC pilot | Local feedback for one change
               java -jar sdlc-pilot.jar demo
-              java -jar sdlc-pilot.jar cases minimum|maximum|split|quota N   Suggest inputs offline
+              java -jar sdlc-pilot.jar cases minimum|maximum|split|quota N | rank FIELD:ORDER...
+              java -jar sdlc-pilot.jar review help    Plan reviewer evidence offline
               java -jar sdlc-pilot.jar doctor [base]   Check local setup only (default HEAD)
               java -jar sdlc-pilot.jar scan  <base>     Inspect the diff without running tests
               java -jar sdlc-pilot.jar check <base>     Also run changed tests before and after
 
               Options for check: --standalone (root Java main or Node assert files, trusted local checkout only)
                                  --acceptance DIR (reviewer tests), --review-plan FILE (requires --acceptance)
+                                 --strict-review (require a detected fault per requirement and cover every reviewer file)
                                  --parallel (independent Maven or Jest runs)
 
             Use HEAD for uncommitted work or a branch such as origin/main for a feature.
@@ -55,7 +57,7 @@ public final class Pilot {
             return 0;
         }
         if (args.length == 1 && args[0].equals("demo")) return PilotDemo.run();
-        if (args[0].equals("cases")) return PilotCases.run(args);
+        if (List.of("cases", "review").contains(args[0])) return ReviewPlanning.run(args, Path.of(""), System.out);
         boolean doctor = args[0].equals("doctor");
         String base = args.length == 1 ? "HEAD" : args[1];
         boolean valid = doctor ? args.length <= 2 : args.length >= 2 && List.of("scan", "check").contains(args[0]);
@@ -63,10 +65,11 @@ public final class Pilot {
             System.err.print(HELP);
             return 3;
         }
-        boolean runTests = args[0].equals("check"), parallel = false, standalone = false;
+        boolean runTests = args[0].equals("check"), parallel = false, standalone = false, strict = false;
         String directory = null, plan = null;
         for (int i = 2; i < args.length; i++) {
             if (runTests && args[i].equals("--parallel") && !parallel) parallel = true;
+            else if (runTests && args[i].equals("--strict-review") && !strict) strict = true;
             else if (runTests && args[i].equals("--standalone") && !standalone) standalone = true;
             else if (runTests && args[i].equals("--acceptance") && directory == null && i + 1 < args.length && !args[i + 1].startsWith("-")) directory = args[++i];
             else if (runTests && args[i].equals("--review-plan") && plan == null && i + 1 < args.length && !args[i + 1].startsWith("-")) plan = args[++i];
@@ -81,11 +84,12 @@ public final class Pilot {
         if (!Proc.run(Ctx.root, "git", "merge-base", args[1], "HEAD").ok()) {
             throw new UsageException("Check that Git is installed and that HEAD and " + args[1] + " exist locally and share history.");
         }
+        Acceptance suite = strict ? Acceptance.load(directory, plan, true) : null;
         Change change = Change.of(args[1]);
         System.out.println("Base " + SafeOut.oneLine(args[1]) + " | Merge base " + change.base.substring(0, 10)
                 + " | " + change.files.size() + (change.files.size() == 1 ? " changed file" : " changed files"));
-        boolean precheck = plan != null || standalone;
-        Acceptance suite = precheck ? Acceptance.load(directory, plan) : null;
+        boolean precheck = plan != null || standalone || strict;
+        if (!strict && precheck) suite = Acceptance.load(directory, plan);
         List<Runner> runners = standalone ? Standalone.appendTo(Runners.withJest()) : Runners.withJest();
         if (suite != null) suite.preflight(change, runners);
         if (change.isEmpty()) {

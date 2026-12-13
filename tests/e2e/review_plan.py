@@ -132,10 +132,10 @@ class AllocationReviewerTest {
     run("bill-401-pilot", java, [*pilot, "check", "HEAD", *options], 2,
         ("Candidate only", "baseline did not compile", "REQUIREMENT | PASS | BILL-401", "known fault DETECTED", "INCOMPLETE |"),
         ("CAUGHT |", "EVIDENCE |"))
-    run("bill-401-full", java, [*full, "--standalone", *options], 0,
+    run("bill-401-full-strict", java, [*full, "--standalone", "--strict-review", *options], 0,
         ("Candidate only", "baseline did not compile", "REQUIREMENT | PASS | BILL-401", "known fault DETECTED"))
     plan(JAVA_REVIEW, case, (JAVA_SOURCE, CORRECT, "invalid Java"))
-    run("bill-401-compile-error-in-control", java, [*full, *options], 1,
+    run("bill-401-compile-error-in-control", java, [*full, "--strict-review", *options], 1,
         ("REQUIREMENT | INCOMPLETE | BILL-401", "known fault INCONCLUSIVE", "does not compile"), ("known fault DETECTED",))
     source.write_text(AFTER.replace(CORRECT, PARTIAL), encoding="utf-8")
     run("bill-401-partial", java, [*pilot, "check", "HEAD", "--acceptance", review_java,
@@ -158,16 +158,16 @@ class AllocationReviewerTest {
                         "test('below threshold', () => expect(require('./shipping.cjs')(49)).toBe(false));\n")
     args = ["--acceptance", review_js, "--review-plan", work / "review.json"]
     plan(reviewer, "at threshold", (price, ">= 50", "> 50"), 30_000)
-    run("jest-fault-and-budget", js, [*pilot, "check", "HEAD", "--standalone", *args], 0,
+    run("jest-fault-and-budget", js, [*pilot, "check", "HEAD", "--standalone", "--strict-review", *args], 0,
         ("REQUIREMENT | PASS | SHIP-402", "known fault DETECTED", "ms (3 samples)", "EVIDENCE |"))
     plan(reviewer, "below threshold", (price, ">= 50", "> 50"))
     run("jest-unrelated-failure", js, [*full, *args], 1, ("REQUIREMENT | INCOMPLETE", "known fault INCONCLUSIVE"))
     plan(reviewer, "at threshold", (price, ">= 50", ">= 49"))
     run("jest-other-assertion", js, [*full, *args], 1, ("REQUIREMENT | INCOMPLETE", "known fault INCONCLUSIVE"))
     plan(reviewer, "at threshold", (price, ">= 50", "not valid js"))
-    run("jest-invalid-fault-code", js, [*full, *args], 1, ("known fault INCONCLUSIVE",), ("known fault DETECTED",))
+    run("jest-invalid-fault-code", js, [*full, "--strict-review", *args], 1, ("known fault INCONCLUSIVE",), ("known fault DETECTED",))
     plan(reviewer, "at threshold", (price, ">= 50", ">= 50.0"))
-    run("jest-surviving-fault", js, [*full, *args], 1, ("REQUIREMENT | FAIL", "known fault SURVIVED"))
+    run("jest-surviving-fault", js, [*full, "--strict-review", *args], 1, ("REQUIREMENT | FAIL", "known fault SURVIVED"))
     plan(reviewer, "at threshold", (price, "missing", "> 50"))
     run("missed-substitution", js, [*pilot, "check", "HEAD", *args], 3,
         ("exactly one literal match",), ("Checking changed tests",))
@@ -210,6 +210,30 @@ class AllocationReviewerTest {
     run("symlink-source", js, [*pilot, "check", "HEAD", *args], 3, ("must not use symbolic links",))
     run("pilot-help", js, [*pilot, "help"], 0, ("--review-plan FILE", "--acceptance DIR"))
     run("full-help", js, ["java", "-cp", full_classes, "sdlc.Main", "help"], 0, ("--review-plan FILE", "--acceptance DIR"))
+    # This marker would appear if preflight started even the changed project test.
+    original_test = (js / "shipping.test.cjs").read_text(encoding="utf-8")
+    marker = work / "project-started"
+    write(js, "shipping.test.cjs", "require('fs').writeFileSync(process.env.REVIEW_MARK, 'started');\n" + original_test)
+    outside = write(review_js, "uncovered.test.cjs", "test('extra', () => expect(true).toBe(true));\n")
+    plan(reviewer, "at threshold", (price, ">= 50", "> 50"))
+    for name, command in (("full", full), ("pilot", [*pilot, "check", "HEAD"])):
+        strict = [*command, "--strict-review"]
+        run(f"{name}-strict-uncovered", js, [*strict, *args], 3,
+            ("every acceptance test file",), ("ACCEPTANCE |",), REVIEW_MARK=str(marker))
+        run(f"{name}-strict-no-plan", js, [*strict, "--acceptance", review_js], 3,
+            ("needs --acceptance DIR and --review-plan FILE",), REVIEW_MARK=str(marker))
+    outside.unlink()
+    plan(reviewer, "at threshold")
+    run("strict-no-fault", js, [*full, "--strict-review", *args], 3,
+        ("requires a known fault",), ("ACCEPTANCE |",), REVIEW_MARK=str(marker))
+    run("strict-mandate", js, [*full, "--mandate", "ship", "--strict-review", *args], 3,
+        ("known faults are unavailable",), ("ACCEPTANCE |",), REVIEW_MARK=str(marker))
+    run("strict-scan", js, [*pilot, "scan", "HEAD", "--strict-review"], 3, ("Unexpected or incomplete option",))
+    run("strict-no-run", js, [*full, "--no-run", "--strict-review"], 3, ("require test execution",))
+    run("strict-ci", js, [*full, "--strict-review", *args], 3, ("local check",), GITHUB_BASE_REF="main")
+    run("strict-value", js, [*full, "--strict-review", "true", *args], 3, ("takes no value",))
+    assert not marker.exists()
+    write(js, "shipping.test.cjs", original_test)
     assert review_path.is_file() and not (js / reviewer).exists()
     assert source.read_text(encoding="utf-8") == AFTER.replace(CORRECT, PARTIAL)
 

@@ -20,6 +20,7 @@ final class Acceptance {
     private final Map<String, byte[]> tests = new LinkedHashMap<>();
 
     private ReviewPlan plan;
+    private boolean strict;
 
     private Acceptance() {}
 
@@ -28,6 +29,13 @@ final class Acceptance {
     }
 
     static Acceptance load(String folder, String reviewPlan) {
+        return load(folder, reviewPlan, false);
+    }
+
+    static Acceptance load(String folder, String reviewPlan, boolean strict) {
+        if (strict && (folder == null || reviewPlan == null)) {
+            throw ReviewPlan.invalid("--strict-review needs --acceptance DIR and --review-plan FILE");
+        }
         if (reviewPlan != null && (folder == null || reviewPlan.isBlank() || reviewPlan.equals("true"))) {
             throw new UsageException("--review-plan FILE needs --acceptance DIR.");
         }
@@ -60,6 +68,8 @@ final class Acceptance {
             }
             if (suite.tests.isEmpty()) throw new UsageException("The acceptance directory contains no tests.");
             if (reviewPlan != null) suite.plan = ReviewPlan.load(reviewPlan, suite.tests.keySet());
+            suite.strict = strict;
+            if (strict) suite.plan.requireStrictCoverage(suite.tests.keySet());
             return suite;
         } catch (IOException | java.io.UncheckedIOException e) {
             throw new UsageException("Cannot read acceptance tests: " + e.getMessage());
@@ -135,8 +145,11 @@ final class Acceptance {
                 if (timed) initialTiming.put(only, System.nanoTime() - start);
                 for (String file : group.getValue()) {
                     Runner.FileRun run = results.get(file);
-                    if (plan != null) observed.put(file, run);
                     var state = MandateVerdict.outcome(run, file, "");
+                    if (strict && state == MandateVerdict.State.SATISFIED && !ReviewPlan.strictClean(run)) {
+                        state = MandateVerdict.State.UNKNOWN;
+                    }
+                    if (plan != null && (!strict || state == MandateVerdict.State.SATISFIED)) observed.put(file, run);
                     boolean ok = state == MandateVerdict.State.SATISFIED;
                     passed &= ok;
                     String result = ok ? "PASS" : state == MandateVerdict.State.VIOLATED ? "FAIL" : "INCOMPLETE";

@@ -134,6 +134,59 @@ passing candidate tests are displayed as candidate-only evidence. Keep the new A
 consider a known fault or a separate test that compiles on both versions. Before/after
 replay stays inconclusive for that case. A reviewer requirement pass is candidate evidence.
 
+### Strict reviewer evidence
+
+Add `--strict-review` to the local executing check with `--acceptance` and
+`--review-plan`. Map every loaded acceptance test file and include a `knownFault` for each
+declared requirement. Preflight checks those mappings, runner ownership and each unique
+literal before project tests run. A complete clean suite and a selected assertion that
+detects each fault are required. A fault that survives or yields inconclusive evidence,
+or any skipped, empty or missing result, prevents success. The four-control limit means
+one strict plan covers at most four claims, fewer when it also includes timing budgets.
+The reviewer still decides whether the claims and faults represent the contract.
+Use existing mandate mode for changes governed by a mandate. Strict review needs fault replay,
+so `--strict-review` cannot be combined with `--mandate`.
+
+### Local planning commands
+
+Run these from the project root with `java .agent/Sdlc.java` or `java -jar /path/to/sdlc-pilot.jar`.
+
+```text
+cases rank time:min cost:min hops:min id:lex-asc
+review complexity src/shipping.js
+review faults src/shipping.js
+review plan-diff ../before.json ../after.json
+review budget SHIP-402 express.test.js target 10000
+review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
+```
+
+- **Rank** gives each priority its own witness with earlier fields tied, later priorities
+  favoring the other choice, and both input orders. It also includes exact ties and numeric
+  or ASCII prefix boundaries. `min`/`asc` and `max`/`desc` are numeric aliases.
+  Use `lex-asc` or `lex-desc` for ASCII text. `cases quota N` includes prompts for
+  interleaved expiry and partial reversals. Translate the examples into the approved contract.
+- **Complexity** scans one explicitly selected plain Java or JavaScript production file up
+  to 256 KiB. It gives line locations for up to 20 nested or repeated braced loop, sort and common
+  collection-scan hints. Check the reported calls and bounds, then exercise increasing sizes,
+  dense input, ties and late matches. The hints do not infer complexity or measure time.
+- **Faults** prints a JSON array of possible `knownFault` objects. The source must be
+  regular and accessed through link-free repository-relative paths. The helper omits comments,
+  strings and any operator with multiple raw matches. It declines ambiguous lexical forms,
+  including Java Unicode escapes and JavaScript regex/division or templates. Review each
+  substitute for the actual logic and paste a confirmed object into your external plan.
+  Nothing is changed or run by either source helper.
+- **Plan diff** compares strict V1 plans by requirement ID. It marks additions and losses,
+  file/case remaps, changed or lost fault controls and added, lost, tightened or relaxed
+  budgets. Exit 0 means mappings and controls match. Exit 1 requests review for any change.
+  Exit 3 means invalid input. Matching paths and test names do not establish matching contents.
+- **Budget** emits a complete V1 JSON plan containing `medianBudgetMs`. Use an explicit
+  target or supply three positive whole-millisecond baseline observations and headroom
+  (0–1000 percent). The tool rounds median plus headroom up and rejects budgets above
+  120,000 ms. The second example emits 10,000 ms. Collect the observations in a stable
+  environment with comparable runner commands and fixtures. The verifier times only the
+  candidate in the existing three-run check. Use dedicated performance validation for
+  production performance claims.
+
 ### Faster replay
 
 `--parallel` overlaps the candidate and baseline test processes for Maven and Jest in separate
@@ -546,6 +599,7 @@ uncommitted changes are checked, and the report says so.
 | `--standalone` | Opt-in local whole-file runner for flat Java or CommonJS projects. |
 | `--acceptance DIR` | Additional reviewer tests for a local check or mandate. Requires execution. |
 | `--review-plan FILE` | External versioned requirement plan. Requires `--acceptance` and a local executing check. |
+| `--strict-review` | Require mappings for every acceptance file and a detected known fault per claim. Requires both reviewer inputs. |
 | `--parallel` | Run independent Maven or Jest replay pairs concurrently in a local check or mandate. |
 | `--require-approval`, `--require-evidence` | Optional [mandate requirements](10-mandate.md#requiring-approval-and-evidence). |
 | `--runs N` | Runs per side for a test that looks sensitive, and as it was and after the change for an edited file whose skips or counts say something (default 3). With `--mandate`, the scenarios and what must stay true have one run of their own after the change (what must stay true also one before it), and their lines read that run and every other run after the change the check made of their files |
