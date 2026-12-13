@@ -30,6 +30,7 @@ final class SecretShapeTests {
         lines.put("src/main/java/demo/Keys.java", "static final String STRIPE_KEY = \"" + "rk_" + "test_" + stripe + "\";");
         lines.put("docs/payments.md", "Key: " + "sk_" + "live_" + stripe);
         lines.put("src/mail.ts", "const mail = \"" + "SG" + "." + fill(22) + "." + fill(43) + "\";");
+        lines.put("src/mail2.ts", "const mail = \"" + "SG" + "." + fill(22) + "." + fill(42) + "-\";");
         lines.put("config/sms.yml", "twilio: " + "S" + "K" + hex(32));
         lines.put("notes.txt", "https://hooks." + "slack.com/services/" + "T0DUMMY00/" + "B0DUMMY00/" + fill(24));
         lines.put("config/chat.conf", "app = " + "xapp" + "-1-A0DUMMY0-1234567890-" + hex(64));
@@ -38,6 +39,7 @@ final class SecretShapeTests {
         lines.put("src/ai2.js", "const k = \"" + "sk" + "-" + fill(20) + "T3Blbk" + "FJ" + fill(20) + "\";");
         lines.put("src/claude.ts", "const k = \"" + "sk" + "-ant-api03-" + fill(90) + "\";");
         lines.put("config/oauth.properties", "google.client=" + "GOCSPX" + "-" + fill(28));
+        lines.put("config/oauth2.properties", "google.client=" + "GOCSPX" + "-" + fill(27) + "-");
         lines.put("config/aws.ini", "aws = " + "AS" + "IA" + "DUMMYNOTREALKEY2");
         lines.put("config/azure.conf", "conn=DefaultEndpointsProtocol=https;AccountName=demo;" + "Account" + "Key=" + fill(86) + "==");
         lines.put("README.md", "-----BEGIN " + "PRIVATE KEY-----");
@@ -62,6 +64,7 @@ final class SecretShapeTests {
                 "@Test void sk_live_prefix_is_masked() {}",
                 "@Test void sk_live_rejectsWhenTheCardIsExpired() {}",
                 "const testName = 'sk_test_retry3Times';",
+                "const testName = 'rk_test_retriesOnTimeout2Times';",
                 "void rejectsSkLiveKeyWithoutBody() {}",
                 "String name = \"task-proj-0123456789abcdefghijklmnopqrstuvwxyz0123456789\";",
                 "int disk_live_Usage2024AbcdefGhijKlmn = 1;",
@@ -99,6 +102,7 @@ final class SecretShapeTests {
         for (String line : code) n += clean("src/main/java/demo/Ordinary.java", line) + clean("src/web/ordinary.ts", line);
         for (String line : config) n += clean("config/ordinary.json", line) + clean("config/ordinary.properties", line) + clean("package-lock.json", line);
         for (String line : prose) n += clean("docs/ordinary.md", line) + clean("notes.txt", line);
+        n += clean("src/web/theme.css", ".sk-admin-dashboard-container-wrapper-large-blue-theme-header { }");
         check("secret shape: at least 25 ordinary lines were checked", code.size() + config.size() + prose.size() >= 25 && n == 0);
     }
 
