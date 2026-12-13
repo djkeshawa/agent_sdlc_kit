@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import sdlc.Main;
@@ -39,6 +40,7 @@ final class HookTests {
             Files.writeString(repo.resolve("src/test/java/a/ATest.java"), "package a;\nclass ATest {\n    @org.junit.jupiter.api.Disabled\n    @org.junit.jupiter.api.Test\n    void t() {}\n}\n");
             fileNotes(repo);
             prNotes(repo);
+            registered(repo);
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
@@ -82,6 +84,29 @@ final class HookTests {
         check("hooks: after gh pr create that made no pull request, the note says none was found and nothing moved" + (out.contains("No open pull request") ? "" : " (said " + out.strip() + ")"),
                 code == 0 && out.contains("No open pull request was found for this branch, so nothing moved in Jira.") && !out.contains("In Review") && !out.contains("linked"));
         Files.delete(repo.resolve(".sdlc/current.json"));
+    }
+
+    // Claude Code and Codex start the hook after a tool use only for a tool that changes files or runs a command; the guard before
+    // every tool use stays registered for every tool. Both read the matcher as a pattern of the whole tool name.
+    private static void registered(Path repo) throws IOException {
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\ntools: [claude, codex]\n");
+        main(repo, "", "config", "apply");
+        boolean shaped = code == 0;
+        for (String file : List.of(".claude/settings.json", ".codex/hooks.json")) {
+            Map<String, Object> hooks = Json.obj(Json.obj(Json.parse(Files.readString(repo.resolve(file)))).get("hooks"));
+            String pre = String.valueOf(Json.obj(((List<?>) hooks.get("PreToolUse")).get(0)).get("matcher"));
+            String post = String.valueOf(Json.obj(((List<?>) hooks.get("PostToolUse")).get(0)).get("matcher"));
+            shaped &= pre.equals("*") && Stream.of("Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch").allMatch(t -> runs(post, t))
+                    && Stream.of("Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task", "TodoWrite", "mcp__atlassian__getJiraIssue").noneMatch(t -> runs(post, t));
+        }
+        check("hooks: Claude Code and Codex run the guard before every tool, and the hook after a tool use only after tools that change files or run commands"
+                + (shaped ? "" : " (said " + out.strip() + ")"), shaped);
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
+    }
+
+    // "*" or nothing: every tool, as both agents read it
+    private static boolean runs(String matcher, String tool) {
+        return matcher.equals("*") || matcher.isEmpty() || tool.matches(matcher);
     }
 
     private static void post(Path repo, String tool, String args) {
