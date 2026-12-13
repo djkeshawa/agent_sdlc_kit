@@ -330,6 +330,8 @@ public final class Runners {
     }
 
     static final class Maven implements Runner {
+        private final Set<Path> successfulPathProbes = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
         @Override
         public String name() {
             return "Maven Surefire";
@@ -404,7 +406,7 @@ public final class Runners {
                 }
                 String root = reactorRoot(checkout, m.getKey());
                 String within = root.isEmpty() ? m.getKey() : m.getKey().equals(root) ? "" : m.getKey().substring(root.length() + 1);
-                List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v");
+                List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v", successfulPathProbes);
                 if (launcher == null) {
                     for (String f : m.getValue()) out.put(f, FileRun.failed("Maven is not available (no mvnw in the repository, no mvn on the PATH)"));
                     continue;
@@ -1401,15 +1403,23 @@ public final class Runners {
 
     // The build's wrapper, looked for from the build's root up to the top of the checkout; else the command on the PATH, where it answers.
     private static List<String> launcher(Path checkout, String root, String wrapper, String windowsWrapper, String command, String version) {
+        return launcher(checkout, root, wrapper, windowsWrapper, command, version, null);
+    }
+
+    private static List<String> launcher(Path checkout, String root, String wrapper, String windowsWrapper, String command, String version, Set<Path> ready) {
         String name = Proc.WINDOWS ? windowsWrapper : wrapper;
         for (Path dir = checkout.resolve(root); dir != null && dir.startsWith(checkout); dir = dir.getParent()) {
             Path found = dir.resolve(name);
             if (Files.isRegularFile(found)) return Proc.WINDOWS ? List.of("cmd", "/c", found.toString()) : List.of("sh", found.toString());
         }
         List<String> onPath = Proc.WINDOWS ? List.of("cmd", "/c", command) : List.of(command);
+        Path key = checkout.toAbsolutePath().normalize();
+        if (ready != null && ready.contains(key)) return onPath;
         List<String> probe = new ArrayList<>(onPath);
         probe.add(version);
-        return Proc.runWithEnv(checkout, Map.of(), null, 60, probe.toArray(new String[0])).ok() ? onPath : null;
+        if (!Proc.runWithEnv(checkout, Map.of(), null, 60, probe.toArray(new String[0])).ok()) return null;
+        if (ready != null) ready.add(key);
+        return onPath;
     }
 
     static final class Gradle implements Runner {

@@ -53,11 +53,14 @@ public final class Check {
 
     private static int check(Map<String, String> opt) {
         boolean policy = opt.containsKey("require-approval") || opt.containsKey("require-evidence");
-        boolean replay = opt.containsKey("acceptance") || opt.containsKey("parallel");
+        boolean planned = opt.containsKey("review-plan");
+        boolean standalone = opt.containsKey("standalone");
+        if (standalone && sdlc.core.Trusted.inCi()) throw new UsageException("--standalone requires a local checkout.");
+        boolean replay = opt.containsKey("acceptance") || opt.containsKey("parallel") || planned || standalone;
         if ((policy || replay) && (opt.containsKey("pr-report") || opt.containsKey("landed") || opt.containsKey("since") || opt.containsKey("stop-hook"))) {
             throw new UsageException("Use these options only with a local check or check --mandate.");
         }
-        for (String flag : List.of("require-approval", "require-evidence", "parallel")) {
+        for (String flag : List.of("require-approval", "require-evidence", "parallel", "standalone")) {
             if (!"true".equals(opt.getOrDefault(flag, "true"))) throw new UsageException("--" + flag + " takes no value.");
         }
         if (policy && !opt.containsKey("mandate")) throw new UsageException("--require-approval and --require-evidence need --mandate ID.");
@@ -67,23 +70,25 @@ public final class Check {
         int runs = number(opt, "runs", 3);
         int timeout = number(opt, "timeout", 900);
         if (sdlc.core.Trusted.inCi()) {
+            if (planned) throw new UsageException("Use --review-plan only in a local check.");
             sdlc.core.Config trusted = sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) ? sdlc.core.Trusted.rules(sdlc.core.Trusted.baseRef()) : null;
             sdlc.core.Ctx.cfg = trusted != null ? trusted : sdlc.core.Config.parse("stack: java-maven\n");
         }
-        Acceptance suite = Acceptance.load(opt.get("acceptance"));
+        Acceptance suite = Acceptance.load(opt.get("acceptance"), opt.get("review-plan"));
         if (opt.containsKey("mandate")) return MandateVerdict.run(opt, runners(opt), runs, timeout, suite);
         if (opt.containsKey("since")) return since(opt, runs, timeout);
         if (opt.containsKey("stop-hook")) return stopHook(opt, opt.containsKey("runs") ? runs : 1, timeout);
         Change change = Change.of(opt.get("base"));
+        List<Runner> runners = runners(opt);
+        if (suite != null && (planned || standalone)) suite.preflight(change, runners);
         PrintStream out = sdlc.util.SafeOut.stream(System.out);
         String sha = change.base.length() > 7 ? change.base.substring(0, 7) : change.base;
         if (change.isEmpty()) {
-            if (suite != null) return suite.check(change, runners(opt), timeout, out) ? 0 : 1;
+            if (suite != null) return suite.check(change, runners, timeout, out) ? 0 : 1;
             out.println("sdlc check: nothing has changed against " + change.baseName + " (" + sha + ").");
             return 0;
         }
         out.println("sdlc check: " + change.files.size() + " file" + (change.files.size() == 1 ? "" : "s") + " changed against " + change.baseName + " (" + sha + ")");
-        List<Runner> runners = runners(opt);
         Lines.Said lines;
         boolean failed;
         Witness.Result w;
@@ -147,6 +152,8 @@ public final class Check {
             failed |= section(out, w, Kind.NOT_RUN_NOW, n -> n + (n == 1 ? " test that ran before the change does" : " tests that ran before the change do") + " not run now", true);
             section(out, w, Kind.UNSTABLE, n -> n + " gave different results from run to run", true);
             section(out, w, Kind.UNKNOWN, n -> n + " could not be judged", true);
+            w.verdicts().stream().filter(v -> Witness.candidateOnly(w, v)).map(Verdict::file).distinct()
+                    .forEach(file -> out.println("  " + file + " | " + Witness.CANDIDATE_ONLY));
             if (w.verdicts().stream().anyMatch(Verdict::newCode)) {
                 out.println("      A test of code that did not exist before the change cannot fail there for the right reason, so it is not counted either way.");
             }
@@ -363,7 +370,8 @@ public final class Check {
     private static List<Runner> runners(Map<String, String> opt) {
         if (opt.containsKey("selftest-runner")) return List.of(new SelfTestRunner());
         // Never expand what the historical, CI or automatic hook paths execute.
-        return opt.containsKey("since") || opt.containsKey("stop-hook") || sdlc.core.Trusted.inCi() ? Runners.all() : Runners.withJest();
+        if (opt.containsKey("since") || opt.containsKey("stop-hook") || sdlc.core.Trusted.inCi()) return Runners.all();
+        return opt.containsKey("standalone") ? Standalone.appendTo(Runners.withJest()) : Runners.withJest();
     }
 
     private static int since(Map<String, String> opt, int runs, int timeout) {

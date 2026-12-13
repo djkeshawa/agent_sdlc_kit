@@ -128,6 +128,18 @@ final class Witness {
         }
     }
 
+    static final String CANDIDATE_ONLY = "Candidate only: passed after the change. The baseline did not compile, so before evidence is missing. "
+            + "Keep the new API test and use a reviewer known fault or a test that can also compile against the baseline.";
+
+    static boolean candidateOnly(Result result, Verdict v) {
+        if (!v.file().endsWith(".java") || !v.newCode() || v.kind() != Kind.UNKNOWN
+                || !v.bare().startsWith(BEFORE_FILE)) return false;
+        String problem = v.bare().substring(BEFORE_FILE.length());
+        if (!problem.equals(DOES_NOT_COMPILE) && !Standalone.sourceCompilationFailed(problem)) return false;
+        List<FileRun> after = result.after().getOrDefault(v.file(), List.of());
+        return !after.isEmpty() && after.stream().allMatch(run -> MandateVerdict.outcome(run, v.file(), "") == MandateVerdict.State.SATISFIED);
+    }
+
     static Set<String> muted = Set.of();
     static boolean heirs = true;
     static java.util.function.LongSupplier clock = System::nanoTime;
@@ -1164,7 +1176,8 @@ final class Witness {
             }
             JUnitXml.Case p = was.get(k);
             Object v;
-            if (!gave(b)) v = b != null && b.broken() ? Verdict.beforeFailed(f, name, "before the change the file " + b.problem(), by)
+            if (!gave(b)) v = b != null && (b.broken() || Standalone.sourceCompilationFailed(b.problem()))
+                    ? Verdict.beforeFailed(f, name, BEFORE_FILE + b.problem(), by)
                     : new Verdict(f, name, Kind.UNKNOWN, "before the change the file " + (b == null ? "gave no result" : b.problem()), by, Cover.NONE);
             else if (p == null && b.alone() > 0) v = new Verdict(f, name, Kind.UNKNOWN, "before the change its file did not end, and in this run it was not run alone: "
                     + "the run of the file after the change that its single runs followed did not report it", by, Cover.NONE);
@@ -1333,6 +1346,7 @@ final class Witness {
         return s == Out.FAILED || s == Out.ERRORED;
     }
 
+    private static final String BEFORE_FILE = "before the change the file ";
     static final String DOES_NOT_COMPILE = "does not compile";
     static final String NO_TESTS = "the file ran after the change and reports no tests";
     private static final int MAX_ALONE = 8;

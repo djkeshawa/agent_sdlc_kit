@@ -81,7 +81,14 @@ final class MandateVerdict {
         Mandate.Loaded read = Mandate.loaded(Ctx.root, id);
         Mandate m = read.mandate();
         Change change = Change.of(opt.get("base"));
-        Result r = judge(read, change, runners, runs, timeout, opt);
+        boolean planned = opt.containsKey("review-plan");
+        boolean standalone = opt.containsKey("standalone");
+        if (planned) suite.requireNoFault();
+        if (planned || standalone) {
+            opt = new LinkedHashMap<>(opt);
+            opt.put("require-approval", "true");
+        }
+        Result r = judge(read, change, runners, runs, timeout, opt, planned || standalone ? suite : null);
         PrintStream out = sdlc.util.SafeOut.stream(System.out);
         print(out, m, change, r);
         if (opt.containsKey("require-approval") && !r.scope().equals("INSIDE")) {
@@ -233,7 +240,7 @@ final class MandateVerdict {
         return changed ? "the build changed, so no test result of this run can be relied on" : "the build may have changed, so no test result of this run can be relied on";
     }
 
-    private static Result judge(Mandate.Loaded read, Change change, List<Runner> runners, int runs, int timeout, Map<String, String> opt) {
+    private static Result judge(Mandate.Loaded read, Change change, List<Runner> runners, int runs, int timeout, Map<String, String> opt, Acceptance planned) {
         Mandate m = read.mandate();
         List<String> outside = outside(m, change);
 
@@ -251,6 +258,7 @@ final class MandateVerdict {
 
         FromGit git = fromGit(m, change);
         boolean noRun = opt.containsKey("no-run") || opt.containsKey("require-approval") && !scope.equals("INSIDE");
+        if (planned != null && !noRun && (git.build() == State.SATISFIED || git.unreadOnly())) planned.preflight(change, runners);
         Sides sides = new Sides(change, runners, opt.containsKey("parallel"));
         // Before anything of the change runs, and before the tests are let run: what Vitest reads, by its own account of the code before the change.
         // Only where the tests would run on it: obligation 2 satisfied by git, or unknown only by Vitest values the text reading cannot read.
@@ -359,6 +367,9 @@ final class MandateVerdict {
                 if (v.kind() == Kind.SENSITIVE) detail.add(v.file() + "  " + v.name() + ": fails before, passes after (" + grade + ran + ")");
                 else if (v.kind() == Kind.SENSITIVE_BY_ERROR) detail.add(v.file() + "  " + v.name() + ": fails before by an exception, not by a check (" + v.bare() + "), passes after ("
                         + grade + ran + ")");
+            }
+            for (String file : w.verdicts().stream().filter(v -> Witness.candidateOnly(w, v)).map(Witness.Verdict::file).distinct().toList()) {
+                detail.add(file + " | " + Witness.CANDIDATE_ONLY);
             }
             long undecided = w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE) + w.count(Kind.SKIPPED);
             if (undecided > 0) detail.add(undecided + " of the change's tests could not be judged, gave different results or were skipped");

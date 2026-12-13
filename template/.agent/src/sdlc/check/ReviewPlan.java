@@ -1,0 +1,293 @@
+package sdlc.check;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import sdlc.check.JUnitXml.Case;
+import sdlc.check.JUnitXml.Status;
+import sdlc.check.MandateVerdict.State;
+import sdlc.check.Runner.FileRun;
+import sdlc.core.Ctx;
+import sdlc.core.UsageException;
+import sdlc.util.Json;
+import sdlc.util.SafeOut;
+
+record ReviewPlan(List<Requirement> requirements) {
+    private static final int PLAN_BYTES = 65_536;
+    private static final int SOURCE_BYTES = 1_000_000;
+    private static final int EXTRA_TIMEOUT = 120;
+    // An aggregate failure can contain runtime errors that these reports do not classify individually.
+    private static final Set<String> ASSERTIONS = Set.of("AssertionError", "java.lang.AssertionError", "org.opentest4j.AssertionFailedError",
+            "org.junit.ComparisonFailure", "org.junit.internal.ArrayComparisonFailure",
+            "junit.framework.AssertionFailedError", "junit.framework.ComparisonFailure");
+
+    record Requirement(String id, String file, String name, Fault fault, long budgetMs) {}
+
+    record Fault(String file, String find, String replace) {
+        void apply(Path root, boolean write) throws IOException {
+            Path target = regular(root.resolve(file), "known-fault source " + file);
+            String original = read(target, SOURCE_BYTES);
+            int at = original.indexOf(find);
+            if (at < 0 || original.indexOf(find, at + 1) >= 0) {
+                throw invalid("known fault in " + file + " needs exactly one literal match");
+            }
+            if (write) Files.writeString(target, original.substring(0, at) + replace + original.substring(at + find.length()),
+                    StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.WRITE,
+                    java.nio.file.StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
+        }
+    }
+
+    static ReviewPlan load(String value, Set<String> tests) {
+        try {
+            Path p = regular(Path.of(value), "review plan");
+            if (p.startsWith(Ctx.root.toRealPath())) throw invalid("keep the review plan outside the repository");
+            return parse(read(p, PLAN_BYTES), tests);
+        } catch (IOException | IllegalArgumentException e) {
+            throw invalid(e.getMessage());
+        }
+    }
+
+    static ReviewPlan parse(String json, Set<String> tests) {
+        try {
+            Map<String, Object> root = fields(Json.parseStrict(json), Set.of("version", "requirements"));
+            if (!(root.get("version") instanceof Double n) || n != 1) throw invalid("version must be 1");
+            Map<String, Object> specs = Json.obj(root.get("requirements"));
+            if (specs.isEmpty() || specs.size() > 32) throw invalid("declare 1 to 32 requirements");
+            List<Requirement> requirements = new ArrayList<>();
+            int extras = 0;
+            for (var entry : specs.entrySet()) {
+                String id = entry.getKey();
+                if (!id.matches("[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+") || id.length() > 48) throw invalid("invalid requirement ID " + id);
+                var spec = fields(entry.getValue(), Set.of("file", "case", "knownFault", "medianBudgetMs"));
+                String file = string(spec, "file", 512, false);
+                if (!tests.contains(file)) throw invalid(id + " refers to an unloaded reviewer test " + file);
+                String name = spec.containsKey("case") ? string(spec, "case", 512, false) : "";
+                Fault fault = spec.containsKey("knownFault") ? fault(spec.get("knownFault")) : null;
+                long budget = spec.containsKey("medianBudgetMs") ? budget(spec.get("medianBudgetMs")) : 0;
+                extras += (fault == null ? 0 : 1) + (budget == 0 ? 0 : 1);
+                requirements.add(new Requirement(id, file, name, fault, budget));
+            }
+            if (extras > 4) throw invalid("at most four known faults and timing budgets combined");
+            return new ReviewPlan(List.copyOf(requirements));
+        } catch (IllegalArgumentException e) {
+            throw invalid(e.getMessage());
+        }
+    }
+
+    private static Map<String, Object> fields(Object value, Set<String> allowed) {
+        var map = Json.obj(value);
+        for (String key : map.keySet()) if (!allowed.contains(key)) throw invalid("unknown field " + key);
+        return map;
+    }
+
+    private static String string(Map<String, Object> map, String key, int limit, boolean literal) {
+        if (!(map.get(key) instanceof String s) || s.length() > limit || s.indexOf(0) >= 0
+                || !StandardCharsets.UTF_8.newEncoder().canEncode(s)
+                || !literal && (s.isBlank() || s.codePoints().anyMatch(Character::isISOControl))) {
+            throw invalid("invalid " + key);
+        }
+        return s;
+    }
+
+    private static long budget(Object value) {
+        if (!(value instanceof Double n) || n != Math.rint(n) || n < 1 || n > 120_000) {
+            throw invalid("medianBudgetMs must be a whole number from 1 to 120000");
+        }
+        return n.longValue();
+    }
+
+    private static Fault fault(Object value) {
+        var spec = fields(value, Set.of("file", "find", "replace"));
+        String file = string(spec, "file", 512, false);
+        String find = string(spec, "find", 4096, true);
+        String replace = string(spec, "replace", 4096, true);
+        if (!source(file) || find.isEmpty() || find.equals(replace)) throw invalid("invalid known fault for " + file);
+        return new Fault(file, find, replace);
+    }
+
+    private static boolean source(String path) {
+        if (!path.matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*\\.(?:java|[cm]?[jt]s|[jt]sx)")) return false;
+        if (path.endsWith(".java") && path.contains("/") && !("/" + path).contains("/src/main/java/")) return false;
+        if (Integrity.isTestFile(path) || Runners.Vitest.testSide(path)) return false;
+        for (String part : path.toLowerCase(Locale.ROOT).split("/")) {
+            if (part.isEmpty() || part.startsWith(".") || part.matches("node_modules|vendor|deps|dependencies|target|dist|out|build|scripts|config|configs|test|tests|__tests__|__mocks__|fixtures|coverage")
+                    || part.matches(".*(?:config|setup|build|gulpfile|gruntfile|webpack|rollup|vite|jest|babel|eslint|postcss|tailwind|module-info|package-info|test|spec)(?:[.-].*)?")) return false;
+        }
+        return true;
+    }
+
+    // Check the supplied path components before normalization can remove a link followed by "..".
+    static boolean linkFree(Path absolute) {
+        Path at = absolute.getRoot();
+        if (at == null) return false;
+        for (Path part : absolute) {
+            at = at.resolve(part);
+            if (Files.isSymbolicLink(at)) return false;
+        }
+        return true;
+    }
+
+    private static Path regular(Path path, String label) throws IOException {
+        Path absolute = path.toAbsolutePath();
+        if (!linkFree(absolute)) throw invalid(label + " must not use symbolic links");
+        if (!Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
+        return absolute.normalize();
+    }
+
+    private static String read(Path path, int limit) throws IOException {
+        try (var in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = in.readNBytes(limit + 1);
+            if (bytes.length > limit) throw invalid(path.getFileName() + " exceeds " + limit + " bytes");
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }
+    }
+
+    static UsageException invalid(String message) {
+        return new UsageException("Review plan: " + SafeOut.oneLine(message));
+    }
+
+    boolean times(String file) {
+        return requirements.stream().anyMatch(r -> r.budgetMs() != 0 && r.file().equals(file));
+    }
+
+    boolean hasFault() {
+        return requirements.stream().anyMatch(r -> r.fault() != null);
+    }
+
+    void validate(Path root, List<Runner> runners, Map<Runner, List<String>> groups) throws IOException {
+        for (Requirement r : requirements) {
+            boolean wholeFile = groups.entrySet().stream()
+                    .anyMatch(group -> group.getKey() instanceof Standalone && group.getValue().contains(r.file()));
+            if (wholeFile && !r.name().isEmpty()) throw invalid(r.id() + " uses a whole-file runner, omit case for " + r.file());
+            Fault fault = r.fault();
+            if (fault == null) continue;
+            if (fault.file().endsWith(".java") && !fault.file().contains("/") && !(wholeFile && r.file().endsWith(".java"))) {
+                throw invalid("root Java known-fault source requires a standalone Java reviewer test: " + fault.file());
+            }
+            if (runners.stream().anyMatch(runner -> runner.support(fault.file()) || runner.runs(root, fault.file()))) {
+                throw invalid("known-fault source is a test or test support file: " + fault.file());
+            }
+            fault.apply(root, false);
+        }
+    }
+
+    @FunctionalInterface
+    interface Replay {
+        Sample run(Requirement r, Fault fault, int timeout);
+    }
+
+    record Sample(FileRun run, long nanos, String error) {}
+
+    boolean report(Map<String, FileRun> clean, Map<String, Long> initialTiming, Replay replay, int timeout, PrintStream out) {
+        boolean passed = true;
+        Map<String, List<Sample>> timings = new HashMap<>();
+        int bound = Math.min(timeout, EXTRA_TIMEOUT);
+        for (Requirement r : requirements) {
+            FileRun run = clean.get(r.file());
+            State state = outcome(r.file(), r.name(), run);
+            String detail = state == State.SATISFIED ? "candidate tests passed" :
+                    run == null ? "reviewer test produced no result" : MandateVerdict.why(run, r.file(), r.name());
+            if (state == State.UNKNOWN && run != null && ambiguous(run.cases())) detail = "test results contain duplicate case identities";
+            State whole = outcome(r.file(), "", run);
+            if (r.fault() != null) {
+                String result = "INCONCLUSIVE";
+                if (state == State.SATISFIED && whole == State.SATISFIED) {
+                    Sample fault = replay.run(r, r.fault(), bound);
+                    result = detection(r, run, fault.run());
+                    if (fault.error() != null) result += " | " + fault.error();
+                }
+                if (!result.equals("DETECTED") && state == State.SATISFIED) {
+                    state = result.equals("SURVIVED") ? State.VIOLATED : State.UNKNOWN;
+                }
+                detail += " | known fault " + result;
+            }
+            if (r.budgetMs() != 0) {
+                if (whole == State.SATISFIED) {
+                    List<Sample> samples = timings.computeIfAbsent(r.file(),
+                            file -> sample(r, run, initialTiming.get(file), replay, bound));
+                    if (samples.stream().allMatch(s -> s.error() == null && cleanMatch(run, s.run()))) {
+                        long nanos = samples.stream().mapToLong(Sample::nanos).sorted().skip(1).findFirst().orElseThrow();
+                        detail += String.format(Locale.ROOT, " | median %.3f ms / %d ms (3 samples)", nanos / 1_000_000.0, r.budgetMs());
+                        if (overBudget(nanos, r.budgetMs())) state = State.VIOLATED;
+                    } else {
+                        if (state == State.SATISFIED) state = State.UNKNOWN;
+                        detail += " | timing INCONCLUSIVE (sample did not reproduce the clean suite)";
+                    }
+                } else {
+                    if (state == State.SATISFIED) state = State.UNKNOWN;
+                    detail += " | timing INCONCLUSIVE (clean suite required)";
+                }
+            }
+            passed &= state == State.SATISFIED;
+            String status = state == State.SATISFIED ? "PASS" : state == State.VIOLATED ? "FAIL" : "INCOMPLETE";
+            out.println("REQUIREMENT | " + status + " | " + SafeOut.oneLine(r.id() + " | " + r.file()
+                    + (r.name().isEmpty() ? "" : " # " + r.name()) + " | " + detail));
+        }
+        return passed;
+    }
+
+    private static List<Sample> sample(Requirement r, FileRun clean, Long initial, Replay replay, int bound) {
+        List<Sample> samples = new ArrayList<>(3);
+        if (initial != null && initial <= bound * 1_000_000_000L) samples.add(new Sample(clean, initial, null));
+        while (samples.size() < 3) samples.add(replay.run(r, null, bound));
+        return samples;
+    }
+
+    static boolean overBudget(long nanos, long ms) {
+        return nanos > ms * 1_000_000L;
+    }
+
+    private static State outcome(String file, String name, FileRun run) {
+        if (run != null && ambiguous(run.cases())) return State.UNKNOWN;
+        return MandateVerdict.outcome(run, file, name);
+    }
+
+    private record Identity(String suite, String name) {
+        Identity(Case c) { this(c.suite(), c.name()); }
+    }
+
+    private static boolean ambiguous(List<Case> cases) {
+        return cases.stream().map(Identity::new).distinct().count() != cases.size();
+    }
+
+    private static Map<Identity, Case> byIdentity(FileRun run) {
+        Map<Identity, Case> cases = new LinkedHashMap<>();
+        for (Case c : run.cases()) cases.put(new Identity(c), c);
+        return cases;
+    }
+
+    private static boolean comparable(FileRun clean, FileRun replay) {
+        return replay != null && replay.problem() == null && replay.unloaded() == null && replay.retriesUnknown() == null
+                && replay.timedOut() == 0 && !replay.broken() && !ambiguous(replay.cases())
+                && byIdentity(clean).keySet().equals(byIdentity(replay).keySet());
+    }
+
+    private static boolean cleanMatch(FileRun clean, FileRun replay) {
+        return comparable(clean, replay) && replay.cases().stream().allMatch(c -> c.status() == Status.PASSED && !c.retried());
+    }
+
+    static String detection(Requirement requirement, FileRun clean, FileRun fault) {
+        if (!comparable(clean, fault)) return "INCONCLUSIVE";
+        var selected = MandateVerdict.cases(clean, requirement.file(), requirement.name()).stream().map(Identity::new).toList();
+        boolean detected = false;
+        for (Case c : fault.cases()) {
+            if (c.retried()) return "INCONCLUSIVE";
+            if (c.status() == Status.PASSED) continue;
+            if (c.status() != Status.FAILED || !ASSERTIONS.contains(c.type()) || !selected.contains(new Identity(c))) return "INCONCLUSIVE";
+            detected = true;
+        }
+        return detected ? "DETECTED" : "SURVIVED";
+    }
+}
