@@ -46,6 +46,7 @@ public final class SelfTest {
             YamlTests.run();
             JavaGuardTests.run(tmp);
             NodeGuardTests.run(tmp);
+            SecretShapeTests.run();
             MustPassTests.run(savedRoot);
             TextTests.run();
             WorkflowTests.run(tmp);
