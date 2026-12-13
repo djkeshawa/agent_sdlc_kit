@@ -46,6 +46,6 @@ It is no step of the ticket flow in AGENTS.md and opens no code edit: run this o
    - the one or two parts of the draft you are least sure of (a path, a test, a word of the intent), so that the approver looks there;
    - this line, for the person to run in a terminal: `java .agent/Sdlc.java mandate approve <ID>`
 
-   Then stop. Do not start the change in this turn unless the user asked for that. Code edits open with `task start`, not with this approval: the draft holds a change back only when a person asked you to wait for it.
+   Then stop. Do not start the change in this turn unless the user asked for that. Code edits of a ticket open with `task start`, not with this approval.
 
 Never run `mandate approve`, and never imitate it: write no approval, and do not call the mandate approved. When the person approves, the command asks them a question first. Do not suggest an answer to it, now or later: it works only when they write it alone.

@@ -46,8 +46,8 @@ sdlc check --mandate fix-search    # the change against the mandate
    - it refuses a draft that holds `failsIf`: that sentence is the approver's (step 2);
    - it checks the result as `sdlc mandate check` does, and writes nothing when it is not valid.
      When it is, it writes the file in the layout `approve` writes, prints the card, and says
-     that the mandate is not approved and that code edits open with `task start`, not with this
-     approval. Run again, it changes nothing.
+     that the mandate is not approved. Where the kit is installed, it adds that code edits of a
+     ticket open with `task start`, not with this approval. Run again, it changes nothing.
 
    It never approves. A mandate that is approved as it is, it leaves alone. It exits 0 when the
    draft is ready for approval, 1 when it is not.
