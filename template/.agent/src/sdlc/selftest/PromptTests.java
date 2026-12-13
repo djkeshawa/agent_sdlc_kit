@@ -105,6 +105,16 @@ final class PromptTests {
                 + " is not `optional` or `off`, say \"/test-design <KEY> first\" and stop: do not start the designer.";
         check("prompts: /design checks the test design's approval before it starts the designer, for Claude Code and Codex",
                 design.contains(gate) && designCodex.contains(gate) && !read(repo.resolve(".claude/commands/test-design.md")).contains("approval check"));
+        String self = "You are the `designer` agent already: do these steps yourself. Never run /design and never start another `designer` agent.\n";
+        String designer = read(repo.resolve(".claude/agents/designer.md"));
+        check("prompts: an agent a command starts is told it is that agent already, never to run its command or start one of its kind, for Claude Code and Codex",
+                designer.contains("-->\n" + self + "1. ") && read(repo.resolve(".codex/agents/designer.toml")).contains("developer_instructions = \"" + self.replace("\n", "\\n"))
+                        && read(repo.resolve(".claude/agents/orchestrator.md")).contains("Never run /feature or /fix-ci and never start another `orchestrator` agent.")
+                        && !read(repo.resolve(".claude/agents/implementer.md")).contains("agent already"));
+        check("prompts: a Claude Code agent without the agent tool may not start subagents, also when an MCP tool drops its tools line",
+                designer.contains("\ndisallowedTools: Task\n") && !designer.contains("\ntools: ") && read(repo.resolve(".claude/agents/implementer.md")).contains("\ndisallowedTools: Task\n")
+                        && !read(repo.resolve(".claude/agents/architect.md")).contains("disallowedTools") && read(repo.resolve(".claude/agents/reviewer.md")).contains("\ntools: ")
+                        && !read(repo.resolve(".claude/agents/reviewer.md")).contains("disallowedTools"));
         check("prompts: a prompt that names an agent still hands over to it",
                 read(repo.resolve(".claude/commands/analyse.md")).contains("Use the `analyst` subagent for: $ARGUMENTS")
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")

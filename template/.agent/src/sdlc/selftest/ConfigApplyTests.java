@@ -349,7 +349,7 @@ final class ConfigApplyTests {
         }
         check("config apply: each generated front matter holds only the lines it means", keys);
         String toml = read(repo, ".codex/agents/helper.toml");
-        check("config apply: a DEL in an agent's instructions is escaped in its TOML", toml.contains("developer_instructions = \"Help.\\u007f\\n\"") && !toml.contains("\u007f"));
+        check("config apply: a DEL in an agent's instructions is escaped in its TOML", toml.contains("developer_instructions = \"") && toml.contains("Help.\\u007f\\n\"\n") && !toml.contains("\u007f"));
         Files.delete(repo.resolve(".github/agents/" + longest + ".agent.md"));
         write(repo, AGENT_FILE, agent("Helper Agent", "'Helps.'"));
         Ctx.cfg = Config.parse("stack: java-maven\ntools: [copilot]\n");

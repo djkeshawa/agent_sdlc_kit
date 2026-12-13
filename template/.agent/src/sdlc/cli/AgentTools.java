@@ -116,7 +116,8 @@ public final class AgentTools {
             StringBuilder fm = new StringBuilder("---\nname: " + a.name() + "\ndescription: " + yamlString(a.description()) + "\n");
             List<String> mapped = claudeTools(a.tools());
             if (mapped != null) fm.append("tools: ").append(String.join(", ", mapped)).append('\n');
-            plan.text(root.resolve(".claude/agents/" + a.name() + ".md"), fm + "---\n" + generated() + a.body());
+            else if (!a.tools().contains("agent")) fm.append("disallowedTools: Task\n");
+            plan.text(root.resolve(".claude/agents/" + a.name() + ".md"), fm + "---\n" + generated() + self(a, prompts) + a.body());
         }
         for (Prompt p : prompts) {
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? "The user typed after the command: $ARGUMENTS\n\n" + p.body()
@@ -174,7 +175,7 @@ public final class AgentTools {
                     + "name = " + tomlString(a.name()) + "\n"
                     + "description = " + tomlString(a.description()) + "\n"
                     + (a.tools().contains("edit") || a.tools().contains("execute") ? "" : "sandbox_mode = \"read-only\"\n")
-                    + "developer_instructions = " + tomlString(a.body()) + "\n";
+                    + "developer_instructions = " + tomlString(self(a, prompts) + a.body()) + "\n";
             plan.text(root.resolve(".codex/agents/" + a.name() + ".toml"), toml);
         }
         Path skills = root.resolve(".agents/skills");
@@ -321,6 +322,13 @@ public final class AgentTools {
     // TOML takes the escapes of JSON, but not a DEL as it is.
     static String tomlString(String s) {
         return Json.write(s).replace("\u007f", "\\u007f");
+    }
+
+    // A subagent can run the command that starts it, and so start itself again: the agent of a command is told it is that agent.
+    private static String self(Agent a, List<Prompt> prompts) {
+        List<String> commands = prompts.stream().filter(p -> p.agent().equals(a.name())).map(p -> "/" + p.name()).toList();
+        return commands.isEmpty() ? "" : "You are the `" + a.name() + "` agent already: do these steps yourself. Never run " + String.join(" or ", commands)
+                + " and never start another `" + a.name() + "` agent.\n";
     }
 
     // The designer stops at once without an approved test design: the command checks it before it starts one.
