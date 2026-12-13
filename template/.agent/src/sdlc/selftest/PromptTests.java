@@ -39,7 +39,8 @@ final class PromptTests {
             "the agent runs it only when a person asks", "run this only when a person asks for a mandate",
             "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
-    private static final String QUESTIONS = "Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
+    private static final String QUESTIONS = "What the ticket, an approved page or the existing output answers is no question: follow it and write it under Assumed."
+            + " Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
             + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default";
     // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start.
     private static String testDesignGate(String key) {
@@ -67,10 +68,12 @@ final class PromptTests {
             List.of(".github/agents/qe-designer.agent.md", "every expected number is computed with a script, and without a scratch folder a person allows the run",
                     "compute every expected number on the page with a small script in your scratch folder (the guard keeps a copy of what runs; where you have none, a person allows the run)"),
             List.of(".github/agents/qe-designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/qe-designer.agent.md", "a second run goes on from the draft", "from .agent/templates/test-design.md. If the draft file exists, go on from it."),
             List.of(".github/agents/qe-designer.agent.md", "an ambiguity is an open question, asked before the publish",
                     "flag ambiguities as open questions. Before you publish"),
             List.of(".github/agents/qe-designer.agent.md", "the report says what is still open, if anything", "Report the page link, what is still open, if anything,"),
             List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/designer.agent.md", "a second run goes on from the draft", "from .agent/templates/lld.md. If the draft file exists, go on from it."),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
                     "`java .agent/Sdlc.java approval check <KEY> test-design`. " + testDesignGate("<KEY>")),
             List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
