@@ -78,6 +78,8 @@ final class PromptTests {
             List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
             List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
                     "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + testDesignGate("<STORY>")),
+            List.of(".github/agents/orchestrator.agent.md", "tasks create refuses an unapproved test design while its gate is required",
+                    "`java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required,"),
             List.of(".github/agents/reviewer.agent.md", "the first round does the whole attack; a risk the LLD accepts is named, not searched, and a wrong result on an allowed input is a finding",
                     "The first round does the whole attack: break each rule the test design names and try the largest values those rules allow. For a risk the approved LLD names"
                             + " and accepts, do not search for where it begins: name it in one line. A wrong result on an input the test design's rules allow is still a finding."),

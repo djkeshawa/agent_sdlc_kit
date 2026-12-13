@@ -127,7 +127,7 @@ no line break at its end.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `gates.testDesign` / `gates.lld` / `gates.solution` | `required` | `required` blocks, `optional` warns, `off` skips the approval |
+| `gates.testDesign` / `gates.lld` / `gates.solution` | `required` | `required` blocks: `tasks create` refuses without the approved test design and LLD, `stories create` without the approved solution. `optional`: for the LLD and the solution the tool prints that the page is not approved and goes on; `tasks create` does not check the test design at all, and the agents go on without it. `off` skips the approval |
 | `gates.approvers.testDesign` / `.lld` / `.solution` | `[]` | who may approve (Cloud account ids, DC usernames); empty = any human. For another team's LLD (`feature status`) the list is not applied: that team's own config holds it |
 | `gates.botAccounts` | `[]` | accounts whose comments never count as approval (put the tool's bot here) |
 | `gates.allowSelfApproval` | `false` | `false` = the account that saved the page version cannot approve it (four eyes). With a shared bot token the page author is the bot, so this only bites when people publish with their own token |

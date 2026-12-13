@@ -45,7 +45,8 @@ story -> epic), so an HLD titled with the epic key is found for every story of t
 
 /feature PAY-100             orchestrator (never edits code)
    git switch -c feature/PAY-100-refunds origin/develop
-   sdlc tasks create PAY-100   -> Jira sub-tasks PAY-101, PAY-102 (refused if the LLD is not approved)
+   sdlc tasks create PAY-100   -> Jira sub-tasks PAY-101, PAY-102 (refused if the LLD is not approved, or the
+                                  test design while gates.testDesign is required)
    per task, in dependency order:
       sdlc task start PAY-101  -> agents may now edit ONLY this task's paths; Jira -> In Progress
       implementer: failing test -> code -> green; links TS in docs/test-links; sdlc verify; commit

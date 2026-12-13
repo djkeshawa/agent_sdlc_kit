@@ -60,7 +60,7 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | Symptom | Cause and fix |
 | --- | --- |
 | Nothing is refused in the hook test | [docs/02 step 8](02-setup.md#step-8-the-hook-test): Copilot policy, trusted folder, hooks setting, then run the hook by hand. |
-| `Refused: no active task` | Code edits need `java .agent/Sdlc.java task start <TASK>` (after the LLD is approved and `tasks create` ran). |
+| `Refused: no active task` | Code edits need `java .agent/Sdlc.java task start <TASK>` (after the LLD is approved, the test design too while `gates.testDesign` is `required`, and `tasks create` ran). |
 | `outside the scope of task ...` | The task's scope does not include the file. If the work really needs it, the agent publishes a new LLD version whose task scope names the file and asks for its approval once (also after a person's review that asks for a change in another file). Files of `paths.doc` (default `docs/**`, `README.md`, `CHANGELOG.md`) need no scope. |
 | `the guard failed (unknown stack 'x' in .agent/sdlc.yml ...). Ask a human to fix .agent/sdlc.yml` | `stack:` names a stack the kit does not know. Write `java-maven`, `java-gradle` or `node` in the file named (`.agent/org.yml` when only that file names the stack). |
 | `the guard failed (stack in .agent/sdlc.yml must be one name ...). Ask a human to fix .agent/sdlc.yml` | `stack:` is a list or a map, or the file has `stack+:`. Write `stack:` and one of `java-maven`, `java-gradle` or `node`. The same holds in `.agent/org.yml`, even where `sdlc.yml` names the stack; the message names the file to fix. |

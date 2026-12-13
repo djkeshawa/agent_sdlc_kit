@@ -97,7 +97,7 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 
 | Gate | Enforced by |
 | --- | --- |
-| Test design approved before the LLD | designer agent; `docs pull` shows the approval status |
+| Test design approved before the LLD and the tasks | designer agent and `/design` (`approval check`); `tasks create` while `gates.testDesign` is `required` |
 | LLD approved before tasks and code | `tasks create` and `task start` (also re-checks that the page did not change since) |
 | Four eyes: the person who saved the page version cannot approve it (`gates.allowSelfApproval`) | `approval check`, `tasks create`, `task start` |
 | Task scopes are narrow: at least `guard.minScopeDepth` folders before the first wildcard (Java 4, Node 2), nothing outside the repository. A scope line is a path or a glob with no text after it: the guard compares it as written, so `src/tariff.ts (new file)` would match no file | `docs publish` of the LLD, `tasks create` |
