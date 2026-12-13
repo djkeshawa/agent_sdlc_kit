@@ -34,7 +34,7 @@ public final class Status {
         Work.Task t = Work.currentTask();
         String elsewhere = Work.savedOnOtherBranch(), task = Work.str(Work.current().get("task"));
         if (t == null && !elsewhere.isEmpty()) sb.append("\nStory ").append(story).append(task.isEmpty() ? "" : ": its task " + task).append(" belongs to branch ")
-                .append(elsewhere).append("; this branch has no active task (code edits blocked).");
+                .append(elsewhere).append("; this branch has no active task (code edits blocked). To go on with it: git switch ").append(elsewhere).append('.');
         else if (t == null) sb.append("\nActive task: none (code edits blocked)");
         else sb.append("\nActive task: ").append(t.key()).append(" [").append(t.id()).append("] ").append(t.title()).append("\nScope: ").append(String.join(", ", t.scope()));
         Map<String, Object> state = Work.state(story);

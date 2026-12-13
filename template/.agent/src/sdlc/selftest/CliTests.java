@@ -293,7 +293,8 @@ final class CliTests {
         main(repo, "", "status");
         check("other branch: on the task's own branch status shows the task", code == 0 && out.contains("\nActive task: PROJ-9/T1 [T1] Refunds\n") && !out.contains("belongs to branch"));
         Proc.run(repo, "git", "switch", "-q", "-c", "bugfix/PROJ-10-meter");
-        String line = "Story PROJ-9: its task PROJ-9/T1 belongs to branch feature/PROJ-9-refunds; this branch has no active task (code edits blocked).";
+        String line = "Story PROJ-9: its task PROJ-9/T1 belongs to branch feature/PROJ-9-refunds; this branch has no active task (code edits blocked)."
+                + " To go on with it: git switch feature/PROJ-9-refunds.";
         main(repo, "", "status");
         check("other branch: status says the saved task belongs to its branch and this one has none", code == 0 && out.contains("\n" + line + "\n") && !out.contains("Active task:"));
         main(repo, "{}", "hook", "session-start");
@@ -301,7 +302,8 @@ final class CliTests {
         Files.writeString(current, "{\"story\": \"PROJ-9\", \"task\": \"\", \"branch\": \"feature/PROJ-9-refunds\"}\n");
         main(repo, "", "status");
         check("other branch: a story with no started task, saved on another branch, says so too", code == 0
-                && out.contains("\nStory PROJ-9 belongs to branch feature/PROJ-9-refunds; this branch has no active task (code edits blocked).\n"));
+                && out.contains("\nStory PROJ-9 belongs to branch feature/PROJ-9-refunds; this branch has no active task (code edits blocked)."
+                        + " To go on with it: git switch feature/PROJ-9-refunds.\n"));
         Files.writeString(current, "{\"story\": \"PROJ-9\", \"task\": \"PROJ-9/T1\"}\n");
         main(repo, "", "status");
         check("other branch: a task saved without its branch stays active anywhere, as before", code == 0 && out.contains("\nActive task: PROJ-9/T1 [T1] Refunds\n"));

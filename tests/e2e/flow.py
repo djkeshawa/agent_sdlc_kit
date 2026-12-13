@@ -391,7 +391,8 @@ d, why = hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/pay
 check("on another ticket's branch the task is not active: an edit in its scope is refused", d == "deny" and "no active task on branch `bugfix/PAY-200-other`" in why and "tasks list <KEY>" in why, why)
 code, out = sdlc("status")
 check("status on another ticket's branch: no active task, the story stays", code == 0 and "Story: PAY-100" in out
-      and "Story PAY-100: its task PAY-101 belongs to branch feature/PAY-100-refunds; this branch has no active task (code edits blocked)." in out, out)
+      and "Story PAY-100: its task PAY-101 belongs to branch feature/PAY-100-refunds; this branch has no active task (code edits blocked)."
+      " To go on with it: git switch feature/PAY-100-refunds." in out, out)
 git("switch", "-q", "feature/PAY-100-refunds")
 check("back on the story's branch the task is active again",
       hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/payments/refund/policy/RefundPolicy.java")})[0] == "allow")
