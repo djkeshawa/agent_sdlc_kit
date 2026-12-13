@@ -38,4 +38,8 @@
 # Eight additional checks cover opt-in approval and external acceptance tests.
 # 2026-12-13: 1 of `cases split` and `cases quota` refused as unknown cases after their removal:
 # 4707 not as root, so the floor is 4704.
-4704
+# 2026-12-14, the fixes of the kit trial gaps (cli, state, checks, hooks, texts) and their follow-ups
+# (the wording a reviewer asked for, a branch rule that is no regular expression, the commit-msg
+# example, tasks list without tasks, a task saved on another branch): 4949 not as root, so the
+# floor is 4946.
+4946
