@@ -55,26 +55,30 @@ public final class Check {
         boolean policy = opt.containsKey("require-approval") || opt.containsKey("require-evidence");
         boolean planned = opt.containsKey("review-plan");
         boolean standalone = opt.containsKey("standalone");
+        boolean strict = opt.containsKey("strict-review");
         if (standalone && sdlc.core.Trusted.inCi()) throw new UsageException("--standalone requires a local checkout.");
-        boolean replay = opt.containsKey("acceptance") || opt.containsKey("parallel") || planned || standalone;
+        boolean replay = opt.containsKey("acceptance") || opt.containsKey("parallel") || planned || standalone || strict;
         if ((policy || replay) && (opt.containsKey("pr-report") || opt.containsKey("landed") || opt.containsKey("since") || opt.containsKey("stop-hook"))) {
             throw new UsageException("Use these options only with a local check or check --mandate.");
         }
-        for (String flag : List.of("require-approval", "require-evidence", "parallel", "standalone")) {
+        for (String flag : List.of("require-approval", "require-evidence", "parallel", "standalone", "strict-review")) {
             if (!"true".equals(opt.getOrDefault(flag, "true"))) throw new UsageException("--" + flag + " takes no value.");
         }
         if (policy && !opt.containsKey("mandate")) throw new UsageException("--require-approval and --require-evidence need --mandate ID.");
         if ((replay || opt.containsKey("require-evidence")) && opt.containsKey("no-run")) throw new UsageException("These options require test execution. Remove --no-run.");
+        if (strict && opt.containsKey("mandate")) {
+            throw ReviewPlan.invalid("known faults are unavailable with an active mandate");
+        }
         if (opt.containsKey("pr-report")) return PrReport.run(opt);
         if (opt.containsKey("landed")) return Landed.run(opt);
         int runs = number(opt, "runs", 3);
         int timeout = number(opt, "timeout", 900);
         if (sdlc.core.Trusted.inCi()) {
-            if (planned) throw new UsageException("Use --review-plan only in a local check.");
+            if (planned || strict) throw new UsageException("Use --review-plan only in a local check.");
             sdlc.core.Config trusted = sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) ? sdlc.core.Trusted.rules(sdlc.core.Trusted.baseRef()) : null;
             sdlc.core.Ctx.cfg = trusted != null ? trusted : sdlc.core.Config.parse("stack: java-maven\n");
         }
-        Acceptance suite = Acceptance.load(opt.get("acceptance"), opt.get("review-plan"));
+        Acceptance suite = Acceptance.load(opt.get("acceptance"), opt.get("review-plan"), strict);
         if (opt.containsKey("mandate")) return MandateVerdict.run(opt, runners(opt), runs, timeout, suite);
         if (opt.containsKey("since")) return since(opt, runs, timeout);
         if (opt.containsKey("stop-hook")) return stopHook(opt, opt.containsKey("runs") ? runs : 1, timeout);

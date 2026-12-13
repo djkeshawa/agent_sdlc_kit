@@ -45,7 +45,7 @@ def test(build, modules, work):
     review_classpath = os.pathsep.join((str(review_classes), str(build)))
     print(run(["java", "-cp", review_classpath, "sdlc.check.ReviewPlanTest"]), end="", flush=True)
 
-    run(pilot + ["help"], 0, "doctor [base]", "check <base>")
+    run(pilot + ["help"], 0, "doctor [base]", "check <base>", "--strict-review", "review help")
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/pilot_doctor.py", jar], check=True, timeout=180)
     # Generate edge cases offline, before a repository exists.
     run(pilot + ["cases", "minimum", "50"], 0, "49 | reject", "50 | accept", "51 | accept")

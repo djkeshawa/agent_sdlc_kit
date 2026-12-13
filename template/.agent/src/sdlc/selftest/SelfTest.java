@@ -64,6 +64,7 @@ public final class SelfTest {
             if (!quick) PrReportTests.run();
             if (!quick) ApprovalTests.run();
             ReviewModeTests.run();
+            if (!quick) PlanningTests.run(tmp);
             ChangeHunkTests.run();
             if (!quick) LandedTests.run();
             if (!quick) VitestStartTests.run();

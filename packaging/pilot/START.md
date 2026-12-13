@@ -137,6 +137,29 @@ count if it ran only that file. The time includes runner and
 build startup. Scratch checkout and cleanup are outside the measured time. Use trusted inputs
 and a generous budget for your machine. Known faults and budgets together are limited to four.
 
+Use `--strict-review` with both reviewer inputs to require a mapping for every acceptance
+file and a detected known fault for each requirement. A skipped, missing or inconclusive
+result cannot clear this mode. The existing limit of four faults and timing budgets
+combined still applies.
+
+Try `java -jar sdlc-pilot.jar review help` for the local planning commands.
+
+```text
+cases rank time:min cost:min hops:min id:lex-asc
+review complexity src/shipping.js
+review faults src/shipping.js
+review plan-diff ../before.json ../after.json
+review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
+```
+
+Prefix each line with the pilot command. Rank contrasts one rule at a time, with exact ties
+and boundary examples. Source hints are bounded, read-only lexical checks. Fault proposals
+contain only unique operator substitutions. Confirm any proposal before adding it to a
+plan. Plan diff requests review on any mapping or control change, and matching paths say
+nothing about test contents. The budget command emits a V1 plan with a 10,000 ms median
+budget for these inputs. For an explicit limit, use `target 10000` in place of the
+`baseline` arguments. Use the same runner and environment to collect comparable timing samples.
+
 A new Java API can make the original version fail to compile with the changed test. A
 candidate-only line reports the clean execution and the missing baseline result. It leaves
 that test's before/after evidence incomplete.

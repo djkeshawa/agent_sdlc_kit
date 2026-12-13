@@ -64,6 +64,7 @@ public final class Main {
             check --mandate <ID> [--require-approval] [--require-evidence]   check scope and obligations
               --standalone                      trusted local check only, root Java main and Node assert files
               --acceptance DIR                  run separate reviewer tests on the candidate (also with --mandate)
+              --strict-review                   require a detected fault per requirement and cover every reviewer file
               --review-plan FILE                map requirements to reviewer tests (requires --acceptance)
               --parallel                        overlap Maven or Jest before/after runs for independent builds
 
@@ -97,6 +98,10 @@ public final class Main {
             jira get <KEY> [--comments N] | jira search "<JQL>" | jira comment <KEY> --file F | --text T
             jira transitions <KEY> | jira transition <KEY> "<Status>" | jira link <KEY> <URL>
             confluence get <PAGE_ID> [--storage]  (--storage: raw page markup)
+
+            Plan local reviewer evidence
+            cases rank FIELD:ORDER...             produce competing priorities and boundaries
+            review help                          inspect local planning commands
 
             Coordinate repositories and acceptance tests
             repos sync                           local read-only copies of related repositories
@@ -140,6 +145,9 @@ public final class Main {
         boolean hook = hook(args), guard = guard(args);
         int code;
         try {
+            if (sdlc.check.ReviewPlanning.handles(args)) {
+                return sdlc.check.ReviewPlanning.run(args, home, System.out);
+            }
             if (prReport(args)) Ctx.initWithoutSettings(home);
             else Ctx.init(home);
             code = dispatch(args, stdin);
@@ -224,7 +232,17 @@ public final class Main {
         String c0 = a[0];
         String c1 = a.length > 1 ? a[1] : "";
         Map<String, String> opt = Checks.options(a, 1);
-        if (c0.equals("check")) return sdlc.check.Check.run(opt);
+        if (c0.equals("check")) {
+            boolean strict = false;
+            for (int i = 1; i < a.length; i++) {
+                if (a[i].startsWith("--strict-review=")
+                        || a[i].equals("--strict-review") && (strict || i + 1 < a.length && !a[i + 1].startsWith("--"))) {
+                    throw new UsageException("--strict-review takes no value and may be given once.");
+                }
+                strict |= a[i].equals("--strict-review");
+            }
+            return sdlc.check.Check.run(opt);
+        }
         if (c0.equals("mandate")) return sdlc.mandate.MandateCli.run(a, opt);
         Workflow w = new Workflow(new Jira(Ctx.cfg), new Confluence(Ctx.cfg), Console.TERMINAL);
         return switch (c0) {

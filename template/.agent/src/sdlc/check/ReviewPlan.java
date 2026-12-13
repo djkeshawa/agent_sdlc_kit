@@ -59,6 +59,10 @@ record ReviewPlan(List<Requirement> requirements) {
         }
     }
 
+    static ReviewPlan forComparison(String value) throws IOException {
+        return parse(read(regular(Path.of(value), "review plan"), PLAN_BYTES), null);
+    }
+
     static ReviewPlan parse(String json, Set<String> tests) {
         try {
             Map<String, Object> root = fields(Json.parseStrict(json), Set.of("version", "requirements"));
@@ -72,7 +76,11 @@ record ReviewPlan(List<Requirement> requirements) {
                 if (!id.matches("[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+") || id.length() > 48) throw invalid("invalid requirement ID " + id);
                 var spec = fields(entry.getValue(), Set.of("file", "case", "knownFault", "medianBudgetMs"));
                 String file = string(spec, "file", 512, false);
-                if (!tests.contains(file)) throw invalid(id + " refers to an unloaded reviewer test " + file);
+                if (tests == null) {
+                    if (!reviewerTestPath(file)) throw invalid(id + " has an invalid reviewer test path");
+                } else if (!tests.contains(file)) {
+                    throw invalid(id + " refers to an unloaded reviewer test " + file);
+                }
                 String name = spec.containsKey("case") ? string(spec, "case", 512, false) : "";
                 Fault fault = spec.containsKey("knownFault") ? fault(spec.get("knownFault")) : null;
                 long budget = spec.containsKey("medianBudgetMs") ? budget(spec.get("medianBudgetMs")) : 0;
@@ -101,6 +109,14 @@ record ReviewPlan(List<Requirement> requirements) {
         return s;
     }
 
+    static boolean reviewerTestPath(String file) {
+        return !file.isBlank() && file.length() <= 512 && file.indexOf('\\') < 0 && file.indexOf(':') < 0
+                && file.codePoints().noneMatch(Character::isISOControl) && Integrity.isTestFile(file)
+                && java.util.Arrays.stream(file.split("/", -1))
+                        .noneMatch(p -> p.isEmpty() || p.equals(".") || p.equals("..")
+                                || p.equalsIgnoreCase(".git") || p.equalsIgnoreCase("node_modules"));
+    }
+
     private static long budget(Object value) {
         if (!(value instanceof Double n) || n != Math.rint(n) || n < 1 || n > 120_000) {
             throw invalid("medianBudgetMs must be a whole number from 1 to 120000");
@@ -117,7 +133,7 @@ record ReviewPlan(List<Requirement> requirements) {
         return new Fault(file, find, replace);
     }
 
-    private static boolean source(String path) {
+    static boolean source(String path) {
         if (!path.matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*\\.(?:java|[cm]?[jt]s|[jt]sx)")) return false;
         if (path.endsWith(".java") && path.contains("/") && !("/" + path).contains("/src/main/java/")) return false;
         if (Integrity.isTestFile(path) || Runners.Vitest.testSide(path)) return false;
@@ -139,14 +155,14 @@ record ReviewPlan(List<Requirement> requirements) {
         return true;
     }
 
-    private static Path regular(Path path, String label) throws IOException {
+    static Path regular(Path path, String label) throws IOException {
         Path absolute = path.toAbsolutePath();
         if (!linkFree(absolute)) throw invalid(label + " must not use symbolic links");
         if (!Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
         return absolute.normalize();
     }
 
-    private static String read(Path path, int limit) throws IOException {
+    static String read(Path path, int limit) throws IOException {
         try (var in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
             byte[] bytes = in.readNBytes(limit + 1);
             if (bytes.length > limit) throw invalid(path.getFileName() + " exceeds " + limit + " bytes");
@@ -156,6 +172,19 @@ record ReviewPlan(List<Requirement> requirements) {
 
     static UsageException invalid(String message) {
         return new UsageException("Review plan: " + SafeOut.oneLine(message));
+    }
+
+    void requireStrictCoverage(Set<String> tests) {
+        var covered = new java.util.HashSet<String>();
+        for (Requirement r : requirements) {
+            if (r.fault() == null) throw invalid("--strict-review requires a known fault for " + r.id());
+            covered.add(r.file());
+        }
+        if (!covered.equals(tests)) throw invalid("--strict-review requires a mapping for every acceptance test file");
+    }
+
+    static boolean strictClean(FileRun run) {
+        return run != null && !run.cases().isEmpty() && cleanMatch(run, run);
     }
 
     boolean times(String file) {
