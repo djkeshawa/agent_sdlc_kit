@@ -117,7 +117,13 @@ public final class AgentTools {
             StringBuilder fm = new StringBuilder("---\nname: " + a.name() + "\ndescription: " + yamlString(a.description()) + "\n");
             List<String> mapped = claudeTools(a.tools());
             if (mapped != null) fm.append("tools: ").append(String.join(", ", mapped)).append('\n');
-            else if (!a.tools().contains("agent")) fm.append("disallowedTools: Task\n");
+            else {
+                // An agent a command starts must not load that command as a skill: it would start itself again.
+                List<String> deny = new ArrayList<>();
+                if (!a.tools().contains("agent")) deny.add("Task");
+                if (!self(a, prompts).isEmpty()) deny.add("Skill");
+                if (!deny.isEmpty()) fm.append("disallowedTools: ").append(String.join(", ", deny)).append('\n');
+            }
             plan.text(root.resolve(".claude/agents/" + a.name() + ".md"), fm + "---\n" + generated() + self(a, prompts) + a.body());
         }
         for (Prompt p : prompts) {

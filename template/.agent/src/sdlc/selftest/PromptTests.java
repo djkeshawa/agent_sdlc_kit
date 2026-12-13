@@ -145,9 +145,11 @@ final class PromptTests {
                 designer.contains("-->\n" + self + "1. ") && read(repo.resolve(".codex/agents/designer.toml")).contains("developer_instructions = \"" + self.replace("\n", "\\n"))
                         && read(repo.resolve(".claude/agents/orchestrator.md")).contains("Never run /feature or /fix-ci and never start another `orchestrator` agent.")
                         && !read(repo.resolve(".claude/agents/implementer.md")).contains("agent already"));
-        check("prompts: a Claude Code agent without the agent tool may not start subagents, also when an MCP tool drops its tools line",
-                designer.contains("\ndisallowedTools: Task\n") && !designer.contains("\ntools: ") && read(repo.resolve(".claude/agents/implementer.md")).contains("\ndisallowedTools: Task\n")
-                        && !read(repo.resolve(".claude/agents/architect.md")).contains("disallowedTools") && read(repo.resolve(".claude/agents/reviewer.md")).contains("\ntools: ")
+        check("prompts: a Claude Code agent without the agent tool may not start subagents, and one a command starts no skill, also when an MCP tool drops its tools line",
+                designer.contains("\ndisallowedTools: Task, Skill\n") && !designer.contains("\ntools: ")
+                        && read(repo.resolve(".claude/agents/qe-designer.md")).contains("\ndisallowedTools: Task, Skill\n")
+                        && read(repo.resolve(".claude/agents/implementer.md")).contains("\ndisallowedTools: Task\n")
+                        && read(repo.resolve(".claude/agents/architect.md")).contains("\ndisallowedTools: Skill\n") && read(repo.resolve(".claude/agents/reviewer.md")).contains("\ntools: ")
                         && !read(repo.resolve(".claude/agents/reviewer.md")).contains("disallowedTools"));
         String decisions = "the key and, word for word, every decision the person gave in this chat about this ticket";
         String review = read(repo.resolve(".claude/commands/review.md"));
