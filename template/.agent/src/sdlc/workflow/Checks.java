@@ -129,7 +129,8 @@ public final class Checks {
         String example = "feat(" + (Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0)) + "-123): add refund endpoint";
         check(brokenRule == null && bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", brokenRule != null ? brokenRule
                 : bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad
-                + ". Reword them " + (example.matches(pattern) ? "like " + example : "to match " + pattern) + " (git commit --amend for the last one)", passes, fails);
+                + ". Reword the last one with git commit --amend, " + (example.matches(pattern) ? "like " + example : "to match " + pattern)
+                + ", if it is not pushed. For an older or a pushed commit ask a person: rewording it rewrites history", passes, fails);
         List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
         List<String> everyChange = Git.changed(base + "...HEAD");
         // A name a reader of lines cuts in two (git without -z, a message, a list) is never judged by the rules below: it fails here.

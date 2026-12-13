@@ -439,7 +439,8 @@ final class TrustTests {
         commit(repo, "feat(PROJ-25): the kit's usual form");
         Ctx.init(repo);
         String bad = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
-        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("Reword them to match ^\\[PROJ-[0-9]+\\] .{5,} (git commit --amend for the last one)")
+        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("Reword the last one with git commit --amend, to match ^\\[PROJ-[0-9]+\\] .{5,}, if it is not pushed."
+                + " For an older or a pushed commit ask a person: rewording it rewrites history")
                 && !bad.contains("refund endpoint"));
     }
 
