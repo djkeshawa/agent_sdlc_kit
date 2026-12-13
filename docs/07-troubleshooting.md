@@ -80,7 +80,7 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | `NOT RECORDED: QA round N was already recorded for this commit` / `Not recorded: CI round N was already recorded for this commit` | A failed round for a commit that already had one. Commit (QA) or review and push (CI) the fix, then run it again. It used up no round. |
 | `the pull request gate is not met yet` | The list says what is missing (reviews, QA at HEAD, uncommitted files, verify, policy). After a rebase, every commit is new: review and QA again. |
 | `this branch has an open pull request: every fix is reviewed before it is pushed` | Run the reviewer on the fix commit, `verify`, then push. |
-| `Changed code stays inside the allowed paths ...: outside -> [...]` | Code outside every task's scope is in the branch. Move it to its own story, or change the LLD and re-approve. Guardrail files are exempt here (CODEOWNERS reviews them). |
+| `Changed code is outside the allowed paths of PAY-9's tasks: [...]` | Code outside every task's scope is in the branch. Move it to its own story, or change the LLD and re-approve. Guardrail files are exempt here (CODEOWNERS reviews them). |
 
 ## Git hooks
 
