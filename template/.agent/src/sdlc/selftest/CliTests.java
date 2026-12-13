@@ -78,7 +78,16 @@ final class CliTests {
                     && err.lines().count() == 1 && err.startsWith("usage: ") && err.contains("task start <TASK> | task finish") && Files.readString(current).equals(TASK));
         }
         main(repo, "", "task", "finish");
-        check("task words: task finish still closes the task", code == 0 && Files.readString(current).contains("\"task\": \"\""));
+        check("task words: task finish still closes the task, by its key", code == 0 && Files.readString(current).contains("\"task\": \"\"")
+                && out.startsWith("Task PROJ-9/T1 closed locally;"));
+        String after = Files.readString(current);
+        main(repo, "", "task", "finish");
+        String none = "No task is active, so task finish has nothing to close. Start one with: java .agent/Sdlc.java task start <TASK>";
+        check("task words: task finish with no active task says so and exits 3, as other wrong uses do", code == 3 && out.isEmpty() && err.strip().equals(none)
+                && Files.readString(current).equals(after));
+        Files.delete(current);
+        main(repo, "", "task", "finish");
+        check("task words: task finish with no saved work at all says the same", code == 3 && err.strip().equals(none) && !Files.exists(current));
     }
 
     // The other commands with a word that changes something: an unknown word records no review or QA round and fetches no repository.

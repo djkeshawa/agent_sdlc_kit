@@ -312,8 +312,10 @@ public final class Tasks {
 
     public int finish() {
         Map<String, Object> c = Work.current();
+        String task = Work.str(c.get("task"));
+        if (task.isBlank()) throw new UsageException("No task is active, so task finish has nothing to close. Start one with: java .agent/Sdlc.java task start <TASK>");
         Work.setCurrent(String.valueOf(c.getOrDefault("story", "")), "");
-        w.console.out("Task " + c.getOrDefault("task", "(none)") + " closed locally; code edits need a started task again.");
+        w.console.out("Task " + task + " closed locally; code edits need a started task again.");
         timeLine(Work.str(c.get("story")));
         return 0;
     }
