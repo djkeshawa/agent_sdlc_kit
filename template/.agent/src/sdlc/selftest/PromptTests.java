@@ -115,6 +115,14 @@ final class PromptTests {
                 designer.contains("\ndisallowedTools: Task\n") && !designer.contains("\ntools: ") && read(repo.resolve(".claude/agents/implementer.md")).contains("\ndisallowedTools: Task\n")
                         && !read(repo.resolve(".claude/agents/architect.md")).contains("disallowedTools") && read(repo.resolve(".claude/agents/reviewer.md")).contains("\ntools: ")
                         && !read(repo.resolve(".claude/agents/reviewer.md")).contains("disallowedTools"));
+        String decisions = "the key and, word for word, every decision the person gave in this chat about this ticket";
+        String review = read(repo.resolve(".claude/commands/review.md"));
+        check("prompts: /design and /test-design give their agent the person's decisions word for word; /review stays blind, for Claude Code and Codex",
+                design.contains("Give it " + decisions + ".") && read(repo.resolve(".claude/commands/test-design.md")).contains("Give it " + decisions + ".")
+                        && designCodex.contains("with " + decisions.replace("the key", "the key the user named") + ", then report")
+                        && read(repo.resolve(".agents/skills/test-design/SKILL.md")).contains("word for word")
+                        && review.contains("Give it only the key.") && !review.contains("decision")
+                        && read(repo.resolve(".agents/skills/review/SKILL.md")).contains("with only the key the user named"));
         check("prompts: a prompt that names an agent still hands over to it",
                 read(repo.resolve(".claude/commands/analyse.md")).contains("Use the `analyst` subagent for: $ARGUMENTS")
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")
