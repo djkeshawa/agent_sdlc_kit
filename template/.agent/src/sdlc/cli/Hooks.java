@@ -167,7 +167,7 @@ public final class Hooks {
         try {
             sync.prOpened();
         } catch (RuntimeException e) {
-            return "Could not update Jira after the PR was created (" + e.getMessage() + "). Run: java .agent/Sdlc.java sync";
+            return "Could not update Jira (" + e.getMessage() + "). Whether gh pr create made a pull request is not known: check with gh pr view. Then run: java .agent/Sdlc.java sync";
         }
         List<String> moved = List.of();
         for (Map<String, Object> line : Store.readLog("sync")) {

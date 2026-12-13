@@ -5,19 +5,26 @@ import static sdlc.selftest.Asserts.check;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntSupplier;
 import java.util.stream.Stream;
 
 import sdlc.Main;
+import sdlc.cli.HookFormat;
+import sdlc.cli.Hooks;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.util.Json;
 import sdlc.util.Proc;
+import sdlc.workflow.IssueTracker;
+import sdlc.workflow.Sync;
+import sdlc.workflow.Workflow;
 
 // What the hooks after a tool use and at a session's start tell the agent: only what is true.
 final class HookTests {
@@ -84,6 +91,17 @@ final class HookTests {
         post(repo, "Bash", create);
         check("hooks: after gh pr create that made no pull request, the note says none was found and nothing moved" + (out.contains("No open pull request") ? "" : " (said " + out.strip() + ")"),
                 code == 0 && out.contains("No open pull request was found for this branch, so nothing moved in Jira.") && !out.contains("In Review") && !out.contains("linked"));
+        Files.writeString(repo.resolve(".sdlc/current.json"), "{\"story\":\"PROJ-1\",\"task\":\"PROJ-2\"}");
+        Files.createDirectories(repo.resolve(".sdlc/PROJ-1"));
+        Files.writeString(repo.resolve(".sdlc/PROJ-1/state.json"), "{\"story\":\"PROJ-1\",\"tasks\":{\"PROJ-2\":{\"status\":\"in-progress\"}}}");
+        IssueTracker down = (IssueTracker) Proxy.newProxyInstance(IssueTracker.class.getClassLoader(), new Class<?>[] {IssueTracker.class}, (p, m, a) -> {
+            throw new IllegalStateException("cannot reach jira.test");
+        });
+        hook(repo, down, "Bash", create);
+        check("hooks: after gh pr create while Jira is down, the note does not say a pull request was made" + (out.contains("is not known") ? "" : " (said " + out.strip() + ")"),
+                code == 0 && out.contains("Could not update Jira (cannot reach jira.test).") && out.contains("Whether gh pr create made a pull request is not known")
+                        && !out.contains("after the PR was created"));
+        Files.delete(repo.resolve(".sdlc/PROJ-1/state.json"));
         Files.delete(repo.resolve(".sdlc/current.json"));
     }
 
@@ -129,13 +147,24 @@ final class HookTests {
         main(repo, "{\"tool_name\":" + Json.quote(tool) + ",\"tool_input\":" + args + ",\"cwd\":" + Json.quote(repo.toString()) + "}", "hook", "post-tool-use", "--for", "claude");
     }
 
+    // The hook after a tool use with this tracker in place of Jira.
+    private static void hook(Path repo, IssueTracker jira, String tool, String args) throws IOException {
+        Ctx.init(repo);
+        Sync sync = new Workflow(jira, new Fakes.Wiki(), new Fakes.Recorder()).sync;
+        capture(() -> Hooks.run("post-tool-use", "{\"tool_name\":" + Json.quote(tool) + ",\"tool_input\":" + args + "}", HookFormat.of("claude"), sync));
+    }
+
     private static void main(Path repo, String stdin, String... args) {
+        capture(() -> Main.run(args, stdin, repo));
+    }
+
+    private static void capture(IntSupplier run) {
         PrintStream so = System.out, se = System.err;
         ByteArrayOutputStream o = new ByteArrayOutputStream(), e = new ByteArrayOutputStream();
         System.setOut(new PrintStream(o, true, StandardCharsets.UTF_8));
         System.setErr(new PrintStream(e, true, StandardCharsets.UTF_8));
         try {
-            code = Main.run(args, stdin, repo);
+            code = run.getAsInt();
         } finally {
             System.setOut(so);
             System.setErr(se);
