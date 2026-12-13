@@ -159,6 +159,9 @@ final class PromptTests {
                 + testDesignGate("<KEY>").replace(" and stop.", " and stop: do not start the designer.");
         check("prompts: /design checks the test design's approval before it starts the designer, for Claude Code and Codex",
                 design.contains(gate) && designCodex.contains(gate) && !read(repo.resolve(".claude/commands/test-design.md")).contains("approval check"));
+        check("prompts: read top to bottom, /design names the key and the check before the designer, for Claude Code and Codex",
+                design.contains("-->\nKey: $ARGUMENTS\n" + gate + "\nThen use the `designer` subagent for that key. Give it ")
+                        && design.indexOf("subagent") > design.indexOf(gate) && designCodex.contains("-->\n" + gate + "\nStart the `designer` agent"));
         String self = "You are the `designer` agent already: do these steps yourself. Never run /design and never start another `designer` agent.\n";
         String designer = read(repo.resolve(".claude/agents/designer.md"));
         check("prompts: an agent a command starts is told it is that agent already, never to run its command or start one of its kind, for Claude Code and Codex",

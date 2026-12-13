@@ -130,8 +130,9 @@ public final class AgentTools {
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? "The user typed after the command: $ARGUMENTS\n\n" + p.body()
                     : p.agent().equals("orchestrator")
                     ? "You are the orchestrator for: $ARGUMENTS\nFollow `.claude/agents/orchestrator.md` exactly: read that file yourself now, do not start an orchestrator subagent. Start the other agents it names as subagents (Task tool); never edit code yourself.\n"
-                    : "Use the `" + p.agent() + "` subagent for: $ARGUMENTS\n" + before(p.agent()) + "Give it " + given(p.agent(), "the key")
-                    + ". When it finishes, report its result to the user as it is.\n";
+                    : (before(p.agent()).isEmpty() ? "Use the `" + p.agent() + "` subagent for: $ARGUMENTS\n"
+                    : "Key: $ARGUMENTS\n" + before(p.agent()) + "Then use the `" + p.agent() + "` subagent for that key. ")
+                    + "Give it " + given(p.agent(), "the key") + ". When it finishes, report its result to the user as it is.\n";
             plan.text(root.resolve(".claude/commands/" + p.name() + ".md"),
                     "---\ndescription: " + yamlString(p.description()) + "\nargument-hint: " + yamlString(p.argumentHint()) + "\n---\n" + generated() + body);
         }
