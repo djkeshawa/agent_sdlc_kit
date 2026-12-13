@@ -251,7 +251,7 @@ public final class Main {
             case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");
             case "upgrade" -> Upgrade.run(opt.getOrDefault("from", ""), opt.getOrDefault("version", ""), opt.containsKey("check"));
             case "doctor" -> Setup.doctor(w.issues, w.wiki);
-            case "selftest" -> SelfTest.run(opt.containsKey("quick"));
+            case "selftest" -> SelfTest.run(opt.containsKey("quick"), opt.containsKey("kit-texts"));
             case "config" -> c1.equals("apply") ? Setup.configApply() : Setup.configCheck();
             case "status" -> Status.run();
             case "analyse", "analyze" -> Analyse.facts();
@@ -347,7 +347,7 @@ public final class Main {
 
     private static int selfTest() {
         try {
-            return SelfTest.run(true);
+            return SelfTest.run(true, false);
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
         }

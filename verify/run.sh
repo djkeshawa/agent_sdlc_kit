@@ -306,7 +306,8 @@ layer_selftest() {
   fi
   kit=$(installed)
   rm -f "$work/jacoco.exec" "$work/coverage.csv"
-  (cd "$kit" && "$java" "-javaagent:$agent=destfile=$work/jacoco.exec,includes=sdlc.*" .agent/Sdlc.java selftest) >> "$log" 2>&1
+  # --kit-texts: also the wording of the kit's own texts, which in a team's repository are the team's to change
+  (cd "$kit" && "$java" "-javaagent:$agent=destfile=$work/jacoco.exec,includes=sdlc.*" .agent/Sdlc.java selftest --kit-texts) >> "$log" 2>&1
   rc=$?
   # The result line itself, not the exit code alone: a run that ends early with exit 0 has no such line.
   line=$(grep '^SELFTEST' "$log" | tail -1 | tr -s ' ')
