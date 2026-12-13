@@ -483,6 +483,8 @@ final class JavaGuardTests {
         expect("edit in scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.ALLOW);
         expect("cli args string in scope", toolCli("edit", "{\"path\":\"src/test/java/com/acme/orders/ATest.java\"}"), Decision.Kind.ALLOW);
         expect("edit out of scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/billing/B.java\"}"), Decision.Kind.DENY);
+        check("the out-of-scope refusal names the task's story", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/billing/B.java\"}").reason()
+                .contains("outside the scope of task PROJ-2 of story PROJ-1 ("));
         expect("the team's lessons outside the task's scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/docs/agent/lessons.md\"}"), Decision.Kind.ALLOW);
         expect("a line added to the team's lessons by shell outside the task's scope", shell("echo '- src/x: y' >> docs/agent/lessons.md"), Decision.Kind.ALLOW);
         expect("the team's lessons by apply_patch outside the task's scope", tool("apply_patch", "{\"input\":\"*** Begin Patch\\n*** Update File: " + json(tmp) + "/docs/agent/lessons.md\\n*** End Patch\"}"), Decision.Kind.ALLOW);
@@ -531,7 +533,11 @@ final class JavaGuardTests {
         expect("subagent after max rounds", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
         // A task is active only on the branch it was started on. On another ticket's branch the edit is refused; the story's gates stay as strict.
         Proc.run(tmp, "git", "switch", "-q", "-c", "feature/PROJ-5-other");
-        expect("an edit in the task's scope on another ticket's branch", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.DENY);
+        Decision away = tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}");
+        expect("an edit in the task's scope on another ticket's branch", away, Decision.Kind.DENY);
+        check("the no-task refusal names the branch, how a ticket gets a task, and that a yes in the chat opens no edit",
+                away.reason().contains("no active task on branch `feature/PROJ-5-other`") && away.reason().contains("java .agent/Sdlc.java tasks list <KEY>")
+                && away.reason().contains("A yes in the chat does not open an edit"));
         check("on another ticket's branch no task is active, and the story stays", Work.currentTask() == null && "PROJ-1".equals(Work.currentStory()));
         expect("the fix-round limit on another ticket's branch", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
         expect("the pull-request gate on another ticket's branch", shell("gh pr create --base develop --title 'PROJ-1: refunds'"), Decision.Kind.DENY);
