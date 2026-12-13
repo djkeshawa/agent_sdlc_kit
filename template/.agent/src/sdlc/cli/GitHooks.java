@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.guard.FileRules;
@@ -34,7 +35,7 @@ public final class GitHooks {
         List<String> warnings = new ArrayList<>();
         String branch = Git.branch();
         if (Ctx.cfg.isProtectedBranch(branch)) errors.add("You are on protected branch '" + branch + "'. Commit on a branch of its own: git switch -c feature/<KEY>-short-name for a story, chore/<KEY>-short-name for other work (such as adding the kit)");
-        else if (!branch.isEmpty() && !branch.matches(Ctx.cfg.str("git.branchPattern", ".*"))) errors.add("Branch '" + branch + "' does not match " + Ctx.cfg.str("git.branchPattern"));
+        else if (!branch.isEmpty() && !BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
         Map<String, List<String>> added = Git.addedLines(Git.patch("--cached"));
         for (String s : Checks.secrets(added)) errors.add("Possible secret: " + s + "  (false positive? add the comment guard:allow-secret on that line)");
         for (String s : Checks.disabledTests(added)) errors.add("Disabled or focused test: " + s + "  (fix the test; do not switch it off)");
@@ -121,7 +122,7 @@ public final class GitHooks {
             String branch = remoteRef.replaceFirst("^refs/heads/", "");
             if (f[1].matches("0+")) errors.add("Deleting remote branch '" + branch + "' is not allowed from here.");
             else if (Ctx.cfg.isProtectedBranch(branch)) errors.add("Direct push to protected branch '" + branch + "'. Open a pull request.");
-            else if (!branch.matches(Ctx.cfg.str("git.branchPattern", ".*"))) errors.add("Branch name '" + branch + "' does not match " + Ctx.cfg.str("git.branchPattern"));
+            else if (!BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
             else pushesBranch = true;
         }
         if (errors.isEmpty() && pushesBranch) {

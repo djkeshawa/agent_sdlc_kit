@@ -2,6 +2,7 @@ package sdlc.cli;
 
 import java.util.Map;
 
+import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Work;
@@ -14,11 +15,13 @@ public final class Status {
 
     static String text() {
         StringBuilder sb = new StringBuilder();
-        String branch = Git.branch();
+        String branch = Git.branch(), story = Work.currentStory();
         sb.append("Branch: ").append(branch.isEmpty() ? "(detached)" : branch);
-        if (Ctx.cfg.isProtectedBranch(branch)) sb.append(" (PROTECTED - create a feature branch before editing)");
+        if (Ctx.cfg.isProtectedBranch(branch)) {
+            String forms = BranchRule.forms(story.isEmpty() ? BranchRule.sampleKey() : story);
+            sb.append(" (PROTECTED - before editing, create a branch ").append(forms.isEmpty() ? "that matches git.branchPattern " + BranchRule.pattern() : "named like " + forms).append(')');
+        }
         sb.append("\nStack: ").append(Ctx.cfg.stack());
-        String story = Work.currentStory();
         if (story.isEmpty()) {
             sb.append("\nStory: none. Code edits are blocked until a task is started (java .agent/Sdlc.java task start <TASK>).");
             return sb.toString();

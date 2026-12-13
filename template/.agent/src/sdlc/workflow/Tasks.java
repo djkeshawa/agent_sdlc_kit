@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
@@ -207,7 +208,13 @@ public final class Tasks {
         if (story == null) throw new UsageException(taskKey + " is not a task of any story here. Run: java .agent/Sdlc.java tasks create <STORY>");
         String branch = Git.branch();
         if (Ctx.cfg.isProtectedBranch(branch) || !branch.contains(story)) {
-            w.console.err("Switch to the story's branch first (its name must contain " + story + "):\n  git switch -c feature/" + story + "-short-name origin/" + Ctx.cfg.baseBranch());
+            List<String> names = BranchRule.names(story);
+            w.console.err(names.isEmpty() ? "Switch to the story's branch first. Its name contains " + story + " and matches git.branchPattern " + BranchRule.pattern() + "."
+                    : "Switch to the story's branch first. Its name contains " + story + ", like " + BranchRule.forms(story) + ":\n  git switch -c " + names.get(0) + " origin/" + Ctx.cfg.baseBranch());
+            return 1;
+        }
+        if (!BranchRule.ok(branch)) {
+            w.console.err(BranchRule.problem(branch));
             return 1;
         }
         Map<String, Object> state = Work.state(story);

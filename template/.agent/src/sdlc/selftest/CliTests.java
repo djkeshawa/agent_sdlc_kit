@@ -14,12 +14,14 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 
 import sdlc.Main;
+import sdlc.core.BranchRule;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
+import sdlc.workflow.Workflow;
 
-// The words of a command: a word the tool does not know changes nothing.
+// The words of a command: a word the tool does not know changes nothing. The branch rule in words.
 final class CliTests {
     private CliTests() {}
 
@@ -45,6 +47,8 @@ final class CliTests {
             commit(repo, "README.md");
             taskWords(repo);
             otherWords(repo, source);
+            branchRule(repo);
+            branchRefusals(repo);
         } finally {
             Trusted.env = savedEnv;
             Ctx.root = savedRoot;
@@ -110,6 +114,63 @@ final class CliTests {
         check("command words: repos sync still makes the local copy", code == 0 && Files.exists(repo.resolve(".sdlc/repos/orders/catalog-info.yaml")));
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES);
         Files.delete(current);
+    }
+
+    private static void branchRule(Path repo) {
+        Ctx.root = repo;
+        Ctx.cfg = Config.parse(RULES);
+        String rule = Ctx.cfg.str("git.branchPattern");
+        check("branch rule: a fix/ branch gets the bugfix/ name the rule takes, made with git switch -c", BranchRule.problem("fix/PROJ-9-meter-wrap").equals("Branch 'fix/PROJ-9-meter-wrap' does not match git.branchPattern "
+                + rule + ". Make a branch with a valid name: git switch -c bugfix/PROJ-9-meter-wrap"));
+        check("branch rule: a feat/ branch gets feature/", BranchRule.problem("feat/PROJ-9-refunds").endsWith("git switch -c feature/PROJ-9-refunds"));
+        check("branch rule: a key of another project, and capitals and a blank in the rest", BranchRule.problem("fix/WB-512-Meter Wrap").endsWith("git switch -c bugfix/WB-512-meter-wrap"));
+        check("branch rule: a name of the key alone gets the first prefix", BranchRule.problem("PROJ-9").endsWith("git switch -c feature/PROJ-9"));
+        String noKey = BranchRule.problem("my-branch");
+        check("branch rule: a name with no key gets the rule and the forms it takes, no command", !noKey.contains("git switch")
+                && noKey.contains("Name it like feature/PROJ-123-short-name, or the same with bugfix/, hotfix/ or chore/."));
+        Ctx.cfg = Config.parse(RULES + "git:\n  branchPattern: \"^(feat|fix)/[A-Z]+-[0-9]+$\"\n");
+        check("branch rule: the prefixes of a team's own rule, and a name the rule takes", BranchRule.problem("bugfix/PROJ-9-wrap").endsWith("git switch -c fix/PROJ-9")
+                && BranchRule.forms("PROJ-9").equals("feat/PROJ-9, or the same with fix/"));
+        Ctx.cfg = Config.parse(RULES + "git:\n  branchPattern: \"^team-[0-9]+$\"\n");
+        check("branch rule: with a rule no prefix fits, only the rule", BranchRule.problem("fix/PROJ-9").equals("Branch 'fix/PROJ-9' does not match git.branchPattern ^team-[0-9]+$.")
+                && BranchRule.forms("PROJ-9").isEmpty());
+        Ctx.cfg = Config.parse(RULES);
+        boolean noRename = true;
+        for (String b : List.of("fix/PROJ-9-x", "PROJ-9", "x", "release-1")) noRename &= !BranchRule.problem(b).contains("branch -m");
+        check("branch rule: never git branch -m, which the guard stops", noRename);
+    }
+
+    // The same words in the git hooks, in task start before it changes anything, and the forms where status asks for a branch.
+    private static void branchRefusals(Path repo) throws IOException {
+        Proc.run(repo, "git", "switch", "-q", "-c", "fix/PROJ-9-meter-wrap");
+        Files.writeString(repo.resolve("notes.md"), "x\n");
+        Proc.run(repo, "git", "add", "notes.md");
+        String fix = "git switch -c bugfix/PROJ-9-meter-wrap";
+        main(repo, "", "git-hook", "pre-commit");
+        check("branch refusals: pre-commit names the valid branch and the command", code == 1 && err.contains("BLOCKED Branch 'fix/PROJ-9-meter-wrap' does not match") && err.contains(fix));
+        main(repo, "refs/heads/fix/PROJ-9-meter-wrap 1111111 refs/heads/fix/PROJ-9-meter-wrap 0000000\n", "git-hook", "pre-push");
+        check("branch refusals: pre-push names the valid branch and the command", code == 1 && err.contains("BLOCKED Branch 'fix/PROJ-9-meter-wrap' does not match") && err.contains(fix));
+        Proc.run(repo, "git", "reset", "-q");
+
+        Ctx.root = repo;
+        Ctx.cfg = Config.parse(RULES);
+        Path state = repo.resolve(".sdlc/PROJ-9/state.json"), current = repo.resolve(".sdlc/current.json");
+        Files.writeString(state, STATE.formatted("new"));
+        Fakes.Recorder said = new Fakes.Recorder();
+        Workflow w = new Workflow(new Fakes.Tracker(), new Fakes.Wiki(), said);
+        check("branch refusals: task start refuses a branch the rule does not take, with the same words, and changes nothing", w.tasks.start("PROJ-9/T1") == 1
+                && said.err.equals(List.of(BranchRule.problem("fix/PROJ-9-meter-wrap"))) && Files.readString(state).equals(STATE.formatted("new")) && !Files.exists(current));
+        Proc.run(repo, "git", "switch", "-q", "-c", "bugfix/PROJ-9-meter-wrap");
+        check("branch refusals: task start starts on the valid name", w.tasks.start("PROJ-9/T1") == 0 && Files.readString(current).contains("PROJ-9/T1"));
+        Proc.run(repo, "git", "switch", "-q", "-c", "develop");
+        said.err.clear();
+        check("branch refusals: on a protected branch task start names the forms the rule takes", w.tasks.start("PROJ-9/T1") == 1
+                && String.join("\n", said.err).contains("like feature/PROJ-9-short-name, or the same with bugfix/, hotfix/ or chore/")
+                && String.join("\n", said.err).contains("git switch -c feature/PROJ-9-short-name origin/develop"));
+        Files.delete(current);
+        main(repo, "", "status");
+        check("branch refusals: status on a protected branch names the forms the rule takes", code == 0
+                && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch named like feature/PROJ-123-short-name, or the same with bugfix/, hotfix/ or chore/)\n"));
     }
 
     private static void commit(Path repo, String file) throws IOException {
