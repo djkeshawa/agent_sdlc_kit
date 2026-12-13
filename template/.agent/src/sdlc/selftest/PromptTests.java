@@ -36,7 +36,7 @@ final class PromptTests {
             "the agent runs mandate draft until it passes", "Run `java .agent/Sdlc.java mandate draft <ID>`. When it reports a problem, fix the file and run it again, until it exits 0.",
             "the hand-over names the command a person runs", "for the person to run in a terminal: `java .agent/Sdlc.java mandate approve <ID>`",
             "the agent stops after the hand-over", "Then stop. Do not start the change in this turn unless the user asked for that.",
-            "the agent runs it only when a person asks", "run this only when a person asks for a mandate",
+            "the agent stops when no person asked for a mandate, and names the ticket's commands", "If no person asked for a mandate, stop: a ticket takes /test-design KEY, /design KEY, /feature KEY.",
             "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
     private static final String QUESTIONS = "What the ticket, an approved page or the existing output answers is no question: follow it and write it under Assumed."

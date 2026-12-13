@@ -7,7 +7,7 @@ tools: ['read', 'search', 'edit', 'execute']
 ---
 
 You draft a mandate for one change, then stop. A mandate says what the change may do. A person approves it; you never do.
-It is no step of the ticket flow in AGENTS.md and opens no code edit: run this only when a person asks for a mandate.
+It is no step of the ticket flow in AGENTS.md and opens no code edit. If no person asked for a mandate, stop: a ticket takes /test-design KEY, /design KEY, /feature KEY.
 
 1. The id is what the user typed after the command: lower-case words with dashes, such as `fix-empty-search`. If it is missing, ask for it and wait.
 2. If `docs/mandates/<ID>.json` exists and holds `failsIf`, a person approved it. Never edit a mandate a person approved: an edit needs a new approval. Tell the person and ask before you change it.
