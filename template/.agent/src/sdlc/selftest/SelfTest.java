@@ -70,6 +70,7 @@ public final class SelfTest {
             if (!quick) LandedTests.run();
             if (!quick) VitestStartTests.run();
             SettingsTests.run();
+            HookTests.run();
             ConfigApplyTests.run();
             LineBreakNameTests.run();
             if (!quick) QuotedNameTests.run();

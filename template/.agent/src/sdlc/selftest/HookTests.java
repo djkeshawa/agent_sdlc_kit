@@ -1,0 +1,88 @@
+package sdlc.selftest;
+
+import static sdlc.selftest.Asserts.check;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Stream;
+
+import sdlc.Main;
+import sdlc.core.Config;
+import sdlc.core.Ctx;
+import sdlc.util.Json;
+import sdlc.util.Proc;
+
+// What the hooks after a tool use and at a session's start tell the agent: only what is true.
+final class HookTests {
+    private HookTests() {}
+
+    private static int code;
+    private static String out = "";
+
+    static void run() throws IOException {
+        Path savedRoot = Ctx.root;
+        Config savedCfg = Ctx.cfg;
+        Path repo = Files.createTempDirectory("sdlc-hooktest").toRealPath();
+        try {
+            Proc.run(repo, "git", "init", "-q", "-b", "develop");
+            Files.createDirectories(repo.resolve(".agent"));
+            Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
+            Files.createDirectories(repo.resolve("src/main/java/a"));
+            Files.createDirectories(repo.resolve("src/test/java/a"));
+            Files.writeString(repo.resolve("src/main/java/a/A.java"), "package a;\nclass A {}\n");
+            Files.writeString(repo.resolve("src/test/java/a/ATest.java"), "package a;\nclass ATest {\n    @org.junit.jupiter.api.Disabled\n    @org.junit.jupiter.api.Test\n    void t() {}\n}\n");
+            fileNotes(repo);
+        } finally {
+            Ctx.root = savedRoot;
+            Ctx.cfg = savedCfg;
+            try (Stream<Path> s = Files.walk(repo)) {
+                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                    p.toFile().setWritable(true);
+                    Files.deleteIfExists(p);
+                }
+            }
+        }
+    }
+
+    // A tool that only read a file changed nothing: no note says it did.
+    private static void fileNotes(Path repo) {
+        String main = repo.resolve("src/main/java/a/A.java").toString(), test = repo.resolve("src/test/java/a/ATest.java").toString();
+        boolean quiet = true;
+        for (String read : List.of("Read", "read_file", "view")) {
+            for (String file : List.of(main, test)) {
+                post(repo, read, "{\"file_path\":" + Json.quote(file) + "}");
+                quiet &= code == 0 && !out.contains("You changed main code") && !out.contains("contains a disabled or focused test");
+            }
+        }
+        check("hooks: after a tool that only read a file, no note says the file was changed" + (quiet ? "" : " (said " + out.strip() + ")"), quiet);
+        post(repo, "Edit", "{\"file_path\":" + Json.quote(main) + "}");
+        check("hooks: after an edit of main code, the note asks for its test", code == 0 && out.contains("You changed main code (src/main/java/a/A.java)"));
+        post(repo, "Write", "{\"file_path\":" + Json.quote(test) + "}");
+        check("hooks: after a write of a test file with a disabled test, the note says the git hook refuses it",
+                code == 0 && out.contains("Test file src/test/java/a/ATest.java contains a disabled or focused test"));
+    }
+
+    private static void post(Path repo, String tool, String args) {
+        main(repo, "{\"tool_name\":" + Json.quote(tool) + ",\"tool_input\":" + args + ",\"cwd\":" + Json.quote(repo.toString()) + "}", "hook", "post-tool-use", "--for", "claude");
+    }
+
+    private static void main(Path repo, String stdin, String... args) {
+        PrintStream so = System.out, se = System.err;
+        ByteArrayOutputStream o = new ByteArrayOutputStream(), e = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(o, true, StandardCharsets.UTF_8));
+        System.setErr(new PrintStream(e, true, StandardCharsets.UTF_8));
+        try {
+            code = Main.run(args, stdin, repo);
+        } finally {
+            System.setOut(so);
+            System.setErr(se);
+        }
+        out = o.toString(StandardCharsets.UTF_8).replace("\r\n", "\n") + e.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
+}

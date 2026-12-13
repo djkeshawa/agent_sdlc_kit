@@ -148,7 +148,7 @@ public final class Hooks {
             }
         }
         FileRules files = Gates.guard(shellFolder(input)).files;
-        for (String path : paths) {
+        for (String path : isReadTool(tool) ? List.<String>of() : paths) {
             String rel = files.relative(path);
             if (Checks.isMainCode(rel)) notes.add("You changed main code (" + rel + "). Add or update the test that proves it, then run: java .agent/Sdlc.java verify");
             try {
