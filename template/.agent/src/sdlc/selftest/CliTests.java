@@ -197,6 +197,10 @@ final class CliTests {
         Ctx.cfg = Config.parse(rules + "gates:\n  testDesign: off\n");
         check("next step: with gates.testDesign off there is no test design step", w.approvals.cli("check", "PROJ-10", "lld") == 1
                 && last(said).equals("Next for PROJ-10: /design PROJ-10, then /feature PROJ-10."));
+        Ctx.cfg = Config.parse(rules + "gates:\n  testDesign: optional\n");
+        wiki.publish("QE", "", "PROJ-12 - Test scenarios", "<p>TS-01</p>");
+        check("next step: with gates.testDesign optional a test design that is not approved is no person's step", w.approvals.cli("check", "PROJ-12", "lld") == 1
+                && last(said).equals("Next for PROJ-12: /design PROJ-12, then /feature PROJ-12."));
         Ctx.cfg = Config.parse(rules);
         wiki.publish("DEV", "", "PROJ-11 - LLD - pay", "<p>T1</p>");
         said.err.clear();
