@@ -123,6 +123,10 @@ final class TextTests {
         MindMap.Node root = MindMap.parse("# PROJ-1 Refunds\n\n## Refund API\n\n### TS-01 paid order refunded\n### TS-02 unpaid refused\n\n## Security\n\n### TS-03 other user's order refused\n\n## Open questions\n");
         check("mindmap tree", root.children().size() == 2 && root.children().get(0).children().size() == 2);
         check("mindmap mermaid", MindMap.mermaid(root).startsWith("mindmap\n  root((PROJ-1 Refunds))"));
+        MindMap.Node overview = MindMap.parse("# PROJ-1 Refunds\n\n## Overview for the approver\n\n- Decided by a person: D-01 a refund needs a reason\n- Still open: none\n\n"
+                + "## Refund API\n\n### TS-01 paid order refunded\n\n## Security\n\n### TS-02 other user's order refused\n");
+        check("mindmap: the approver's overview of a page is no area of the map", overview.children().stream().map(MindMap.Node::text).toList().equals(List.of("Refund API", "Security"))
+                && !MindMap.mermaid(overview).contains("Overview"));
         check("review cites", "JV-07".equals(Loops.cites("F1 src/A.java:12 - swallowed exception - cites JV-07 - evidence: test")));
         check("review location", "src/A.java:12".equals(Loops.location("F1 src/A.java:12 - swallowed exception")));
         check("approval hash ignores whitespace", Approvals.hash("<p>a</p>\n  <p>b</p>").equals(Approvals.hash("<p>a</p><p>b</p>")));

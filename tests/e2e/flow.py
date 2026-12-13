@@ -202,6 +202,12 @@ check("docs pull: story, epic (parent chain), one pager, HLD, other team's LLD",
 
 td = """# PAY-100 Refunds - Test scenarios
 
+## Overview for the approver
+
+- Decided by a person: D-01 the window counts calendar days - "calendar days" (QE lead, 2026-12-01)
+- Assumed by the agent: A-01 day 30 is inside the window, e.g. paid 30 days ago is refunded; not chosen: day 30 refused
+- Still open: none
+
 ## Requirements
 
 | Id | Requirement | Source |
@@ -250,6 +256,9 @@ st = state()
 td_page = next((pid for pid, p in st["pages"].items() if p["title"] == "PAY-100 - Test scenarios"), None)
 check("test design published to Confluence (QE space)", code == 0 and td_page and st["pages"][td_page]["space"] == "QE", out)
 check("mind map image attached", any(a["file"] == "mindmap.png" for a in st["attachments"]), json.dumps(st["attachments"]))
+mind = re.search(r"mindmap\n(.*?)\]\]>", st["pages"][td_page]["storage"], re.S) if td_page else None
+check("the approver's overview is on the page and no area of the mind map", mind is not None and "Refund window" in mind.group(1) and "Overview" not in mind.group(1)
+      and "Overview for the approver" in st["pages"][td_page]["storage"], st["pages"][td_page]["storage"] if td_page else out)
 check("draft image pointing at local.env NOT uploaded", not any("local.env" in a["file"] for a in st["attachments"]) and "not uploading" in out, out)
 check("bot comment with the approval line on PAY-100", any("SDLC-APPROVED PAY-100 test-design" in c["body"] for c in st["comments"].get("PAY-100", [])))
 
@@ -269,6 +278,12 @@ code, out = sdlc("approval", "check", "PAY-100", "test-design")
 check("QE lead approval counts", code == 0 and "APPROVED" in out, out)
 
 lld = """# PAY-100 - LLD - payments
+
+## Overview for the approver
+
+- Decided by a person: none
+- Assumed by the agent: A-01 the policy is its own class, e.g. RefundWindowPolicy; not chosen: a check inside the controller
+- Still open: none
 
 ## 9. Work breakdown
 
