@@ -77,6 +77,8 @@ final class SecretShapeTests {
                 "String greeting = \"hugs and kisses: xoxo\";",
                 "SG.setVisible(true);",
                 "String region = \"ASIA_PACIFIC_SOUTHEAST_1\";",
+                "String zone = \"EUR" + "AS" + "IA" + "ABCDEFGHIJKLMNOP\";",
+                "String code = \"" + "AS" + "IA" + "ABCDEFGHIJKLMNOPQ\";",
                 "const apiKey = process.env.STRIPE_KEY;");
         List<String> config = List.of(
                 "\"checkout.button.label\": \"Pay now\",",
