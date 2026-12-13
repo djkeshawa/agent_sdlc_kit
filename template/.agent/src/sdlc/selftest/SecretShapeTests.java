@@ -60,6 +60,8 @@ final class SecretShapeTests {
                 "String prefix = \"" + "sk_" + "live_\";",
                 "if (key.startsWith(\"" + "sk_" + "test_\")) mode = Mode.TEST;",
                 "@Test void sk_live_prefix_is_masked() {}",
+                "@Test void sk_live_rejectsWhenTheCardIsExpired() {}",
+                "const testName = 'sk_test_retry3Times';",
                 "void rejectsSkLiveKeyWithoutBody() {}",
                 "String name = \"task-proj-0123456789abcdefghijklmnopqrstuvwxyz0123456789\";",
                 "int disk_live_Usage2024AbcdefGhijKlmn = 1;",
