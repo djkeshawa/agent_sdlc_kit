@@ -112,6 +112,103 @@ public final class ReviewPlanTest {
             return new ReviewPlan.Sample(clean, 10_000_000L, null);
         }, 900, System.out) && calls[0] == 2, "reuses a clean initial single-file sample");
         strictAndPlanning(clean);
+        if (!sdlc.util.Proc.WINDOWS) links();
+    }
+
+    @FunctionalInterface
+    private interface Action {
+        void run() throws Exception;
+    }
+
+    private static String refusal(Action action) throws Exception {
+        try {
+            action.run();
+            return null;
+        } catch (UsageException e) {
+            return e.getMessage();
+        }
+    }
+
+    private static void refused(Action action, String expected, String label) throws Exception {
+        String message = refusal(action);
+        check(message != null && message.contains(expected), label + " (" + message + ")");
+    }
+
+    private static void accepted(Action action, String label) throws Exception {
+        String message = refusal(action);
+        check(message == null, label + (message == null ? "" : " (" + message + ")"));
+    }
+
+    // A link above the reviewer's files is their own layout; the file or folder itself, a link inside the
+    // acceptance tree and a link inside the repository stay refused.
+    private static void links() throws Exception {
+        Path root = Files.createTempDirectory("review-links-"), previous = sdlc.core.Ctx.root;
+        try {
+            Path real = Files.createDirectory(root.resolve("real"));
+            Path link = Files.createSymbolicLink(root.resolve("link"), real);
+            Path repo = Files.createDirectories(real.resolve("repo/src")).getParent();
+            sdlc.core.Ctx.root = repo;
+            Files.createDirectory(real.resolve("rev"));
+            Files.writeString(real.resolve("rev/a.test.cjs"), "require('node:assert');\n");
+            String body = "{\"version\":1,\"requirements\":{\"ORD-402\":{\"file\":\"a.test.cjs\"}}}";
+            Files.writeString(real.resolve("plan.json"), body);
+            Set<String> tests = Set.of("a.test.cjs");
+            String plan = link.resolve("plan.json").toString();
+            accepted(() -> ReviewPlan.load(plan, tests), "plan under a linked folder loads");
+            accepted(() -> ReviewPlan.forComparison(plan), "plan under a linked folder compares");
+            accepted(() -> Acceptance.load(link.resolve("rev").toString(), plan, false), "acceptance under a linked folder loads with a plan");
+            accepted(() -> Acceptance.load(link.resolve("rev").toString(), null, false), "acceptance under a linked folder loads without a plan");
+
+            String planLink = Files.createSymbolicLink(real.resolve("plan-link.json"), real.resolve("plan.json")).toString();
+            refused(() -> ReviewPlan.load(planLink, tests), "review plan must not be a symbolic link", "a plan that is a link is refused");
+            refused(() -> ReviewPlan.forComparison(planLink), "review plan must not be a symbolic link", "a compared plan that is a link is refused");
+            Files.createSymbolicLink(real.resolve("rev-link"), real.resolve("rev"));
+            for (Path folder : List.of(real.resolve("rev-link"), link.resolve("rev-link"))) {
+                refused(() -> Acceptance.load(folder.toString(), plan, false), "acceptance directory must not be a symbolic link",
+                        "an acceptance directory that is a link is refused: " + folder);
+            }
+            Path inner = Files.createDirectory(real.resolve("rev-inner"));
+            Files.writeString(inner.resolve("a.test.cjs"), "require('node:assert');\n");
+            Path alias = Files.createSymbolicLink(inner.resolve("b.test.cjs"), inner.resolve("a.test.cjs"));
+            refused(() -> Acceptance.load(link.resolve("rev-inner").toString(), plan, false),
+                    "regular acceptance test files: b.test.cjs", "a linked file inside the acceptance tree is refused");
+            Files.delete(alias);
+            Files.createSymbolicLink(inner.resolve("more"), real.resolve("rev"));
+            refused(() -> Acceptance.load(link.resolve("rev-inner").toString(), plan, false),
+                    "regular acceptance test files: more", "a linked folder inside the acceptance tree is refused");
+
+            Files.writeString(repo.resolve("plan.json"), body);
+            Path toRepo = Files.createSymbolicLink(root.resolve("repo-link"), repo);
+            refused(() -> ReviewPlan.load(toRepo.resolve("plan.json").toString(), tests), "keep the review plan outside the repository",
+                    "a plan inside the repository reached through an outside link is refused");
+            refused(() -> ReviewPlan.load(repo.resolve("plan.json").toString(), tests), "keep the review plan outside the repository",
+                    "a plan inside the repository is refused");
+            Path out = Files.createSymbolicLink(repo.resolve("out"), real);
+            refused(() -> ReviewPlan.load(out.resolve("plan.json").toString(), tests), "keep the review plan outside the repository",
+                    "a plan reached through a link inside the repository is refused");
+            refused(() -> Acceptance.load(out.resolve("rev").toString(), plan, false), "separate from the repository",
+                    "acceptance tests reached through a link inside the repository are refused");
+            Files.delete(out);
+
+            Files.writeString(repo.resolve("src/price.js"), "module.exports = n => n >= 50;\n");
+            Path linkedRepo = link.resolve("repo");
+            accepted(() -> new ReviewPlan.Fault("src/price.js", ">=", ">").apply(linkedRepo, false),
+                    "known-fault source in a repository reached through a link");
+            accepted(() -> planning(linkedRepo, 0, "review", "faults", "src/price.js"), "review source in a repository reached through a link");
+            Files.createSymbolicLink(repo.resolve("lib"), repo.resolve("src"));
+            Files.createSymbolicLink(repo.resolve("src/alias.js"), repo.resolve("src/price.js"));
+            for (String source : List.of("lib/price.js", "src/alias.js")) {
+                refused(() -> new ReviewPlan.Fault(source, ">=", ">").apply(linkedRepo, false), "must not use symbolic links",
+                        "known-fault source through a link inside the repository is refused: " + source);
+                refused(() -> planning(linkedRepo, 0, "review", "complexity", source), "must not use symbolic links",
+                        "review source through a link inside the repository is refused: " + source);
+            }
+        } finally {
+            sdlc.core.Ctx.root = previous;
+            try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+            }
+        }
     }
 
     private static void rejected(Runnable action, String label) {

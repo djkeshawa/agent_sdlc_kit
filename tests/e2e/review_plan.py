@@ -194,15 +194,23 @@ class AllocationReviewerTest {
         ("known faults are unavailable",), ("REQUIREMENT |", "ACCEPTANCE |"))
     link = work / "linked.json"
     link.symlink_to(args[3])
-    run("symlink-plan", js, [*pilot, "check", "HEAD", *args[:3], link], 3, ("must not use symbolic links",))
+    run("symlink-plan", js, [*pilot, "check", "HEAD", *args[:3], link], 3, ("review plan must not be a symbolic link",))
     directory_link = work / "linked-acceptance"
     directory_link.symlink_to(review_js, target_is_directory=True)
+    run("symlink-acceptance", js, [*pilot, "check", "HEAD", "--acceptance", directory_link, *args[2:]],
+        3, ("acceptance directory must not be a symbolic link",))
+    # A link in a folder above the reviewer's files is their own layout (macOS /tmp, a linked work folder).
     run("link-before-plan-parent", js,
         [*pilot, "check", "HEAD", *args[:3], directory_link / ".." / args[3].name],
-        3, ("must not use symbolic links",))
+        0, ("REQUIREMENT | PASS | SHIP-402", "known fault DETECTED"))
     run("link-before-acceptance-parent", js,
         [*pilot, "check", "HEAD", "--acceptance", directory_link / ".." / review_js.name, *args[2:]],
-        3, ("Expected only new, regular acceptance test files",))
+        0, ("REQUIREMENT | PASS | SHIP-402", "known fault DETECTED"))
+    linked_work = work / "linked-work"
+    linked_work.symlink_to(work, target_is_directory=True)
+    run("linked-work-folder", js,
+        [*full, "--strict-review", "--acceptance", linked_work / review_js.name, "--review-plan", linked_work / args[3].name],
+        0, ("REQUIREMENT | PASS | SHIP-402", "known fault DETECTED"))
     stray = write(js, "stray.cjs", "module.exports = 50;\n")
     stray.unlink()
     stray.symlink_to(price)

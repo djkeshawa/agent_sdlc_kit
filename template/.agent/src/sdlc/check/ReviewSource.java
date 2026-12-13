@@ -27,7 +27,7 @@ final class ReviewSource {
         if (file.length() > 512 || !file.matches(".*\\.(java|[cm]?js)") || !ReviewPlan.source(file)) {
             throw new UsageException("Select a regular Java or JavaScript production source inside the repository.");
         }
-        Path source = ReviewPlan.regular(project.resolve(file), "review source");
+        Path source = ReviewPlan.inside(project, file, "review source");
         boolean java = file.endsWith(".java");
         String raw = ReviewPlan.read(source, MAX_SOURCE);
         Masked code = mask(raw, java, !faults);

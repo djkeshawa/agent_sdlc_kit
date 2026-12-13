@@ -37,7 +37,7 @@ record ReviewPlan(List<Requirement> requirements) {
 
     record Fault(String file, String find, String replace) {
         void apply(Path root, boolean write) throws IOException {
-            Path target = regular(root.resolve(file), "known-fault source " + file);
+            Path target = inside(root, file, "known-fault source " + file);
             String original = read(target, SOURCE_BYTES);
             int at = original.indexOf(find);
             if (at < 0 || original.indexOf(find, at + 1) >= 0) {
@@ -51,8 +51,10 @@ record ReviewPlan(List<Requirement> requirements) {
 
     static ReviewPlan load(String value, Set<String> tests) {
         try {
-            Path p = regular(Path.of(value), "review plan");
-            if (p.startsWith(Ctx.root.toRealPath())) throw invalid("keep the review plan outside the repository");
+            Path p = external(Path.of(value), "review plan"), repo = Ctx.root.toRealPath();
+            if (p.startsWith(repo) || viaRepository(Path.of(value).toAbsolutePath(), repo)) {
+                throw invalid("keep the review plan outside the repository");
+            }
             return parse(read(p, PLAN_BYTES), tests);
         } catch (IOException | IllegalArgumentException e) {
             throw invalid(e.getMessage());
@@ -60,7 +62,7 @@ record ReviewPlan(List<Requirement> requirements) {
     }
 
     static ReviewPlan forComparison(String value) throws IOException {
-        return parse(read(regular(Path.of(value), "review plan"), PLAN_BYTES), null);
+        return parse(read(external(Path.of(value), "review plan"), PLAN_BYTES), null);
     }
 
     static ReviewPlan parse(String json, Set<String> tests) {
@@ -144,22 +146,39 @@ record ReviewPlan(List<Requirement> requirements) {
         return true;
     }
 
-    // Check the supplied path components before normalization can remove a link followed by "..".
-    static boolean linkFree(Path absolute) {
-        Path at = absolute.getRoot();
-        if (at == null) return false;
-        for (Path part : absolute) {
-            at = at.resolve(part);
-            if (Files.isSymbolicLink(at)) return false;
-        }
-        return true;
+    // A reviewer's file: links in the folders above it are the reviewer's own layout, so they are resolved
+    // as the system does. The returned path has none, and the file itself must not be one.
+    static Path external(Path path, String label) throws IOException {
+        Path absolute = path.toAbsolutePath(), parent = absolute.getParent(), name = absolute.getFileName();
+        if (parent == null || name == null) throw invalid(label + " must be a regular file");
+        Path file = parent.toRealPath().resolve(name.toString());
+        if (Files.isSymbolicLink(file)) throw invalid(label + " must not be a symbolic link");
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
+        return file;
     }
 
-    static Path regular(Path path, String label) throws IOException {
-        Path absolute = path.toAbsolutePath();
-        if (!linkFree(absolute)) throw invalid(label + " must not use symbolic links");
-        if (!Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
-        return absolute.normalize();
+    // A link inside the repository on the way to a reviewer's file is the project's to aim.
+    static boolean viaRepository(Path absolute, Path repo) throws IOException {
+        Path at = absolute.getRoot();
+        if (at == null) return true;
+        for (Path part : absolute) {
+            Path parent = at;
+            at = at.resolve(part);
+            if (Files.isSymbolicLink(at) && parent.toRealPath().startsWith(repo)) return true;
+        }
+        return false;
+    }
+
+    // A repository-relative file: links above the base are not the repository's, but one below it could lead out.
+    static Path inside(Path base, String file, String label) throws IOException {
+        Path at = base.toRealPath();
+        for (String part : file.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) throw invalid(label + " must be a plain repository-relative path");
+            at = at.resolve(part);
+            if (Files.isSymbolicLink(at)) throw invalid(label + " must not use symbolic links inside the repository");
+        }
+        if (!Files.isRegularFile(at, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
+        return at;
     }
 
     static String read(Path path, int limit) throws IOException {

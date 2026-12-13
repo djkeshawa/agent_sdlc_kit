@@ -57,6 +57,8 @@ The verifier reads the external files before the build starts. It adds them to a
 copy of the candidate and runs them once using the project's test runners. They cannot supply
 before/after evidence or replace an existing file. The directory must be separate from the
 repository, contain only regular supported tests and their directories, and have no links.
+The directory itself must not be a link, and the way to it must not pass a link inside the
+repository. A link in a folder above it (`/tmp` on macOS, a `~/work` link to another disk) is fine.
 The limits are 1,024 entries and 10 MB of content. Use normal test names. An empty directory,
 unsupported file or collision is a usage error. An acceptance failure, missing result, skipped
 test or retry prevents a passing decision. The acceptance result never clears an earlier failure.
@@ -98,15 +100,16 @@ the whole-file runner. It rejects all named selections, including `"whole file"`
 Requirement IDs start with an uppercase letter and use
 uppercase letters, digits and hyphen-delimited parts, up to 48 characters.
 
-The verifier snapshots both inputs before the project's tests start. It rejects links,
-unknown or duplicate keys, unsupported versions, unloaded files and unsafe paths. Plans are
+The verifier snapshots both inputs before the project's tests start. It rejects a plan file
+that is a link or that really lies in the repository (also when a link leads there), unknown or duplicate keys, unsupported versions, unloaded files and unsafe paths. Plans are
 limited to 64 KiB and 32 requirements. A requirement reports PASS, FAIL or INCOMPLETE from
 observed candidate results. Skips, retries, ambiguous or missing results cannot pass. All
 acceptance files still run and any original finding still applies.
 
 - A known fault replaces one exact UTF-8 literal in a regular project source in a fresh checkout
   from the candidate snapshot. It requires exactly one match. The path must use letters, digits,
-  underscores, periods, slashes or hyphens, with no hidden or traversal components. Java sources
+  underscores, periods, slashes or hyphens, with no hidden or traversal components and no link
+  below the root of the checkout (a link above it does not count). Java sources
   must be under `src/main/java/`. For a root standalone Java reviewer test, a root Java
   source is also allowed. JavaScript and TypeScript source extensions are supported.
   Test, test support, dependency, generated, configuration and build paths are excluded. Source
