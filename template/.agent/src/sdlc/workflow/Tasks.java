@@ -321,6 +321,10 @@ public final class Tasks {
     public int list(String story) {
         if (story.isBlank()) story = Work.currentStory();
         if (story.isBlank()) throw new UsageException("usage: sdlc tasks list <STORY>");
+        if (Work.tasks(Work.state(story)).isEmpty()) {
+            w.console.out(story + " has no tasks yet. Next: java .agent/Sdlc.java tasks create " + story + " (it needs the approved LLD).");
+            return 0;
+        }
         for (String line : Gates.summary(story)) w.console.out(line);
         timeLine(story);
         return 0;

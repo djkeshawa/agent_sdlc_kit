@@ -51,6 +51,7 @@ final class CliTests {
             branchRule(repo);
             branchRefusals(repo);
             commitWords(repo);
+            noTasks(repo);
             nextStep(repo);
         } finally {
             Trusted.env = savedEnv;
@@ -233,6 +234,16 @@ final class CliTests {
         main(repo, "", "git-hook", "commit-msg", msg.toString());
         check("commit words: a subject the team's rule takes passes", code == 0);
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES);
+    }
+
+    // The guard's refusal without a task points to tasks list: for a ticket with none, it says so and names the step that makes them.
+    private static void noTasks(Path repo) {
+        Ctx.root = repo;
+        Ctx.cfg = Config.parse(RULES);
+        Fakes.Recorder said = new Fakes.Recorder();
+        Workflow w = new Workflow(new Fakes.Tracker(), new Fakes.Wiki(), said);
+        check("tasks list: a ticket without tasks gets one line that names tasks create and the approved LLD it needs", w.tasks.list("PROJ-77") == 0
+                && said.out.equals(List.of("PROJ-77 has no tasks yet. Next: java .agent/Sdlc.java tasks create PROJ-77 (it needs the approved LLD).")) && said.err.isEmpty());
     }
 
     // approval check of a ticket with no page ends with the steps still open for it, in order, as the gates are set.
