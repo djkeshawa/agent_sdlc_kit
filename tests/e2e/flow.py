@@ -529,6 +529,10 @@ out = hook("run_in_terminal", {"command": 'gh pr create --base develop --title "
 st = state()
 check("after gh pr create: story and tasks In Review, PR linked in Jira", all(st["issues"][k]["status"] == "In Review" for k in ("PAY-100", T1, T2))
       and any(link["key"] == "PAY-100" for link in st["links"]), out + json.dumps({k: st["issues"][k]["status"] for k in ("PAY-100", T1, T2)}))
+check("after gh pr create: the hook names the open PR and each ticket it moved", "Pull request #1 is open. Jira: " in out
+      and all(k + " -> In Review" in out for k in ("PAY-100", T1, T2)) and "linked PR #1" in out, out)
+out = hook("run_in_terminal", {"command": 'gh pr create --base develop --title "PAY-100: Refunds for paid orders"'}, event="post-tool-use")
+check("gh pr create again: the hook says Jira was already up to date", "Pull request #1 is open. Jira was already up to date." in out and "->" not in out, out)
 
 admin("/__admin/ci", {"round": 1})
 code, out = sdlc("ci", "wait", "--pr", "1")

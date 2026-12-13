@@ -38,6 +38,7 @@ final class HookTests {
             Files.writeString(repo.resolve("src/main/java/a/A.java"), "package a;\nclass A {}\n");
             Files.writeString(repo.resolve("src/test/java/a/ATest.java"), "package a;\nclass ATest {\n    @org.junit.jupiter.api.Disabled\n    @org.junit.jupiter.api.Test\n    void t() {}\n}\n");
             fileNotes(repo);
+            prNotes(repo);
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
@@ -66,6 +67,21 @@ final class HookTests {
         post(repo, "Write", "{\"file_path\":" + Json.quote(test) + "}");
         check("hooks: after a write of a test file with a disabled test, the note says the git hook refuses it",
                 code == 0 && out.contains("Test file src/test/java/a/ATest.java contains a disabled or focused test"));
+    }
+
+    // After `gh pr create` the note says what the sync found and moved, not what it hoped for. Here no pull request can be found:
+    // the repository has no remote.
+    private static void prNotes(Path repo) throws IOException {
+        String create = "{\"command\":\"gh pr create --base develop --title x\"}";
+        post(repo, "Bash", create);
+        check("hooks: after gh pr create with no story in progress, the note says nothing moved in Jira" + (out.contains("No story is in progress") ? "" : " (said " + out.strip() + ")"),
+                code == 0 && out.contains("No story is in progress, so nothing moved in Jira.") && !out.contains("In Review") && !out.contains("linked"));
+        Files.createDirectories(repo.resolve(".sdlc"));
+        Files.writeString(repo.resolve(".sdlc/current.json"), "{\"story\":\"PROJ-1\",\"task\":\"\"}");
+        post(repo, "Bash", create);
+        check("hooks: after gh pr create that made no pull request, the note says none was found and nothing moved" + (out.contains("No open pull request") ? "" : " (said " + out.strip() + ")"),
+                code == 0 && out.contains("No open pull request was found for this branch, so nothing moved in Jira.") && !out.contains("In Review") && !out.contains("linked"));
+        Files.delete(repo.resolve(".sdlc/current.json"));
     }
 
     private static void post(Path repo, String tool, String args) {

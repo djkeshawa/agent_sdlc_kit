@@ -139,14 +139,7 @@ public final class Hooks {
         List<String> paths = FileRules.paths(args);
         Store.log("tool-use", Store.map("tool", tool, "paths", String.join(",", paths), "story", Work.currentStory()));
         List<String> notes = new ArrayList<>();
-        if (args.get("command") instanceof String cmd && (cmd.contains("gh pr create") || cmd.contains("gh pr new"))) {
-            try {
-                sync.prOpened();
-                notes.add("The pull request was linked to Jira and the tickets moved to In Review. Now wait for CI: java .agent/Sdlc.java ci wait");
-            } catch (RuntimeException e) {
-                notes.add("Could not update Jira after the PR was created (" + e.getMessage() + "). Run: java .agent/Sdlc.java sync");
-            }
-        }
+        if (args.get("command") instanceof String cmd && (cmd.contains("gh pr create") || cmd.contains("gh pr new"))) notes.add(prNote(sync));
         FileRules files = Gates.guard(shellFolder(input)).files;
         for (String path : isReadTool(tool) ? List.<String>of() : paths) {
             String rel = files.relative(path);
@@ -164,6 +157,32 @@ public final class Hooks {
         String text = String.join("\n", notes);
         System.out.println(Json.write(format.context("PostToolUse", text)));
         return 0;
+    }
+
+    // What the sync after `gh pr create` found and moved, as its own log line says: the command may have made no pull request.
+    private static String prNote(Sync sync) {
+        String story = Work.currentStory();
+        if (story.isEmpty()) return "No story is in progress, so nothing moved in Jira. Run: java .agent/Sdlc.java sync <STORY>";
+        Instant start = Instant.now();
+        try {
+            sync.prOpened();
+        } catch (RuntimeException e) {
+            return "Could not update Jira after the PR was created (" + e.getMessage() + "). Run: java .agent/Sdlc.java sync";
+        }
+        List<String> moved = List.of();
+        for (Map<String, Object> line : Store.readLog("sync")) {
+            try {
+                if (story.equals(line.get("story")) && !Instant.parse(String.valueOf(line.get("ts"))).isBefore(start)) moved = Work.strings(line.get("moved"));
+            } catch (java.time.format.DateTimeParseException ignored) {
+            }
+        }
+        Map<String, Object> pr = Work.state(story).get("pr") instanceof Map<?, ?> m ? Json.obj(m) : Map.of();
+        String jira = "Jira: " + String.join(", ", moved) + ".";
+        if ("OPEN".equals(pr.get("state"))) {
+            return "Pull request #" + Json.str(pr, "number") + " is open. " + (moved.isEmpty() ? "Jira was already up to date." : jira) + " Now wait for CI: java .agent/Sdlc.java ci wait";
+        }
+        return "No open pull request was found for this branch" + (moved.isEmpty() ? ", so nothing moved in Jira." : ". " + jira)
+                + " Read the output of gh pr create, fix the cause, then run it again.";
     }
 
     static int stop(HookFormat format, Sync sync) {
