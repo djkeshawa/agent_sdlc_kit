@@ -50,6 +50,7 @@ final class CliTests {
             otherWords(repo, source);
             branchRule(repo);
             branchRefusals(repo);
+            commitWords(repo);
             nextStep(repo);
         } finally {
             Trusted.env = savedEnv;
@@ -215,6 +216,23 @@ final class CliTests {
         Proc.run(repo, "git", "reset", "-q");
         Proc.run(repo, "git", "update-ref", "-d", "refs/remotes/origin/develop");
         Files.delete(current);
+    }
+
+    // The commit-msg hook shows its example only where the configured rule takes it, else the rule itself.
+    private static void commitWords(Path repo) throws IOException {
+        Path msg = repo.resolve(".git/COMMIT_EDITMSG");
+        Files.writeString(msg, "wip\n");
+        main(repo, "", "git-hook", "commit-msg", msg.toString());
+        check("commit words: with the default rule the hook shows the example the rule takes", code == 1 && err.contains("must look like:  feat(PROJ-123): add refund endpoint"));
+        String rule = "^\\[PROJ-[0-9]+\\] .{5,}$";
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  commitPattern: \"^\\\\[PROJ-[0-9]+\\\\] .{5,}$\"\n");
+        main(repo, "", "git-hook", "commit-msg", msg.toString());
+        check("commit words: with a team's own rule the hook shows the rule, not an example it refuses", code == 1 && err.contains("Commit subject 'wip' must match git.commitPattern " + rule)
+                && !err.contains("feat(PROJ-123)"));
+        Files.writeString(msg, "[PROJ-9] add refunds\n");
+        main(repo, "", "git-hook", "commit-msg", msg.toString());
+        check("commit words: a subject the team's rule takes passes", code == 0);
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES);
     }
 
     // approval check of a ticket with no page ends with the steps still open for it, in order, as the gates are set.

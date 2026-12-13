@@ -87,7 +87,7 @@ Refusals are logged in `.sdlc/logs/guard-decisions.jsonl`; Jira/Confluence write
 | Symptom | Cause and fix |
 | --- | --- |
 | Hooks do not run at all | `git config core.hooksPath` must be `.githooks`: run `java .agent/Sdlc.java setup` once per clone. |
-| `Commit subject ... must look like: feat(PAY-123): ...` | `type(KEY-123): summary` with a key from `jira.projectKeys`. |
+| `Commit subject ... must look like: feat(PAY-123): ...` | `type(KEY-123): summary` with a key from `jira.projectKeys`. With a team's own `git.commitPattern` that the example does not fit, the hook prints `must match git.commitPattern <rule>`: write the subject as that rule asks. |
 | `Possible secret` false positive | Add the comment `guard:allow-secret` on that line, and tell a reviewer why. |
 | `Pre-commit command failed` | Your `build.preCommit` (e.g. Spotless) failed: `./mvnw spotless:apply`. |
 | pre-push runs the whole build | The files are not verified yet; `verify` first, or let the hook run it. |

@@ -100,8 +100,10 @@ public final class GitHooks {
         if (first.startsWith("Merge ") || first.startsWith("Revert \"") || first.startsWith("fixup! ") || first.startsWith("squash! ")) return 0;
         List<String> errors = new ArrayList<>();
         String key = Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0);
-        if (!first.matches(Ctx.cfg.str("git.commitPattern", ".*"))) {
-            errors.add("Commit subject '" + first + "' must look like:  feat(" + key + "-123): add refund endpoint");
+        String pattern = Ctx.cfg.str("git.commitPattern", ".*");
+        String example = "feat(" + key + "-123): add refund endpoint";
+        if (!first.matches(pattern)) {
+            errors.add("Commit subject '" + first + "' " + (example.matches(pattern) ? "must look like:  " + example : "must match git.commitPattern " + pattern));
         } else if (!Ctx.cfg.keyPattern().matcher(first).find()) {
             errors.add("Commit subject must name an issue of project(s) " + Ctx.cfg.projectKeys());
         }
