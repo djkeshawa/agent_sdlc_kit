@@ -1,5 +1,7 @@
 package sdlc.core;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -7,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import sdlc.util.Json;
+import sdlc.util.Proc;
 
 public final class Work {
     public record Task(String key, String story, String id, String title, List<String> scope, List<String> scenarios, List<String> acceptance) {}
@@ -80,10 +83,26 @@ public final class Work {
         if (story.isEmpty() || key.isEmpty()) return null;
         // A task is active only on the branch it was started on; the story stays current, so its gates stay as strict.
         String branch = str(c.get("branch"));
-        if (!branch.isEmpty() && !branch.equals(Git.branch())) return null;
+        if (!branch.isEmpty() && !branch.equals(branchInUse())) return null;
         Map<String, Object> t = Json.obj(tasks(state(story)).getOrDefault(key, new LinkedHashMap<>()));
         if (t.isEmpty() || !"started".equals(t.get("status")) && !"approved".equals(t.get("status"))) return null;
         return toTask(story, key, t);
+    }
+
+    // A rebase detaches HEAD; git keeps the name of the branch it rebases in head-name.
+    static String branchInUse() {
+        String branch = Git.branch();
+        if (!branch.isEmpty()) return branch;
+        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--git-path", "rebase-merge/head-name", "--git-path", "rebase-apply/head-name");
+        if (!p.ok()) return "";
+        for (String f : p.out().strip().split("\\R")) {
+            try {
+                String name = Files.readString(Ctx.root.resolve(f.strip())).strip();
+                if (name.startsWith("refs/heads/")) return name.substring("refs/heads/".length());
+            } catch (IOException | RuntimeException e) {
+            }
+        }
+        return "";
     }
 
     static Task toTask(String story, String key, Map<String, Object> t) {

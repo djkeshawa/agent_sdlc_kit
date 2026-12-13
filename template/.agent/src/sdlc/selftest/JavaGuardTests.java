@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.Work;
 import sdlc.guard.Decision;
@@ -549,6 +550,24 @@ final class JavaGuardTests {
         Work.save("PROJ-1", state);
         Proc.run(tmp, "git", "switch", "-q", "feature/PROJ-1-demo");
         expect("back on the task's branch the edit in its scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.ALLOW);
+        // A rebase detaches HEAD, and git names the branch it rebases: the task stays active while its own branch is rebased.
+        String inScope = "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}";
+        Proc.run(tmp, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "core.hooksPath=/dev/null", "-c", "sequence.editor=echo break >",
+                "rebase", "-q", "-i", "--autostash", "HEAD");
+        expect("an edit in the task's scope while its branch is being rebased", tool("replace_string_in_file", inScope), Decision.Kind.ALLOW);
+        Proc.run(tmp, "git", "-c", "core.hooksPath=/dev/null", "rebase", "--continue");
+        Proc.run(tmp, "git", "switch", "-q", "--detach");
+        expect("an edit in the task's scope on a detached HEAD", tool("replace_string_in_file", inScope), Decision.Kind.DENY);
+        Path applying = tmp.resolve(".git/rebase-apply");
+        Files.createDirectories(applying);
+        Files.writeString(applying.resolve("head-name"), "refs/heads/feature/PROJ-5-other\n");
+        expect("an edit in the task's scope while another ticket's branch is being rebased", tool("replace_string_in_file", inScope), Decision.Kind.DENY);
+        Files.writeString(applying.resolve("head-name"), "refs/heads/feature/PROJ-1-demo\n");
+        expect("an edit in the task's scope while its branch is being rebased by git am's way", tool("replace_string_in_file", inScope), Decision.Kind.ALLOW);
+        Files.delete(applying.resolve("head-name"));
+        Files.delete(applying);
+        Proc.run(tmp, "git", "switch", "-q", "feature/PROJ-1-demo");
+        check("after the rebase the task's branch is in use again", "feature/PROJ-1-demo".equals(Git.branch()));
 
         expect("mcp read", tool("mcp_atlassian_jira_get_issue", "{\"issue_key\":\"PROJ-1\"}"), Decision.Kind.ALLOW);
         expect("mcp rovo transitions read", tool("atlassian/getTransitionsForJiraIssue", "{}"), Decision.Kind.ALLOW);
