@@ -21,9 +21,10 @@ import sdlc.util.SafeOut;
 
 public final class AgentTools {
     static final List<String> EVENTS = List.of("PreToolUse:pre-tool-use", "PostToolUse:post-tool-use", "Stop:stop", "SessionStart:session-start");
-    // The hook after a tool use has work only after a tool that changes files or runs a command (Codex: Bash, and apply_patch also
-    // as Edit or Write). A read tool would only start the tool once more. The guard before a tool use runs for every tool.
-    static final String CHANGING_TOOLS = "Bash|Edit|MultiEdit|Write|NotebookEdit|apply_patch";
+    // The hook after a tool use has work only after a tool that changes files or runs a command (PowerShell: Claude Code on Windows;
+    // Codex: Bash, and apply_patch also as Edit or Write). A read tool would only start the tool once more. The guard before a tool
+    // use runs for every tool.
+    static final String CHANGING_TOOLS = "Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit|apply_patch";
 
     record Agent(String name, String description, List<String> tools, String body) {}
 
