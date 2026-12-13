@@ -120,7 +120,8 @@ public final class Tasks {
     }
 
     public int create(String story) {
-        if (!w.approvals.gate(story, "lld")) return 1;
+        boolean testDesign = !Ctx.cfg.str("gates.testDesign", "required").equals("required") || w.approvals.gate(story, "testDesign");
+        if (!w.approvals.gate(story, "lld") || !testDesign) return 1;
         Docs.Doc lld = w.docs.own(story, "lld");
         if (lld == null) throw new UsageException("no LLD found for " + story);
         Wiki.Page page = w.wiki.page(lld.id());

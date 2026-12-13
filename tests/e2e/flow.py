@@ -321,6 +321,12 @@ lline = sdlc("approval", "line", "PAY-100", "lld")[1].strip().splitlines()[-1]
 admin("/__admin/comment", {"key": "PAY-100", "body": lline, "accountId": "tech-lead-1", "name": "Tech Lead"})
 code, out = sdlc("approval", "check", "PAY-100", "lld")
 check("four eyes: approval of someone else's version counts", code == 0, out)
+admin("/__admin/edit", {"id": td_page, "append": "<p>late edit of the test design</p>", "author": "dev-1"})
+code, out = sdlc("tasks", "create", "PAY-100")
+check("tasks create refused while the test design is not approved, with the line its approver posts", code != 0 and "Test design of PAY-100 is NOT approved" in out
+      and "SDLC-APPROVED PAY-100 test-design " in out and not any(v["type"] == "Sub-task" for v in state()["issues"].values()), out)
+line = sdlc("approval", "line", "PAY-100", "test-design")[1].strip().splitlines()[-1]
+admin("/__admin/comment", {"key": "PAY-100", "body": line, "accountId": "qe-lead-1", "name": "QE Lead"})
 
 code, out = sdlc("tasks", "create", "PAY-100")
 st = state()
