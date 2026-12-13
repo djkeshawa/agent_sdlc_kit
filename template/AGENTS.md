@@ -17,20 +17,21 @@ runs); a refusal means "change your approach", never "find a way around it". One
 Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small: the
 test design is the scenario that fails today plus what must stay true; the LLD is one task.
 `java .agent/Sdlc.java status` and `docs find KEY` show where a ticket is. Both approvals are
-comments in Jira. `/mandate ID` is no step of this flow and opens no code edit: run it only when a
-person asks for one. They approve it with `java .agent/Sdlc.java mandate approve ID`. Never write `failsIf`.
+comments in Jira: publish a draft for them without asking first. `/mandate ID` is no step of this
+flow and opens no code edit: run it only when a person asks for one. They approve it with
+`java .agent/Sdlc.java mandate approve ID`. Never write `failsIf`.
 
-The agents are defined in `.github/agents`; `java .agent/Sdlc.java config apply` generates them
-for Claude Code (`.claude/agents`) and Codex (`.codex/agents`).
+The agents are in `.github/agents`; `java .agent/Sdlc.java config apply` makes their Claude Code and Codex copies.
 
 ## Questions about a draft (test design, LLD)
 Each question to a person names the default the draft already uses, with one worked example of the
-result; a drafting agent's report to the session does the same. Ask all open questions of a draft
-in one batch, before its first publish. "Your call" keeps that default; with none, do what the
-ticket's examples and the existing output do, and add no new convention (sign, unit, format, name).
-The session passes questions and answers word for word and says who decided: an agent's choice goes
-on the page as its assumption, never as a person's decision. When a person's later answer arrives,
-check your own earlier choices against it.
+result, also in a drafting agent's report to the session. Ask all open questions of a draft in one
+batch, before its first publish. "Your call" keeps that default; with none, do what the ticket's
+examples and the existing output do, and add no new convention (sign, unit, format, name). The
+session passes questions and answers word for word and says who decided: an agent's choice goes on
+the page as its assumption, never as a person's decision. Check your own earlier choices against a
+person's later answer. A defect in existing behaviour that the ticket does not name needs its own
+ticket: report it; ask it on this page only when a rule of this ticket cannot be tested without it.
 
 ## What this team has learned
 `docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one
@@ -80,7 +81,7 @@ request for approval unless that is the job. It reports the rest to its starter.
 - Never skip or weaken checks (`-DskipTests`, `--passWithNoTests`, `@Disabled`, `it.skip`, `--no-verify`, lowered thresholds).
 - Never read or print secrets (`.agent/local.env`, tokens, keystores, `~/.m2/settings.xml`).
 - Never edit guardrail or state files (`.agent/`, `.github/`, `.githooks/`, `.vscode/`, `.claude/`,
-  `.codex/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `.sdlc/` except `drafts/` and `inbox/`).
+  `.codex/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `.sdlc/` except `.sdlc/<KEY>/drafts/` and `.sdlc/<KEY>/inbox/`).
 - Read Jira, Confluence, GitHub and SonarQube through MCP or the tool's read commands; write only
   through `java .agent/Sdlc.java`.
 - Commits: `type(KEY-123): summary`. Before finishing: `java .agent/Sdlc.java verify`.
