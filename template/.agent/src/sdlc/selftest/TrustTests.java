@@ -113,8 +113,9 @@ final class TrustTests {
         env(Map.of("GITHUB_BASE_REF", "main"));
         Checks.Result ci = Checks.prPolicy(null, false);
         check("trust: in a pull request build the rules come from the base branch", ci.passes().stream().anyMatch(p -> p.contains("rules are read from origin/main")));
-        check("trust: a pull request cannot relax the branch rule it is judged by", ci.fails().stream().anyMatch(f -> f.startsWith("Branch 'hack' does not match the naming rule")
-                && f.contains("rename it with git branch -m")));
+        String named = ci.fails().stream().filter(f -> f.startsWith("Branch 'hack' does not match the naming rule")).findFirst().orElse("");
+        check("trust: a pull request cannot relax the branch rule it is judged by", named.endsWith("with git switch -c <new-name>"));
+        Asserts.expect("trust: an agent may follow the branch rule's next step", Asserts.shell("git switch -c feature/PROJ-1-refunds"), sdlc.guard.Decision.Kind.ALLOW);
         check("trust: nor the commit rule", ci.fails().stream().anyMatch(f -> f.startsWith("1 of 1 commit subjects do not follow the format: [wip]")
                 && f.contains("feat(PROJ-123): add refund endpoint")));
         check("trust: nor the tests-with-code rule", ci.fails().stream().anyMatch(f -> f.startsWith("Main code changes come without test changes: add or change a test")));
@@ -248,7 +249,8 @@ final class TrustTests {
         commit(repo, "feat(PROJ-11): with local state");
         Ctx.init(repo);
         Checks.Result state = Checks.prPolicy(null, true);
-        check("trust: local state committed into a pull request fails the check", state.fails().stream().anyMatch(f -> f.startsWith("Local state (.sdlc/) is committed: [.sdlc/current.json]") && f.contains("git rm -r --cached .sdlc")) && !readsAsPass(state));
+        check("trust: local state committed into a pull request fails the check", state.fails().stream().anyMatch(f -> f.startsWith("Local state (.sdlc/) is committed: [.sdlc/current.json]") && f.contains("Ask a person to remove it")) && !readsAsPass(state));
+        Asserts.expect("trust: removing local state is a person's step, as the guard refuses it to an agent", Asserts.shell("git rm -r --cached .sdlc"), sdlc.guard.Decision.Kind.DENY);
         check("trust: and the story it names is not used", state.passes().stream().noneMatch(p -> p.contains("PROJ-99")) && state.fails().stream().noneMatch(f -> f.contains("PROJ-99")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-12-binary", "origin/main");

@@ -114,7 +114,7 @@ public final class Checks {
             }
         }
         check(branch.matches(Ctx.cfg.str("git.branchPattern", ".*")), "Branch '" + branch + "' matches the naming rule",
-                "Branch '" + branch + "' does not match the naming rule " + Ctx.cfg.str("git.branchPattern", ".*") + ": rename it with git branch -m <new-name>", passes, fails);
+                "Branch '" + branch + "' does not match the naming rule " + Ctx.cfg.str("git.branchPattern", ".*") + ": make a branch that matches with git switch -c <new-name>", passes, fails);
         if (title != null) {
             Matcher km = Ctx.cfg.keyPattern().matcher(title);
             check(km.find(), "PR title '" + title + "' names a Jira issue of " + Ctx.cfg.projectKeys(),
@@ -157,7 +157,7 @@ public final class Checks {
         check(secrets.isEmpty(), "No secrets added", "Possible secrets added: " + secrets
                 + ". Take them out of the branch's commits and rotate a real key (no secret? add the comment guard:allow-secret on that line)", passes, fails);
         List<String> state = everyChange.stream().filter(f -> f.startsWith(".sdlc/")).toList();
-        check(state.isEmpty(), "No local state (.sdlc/) is committed", "Local state (.sdlc/) is committed: " + state + ". Remove it with git rm -r --cached .sdlc and commit", passes, fails);
+        check(state.isEmpty(), "No local state (.sdlc/) is committed", "Local state (.sdlc/) is committed: " + state + ". Ask a person to remove it from the commits (git rm -r --cached .sdlc)", passes, fails);
         String story = ci ? "" : Work.currentStory();
         List<String> outside = story.isEmpty() ? null : outsideScope(story, everyChange);
         if (outside != null) {
