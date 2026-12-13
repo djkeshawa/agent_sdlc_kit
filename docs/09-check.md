@@ -162,7 +162,7 @@ so `--strict-review` cannot be combined with `--mandate`.
 Run these from the project root with `java .agent/Sdlc.java` or `java -jar /path/to/sdlc-pilot.jar`.
 
 ```text
-cases rank time:min cost:min hops:min id:lex-asc
+cases rank price:min rating:max id:lex-asc
 review complexity src/shipping.js
 review faults src/shipping.js
 review plan-diff ../before.json ../after.json
