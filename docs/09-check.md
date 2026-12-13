@@ -190,7 +190,6 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
   candidate in the existing three-run check. Use dedicated performance validation for
   production performance claims.
 
-
 ### Exercise an ordinal tie-breaker in JavaScript
 
 For a routing API that returns the selected route, save this as `routes.test.cjs`

@@ -11,10 +11,10 @@ Check [prerequisites](docs/01-prerequisites.md) if any are missing.
 Preview the proposed changes first. Replace the quoted path with the location you extracted.
 
 ```sh
-java -jar "/path/to/SDLC Team/sdlc-team/sdlc-init.jar" --plan
+java -jar "/path/to/sdlc-team/sdlc-init.jar" --plan
 ```
 
-Then choose a command to open the guided installer:
+To open the installer normally, run the same JAR without `--plan` or use the launcher.
 
 | Terminal | Command |
 | --- | --- |
@@ -22,8 +22,14 @@ Then choose a command to open the guided installer:
 | PowerShell | `& "C:\Tools\sdlc-team\sdlc.cmd" init` |
 | Any platform, using the JAR directly | `java -jar "/path/to/sdlc-team/sdlc-init.jar"` |
 
-Append `--plan` to any of these commands for a preview. For a local check without installing
-the workflow, use the separate portable pilot. Running tests executes project code.
+Append `--plan` to any of these commands for a preview.
+
+- Choose **1** for a local check without setup. With `--plan`, the installer only previews
+  a scan. In a normal launch it asks before running changed tests and defaults to **no**.
+  Choosing **yes** runs project code and may download build dependencies.
+- Choose **2** to install, join or resume the team workflow. Press Enter to choose **2**.
+
+The portable pilot is a separate optional trial.
 
 ## Choose the team workflow
 

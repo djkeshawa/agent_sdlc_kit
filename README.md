@@ -3,6 +3,8 @@
 Find out whether a change's tests would catch a missing fix. For teams using coding
 agents, the kit also checks agreed scope and coordinates work from design to review.
 
+See [guided team setup](#installing-the-full-workflow) to install or join an existing project.
+
 ## Try one change
 
 Download [sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip)
@@ -158,14 +160,14 @@ agent_sdlc_kit/
 ## Installing the full workflow
 
 Download [sdlc-team.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-team.zip)
-(full JDK 17+ and Git 2.30+). Extract it outside the project. From the root of a trusted
-checkout, preview the proposed setup:
+(full JDK 17+ and Git 2.30+). Extract it outside the project. Run the installer
+from a trusted project root with `--plan` to preview team setup.
 
 ```sh
-java -jar "/path/to/SDLC Team/sdlc-team/sdlc-init.jar" --plan
+java -jar "/path/to/sdlc-team/sdlc-init.jar" --plan
 ```
 
-When ready, run the same JAR without `--plan`, or use the launcher:
+For a normal launch, omit `--plan` or run the packaged launcher with `init`.
 
 ```sh
 "/path/to/sdlc-team/sdlc" init
