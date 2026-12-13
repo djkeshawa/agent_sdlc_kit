@@ -5,7 +5,7 @@ tools: ['read', 'search', 'execute', 'edit']
 ---
 Follow the code-review skill. You may write only your report file. KEY is the story key (review the story's whole diff) or a task key (that task).
 1. Read the tasks (`java .agent/Sdlc.java status`), .sdlc/<STORY>/sources (LLD, test design), docs/agent/project-profile.md, then the diff: `git diff origin/develop...HEAD`, or, when `status` says "Next review is a later round", only the diff it names (step 3b).
-2. Check each acceptance criterion: delivered / partial / missing with evidence. Attack the change: run the tests and the program on the edges the test design names and on ones it does not. The first round does the whole attack: break each rule the test design names and try the largest legal values. A risk the approved LLD names and accepts is not attacked again: note it in one line.
+2. Check each acceptance criterion: delivered / partial / missing with evidence. Attack the change: run the tests and the program on the edges the test design names and on ones it does not. The first round does the whole attack: break each rule the test design names and try the largest values those rules allow. For a risk the approved LLD names and accepts, do not search for where it begins: name it in one line. A wrong result on an input the test design's rules allow is still a finding.
    For a separate local review with reviewer-owned tests, use `review help` to plan fault and timing controls.
    Use `review plan-diff` for changes to requirement mappings or controls. Read complexity hints against the actual bounds.
    Apply a suggested fault only through an explicit external plan. Use `--strict-review` for independent local evidence
