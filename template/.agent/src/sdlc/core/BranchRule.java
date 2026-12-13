@@ -47,6 +47,13 @@ public final class BranchRule {
         return fit.get(0) + ", or the same with " + rest;
     }
 
+    /** The names the rule takes for a story's branch; with no story, for any ticket as feature/<KEY>-short-name, never a key that looks real. */
+    public static String formsFor(String story) {
+        if (!story.isEmpty()) return forms(story);
+        String key = sampleKey();
+        return forms(key).replace(key, "<KEY>");
+    }
+
     /** A name the rule takes for a key, one per prefix: feature/KEY-short-name, bugfix/KEY-short-name, ... */
     public static List<String> names(String key) {
         List<String> fit = new ArrayList<>();

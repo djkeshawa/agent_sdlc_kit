@@ -246,7 +246,7 @@ public final class Hooks {
     private static String branches() {
         if (!BranchRule.compiles()) return "a branch that git.branchPattern takes, once a person fixes it";
         String story = Work.currentStory();
-        String forms = BranchRule.forms(story.isEmpty() ? BranchRule.sampleKey() : story);
+        String forms = BranchRule.formsFor(story);
         return forms.isEmpty() ? "a branch that matches git.branchPattern " + BranchRule.pattern() : "a branch named like " + forms;
     }
 }

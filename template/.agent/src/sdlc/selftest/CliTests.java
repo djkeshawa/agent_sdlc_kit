@@ -192,10 +192,14 @@ final class CliTests {
         check("branch refusals: on a protected branch task start names the forms the rule takes", w.tasks.start("PROJ-9/T1") == 1
                 && String.join("\n", said.err).contains("like feature/PROJ-9-short-name, or the same with bugfix/, hotfix/ or chore/")
                 && String.join("\n", said.err).contains("git switch -c feature/PROJ-9-short-name origin/develop"));
+        main(repo, "", "status");
+        check("branch refusals: status on a protected branch with a current story names that story's branch", code == 0
+                && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch named like feature/PROJ-9-short-name, or the same with bugfix/, hotfix/ or chore/)\n"));
         Files.delete(current);
         main(repo, "", "status");
         check("branch refusals: status on a protected branch names the forms the rule takes", code == 0
-                && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch named like feature/PROJ-123-short-name, or the same with bugfix/, hotfix/ or chore/)\n"));
+                && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch named like feature/<KEY>-short-name, or the same with bugfix/, hotfix/ or chore/)\n")
+                && !out.contains("PROJ-123"));
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  branchPattern: \"^(feature\"\n");
         main(repo, "", "status");
         String broken = "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: ^(feature";

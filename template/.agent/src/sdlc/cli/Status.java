@@ -19,7 +19,7 @@ public final class Status {
         sb.append("Branch: ").append(branch.isEmpty() ? "(detached)" : branch);
         if (Ctx.cfg.isProtectedBranch(branch) && !BranchRule.compiles()) sb.append(" (PROTECTED - no branch is allowed until a person fixes git.branchPattern)");
         else if (Ctx.cfg.isProtectedBranch(branch)) {
-            String forms = BranchRule.forms(story.isEmpty() ? BranchRule.sampleKey() : story);
+            String forms = BranchRule.formsFor(story);
             sb.append(" (PROTECTED - before editing, create a branch ").append(forms.isEmpty() ? "that matches git.branchPattern " + BranchRule.pattern() : "named like " + forms).append(')');
         }
         if (!BranchRule.compiles()) sb.append('\n').append(BranchRule.broken());
