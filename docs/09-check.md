@@ -183,7 +183,7 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
   line hints as best-effort and skips ambiguous spans. Check the calls and bounds, then exercise increasing sizes,
   dense input, ties and late matches. The hints do not infer complexity or measure time.
 - **Faults** prints a JSON array of possible `knownFault` objects. The source must be
-  regular and accessed through link-free repository-relative paths. The helper omits comments,
+  regular, with a repository-relative path that passes no link below the repository root. The helper omits comments,
   strings and any operator with multiple raw matches. It declines ambiguous lexical forms,
   including Java Unicode escapes and JavaScript regex/division or templates. Review each
   substitute for the actual logic and paste a confirmed object into your external plan.
