@@ -548,6 +548,8 @@ final class JavaGuardTests {
         check("the push gate on another ticket's branch: an open pull request needs a review first", pushed.denied() && pushed.reason().contains("open pull request"));
         state.remove("pr");
         Work.save("PROJ-1", state);
+        Proc.run(tmp, "git", "switch", "-q", "-c", "feature/PROJ-1-second-try");
+        expect("an edit in the task's scope on another branch of the same story", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.DENY);
         Proc.run(tmp, "git", "switch", "-q", "feature/PROJ-1-demo");
         expect("back on the task's branch the edit in its scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.ALLOW);
         // A rebase detaches HEAD, and git names the branch it rebases: the task stays active while its own branch is rebased.
