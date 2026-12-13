@@ -19,9 +19,10 @@ import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
+import sdlc.workflow.Approvals;
 import sdlc.workflow.Workflow;
 
-// The words of a command: a word the tool does not know changes nothing. The branch rule in words.
+// The words of a command: a word the tool does not know changes nothing. The branch rule in words, and the next step of a ticket with no page.
 final class CliTests {
     private CliTests() {}
 
@@ -49,6 +50,7 @@ final class CliTests {
             otherWords(repo, source);
             branchRule(repo);
             branchRefusals(repo);
+            nextStep(repo);
         } finally {
             Trusted.env = savedEnv;
             Ctx.root = savedRoot;
@@ -171,6 +173,39 @@ final class CliTests {
         main(repo, "", "status");
         check("branch refusals: status on a protected branch names the forms the rule takes", code == 0
                 && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch named like feature/PROJ-123-short-name, or the same with bugfix/, hotfix/ or chore/)\n"));
+    }
+
+    // approval check of a ticket with no page ends with the steps still open for it, in order, as the gates are set.
+    private static void nextStep(Path repo) {
+        Ctx.root = repo;
+        String rules = "stack: java-maven\nproject:\n  team: pay\njira:\n  projectKeys: [PROJ]\nconfluence:\n  publish:\n    lld: {space: DEV}\n    testDesign: {space: QE}\n";
+        Ctx.cfg = Config.parse(rules);
+        Fakes.Tracker tracker = new Fakes.Tracker();
+        Fakes.Wiki wiki = new Fakes.Wiki();
+        Fakes.Recorder said = new Fakes.Recorder();
+        Workflow w = new Workflow(tracker, wiki, said);
+        check("next step: approval check of a missing LLD ends with every step, in order", w.approvals.cli("check", "PROJ-9", "lld") == 1
+                && last(said).equals("Next for PROJ-9: /test-design PROJ-9, then /design PROJ-9, then /feature PROJ-9."));
+        check("next step: approval check of a missing test design ends the same", w.approvals.cli("check", "PROJ-9", "testDesign") == 1
+                && last(said).equals("Next for PROJ-9: /test-design PROJ-9, then /design PROJ-9, then /feature PROJ-9."));
+        String td = wiki.publish("QE", "", "PROJ-9 - Test scenarios", "<p>TS-01</p>").id();
+        check("next step: a test design that is not approved yet is a person's step", w.approvals.cli("check", "PROJ-9", "lld") == 1
+                && last(said).equals("Next for PROJ-9: a person approves the test design, then /design PROJ-9, then /feature PROJ-9."));
+        tracker.say("PROJ-9", Approvals.line("PROJ-9", "testDesign", wiki.page(td)), "lead", false);
+        check("next step: an approved test design is no step", w.approvals.cli("check", "PROJ-9", "lld") == 1
+                && last(said).equals("Next for PROJ-9: /design PROJ-9, then /feature PROJ-9."));
+        Ctx.cfg = Config.parse(rules + "gates:\n  testDesign: off\n");
+        check("next step: with gates.testDesign off there is no test design step", w.approvals.cli("check", "PROJ-10", "lld") == 1
+                && last(said).equals("Next for PROJ-10: /design PROJ-10, then /feature PROJ-10."));
+        Ctx.cfg = Config.parse(rules);
+        wiki.publish("DEV", "", "PROJ-11 - LLD - pay", "<p>T1</p>");
+        said.err.clear();
+        check("next step: a page that is there but not approved gets the approval line, no next step", w.approvals.cli("check", "PROJ-11", "lld") == 1
+                && said.err.stream().noneMatch(l -> l.startsWith("Next for")));
+    }
+
+    private static String last(Fakes.Recorder said) {
+        return said.err.isEmpty() ? "" : said.err.get(said.err.size() - 1);
     }
 
     private static void commit(Path repo, String file) throws IOException {

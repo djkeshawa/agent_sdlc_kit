@@ -146,6 +146,28 @@ public final class Approvals {
         }
         w.console.err("NOT APPROVED: " + String.join("; ", r.reasons()));
         if (!r.expectedLine().isEmpty()) w.console.err("Line to post on " + r.doc().key() + ":\n    " + r.expectedLine());
+        if (r.doc() == null && !type.equals("solution")) {
+            String next = next(key, type, r);
+            if (!next.isEmpty()) w.console.err(next);
+        }
         return 1;
+    }
+
+    // The steps of the flow still open for a ticket, in order, as the gates are set: test design, LLD (tasks come from it), then /feature.
+    private String next(String key, String type, Result known) {
+        List<String> steps = new ArrayList<>();
+        try {
+            for (String t : List.of("testDesign", "lld")) {
+                String mode = Ctx.cfg.str("gates." + t, "required");
+                if (t.equals("testDesign") && mode.equals("off")) continue;
+                Result r = t.equals(type) ? known : check(key, t);
+                if (r.doc() == null) steps.add((t.equals("lld") ? "/design " : "/test-design ") + key);
+                else if (!r.approved() && mode.equals("required")) steps.add("a person approves the " + (t.equals("lld") ? "LLD" : "test design"));
+            }
+        } catch (RuntimeException e) {
+            return "";
+        }
+        steps.add("/feature " + key);
+        return "Next for " + key + ": " + String.join(", then ", steps) + ".";
     }
 }
