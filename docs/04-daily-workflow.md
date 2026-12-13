@@ -82,8 +82,10 @@ until the new version is approved and `sdlc tasks create` runs again.
 An approval covers one version of a page. To keep a second approval short, the tool publishes
 nothing when the draft did not change, and the comment for a new version names the version that
 was approved before and links Confluence's own comparison with it, so the approver reads only
-what changed. The agents ask open questions that would change a result or a contract before
-they publish, so the first version to approve is the final one.
+what changed. The agents ask all open questions of a draft in one batch before they publish,
+each with the default the draft uses, so the first version to approve is the final one. "Your
+call" keeps that default. The page's "Overview for the approver" lists what a person decided
+(their words), what the agent assumed, and what is still open.
 
 ## 3. Developer: deliver the story
 

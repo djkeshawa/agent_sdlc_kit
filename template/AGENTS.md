@@ -23,6 +23,15 @@ person asks for one. They approve it with `java .agent/Sdlc.java mandate approve
 The agents are defined in `.github/agents`; `java .agent/Sdlc.java config apply` generates them
 for Claude Code (`.claude/agents`) and Codex (`.codex/agents`).
 
+## Questions about a draft (test design, LLD)
+Each question to a person names the default the draft already uses, with one worked example of the
+result; a drafting agent's report to the session does the same. Ask all open questions of a draft
+in one batch, before its first publish. "Your call" keeps that default; with none, do what the
+ticket's examples and the existing output do, and add no new convention (sign, unit, format, name).
+The session passes questions and answers word for word and says who decided: an agent's choice goes
+on the page as its assumption, never as a person's decision. When a person's later answer arrives,
+check your own earlier choices against it.
+
 ## What this team has learned
 `docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one
 line each. Read it before you write code. You may always write it on the story's branch: it needs
