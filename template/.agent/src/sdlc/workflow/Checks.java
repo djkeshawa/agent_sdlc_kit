@@ -113,24 +113,28 @@ public final class Checks {
                 passes.add("The rules are read from " + shown + ", not from this pull request");
             }
         }
-        check(branch.matches(Ctx.cfg.str("git.branchPattern", ".*")), "Branch '" + branch + "' matches the naming rule", passes, fails);
+        check(branch.matches(Ctx.cfg.str("git.branchPattern", ".*")), "Branch '" + branch + "' matches the naming rule",
+                "Branch '" + branch + "' does not match the naming rule " + Ctx.cfg.str("git.branchPattern", ".*") + ": rename it with git branch -m <new-name>", passes, fails);
         if (title != null) {
             Matcher km = Ctx.cfg.keyPattern().matcher(title);
-            check(km.find(), "PR title '" + title + "' names a Jira issue of " + Ctx.cfg.projectKeys(), passes, fails);
+            check(km.find(), "PR title '" + title + "' names a Jira issue of " + Ctx.cfg.projectKeys(),
+                    "PR title '" + title + "' names no Jira issue of " + Ctx.cfg.projectKeys() + ": put the issue key in the title", passes, fails);
         }
         Proc log = Proc.run(Ctx.root, "git", "log", "--no-merges", "--format=%s", base + "..HEAD");
         if (!log.ok()) throw new sdlc.core.UsageException("git log failed (" + log.err().strip() + ")");
         List<String> subjects = Git.lines(log.out());
         List<String> bad = subjects.stream().filter(s -> !s.matches(Ctx.cfg.str("git.commitPattern", ".*")) && !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
-        check(bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format" + (bad.isEmpty() ? "" : ": bad -> " + bad), passes, fails);
+        String key = Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0);
+        check(bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad
+                + ". Reword them like feat(" + key + "-123): add refund endpoint (git commit --amend for the last one)", passes, fails);
         List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
         List<String> everyChange = Git.changed(base + "...HEAD");
         // A name a reader of lines cuts in two (git without -z, a message, a list) is never judged by the rules below: it fails here.
         // Only a name the change leaves behind counts, so a pull request may delete such a file or give it a plain name.
         List<String> odd = Git.changed("--diff-filter=d", base + "...HEAD").stream().filter(SafeOut::breaksLine).map(SafeOut::oneLine).toList();
-        check(odd.isEmpty(), "No changed file has a line break or a control character in its name" + (odd.isEmpty() ? ""
-                : ": " + odd + " (shown as ?; give them names of printable characters)"), passes, fails);
-        check(!testsMissing(files), "Main code changes come with test changes", passes, fails);
+        check(odd.isEmpty(), "No changed file has a line break or a control character in its name",
+                "Changed files have a line break or a control character in their name: " + odd + " (shown as ?). Give them names of printable characters", passes, fails);
+        check(!testsMissing(files), "Main code changes come with test changes", "Main code changes come without test changes: add or change a test for the changed code", passes, fails);
         Map<String, List<String>> added = Git.addedLines(Git.patch(base + "...HEAD"));
         Set<String> disabled = new LinkedHashSet<>();
         for (String hit : disabledTests(added)) if (containsDisabled(sdlc.check.Integrity.withoutBuiltInSwitches(hit.substring(hit.indexOf(": ") + 2)))) disabled.add(hit);
@@ -147,20 +151,24 @@ public final class Checks {
                 warns.add(f + ": " + unread + " added line(s) longer than " + sdlc.check.Integrity.LONGEST + " characters were not read for switches (sdlc check runs the file)");
             }
         }
-        check(disabled.isEmpty(), "No switch that turns a test off or focuses one was found on the added test lines (a text check; a test run is the proof)"
-                + (disabled.isEmpty() ? "" : ": " + disabled), passes, fails);
+        check(disabled.isEmpty(), "No switch that turns a test off or focuses one was found on the added test lines (a text check; a test run is the proof)",
+                "A test is switched off or focused on the added test lines: " + disabled + ". Remove the switch and fix the test", passes, fails);
         List<String> secrets = secrets(added);
-        check(secrets.isEmpty(), "No secrets added" + (secrets.isEmpty() ? "" : ": " + secrets), passes, fails);
+        check(secrets.isEmpty(), "No secrets added", "Possible secrets added: " + secrets
+                + ". Take them out of the branch's commits and rotate a real key (no secret? add the comment guard:allow-secret on that line)", passes, fails);
         List<String> state = everyChange.stream().filter(f -> f.startsWith(".sdlc/")).toList();
-        check(state.isEmpty(), "No local state (.sdlc/) is committed" + (state.isEmpty() ? "" : ": " + state), passes, fails);
+        check(state.isEmpty(), "No local state (.sdlc/) is committed", "Local state (.sdlc/) is committed: " + state + ". Remove it with git rm -r --cached .sdlc and commit", passes, fails);
         String story = ci ? "" : Work.currentStory();
         List<String> outside = story.isEmpty() ? null : outsideScope(story, everyChange);
         if (outside != null) {
-            check(outside.isEmpty(), "Changed code stays inside the allowed paths of " + story + "'s tasks"
-                    + (outside.isEmpty() ? "" : ": outside -> " + outside + " (change the LLD's task scope and get it re-approved, or move this change to its own story)"), passes, fails);
+            check(outside.isEmpty(), "Changed code stays inside the allowed paths of " + story + "'s tasks", "Changed code is outside the allowed paths of " + story + "'s tasks: " + outside
+                    + ". Change the LLD's task scope and get it re-approved, or move this change to its own story", passes, fails);
         }
         List<String> broken = sdlc.core.Locks.broken(Ctx.root);
-        if (!sdlc.core.Locks.locked(Ctx.root).isEmpty() || !broken.isEmpty()) check(broken.isEmpty(), "Locked acceptance tests unchanged" + (broken.isEmpty() ? "" : ": " + broken), passes, fails);
+        if (!sdlc.core.Locks.locked(Ctx.root).isEmpty() || !broken.isEmpty()) {
+            check(broken.isEmpty(), "Locked acceptance tests unchanged", "Locked acceptance tests were changed: " + broken
+                    + ". Restore them: the code must pass them as QE locked them", passes, fails);
+        }
         List<String> loosened = sdlc.core.Locks.loosened(Ctx.root, Contracts.mergeBase(base));
         // Taking a lock away is never the reviewed exception: the test could then be deleted in the same pull request.
         Set<String> removable = Trusted.list(Trusted.LOCKS_REMOVABLE);
@@ -217,7 +225,8 @@ public final class Checks {
         if (withTrace) {
             if (!story.isEmpty()) {
                 List<String> trace = Trace.problems(story);
-                check(trace.isEmpty(), "Every test scenario of " + story + "'s tasks links to an existing test" + (trace.isEmpty() ? "" : ": " + trace), passes, fails);
+                check(trace.isEmpty(), "Every test scenario of " + story + "'s tasks links to an existing test", "Test scenarios of " + story + "'s tasks do not link to an existing test: "
+                        + trace + ". Fix the links in " + Ctx.root.relativize(Trace.linksFile(story)), passes, fails);
             }
         }
         return new Result(passes, fails, warns);
@@ -266,8 +275,9 @@ public final class Checks {
                 && !Glob.any(Ctx.cfg.list("paths.protected"), f) && !Glob.any(Ctx.cfg.list("paths.doc"), f)).toList();
     }
 
-    private static void check(boolean ok, String text, List<String> passes, List<String> fails) {
-        (ok ? passes : fails).add(text);
+    private static void check(boolean ok, String pass, String fail, List<String> passes, List<String> fails) {
+        if (ok) passes.add(pass);
+        else fails.add(fail);
     }
 
     public static int printPolicy(Result r) {

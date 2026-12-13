@@ -189,7 +189,7 @@ check("pre-commit refuses a change to a locked test", code != 0 and "Locked acce
 code, out = sdlc("verify")
 check("verify refuses while a locked test is changed", code != 0 and "locked acceptance tests changed" in out, out)
 code, out = sdlc("check-pr")
-check("check-pr fails on a changed locked test", code != 0 and "FAIL  Locked acceptance tests unchanged" in out, out)
+check("check-pr fails on a changed locked test", code != 0 and "FAIL  Locked acceptance tests were changed: [" in out and "Restore them" in out, out)
 git("reset", "-q", "HEAD", ACC)
 write(ACC, locked)
 code, out = sdlc("tests", "status", "PAY-100")

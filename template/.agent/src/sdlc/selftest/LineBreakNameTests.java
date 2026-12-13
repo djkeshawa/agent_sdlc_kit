@@ -188,9 +188,9 @@ final class LineBreakNameTests {
         branch(repo, "feature/PROJ-3-main");
         boolean made = make(repo, "src/main/java/demo/C" + lf + ".java") && make(repo, ".github/workflows/e" + lf + "vil.yml");
         Checks.Result main = made ? policy(repo, "feat(PROJ-3): main code with a line break") : null;
-        check("line break: check-pr fails a changed file with a line break in its name, named on one line", !made || fails(main, "No changed file has a line break",
-                "src/main/java/demo/C?.java") && fails(main, "No changed file has a line break", ".github/workflows/e?vil.yml"));
-        check("line break: check-pr finds main code with a line break in its name that comes without a test", !made || fails(main, "Main code changes come with test changes", ""));
+        check("line break: check-pr fails a changed file with a line break in its name, named on one line", !made || fails(main, "Changed files have a line break or a control character in their name",
+                "src/main/java/demo/C?.java") && fails(main, "Changed files have a line break or a control character in their name", ".github/workflows/e?vil.yml"));
+        check("line break: check-pr finds main code with a line break in its name that comes without a test", !made || fails(main, "Main code changes come without test changes", ""));
 
         branch(repo, "feature/PROJ-1-scope");
         made = make(repo, "src/main/java/demo/other/Out" + lf + ".java");
@@ -202,16 +202,16 @@ final class LineBreakNameTests {
         Work.save("PROJ-1", state);
         Work.setCurrent("PROJ-1", "PROJ-2");
         Checks.Result scope = made ? policy(repo, "feat(PROJ-1): code outside the scope") : null;
-        check("line break: check-pr finds code with a line break in its name outside the task's scope", !made || fails(scope, "Changed code stays inside the allowed paths",
-                "src/main/java/demo/other/Out?.java") && fails(scope, "No changed file has a line break", "src/main/java/demo/other/Out?.java"));
+        check("line break: check-pr finds code with a line break in its name outside the task's scope", !made || fails(scope, "Changed code is outside the allowed paths of PROJ-1's tasks",
+                "src/main/java/demo/other/Out?.java") && fails(scope, "Changed files have a line break or a control character in their name", "src/main/java/demo/other/Out?.java"));
         Files.writeString(Ctx.work("current.json"), "{}");
 
         branch(repo, "feature/PROJ-6-off");
         made = make(repo, "src/test/java/demo/Cart" + lf + "Test.java");
         if (made) write(repo, "src/test/java/demo/Cart" + lf + "Test.java", "package demo;\nclass CartTest {\n  @org.junit.jupiter.api.Disabled\n  @org.junit.jupiter.api.Test void totals() {}\n}\n");
         Checks.Result off = made ? policy(repo, "test(PROJ-6): a test switched off") : null;
-        check("line break: check-pr finds a test switched off in a file with a line break in its name", !made || fails(off, "No switch that turns a test off", "")
-                && fails(off, "No changed file has a line break", "src/test/java/demo/Cart?Test.java"));
+        check("line break: check-pr finds a test switched off in a file with a line break in its name", !made || fails(off, "A test is switched off or focused on the added test lines", "")
+                && fails(off, "Changed files have a line break or a control character in their name", "src/test/java/demo/Cart?Test.java"));
         check("line break: every line check-pr prints is one line", !made || Stream.of(main, scope, off).filter(r -> r != null)
                 .allMatch(r -> Stream.of(r.passes(), r.fails(), r.warns()).flatMap(List::stream).allMatch(LineBreakNameTests::oneLine)));
 

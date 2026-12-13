@@ -49,6 +49,15 @@ final class TrustTests {
         }
     }
 
+    // The sentence of each rule's passing case. A failed rule must say what is wrong, so it never starts with one of these.
+    private static final java.util.regex.Pattern PASSING = java.util.regex.Pattern.compile("Branch '.*' matches the naming rule|PR title '.*' names a Jira issue|All \\d+ commit subjects follow"
+            + "|No changed file has|Main code changes come with test|No switch that turns|No secrets added|No local state|Changed code stays inside|Locked acceptance tests unchanged"
+            + "|Every test scenario");
+
+    static boolean readsAsPass(Checks.Result r) {
+        return r.fails().stream().anyMatch(f -> PASSING.matcher(f).lookingAt());
+    }
+
     private static void env(Map<String, String> values) {
         Trusted.env = values::get;
     }
@@ -104,9 +113,12 @@ final class TrustTests {
         env(Map.of("GITHUB_BASE_REF", "main"));
         Checks.Result ci = Checks.prPolicy(null, false);
         check("trust: in a pull request build the rules come from the base branch", ci.passes().stream().anyMatch(p -> p.contains("rules are read from origin/main")));
-        check("trust: a pull request cannot relax the branch rule it is judged by", ci.fails().stream().anyMatch(f -> f.contains("naming rule")));
-        check("trust: nor the commit rule", ci.fails().stream().anyMatch(f -> f.contains("commit subjects")));
-        check("trust: nor the tests-with-code rule", ci.fails().stream().anyMatch(f -> f.contains("Main code changes come with test changes")));
+        check("trust: a pull request cannot relax the branch rule it is judged by", ci.fails().stream().anyMatch(f -> f.startsWith("Branch 'hack' does not match the naming rule")
+                && f.contains("rename it with git branch -m")));
+        check("trust: nor the commit rule", ci.fails().stream().anyMatch(f -> f.startsWith("1 of 1 commit subjects do not follow the format: [wip]")
+                && f.contains("feat(PROJ-123): add refund endpoint")));
+        check("trust: nor the tests-with-code rule", ci.fails().stream().anyMatch(f -> f.startsWith("Main code changes come without test changes: add or change a test")));
+        check("trust: a failed rule says what is wrong, not the sentence of the passing case", !ci.fails().isEmpty() && !readsAsPass(ci));
         check("trust: the checkout's configuration is back after the check", Ctx.cfg == own);
 
         env(Map.of("CHANGE_TARGET", "bare"));
@@ -236,7 +248,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-11): with local state");
         Ctx.init(repo);
         Checks.Result state = Checks.prPolicy(null, true);
-        check("trust: local state committed into a pull request fails the check", state.fails().stream().anyMatch(f -> f.contains("No local state (.sdlc/) is committed")));
+        check("trust: local state committed into a pull request fails the check", state.fails().stream().anyMatch(f -> f.startsWith("Local state (.sdlc/) is committed: [.sdlc/current.json]") && f.contains("git rm -r --cached .sdlc")) && !readsAsPass(state));
         check("trust: and the story it names is not used", state.passes().stream().noneMatch(p -> p.contains("PROJ-99")) && state.fails().stream().noneMatch(f -> f.contains("PROJ-99")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-12-binary", "origin/main");
@@ -246,7 +258,19 @@ final class TrustTests {
         commit(repo, "feat(PROJ-12): quietly switch a test off");
         Ctx.init(repo);
         Checks.Result binary = Checks.prPolicy(null, false);
-        check("trust: lines of a file the pull request marks as binary are still scanned", binary.fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found")));
+        check("trust: lines of a file the pull request marks as binary are still scanned", binary.fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines")));
+        check("trust: a test switched off reads as a failure, with the next step", !readsAsPass(binary)
+                && binary.fails().stream().anyMatch(f -> f.startsWith("A test is switched off or focused on the added test lines: [src/test/java/DTest.java") && f.endsWith("Remove the switch and fix the test")));
+
+        git(repo, "switch", "-q", "-c", "feature/PROJ-24-secret", "origin/main");
+        write(repo, "src/main/resources/application.yml", "spring:\n  password: " + "Sup3r" + "S3cretValue\n");
+        write(repo, "src/main/java/A.java", "class A { int y; }\n");
+        write(repo, "src/test/java/YTest.java", "class YTest {}\n");
+        commit(repo, "feat(PROJ-24): a password in the settings");
+        Ctx.init(repo);
+        Checks.Result secret = Checks.prPolicy(null, false);
+        check("trust: a secret reads as a failure, masked, with the next step", !readsAsPass(secret) && secret.fails().stream().anyMatch(f -> f.startsWith("Possible secrets added: [src/main/resources/application.yml: password: Su...(masked)]")
+                && f.contains("rotate") && !f.contains("S3cretValue")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-15-spread", "origin/main");
         write(repo, "src/test/java/WebTest.java", "class WebTest {\n  @\n  Disabled\n  @Test void later() {}\n}\n");
@@ -254,7 +278,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-15): switch a test off over two lines");
         Ctx.init(repo);
         check("trust: a test switched off by a call written over two lines is still found",
-                Checks.prPolicy(null, false).fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("WebTest.java")));
+                Checks.prPolicy(null, false).fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("WebTest.java")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-17-script", "origin/main");
         write(repo, "src/test/java/web.test.ts", "it.skip('later', () => {})\nit\n  .skip('sooner', () => {})\nconst r = /'/; it.skip('a', () => { expect(false).toBe(true); }); const x = 'ok';\n");
@@ -262,7 +286,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-17): switch script tests off");
         Ctx.init(repo);
         check("trust: a script test switched off on an added line fails, and so does one written over two lines",
-                Checks.prPolicy(null, false).fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("web.test.ts: it.skip('later'") && f.contains("web.test.ts: it .skip('sooner'")
+                Checks.prPolicy(null, false).fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("web.test.ts: it.skip('later'") && f.contains("web.test.ts: it .skip('sooner'")
                         && f.contains("web.test.ts: const r = /'/; it.skip('a'")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-19-deep", "origin/main");
@@ -283,7 +307,7 @@ final class TrustTests {
         Ctx.init(repo);
         Checks.Result offJava = Checks.prPolicy(null, false);
         check("trust: a Java test switched off on an added line fails, by the line",
-                offJava.fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("OffTest.java: @Disabled(\"later\")")
+                offJava.fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("OffTest.java: @Disabled(\"later\")")
                         && !f.contains("assumeTrue(false)") && !f.contains("Assumptions.<Void>abort(")));
         check("trust: Assumptions.abort, which a condition on another line may hold, and an assumption on a line of its own in a test method are warnings, not failures",
                 offJava.warns().stream().anyMatch(w -> w.contains("OffTest.java: may switch a test off") && w.contains("Assumptions.<Void>abort(\"later\")")
@@ -298,7 +322,7 @@ final class TrustTests {
         Ctx.init(repo);
         Checks.Result example = Checks.prPolicy(null, false);
         check("trust: a skip inside a text block of a test file fails the pull request, by its line: the lint does not know a text over several lines",
-                example.fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("DocsTest.java: @Disabled")));
+                example.fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("DocsTest.java: @Disabled")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-19-conditional", "origin/main");
         write(repo, "src/test/java/browser.spec.ts", "test.skip(browserName === 'webkit', 'not on Safari');\ntest('x', async () => {})\nconst data = '" + "x".repeat(3000) + "';\n");
@@ -322,7 +346,7 @@ final class TrustTests {
         Ctx.init(repo);
         Checks.Result honest = Checks.prPolicy(null, false);
         check("trust: a skip under a condition with a statement between, and a computed condition, are warnings; a plain condition by keyword fails",
-                honest.fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("test_marks.py: @pytest.mark.skipif(")
+                honest.fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("test_marks.py: @pytest.mark.skipif(")
                         && !f.contains("ready.spec.ts"))
                 && honest.warns().stream().anyMatch(w -> w.contains("ready.spec.ts: may switch a test off") && w.contains("this.skip();") && w.contains("test.fixme(isMobile, ISSUE_REASON);")
                         && !w.contains("false,")));
@@ -336,7 +360,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-21): conditional switches and one that is not");
         Ctx.init(repo);
         Checks.Result gate = Checks.prPolicy(null, false);
-        String failed = gate.fails().stream().filter(f -> f.contains("No switch that turns a test off or focuses one was found")).findFirst().orElse("");
+        String failed = gate.fails().stream().filter(f -> f.contains("A test is switched off or focused on the added test lines")).findFirst().orElse("");
         check("trust: check-pr fails on a True among skipif's conditions, and only on it",
                 failed.contains("test_gate.py: @pytest.mark.skipif(False, True, reason='off')") && !failed.contains("gate.spec.ts") && !failed.contains("GateTest.java")
                         && !failed.contains("if IS_CI"));
@@ -354,7 +378,7 @@ final class TrustTests {
         write(repo, "src/main/java/A.java", "class A { int j; }\n");
         commit(repo, "feat(PROJ-22): script tests outside the configured test paths");
         Ctx.init(repo);
-        String outside = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("No switch that turns a test off or focuses one was found")).findFirst().orElse("");
+        String outside = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("A test is switched off or focused on the added test lines")).findFirst().orElse("");
         check("trust: a script test file outside the configured test paths, named or placed like one, fails check-pr as it fails sdlc check",
                 outside.contains("web/disabled.test.ts: it.skip('x', () => {});") && outside.contains("web/__tests__/cases.ts: describe.only('y', () => {});")
                         && !outside.contains("web/helpers.ts"));
@@ -367,7 +391,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-23): the round 6 shapes");
         Ctx.init(repo);
         Checks.Result round6 = Checks.prPolicy(null, false);
-        String failed6 = round6.fails().stream().filter(f -> f.contains("No switch that turns a test off or focuses one was found")).findFirst().orElse("");
+        String failed6 = round6.fails().stream().filter(f -> f.contains("A test is switched off or focused on the added test lines")).findFirst().orElse("");
         check("trust: check-pr fails on @Test @Disabled, and only on it",
                 failed6.contains("Round6Test.java: @Test @Disabled void off() {}") && !failed6.contains("round6.test.ts") && !failed6.contains("caught") && !failed6.contains("DisabledIf"));
         check("trust: and warns on the quoted override, the declaration under a condition on the line before and the caught assumption; @DisabledIf(\"false\") is not said",
