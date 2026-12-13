@@ -163,7 +163,9 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
 - **Rank** gives each priority its own witness with earlier fields tied, later priorities
   favoring the other choice, and both input orders. It also includes exact ties and numeric
   or ASCII prefix boundaries. `min`/`asc` and `max`/`desc` are numeric aliases.
-  Use `lex-asc` or `lex-desc` for ASCII text. `cases quota N` includes prompts for
+  Use `lex-asc` or `lex-desc` for case-sensitive ASCII text. The `Z` vs `a` pair
+  exposes a reversed order after case folding. The `A` vs `a` pair exposes a false tie.
+  Test both input orders with earlier priorities tied. `cases quota N` includes prompts for
   interleaved expiry and partial reversals. Translate the examples into the approved contract.
 - **Complexity** scans one explicitly selected plain Java or JavaScript production file up
   to 256 KiB. It gives line locations for up to 20 nested or repeated braced loop, sort and common
@@ -187,6 +189,31 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
   environment with comparable runner commands and fixtures. The verifier times only the
   candidate in the existing three-run check. Use dedicated performance validation for
   production performance claims.
+
+### Exercise an ordinal tie-breaker in JavaScript
+
+For a routing API that returns the selected route, save this as `routes.test.cjs`
+alongside `routes.cjs`, which exports `selectRoute(routes, { idOrder })`. The route
+contract minimizes time, cost and hops before considering the ID. Run
+`node routes.test.cjs` from the project root.
+
+```js
+const assert = require('node:assert/strict');
+const { selectRoute } = require('./routes.cjs');
+
+for (const [upper, lower] of [['Z', 'a'], ['A', 'a']]) {
+  const a = { id: upper, time: 30, cost: 100, hops: 2 };
+  const b = { ...a, id: lower };
+  for (const routes of [[a, b], [b, a]]) {
+    assert.equal(selectRoute([...routes], { idOrder: 'asc' }).id, upper);
+    assert.equal(selectRoute([...routes], { idOrder: 'desc' }).id, lower);
+  }
+}
+```
+
+For an ordinal ASCII contract, use the original strings without locale comparison or
+case folding. A team can put these assertions in an [independent reviewer suite](#independent-acceptance-tests)
+and use a [strict reviewer plan](#strict-reviewer-evidence) to replay a known case-folding fault.
 
 ### Faster replay
 

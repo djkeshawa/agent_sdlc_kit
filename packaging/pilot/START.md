@@ -1,18 +1,22 @@
 # Try the SDLC check on one change
 
 Does a new test catch the bug you fixed? Use this local trial to find out before review.
-Extract the ZIP **outside your repository**. You need Git 2.30+ and your usual project tools.
-No agent, account, hooks or kit installation are required.
+If you need a copy, download
+[sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip).
+Extract it **outside your repository**. The portable ZIP needs Java 21+ and Git 2.30+.
+A platform pilot ZIP with `runtime/` supplies Java. No agent, account, hooks or kit
+installation are required.
 
 ## 1. Run the offline example
 
-Open a terminal in the folder containing this file. Choose the command for your ZIP.
+Open a terminal in the folder containing this file. With the portable ZIP, run:
 
-| ZIP contents | Command |
-| --- | --- |
-| Includes `runtime/` on Linux or macOS | `./sdlc-pilot demo` |
-| Includes `runtime/` on Windows | `.\sdlc-pilot.cmd demo` |
-| JAR only, with Java 21+ installed | `java -jar sdlc-pilot.jar demo` |
+```sh
+java -jar sdlc-pilot.jar demo
+```
+
+If your pilot includes `runtime/`, use `./sdlc-pilot demo` on Linux or macOS, or
+`.\sdlc-pilot.cmd demo` on Windows.
 
 The example disables a test in a temporary Git repository, finds the problem, restores the
 test and scans again. Expect **REVIEW**, then **No blocking integrity findings**.
@@ -28,16 +32,21 @@ test. Use the same base for all three commands.
 | Still in your working tree | `HEAD` | Staged edits, unstaged edits and untracked files Git sees |
 | Committed on a feature branch | Your target branch, for example `origin/main` | Changes since the common ancestor, including any local edits |
 
-From the project directory, replace the launcher path with the one you extracted.
+From the project root, replace the quoted JAR path with the location you extracted.
+Start with doctor and scan. Run check explicitly when ready to execute project tests.
 
 ```sh
-"/path/to/sdlc-pilot" doctor HEAD
-"/path/to/sdlc-pilot" scan HEAD
-"/path/to/sdlc-pilot" check HEAD
+java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" doctor HEAD
+java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" scan HEAD
+java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" check HEAD
 ```
 
-In PowerShell use `& "C:\Tools\pilot\sdlc-pilot.cmd" check HEAD`.
-With the portable JAR use `java -jar "/path/to/sdlc-pilot.jar" check HEAD`.
+In PowerShell, use the same syntax with a path such as
+`"C:\Tools\SDLC Pilot\sdlc-pilot.jar"`. For a pilot with a runtime, use
+`"/path/to/sdlc-pilot" doctor HEAD` on Linux or macOS, or
+`& "C:\Tools\pilot\sdlc-pilot.cmd" doctor HEAD` in PowerShell. Use that launcher
+for scan and check as well. The full platform bundles provide the full `sdlc` CLI
+and are a separate download.
 
 **Start with doctor.** Omit the base to use `HEAD`. This local setup check reads Git
 history and looks for build files from your current folder up to the repository root.
@@ -90,7 +99,7 @@ For a trusted flat project without a build manifest, try `check HEAD --standalon
 This adds root-level `*Test.java` main programs (project JDK with javac) and
 `*.test.cjs` files using Node assert (local node). It runs project code directly.
 One result covers the entire file. A compile error or missing tool is inconclusive.
-Doctor checks the usual builds only.
+Doctor can suggest this option when it finds no supported build. Its hints are advisory.
 
 ### Optional reviewer tests
 
@@ -153,7 +162,10 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
 ```
 
 Prefix each line with the pilot command. Rank contrasts one rule at a time, with exact ties
-and boundary examples. Source hints are bounded, read-only lexical checks. Fault proposals
+and boundary examples. For an ordinal ASCII contract, try `Z` vs `a` and `A` vs `a`
+with earlier fields tied and both input orders. Assert the winner using the public API.
+Avoid locale comparison and case folding only when the contract calls for case-sensitive
+ASCII ordering. Teams can put these assertions in [a separate reviewer suite](#optional-reviewer-tests). Source hints are bounded, read-only lexical checks. Fault proposals
 contain only unique operator substitutions. Confirm any proposal before adding it to a
 plan. Plan diff requests review on any mapping or control change, and matching paths say
 nothing about test contents. The budget command emits a V1 plan with a 10,000 ms median

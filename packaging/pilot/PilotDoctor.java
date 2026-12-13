@@ -66,7 +66,11 @@ final class PilotDoctor {
             foundPackage = true;
             ready &= javascript(root, dir);
         }
-        if (!foundJava && !foundPackage) ready = note("No supported build here or above. Run doctor from a Maven, Gradle, Jest or Vitest module.");
+        if (!foundJava && !foundPackage) {
+            ready = note("No supported build here or above. Run doctor from a Maven, Gradle, Jest or Vitest module.");
+            note("For a trusted flat project with root Java *Test.java main programs (JDK) or *.test.cjs files "
+                    + "using Node assert (node), try check <base> --standalone from the root. It runs project code.");
+        }
         if (ready) System.out.println("Local tools found. Try scan then check with the same base in a trusted checkout. No tests ran.");
         return ready ? 0 : 2;
     }

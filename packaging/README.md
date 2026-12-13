@@ -1,5 +1,13 @@
 # Packaging
 
+## Choose a portable download
+
+- [sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip) needs Java 21+ and Git 2.30+. It runs the local pilot without installation.
+- [sdlc-team.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-team.zip) needs a full JDK 17+ and Git 2.30+. It includes the guided setup and team documentation.
+
+The optional platform pilot ZIP includes its own runtime with the same pilot commands.
+[Full platform bundles](#full-tool-without-a-jdk) include the full CLI and its runtime.
+
 ## Local trial
 
 For a first evaluation, build the [standalone pilot](pilot/START.md) with
@@ -11,8 +19,8 @@ supply their directory with `--jmods /path/to/jmods`. Keep the runtime and its l
 together. Rebuild when updating the JDK. The runtime launches the verifier. Java builds
 still need the project's own JDK. See the [team pilot guide](../docs/12-team-pilot.md).
 
-The pilot offers only `demo`, `scan` and `check`. Its policy for supplementary tests
-is local to that JAR. Use the full distribution for mandates, CI reports, history,
+The pilot offers `demo`, `doctor`, `scan`, `check`, offline `cases` and local
+`review` planning commands. Its policy for supplementary tests is local to that JAR. Use the full distribution for mandates, CI reports, history,
 coverage and the standard exit codes.
 
 ## Guided team installer
