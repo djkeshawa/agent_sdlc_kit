@@ -67,6 +67,9 @@ final class PromptTests {
             List.of(".github/agents/qe-designer.agent.md", "every expected number is computed with a script, and without a scratch folder a person allows the run",
                     "compute every expected number on the page with a small script in your scratch folder (the guard keeps a copy of what runs; where you have none, a person allows the run)"),
             List.of(".github/agents/qe-designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/qe-designer.agent.md", "an ambiguity is an open question, asked before the publish",
+                    "flag ambiguities as open questions. Before you publish"),
+            List.of(".github/agents/qe-designer.agent.md", "the report says what is still open, if anything", "Report the page link, what is still open, if anything,"),
             List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
                     "`java .agent/Sdlc.java approval check <KEY> test-design`. " + testDesignGate("<KEY>")),
@@ -77,6 +80,9 @@ final class PromptTests {
                     "The first round does the whole attack: break each rule the test design names and try the largest values those rules allow. For a risk the approved LLD names"
                             + " and accepts, do not search for where it begins: name it in one line. A wrong result on an input the test design's rules allow is still a finding."),
             List.of(".agent/templates/test-design.md", "the page opens with the approver's overview", OVERVIEW),
+            List.of(".agent/templates/test-design.md", "a published page leaves open only what a person said to leave open",
+                    "- Still open: none <!-- only a question a person said to leave open, with its default -->"),
+            List.of(".agent/templates/test-design.md", "every requirement of the example has a scenario", "| R-02 | TS-04 |"),
             List.of(".agent/templates/lld.md", "the page opens with the approver's overview", OVERVIEW));
 
     // The tool on its own (the packaged sdlc) carries no prompts; the kit's run counts these checks (verify/selftest-count.txt).
