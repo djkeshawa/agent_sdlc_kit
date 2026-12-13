@@ -88,14 +88,15 @@ final class PromptTests {
             List.of(".agent/templates/lld.md", "the page opens with the approver's overview", OVERVIEW));
 
     // The tool on its own (the packaged sdlc) carries no prompts; the kit's run counts these checks (verify/selftest-count.txt).
-    static void run(Path kit) throws IOException {
+    // AGENTS.md is the team's own after setup: its rules are checked only in the full run, never in the quick one setup runs.
+    static void run(Path kit, boolean quick) throws IOException {
         if (!Files.isRegularFile(kit.resolve(".github/prompts/mandate.prompt.md"))) return;
         Path savedRoot = Ctx.root;
         Config savedCfg = Ctx.cfg;
         Path repo = Files.createTempDirectory("sdlc-prompts").toRealPath();
         Path drafted = Files.createTempDirectory("sdlc-prompt-example").toRealPath();
         try {
-            texts(kit);
+            texts(kit, quick);
             String body = generated(kit, repo);
             rules(body);
             example(body, drafted);
@@ -182,8 +183,9 @@ final class PromptTests {
         return body;
     }
 
-    private static void texts(Path kit) throws IOException {
+    private static void texts(Path kit, boolean quick) throws IOException {
         for (List<String> r : TEXT_RULES) {
+            if (quick && r.get(0).equals("AGENTS.md")) continue;
             Path f = kit.resolve(r.get(0));
             String text = Files.isRegularFile(f) ? Files.readString(f).replaceAll("\\s+", " ") : "";
             check(r.get(0) + ": " + r.get(1), text.contains(r.get(2)));

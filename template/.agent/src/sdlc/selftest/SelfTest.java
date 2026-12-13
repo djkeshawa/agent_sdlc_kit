@@ -77,7 +77,7 @@ public final class SelfTest {
             GitNameTests.run();
             CliTests.run();
             TimeBudgetTests.run();
-            PromptTests.run(savedRoot);
+            PromptTests.run(savedRoot, quick);
             PrWorkflowTests.run(savedRoot);
         } finally {
             Ctx.root = savedRoot;
