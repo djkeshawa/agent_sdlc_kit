@@ -211,8 +211,30 @@ public final class ReviewPlanTest {
                     "masked string contents do not create a repeated header");
             Files.writeString(source, program + "// >= repeats the literal in raw source");
             check(planning(root, 0, "review", "faults", "price.js").strip().equals("[]"), "ambiguous literal yields no mutation");
-            Files.writeString(source, program + "const regex = /<=/;");
+            String ambiguous = """
+                    for (const item of before) {
+                      const fare = item / 2n;
+                      later.sort();
+                    }
+                    const regex = /private-pattern/;
+                    while (ready) { next.sort(); }
+                    const template = %sprivate-text%s;
+                    tail.sort();
+                    """.formatted((char) 96, (char) 96);
+            Files.writeString(source, ambiguous);
             check(planning(root, 0, "review", "faults", "price.js").strip().equals("[]"), "ambiguous JavaScript lexer form yields no mutation");
+            hints = planning(root, 0, "review", "complexity", "price.js");
+            check(hints.contains("Best-effort JavaScript hints") && hints.contains("Line 1 | possible braced loop")
+                    && hints.contains("Line 3 | potential sort") && hints.contains("Line 6 | possible braced loop")
+                    && hints.contains("Line 8 | potential sort") && !hints.contains("inside the loop")
+                    && !hints.contains("private-"), "ambiguous syntax preserves independent, sanitized line hints");
+            Files.writeString(source, ambiguous + "const start = /x/; /*\nwhile (ignored) { ignored.sort(); }\n*/\n");
+            hints = planning(root, 0, "review", "complexity", "price.js");
+            check(hints.contains("Line 8 | potential sort") && !hints.contains("Line 10 |"), "no recovery past an uncertain multiline opener");
+            Files.writeString(source, "// n <= 1\n".repeat(5000) + "const good = n => n >= 1;\n"
+                    + "const duplicate = n => n === 1;\n".repeat(4000));
+            faults = planning(root, 0, "review", "faults", "price.js");
+            check(faults.contains(">=") && !faults.contains("<=") && !faults.contains("==="), "many LF comments and duplicate operators stay filtered");
             for (String path : List.of("src/../price.js", "/price.js", "price.test.js", "config/settings.js", "build/custom.js")) {
                 rejected(() -> planning(root, 0, "review", "faults", path), "unsafe production path " + path);
             }

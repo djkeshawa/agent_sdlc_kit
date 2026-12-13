@@ -167,7 +167,8 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
   interleaved expiry and partial reversals. Translate the examples into the approved contract.
 - **Complexity** scans one explicitly selected plain Java or JavaScript production file up
   to 256 KiB. It gives line locations for up to 20 nested or repeated braced loop, sort and common
-  collection-scan hints. Check the reported calls and bounds, then exercise increasing sizes,
+  collection-scan hints. In JavaScript with division, regex or templates, it labels independent
+  line hints as best-effort and skips ambiguous spans. Check the calls and bounds, then exercise increasing sizes,
   dense input, ties and late matches. The hints do not infer complexity or measure time.
 - **Faults** prints a JSON array of possible `knownFault` objects. The source must be
   regular and accessed through link-free repository-relative paths. The helper omits comments,

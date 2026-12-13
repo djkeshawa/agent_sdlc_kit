@@ -145,7 +145,7 @@ public final class Main {
         boolean hook = hook(args), guard = guard(args);
         int code;
         try {
-            if (args[0].equals("review") || args[0].equals("cases")) {
+            if (sdlc.check.ReviewPlanning.handles(args)) {
                 return sdlc.check.ReviewPlanning.run(args, home, System.out);
             }
             if (prReport(args)) Ctx.initWithoutSettings(home);

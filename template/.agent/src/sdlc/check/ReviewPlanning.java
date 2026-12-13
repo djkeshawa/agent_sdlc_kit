@@ -29,6 +29,15 @@ public final class ReviewPlanning {
             Review suggestions before putting them in an external review plan.
             """;
 
+    public static boolean handles(String[] args) {
+        if (args[0].equals("cases")) return true;
+        if (!args[0].equals("review")) return false;
+        return args.length == 1 || switch (args[1]) {
+            case "help", "faults", "complexity", "plan-diff", "budget" -> true;
+            default -> false; // Full kit commands such as review record keep their existing dispatch.
+        };
+    }
+
     public static int run(String[] args, Path project, PrintStream out) {
         try {
             if (args[0].equals("cases")) return ReviewCases.run(args, out);

@@ -5,6 +5,7 @@ import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -29,21 +30,23 @@ final class ReviewSource {
         Path source = ReviewPlan.regular(project.resolve(file), "review source");
         boolean java = file.endsWith(".java");
         String raw = ReviewPlan.read(source, MAX_SOURCE);
-        String code = mask(raw, java);
+        Masked code = mask(raw, java, !faults);
         if (faults) {
-            out.println(Json.write(code == null ? List.of() : suggest(file, raw, code, java)));
+            out.println(Json.write(code == null ? List.of() : suggest(file, raw, code.text(), java)));
         } else if (code == null) {
             out.println("Complexity hints unavailable for this lexical form. Review the loops manually.");
         } else {
-            hints(lf(raw), lf(code), out);
+            hints(lf(raw, java), lf(code.text(), java), code.partial(), out);
         }
     }
 
     private static List<Map<String, String>> suggest(String file, String raw, String code, boolean java) {
         var matches = OPERATOR.matcher(code);
         var suggestions = new ArrayList<Map<String, String>>();
+        var seen = new HashSet<String>();
         while (matches.find()) {
             String original = matches.group();
+            if (!seen.add(original)) continue;
             String replacement = switch (original) {
                 case "<=" -> "<";
                 case ">=" -> ">";
@@ -58,11 +61,15 @@ final class ReviewSource {
         return suggestions;
     }
 
-    private static String lf(String source) {
-        return source.replace("\r\n", "\n").replace('\r', '\n');
+    private static String lf(String source, boolean java) {
+        String lines = source.replace("\r\n", "\n").replace('\r', '\n');
+        return java ? lines : lines.replace('\u2028', '\n').replace('\u2029', '\n');
     }
 
-    private static void hints(String raw, String code, PrintStream out) {
+    private static void hints(String raw, String code, boolean partial, PrintStream out) {
+        if (partial) {
+            out.println("Best-effort JavaScript hints. Ambiguous spans were skipped; check the indicated lines manually.");
+        }
         var matcher = WORK.matcher(code);
         var blocks = new ArrayList<Integer>();
         var headers = new HashMap<String, Integer>();
@@ -70,7 +77,12 @@ final class ReviewSource {
         while (matcher.find() && hints < MAX_HINTS) {
             String token = matcher.group();
             while (pos < matcher.start()) if (code.charAt(pos++) == '\n') line++;
-            if (token.equals("}")) {
+            if (partial && !token.startsWith(".")) {
+                if (token.startsWith("do") || token.endsWith("(") && loopBrace(code, matcher.end()) >= 0) {
+                    out.println("Line " + line + " | possible braced loop");
+                    hints++;
+                }
+            } else if (token.equals("}")) {
                 if (!blocks.isEmpty()) loop = blocks.remove(blocks.size() - 1);
             } else if (token.equals("{")) {
                 blocks.add(loop);
@@ -122,18 +134,18 @@ final class ReviewSource {
         return -1;
     }
 
-    // Preserve offsets and lines, hide literal/comment content, and decline lexical forms we cannot classify.
-    private static String mask(String raw, boolean java) {
+    private record Masked(String text, boolean partial) {}
+
+    // Strict mutation discovery declines ambiguous syntax. Hints may recover at a safe lexical boundary.
+    private static Masked mask(String raw, boolean java, boolean bestEffort) {
         if (java && raw.contains("\\u")) return null;
         char[] code = raw.toCharArray();
+        boolean partial = false;
         for (int at = 0; at < code.length;) {
             char ch = code[at];
             int end = at + 1;
             if (raw.startsWith("//", at)) {
-                int newline = raw.indexOf('\n', at);
-                int carriage = raw.indexOf('\r', at);
-                end = newline < 0 ? code.length : newline;
-                if (carriage >= 0) end = Math.min(end, carriage);
+                end = lineEnd(raw, at + 2, java);
             } else if (raw.startsWith("/*", at)) {
                 int close = raw.indexOf("*/", at + 2);
                 if (close < 0) return null;
@@ -142,22 +154,45 @@ final class ReviewSource {
                 String quote = java && raw.startsWith("\"\"\"", at) ? "\"\"\"" : String.valueOf(ch);
                 end = quoted(raw, at, quote);
                 if (end < 0) return null;
+            } else if (!java && (ch == '/' || ch == '`')) {
+                if (!bestEffort) return null;
+                partial = true;
+                end = ch == '/' ? slashEnd(raw, at + 1) : quoted(raw, at, "`");
+                if (end < 0) end = code.length;
             } else {
-                // A slash can start a regex and a template can contain nested expressions.
-                if (!java && (ch == '/' || ch == '`')) return null;
                 at = end;
                 continue;
             }
             while (at < end) {
-                if (code[at] != '\n' && code[at] != '\r') code[at] = ' ';
+                if (!lineBreak(code[at], java)) code[at] = ' ';
                 at++;
             }
         }
-        return new String(code);
+        return new Masked(new String(code), partial);
+    }
+
+    private static boolean lineBreak(char ch, boolean java) {
+        return ch == '\n' || ch == '\r' || !java && (ch == '\u2028' || ch == '\u2029');
+    }
+
+    private static int lineEnd(String raw, int at, boolean java) {
+        while (at < raw.length() && !lineBreak(raw.charAt(at), java)) at++;
+        return at;
+    }
+
+    // Neither regex literals nor division span raw line breaks. If this line also
+    // contains a possible multiline opener, there is no safe place to resume.
+    private static int slashEnd(String raw, int at) {
+        for (; at < raw.length() && !lineBreak(raw.charAt(at), false); at++) {
+            char ch = raw.charAt(at);
+            if (ch == '\'' || ch == '"' || ch == '`' || raw.startsWith("/*", at)) return raw.length();
+        }
+        return at;
     }
 
     private static int quoted(String raw, int at, String quote) {
         for (int i = at + quote.length(); i < raw.length(); i++) {
+            if (quote.equals("`") && raw.startsWith("$" + "{", i)) return -1;
             if (raw.startsWith(quote, i)) return i + quote.length();
             if (raw.charAt(i) == '\\') i++;
         }
