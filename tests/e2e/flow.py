@@ -442,6 +442,10 @@ check("pre-commit refuses a secret", code != 0 and "ecret" in out, out)
 (PROJ / P / "Keys.java").unlink()
 code, out = commit("feat(PAY-101): add refund window policy")
 check("good commit passes the hooks", code == 0, out)
+code, out = sdlc("check-pr", "--title", "Refund window")
+check("check-pr says what is wrong with a title without a key and with scenarios not linked yet", code != 0
+      and "FAIL  PR title 'Refund window' names no Jira issue of [PAY]: put the issue key in the title" in out
+      and "FAIL  Test scenarios of PAY-100's tasks do not link to an existing test: [TS-01: no row, TS-03: no row]. Fix the links in docs/test-links/PAY-100.md" in out, out)
 
 
 def review(task, verdict, extra="", commit_sha=None):
