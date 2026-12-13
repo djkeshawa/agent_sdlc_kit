@@ -73,6 +73,7 @@ public final class SelfTest {
             LineBreakNameTests.run();
             if (!quick) QuotedNameTests.run();
             GitNameTests.run();
+            CliTests.run();
             TimeBudgetTests.run();
             PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);

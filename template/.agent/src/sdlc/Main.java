@@ -268,7 +268,12 @@ public final class Main {
             case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
             case "repos" -> Repos.sync();
             case "tasks" -> c1.equals("create") ? w.tasks.create(need(a, 2, "STORY")) : w.tasks.list(pos(a, 2));
-            case "task" -> c1.equals("start") ? w.tasks.start(need(a, 2, "TASK")) : w.tasks.finish();
+            case "task" -> switch (c1) {
+                case "start" -> w.tasks.start(need(a, 2, "TASK"));
+                case "finish" -> w.tasks.finish();
+                case "help" -> help("task", "tasks");
+                default -> refuse("task start <TASK> | task finish | task help");
+            };
             case "review" -> Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt));
             case "qa" -> Loops.recordQa(a.length > 2 && !a[2].startsWith("--") ? a[2] : "", file(opt));
             case "ci" -> switch (c1) {
@@ -351,6 +356,17 @@ public final class Main {
     private static int usage() {
         System.err.println(USAGE);
         return 3;
+    }
+
+    // A word the command does not know changes nothing: one line of usage, exit 3.
+    private static int refuse(String forms) {
+        throw new UsageException("usage: java .agent/Sdlc.java " + forms);
+    }
+
+    private static int help(String... commands) {
+        List<String> words = List.of(commands);
+        USAGE.lines().filter(l -> words.contains(l.strip().split(" ")[0])).forEach(System.out::println);
+        return 0;
     }
 
     private static String need(String[] a, int i, String what) {
