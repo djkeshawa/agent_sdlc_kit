@@ -41,6 +41,11 @@ final class PromptTests {
 
     private static final String QUESTIONS = "Before the first publish, report every open question of the draft in one batch and stop; publish when the answers are in the draft."
             + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default";
+    // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start.
+    private static String testDesignGate(String key) {
+        return "Go on only if it prints APPROVED (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else say \"/test-design " + key + " first\" and stop.";
+    }
+
     private static final String OVERVIEW = "## Overview for the approver - Decided by a person: D-01 {the decision} - \"{their words}\" ({who}, {date})"
             + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option} - Still open:";
 
@@ -62,10 +67,10 @@ final class PromptTests {
             List.of(".github/agents/qe-designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
             List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
-                    "`java .agent/Sdlc.java approval check <KEY> test-design`. If it says NOT APPROVED and `gates.testDesign` in .agent/sdlc.yml is not `optional` or `off`, say \"/test-design <KEY> first\" and stop."),
+                    "`java .agent/Sdlc.java approval check <KEY> test-design`. " + testDesignGate("<KEY>")),
             List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
             List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
-                    "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`: if it says NOT APPROVED and `gates.testDesign` in .agent/sdlc.yml is not `optional` or `off`, say \"/test-design <STORY> first\" and stop."),
+                    "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + testDesignGate("<STORY>")),
             List.of(".github/agents/reviewer.agent.md", "the first round does the whole attack, and a risk the LLD accepts is left",
                     "The first round does the whole attack: break each rule the test design names and try the largest legal values. A risk the approved LLD names and accepts is not attacked again"),
             List.of(".agent/templates/test-design.md", "the page opens with the approver's overview", OVERVIEW),
@@ -135,8 +140,8 @@ final class PromptTests {
         check("prompts: every agent of the kit keeps a name config apply takes, and becomes a Claude Code and a Codex agent of that name", everyAgent);
         String design = read(repo.resolve(".claude/commands/design.md"));
         String designCodex = read(repo.resolve(".agents/skills/design/SKILL.md"));
-        String gate = "Before you start the designer, run `java .agent/Sdlc.java approval check <KEY> test-design` for the key the user named. If it says NOT APPROVED and `gates.testDesign` in .agent/sdlc.yml"
-                + " is not `optional` or `off`, say \"/test-design <KEY> first\" and stop: do not start the designer.";
+        String gate = "Before you start the designer, run `java .agent/Sdlc.java approval check <KEY> test-design` for the key the user named. "
+                + testDesignGate("<KEY>").replace(" and stop.", " and stop: do not start the designer.");
         check("prompts: /design checks the test design's approval before it starts the designer, for Claude Code and Codex",
                 design.contains(gate) && designCodex.contains(gate) && !read(repo.resolve(".claude/commands/test-design.md")).contains("approval check"));
         String self = "You are the `designer` agent already: do these steps yourself. Never run /design and never start another `designer` agent.\n";
