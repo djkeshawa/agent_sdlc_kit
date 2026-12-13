@@ -476,8 +476,8 @@ public final class FileRules {
         boolean code = Glob.any(g.cfg.list("paths.code"), rel);
         if (task == null) {
             if (code && g.cfg.bool("guard.requireTaskForCodeEdits", true)) {
-                return Decision.deny("no active task on branch `" + (g.branch().isEmpty() ? "(detached)" : g.branch()) + "`. Find the ticket's tasks: java .agent/Sdlc.java tasks list <KEY>, then task start <TASK-KEY>."
-                        + " With no tasks, its design must be approved first, then tasks create <KEY>. A yes in the chat does not open an edit.");
+                return Decision.deny("no active task on branch `" + (g.branch().isEmpty() ? "(detached)" : g.branch()) + "`. Run java .agent/Sdlc.java tasks list <KEY>, then java .agent/Sdlc.java task start <TASK-KEY>."
+                        + " With no tasks, tasks list names the next step. A yes in the chat does not open an edit.");
             }
             return Decision.allow();
         }

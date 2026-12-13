@@ -538,8 +538,8 @@ final class JavaGuardTests {
         Decision away = tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}");
         expect("an edit in the task's scope on another ticket's branch", away, Decision.Kind.DENY);
         check("the no-task refusal names the branch, how a ticket gets a task, and that a yes in the chat opens no edit",
-                away.reason().contains("no active task on branch `feature/PROJ-5-other`") && away.reason().contains("java .agent/Sdlc.java tasks list <KEY>")
-                && away.reason().contains("With no tasks, its design must be approved first, then tasks create <KEY>.") && away.reason().contains("A yes in the chat does not open an edit"));
+                away.reason().contains("no active task on branch `feature/PROJ-5-other`. Run java .agent/Sdlc.java tasks list <KEY>, then java .agent/Sdlc.java task start <TASK-KEY>."
+                        + " With no tasks, tasks list names the next step. A yes in the chat does not open an edit."));
         check("on another ticket's branch no task is active, and the story stays", Work.currentTask() == null && "PROJ-1".equals(Work.currentStory()));
         expect("the fix-round limit on another ticket's branch", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
         expect("the pull-request gate on another ticket's branch", shell("gh pr create --base develop --title 'PROJ-1: refunds'"), Decision.Kind.DENY);
