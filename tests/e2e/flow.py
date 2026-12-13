@@ -344,6 +344,14 @@ check("time budget: status shows the time used and left", code == 0 and TIME.sea
 code, out = run("sh", ".agent/bin/sdlc", "hook", "session-start", "--for", "claude", inp="{}")
 check("time budget: the session-start hook gives the agent the time used and left",
       code == 0 and any(TIME.search(json.loads(ln)["hookSpecificOutput"]["additionalContext"]) for ln in out.splitlines() if ln.startswith("{")), out)
+git("switch", "-q", "-c", "bugfix/PAY-200-other")
+d, why = hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/payments/refund/policy/RefundPolicy.java")})
+check("on another ticket's branch the task is not active: an edit in its scope is refused", d == "deny" and "no active task" in why, why)
+code, out = sdlc("status")
+check("status on another ticket's branch: no active task, the story stays", code == 0 and "Active task: none" in out and "Story: PAY-100" in out, out)
+git("switch", "-q", "feature/PAY-100-refunds")
+check("back on the story's branch the task is active again",
+      hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/payments/refund/policy/RefundPolicy.java")})[0] == "allow")
 check("edit outside the task scope refused", hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/payments/refund/api/X.java")})[0] == "deny")
 check("edit of a guardrail file refused", hook("replace_string_in_file", {"filePath": str(PROJ / ".agent/sdlc.yml")})[0] == "deny")
 check("shell write outside scope refused", bash("echo x > src/main/java/com/acme/payments/App.java")[0] == "deny")

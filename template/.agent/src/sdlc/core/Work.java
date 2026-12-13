@@ -78,6 +78,9 @@ public final class Work {
         String story = String.valueOf(c.getOrDefault("story", ""));
         String key = String.valueOf(c.getOrDefault("task", ""));
         if (story.isEmpty() || key.isEmpty()) return null;
+        // A task is active only on the branch it was started on; the story stays current, so its gates stay as strict.
+        String branch = str(c.get("branch"));
+        if (!branch.isEmpty() && !branch.equals(Git.branch())) return null;
         Map<String, Object> t = Json.obj(tasks(state(story)).getOrDefault(key, new LinkedHashMap<>()));
         if (t.isEmpty() || !"started".equals(t.get("status")) && !"approved".equals(t.get("status"))) return null;
         return toTask(story, key, t);

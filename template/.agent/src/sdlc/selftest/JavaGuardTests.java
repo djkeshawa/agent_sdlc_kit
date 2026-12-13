@@ -529,6 +529,20 @@ final class JavaGuardTests {
         for (int i = 1; i <= 5; i++) Work.list(Work.taskState(state, "PROJ-2"), "reviews").add(Store.map("round", i, "verdict", "CHANGES_REQUESTED", "commit", "abc", "at", "2026-01-0" + i));
         Work.save("PROJ-1", state);
         expect("subagent after max rounds", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
+        // A task is active only on the branch it was started on. On another ticket's branch the edit is refused; the story's gates stay as strict.
+        Proc.run(tmp, "git", "switch", "-q", "-c", "feature/PROJ-5-other");
+        expect("an edit in the task's scope on another ticket's branch", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.DENY);
+        check("on another ticket's branch no task is active, and the story stays", Work.currentTask() == null && "PROJ-1".equals(Work.currentStory()));
+        expect("the fix-round limit on another ticket's branch", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
+        expect("the pull-request gate on another ticket's branch", shell("gh pr create --base develop --title 'PROJ-1: refunds'"), Decision.Kind.DENY);
+        state.put("pr", Store.map("url", "https://example.test/pr/1"));
+        Work.save("PROJ-1", state);
+        Decision pushed = shell("git push origin HEAD");
+        check("the push gate on another ticket's branch: an open pull request needs a review first", pushed.denied() && pushed.reason().contains("open pull request"));
+        state.remove("pr");
+        Work.save("PROJ-1", state);
+        Proc.run(tmp, "git", "switch", "-q", "feature/PROJ-1-demo");
+        expect("back on the task's branch the edit in its scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.ALLOW);
 
         expect("mcp read", tool("mcp_atlassian_jira_get_issue", "{\"issue_key\":\"PROJ-1\"}"), Decision.Kind.ALLOW);
         expect("mcp rovo transitions read", tool("atlassian/getTransitionsForJiraIssue", "{}"), Decision.Kind.ALLOW);
