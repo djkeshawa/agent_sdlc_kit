@@ -39,6 +39,37 @@ final class PromptTests {
             "the agent runs it only when a person asks", "run this only when a person asks for a mandate",
             "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
+    private static final String QUESTIONS = "Before the first publish, report every open question of the draft in one batch and stop; publish when the answers are in the draft."
+            + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default";
+    private static final String OVERVIEW = "## Overview for the approver - Decided by a person: D-01 {the decision} - \"{their words}\" ({who}, {date})"
+            + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option} - Still open:";
+
+    // Each sentence is a rule of a kit text agents read (file, rule, sentence); an edit that drops one fails its check.
+    // Line breaks and runs of spaces in the file count as one space.
+    static final List<List<String>> TEXT_RULES = List.of(
+            List.of("AGENTS.md", "every ticket that changes code takes the flow, a bug a small one", "Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small"),
+            List.of("AGENTS.md", "/mandate is no step of the flow", "`/mandate ID` is no step of this flow and opens no code edit: run it only when a person asks for one."),
+            List.of("AGENTS.md", "a draft is published for approval without asking", "publish a draft for them without asking first"),
+            List.of("AGENTS.md", "agents write only the real draft and inbox folders", "`.sdlc/` except `.sdlc/<KEY>/drafts/` and `.sdlc/<KEY>/inbox/`"),
+            List.of("AGENTS.md", "a question names the draft's default with an example", "Each question to a person names the default the draft already uses, with one worked example of the result"),
+            List.of("AGENTS.md", "all questions of a draft go in one batch", "Ask all open questions of a draft in one batch, before its first publish."),
+            List.of("AGENTS.md", "\"your call\" keeps the default, and adds no new convention", "\"Your call\" keeps that default; with none, do what the ticket's examples and the existing output do, and add no new convention"),
+            List.of("AGENTS.md", "the session says who decided", "says who decided: an agent's choice goes on the page as its assumption, never as a person's decision."),
+            List.of("AGENTS.md", "earlier choices are checked against a later answer", "Check your own earlier choices against a person's later answer."),
+            List.of("AGENTS.md", "a defect the ticket does not name needs its own ticket", "A defect in existing behaviour that the ticket does not name needs its own ticket"),
+            List.of(".github/agents/qe-designer.agent.md", "every expected number is computed with a script", "compute every expected number on the page with a small script"),
+            List.of(".github/agents/qe-designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
+                    "`java .agent/Sdlc.java approval check <KEY> test-design`. If it says NOT APPROVED and `gates.testDesign` in .agent/sdlc.yml is not `optional` or `off`, say \"/test-design <KEY> first\" and stop."),
+            List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
+            List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
+                    "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`: if it says NOT APPROVED and `gates.testDesign` in .agent/sdlc.yml is not `optional` or `off`, say \"/test-design <STORY> first\" and stop."),
+            List.of(".github/agents/reviewer.agent.md", "the first round does the whole attack, and a risk the LLD accepts is left",
+                    "The first round does the whole attack: break each rule the test design names and try the largest legal values. A risk the approved LLD names and accepts is not attacked again"),
+            List.of(".agent/templates/test-design.md", "the page opens with the approver's overview", OVERVIEW),
+            List.of(".agent/templates/lld.md", "the page opens with the approver's overview", OVERVIEW));
+
     // The tool on its own (the packaged sdlc) carries no prompts; the kit's run counts these checks (verify/selftest-count.txt).
     static void run(Path kit) throws IOException {
         if (!Files.isRegularFile(kit.resolve(".github/prompts/mandate.prompt.md"))) return;
@@ -47,6 +78,7 @@ final class PromptTests {
         Path repo = Files.createTempDirectory("sdlc-prompts").toRealPath();
         Path drafted = Files.createTempDirectory("sdlc-prompt-example").toRealPath();
         try {
+            texts(kit);
             String body = generated(kit, repo);
             rules(body);
             example(body, drafted);
@@ -129,6 +161,14 @@ final class PromptTests {
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")
                         && read(repo.resolve(".claude/commands/feature.md")).contains("You are the orchestrator for: $ARGUMENTS"));
         return body;
+    }
+
+    private static void texts(Path kit) throws IOException {
+        for (List<String> r : TEXT_RULES) {
+            Path f = kit.resolve(r.get(0));
+            String text = Files.isRegularFile(f) ? Files.readString(f).replaceAll("\\s+", " ") : "";
+            check(r.get(0) + ": " + r.get(1), text.contains(r.get(2)));
+        }
     }
 
     private static void rules(String body) {
