@@ -248,7 +248,7 @@ public final class Main {
         return switch (c0) {
             case "hook" -> Hooks.run(c1, stdin, hookFormat(a), w.sync);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
-            case "setup" -> Setup.setup(Main::selfTest);
+            case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");
             case "upgrade" -> Upgrade.run(opt.getOrDefault("from", ""), opt.getOrDefault("version", ""), opt.containsKey("check"));
             case "doctor" -> Setup.doctor(w.issues, w.wiki);
             case "selftest" -> SelfTest.run(opt.containsKey("quick"));
@@ -266,7 +266,7 @@ public final class Main {
             };
             case "approval" -> w.approvals.cli(c1, need(a, 2, "KEY"), Approvals.fromCli(need(a, 3, "test-design|lld|solution")));
             case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
-            case "repos" -> Repos.sync();
+            case "repos" -> c1.equals("sync") ? Repos.sync() : refuse("repos sync");
             case "tasks" -> c1.equals("create") ? w.tasks.create(need(a, 2, "STORY")) : w.tasks.list(pos(a, 2));
             case "task" -> switch (c1) {
                 case "start" -> w.tasks.start(need(a, 2, "TASK"));
@@ -274,8 +274,8 @@ public final class Main {
                 case "help" -> help("task", "tasks");
                 default -> refuse("task start <TASK> | task finish | task help");
             };
-            case "review" -> Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt));
-            case "qa" -> Loops.recordQa(a.length > 2 && !a[2].startsWith("--") ? a[2] : "", file(opt));
+            case "review" -> c1.equals("record") ? Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)) : refuse("review record <TASK|STORY> --file <report> | review help");
+            case "qa" -> c1.equals("record") ? Loops.recordQa(pos(a, 2), file(opt)) : refuse("qa record [<STORY>] --file <report>");
             case "ci" -> switch (c1) {
                 case "wait" -> Ci.waitFor(w.issues, opt);
                 case "failures" -> Ci.failures(w.issues, opt);

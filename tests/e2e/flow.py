@@ -155,6 +155,10 @@ for old, new in [("url: https://yourcompany.atlassian.net\n", "url: %s\n" % base
 yml += "\nbuild:\n  verify: sh build.sh\n"
 (PROJ / ".agent/sdlc.yml").write_text(yml)
 
+# a word setup does not take changes nothing (the self tests cannot try it: setup runs them)
+code, out = run("java", ".agent/Sdlc.java", "setup", "help", timeout=1800)
+check("setup help runs no setup: one line of usage, exit 3", code == 3 and out.strip().splitlines()[-1:] == ["usage: java .agent/Sdlc.java setup"]
+      and git("config", "core.hooksPath")[1].strip() != ".githooks", out)
 # setup runs the self tests, which take more than ten minutes on a slow runner
 code, out = run("java", ".agent/Sdlc.java", "setup", timeout=1800)
 SELFTEST_OUT = out  # setup runs the quick suite, including the Vitest reporter
