@@ -63,6 +63,7 @@ def test(jar, work):
         (repo / name).write_text(trap)
         (repo / name).chmod(0o755)
     check(2, "No supported build", GIT_TRACE=str(repo / "trace"))
+    check(2, "check <base> --standalone from the root. It runs project code.")
     (repo / "pom.xml").touch()
     check(2, "javac", JAVA_HOME=str(tools))
     check(0, "Only uncommitted edits", "main")

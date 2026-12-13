@@ -19,20 +19,21 @@ public final class Pilot {
 
     private static final String HELP = """
             SDLC pilot | Local feedback for one change
-              java -jar sdlc-pilot.jar demo
-              java -jar sdlc-pilot.jar cases minimum|maximum|split|quota N | rank FIELD:ORDER...
-              java -jar sdlc-pilot.jar review help    Plan reviewer evidence offline
+              java -jar sdlc-pilot.jar demo          Try the offline scan in a temporary repository
               java -jar sdlc-pilot.jar doctor [base]   Check local setup only (default HEAD)
               java -jar sdlc-pilot.jar scan  <base>     Inspect the diff without running tests
               java -jar sdlc-pilot.jar check <base>     Also run changed tests before and after
+              java -jar sdlc-pilot.jar cases minimum|maximum|split|quota N | rank FIELD:ORDER...
+              java -jar sdlc-pilot.jar review help    Plan reviewer evidence offline
 
               Options for check: --standalone (root Java main or Node assert files, trusted local checkout only)
                                  --acceptance DIR (reviewer tests), --review-plan FILE (requires --acceptance)
                                  --strict-review (require a detected fault per requirement and cover every reviewer file)
                                  --parallel (independent Maven or Jest runs)
 
-            Use HEAD for uncommitted work or a branch such as origin/main for a feature.
-            Use a trusted local repository. Git filters can run during scan and check.
+            From a trusted project root, run doctor, then scan, then check when ready to run tests.
+            Use HEAD for uncommitted edits or the target branch (e.g. origin/main) for committed work.
+            Quote the JAR path if it contains spaces. Git filters can run during scan and check.
             Check executes project code and may download build dependencies.
             Keep your full test suite and normal review. This trial cannot approve a merge.
             """;

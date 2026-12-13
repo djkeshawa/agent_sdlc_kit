@@ -3,41 +3,39 @@
 Find out whether a change's tests would catch a missing fix. For teams using coding
 agents, the kit also checks agreed scope and coordinates work from design to review.
 
-## Choose the job you need
-
-| Your question | Start here | What you get |
-| --- | --- | --- |
-| Would these tests catch the bug? | [Local check](docs/09-check.md) or the trial below | Changed tests run against both versions, with findings for missing, skipped or inconclusive tests. No tracker required. |
-| Did the change stay within the agreed plan? | [Mandates](docs/10-mandate.md) | A person records the intended scope and tests to preserve. The report separates scope from test evidence. |
-| How does our team deliver an approved story? | [Guided setup](#installing-the-full-workflow) and [daily workflow](docs/04-daily-workflow.md) | Jira and Confluence approvals, scoped tasks, a second review, QA and CI for Copilot, Claude Code or Codex. |
-
 ## Try one change
 
-**Received a pilot ZIP?** Extract it outside your project and follow
-[START.md](packaging/pilot/START.md). You need Git 2.30+. A ZIP containing a runtime needs
-no Java installation. From the extracted folder run `./sdlc-pilot demo` (Windows uses `.\sdlc-pilot.cmd demo`).
-With the portable ZIP, use Java 21+ and run
+Download [sdlc-pilot.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-pilot.zip)
+(Java 21+ and Git 2.30+). Extract it outside your project. Open a terminal in the extracted
+folder and run this offline demo on Linux, macOS or Windows:
 
 ```sh
 java -jar sdlc-pilot.jar demo
 ```
 
-The offline demo disables a test in a temporary repository, detects it, then restores
-it. For your own trusted checkout, run the following from the project directory.
-With the bundled runtime, replace `java -jar /path/to/sdlc-pilot.jar` with the launcher path.
-Use `HEAD` for edits you have yet to commit. If you already committed the fix, replace
-`HEAD` in all three commands with your target branch, for example `origin/main`.
+Expect **REVIEW** for a disabled test, then **No blocking integrity findings** after the
+demo restores it. It uses a temporary Git repository.
+
+For your own trusted checkout, run these from the project root. Replace the quoted JAR path
+with its actual location. Use `HEAD` for uncommitted edits. For a committed fix, use your
+local target ref, such as `origin/main`, in all three commands.
 
 ```sh
-java -jar /path/to/sdlc-pilot.jar doctor HEAD
-java -jar /path/to/sdlc-pilot.jar scan HEAD
-java -jar /path/to/sdlc-pilot.jar check HEAD
+java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" doctor HEAD
+java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" scan HEAD
+java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" check HEAD
 ```
 
-**Doctor** checks local Git history and build prerequisites without running the build.
-**Scan** reads the diff. **Check** also runs changed tests
-through Maven Surefire, Gradle, Jest or Vitest. Git filters and builds run with your local
-permissions. Keep your normal test suite and human review.
+**Doctor** reads local setup and history. **Scan** inspects the diff without running tests.
+Run **check** when ready to execute the changed tests through Maven Surefire, Gradle, Jest
+or Vitest. Scan and check may run Git filters. Builds run with your local permissions.
+Keep your normal test suite and human review.
+
+If your pilot ZIP includes `runtime/`, use `./sdlc-pilot demo` on Linux or macOS, or
+`.\sdlc-pilot.cmd demo` on Windows. Replace `java -jar "…/sdlc-pilot.jar"` with the
+launcher path for project commands. See [pilot START.md](packaging/pilot/START.md) for
+PowerShell examples, flat projects and advanced options. The
+[full platform bundles](packaging/README.md#full-tool-without-a-jdk) include the full CLI and their own Java runtime.
 
 The pilot keeps a passing boundary test as a note when another assertion in the same
 file catches the change. The [full CLI](packaging/README.md) keeps its stricter
@@ -57,6 +55,14 @@ java -jar /path/to/sdlc-pilot.jar check HEAD --acceptance ../review-tests
 The [full local check](docs/09-check.md#independent-acceptance-tests) also runs Jest. For independent
 Maven and Jest builds, try `--parallel` to run both copies concurrently. Teams can opt into
 [required mandate approval and evidence](docs/10-mandate.md#requiring-approval-and-evidence).
+
+## Choose the job you need
+
+| Your question | Start here | What you get |
+| --- | --- | --- |
+| Would these tests catch the bug? | [Local check](docs/09-check.md) or the [portable trial](#try-one-change) | Changed tests run against both versions, with findings for missing, skipped or inconclusive tests. No tracker required. |
+| Did the change stay within the agreed plan? | [Mandates](docs/10-mandate.md) | A person records the intended scope and tests to preserve. The report separates scope from test evidence. |
+| How does our team deliver an approved story? | [Guided setup](#installing-the-full-workflow) and [daily workflow](docs/04-daily-workflow.md) | Jira and Confluence approvals, scoped tasks, a second review, QA and CI for Copilot, Claude Code or Codex. |
 
 ## What the kit can enforce
 
@@ -151,17 +157,24 @@ agent_sdlc_kit/
 
 ## Installing the full workflow
 
-Extract **sdlc-team.zip** outside the project. From the root of a trusted Git checkout
-with JDK 17+ and Git 2.30+, run
+Download [sdlc-team.zip](https://github.com/djkeshawa/agent_sdlc_kit/releases/latest/download/sdlc-team.zip)
+(full JDK 17+ and Git 2.30+). Extract it outside the project. From the root of a trusted
+checkout, preview the proposed setup:
+
+```sh
+java -jar "/path/to/SDLC Team/sdlc-team/sdlc-init.jar" --plan
+```
+
+When ready, run the same JAR without `--plan`, or use the launcher:
 
 ```sh
 "/path/to/sdlc-team/sdlc" init
 ```
 
 The [installer](packaging/init/START.md) detects a first installation or a developer
-joining a team. It shows the proposed changes before applying them. Append `--plan`
-for a preview only. A repository owner uses a dedicated branch and reviews the kit
-and project profile in two separate pull requests.
+joining a configured team. Joiners can skip the owner questionnaire. A repository
+owner uses a dedicated branch and reviews the kit and project profile in two separate
+pull requests. On PowerShell the launcher is `& "C:\Tools\sdlc-team\sdlc.cmd" init`.
 
 See [team setup](docs/02-setup.md) for access, existing hooks and manual installation.
 Kit maintainers can [build the team ZIP](packaging/README.md#guided-team-installer) from source.

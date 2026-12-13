@@ -1,6 +1,8 @@
 """Build and test the actual handoff ZIP against the same checkout as the full CLI."""
 import hashlib
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,6 +10,65 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def rank_examples(command, work):
+    """Exercise the generated pairs, including reversals, as executable Node assertions."""
+    node = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { ascending, examples } = JSON.parse(fs.readFileSync(0, 'utf8'));
+
+function preferred(a, b, fold) {
+    for (let i = 0; i < a.length; i++) {
+        const x = fold && typeof a[i] === 'string' ? a[i].toLowerCase() : a[i];
+        const y = fold && typeof b[i] === 'string' ? b[i].toLowerCase() : b[i];
+        if (x !== y) return (x < y) === ascending[i] ? a : b;
+    }
+    return a;
+}
+
+let ordinaryMisses = 0;
+let caseMisses = 0;
+for (const {a, b, reversedWinner, forwardWinner, boundary} of examples) {
+    for (const [left, right, winner] of [[b, a, reversedWinner], [a, b, forwardWinner]]) {
+        const expected = winner === 'A' ? a : b;
+        assert.strictEqual(preferred(left, right, false), expected);
+        if (preferred(left, right, true) !== expected) {
+            if (boundary) caseMisses++;
+            else ordinaryMisses++;
+        }
+    }
+}
+console.log(JSON.stringify({ordinaryMisses, caseMisses}));
+"""
+    for route_order, id_order in [('lex-asc', 'lex-desc'), ('lex-desc', 'lex-asc')]:
+        run = subprocess.run([*command, 'cases', 'rank', 'time:min', f'route:{route_order}', f'id:{id_order}'],
+                             cwd=work, text=True, capture_output=True, check=True, timeout=20)
+        assert 'exact adjacent integers' in run.stdout and 'shorter prefix' in run.stdout and 'Exact tie |' in run.stdout
+        examples = []
+        boundaries = {}
+        for line in run.stdout.splitlines():
+            row = re.fullmatch(r'(Case boundary for )?(time|route|id) \| A=\[([^]]+)\] B=\[([^]]+)\] \| B,A -> ([AB]) \| A,B -> ([AB])', line)
+            if not row:
+                continue
+            boundary, field, left, right, reverse, forward = row.groups()
+            a, b = [[int(values[0]), *values[1:]] for values in (left.split(', '), right.split(', '))]
+            examples.append(dict(a=a, b=b, reversedWinner=reverse, forwardWinner=forward, boundary=bool(boundary)))
+            if boundary:
+                i = ['time', 'route', 'id'].index(field)
+                assert a[:i] == b[:i] and a[i+1:] == b[i+1:]
+                boundaries.setdefault(field, []).append((a[i], b[i], reverse, forward))
+        result = subprocess.run(['node', '-e', node], cwd=work, input=json.dumps({
+            'ascending': [True, route_order == 'lex-asc', id_order == 'lex-asc'], 'examples': examples,
+        }), text=True, capture_output=True, check=True, timeout=20)
+        misses = json.loads(result.stdout)
+        assert misses == {'ordinaryMisses': 0, 'caseMisses': 6}, f'Node case-folding results: {misses}'
+        for field, order in [('route', route_order), ('id', id_order)]:
+            winner = 'A' if order == 'lex-asc' else 'B'
+            assert boundaries[field] == [('Z', 'a', winner, winner), ('A', 'a', winner, winner)]
+        print(f'PASS rank: route {route_order}, id {id_order}: Node assertions detect six case-folding misses')
+
 
 
 def test(build, modules, work):
@@ -48,6 +109,8 @@ def test(build, modules, work):
     run(pilot + ["help"], 0, "doctor [base]", "check <base>", "--strict-review", "review help")
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/pilot_doctor.py", jar], check=True, timeout=180)
     # Generate edge cases offline, before a repository exists.
+    rank_examples(pilot, repo)
+    rank_examples(["java", "-cp", build, "sdlc.Main"], repo)
     run(pilot + ["cases", "minimum", "50"], 0, "49 | reject", "50 | accept", "51 | accept")
     run(pilot + ["cases", "maximum", "-2"], 0, "-3 | accept", "-2 | accept", "-1 | reject")
     run(pilot + ["cases", "minimum", "-9223372036854775808"], 0, "-9223372036854775809 | outside signed 64-bit range")

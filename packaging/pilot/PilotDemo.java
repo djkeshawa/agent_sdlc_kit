@@ -30,7 +30,7 @@ final class PilotDemo {
             System.out.println("\n2. The author restores the test and adds a comment. Expect no blocking finding.");
             Files.writeString(test, "// Orders ship free from 50.\n" + original);
             command(repo, 0, Ctx.javaBinary(), "-jar", jar.toString(), "scan", "HEAD");
-            System.out.println("\nDemo complete. Try scan HEAD in a trusted repository with uncommitted work.");
+            System.out.println("\nDemo complete. In a trusted project, run doctor, then scan with the same base. Use check when ready to run project tests.");
             return 0;
         } catch (java.net.URISyntaxException e) {
             throw new IOException(e);

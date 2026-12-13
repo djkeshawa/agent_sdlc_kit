@@ -79,9 +79,27 @@ final class ReviewCases {
             String boundary = rule.lexical() ? "A vs A- (shorter prefix)" : "9007199254740992 vs 9007199254740993 (exact adjacent integers)";
             out.println("  Boundary for " + field + ": " + boundary + "; winner " + (rule.ascending() ? "first value" : "second value")
                     + " with prior fields tied. Use only values in the contract's domain.");
+            if (rule.lexical()) {
+                caseBoundary(out, rules, i, "Z");
+                caseBoundary(out, rules, i, "A");
+            }
+        }
+        if (rules.stream().anyMatch(Rule::lexical)) {
+            out.println("For case-sensitive ASCII contracts, compare original values without locale rules or case folding.");
         }
         out.println("Exact tie | identical field values | equal rank in both input orders; check the contract's fallback if it defines one.");
         return 0;
+    }
+
+    private static void caseBoundary(PrintStream out, List<Rule> rules, int index, String uppercase) {
+        List<String> a = new ArrayList<>(rules.stream().map(rule -> rule.value(1)).toList());
+        List<String> b = new ArrayList<>(a);
+        a.set(index, uppercase);
+        b.set(index, "a");
+        Rule rule = rules.get(index);
+        String winner = rule.ascending() ? "A" : "B";
+        out.println("Case boundary for " + rule.field() + " | A=[" + String.join(", ", a) + "] B=["
+                + String.join(", ", b) + "] | B,A -> " + winner + " | A,B -> " + winner);
     }
 
     private static void threshold(PrintStream out, BigInteger n, boolean minimum) {
