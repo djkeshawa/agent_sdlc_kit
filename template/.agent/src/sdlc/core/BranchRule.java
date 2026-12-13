@@ -21,12 +21,14 @@ public final class BranchRule {
         return Ctx.cfg.str("git.branchPattern", ".*");
     }
 
+    /** A rule that is no regular expression takes no branch: every place that judges one fails closed. */
     public static boolean ok(String branch) {
-        return branch.matches(pattern());
+        return compiles() && branch.matches(pattern());
     }
 
     /** The refusal: the name, the rule, and a valid name made from the refused one with the command that makes it, when one can be made. */
     public static String problem(String branch) {
+        if (!compiles()) return broken();
         String said = "Branch '" + branch + "' does not match git.branchPattern " + pattern() + ".";
         String fix = valid(branch);
         if (fix != null) return said + " Make a branch with a valid name: git switch -c " + fix;
@@ -56,8 +58,13 @@ public final class BranchRule {
         return fit;
     }
 
+    /** The refusal of every branch while the rule is no regular expression. */
+    public static String broken() {
+        return "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: " + pattern();
+    }
+
     // A rule that is no regular expression takes no name; config check names it, and the hooks refuse every commit until it is fixed.
-    private static boolean compiles() {
+    public static boolean compiles() {
         try {
             Pattern.compile(pattern());
             return true;

@@ -113,8 +113,8 @@ public final class Checks {
                 passes.add("The rules are read from " + shown + ", not from this pull request");
             }
         }
-        check(branch.matches(Ctx.cfg.str("git.branchPattern", ".*")), "Branch '" + branch + "' matches the naming rule",
-                "Branch '" + branch + "' does not match the naming rule " + Ctx.cfg.str("git.branchPattern", ".*") + ": make a branch that matches with git switch -c <new-name>", passes, fails);
+        check(sdlc.core.BranchRule.ok(branch), "Branch '" + branch + "' matches the naming rule", !sdlc.core.BranchRule.compiles() ? sdlc.core.BranchRule.broken()
+                : "Branch '" + branch + "' does not match the naming rule " + sdlc.core.BranchRule.pattern() + ": make a branch that matches with git switch -c <new-name>", passes, fails);
         if (title != null) {
             Matcher km = Ctx.cfg.keyPattern().matcher(title);
             check(km.find(), "PR title '" + title + "' names a Jira issue of " + Ctx.cfg.projectKeys(),

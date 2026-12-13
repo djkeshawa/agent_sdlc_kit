@@ -180,7 +180,41 @@ final class CliTests {
         main(repo, "{}", "hook", "session-start");
         check("branch refusals: session start with a rule that is no regular expression still gives the context", code == 0
                 && out.contains("additionalContext") && out.contains("PROTECTED") && !err.contains("hook error"));
+        brokenRule(repo, w, said, current);
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES);
+    }
+
+    // A rule that is no regular expression: each place that judges a branch refuses it in plain words, never with the regex error.
+    private static void brokenRule(Path repo, Workflow w, Fakes.Recorder said, Path current) throws IOException {
+        String broken = "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: ^(feature";
+        Proc.run(repo, "git", "switch", "-q", "bugfix/PROJ-9-meter-wrap");
+        Ctx.root = repo;
+        Ctx.cfg = Config.parse(RULES + "git:\n  branchPattern: \"^(feature\"\n");
+        said.err.clear();
+        boolean started;
+        try {
+            started = w.tasks.start("PROJ-9/T1") != 0 && said.err.equals(List.of(broken)) && !Files.exists(current);
+        } catch (RuntimeException e) {
+            started = false;
+        }
+        check("branch rule that is no regular expression: task start refuses in plain words", started);
+        check("branch rule that is no regular expression: the rule takes no branch, and its refusal is the plain sentence", !BranchRule.ok("bugfix/PROJ-9-x")
+                && BranchRule.problem("bugfix/PROJ-9-x").equals(broken));
+        Files.writeString(current, TASK);
+        Proc.run(repo, "git", "update-ref", "refs/remotes/origin/develop", "develop");
+        main(repo, "", "status");
+        check("branch rule that is no regular expression: status of an active story lists it as a gap of the pull request", code == 0
+                && out.contains("PR gate: not ready") && out.contains(broken) && !(out + err).contains("PatternSyntax") && !(out + err).contains("Unclosed group"));
+        main(repo, "", "check-pr");
+        check("branch rule that is no regular expression: check-pr fails it as a check", code != 0 && (out + err).contains(broken)
+                && !(out + err).contains("PatternSyntax") && !(out + err).contains("Unclosed group"));
+        Files.writeString(repo.resolve("notes.md"), "y\n");
+        Proc.run(repo, "git", "add", "notes.md");
+        main(repo, "", "git-hook", "pre-commit");
+        check("branch rule that is no regular expression: pre-commit blocks in plain words", code == 1 && err.contains("BLOCKED " + broken) && !err.contains("Unclosed group"));
+        Proc.run(repo, "git", "reset", "-q");
+        Proc.run(repo, "git", "update-ref", "-d", "refs/remotes/origin/develop");
+        Files.delete(current);
     }
 
     // approval check of a ticket with no page ends with the steps still open for it, in order, as the gates are set.
