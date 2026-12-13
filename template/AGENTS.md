@@ -16,10 +16,10 @@ runs); a refusal means "change your approach", never "find a way around it". One
 
 Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small: the
 test design is the scenario that fails today plus what must stay true; the LLD is one task.
-`java .agent/Sdlc.java status` and `docs find KEY` show where a ticket is. Publishing a draft
-needs no go-ahead from a person: their approval is the gate. `/mandate ID` is no step of this
-flow and opens no code edit: run it only when a person asks for one. They approve it with
-`java .agent/Sdlc.java mandate approve ID`. Never write `failsIf`.
+`java .agent/Sdlc.java docs find KEY` shows which pages the ticket has; with none, start at step 1.
+Publishing a draft needs no go-ahead from a person: their approval is the gate. `/mandate ID` is
+no step of this flow and opens no code edit: run it only when a person asks for one. They approve
+it with `java .agent/Sdlc.java mandate approve ID`. Never write `failsIf`.
 
 The agents are in `.github/agents`; `java .agent/Sdlc.java config apply` makes their Claude Code and Codex copies.
 
