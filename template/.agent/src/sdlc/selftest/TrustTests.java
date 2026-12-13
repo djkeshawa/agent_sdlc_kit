@@ -35,6 +35,7 @@ final class TrustTests {
             rulesFromTheBase(repo);
             locksAddedOnTheBase(repo);
             blinding(repo);
+            ownCommitPattern(repo);
             declaredStory(repo);
         } finally {
             Trusted.env = System::getenv;
@@ -427,6 +428,19 @@ final class TrustTests {
             check("trust: a locked test whose name git would quote is still protected", quoted.fails().stream().anyMatch(f -> f.contains("has locked since the branch was made") && f.contains("(PROJ-15)")));
         }
         env(Map.of());
+    }
+
+    private static void ownCommitPattern(Path repo) throws IOException {
+        env(Map.of());
+        git(repo, "switch", "-q", "-c", "feature/PROJ-25-pattern", "origin/main");
+        write(repo, ".agent/sdlc.yml", STRICT + "git:\n  commitPattern: '^\\[PROJ-[0-9]+\\] .{5,}'\n");
+        write(repo, "src/main/java/A.java", "class A { int p; }\n");
+        write(repo, "src/test/java/PTest.java", "class PTest {}\n");
+        commit(repo, "feat(PROJ-25): the kit's usual form");
+        Ctx.init(repo);
+        String bad = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("Reword them to match ^\\[PROJ-[0-9]+\\] .{5,} (git commit --amend for the last one)")
+                && !bad.contains("refund endpoint"));
     }
 
     private static void declaredStory(Path repo) throws IOException {

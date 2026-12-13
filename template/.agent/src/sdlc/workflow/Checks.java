@@ -124,9 +124,10 @@ public final class Checks {
         if (!log.ok()) throw new sdlc.core.UsageException("git log failed (" + log.err().strip() + ")");
         List<String> subjects = Git.lines(log.out());
         List<String> bad = subjects.stream().filter(s -> !s.matches(Ctx.cfg.str("git.commitPattern", ".*")) && !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
-        String key = Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0);
+        String pattern = Ctx.cfg.str("git.commitPattern", ".*");
+        String example = "feat(" + (Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0)) + "-123): add refund endpoint";
         check(bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad
-                + ". Reword them like feat(" + key + "-123): add refund endpoint (git commit --amend for the last one)", passes, fails);
+                + ". Reword them " + (example.matches(pattern) ? "like " + example : "to match " + pattern) + " (git commit --amend for the last one)", passes, fails);
         List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
         List<String> everyChange = Git.changed(base + "...HEAD");
         // A name a reader of lines cuts in two (git without -z, a message, a list) is never judged by the rules below: it fails here.
