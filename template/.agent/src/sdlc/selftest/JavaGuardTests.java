@@ -12,6 +12,7 @@ import static sdlc.selftest.Asserts.throwsUsage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -538,7 +539,7 @@ final class JavaGuardTests {
         expect("an edit in the task's scope on another ticket's branch", away, Decision.Kind.DENY);
         check("the no-task refusal names the branch, how a ticket gets a task, and that a yes in the chat opens no edit",
                 away.reason().contains("no active task on branch `feature/PROJ-5-other`") && away.reason().contains("java .agent/Sdlc.java tasks list <KEY>")
-                && away.reason().contains("A yes in the chat does not open an edit"));
+                && away.reason().contains("With no tasks, its design must be approved first, then tasks create <KEY>.") && away.reason().contains("A yes in the chat does not open an edit"));
         check("on another ticket's branch no task is active, and the story stays", Work.currentTask() == null && "PROJ-1".equals(Work.currentStory()));
         expect("the fix-round limit on another ticket's branch", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
         expect("the pull-request gate on another ticket's branch", shell("gh pr create --base develop --title 'PROJ-1: refunds'"), Decision.Kind.DENY);
@@ -570,6 +571,13 @@ final class JavaGuardTests {
         Files.delete(applying);
         Proc.run(tmp, "git", "switch", "-q", "feature/PROJ-1-demo");
         check("after the rebase the task's branch is in use again", "feature/PROJ-1-demo".equals(Git.branch()));
+        // A current.json that records no branch (written while HEAD was detached, or by an older kit) binds the task to no branch.
+        Map<String, Object> current = Work.current();
+        Map<String, Object> unbound = new LinkedHashMap<>(current);
+        unbound.remove("branch");
+        Store.write(Ctx.work("current.json"), unbound);
+        expect("an edit in the task's scope when no branch is recorded", tool("replace_string_in_file", inScope), Decision.Kind.ALLOW);
+        Store.write(Ctx.work("current.json"), current);
 
         expect("mcp read", tool("mcp_atlassian_jira_get_issue", "{\"issue_key\":\"PROJ-1\"}"), Decision.Kind.ALLOW);
         expect("mcp rovo transitions read", tool("atlassian/getTransitionsForJiraIssue", "{}"), Decision.Kind.ALLOW);
