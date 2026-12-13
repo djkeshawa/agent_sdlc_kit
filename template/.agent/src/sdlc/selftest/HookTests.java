@@ -41,6 +41,7 @@ final class HookTests {
             fileNotes(repo);
             prNotes(repo);
             registered(repo);
+            gitHooks(repo);
         } finally {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
@@ -102,6 +103,21 @@ final class HookTests {
         check("hooks: Claude Code and Codex run the guard before every tool, and the hook after a tool use only after tools that change files or run commands"
                 + (shaped ? "" : " (said " + out.strip() + ")"), shaped);
         Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
+    }
+
+    // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. The session's start says so.
+    private static void gitHooks(Path repo) {
+        String warning = "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup";
+        boolean warned = true;
+        for (String path : List.of("", ".custom")) {
+            if (!path.isEmpty()) Proc.run(repo, "git", "config", "core.hooksPath", path);
+            main(repo, "", "hook", "session-start", "--for", "claude");
+            warned &= code == 0 && out.contains(warning);
+        }
+        check("hooks: the session's start warns when the git hooks of the clone are not the kit's" + (warned ? "" : " (said " + out.strip() + ")"), warned);
+        Proc.run(repo, "git", "config", "core.hooksPath", ".githooks");
+        main(repo, "", "hook", "session-start", "--for", "claude");
+        check("hooks: the session's start has no warning when the kit's git hooks are active", code == 0 && out.contains("Rules: ") && !out.contains("git hooks are not active"));
     }
 
     // "*" or nothing: every tool, as both agents read it
