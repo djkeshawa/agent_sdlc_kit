@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
@@ -235,10 +236,17 @@ public final class Hooks {
     static int sessionStart(HookFormat format) {
         boolean gitHooks = ".githooks".equals(sdlc.util.Proc.run(Ctx.root, "git", "config", "core.hooksPath").out().trim());
         String text = (gitHooks ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
-                + Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on a feature branch; edit code only inside "
+                + Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
                 + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
                 + "branches. Humans approve the test design and the LLD and merge pull requests.";
         System.out.println(Json.write(format.context("SessionStart", text)));
         return 0;
+    }
+
+    // The names git.branchPattern takes, so that a bug's bugfix/ branch reads as allowed as a story's feature/ one.
+    private static String branches() {
+        String story = Work.currentStory();
+        String forms = BranchRule.forms(story.isEmpty() ? BranchRule.sampleKey() : story);
+        return forms.isEmpty() ? "a branch that matches git.branchPattern " + BranchRule.pattern() : "a branch named like " + forms;
     }
 }

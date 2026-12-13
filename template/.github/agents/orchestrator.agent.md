@@ -6,7 +6,7 @@ agents: ['designer', 'qe-designer', 'implementer', 'reviewer', 'qa-verifier', 'c
 ---
 Windows: same commands (java .agent/Sdlc.java works everywhere). A hook refusal is final: change approach or ask.
 0. If the key is an epic with a solution design (`java .agent/Sdlc.java docs find <KEY>` lists a "Solution design" page): run `java .agent/Sdlc.java feature status <KEY>`, report it and stop. Each team runs /feature on its own component story, in its own repository.
-1. Branch: `git fetch origin`, `git switch -c feature/<STORY>-<slug> origin/develop` (or switch to it).
+1. Branch: `git fetch origin`, `git switch -c feature/<STORY>-<slug> origin/develop` (or switch to it); a bug may use `bugfix/<STORY>-<slug>`.
 2. `java .agent/Sdlc.java docs find <STORY>`. No LLD ("ours")? First `java .agent/Sdlc.java approval check <STORY> test-design`. Go on only if it prints APPROVED (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else say "/test-design <STORY> first" and stop. Going on: start **designer**, then stop: a tech lead must approve.
 3. `java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required, and with lanes.enabled an LLD below its lane or from an old solution slice). Commit docs/agent/contracts/<STORY>.json with the first change if it was written.
 3b. Only when `tests.lockAcceptance` is true in .agent/sdlc.yml: `java .agent/Sdlc.java tests status <STORY>`; if the story has integration/contract/e2e scenarios and no lock, start **qa-verifier** (job A: draft acceptance tests) and stop until QE has locked them (`task start` refuses until then). With it off, go on to step 4. Either way, never edit a locked test: make the code pass it.

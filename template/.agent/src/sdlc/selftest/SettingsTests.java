@@ -252,9 +252,11 @@ final class SettingsTests {
         for (String format : List.of("copilot", "claude", "codex")) {
             main(repo, "", "hook", "session-start", "--for", format);
             both &= code == 0 && out.contains("\"hookEventName\":\"SessionStart\"")
-                    && out.contains("Rules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on a feature branch;");
+                    && out.contains("Rules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on a branch named like "
+                            + "feature/PROJ-123-short-name, or the same with bugfix/, hotfix/ or chore/;");
         }
-        check("settings: the session's start, for each agent, names docs/agent/project-profile.md and docs/agent/lessons.md to read before coding", both);
+        check("settings: the session's start, for each agent, names docs/agent/project-profile.md and docs/agent/lessons.md to read before coding,"
+                + " and the branch names the rule takes, a bug's bugfix/ among them", both);
     }
 
     private static void oneLine(Path repo, String what, String said) {
