@@ -101,6 +101,10 @@ final class HookTests {
         check("hooks: after gh pr create while Jira is down, the note does not say a pull request was made" + (out.contains("is not known") ? "" : " (said " + out.strip() + ")"),
                 code == 0 && out.contains("Could not update Jira (cannot reach jira.test).") && out.contains("Whether gh pr create made a pull request is not known")
                         && !out.contains("after the PR was created"));
+        hook(repo, new Fakes.Tracker(), "Bash", create);
+        check("hooks: after gh pr create that made no pull request, the note names each ticket the sync moved" + (out.contains("PROJ-2 -> ") ? "" : " (said " + out.strip() + ")"),
+                code == 0 && out.contains("No open pull request was found for this branch. Jira: PROJ-2 -> In Progress, PROJ-1 -> In Progress.")
+                        && !out.contains("nothing moved"));
         // an earlier sync saw pull request #7; gh sees none now (logged out, no network)
         Files.writeString(repo.resolve(".sdlc/PROJ-1/state.json"),
                 "{\"story\":\"PROJ-1\",\"tasks\":{},\"pr\":{\"number\":\"7\",\"url\":\"https://github.test/pull/7\",\"state\":\"OPEN\",\"linked\":\"true\"}}");
