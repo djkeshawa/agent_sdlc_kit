@@ -89,6 +89,12 @@ public final class Work {
         return toTask(story, key, t);
     }
 
+    /** The branch the current story and its task were saved on, when that is not the branch in use; empty otherwise. */
+    public static String savedOnOtherBranch() {
+        String branch = str(current().get("branch"));
+        return branch.isEmpty() || branch.equals(branchInUse()) ? "" : branch;
+    }
+
     // A rebase detaches HEAD; git keeps the name of the branch it rebases in head-name.
     static String branchInUse() {
         String branch = Git.branch();

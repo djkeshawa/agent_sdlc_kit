@@ -30,7 +30,10 @@ public final class Status {
         String time = sdlc.workflow.TimeBudget.of(Ctx.cfg, story, Work.state(story), java.time.Instant.now()).line();
         if (!time.isEmpty()) sb.append('\n').append(time);
         Work.Task t = Work.currentTask();
-        if (t == null) sb.append("\nActive task: none (code edits blocked)");
+        String elsewhere = Work.savedOnOtherBranch(), task = Work.str(Work.current().get("task"));
+        if (t == null && !elsewhere.isEmpty()) sb.append("\nStory ").append(story).append(task.isEmpty() ? "" : ": its task " + task).append(" belongs to branch ")
+                .append(elsewhere).append("; this branch has no active task (code edits blocked).");
+        else if (t == null) sb.append("\nActive task: none (code edits blocked)");
         else sb.append("\nActive task: ").append(t.key()).append(" [").append(t.id()).append("] ").append(t.title()).append("\nScope: ").append(String.join(", ", t.scope()));
         Map<String, Object> state = Work.state(story);
         if (state.get("lld") instanceof Map<?, ?> lld) sb.append("\nLLD: v").append(Json.str(lld, "version")).append(" ").append(lld.get("url"));

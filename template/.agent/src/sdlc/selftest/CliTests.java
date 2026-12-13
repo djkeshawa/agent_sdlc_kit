@@ -52,6 +52,7 @@ final class CliTests {
             branchRefusals(repo);
             commitWords(repo);
             noTasks(repo);
+            otherBranch(repo);
             nextStep(repo);
         } finally {
             Trusted.env = savedEnv;
@@ -244,6 +245,31 @@ final class CliTests {
         Workflow w = new Workflow(new Fakes.Tracker(), new Fakes.Wiki(), said);
         check("tasks list: a ticket without tasks gets one line that names tasks create and the approved LLD it needs", w.tasks.list("PROJ-77") == 0
                 && said.out.equals(List.of("PROJ-77 has no tasks yet. Next: java .agent/Sdlc.java tasks create PROJ-77 (it needs the approved LLD).")) && said.err.isEmpty());
+    }
+
+    // A session on another branch than the saved task's reads that the task is not here, not as if that story were the work.
+    private static void otherBranch(Path repo) throws IOException {
+        Path state = repo.resolve(".sdlc/PROJ-9/state.json"), current = repo.resolve(".sdlc/current.json");
+        sdlc.util.Fs.makeParent(state);
+        Files.writeString(state, STATE.formatted("started"));
+        Files.writeString(current, "{\"story\": \"PROJ-9\", \"task\": \"PROJ-9/T1\", \"branch\": \"feature/PROJ-9-refunds\"}\n");
+        Proc.run(repo, "git", "switch", "-q", "feature/PROJ-9-refunds");
+        main(repo, "", "status");
+        check("other branch: on the task's own branch status shows the task", code == 0 && out.contains("\nActive task: PROJ-9/T1 [T1] Refunds\n") && !out.contains("belongs to branch"));
+        Proc.run(repo, "git", "switch", "-q", "-c", "bugfix/PROJ-10-meter");
+        String line = "Story PROJ-9: its task PROJ-9/T1 belongs to branch feature/PROJ-9-refunds; this branch has no active task (code edits blocked).";
+        main(repo, "", "status");
+        check("other branch: status says the saved task belongs to its branch and this one has none", code == 0 && out.contains("\n" + line + "\n") && !out.contains("Active task:"));
+        main(repo, "{}", "hook", "session-start");
+        check("other branch: the session's start says the same", code == 0 && out.contains(line));
+        Files.writeString(current, "{\"story\": \"PROJ-9\", \"task\": \"\", \"branch\": \"feature/PROJ-9-refunds\"}\n");
+        main(repo, "", "status");
+        check("other branch: a story with no started task, saved on another branch, says so too", code == 0
+                && out.contains("\nStory PROJ-9 belongs to branch feature/PROJ-9-refunds; this branch has no active task (code edits blocked).\n"));
+        Files.writeString(current, "{\"story\": \"PROJ-9\", \"task\": \"PROJ-9/T1\"}\n");
+        main(repo, "", "status");
+        check("other branch: a task saved without its branch stays active anywhere, as before", code == 0 && out.contains("\nActive task: PROJ-9/T1 [T1] Refunds\n"));
+        Files.delete(current);
     }
 
     // approval check of a ticket with no page ends with the steps still open for it, in order, as the gates are set.
