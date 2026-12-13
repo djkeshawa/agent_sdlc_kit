@@ -112,7 +112,14 @@ acceptance files still run and any original finding still applies.
   below the root of the checkout (a link above it does not count). Java sources
   must be under `src/main/java/`. For a root standalone Java reviewer test, a root Java
   source is also allowed. JavaScript and TypeScript source extensions are supported.
-  Test, test support, dependency, generated, configuration and build paths are excluded. Source
+  Tests and test helpers (as the check and the runners name them) are excluded, and so are
+  `module-info.java` and `package-info.java`. Below `src/main/java/` any package or class name
+  counts (`config/Limits.java`, `Latest.java`, `AppConfig.java`); dependency and generated
+  folders (`node_modules`, `target`, `build`, `dist`, ...) before it do not. A JavaScript or
+  TypeScript file is excluded in such a folder, in `scripts/` or `config/`, and when a whole
+  dot- or dash-separated word of its path names a test or a tool (`x.test.js`, `jest.config.js`,
+  `vite.config.ts`, `jest-setup.ts`, `gulpfile.js`); `latest.js` and `rebuild.js` count.
+  The refusal says which rule it met. Source
   files are limited to 1 MB and each literal to 4,096 characters. Use a trusted reviewer plan.
   A **DETECTED** result requires an assertion failure in a selected case that previously passed,
   with unchanged case identities and no unrelated failure in the rerun. **SURVIVED** means the

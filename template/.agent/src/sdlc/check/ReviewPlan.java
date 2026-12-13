@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,6 +33,15 @@ record ReviewPlan(List<Requirement> requirements) {
     private static final Set<String> ASSERTIONS = Set.of("AssertionError", "java.lang.AssertionError", "org.opentest4j.AssertionFailedError",
             "org.junit.ComparisonFailure", "org.junit.internal.ArrayComparisonFailure",
             "junit.framework.AssertionFailedError", "junit.framework.ComparisonFailure");
+
+    private static final String TEST_SIDE = "a test or test helper", IN_GENERATED = "in a generated or dependency folder";
+    private static final Set<String> GENERATED = Set.of("node_modules", "vendor", "deps", "dependencies", "target", "dist", "out", "build", "coverage");
+    private static final Set<String> TEST_FOLDERS = Set.of("test", "tests", "__tests__", "__mocks__", "fixtures");
+    private static final Set<String> TOOL_FOLDERS = Set.of("scripts", "config", "configs");
+    private static final Set<String> TEST_WORDS = Set.of("test", "spec");
+    // Matched as whole dot- or dash-separated words: jest.config.js and jest-setup.ts, never latest.js or rebuild.js.
+    private static final Set<String> TOOL_WORDS = Set.of("config", "setup", "build", "gulpfile", "gruntfile", "webpack", "rollup", "vite",
+            "jest", "babel", "eslint", "postcss", "tailwind");
 
     record Requirement(String id, String file, String name, Fault fault, long budgetMs) {}
 
@@ -131,19 +141,37 @@ record ReviewPlan(List<Requirement> requirements) {
         String file = string(spec, "file", 512, false);
         String find = string(spec, "find", 4096, true);
         String replace = string(spec, "replace", 4096, true);
-        if (!source(file) || find.isEmpty() || find.equals(replace)) throw invalid("invalid known fault for " + file);
+        String why = notSource(file);
+        if (why != null) throw invalid("invalid known fault for " + file + " (" + why + ")");
+        if (find.isEmpty() || find.equals(replace)) throw invalid("invalid known fault for " + file);
         return new Fault(file, find, replace);
     }
 
-    static boolean source(String path) {
-        if (!path.matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*\\.(?:java|[cm]?[jt]s|[jt]sx)")) return false;
-        if (path.endsWith(".java") && path.contains("/") && !("/" + path).contains("/src/main/java/")) return false;
-        if (Integrity.isTestFile(path) || Runners.Vitest.testSide(path)) return false;
-        for (String part : path.toLowerCase(Locale.ROOT).split("/")) {
-            if (part.isEmpty() || part.startsWith(".") || part.matches("node_modules|vendor|deps|dependencies|target|dist|out|build|scripts|config|configs|test|tests|__tests__|__mocks__|fixtures|coverage")
-                    || part.matches(".*(?:config|setup|build|gulpfile|gruntfile|webpack|rollup|vite|jest|babel|eslint|postcss|tailwind|module-info|package-info|test|spec)(?:[.-].*)?")) return false;
+    // Why a path is not production source a fault may go into, or null when it is.
+    static String notSource(String path) {
+        if (!path.matches(".*\\.(?:java|[cm]?[jt]s|[jt]sx)")) return "not a supported file type";
+        String[] parts = path.split("/", -1);
+        if (!path.matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*") || Arrays.stream(parts).anyMatch(p -> p.isEmpty() || p.startsWith("."))) {
+            return "not a plain repository-relative path";
         }
-        return true;
+        if (Integrity.isTestFile(path) || Runners.Vitest.testSide(path)) return TEST_SIDE;
+        String name = parts[parts.length - 1];
+        List<String> folders = Arrays.stream(parts, 0, parts.length - 1).map(p -> p.toLowerCase(Locale.ROOT)).toList();
+        if (path.endsWith(".java")) {
+            if (name.equals("module-info.java") || name.equals("package-info.java")) return "not a supported file type";
+            if (parts.length == 1) return null;
+            int layout = ("/" + path).indexOf("/src/main/java/");
+            if (layout < 0) return "a Java file outside src/main/java/";
+            // Below src/main/java/ the layout makes a file production code, whatever its package or class is named.
+            return Arrays.stream(path.substring(0, layout).toLowerCase(Locale.ROOT).split("/")).anyMatch(GENERATED::contains) ? IN_GENERATED : null;
+        }
+        if (folders.stream().anyMatch(GENERATED::contains)) return IN_GENERATED;
+        List<String> words = Arrays.stream(parts).flatMap(p -> Arrays.stream(p.toLowerCase(Locale.ROOT).split("[.-]"))).toList();
+        if (folders.stream().anyMatch(TEST_FOLDERS::contains) || words.stream().anyMatch(TEST_WORDS::contains)) return TEST_SIDE;
+        if (folders.stream().anyMatch(TOOL_FOLDERS::contains) || words.stream().anyMatch(TOOL_WORDS::contains)) {
+            return "a build or tool configuration file";
+        }
+        return null;
     }
 
     // A reviewer's file: links in the folders above it are the reviewer's own layout, so they are resolved

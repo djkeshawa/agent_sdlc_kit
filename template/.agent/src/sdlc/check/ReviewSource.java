@@ -24,8 +24,10 @@ final class ReviewSource {
     private ReviewSource() {}
 
     static void run(Path project, String file, boolean faults, PrintStream out) throws IOException {
-        if (file.length() > 512 || !file.matches(".*\\.(java|[cm]?js)") || !ReviewPlan.source(file)) {
-            throw new UsageException("Select a regular Java or JavaScript production source inside the repository.");
+        String why = file.length() > 512 ? "a path longer than 512 characters"
+                : !file.matches(".*\\.(java|[cm]?js)") ? "not a supported file type" : ReviewPlan.notSource(file);
+        if (why != null) {
+            throw new UsageException("Not a production source (" + why + "). Select a regular Java or JavaScript production source inside the repository.");
         }
         Path source = ReviewPlan.inside(project, file, "review source");
         boolean java = file.endsWith(".java");

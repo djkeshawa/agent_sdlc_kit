@@ -45,6 +45,54 @@ public final class ReviewPlanTest {
         rejects(label, "{\"version\":1,\"requirements\":{\"ORD-402\":" + input + "}}");
     }
 
+    private static String faultRefusal(String target) {
+        try {
+            ReviewPlan.parse("{\"version\":1,\"requirements\":{\"ORD-402\":" + BODY.replace("src/price.js", target) + "}}", Set.of(FILE));
+            return null;
+        } catch (UsageException e) {
+            return e.getMessage();
+        }
+    }
+
+    // A fault goes into production code only. Names that merely end in a tool or test word are production code.
+    private static void sources() {
+        for (String path : List.of("src/main/java/com/acme/config/Limits.java", "src/main/java/com/acme/build/Steps.java",
+                "src/main/java/com/acme/scripts/Runner.java", "src/main/java/com/acme/setup/Wizard.java",
+                "src/main/java/com/acme/pricing/Latest.java", "src/main/java/com/acme/pricing/Contest.java",
+                "src/main/java/com/acme/AppConfig.java", "src/main/java/com/acme/BuildService.java",
+                "src/main/java/com/acme/Config.java", "src/main/java/com/acme/query/Spec.java",
+                "config/src/main/java/com/acme/Limits.java", "Value.java", "src/price.js", "shipping.cjs", "lib/latest.js",
+                "src/contest.ts", "src/rebuild.js", "src/inspect.mjs", "src/latest-prices.mts", "src/app.tsx",
+                "src/appConfig.js", "src/protest.jsx")) {
+            String message = faultRefusal(path);
+            check(message == null, "production source " + path + (message == null ? "" : " (" + message + ")"));
+        }
+        Map<String, List<String>> refused = new java.util.LinkedHashMap<>();
+        refused.put("a test or test helper", List.of("src/price.test.js", "src/price.spec.ts", "x.test.js", "tests/price.js",
+                "src/__tests__/price.js", "src/__mocks__/api.js", "src/fixtures/data.js", "test-utils/render.js",
+                "src/test/java/Price.java", "src/main/java/com/acme/PriceTest.java", "src/main/java/com/acme/PriceIT.java",
+                "src/main/java/com/acme/test/Price.java"));
+        refused.put("a build or tool configuration file", List.of("jest.config.js", "vite.config.ts", "setup.js", "jest-setup.ts",
+                "gulpfile.js", "Gruntfile.js", "webpack.config.cjs", "babel.config.cjs", "eslint.config.mjs", "rollup.config.mjs",
+                "postcss.config.js", "tailwind.config.ts", "src/vite.config.js", "config/settings.js", "scripts/release.js",
+                "build-tools/x.js"));
+        refused.put("in a generated or dependency folder", List.of("build/build.js", "build/custom.js", "node_modules/lib/index.js",
+                "src/node_modules/price.js", "dist/app.js", "out/app.js", "vendor/lib.js", "coverage/x.js",
+                "target/src/main/java/X.java", "build/src/main/java/X.java", "node_modules/x/src/main/java/X.java"));
+        refused.put("not a supported file type", List.of("price.py", "README.md", "src/main/java/module-info.java",
+                "src/main/java/com/acme/package-info.java"));
+        refused.put("not a plain repository-relative path", List.of("src/../price.js", "/price.js", ".git/price.js",
+                "src/.hidden/x.js", "src//price.js", "src/price js.js"));
+        refused.put("a Java file outside src/main/java/", List.of("tools/Gen.java", "src/Gen.java"));
+        for (var rule : refused.entrySet()) {
+            for (String path : rule.getValue()) {
+                String message = faultRefusal(path);
+                check(message != null && message.contains("invalid known fault for " + path + " (" + rule.getKey() + ")"),
+                        "refused " + path + " as " + rule.getKey() + " (" + message + ")");
+            }
+        }
+    }
+
     private static Case observed(String name, Status status, String type) {
         return new Case("price", name, status, type, "");
     }
@@ -64,10 +112,7 @@ public final class ReviewPlanTest {
         rejectsBody("unknown field", "{\"file\":\"price.test.js\",\"command\":\"no\"}");
         rejectsBody("unloaded test", BODY.replace("price.test.js", "missing.test.js"));
         rejectsBody("reviewer path escape", BODY.replace("price.test.js", "../price.test.js"));
-        for (String target : List.of("src/../price.js", ".git/price.js", "src/node_modules/price.js", "src/price.test.js",
-                "src/vite.config.js", "src/test/java/Price.java", "build/build.js")) {
-            rejectsBody("disallowed target " + target, BODY.replace("src/price.js", target));
-        }
+        sources();
         for (String value : List.of("0", "1.5", "-1", "120001", "1e999", "\"10\"", "null")) {
             rejectsBody("invalid budget " + value, "{\"file\":\"price.test.js\",\"medianBudgetMs\":" + value + "}");
         }
@@ -334,6 +379,19 @@ public final class ReviewPlanTest {
             check(faults.contains(">=") && !faults.contains("<=") && !faults.contains("==="), "many LF comments and duplicate operators stay filtered");
             for (String path : List.of("src/../price.js", "/price.js", "price.test.js", "config/settings.js", "build/custom.js")) {
                 rejected(() -> planning(root, 0, "review", "faults", path), "unsafe production path " + path);
+            }
+            Map<String, String> why = Map.of("price.test.js", "(a test or test helper)", "config/settings.js",
+                    "(a build or tool configuration file)", "build/custom.js", "(in a generated or dependency folder)",
+                    "src/price.ts", "(not a supported file type)", "src/../price.js", "(not a plain repository-relative path)");
+            for (var rule : why.entrySet()) {
+                refused(() -> planning(root, 0, "review", "complexity", rule.getKey()), "Not a production source " + rule.getValue(),
+                        "review source refusal names its rule: " + rule.getKey());
+            }
+            for (String path : List.of("src/main/java/com/acme/config/Limits.java", "src/main/java/com/acme/pricing/Latest.java", "lib/latest.js")) {
+                Files.createDirectories(root.resolve(path).getParent());
+                Files.writeString(root.resolve(path), path.endsWith(".js") ? "module.exports = a => a >= 3;\n"
+                        : "class X { int max(int a) { return a >= 3 ? 1 : 0; } }\n");
+                accepted(() -> planning(root, 0, "review", "complexity", path), "review source accepts " + path);
             }
             if (!sdlc.util.Proc.WINDOWS) {
                 Files.createSymbolicLink(root.resolve("link.js"), source);
