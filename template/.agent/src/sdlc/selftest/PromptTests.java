@@ -44,7 +44,7 @@ final class PromptTests {
             + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default";
     // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start.
     private static String testDesignGate(String key) {
-        return "Go on only if it prints APPROVED (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else say \"/test-design " + key + " first\" and stop.";
+        return "Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else say \"/test-design " + key + " first\" and stop.";
     }
 
     private static final String OVERVIEW = "## Overview for the approver - Decided by a person: D-01 {the decision} - \"{their words}\" ({who}, {date})"
