@@ -30,6 +30,23 @@ public final class GitHooks {
         };
     }
 
+    // core.hooksPath names the kit's folder however it is written: .githooks, ./.githooks/ or the folder's full path.
+    static boolean active() {
+        String value = Proc.run(Ctx.root, "git", "config", "--path", "core.hooksPath").out().strip();
+        if (value.isEmpty()) return false;
+        Path want = Ctx.root.resolve(".githooks");
+        try {
+            Path got = Ctx.root.resolve(value);
+            try {
+                return Files.isSameFile(want, got);
+            } catch (IOException e) {
+                return want.normalize().equals(got.normalize());
+            }
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
+    }
+
     static int preCommit() throws IOException {
         List<String> errors = new ArrayList<>();
         List<String> warnings = new ArrayList<>();

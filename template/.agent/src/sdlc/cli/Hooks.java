@@ -234,8 +234,7 @@ public final class Hooks {
 
     // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
     static int sessionStart(HookFormat format) {
-        boolean gitHooks = ".githooks".equals(sdlc.util.Proc.run(Ctx.root, "git", "config", "core.hooksPath").out().trim());
-        String text = (gitHooks ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
+        String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
                 + Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
                 + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
                 + "branches. Humans approve the test design and the LLD and merge pull requests.";

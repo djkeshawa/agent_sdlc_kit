@@ -137,15 +137,21 @@ final class HookTests {
     private static void gitHooks(Path repo) {
         String warning = "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup";
         boolean warned = true;
-        for (String path : List.of("", ".custom")) {
+        for (String path : List.of("", ".custom", ".githooks-old")) {
             if (!path.isEmpty()) Proc.run(repo, "git", "config", "core.hooksPath", path);
             main(repo, "", "hook", "session-start", "--for", "claude");
             warned &= code == 0 && out.contains(warning);
         }
         check("hooks: the session's start warns when the git hooks of the clone are not the kit's" + (warned ? "" : " (said " + out.strip() + ")"), warned);
+        boolean quiet = true;
+        for (String path : List.of(".githooks", "./.githooks", ".githooks/", repo.resolve(".githooks").toString())) {
+            Proc.run(repo, "git", "config", "core.hooksPath", path);
+            main(repo, "", "hook", "session-start", "--for", "claude");
+            quiet &= code == 0 && out.contains("Rules: ") && !out.contains("git hooks are not active");
+        }
+        check("hooks: the session's start has no warning when the kit's git hooks are active, also named ./.githooks or by the folder's full path"
+                + (quiet ? "" : " (said " + out.strip() + ")"), quiet);
         Proc.run(repo, "git", "config", "core.hooksPath", ".githooks");
-        main(repo, "", "hook", "session-start", "--for", "claude");
-        check("hooks: the session's start has no warning when the kit's git hooks are active", code == 0 && out.contains("Rules: ") && !out.contains("git hooks are not active"));
     }
 
     // "*" or nothing: every tool, as both agents read it

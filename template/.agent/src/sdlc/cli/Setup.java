@@ -276,7 +276,7 @@ public final class Setup {
         int bad = 0;
         bad += line("Java " + Runtime.version().feature(), Runtime.version().feature() >= 17, "JDK 17+ needed");
         bad += line("git", Proc.run(Ctx.root, "git", "--version").ok(), "install git");
-        bad += line("git hooks active", ".githooks".equals(Proc.run(Ctx.root, "git", "config", "core.hooksPath").out().trim()), "run: java .agent/Sdlc.java setup");
+        bad += line("git hooks active", GitHooks.active(), "run: java .agent/Sdlc.java setup");
         Proc gh = Proc.run(Ctx.root, "gh", "auth", "status");
         bad += line("gh (GitHub CLI) logged in", gh.ok(), "install gh and run: gh auth login (needed for PRs and the CI loop)");
         if (!Ctx.cfg.cloud()) line("docker (for the Data Center MCP server)", Proc.run(Ctx.root, "docker", "--version").ok(), "optional: install Docker, or use uvx (see docs)");
