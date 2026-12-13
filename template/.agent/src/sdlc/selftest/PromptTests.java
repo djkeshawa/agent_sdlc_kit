@@ -39,7 +39,7 @@ final class PromptTests {
             "the agent runs it only when a person asks", "run this only when a person asks for a mandate",
             "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
-    private static final String QUESTIONS = "Before the first publish, report every open question of the draft in one batch and stop; publish when the answers are in the draft."
+    private static final String QUESTIONS = "Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
             + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default";
     // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start.
     private static String testDesignGate(String key) {
@@ -54,7 +54,7 @@ final class PromptTests {
     static final List<List<String>> TEXT_RULES = List.of(
             List.of("AGENTS.md", "every ticket that changes code takes the flow, a bug a small one", "Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small"),
             List.of("AGENTS.md", "/mandate is no step of the flow", "`/mandate ID` is no step of this flow and opens no code edit: run it only when a person asks for one."),
-            List.of("AGENTS.md", "a draft is published for approval without asking", "publish a draft for them without asking first"),
+            List.of("AGENTS.md", "a draft is published for approval without asking", "Publishing a draft needs no go-ahead from a person: their approval is the gate."),
             List.of("AGENTS.md", "agents write only the real draft and inbox folders", "`.sdlc/` except `.sdlc/<KEY>/drafts/` and `.sdlc/<KEY>/inbox/`"),
             List.of("AGENTS.md", "a question names the draft's default with an example", "Each question to a person names the default the draft already uses, with one worked example of the result"),
             List.of("AGENTS.md", "all questions of a draft go in one batch", "Ask all open questions of a draft in one batch, before its first publish."),
