@@ -173,6 +173,14 @@ final class CliTests {
         main(repo, "", "status");
         check("branch refusals: status on a protected branch names the forms the rule takes", code == 0
                 && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch named like feature/PROJ-123-short-name, or the same with bugfix/, hotfix/ or chore/)\n"));
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  branchPattern: \"^(feature\"\n");
+        main(repo, "", "status");
+        check("branch refusals: status with a rule that is no regular expression still names the rule", code == 0
+                && out.startsWith("Branch: develop (PROTECTED - before editing, create a branch that matches git.branchPattern ^(feature)\n"));
+        main(repo, "{}", "hook", "session-start");
+        check("branch refusals: session start with a rule that is no regular expression still gives the context", code == 0
+                && out.contains("additionalContext") && out.contains("PROTECTED") && !err.contains("hook error"));
+        Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES);
     }
 
     // approval check of a ticket with no page ends with the steps still open for it, in order, as the gates are set.

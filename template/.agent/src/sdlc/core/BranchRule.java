@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /** git.branchPattern in words: what is wrong with a branch name, and a name the rule takes. */
 public final class BranchRule {
@@ -47,11 +48,22 @@ public final class BranchRule {
     /** A name the rule takes for a key, one per prefix: feature/KEY-short-name, bugfix/KEY-short-name, ... */
     public static List<String> names(String key) {
         List<String> fit = new ArrayList<>();
+        if (!compiles()) return fit;
         for (String p : prefixes("")) {
             if (ok(p + "/" + key + "-short-name")) fit.add(p + "/" + key + "-short-name");
             else if (ok(p + "/" + key)) fit.add(p + "/" + key);
         }
         return fit;
+    }
+
+    // A rule that is no regular expression takes no name; config check names it, and the hooks refuse every commit until it is fixed.
+    private static boolean compiles() {
+        try {
+            Pattern.compile(pattern());
+            return true;
+        } catch (PatternSyntaxException e) {
+            return false;
+        }
     }
 
     // The ticket key of the name, a prefix the rule takes (one like the refused prefix first) and the rest of the name as the rule allows it.
