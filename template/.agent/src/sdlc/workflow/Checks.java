@@ -155,7 +155,7 @@ public final class Checks {
                 "A test is switched off or focused on the added test lines: " + disabled + ". Remove the switch and fix the test", passes, fails);
         List<String> secrets = secrets(added);
         check(secrets.isEmpty(), "No secrets added", "Possible secrets added: " + secrets
-                + ". Take them out of the branch's commits and rotate a real key (no secret? add the comment guard:allow-secret on that line)", passes, fails);
+                + ". Take them out of the branch's commits and rotate a real key. Not a secret? Ask a person", passes, fails);
         List<String> state = everyChange.stream().filter(f -> f.startsWith(".sdlc/")).toList();
         check(state.isEmpty(), "No local state (.sdlc/) is committed", "Local state (.sdlc/) is committed: " + state + ". Ask a person to remove it from the commits (git rm -r --cached .sdlc)", passes, fails);
         String story = ci ? "" : Work.currentStory();

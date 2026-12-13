@@ -273,6 +273,7 @@ final class TrustTests {
         Checks.Result secret = Checks.prPolicy(null, false);
         check("trust: a secret reads as a failure, masked, with the next step", !readsAsPass(secret) && secret.fails().stream().anyMatch(f -> f.startsWith("Possible secrets added: [src/main/resources/application.yml: password: Su...(masked)]")
                 && f.contains("rotate") && !f.contains("S3cretValue")));
+        check("trust: the push and the pull request do not teach the waiver of the secret check", secret.fails().stream().noneMatch(f -> f.contains("guard:allow-secret")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-15-spread", "origin/main");
         write(repo, "src/test/java/WebTest.java", "class WebTest {\n  @\n  Disabled\n  @Test void later() {}\n}\n");
