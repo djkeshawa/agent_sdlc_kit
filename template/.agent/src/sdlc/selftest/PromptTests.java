@@ -54,6 +54,9 @@ final class PromptTests {
             + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}"
             + " - Still open: none <!-- only a question a person said to leave open, with its default -->";
 
+    // The publish shows an HTML comment as text on the page; it does not drop them, as that would change a published, approved version.
+    private static final String HINTS = "Take out every `<!-- ... -->` hint of the template before you publish: the page shows it as text.";
+
     // Each sentence is a rule of a kit text agents read (file, rule, sentence); an edit that drops one fails its check.
     // Line breaks and runs of spaces in the file count as one space.
     static final List<List<String>> TEXT_RULES = List.of(
@@ -78,11 +81,13 @@ final class PromptTests {
                     "compute every expected value that comes from a calculation (an amount, a total, a count, a rounding, a date) with a small script in your scratch folder (the guard keeps a copy of what runs; where you have none, a person allows the run)"),
             List.of(".github/agents/qe-designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
             List.of(".github/agents/qe-designer.agent.md", "a second run goes on from the draft", "from .agent/templates/test-design.md. If the draft file exists, go on from it."),
+            List.of(".github/agents/qe-designer.agent.md", "the template's comment hints are taken out before the publish", HINTS),
             List.of(".github/agents/qe-designer.agent.md", "an ambiguity is an open question, asked before the publish",
                     "flag ambiguities as open questions. Before you publish"),
             List.of(".github/agents/qe-designer.agent.md", "the report says what is still open, if anything", "Report the page link, what is still open, if anything,"),
             List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
             List.of(".github/agents/designer.agent.md", "a second run goes on from the draft", "from .agent/templates/lld.md. If the draft file exists, go on from it."),
+            List.of(".github/agents/designer.agent.md", "the template's comment hints are taken out before the publish", HINTS),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
                     "`java .agent/Sdlc.java approval check <KEY> test-design`. " + TEST_DESIGN_GATE),
             List.of(".github/agents/designer.agent.md", "the report says what is still open, if anything", "Report the link, cross-team dependencies, anything still open, and that a tech lead must approve."),
@@ -90,8 +95,12 @@ final class PromptTests {
             List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
                     "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + TEST_DESIGN_GATE),
             List.of(".github/agents/orchestrator.agent.md", "the designer's open questions go to the person, its answers back to the designer, and are never asked again",
-                    "Going on: start **designer**. If it reports open questions, pass them to the person word for word and stop; then start **designer** again with every"
+                    "Going on: start **designer**. If it reports open questions, pass them to the person word for word and stop. When the person has answered, start **designer** again with every"
                             + " answer in their words, a \"your call\" too: an answered question is settled, never ask it again. Once it has published, stop: a tech lead must approve."),
+            List.of(".github/agents/orchestrator.agent.md", "open questions of the designers a person's review starts go the same way as the designer's in step 2",
+                    "If a scenario changes too, start **qe-designer** after it, with the same words. Open questions of either: as in step 2."),
+            List.of(".github/agents/orchestrator.agent.md", "a commit subject the commit rule refuses is handled as check-pr says",
+                    "never rewrite history, note it in the pull request's body. For a subject that `git.commitPattern` refuses, do what `check-pr` says."),
             List.of(".github/agents/orchestrator.agent.md", "a bug's branch may be bugfix/", "(or switch to it); a bug may use `bugfix/<STORY>-<slug>`."),
             List.of(".github/agents/orchestrator.agent.md", "a changed page counts as approved only by the check's passing answer",
                     "(and `test-design`, if it was published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval."),
@@ -100,6 +109,8 @@ final class PromptTests {
             List.of(".github/agents/analyst.agent.md", "the analyst makes its own branch on a protected one",
                     "On a protected branch (`git.protectedBranches` in .agent/sdlc.yml) first make a branch from the base (`delivery.baseBranch`): `git fetch origin`,"
                             + " then `git switch -c chore/<KEY>-project-profile origin/<base>`"),
+            List.of(".github/agents/analyst.agent.md", "with no base branch on origin the analyst stops, and a person sets it",
+                    "If origin has no branch `<base>`, stop and say so: a person sets `delivery.baseBranch` in .agent/sdlc.yml."),
             List.of(".github/agents/analyst.agent.md", "a branch the profile names comes from the repository and sdlc.yml",
                     "Name a branch (the base, the default) only if `git branch -a` lists it; the base is `delivery.baseBranch` in .agent/sdlc.yml. Never guess one."),
             List.of(".github/agents/analyst.agent.md", "the analyst commits the profile and its catalog draft without being asked, and does not push",
