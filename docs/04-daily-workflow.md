@@ -87,8 +87,11 @@ what changed. The agents ask all open questions of a draft in one batch before t
 each with the default the draft uses, so the first version to approve is the final one. "Your
 call" keeps that default. The page's "Overview for the approver" lists what a person decided
 (their words), what the agent assumed, and what is still open. A `<!-- ... -->` hint of a template
-is a note for the writer: `docs publish` leaves a hint on one line off the page, but keeps
-anything inside code.
+is a note for the writer: `docs publish` leaves a hint on one line off the page, backticks in it
+too, and a line that held only a hint (`- <!-- add more lines -->`) goes with it. It keeps
+anything inside code, and keeps a line whole when a backtick before the hint opens a code span
+that nothing on that line closes: that span may end on the next line, so take such a hint out by
+hand.
 
 ## 3. Developer: deliver the story
 
