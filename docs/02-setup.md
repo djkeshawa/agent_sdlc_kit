@@ -103,6 +103,7 @@ every setting and its default. The minimum:
 | --- | --- | --- |
 | `stack` | `java-maven`, `java-gradle` or `node` | your build. `sdlc check` does not read it: it runs each test with the build of the nearest build file above it ([docs/09](09-check.md#which-tests-it-can-run)) |
 | `project.name`, `project.team` | `payments-service`, `payments` | `{team}` goes into your LLD's title |
+| `tools` | the coding agents your team uses: `[copilot]` (the default), or `[copilot, claude, codex]` | Claude Code and Codex get their setup only when they are listed here (step 8.6) |
 | `jira.deployment`, `jira.url` | `cloud` + `https://yourcompany.atlassian.net`, or `datacenter` + your URL | the browser address bar |
 | `jira.projectKeys` | `[PAY]` | the prefix of your issue keys |
 | `jira.statuses.*` | the exact names of your In Progress / In Review / Done statuses | open an issue, click the status button |
@@ -115,7 +116,7 @@ every setting and its default. The minimum:
 | `gates.botAccounts` | the account id of the bot user whose token the tool uses | the author of the `[sdlc-bot]` comments, once you have published something |
 | `delivery.baseBranch` | `develop` (or `main`) | |
 
-Choose your agents under `tools` (step 8.6), then validate and regenerate their settings.
+Then validate the file and regenerate the agents' settings.
 
 ```bash
 java .agent/Sdlc.java config check
