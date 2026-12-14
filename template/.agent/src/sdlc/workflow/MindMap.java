@@ -68,16 +68,23 @@ public final class MindMap {
     static String addImage(String md, Path draft) throws IOException {
         Node root = parse(md);
         if (root.children().isEmpty()) return md;
-        Path png = sdlc.util.Fs.parent(draft).resolve("mindmap.png");
-        render(root, png);
+        render(root, sdlc.util.Fs.parent(draft).resolve("mindmap.png"));
+        return withImage(md, root);
+    }
+
+    /** The text addImage gives, and no picture written. */
+    static String withImage(String md) {
+        Node root = parse(md);
+        return root.children().isEmpty() ? md : withImage(md, root);
+    }
+
+    private static String withImage(String md, Node root) {
+        if (md.contains("](mindmap.png)")) return md;
         StringBuilder out = new StringBuilder();
-        if (!md.contains("](mindmap.png)")) {
-            String[] parts = md.split("\n", 2);
-            out.append(parts[0]).append("\n\n## Mind map\n\n![Mind map](mindmap.png)\n\n```mermaid\n").append(mermaid(root)).append("```\n\n");
-            if (parts.length > 1) out.append(parts[1]);
-            return out.toString();
-        }
-        return md;
+        String[] parts = md.split("\n", 2);
+        out.append(parts[0]).append("\n\n## Mind map\n\n![Mind map](mindmap.png)\n\n```mermaid\n").append(mermaid(root)).append("```\n\n");
+        if (parts.length > 1) out.append(parts[1]);
+        return out.toString();
     }
 
     static void render(Node root, Path out) throws IOException {

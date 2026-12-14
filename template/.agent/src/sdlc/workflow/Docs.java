@@ -227,7 +227,9 @@ public final class Docs {
         if (!type.equals("testDesign") && !type.equals("lld") && !type.equals("solution")) throw new UsageException("type must be test-design, lld or solution");
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
         if (space.isBlank()) throw new UsageException("confluence.publish." + type + ".space is not set in .agent/sdlc.yml");
-        String md = Files.readString(file);
+        String drafted = Files.readString(file);
+        // A comment of the draft (a hint of the template) is a note to the writer, never page text.
+        String md = Markdown.withoutComments(drafted);
         if (type.equals("lld")) Tasks.parse(md);
         List<String> badIds = type.equals("testDesign") ? Holdout.badIds(md) : List.of();
         if (!badIds.isEmpty()) throw new UsageException("scenario id(s) the trace and the gates cannot read: " + String.join(", ", badIds)
@@ -240,8 +242,12 @@ public final class Docs {
         int held = type.equals("testDesign") ? Holdout.count(md) : 0;
         if (held > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) throw new UsageException(held + " scenario(s) are marked \"Hold-out: yes\", but holdout.jenkinsJob"
                 + " is not set in .agent/sdlc.yml: nobody would run them, and the implementer could not read them. Remove the marks, or set the job QE runs them in.");
-        if (type.equals("testDesign") && Ctx.cfg.bool("confluence.mindmapImage", true)) md = MindMap.addImage(md, file);
-        Markdown.Converted c = Markdown.toStorage(md, Ctx.cfg.str("confluence.mermaidMacro"));
+        boolean mindMap = type.equals("testDesign") && Ctx.cfg.bool("confluence.mindmapImage", true);
+        String macro = Ctx.cfg.str("confluence.mermaidMacro");
+        // A page sent while comments still went onto it stays as it was approved: the draft with its comments may be what was sent.
+        String before = md.equals(drafted) ? null : Approvals.hash(Markdown.toStorage(mindMap ? MindMap.withImage(drafted) : drafted, macro).storage());
+        if (mindMap) md = MindMap.addImage(md, file);
+        Markdown.Converted c = Markdown.toStorage(md, macro);
         String title = title(type, key);
         // The same text again makes no new version: a new version would void the approval of text nobody changed.
         // A picture that could not be uploaded counts as a change, so that a picture never reaches a version already approved.
@@ -250,7 +256,7 @@ public final class Docs {
         Map<String, Object> last = Store.read(record);
         String gate = Ctx.cfg.str("gates." + type, "required");
         Wiki.Ref now = w.wiki.byTitle(space, title);
-        if (now != null && sent.equals(last.get("sent")) && now.id().equals(String.valueOf(last.get("id"))) && sameVersion(now.version(), last.get("version"))
+        if (now != null && (sent.equals(last.get("sent")) || before != null && before.equals(last.get("sent"))) && now.id().equals(String.valueOf(last.get("id"))) && sameVersion(now.version(), last.get("version"))
                 && !"false".equals(String.valueOf(last.get("attached")))) {
             w.console.out(label(type) + " v" + now.version() + " is unchanged, so nothing was published and an approval of this version still counts: " + now.url());
             if (!gate.equals("off")) w.console.out("Its approval line:\n\n    " + Approvals.line(key, type, w.wiki.page(now.id())) + "\n");

@@ -54,9 +54,6 @@ final class PromptTests {
             + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}"
             + " - Still open: none <!-- only a question a person said to leave open, with its default -->";
 
-    // The publish shows an HTML comment as text on the page; it does not drop them, as that would change a published, approved version.
-    private static final String HINTS = "Take out every `<!-- ... -->` hint of the template before you publish: the page shows it as text.";
-
     // Each sentence is a rule of a kit text agents read (file, rule, sentence); an edit that drops one fails its check.
     // Line breaks and runs of spaces in the file count as one space.
     static final List<List<String>> TEXT_RULES = List.of(
@@ -81,13 +78,11 @@ final class PromptTests {
                     "compute every expected value that comes from a calculation (an amount, a total, a count, a rounding, a date) with a small script in your scratch folder (the guard keeps a copy of what runs; where you have none, a person allows the run)"),
             List.of(".github/agents/qe-designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
             List.of(".github/agents/qe-designer.agent.md", "a second run goes on from the draft", "from .agent/templates/test-design.md. If the draft file exists, go on from it."),
-            List.of(".github/agents/qe-designer.agent.md", "the template's comment hints are taken out before the publish", HINTS),
             List.of(".github/agents/qe-designer.agent.md", "an ambiguity is an open question, asked before the publish",
                     "flag ambiguities as open questions. Before you publish"),
             List.of(".github/agents/qe-designer.agent.md", "the report says what is still open, if anything", "Report the page link, what is still open, if anything,"),
             List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
             List.of(".github/agents/designer.agent.md", "a second run goes on from the draft", "from .agent/templates/lld.md. If the draft file exists, go on from it."),
-            List.of(".github/agents/designer.agent.md", "the template's comment hints are taken out before the publish", HINTS),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
                     "`java .agent/Sdlc.java approval check <KEY> test-design`. " + TEST_DESIGN_GATE),
             List.of(".github/agents/designer.agent.md", "the report says what is still open, if anything", "Report the link, cross-team dependencies, anything still open, and that a tech lead must approve."),
