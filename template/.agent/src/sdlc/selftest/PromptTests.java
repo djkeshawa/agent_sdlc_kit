@@ -39,9 +39,10 @@ final class PromptTests {
             "the agent stops when no person asked for a mandate, and names the ticket's commands", "If no person asked for a mandate, stop: a ticket takes /test-design KEY, /design KEY, /feature KEY.",
             "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
-    private static final String QUESTIONS = "What the ticket, an approved page or the existing output answers is no question: follow it and write it under Assumed."
+    private static final String QUESTIONS = "What the ticket, an approved page or what the code does today answers is no question: follow it and write it under Assumed."
             + " Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
-            + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default";
+            + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default."
+            + " A default follows the ticket's examples and what the code does today: no new convention (sign, unit, format, name).";
     // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start. A refusal is passed on
     // as the check gives it: it names the next step (draft the test design, or the line the approver posts).
     private static final String TEST_DESIGN_GATE = "Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`."
