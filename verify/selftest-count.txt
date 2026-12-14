@@ -48,4 +48,7 @@
 # root, so the floor is 4968.
 # Then round 3 of the trial gaps (check-pr's --amend only for HEAD, task start with a broken branch rule,
 # doctor's git hooks line, a saved task's branch that is gone): 4977 not as root, so the floor is 4974.
-4974
+# Then round 4 of the trial gaps (check-pr's --amend only for a HEAD that is not pushed, pre-commit on a
+# protected branch with a broken branch rule, five sentences of the agent texts): 4986 not as root, so the
+# floor is 4983.
+4983
