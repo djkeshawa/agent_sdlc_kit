@@ -228,6 +228,15 @@ final class CliTests {
             started = false;
         }
         check("branch rule that is no regular expression: task start refuses in plain words", started);
+        boolean elsewhere = true;
+        Proc.run(repo, "git", "branch", "feature/PROJ-10-other");
+        for (String b : List.of("develop", "feature/PROJ-10-other")) {
+            Proc.run(repo, "git", "switch", "-q", b);
+            said.err.clear();
+            elsewhere &= w.tasks.start("PROJ-9/T1") == 1 && said.err.equals(List.of(broken)) && !Files.exists(current);
+        }
+        check("branch rule that is no regular expression: task start on a protected branch, or one that does not name the story, refuses in the same plain words", elsewhere);
+        Proc.run(repo, "git", "switch", "-q", "bugfix/PROJ-9-meter-wrap");
         check("branch rule that is no regular expression: the rule takes no branch, and its refusal is the plain sentence", !BranchRule.ok("bugfix/PROJ-9-x")
                 && BranchRule.problem("bugfix/PROJ-9-x").equals(broken));
         Files.writeString(current, TASK);

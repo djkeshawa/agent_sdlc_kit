@@ -208,6 +208,10 @@ public final class Tasks {
         String story = storyOf(taskKey);
         if (story == null) throw new UsageException(taskKey + " is not a task of any story here. Run: java .agent/Sdlc.java tasks create <STORY>");
         String branch = Git.branch();
+        if (!BranchRule.compiles()) {
+            w.console.err(BranchRule.broken());
+            return 1;
+        }
         if (Ctx.cfg.isProtectedBranch(branch) || !names(branch, story)) {
             List<String> names = BranchRule.names(story);
             w.console.err(names.isEmpty() ? "Switch to the story's branch first. Its name contains " + story + " and matches git.branchPattern " + BranchRule.pattern() + "."
