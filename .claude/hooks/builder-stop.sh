@@ -21,7 +21,7 @@ if [ -z "$top" ] || [ ! -f "$top/verify/run.sh" ]; then
   exit 1
 fi
 
-out=$(sh "$top/verify/run.sh" compile selftest 2>&1)
+out=$(LANG=${LANG:-C.UTF-8} sh "$top/verify/run.sh" compile selftest 2>&1)
 rc=$?
 
 if [ "$rc" -eq 0 ]; then exit 0; fi
