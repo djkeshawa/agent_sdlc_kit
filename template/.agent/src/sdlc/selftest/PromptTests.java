@@ -98,7 +98,8 @@ final class PromptTests {
                     "Going on: start **designer**. If it reports open questions, pass them to the person word for word and stop. When the person has answered, start **designer** again with every"
                             + " answer in their words, a \"your call\" too: an answered question is settled, never ask it again. Once it has published, stop: a tech lead must approve."),
             List.of(".github/agents/orchestrator.agent.md", "open questions of the designers a person's review starts go the same way as the designer's in step 2",
-                    "If a scenario changes too, start **qe-designer** after it, with the same words. Open questions of either: as in step 2."),
+                    "If a scenario changes too, start **qe-designer** after it, with the same words. If either reports open questions: pass them to the person word for word"
+                            + " and stop, as in step 2. When the person has answered, start that same agent again with the answers."),
             List.of(".github/agents/orchestrator.agent.md", "a commit subject the commit rule refuses is handled as check-pr says",
                     "never rewrite history, note it in the pull request's body. For a subject that `git.commitPattern` refuses, do what `check-pr` says."),
             List.of(".github/agents/orchestrator.agent.md", "a bug's branch may be bugfix/", "(or switch to it); a bug may use `bugfix/<STORY>-<slug>`."),
@@ -110,7 +111,8 @@ final class PromptTests {
                     "On a protected branch (`git.protectedBranches` in .agent/sdlc.yml) first make a branch from the base (`delivery.baseBranch`): `git fetch origin`,"
                             + " then `git switch -c chore/<KEY>-project-profile origin/<base>`"),
             List.of(".github/agents/analyst.agent.md", "with no base branch on origin the analyst stops, and a person sets it",
-                    "If origin has no branch `<base>`, stop and say so: a person sets `delivery.baseBranch` in .agent/sdlc.yml."),
+                    "If origin has no branch `<base>`, stop and say so: a person sets `delivery.baseBranch` in .agent/sdlc.yml to the branch pull requests go to,"
+                            + " or pushes that branch if it is only local."),
             List.of(".github/agents/analyst.agent.md", "a branch the profile names comes from the repository and sdlc.yml",
                     "Name a branch (the base, the default) only if `git branch -a` lists it; the base is `delivery.baseBranch` in .agent/sdlc.yml. Never guess one."),
             List.of(".github/agents/analyst.agent.md", "the analyst commits the profile and its catalog draft without being asked, and does not push",
