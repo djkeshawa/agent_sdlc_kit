@@ -89,8 +89,9 @@ final class PromptTests {
             List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
             List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
                     "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + TEST_DESIGN_GATE),
-            List.of(".github/agents/orchestrator.agent.md", "a draft's question a person answered is passed on and never asked again",
-                    "A question of a draft that a person answered, also with \"your call\", is settled: pass it on with their words and never ask it again."),
+            List.of(".github/agents/orchestrator.agent.md", "the designer's open questions go to the person, its answers back to the designer, and are never asked again",
+                    "Going on: start **designer**. If it reports open questions, pass them to the person word for word and stop; then start **designer** again with every"
+                            + " answer in their words, a \"your call\" too: an answered question is settled, never ask it again. Once it has published, stop: a tech lead must approve."),
             List.of(".github/agents/orchestrator.agent.md", "a bug's branch may be bugfix/", "(or switch to it); a bug may use `bugfix/<STORY>-<slug>`."),
             List.of(".github/agents/orchestrator.agent.md", "a changed page counts as approved only by the check's passing answer",
                     "(and `test-design`, if it was published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval."),
