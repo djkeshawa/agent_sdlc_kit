@@ -55,4 +55,7 @@
 # single-branch clone, in CI and when git branch -r fails): 4989 not as root, so the floor is 4986.
 # Then 5 of the one-page gate's base (a proof measured against another base than the gate's, a base
 # variable that names no branch at the gate, a replace ref over the base commit): 4991.
-4991
+# 2026-12-14, feat/next-improvements with the guard's rounds 4 to 6 (must-pass and refused entries of
+# each new rule) and the bug route (the one-page gate, its proof and its base): 5507 as root, so the
+# floor is 5507 (5510 not as root).
+5507
