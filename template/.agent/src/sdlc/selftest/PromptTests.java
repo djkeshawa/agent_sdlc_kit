@@ -39,7 +39,7 @@ final class PromptTests {
             "the agent stops when no person asked for a mandate, and names the ticket's commands", "If no person asked for a mandate, stop: a ticket takes /test-design KEY, /design KEY, /feature KEY.",
             "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
-    private static final String QUESTIONS = "What the ticket, an approved page or what the code does today answers is no question: follow it and write it under Assumed."
+    private static final String QUESTIONS = "A question that the ticket, an approved page or today's code already answers is no question: follow that answer and write it under Assumed."
             + " Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
             + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default."
             + " A default follows the ticket's examples and what the code does today: no new convention (sign, unit, format, name)."
