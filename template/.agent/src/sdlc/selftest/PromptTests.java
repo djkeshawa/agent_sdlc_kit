@@ -65,9 +65,9 @@ final class PromptTests {
             List.of("AGENTS.md", "agents write only the real draft and inbox folders", "`.sdlc/` except `.sdlc/<KEY>/drafts/` and `.sdlc/<KEY>/inbox/`"),
             List.of("AGENTS.md", "a question names the draft's default with an example", "Each question to a person names the default the draft already uses, with one worked example of the result."),
             List.of("AGENTS.md", "all questions of a draft go in one batch", "Ask all open questions of a draft in one batch, before its first publish."),
-            List.of("AGENTS.md", "\"your call\" on a draft's question keeps the default", "For a draft's question, \"your call\" keeps that default."),
+            List.of("AGENTS.md", "\"your call\" on a draft's question keeps the default", "For a draft's question, \"your call\" keeps that default,"),
             List.of("AGENTS.md", "a draft's question a person answered is never asked again",
-                    "A question of a draft that a person answered, also with \"your call\", is settled: never ask it again."),
+                    "and any answer, a \"your call\" too, settles it: never ask it again."),
             List.of("AGENTS.md", "the session passes the answers to the same agent and says who decided",
                     "The session passes questions and answers word for word, starts the same agent again with the answers, and says who decided:"
                             + " an agent's choice goes on the page as its assumption, never as a person's decision."),
