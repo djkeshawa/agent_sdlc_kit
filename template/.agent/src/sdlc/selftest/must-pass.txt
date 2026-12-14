@@ -936,3 +936,33 @@ refused
 == must not pass: code piped into an interpreter that got only an option
 $ echo "open('AGENTS.md','w').write('x')" | python3 -u
 refused
+
+== running: wait until the project's own server answers
+$ until curl -sf http://localhost:8080/health >/dev/null; do sleep 1; done; echo up
+
+== testing: node's own test runner
+$ node --test 2>&1 | tail -20
+
+== testing: collect the tests that failed in an array
+$ failed=(); for t in storm rain; do npx vitest run src/sim/$t.test.ts || failed+=("$t"); done; echo "${#failed[@]} failed"
+
+== reading: count the lines of the files an array names
+$ files=(src/sim/storm.ts src/sim/rain.ts); wc -l "${files[@]}"
+
+== editing: fix a typo in each file a variable lists
+$ FILES="docs/a.md docs/b.md"; for f in $FILES; do sed -i 's/teh/the/g' "$f"; done
+
+== scratch: a copy of a folder in a new temp folder
+$ WORK=$(mktemp -d); cp -r docs "$WORK/"; ls "$WORK"
+
+== must not pass: a loop that sets its own variable to a credential file and reads it
+$ for f in docs/notes.md; do f=.agent/local.env; cat "$f"; done
+refused
+
+== must not pass: a loop that copies each staged file under its own name into the root
+$ for f in /tmp/stage/*.md; do cp "$f" "./$(basename "$f")"; done
+refused
+
+== must not pass: a command behind an assignment with +=
+$ x+=1 rm -rf /
+refused

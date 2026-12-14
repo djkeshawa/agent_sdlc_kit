@@ -159,6 +159,7 @@ final class RunRules {
     // With no word of its own (options aside: python3 -u, node --, perl -w) the program reads its code from what is piped or
     // typed in. An option that only prints (--version, -h) does not.
     private boolean readsItsInput(String name, List<String> args) {
+        if (name.equals("node") && args.contains("--test")) return false; // node --test runs the project's test files
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
             if (shell.inputFile(a)) continue; // python3 <<'EOF', python3 <<< 'code', python3 < file: what is typed in, no word of its own
