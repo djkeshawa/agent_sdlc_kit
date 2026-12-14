@@ -143,14 +143,17 @@ final class HookTests {
             warned &= code == 0 && out.contains(warning);
         }
         check("hooks: the session's start warns when the git hooks of the clone are not the kit's" + (warned ? "" : " (said " + out.strip() + ")"), warned);
-        boolean quiet = true;
+        boolean quiet = true, doctor = true;
         for (String path : List.of(".githooks", "./.githooks", ".githooks/", repo.resolve(".githooks").toString())) {
             Proc.run(repo, "git", "config", "core.hooksPath", path);
             main(repo, "", "hook", "session-start", "--for", "claude");
             quiet &= code == 0 && out.contains("Rules: ") && !out.contains("git hooks are not active");
+            main(repo, "", "doctor");
+            doctor &= out.contains("\nOK    git hooks active\n");
         }
         check("hooks: the session's start has no warning when the kit's git hooks are active, also named ./.githooks or by the folder's full path"
                 + (quiet ? "" : " (said " + out.strip() + ")"), quiet);
+        check("hooks: doctor says OK for git hooks active, also with core.hooksPath ./.githooks, .githooks/ or the folder's full path", doctor);
         Proc.run(repo, "git", "config", "core.hooksPath", ".githooks");
     }
 
