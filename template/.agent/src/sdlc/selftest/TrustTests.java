@@ -439,9 +439,33 @@ final class TrustTests {
         commit(repo, "feat(PROJ-25): the kit's usual form");
         Ctx.init(repo);
         String bad = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
-        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("Reword the last one with git commit --amend, to match ^\\[PROJ-[0-9]+\\] .{5,}, if it is not pushed."
-                + " For an older or a pushed commit ask a person: rewording it rewrites history")
-                && !bad.contains("refund endpoint"));
+        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("[feat(PROJ-25): the kit's usual form]. The newest commit (HEAD) is one of them:"
+                + " if it is not pushed, reword it with git commit --amend, to match ^\\[PROJ-[0-9]+\\] .{5,}.")
+                && !bad.contains("refund endpoint") && !bad.contains("Change no"));
+        amendOnlyHead(repo);
+    }
+
+    // git commit --amend changes only HEAD: it is advised only when HEAD is one of the subjects the rule refuses.
+    private static void amendOnlyHead(Path repo) throws IOException {
+        git(repo, "switch", "-q", "-c", "feature/PROJ-26-amend", "origin/main");
+        write(repo, ".agent/sdlc.yml", STRICT);
+        write(repo, "src/main/java/A.java", "class A { int q; }\n");
+        write(repo, "src/test/java/QTest.java", "class QTest {}\n");
+        commit(repo, "notes without format");
+        write(repo, "src/main/java/A.java", "class A { int r; }\n");
+        commit(repo, "feat(PROJ-26): a good subject here");
+        Ctx.init(repo);
+        String older = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD good and an older subject bad, check-pr advises no --amend and says to stop and tell a person", older.equals(
+                "1 of 2 commit subjects do not follow the format: [notes without format]. Change no commit: stop and tell a person that this check stays red until they"
+                + " reword them or change git.commitPattern."));
+        write(repo, "src/main/java/A.java", "class A { int s; }\n");
+        commit(repo, "wip");
+        String both = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD bad too, --amend is advised for HEAD only, and no other commit is changed", both.equals(
+                "2 of 3 commit subjects do not follow the format: [wip, notes without format]. The newest commit (HEAD) is one of them: if it is not pushed,"
+                + " reword it with git commit --amend, like feat(PROJ-123): add refund endpoint. Change no other commit: stop and tell a person that this check stays red"
+                + " until they reword the others or change git.commitPattern."));
     }
 
     private static void declaredStory(Path repo) throws IOException {

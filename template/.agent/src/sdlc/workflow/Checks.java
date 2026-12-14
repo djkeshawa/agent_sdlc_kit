@@ -127,10 +127,14 @@ public final class Checks {
         String brokenRule = commitRuleBroken();
         List<String> bad = brokenRule != null ? List.of() : subjects.stream().filter(s -> !s.matches(pattern) && !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
         String example = "feat(" + (Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0)) + "-123): add refund endpoint";
+        // --amend changes only HEAD: it is advised only when HEAD itself, and no merge, is one of them. Rewording any other commit rewrites history.
+        boolean headBad = !bad.isEmpty() && !Git.refExists("HEAD^2") && bad.contains(Proc.run(Ctx.root, "git", "log", "-1", "--format=%s", "HEAD").out().trim());
+        String amend = headBad ? " The newest commit (HEAD) is one of them: if it is not pushed, reword it with git commit --amend, "
+                + (example.matches(pattern) ? "like " + example : "to match " + pattern) + "." : "";
+        String others = !headBad || bad.size() > 1 ? " Change no " + (headBad ? "other " : "") + "commit: stop and tell a person that this check stays red until they reword "
+                + (headBad ? "the others" : "them") + " or change git.commitPattern." : "";
         check(brokenRule == null && bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", brokenRule != null ? brokenRule
-                : bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad
-                + ". Reword the last one with git commit --amend, " + (example.matches(pattern) ? "like " + example : "to match " + pattern)
-                + ", if it is not pushed. For an older or a pushed commit ask a person: rewording it rewrites history", passes, fails);
+                : bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad + "." + amend + others, passes, fails);
         List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
         List<String> everyChange = Git.changed(base + "...HEAD");
         // A name a reader of lines cuts in two (git without -z, a message, a list) is never judged by the rules below: it fails here.

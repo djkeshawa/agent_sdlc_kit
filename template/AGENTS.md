@@ -71,7 +71,8 @@ request for approval unless that is the job. It reports the rest to its starter.
    sub-tasks), `task start`.
 4. A rule that commits already on the branch do not meet (a line every commit message must end
    with): follow it from the next commit. Never rewrite those commits or rebuild them on a new
-   branch, and do not ask a person to. Name them in the pull request's body.
+   branch, and do not ask a person to. Name them in the pull request's body. For a subject that
+   `git.commitPattern` refuses, do what `check-pr` says.
 
 ## Hard rules
 - Code edits only after `java .agent/Sdlc.java task start <TASK>`, only inside the task's scope,
