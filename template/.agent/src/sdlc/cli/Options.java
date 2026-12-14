@@ -46,14 +46,18 @@ public final class Options {
 
     private static final Map<String, String> OTHER_NAMES = Map.of("analyze", "analyse", "mistakes", "retro");
 
-    // Refuses an option the form does not read, an option written as --name=value, and a word after a flag (it is not read).
-    // check answers a word after its flags itself, in words of its own.
+    // Refuses an option the form does not read, an option written as --name=value, a word after a flag (it is not read), and an
+    // option written with one dash or with a dash a page or a chat put in place of the two. check answers a word after its flags
+    // itself, in words of its own, unless that word is such an option.
     public static void check(String[] a) {
         String form = form(a);
         if (form == null) return;
         Map<String, Boolean> known = of(form);
         for (int i = 1; i < a.length; i++) {
-            if (!a[i].startsWith("--")) continue;
+            if (!a[i].startsWith("--")) {
+                misdashed(form, known, a[i]);
+                continue;
+            }
             String word = a[i];
             int eq = word.indexOf('=');
             String name = eq < 0 ? word : word.substring(0, eq);
@@ -67,12 +71,36 @@ public final class Options {
                         : word + " is not read: " + name + " takes no value. Write " + name + " alone.");
             }
             if (i + 1 < a.length && !a[i + 1].startsWith("--")) {
+                if (!takesValue && dashes(a[i + 1]) > 0) continue;
                 if (!takesValue && !form.equals("check")) {
                     throw new UsageException(name + " takes no value, so `" + a[i + 1] + "` after it is not read. Put `" + a[i + 1] + "` before " + name + ", or leave it out.");
                 }
                 i++;
             }
         }
+    }
+
+    // A word written like an option, but with one dash or with dashes that are not plain ones: -h, -require-approval, or an en dash before base.
+    private static void misdashed(String form, Map<String, Boolean> known, String word) {
+        int n = dashes(word);
+        if (n == 0) return;
+        String rest = word.substring(n);
+        String name = "--" + (rest.indexOf('=') < 0 ? rest : rest.substring(0, rest.indexOf('=')));
+        String pasted = word.substring(0, n).chars().allMatch(c -> c == '-') ? "" : ": its dash is not a plain one (a page or a chat may have changed it)";
+        String shown = "`" + sdlc.util.SafeOut.oneLine(word) + "`";
+        if (known.containsKey(name)) {
+            throw new UsageException(shown + " is not read, so nothing ran" + pasted + ". Options are written with two plain dashes: " + name + ".");
+        }
+        throw new UsageException(shown + " is not an option of `" + form + "`, so nothing ran" + pasted + ". Options are written with two plain dashes. "
+                + (known.isEmpty() ? "It takes no options." : "Its options: " + String.join(", ", known.keySet()) + "."));
+    }
+
+    // The length of the dashes a word written like an option starts with, a letter after them; 0 for a value such as -, -1 or --base.
+    private static int dashes(String word) {
+        if (word.startsWith("--")) return 0;
+        int n = 0;
+        while (n < word.length() && "-\u2010\u2011\u2012\u2013\u2014\u2015\u2212".indexOf(word.charAt(n)) >= 0) n++;
+        return n > 0 && n < word.length() && Character.isLetter(word.codePointAt(n)) ? n : 0;
     }
 
     // The form the table names for these words: the command and its first word, else the command alone; null when it names neither.

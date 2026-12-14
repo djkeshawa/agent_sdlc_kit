@@ -73,6 +73,21 @@ final class OptionsTests {
         check("options: `task finish --help` closes no task, with one line and exit 3", code == 3 && out.isEmpty() && err.lines().count() == 1
                 && err.strip().equals("--help is not an option of `task finish`, so nothing ran. It takes no options.")
                 && Files.readString(current).equals(TASK) && Files.readString(state).equals(STATE));
+        main(repo, "task", "finish", "-h");
+        check("options: `task finish -h` closes no task, with one line and exit 3", code == 3 && out.isEmpty() && err.lines().count() == 1
+                && err.strip().equals("`-h` is not an option of `task finish`, so nothing ran. Options are written with two plain dashes. It takes no options.")
+                && Files.readString(current).equals(TASK) && Files.readString(state).equals(STATE));
+        main(repo, "check", "--mandate", "X", "--base", "main", "--no-run", "-require-approval");
+        check("options: check with -require-approval after a flag runs nothing and names --require-approval", code == 3 && out.isEmpty() && err.lines().count() == 1
+                && err.strip().equals("`-require-approval` is not read, so nothing ran. Options are written with two plain dashes: --require-approval."));
+        for (String dash : List.of("\u2013", "\u2014", "\u2212", "\u2014\u2014")) {
+            main(repo, "check", "--mandate", "X", "--base", "main", "--no-run", dash + "require-approval");
+            check("options: check with " + dash + "require-approval pasted from a page runs nothing and says the dash is not a plain one", code == 3 && out.isEmpty()
+                    && err.lines().count() == 1 && err.strip().equals("`" + dash + "require-approval` is not read, so nothing ran: its dash is not a plain one"
+                    + " (a page or a chat may have changed it). Options are written with two plain dashes: --require-approval."));
+        }
+        main(repo, "mandate", "list", "-a\nb");
+        check("options: a word with a line break in it is refused on one line", code == 3 && err.lines().count() == 1 && err.startsWith("`-a?b` is not an option of `mandate list`"));
         main(repo, "check", "--mandate", "X", "--require-aproval");
         check("options: a misspelt --require-approval is refused with exit 3, naming the right spelling", code == 3 && out.isEmpty()
                 && err.startsWith("--require-aproval is not an option of `check`, so nothing ran. Its options: --base, ") && err.contains(", --require-approval, "));
@@ -105,6 +120,26 @@ final class OptionsTests {
                 refusal("check", "--selftest-runner").startsWith("--selftest-runner is not an option of `check`"));
         check("options: a value that starts with one dash is a value", refusal("check", "--since", "-1", "--max", "3").isEmpty());
         check("options: an option may take a value that looks like a sub-command", refusal("check-pr", "--title", "fix(PROJ-9): start", "--story", "PROJ-9").isEmpty());
+        dashes();
+    }
+
+    // An option written with one dash, or with a dash a page or a chat put in place of the two, is refused; a value or a number that starts with one is not.
+    private static void dashes() {
+        check("options: -x after a flag of another form is refused for its dash, not as a value of the flag",
+                refusal("retro", "PROJ-9", "--comment", "-x").equals("`-x` is not an option of `retro`, so nothing ran. Options are written with two plain dashes. Its options: --comment."));
+        check("options: an en dash before a name check does not read lists check's options", refusal("check", "\u2013bogus").startsWith(
+                "`\u2013bogus` is not an option of `check`, so nothing ran: its dash is not a plain one (a page or a chat may have changed it)."
+                + " Options are written with two plain dashes. Its options: --base, "));
+        check("options: a figure dash, a horizontal bar and a hyphen before an en dash are refused as well", refusal("status", "\u2012x").startsWith("`\u2012x` is not an option")
+                && refusal("status", "\u2015x").startsWith("`\u2015x` is not an option") && refusal("selftest", "-\u2013quick").endsWith("two plain dashes: --quick."));
+        check("options: -name=value names the option with two plain dashes", refusal("check", "-base=main").equals("`-base=main` is not read, so nothing ran. Options are written with two plain dashes: --base."));
+        check("options: a bare dash, a number and a dash before no letter are not refused", refusal("status", "-").isEmpty() && refusal("status", "-1").isEmpty()
+                && refusal("status", "-0.5").isEmpty() && refusal("status", "\u2014").isEmpty() && refusal("status", "\u2013 note").isEmpty() && refusal("status", "-.x").isEmpty());
+        check("options: the value of an option may start with a dash of any kind", refusal("check", "--max", "-0.5", "--since", "-x").isEmpty()
+                && refusal("jira", "comment", "PROJ-9", "--text", "-fix").isEmpty() && refusal("jira", "comment", "PROJ-9", "--text", "\u2014 note").isEmpty()
+                && refusal("jira", "link", "PROJ-9", "https://x", "--title", "\u2014 note").isEmpty() && refusal("check-pr", "--title", "-x", "--story", "PROJ-9").isEmpty());
+        check("options: a form the table does not name takes a word with one dash as before", refusal("setup", "-h").isEmpty() && refusal("task", "-h").isEmpty()
+                && refusal("hook", "pre-tool-use", "-x").isEmpty() && refusal("git-hook", "pre-commit", "\u2014x").isEmpty());
     }
 
     // check-pr --pr-report and --landed keep their own sentences, and a form the table does not name keeps its usage line.
@@ -113,6 +148,12 @@ final class OptionsTests {
         check("options: check --pr-report --base keeps the report's own sentence", code == 3 && err.contains("--base does not go with --pr-report"));
         main(repo, "check", "--landed", "--runs", "2");
         check("options: check --landed --runs keeps the landed check's own sentence", code == 3 && err.contains("--runs does not go with --landed"));
+        main(repo, "check", "--pr-report", "yes");
+        check("options: a word after check's --pr-report keeps the report's own sentence", code == 3 && err.lines().count() == 1
+                && err.strip().equals("--pr-report takes no value, not 'yes'"));
+        main(repo, "check", "--strict-review", "x");
+        check("options: a word after check's --strict-review keeps check's own sentence", code == 3 && err.lines().count() == 1
+                && err.strip().equals("--strict-review takes no value and may be given once."));
         main(repo, "qa", "--bogus");
         check("options: a form the table does not name keeps its own usage line", code == 3 && err.lines().count() == 1 && err.startsWith("usage: ")
                 && err.contains("qa record [<STORY>] --file <report>"));
@@ -134,6 +175,10 @@ final class OptionsTests {
         String denied = code + out + err;
         withInput(repo, edit, "hook", "pre-tool-use", "--for", "claude", "--bogus");
         check("options: the guard refuses an edit with no task the same with an odd option", denied.equals(code + out + err) && out.contains("\"deny\""));
+        withInput(repo, read, "hook", "pre-tool-use", "--for", "claude", "-x", "\u2014y");
+        check("options: the guard lets a read through the same with a word of one dash or a pasted dash", allowed.equals(code + out + err));
+        withInput(repo, edit, "hook", "pre-tool-use", "--for", "claude", "-x", "\u2013y");
+        check("options: the guard refuses an edit with no task the same with a word of one dash or a pasted dash", denied.equals(code + out + err));
         main(repo, "hook", "session-start", "--for", "claude");
         String start = code + out + err;
         main(repo, "hook", "session-start", "--odd", "--for", "claude");
@@ -142,6 +187,12 @@ final class OptionsTests {
         String commit = code + out + err;
         main(repo, "git-hook", "pre-commit", "--odd");
         check("options: git-hook pre-commit answers the same with an odd word", commit.equals(code + out + err) && code == 0);
+        main(repo, "git-hook", "pre-commit", "-h", "\u2014x");
+        check("options: git-hook pre-commit answers the same with a word of one dash or a pasted dash", commit.equals(code + out + err) && code == 0);
+        main(repo, "hook", "session-start", "-h", "\u2013for", "claude");
+        String dashed = code + out + err;
+        main(repo, "hook", "session-start", "--for", "copilot");
+        check("options: hook session-start reads a word of one dash or a pasted dash as before, as no option", dashed.equals(code + out + err));
     }
 
     // Each option the usage text names is read by its form, and each option of the table is in the usage text under its form.
