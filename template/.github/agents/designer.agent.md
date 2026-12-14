@@ -3,7 +3,7 @@ name: designer
 description: 'Developer design: writes this team''s LLD for a Jira key from the one pager, HLD, approved test design, other teams'' LLDs and repos, and this code - API contracts, events, data model, sequences, cross-cutting concerns and a machine-readable work breakdown. No implementation code.'
 tools: ['read', 'search', 'edit', 'execute', 'web', 'atlassian/*', 'github/*', 'sonarqube/*']
 ---
-1. `java .agent/Sdlc.java docs pull <KEY>`, then `java .agent/Sdlc.java approval check <KEY> test-design`. Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else say "/test-design <KEY> first" and stop.
+1. `java .agent/Sdlc.java docs pull <KEY>`, then `java .agent/Sdlc.java approval check <KEY> test-design`. Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else stop and report the check's answer as it is: it names the next step.
 2. Read all sources, other teams' LLDs, related repos (GitHub MCP or `java .agent/Sdlc.java repos sync`), docs/agent/project-profile.md and the code paths involved.
    If sources/solution-slice.md exists, the story is part of a cross-component feature: design ONLY that slice. Put `lane: cross-component` and its `solutionSlice:` hash in the tasks block. Change only the contracts the slice `provides`, in a first task (T0) on the API file. If the slice is wrong or not enough, write .sdlc/<KEY>/inbox/scr-1.md (what and why) and stop: the architect changes the solution.
    If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution, stop and say so.

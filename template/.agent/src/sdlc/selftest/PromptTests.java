@@ -42,10 +42,10 @@ final class PromptTests {
     private static final String QUESTIONS = "What the ticket, an approved page or the existing output answers is no question: follow it and write it under Assumed."
             + " Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
             + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default";
-    // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start.
-    private static String testDesignGate(String key) {
-        return "Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else say \"/test-design " + key + " first\" and stop.";
-    }
+    // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start. A refusal is passed on
+    // as the check gives it: it names the next step (draft the test design, or the line the approver posts).
+    private static final String TEST_DESIGN_GATE = "Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`."
+            + " Else stop and report the check's answer as it is: it names the next step.";
 
     private static final String OVERVIEW = "## Overview for the approver - Decided by a person: D-01 {the decision} - \"{their words}\" ({who}, {date})"
             + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option} - Still open:";
@@ -74,10 +74,10 @@ final class PromptTests {
             List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
             List.of(".github/agents/designer.agent.md", "a second run goes on from the draft", "from .agent/templates/lld.md. If the draft file exists, go on from it."),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
-                    "`java .agent/Sdlc.java approval check <KEY> test-design`. " + testDesignGate("<KEY>")),
+                    "`java .agent/Sdlc.java approval check <KEY> test-design`. " + TEST_DESIGN_GATE),
             List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
             List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
-                    "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + testDesignGate("<STORY>")),
+                    "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + TEST_DESIGN_GATE),
             List.of(".github/agents/orchestrator.agent.md", "a bug's branch may be bugfix/", "(or switch to it); a bug may use `bugfix/<STORY>-<slug>`."),
             List.of(".github/agents/orchestrator.agent.md", "tasks create refuses an unapproved test design while its gate is required",
                     "`java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required,"),
@@ -156,7 +156,7 @@ final class PromptTests {
         String design = read(repo.resolve(".claude/commands/design.md"));
         String designCodex = read(repo.resolve(".agents/skills/design/SKILL.md"));
         String gate = "Before you start the designer, run `java .agent/Sdlc.java approval check <KEY> test-design` for the key the user named. "
-                + testDesignGate("<KEY>").replace(" and stop.", " and stop: do not start the designer.");
+                + TEST_DESIGN_GATE + " Do not start the designer.";
         check("prompts: /design checks the test design's approval before it starts the designer, for Claude Code and Codex",
                 design.contains(gate) && designCodex.contains(gate) && !read(repo.resolve(".claude/commands/test-design.md")).contains("approval check"));
         check("prompts: read top to bottom, /design names the key and the check before the designer, for Claude Code and Codex",

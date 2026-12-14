@@ -349,7 +349,7 @@ public final class AgentTools {
     // The designer stops at once without an approved test design: the command checks it before it starts one.
     private static String before(String agent) {
         return agent.equals("designer") ? "Before you start the designer, run `java .agent/Sdlc.java approval check <KEY> test-design` for the key the user named. Go on only if its answer starts"
-                + " with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else say \"/test-design <KEY> first\" and stop: do not start the designer.\n" : "";
+                + " with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else stop and report the check's answer as it is: it names the next step. Do not start the designer.\n" : "";
     }
 
     private static String generated() {

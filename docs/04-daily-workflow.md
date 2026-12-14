@@ -43,7 +43,8 @@ sdlc approval check PAY-9 test-design
 ## 2. Developer: the LLD
 
 `/design PAY-9`. While the test design is not approved (and `gates.testDesign` is not `optional`
-or `off`), it says `/test-design PAY-9 first` and stops. Else the designer agent pulls the sources
+or `off`), it stops and reports the answer of `approval check` as it is: that answer names the next
+step (draft the test design, or the line the approver posts). Else the designer agent pulls the sources
 again (now with the approved test design), reads other teams' LLDs and repositories, `docs/agent/project-profile.md` and the code,
 and writes `.sdlc/PAY-9/drafts/lld.md` from `.agent/templates/lld.md`. Section 9 is the work
 breakdown the tool turns into Jira sub-tasks:
