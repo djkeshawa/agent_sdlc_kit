@@ -13,12 +13,20 @@ import sdlc.util.SafeOut;
 import sdlc.util.ShellWords;
 
 final class WriteRules {
-    private static final Set<String> WRITERS = Set.of("rm", "rmdir", "mv", "tee", "truncate", "touch", "chmod", "ln", "unlink", "shred",
+    private static final Set<String> WRITERS = Set.of("rm", "rmdir", "mv", "tee", "truncate", "touch", "chmod", "ln", "unlink", "shred", "install",
             "set-content", "add-content", "out-file", "remove-item", "move-item", "new-item", "rename-item", "clear-content",
             "del", "erase", "move", "rename", "ren", "rd", "sc", "ac", "ri", "mi", "ni");
     private static final Set<String> REMOVERS = Set.of("rm", "remove-item", "ri", "rd", "rmdir", "del");
+    // Programs that make or fill each file they name, and programs whose last operand is the file or folder they write to.
+    private static final Set<String> MAKERS = Set.of("tee", "touch", "truncate", "set-content", "add-content", "out-file", "new-item", "sc", "ac", "ni");
+    private static final Set<String> TO_THE_LAST = Set.of("mv", "ln", "install", "move", "move-item", "mi");
+    private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]?>>?$|^&>$");
+    private static final Set<String> NO_FILE = Set.of("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "nul");
 
     private final Guard g;
+    // Set by ShellRules for the command it checks: the files its input redirects name (cp a b < c: c). Such a word is no
+    // operand of the command, so it is not what a copy writes to.
+    Set<String> inputFiles = Set.of();
 
     WriteRules(Guard g) {
         this.g = g;
@@ -31,8 +39,32 @@ final class WriteRules {
         for (int i = 0; i < raw.size() - 1; i++) {
             if (raw.get(i).matches("^[0-9]?>>?$|^&>$")) targets.add(raw.get(i + 1));
         }
+        List<String> made = new ArrayList<>(targets); // what the shell itself writes: asked below whether it lies outside the repository
+        List<String> operands = operands(args);
         if (WRITERS.contains(name)) targets.addAll(args.stream().filter(a -> !a.startsWith("-")).toList());
-        if (ShellRules.COPIERS.contains(name) && !args.isEmpty()) targets.add(args.get(args.size() - 1));
+        if (ShellRules.COPIERS.contains(name) || TO_THE_LAST.contains(name)) {
+            // cp a b 2>/dev/null, cp a b -v, cp a b < c all write b: the redirect, the option and the input file are no operand.
+            // cp a b # note writes b too where # starts a comment, and writes "note" where it does not: both are checked.
+            List<String> to = new ArrayList<>(destinations(args));
+            int comment = 0;
+            while (comment < args.size() && !args.get(comment).startsWith("#")) comment++;
+            if (comment < args.size()) to.addAll(destinations(args.subList(0, comment)));
+            targets.addAll(to);
+            made.addAll(to);
+        }
+        if (MAKERS.contains(name)) {
+            made.addAll(operands);
+            // tee ~/x < ~/x: the word stands twice, so one of the two is a file the command makes
+            for (String in : inputFiles) if (java.util.Collections.frequency(args, in) > 1) made.add(in);
+        }
+        targets.replaceAll(ShellRules::expandHome);
+        for (String t : made) {
+            String to = ShellRules.expandHome(t);
+            if (to.isBlank() || to.contains("$") || to.contains("`") || FileRules.isGlob(to) || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) continue;
+            if (g.files.writeTargets(to).stream().allMatch(rel -> rel.startsWith("..")) && !belowTemp(to)) {
+                return Decision.deny("`" + SafeOut.oneLine(t) + "` is outside the repository. Write files in the project or in the session's scratch folder.");
+            }
+        }
         if ((name.equals("sed") || name.equals("perl")) && args.stream().anyMatch(a -> a.startsWith("-i") || a.equals("--in-place"))) {
             targets.addAll(args.stream().filter(a -> !a.startsWith("-")).toList());
         }
@@ -66,6 +98,59 @@ final class WriteRules {
             }
         }
         return null;
+    }
+
+    // The words of a command that are no option, no redirect sign and no file a redirect names.
+    private List<String> operands(List<String> args) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (REDIRECT.matcher(a).matches()) i++;
+            else if (!a.startsWith("-") && !inputFiles.contains(a)) out.add(a);
+        }
+        return out;
+    }
+
+    // What a copy writes to. The folder an option names (cp -t DIR a b, cp --target-directory=DIR a, Copy-Item a -Destination
+    // DIR), or else the last operand. Where a group of short options holds a t (cp -vt DIR a, install -ostaff a b) the guard
+    // cannot tell which of the two it is, so both are returned.
+    private List<String> destinations(List<String> args) {
+        List<String> perhaps = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (a.startsWith("--target-directory=")) return List.of(a.substring("--target-directory=".length()));
+            if ((a.equals("-t") || a.equals("--target-directory") || a.equalsIgnoreCase("-destination")) && i + 1 < args.size()) return List.of(args.get(i + 1));
+            if (a.startsWith("--") || !a.matches("^-[a-zA-Z]*t.*$")) continue;
+            String rest = a.substring(a.indexOf('t') + 1);
+            if (!rest.isEmpty()) perhaps.add(rest);
+            else if (i + 1 < args.size()) perhaps.add(args.get(i + 1));
+        }
+        List<String> operands = operands(args);
+        if (operands.size() > 1 || !perhaps.isEmpty() && !operands.isEmpty()) perhaps.add(operands.get(operands.size() - 1));
+        // cp a b < b: a word that is also the file of an input redirect may still be the operand, so it is checked as well
+        for (String a : args) if (inputFiles.contains(a)) perhaps.add(a);
+        return perhaps;
+    }
+
+    // Below the system's temp folder, by the real path: build logs and the agent's scratch folder lie there.
+    private boolean belowTemp(String word) {
+        try {
+            Path p = Path.of(word.replace('\\', '/'));
+            Path abs = (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
+            Path existing = abs;
+            while (existing != null && !Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
+            if (existing == null) return false;
+            Path real = existing.toRealPath().resolve(existing.relativize(abs)).normalize();
+            for (String t : List.of("/tmp", "/var/tmp", "/dev/shm", System.getProperty("java.io.tmpdir"))) {
+                Path temp = Path.of(t);
+                if (!Files.isDirectory(temp)) continue;
+                temp = temp.toRealPath();
+                if (real.startsWith(temp) && !real.equals(temp)) return true;
+            }
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+        return false;
     }
 
     Decision patchOrArchive(ShellCommand c) {

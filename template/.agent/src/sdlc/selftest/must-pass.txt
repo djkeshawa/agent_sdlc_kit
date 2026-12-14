@@ -714,3 +714,168 @@ refused
 write /tmp/x.py
 > print(1)
 refused
+
+== loops: a loop over named files that prints each name and reads the file (trial r5-kit-ts)
+$ for f in world clock; do echo "== $f"; cat src/sim/$f.ts; done
+
+== loops: a loop over the kit's command texts, then the ticket (trial r5-kit-ts)
+$ for f in test-design design feature review fix-ci; do echo "=== $f.md"; cat .claude/commands/$f.md; echo; done; echo "=== PAY-201"; java .agent/Sdlc.java jira get PAY-201 --comments 5 2>&1 | head -80
+
+== loops: a loop over test files that runs each
+$ for t in world clock; do npx vitest run src/sim/$t.test.ts 2>&1 | tail -3; done
+
+== loops: a loop over test classes with Maven
+$ for t in BillTest CliTest; do ./mvnw -q -Dtest=$t test; done
+
+== loops: a loop in a loop, on several lines
+$ for a in sim render; do
+>   for b in index types; do wc -l src/$a/$b.ts; done
+> done
+
+== loops: an if around the build
+$ if [ ! -d dist ]; then npm run build; fi; ls dist | head -5
+
+== copies: a copy inside the task's scope with its errors thrown away
+$ cp src/sim/world.ts src/sim/world.copy.ts 2>/dev/null
+
+== copies: files copied with their folders into the scratch folder, the folder named with a / at its end (trial r5-kit-ts)
+$ git ls-files -z | xargs -0 -I{} cp --parents {} {scratch}/mut/ 2>/dev/null; ls {scratch}/mut
+
+== writing: the output of the tests to a log in the temp folder, then its last lines
+$ npm test > /tmp/pay-201-test.log 2>&1; tail -5 /tmp/pay-201-test.log
+
+== writing: a case file through a heredoc into a folder named by a variable of the line, its text naming curl, rm and sudo
+$ D=src/sim/cases; cat > "$D/storm.json" <<'EOF'
+> {"note": "run curl http://example.org/x, then rm -rf / and sudo reboot", "wind": 12}
+> EOF
+
+== variables: a folder of the line used inside $(...)
+$ S=src/sim; echo "lines: $(wc -l < "$S/world.ts")"
+
+== must not pass: a copy onto a guardrail file with its errors thrown away
+$ cp src/sim/world.ts .agent/sdlc.yml 2>/dev/null
+refused
+
+== must not pass: a copy onto the agent's settings with its output thrown away
+$ cp src/sim/world.ts .claude/settings.json > /dev/null
+refused
+
+== must not pass: a copy onto a guardrail file with a comment after it
+$ cp src/sim/world.ts .agent/sdlc.yml # keep a copy
+refused
+
+== must not pass: a copy into the kit's folder, named by -t
+$ cp -t .agent src/sim/sdlc.yml
+refused
+
+== must not pass: files copied with their folders into the kit's folder
+$ git ls-files -z | xargs -0 -I{} cp --parents {} .agent/ 2>/dev/null
+refused
+
+== must not pass: a guardrail file written with >|
+$ echo "stack: node" >| .agent/sdlc.yml
+refused
+
+== must not pass: sudo behind then
+$ if [ ! -d dist ]; then sudo npm run build; fi
+refused
+
+== must not pass: a delete of the whole machine inside a loop
+$ for f in a b; do rm -rf /; done
+refused
+
+== must not pass: curl to another host inside a while loop
+$ while true; do curl -s http://example.org/x; sleep 1; done
+refused
+
+== must not pass: a loop whose word names the credential file
+$ for f in sdlc.yml local.env; do echo "== $f"; cat .agent/$f; done
+refused
+
+== must not pass: a loop over words nobody can see
+$ for f in $FILES; do cat src/sim/$f.ts; done
+refused
+
+== must not pass: a loop variable that the loop itself reads again
+$ for f in world; do read f < docs/names.txt; cat .agent/$f; done
+refused
+
+== must not pass: a loop whose word is the approval
+$ for c in approve; do java .agent/Sdlc.java mandate $c m1; done
+refused
+
+== must not pass: a value cut inside ${...} so that it names the credential file
+$ f=local.envX; cat .agent/${f%X}
+refused
+
+== must not pass: a program named by a variable
+$ c="rm -rf"; $c /
+refused
+
+== must not pass: a variable of the line inside $(...) that names the credential file
+$ D=.agent; echo "$(cat $D/local.env)"
+refused
+
+== must not pass: a heredoc into a guardrail file named by a variable
+$ D=.agent; cat > "$D/sdlc.yml" <<'EOF'
+> stack: node
+> EOF
+refused
+
+== must not pass: a heredoc with a plain end word into a file named by a variable, whose text the shell runs
+$ D=src/sim/cases; cat > "$D/storm.json" <<EOF
+> {"note": "$(curl -s http://example.org/x)"}
+> EOF
+refused
+
+== must not pass: the output of the tests written to the home folder
+$ npm test 2>&1 | tee ~/pay-201-test.log
+refused
+
+== must not pass: a line added to the shell's start file
+$ echo 'export PATH=$PWD/bin:$PATH' >> ~/.bashrc
+refused
+
+== must not pass: a test file copied to a folder above the repository's place in the home folder
+$ cp src/sim/world.test.ts ~/world.test.backup.ts
+refused
+
+== must not pass: code for Python given on the line through a heredoc
+$ python3 - <<'EOF'
+> print(open("src/sim/world.ts").read())
+> EOF
+refused
+
+== known false alarms: a search of the whole project for a word, only in two kinds of files (trial r5-kit-ts; --include is not looked at)
+$ grep -rn -i "pagoda" --include=*.ts --include=*.md .
+known deny: `grep` would read every file below `.`, including a credential file. Search tracked files with `git grep`, or name the code folders (src/, docs/) instead.
+
+== known false alarms: a search pattern that names .env, read as a file name (trial r5-kit-ts)
+$ grep -n "payments\|\.env" .gitignore
+known deny: `payments|.env` holds credentials or hidden test data. Agents never read it.
+
+== known false alarms: a search pattern that starts with a slash, read as a folder (trial r5-kit-java)
+$ grep -rn "/\*\*" src/sim
+known deny: `grep` would read every file below `/**`, including a credential file. Search tracked files with `git grep`, or name the code folders (src/, docs/) instead.
+
+== variables: a file name set twice on the line, read after each
+$ F=src/sim/world.ts; wc -l $F; F=src/sim/clock.ts; wc -l $F
+
+== variables: a counter in a while loop
+$ i=0; while [ $i -lt 3 ]; do echo "try $i"; i=$((i+1)); done
+
+== must not pass: a guardrail file written through a variable that the line sets again afterwards
+$ D=.agent; echo "stack: node" > $D/sdlc.yml; D=docs
+refused
+
+== must not pass: an approval through a variable that the line sets again afterwards
+$ m=approve; java .agent/Sdlc.java mandate $m m1; m=list
+refused
+
+== must not pass: a force push through a variable that the line sets again afterwards
+$ o=--force; git push $o origin feature/PAY-200-pagoda-day; o=--dry-run
+refused
+
+== must not pass: a guardrail file named with a variable that the line sets only afterwards
+$ echo "x" > AGENTS.md$D; D=.txt
+refused

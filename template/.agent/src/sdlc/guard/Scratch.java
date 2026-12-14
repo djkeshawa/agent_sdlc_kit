@@ -90,7 +90,7 @@ final class Scratch {
             why = "the file cannot be read";
         }
         return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word) + "` is in the scratch folder, and a script from there runs only when the guard can keep a copy of what runs: "
-                + why + ". Write the file in one command (or with the Write tool), then run it as the first command of the next line.");
+                + why + ". Write the file in one command (or with the Write tool). Then run it in a command of its own, with nothing before it on the line: no cd, no mkdir, no other command.");
     }
 
     // An output file among the script's words that is the script under another name (a link to it): the shell would open

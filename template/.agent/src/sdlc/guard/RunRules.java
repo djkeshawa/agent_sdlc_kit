@@ -144,10 +144,14 @@ final class RunRules {
         String name = c.name();
         if (name.equals("node") && c.args().size() == 2 && Set.of("-e", "-p", "--eval", "--print").contains(c.args().get(0)) && plainJs(c.args().get(1))) return Decision.allow();
         if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval") || a.startsWith("--eval=") || a.startsWith("--print="))) {
-            return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code."
-                    + " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it.");
+            return inline(name);
         }
         return null;
+    }
+
+    private static Decision inline(String name) {
+        return Decision.ask("`" + name + "` runs inline code the guard cannot check (it could write files outside the task or read secrets). Approve only if you read the code."
+                + " With Claude Code: write the code to a file in the session's scratch folder and run that file; the guard keeps a copy of it.");
     }
 
     // One line of JavaScript that can only compute and print: every name in it is on the list below, so it reaches no file, no
@@ -195,6 +199,7 @@ final class RunRules {
                     if (a.equals("-jar")) return null;
                     continue;
                 }
+                if (a.equals("-")) return inline(name); // python3 - <<'EOF': the code comes on the line itself
                 if (a.startsWith("-")) continue;
                 if (module) return null;
                 boolean runner = name.equals("deno") || name.equals("bun");
@@ -205,6 +210,7 @@ final class RunRules {
             }
             return null;
         }
+        if (cmd.endsWith("/")) return null; // a word that ends in / names a folder, and the shell runs no folder
         if (cmd.contains("/") || cmd.contains("\\")) {
             String path = ShellRules.expandHome(cmd).replace('\\', '/');
             boolean temp = path.startsWith("/tmp/") || path.startsWith("/var/tmp/") || path.startsWith("/dev/shm/")

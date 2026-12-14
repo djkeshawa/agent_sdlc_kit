@@ -408,6 +408,112 @@ final class JavaGuardTests {
         expect("PATH question does not hide a refusal", shell("PATH=/tmp/bin:$PATH cat .agent/local.env"), Decision.Kind.DENY);
         expect("proxy by variable asks", shell("HTTPS_PROXY=http://127.0.0.1:8888 java .agent/Sdlc.java status"), Decision.Kind.ASK);
 
+        // What a copy writes is its last operand or the folder an option names: not a redirect, an option, an input file or a comment.
+        expect("copy onto a guardrail file", shell("cp pom.xml .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect("the same with its errors thrown away", shell("cp pom.xml .agent/sdlc.yml 2>/dev/null"), Decision.Kind.DENY);
+        expect("the same with its output thrown away", shell("cp pom.xml .claude/settings.json > /dev/null"), Decision.Kind.DENY);
+        expect("the same with both thrown away", shell("cp pom.xml .agent/sdlc.yml &> /dev/null"), Decision.Kind.DENY);
+        expect("the same with an input file after it", shell("cp pom.xml .agent/sdlc.yml < /dev/null"), Decision.Kind.DENY);
+        expect("the same with a here string after it", shell("cp pom.xml .agent/sdlc.yml <<< x"), Decision.Kind.DENY);
+        expect("the same with an option after it", shell("cp pom.xml .agent/sdlc.yml -v"), Decision.Kind.DENY);
+        expect("the same with a comment after it", shell("cp pom.xml .agent/sdlc.yml # keep a copy"), Decision.Kind.DENY);
+        expect("the same with a word that only looks like a comment", shell("cp pom.xml .agent/sdlc.yml \"#note\""), Decision.Kind.DENY);
+        expect("the same with the target named again as an input file", shell("cp pom.xml .agent/sdlc.yml < .agent/sdlc.yml 3< README.md"), Decision.Kind.DENY);
+        expect("copy into the folder -t names", shell("cp -t .agent docs/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder -t names, in a group of options", shell("cp -vt .agent docs/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder --target-directory= names", shell("cp --target-directory=.agent docs/sdlc.yml"), Decision.Kind.DENY);
+        expect("install onto a guardrail file", shell("install -m 644 pom.xml .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect("move onto a guardrail file with its errors thrown away", shell("mv docs/a.md .agent/sdlc.yml 2>/dev/null"), Decision.Kind.DENY);
+        expect(">| writes the file", shell("echo x >| .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect(">& with a file writes the file", shell("echo x >& .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect("2>&1 and >&2 write no file", shell("echo x 2>&1 >&2"), Decision.Kind.ALLOW);
+
+        // A command behind a shell keyword is checked like any other.
+        expect("sudo behind then", shell("if true; then sudo ls; fi"), Decision.Kind.DENY);
+        expect("sudo behind if", shell("if sudo ls; then echo y; fi"), Decision.Kind.DENY);
+        expect("sudo behind elif", shell("if [ -f x ]; then :; elif sudo ls; then :; fi"), Decision.Kind.DENY);
+        expect("sudo behind else", shell("if [ -f x ]; then :; else sudo ls; fi"), Decision.Kind.DENY);
+        expect("sudo in braces", shell("{ sudo ls; }"), Decision.Kind.DENY);
+        expect("sudo behind !", shell("! sudo ls"), Decision.Kind.DENY);
+        expect("sudo in a function", shell("f() { sudo ls; }; f"), Decision.Kind.DENY);
+        expect("sudo in a function with the keyword", shell("function f { sudo ls; }; f"), Decision.Kind.DENY);
+        expect("sudo behind coproc", shell("coproc sudo ls"), Decision.Kind.DENY);
+        expect("a delete of / in a loop", shell("for f in a; do rm -rf /; done"), Decision.Kind.DENY);
+        expect("curl in a while loop asks", shell("while true; do curl http://example.org/x; done"), Decision.Kind.ASK);
+        expect("curl behind until asks", shell("until curl -s http://example.org/x; do sleep 1; done"), Decision.Kind.ASK);
+        expect("a secret read in braces", shell("{ cat .agent/local.env; } 2>/dev/null"), Decision.Kind.DENY);
+        expect("an if around ordinary commands", shell("if [ -d target ]; then echo built; else echo none; fi"), Decision.Kind.ALLOW);
+        expect("do, then and else as plain text", shell("echo do then else"), Decision.Kind.ALLOW);
+
+        // A loop over plain words is read once for each word, as the shell runs it.
+        expect("a loop over named files", shell("for f in a b; do echo \"== $f\"; cat docs/$f.md; done"), Decision.Kind.ALLOW);
+        expect("a loop on several lines", shell("for f in a b\ndo\n  cat docs/$f.md\ndone"), Decision.Kind.ALLOW);
+        expect("a loop in a loop", shell("for a in x y; do for b in 1 2; do cat docs/${a}$b.md; done; done"), Decision.Kind.ALLOW);
+        expect("the loop's value after the loop", shell("for f in a b; do cat docs/$f.md; done; cat docs/$f.txt"), Decision.Kind.ALLOW);
+        expect("a loop whose word names the secret", shell("for f in local.env; do cat .agent/$f; done"), Decision.Kind.DENY);
+        expect("a loop one of whose words names the secret", shell("for f in a local.env; do cat \".agent/$f\"; done"), Decision.Kind.DENY);
+        expect("a loop whose word is the program", shell("for c in sudo; do $c ls; done"), Decision.Kind.DENY);
+        expect("a loop whose word is the option", shell("for o in --force; do git push $o origin feature/PROJ-1-demo; done"), Decision.Kind.DENY);
+        expect("a loop whose word is the subcommand", shell("for c in approve; do java .agent/Sdlc.java mandate $c m1; done"), Decision.Kind.DENY);
+        expect("a loop over a variable's words asks", shell("for f in $LIST; do cat docs/$f.md; done"), Decision.Kind.ASK);
+        expect("a loop over a glob asks", shell("for f in docs/*; do cat $f.bak; done"), Decision.Kind.ASK);
+        expect("a loop over a word with a blank asks", shell("for f in a\\ b; do cat docs/$f; done"), Decision.Kind.ASK);
+        expect("a loop variable read again inside asks", shell("for f in a; do read f < README.md; cat .agent/$f; done"), Decision.Kind.ASK);
+        expect("a loop variable counted inside asks", shell("for f in 1 2; do ((f++)); cat .agent/x$f; done"), Decision.Kind.ASK);
+        expect("a loop variable taken away inside asks", shell("for f in a; do unset f; cat .agent/$f; done"), Decision.Kind.ASK);
+        check("a loop variable set by printf -v is not followed", shell("for f in a; do printf -v f %s local.env; cat .agent/$f; done").kind() != Decision.Kind.ALLOW);
+        check("a loop with IFS changed is not followed", shell("for f in docs:.agent/local.env; do IFS=:; cat $f; done").kind() != Decision.Kind.ALLOW);
+        expect("a loop with eval is not followed", shell("for f in a; do eval f=b; cat docs/$f.md; done"), Decision.Kind.ASK);
+        expect("two loops over the same name are not followed", shell("for f in a; do for f in b; do cat docs/$f.md; done; done"), Decision.Kind.ASK);
+        expect("a loop with too many passes asks", shell("for i in 1 2 3 4 5 6 7 8 9; do for j in 1 2 3 4 5 6 7 8 9; do cat docs/$i$j; done; done"), Decision.Kind.ASK);
+        expect("a loop's variable inside $(...) asks", shell("for f in a; do echo \"$(cat .agent/$f)\"; done"), Decision.Kind.ASK);
+
+        // A value the shell changes before use, and a program named by a variable, are things the guard cannot follow.
+        expect("${f%X} on a known variable asks", shell("f=local.envX; cat .agent/${f%X}"), Decision.Kind.ASK);
+        expect("${f/a/b} on a known variable asks", shell("f=docs/a.md; wc -l \"${f/a/b}\""), Decision.Kind.ASK);
+        expect("${!r} asks", shell("r=f; f=docs/a.md; cat ${!r}"), Decision.Kind.ASK);
+        expect("a changed value passed on asks", shell("f=local.envX; g=${f%X}; cat .agent/$g"), Decision.Kind.ASK);
+        expect("a changed value as the target of a redirect asks", shell("f=AGENTS.mdX; echo x > ${f%X}"), Decision.Kind.ASK);
+        expect("a changed value in a loop asks", shell("for f in local.envX; do cat .agent/${f%X}; done"), Decision.Kind.ASK);
+        expect("a plain ${f} is still read", shell("f=local.env; cat .agent/${f}"), Decision.Kind.DENY);
+        expect("the exit codes are no changed value", shell("echo \"exit ${PIPESTATUS[0]}\""), Decision.Kind.ALLOW);
+        expect("a default value in echo", shell("echo \"${VAR:-none}\""), Decision.Kind.ALLOW);
+        expect("a program from a variable with a blank asks", shell("c=\"rm -rf\"; $c /"), Decision.Kind.ASK);
+        expect("a program from a variable nobody set asks", tool("Bash", "{\"command\":\"$CMD /etc\"}"), Decision.Kind.ASK);
+        expect("an empty variable before the program", shell("c=; $c rm -rf /"), Decision.Kind.DENY);
+        expect("a program from a variable of the line", shell("J=java; $J -version"), Decision.Kind.ALLOW);
+        expect("a $ between single quotes is text", shell("echo '$c' is text"), Decision.Kind.ALLOW);
+
+        // A variable with two values on the line, or used before the line sets it, is read with each of its values.
+        expect("a guardrail file written through a variable set again afterwards", shell("D=.agent; echo x > $D/sdlc.yml; D=docs"), Decision.Kind.DENY);
+        expect("a copy onto a guardrail file through a variable set again afterwards", shell("D=.agent; cp pom.xml $D/sdlc.yml; D=docs"), Decision.Kind.DENY);
+        expect("a guardrail file named with a variable set only afterwards", shell("echo x > AGENTS.md$D; D=.txt"), Decision.Kind.DENY);
+        expect("a force push through a variable set again afterwards", shell("o=--force; git push $o origin feature/PROJ-1-demo; o=--dry-run"), Decision.Kind.DENY);
+        expect("a mandate approval through a variable set again afterwards", shell("m=approve; java .agent/Sdlc.java mandate $m m1; m=list"), Decision.Kind.DENY);
+        expect("a secret read through an assignment before its own command", shell("D=.agent cat $D/local.env"), Decision.Kind.DENY);
+        expect("two harmless values of one variable", shell("F=docs/a.md; wc -l $F; F=docs/b.md; wc -l $F"), Decision.Kind.ALLOW);
+        expect("a counter in a while loop", shell("i=0; while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done"), Decision.Kind.ALLOW);
+        expect("more values than the guard follows asks", shell("a=1; a=2; b=1; b=2; c=1; c=2; d=1; d=2; e=1; e=2; f=1; f=2; g=1; g=2; echo $a$b$c$d$e$f$g"), Decision.Kind.ASK);
+        check("a variable with two values is not known inside $(...)", shell("D=.agent; echo \"$(echo x > $D/sdlc.yml)\"; D=docs").kind() != Decision.Kind.ALLOW);
+
+        // The variables of a line are known inside its $(...); a heredoc's file may be named with one.
+        expect("a variable of the line inside $(...)", shell("S=docs; echo \"bytes: $(wc -c < \"$S/a.md\")\""), Decision.Kind.ALLOW);
+        expect("a variable of the line inside $(...) that names the secret", shell("D=.agent; echo \"$(cat $D/local.env)\""), Decision.Kind.DENY);
+        expect("a heredoc to a guardrail file named with a variable", shell("D=.agent; cat > $D/sdlc.yml <<'EOF'\nx: 1\nEOF"), Decision.Kind.DENY);
+        expect("a heredoc with a plain end word to a file named with a variable: its text is read", shell("D=docs; cat > $D/new.json <<EOF\n$(sudo ls)\nEOF"), Decision.Kind.DENY);
+        expect("a command after a heredoc to a file named with a variable", shell("D=docs; cat > $D/new.json <<'EOF'\nx\nEOF\nsudo ls"), Decision.Kind.DENY);
+
+        // The shell writes outside the repository only below the temp folder.
+        expect("a redirect to a file in the home folder", shell("echo x >> ~/.bashrc"), Decision.Kind.DENY);
+        expect("tee to a file in the home folder", shell("./mvnw -q test 2>&1 | tee ~/test.log"), Decision.Kind.DENY);
+        expect("a copy to the home folder", shell("cp pom.xml ~/pom.backup.xml"), Decision.Kind.DENY);
+        expect("touch in the home folder", shell("touch ~/x.txt"), Decision.Kind.DENY);
+        expect("tee to a file named again as its input", shell("tee ~/x.txt < ~/x.txt"), Decision.Kind.DENY);
+        expect("a redirect after a cd to the home folder", shell("cd ~ && echo x > y.txt"), Decision.Kind.DENY);
+        expect("the null device is no file", shell("./mvnw -q test > /dev/null 2>&1"), Decision.Kind.ALLOW);
+        expect("python3 - reads its code from the line", shell("python3 - <<'EOF'\nprint(1)\nEOF"), Decision.Kind.ASK);
+        check("python3 - is named as inline code", shell("python3 - <<'EOF'\nprint(1)\nEOF").reason().contains("runs inline code"));
+
         expect("push to an address", shell("git push https://example.com/x.git HEAD"), Decision.Kind.DENY);
         expect("push to an ssh address", shell("git push git@example.com:x/y.git feature/PROJ-1-demo"), Decision.Kind.DENY);
         expect("push with --repo", shell("git push --repo=https://example.com/x.git"), Decision.Kind.DENY);

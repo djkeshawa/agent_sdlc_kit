@@ -28,13 +28,17 @@ public final class ShellWords {
     // A $ between single quotes is text for the program (sed -n '$p', awk '{print $NF}'), never a variable of this shell.
     // With literalDollars it is written as LITERAL_DOLLAR, so that the caller can tell it from a live one.
     public static final char LITERAL_DOLLAR = '\uE000';
+    // With literalDollars, the word after <, << or <<< starts with INPUT_FILE: the command reads from it, it is no operand
+    // (cp a b < c copies to b). The caller takes the mark off before any rule reads the word.
+    public static final char INPUT_FILE = '\uE001';
 
     public static List<List<String>> commands(String line, boolean posix, boolean literalDollars) {
-        if (literalDollars && line.indexOf(LITERAL_DOLLAR) >= 0) literalDollars = false; // the mark itself is typed: every $ counts as live
+        if (literalDollars && (line.indexOf(LITERAL_DOLLAR) >= 0 || line.indexOf(INPUT_FILE) >= 0)) literalDollars = false; // a mark itself is typed: every $ counts as live, no word is marked
         List<List<String>> out = new ArrayList<>();
         List<String> words = new ArrayList<>();
         StringBuilder w = new StringBuilder();
         boolean inWord = false;
+        boolean[] input = {false}; // the next word is the file of an input redirect
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
             if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '\'') {
@@ -68,14 +72,15 @@ public final class ShellWords {
                 inWord = true;
             } else if (c == ';' || c == '|' || c == '&' || c == '\n' || c == '(' || c == ')') {
                 if (c == '&' && i + 1 < line.length() && line.charAt(i + 1) == '>') {
-                    flush(words, w, inWord);
+                    flush(words, w, inWord, input);
                     inWord = false;
                     words.add("&>");
                     i++;
                     continue;
                 }
-                flush(words, w, inWord);
+                flush(words, w, inWord, input);
                 inWord = false;
+                input[0] = false;
                 if (!words.isEmpty()) out.add(words);
                 words = new ArrayList<>();
             } else if (c == '>' || c == '<') {
@@ -84,28 +89,37 @@ public final class ShellWords {
                     w.setLength(0);
                     inWord = false;
                 }
-                flush(words, w, inWord);
+                flush(words, w, inWord, input);
                 inWord = false;
                 String op = digit + c;
                 if (i + 1 < line.length() && line.charAt(i + 1) == c) {
                     op += c;
                     i++;
                 }
+                if (c == '>' && i + 1 < line.length() && line.charAt(i + 1) == '|') i++; // >| FILE writes the file as > FILE does
                 if (i + 1 < line.length() && line.charAt(i + 1) == '&') {
                     i++;
-                    while (i + 1 < line.length() && Character.isDigit(line.charAt(i + 1))) i++;
-                    continue;
+                    int to = i + 1;
+                    while (to < line.length() && (line.charAt(to) == ' ' || line.charAt(to) == '\t')) to++;
+                    int end = to;
+                    while (end < line.length() && !Character.isWhitespace(line.charAt(end)) && ";&|()<>".indexOf(line.charAt(end)) < 0) end++;
+                    // 2>&1, >&2 and >&- copy or close a descriptor. >& FILE sends both outputs to the file: a write like > FILE.
+                    if (c == '<' || end == to || line.substring(to, end).matches("[0-9]+-?|-")) {
+                        while (i + 1 < line.length() && Character.isDigit(line.charAt(i + 1))) i++;
+                        continue;
+                    }
                 }
                 if (c == '>') words.add(op);
+                else if (literalDollars) input[0] = true;
             } else if (Character.isWhitespace(c)) {
-                flush(words, w, inWord);
+                flush(words, w, inWord, input);
                 inWord = false;
             } else {
                 w.append(c);
                 inWord = true;
             }
         }
-        flush(words, w, inWord);
+        flush(words, w, inWord, input);
         if (!words.isEmpty()) out.add(words);
         return out;
     }
@@ -241,8 +255,11 @@ public final class ShellWords {
         return parts;
     }
 
-    private static void flush(List<String> words, StringBuilder w, boolean inWord) {
-        if (inWord) words.add(w.toString());
+    private static void flush(List<String> words, StringBuilder w, boolean inWord, boolean[] input) {
+        if (inWord) {
+            words.add(input[0] ? INPUT_FILE + w.toString() : w.toString());
+            input[0] = false;
+        }
         w.setLength(0);
     }
 
@@ -279,7 +296,9 @@ public final class ShellWords {
     // one plainly named file): then no pipe, group or $(...) around it receives the text. Anything the reading is not sure of
     // (a $(...), a backtick or a comment sign before it, an end word with an expansion, no end line) leaves the line as it is.
     // Returns the line without those texts; with literalOnly, only without the texts of a quoted end word (in the others $(...) runs).
-    private static final String PLAIN_PATH = "(?:[A-Za-z0-9_./@%+,=~-]+|\"[A-Za-z0-9_./@%+,=~ -]+\"|'[A-Za-z0-9_./@%+,=~ -]+')";
+    // The file may be named with a variable ($DIR/notes.json): the name is still checked as the target of the write, like any other.
+    private static final String NAMED = "\\$[A-Za-z_][A-Za-z0-9_]*|\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}";
+    private static final String PLAIN_PATH = "(?:(?:[A-Za-z0-9_./@%+,=~-]|" + NAMED + ")+|\"(?:[A-Za-z0-9_./@%+,=~ -]|" + NAMED + ")+\"|'[A-Za-z0-9_./@%+,=~ -]+')";
     private static final Pattern CAT_BEFORE = Pattern.compile("[ \\t]*cat(?:[ \\t]+-)?[ \\t]*(>>?[ \\t]*" + PLAIN_PATH + "[ \\t]*)?");
     // git commit -F - <<WORD: the lines are the commit message
     private static final Pattern COMMIT_BEFORE = Pattern.compile("[ \\t]*git[ \\t]+commit(?:[ \\t]+(?:-q|--quiet|-a|--all|-s|--signoff))*[ \\t]+(?:-F[ \\t]*-|--file=-)(?:[ \\t]+(?:-q|--quiet|-a|--all|-s|--signoff))*[ \\t]*");
