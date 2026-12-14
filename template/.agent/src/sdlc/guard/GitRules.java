@@ -47,6 +47,8 @@ final class GitRules {
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
         return switch (sub) {
             case "push" -> push(rest, branch);
+            case "fetch", "pull" -> remoteCopy(rest);
+            case "symbolic-ref" -> symbolicRef(rest);
             case "commit" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*n[a-zA-Z]*$")) ? Decision.deny("`-n` skips the git hooks.")
                     : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`.") : Decision.allow();
             case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`. Work on a feature branch.")
@@ -54,6 +56,9 @@ final class GitRules {
                             ? Decision.ask("`git rebase --exec` runs a command at every commit, which the guard cannot check.") : Decision.allow();
             case "remote" -> switch (first) {
                 case "set-url" -> Decision.deny("changes where git pushes to and fetches from.");
+                // git remote set-head origin mine points origin/HEAD at a branch of the command's choosing; -a asks the remote
+                case "set-head" -> rest.stream().anyMatch(a -> a.equals("-a") || a.equals("--auto") || a.equals("-d") || a.equals("--delete")) ? Decision.allow()
+                        : Decision.deny("points the local copy of the remote's default branch at a branch of the command's choosing. Use git remote set-head origin --auto.");
                 case "add", "rename", "remove", "rm" -> Decision.ask("adds, renames or removes a git remote. Approve only if you know the address.");
                 default -> Decision.allow();
             };
@@ -73,6 +78,7 @@ final class GitRules {
             case "branch" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[dDmMfF][a-zA-Z]*$") || a.equals("--delete") || a.equals("--force") || a.equals("--move"))
                     ? Decision.ask("deletes, renames or resets a branch.") : Decision.allow();
             case "update-ref", "filter-branch", "filter-repo", "replace" -> Decision.deny("rewrites git history or refs.");
+            case "send-pack", "receive-pack" -> Decision.deny("`git " + sub + "` is the plumbing of git push and writes refs of the command's choosing. Use git push.");
             case "checkout-index" -> rest.stream().anyMatch(x -> x.startsWith("--p") || x.equals("--temp") || abbrev(x, "--temp", 3))
                     ? Decision.deny("`git checkout-index --prefix` writes files of the index to a folder of the command's choosing, which the guard cannot check.") : Decision.allow();
             case "stash" -> !rest.isEmpty() && (rest.get(0).equals("drop") || rest.get(0).equals("clear")) ? Decision.ask("drops stashed work.") : Decision.allow();
@@ -82,6 +88,56 @@ final class GitRules {
             default -> alias(sub, rest, depth);
         };
     }
+
+    // git fetch origin +mine:refs/remotes/origin/develop, git fetch . x:refs/remotes/origin/develop: the local copy of a remote
+    // branch is what the checks measure a change against. A fetch may bring it up to date from that branch of that remote
+    // (git fetch origin develop:refs/remotes/origin/develop), and from nothing else.
+    private static Decision remoteCopy(List<String> rest) {
+        if (rest.stream().anyMatch(a -> abbrev(a, "--stdin", 5))) {
+            return Decision.deny("`--stdin` reads the refspecs from the command's input, where the guard cannot check which refs they write. Give them on the command line.");
+        }
+        List<String> plain = rest.stream().filter(a -> !a.startsWith("-")).toList();
+        List<String> specs = new ArrayList<>(plain);
+        for (int i = 0; i < rest.size(); i++) {
+            String a = rest.get(i);
+            if (!abbrev(a, "--refmap", 5)) continue;
+            specs.add(a.contains("=") ? a.substring(a.indexOf('=') + 1) : i + 1 < rest.size() ? rest.get(i + 1) : "");
+        }
+        for (String spec : specs) {
+            int colon = spec.lastIndexOf(':');
+            if (colon < 0) continue;
+            String to = spec.substring(colon + 1).replaceFirst("^/+", "");
+            String lower = to.toLowerCase(Locale.ROOT); // on macOS and Windows refs/Remotes/... is the file of refs/remotes/...
+            if (lower.startsWith("refs/replace/")) return REPLACE;
+            if (!lower.startsWith("refs/remotes/") && !lower.startsWith("remotes/")) continue;
+            String[] parts = to.substring(lower.indexOf("remotes/") + 8).split("/", 2);
+            String from = spec.substring(0, colon).replaceFirst("^\\+", "").replaceFirst("^refs/heads/", "");
+            if (parts.length == 2 && from.equals(parts[1]) && plain.contains(parts[0])) continue;
+            return Decision.deny("sets the local copy of a remote branch (`" + ShellRules.brief(to) + "`) from something other than that branch. Fetch the branch itself (git fetch origin), and any other ref into a branch of your own (git fetch origin refs/pull/1/head:pr-1).");
+        }
+        return Decision.allow();
+    }
+
+    // A ref below refs/replace/ makes git read another commit wherever the one it names stands, the base of a change too.
+    private static final Decision REPLACE = Decision.deny("writes a replace ref (refs/replace/), which makes git read another commit in the place of one it names. Fetch and push branches only.");
+
+    // git symbolic-ref HEAD prints a ref; with a second word, or -d, it rewrites one
+    private static Decision symbolicRef(List<String> rest) {
+        int words = 0;
+        for (int i = 0; i < rest.size(); i++) {
+            String a = rest.get(i);
+            if (REDIRECT.matcher(a).matches()) { // git symbolic-ref --short HEAD 2>/dev/null: the file is the shell's, no ref
+                i++;
+                continue;
+            }
+            if (a.equals("-d") || a.equals("--delete")) return Decision.deny("rewrites git history or refs.");
+            if (a.equals("-m")) i++;
+            else if (!a.startsWith("-")) words++;
+        }
+        return words > 1 ? Decision.deny("rewrites git history or refs.") : Decision.allow();
+    }
+
+    private static final java.util.regex.Pattern REDIRECT = java.util.regex.Pattern.compile("^[0-9]*(>>?|&>>?|<<?<?)$");
 
     static boolean abbrev(String arg, String full, int min) {
         String flag = arg.split("=", 2)[0];
@@ -121,6 +177,10 @@ final class GitRules {
         if (key.startsWith("core.hookspath")) return Decision.deny("changes where git hooks run from.");
         if (runsProgram(key) && !harmlessProgram(spec.contains("=") ? spec.substring(spec.indexOf('=') + 1) : "true")) {
             return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` makes git run a program the guard cannot check.");
+        }
+        // git -c remote.x.fetch=+HEAD:refs/remotes/origin/develop fetch x: the same keys git config refuses to change
+        if (key.startsWith("remote.") || key.startsWith("url.")) {
+            return Decision.deny("`" + sdlc.util.SafeOut.oneLine(key) + "` changes a remote or its refs for this command. Run the command with the repository's own remotes.");
         }
         if (key.startsWith("alias.") || key.startsWith("include.") || key.startsWith("includeif.")) {
             return Decision.deny("defines a git alias or config include the guard cannot check. Run the git command directly.");
@@ -259,6 +319,13 @@ final class GitRules {
             if (spec.startsWith(":")) return Decision.deny("deletes a remote branch.");
             String target = spec.contains(":") ? spec.substring(spec.indexOf(':') + 1) : spec;
             if (target.startsWith("refs/tags/")) return Decision.deny("pushes a tag.");
+            // from a clone back into this repository: git push origin HEAD:refs/remotes/origin/develop, or HEAD:origin/develop,
+            // which git matches to that ref on the receiving side. Those copies are what the checks measure a change against.
+            String bare = target.replaceFirst("^/+", "").toLowerCase(Locale.ROOT);
+            if (bare.startsWith("refs/replace/")) return REPLACE;
+            if (bare.startsWith("refs/remotes/") || bare.startsWith("remotes/") || bare.startsWith("origin/")) {
+                return Decision.deny("pushes into the local copy of a remote branch (`" + ShellRules.brief(target) + "`). Push to a branch of your own.");
+            }
             target = target.replaceFirst("^refs/heads/", "");
             if (target.equals("HEAD")) target = branch;
             if (g.cfg.isProtectedBranch(target)) return Decision.deny("pushes to protected branch `" + sdlc.util.SafeOut.oneLine(target) + "`. Open a pull request instead.");

@@ -49,12 +49,14 @@ public final class ShellWords {
             } else if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '"') {
                 inWord = true;
             } else if (c == '\'') {
+                braceBefore(w, line, i + 1);
                 int end = line.indexOf('\'', i + 1);
                 if (end < 0) end = line.length();
                 w.append(literalDollars ? line.substring(i + 1, end).replace('$', LITERAL_DOLLAR) : line.substring(i + 1, end));
                 i = end;
                 inWord = true;
             } else if (c == '"') {
+                braceBefore(w, line, i + 1);
                 int j = i + 1;
                 while (j < line.length() && line.charAt(j) != '"') {
                     if (line.charAt(j) == '\\' && j + 1 < line.length() && line.charAt(j + 1) == '\n') {
@@ -65,6 +67,7 @@ public final class ShellWords {
                     w.append(line.charAt(j));
                     j++;
                 }
+                braceBefore(w, line, j + 1);
                 i = j;
                 inWord = true;
             } else if (c == '\\' && i + 1 < line.length() && (posix || " \t\"'\\$`;&|()<>\n".indexOf(line.charAt(i + 1)) >= 0)) {
@@ -75,6 +78,8 @@ public final class ShellWords {
                 // plain values with one blank between them, any other text as typed.
                 int end = arrayEnd(line, i);
                 String values = line.substring(i + 1, end);
+                // ("src/a.ts" 'src/b.ts'): quotes around a plain word change nothing in it
+                if (QUOTED_VALUES.matcher(values).matches()) values = values.replaceAll("[\"']", "");
                 w.append('(').append(PLAIN_VALUES.matcher(values).matches() ? values.strip().replaceAll("\\s+", " ") : values).append(')');
                 i = end;
             } else if (c == ';' || c == '|' || c == '&' || c == '\n' || c == '(' || c == ')') {
@@ -83,6 +88,7 @@ public final class ShellWords {
                     inWord = false;
                     words.add("&>");
                     i++;
+                    if (i + 1 < line.length() && (line.charAt(i + 1) == '|' || line.charAt(i + 1) == '!')) i++; // zsh's &>| and &>! write as &> does
                     continue;
                 }
                 flush(words, w, inWord, input);
@@ -103,9 +109,11 @@ public final class ShellWords {
                     op += c;
                     i++;
                 }
-                if (c == '>' && i + 1 < line.length() && line.charAt(i + 1) == '|') i++; // >| FILE writes the file as > FILE does
+                // >| FILE writes the file as > FILE does, and so do zsh's and tcsh's >! FILE and >>! FILE
+                if (c == '>' && i + 1 < line.length() && (line.charAt(i + 1) == '|' || line.charAt(i + 1) == '!')) i++;
                 if (i + 1 < line.length() && line.charAt(i + 1) == '&') {
                     i++;
+                    if (c == '>' && i + 1 < line.length() && (line.charAt(i + 1) == '|' || line.charAt(i + 1) == '!')) i++; // >&! FILE and >&| FILE
                     int to = i + 1;
                     while (to < line.length() && (line.charAt(to) == ' ' || line.charAt(to) == '\t')) to++;
                     int end = to;
@@ -131,10 +139,29 @@ public final class ShellWords {
         return out;
     }
 
+    // "$f"nv and $f"v" are $f and then nv to the shell: a quote ends the name. Taken out, the quote would join them into one
+    // name ($fnv), so a name that a quote ends is written ${f} where text that could go on with the name follows.
+    private static final Pattern NAME_AT_END = Pattern.compile("(?<![$\\\\])\\$([A-Za-z_][A-Za-z0-9_]*)$");
+
+    private static void braceBefore(StringBuilder w, String line, int next) {
+        if (next >= line.length()) return;
+        char n = line.charAt(next);
+        if (n == '"' || n == '\'') n = next + 1 < line.length() ? line.charAt(next + 1) : ' ';
+        if (!Character.isLetterOrDigit(n) && n != '_') return;
+        Matcher m = NAME_AT_END.matcher(w);
+        if (m.find()) w.replace(m.start(), w.length(), "${" + m.group(1) + "}");
+    }
+
     private static final Pattern ARRAY_START = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*\\+?=");
+    private static final Pattern QUOTED_VALUES = Pattern.compile("\\s*(?:(?:\"[A-Za-z0-9_./@%+,:=-]+\"|'[A-Za-z0-9_./@%+,:=-]+'|[A-Za-z0-9_./@%+,:=*?-]+)\\s*)*");
     private static final Pattern PLAIN_VALUES = Pattern.compile("[A-Za-z0-9_./@%+,:=*?\\s-]*");
 
     // The index of the ) that closes the ( at open, quotes and inner brackets counted; -1 where none closes it.
+    /** The ) that closes the ( at open, with quotes and brackets inside counted; -1 with none. */
+    public static int closing(String line, int open) {
+        return arrayEnd(line, open);
+    }
+
     private static int arrayEnd(String line, int open) {
         int depth = 0;
         for (int i = open; i < line.length(); i++) {

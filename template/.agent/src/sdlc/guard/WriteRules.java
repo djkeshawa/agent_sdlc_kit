@@ -30,7 +30,7 @@ final class WriteRules {
     private static final java.util.regex.Pattern BASENAME = java.util.regex.Pattern.compile("\\$\\(basename ([A-Za-z0-9_./@%+,:=*?~-]+)\\)");
     private static final java.util.regex.Pattern NO_PATH = java.util.regex.Pattern.compile("\\$\\(((date|hostname|whoami|uuidgen)( [^()$`]*)?|git rev-parse( --short(=[0-9]+)?)? HEAD)\\)");
     static final java.util.regex.Pattern ANY_BASENAME = java.util.regex.Pattern.compile("\\$\\(basename [^()`]*\\)");
-    private static final java.util.regex.Pattern MKTEMP = java.util.regex.Pattern.compile("\\$\\(mktemp((?: [A-Za-z0-9_./~=-]+)*)\\)(/[^$`]*)?");
+    private static final java.util.regex.Pattern MKTEMP = java.util.regex.Pattern.compile("\\$\\(mktemp((?: [A-Za-z0-9_./~=>-]+)*)\\)(/[^$`]*)?");
     private static final java.util.regex.Pattern ALL_WORDS = java.util.regex.Pattern.compile("\\$\\{?[@*]");
     private static final java.util.regex.Pattern UNKNOWN_VALUE = java.util.regex.Pattern.compile("\\$\\{?([A-Za-z_]|[0-9@*])");
     Set<String> inputFiles = Set.of();
@@ -181,7 +181,10 @@ final class WriteRules {
         targets.replaceAll(ShellRules::expandHome);
         for (String t : made) {
             String to = ShellRules.expandHome(t);
-            if (to.isBlank() || to.contains("$") || to.contains("`") || FileRules.isGlob(to) || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) continue;
+            if (to.isBlank() || to.contains("$") || to.contains("`") || NO_FILE.contains(to.toLowerCase(java.util.Locale.ROOT)) || to.startsWith("/dev/fd/")) continue;
+            // "$HOME/.ssh/*", the names a loop over a pattern brings: a pattern stands for names in its folder, read as one of them
+            if (FileRules.isGlob(to)) to = to.replaceAll("\\[[^\\]/]*\\]|[*?]+", "x");
+            if (FileRules.isGlob(to)) continue;
             if (g.files.writeTargets(to).stream().allMatch(rel -> rel.startsWith("..")) && !belowTemp(to)) {
                 return Decision.deny("`" + SafeOut.oneLine(t) + "` is outside the repository. Write files in the project or in the session's scratch folder.");
             }
@@ -256,13 +259,25 @@ final class WriteRules {
 
     // "$(mktemp)", "$(mktemp -d)/x", "$(mktemp /tmp/notes.XXXXXX)": a new file or folder in the temp folder. mktemp -p DIR and a
     // pattern outside the temp folder make it elsewhere.
-    private boolean newTemp(String word) {
+    boolean newTemp(String word) {
         java.util.regex.Matcher m = MKTEMP.matcher(word);
-        if (!m.matches()) return false;
+        // "$(mktemp -d)/../../home" leaves the new folder again
+        if (!m.matches() || m.group(2) != null && m.group(2).contains("..")) return false;
         boolean inTemp = false;
-        for (String a : m.group(1).strip().split("\\s+")) {
-            if (a.isEmpty() || Set.of("-d", "-q", "-u", "-t", "-dq", "-qd", "--directory", "--quiet", "--dry-run").contains(a)) inTemp |= a.equals("-t");
-            else if (a.startsWith("-") || !inTemp && !belowTemp(ShellRules.expandHome(a))) return false;
+        String[] args = m.group(1).strip().split("\\s+");
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            if (a.isEmpty() || Set.of("-d", "-q", "-u", "-t", "-dq", "-qd", "--directory", "--quiet", "--dry-run", "--tmpdir").contains(a)) {
+                inTemp |= a.equals("-t") || a.equals("--tmpdir");
+            } else if (a.startsWith("--suffix=") && !a.contains("/")) {
+                continue; // mktemp --suffix=.json: the end of the name
+            } else if (a.equals("2>") && i + 1 < args.length && args[i + 1].equals("/dev/null")) {
+                i++; // mktemp -d 2>/dev/null
+            } else if ((a.equals("-p") && i + 1 < args.length || a.startsWith("--tmpdir=")) && belowTemp(ShellRules.expandHome(a.equals("-p") ? args[++i] : a.substring(9)))) {
+                inTemp = true; // mktemp -p /tmp x.XXXX: the folder is named, and the pattern is a name in it
+            } else if (a.startsWith("-") || a.contains(">") || !(inTemp && !a.contains("/")) && !belowTemp(ShellRules.expandHome(a))) {
+                return false;
+            }
         }
         return true;
     }
@@ -432,7 +447,7 @@ final class WriteRules {
         for (String a : args) {
             if (a.startsWith("-") || a.equalsIgnoreCase("/s") || a.equalsIgnoreCase("/q")) continue;
             String rel = g.files.relative(a.replace("~", System.getProperty("user.home")));
-            if (inTemp(a, recursive)) continue;
+            if (inTemp(a, recursive) || newTemp(a)) continue;
             if (a.equals("/") || a.equals("~") || a.equals("*") || a.equals(".") || a.equals("..") || a.startsWith("$HOME") || rel.startsWith("..") || rel.isEmpty() || rel.equals(".git") || rel.startsWith(".git/")) {
                 String why = rel.startsWith("..") || a.startsWith("$HOME") || a.equals("/") || a.equals("~") || a.equals("..") ? "it is outside the project"
                         : rel.equals(".git") || rel.startsWith(".git/") ? "it is git's own folder" : "it is the whole project";
@@ -440,7 +455,7 @@ final class WriteRules {
             }
         }
         if (!recursive) return Decision.allow();
-        boolean buildOutput = args.stream().filter(a -> !a.startsWith("-")).allMatch(a -> inTemp(a, true) || ShellRules.BUILD_OUTPUT.matcher(g.files.relative(a)).matches());
+        boolean buildOutput = args.stream().filter(a -> !a.startsWith("-")).allMatch(a -> inTemp(a, true) || newTemp(a) || ShellRules.BUILD_OUTPUT.matcher(g.files.relative(a)).matches());
         return buildOutput ? Decision.allow() : Decision.ask("recursive delete of " + SafeOut.oneLine(String.join(" ", args)));
     }
 }

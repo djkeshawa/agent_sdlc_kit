@@ -14,7 +14,10 @@ import sdlc.util.Glob;
 import sdlc.util.SafeOut;
 
 final class RunRules {
-    private static final Set<String> SHELLS = Set.of("bash", "sh", "zsh", "dash", "ksh");
+    // the shells that take a command line after -c; fish and the C shells read it in a syntax of their own, close enough for its
+    // commands and files
+    private static final Set<String> SHELLS = Set.of("bash", "sh", "zsh", "dash", "ksh", "mksh", "oksh", "pdksh", "yash", "posh", "ash", "rbash",
+            "csh", "tcsh", "fish");
     private static final Set<String> POWERSHELLS = Set.of("powershell", "pwsh");
     private static final Set<String> TEXT_RUNNERS = Set.of("tmux", "screen", "parallel", "sg");
     private static final Set<String> INLINE = Set.of("node", "python", "python3", "perl", "ruby", "deno", "bun", "php");
@@ -61,6 +64,12 @@ final class RunRules {
             return Decision.allow();
         }
         if (name.equals("eval")) return shell.check(String.join(" ", args));
+        // busybox cp a b, toybox sh -c '...': one program with many commands, the first word names which
+        if (name.equals("busybox") || name.equals("toybox")) {
+            int k = 0;
+            while (k < args.size() && args.get(k).startsWith("-")) k++;
+            return k < args.size() ? shell.command(args.subList(k, args.size())) : Decision.allow();
+        }
         if (name.equals("script")) return pseudoTerminal(args);
         if (name.equals("expect")) return expect(args);
         if (name.equals("socat")) return socat(args);
