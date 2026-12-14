@@ -320,6 +320,16 @@ final class CliTests {
         check("other branch: a story with no started task, saved on another branch, says so too", code == 0
                 && out.contains("\nStory PROJ-9 belongs to branch feature/PROJ-9-refunds; this branch has no active task (code edits blocked)."
                         + " To go on with it: git switch feature/PROJ-9-refunds.\n"));
+        Files.writeString(current, "{\"story\": \"PROJ-9\", \"task\": \"PROJ-9/T1\", \"branch\": \"feature/PROJ-9-merged\"}\n");
+        main(repo, "", "status");
+        check("other branch: a branch that is gone, here and on origin, is not named to git switch; tasks list is the next step", code == 0
+                && out.contains("\nStory PROJ-9: its task PROJ-9/T1 belongs to branch feature/PROJ-9-merged, which is gone (neither here nor on origin); this branch has no active"
+                        + " task (code edits blocked). To see what is left of the story: java .agent/Sdlc.java tasks list PROJ-9.\n") && !out.contains("git switch"));
+        Proc.run(repo, "git", "update-ref", "refs/remotes/origin/feature/PROJ-9-merged", "HEAD");
+        main(repo, "", "status");
+        check("other branch: a branch only origin has is named to git switch, which makes it local", code == 0
+                && out.contains(" belongs to branch feature/PROJ-9-merged; this branch has no active task (code edits blocked). To go on with it: git switch feature/PROJ-9-merged.\n"));
+        Proc.run(repo, "git", "update-ref", "-d", "refs/remotes/origin/feature/PROJ-9-merged");
         Files.writeString(current, "{\"story\": \"PROJ-9\", \"task\": \"PROJ-9/T1\"}\n");
         main(repo, "", "status");
         check("other branch: a task saved without its branch stays active anywhere, as before", code == 0 && out.contains("\nActive task: PROJ-9/T1 [T1] Refunds\n"));

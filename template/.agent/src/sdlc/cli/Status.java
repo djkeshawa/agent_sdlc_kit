@@ -33,8 +33,11 @@ public final class Status {
         if (!time.isEmpty()) sb.append('\n').append(time);
         Work.Task t = Work.currentTask();
         String elsewhere = Work.savedOnOtherBranch(), task = Work.str(Work.current().get("task"));
+        // git switch takes a local branch, or one of origin's, which it then makes local; a branch deleted after its merge is neither.
+        boolean there = !elsewhere.isEmpty() && (Git.refExists("refs/heads/" + elsewhere) || Git.refExists("refs/remotes/origin/" + elsewhere));
         if (t == null && !elsewhere.isEmpty()) sb.append("\nStory ").append(story).append(task.isEmpty() ? "" : ": its task " + task).append(" belongs to branch ")
-                .append(elsewhere).append("; this branch has no active task (code edits blocked). To go on with it: git switch ").append(elsewhere).append('.');
+                .append(elsewhere).append(there ? "" : ", which is gone (neither here nor on origin)").append("; this branch has no active task (code edits blocked). ")
+                .append(there ? "To go on with it: git switch " + elsewhere + "." : "To see what is left of the story: java .agent/Sdlc.java tasks list " + story + ".");
         else if (t == null) sb.append("\nActive task: none (code edits blocked)");
         else sb.append("\nActive task: ").append(t.key()).append(" [").append(t.id()).append("] ").append(t.title()).append("\nScope: ").append(String.join(", ", t.scope()));
         Map<String, Object> state = Work.state(story);
