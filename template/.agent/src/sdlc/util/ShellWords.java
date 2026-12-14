@@ -75,6 +75,8 @@ public final class ShellWords {
                 // plain values with one blank between them, any other text as typed.
                 int end = arrayEnd(line, i);
                 String values = line.substring(i + 1, end);
+                // ("src/a.ts" 'src/b.ts'): quotes around a plain word change nothing in it
+                if (QUOTED_VALUES.matcher(values).matches()) values = values.replaceAll("[\"']", "");
                 w.append('(').append(PLAIN_VALUES.matcher(values).matches() ? values.strip().replaceAll("\\s+", " ") : values).append(')');
                 i = end;
             } else if (c == ';' || c == '|' || c == '&' || c == '\n' || c == '(' || c == ')') {
@@ -132,9 +134,15 @@ public final class ShellWords {
     }
 
     private static final Pattern ARRAY_START = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*\\+?=");
+    private static final Pattern QUOTED_VALUES = Pattern.compile("\\s*(?:(?:\"[A-Za-z0-9_./@%+,:=-]+\"|'[A-Za-z0-9_./@%+,:=-]+'|[A-Za-z0-9_./@%+,:=*?-]+)\\s*)*");
     private static final Pattern PLAIN_VALUES = Pattern.compile("[A-Za-z0-9_./@%+,:=*?\\s-]*");
 
     // The index of the ) that closes the ( at open, quotes and inner brackets counted; -1 where none closes it.
+    /** The ) that closes the ( at open, with quotes and brackets inside counted; -1 with none. */
+    public static int closing(String line, int open) {
+        return arrayEnd(line, open);
+    }
+
     private static int arrayEnd(String line, int open) {
         int depth = 0;
         for (int i = open; i < line.length(); i++) {

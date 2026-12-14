@@ -47,6 +47,8 @@ final class GitRules {
         String first = rest.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("");
         return switch (sub) {
             case "push" -> push(rest, branch);
+            case "fetch", "pull" -> remoteCopy(rest);
+            case "symbolic-ref" -> symbolicRef(rest);
             case "commit" -> rest.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*n[a-zA-Z]*$")) ? Decision.deny("`-n` skips the git hooks.")
                     : onProtected ? Decision.deny("commits go on a feature branch, never on `" + branch + "`.") : Decision.allow();
             case "merge", "rebase", "cherry-pick", "revert", "am" -> onProtected ? Decision.deny("changes protected branch `" + branch + "`. Work on a feature branch.")
@@ -81,6 +83,42 @@ final class GitRules {
                     : first.equals("add") ? Decision.ask("adds a second working tree. The guard's branch and scope checks look at this one only.") : Decision.allow();
             default -> alias(sub, rest, depth);
         };
+    }
+
+    // git fetch origin +mine:refs/remotes/origin/develop, git fetch . x:refs/remotes/origin/develop: the local copy of a remote
+    // branch is what the checks measure a change against. A fetch may bring it up to date from that branch of that remote
+    // (git fetch origin develop:refs/remotes/origin/develop), and from nothing else.
+    private static Decision remoteCopy(List<String> rest) {
+        List<String> plain = rest.stream().filter(a -> !a.startsWith("-")).toList();
+        List<String> specs = new ArrayList<>(plain);
+        for (int i = 0; i < rest.size(); i++) {
+            String a = rest.get(i);
+            if (!abbrev(a, "--refmap", 5)) continue;
+            specs.add(a.contains("=") ? a.substring(a.indexOf('=') + 1) : i + 1 < rest.size() ? rest.get(i + 1) : "");
+        }
+        for (String spec : specs) {
+            int colon = spec.lastIndexOf(':');
+            if (colon < 0) continue;
+            String to = spec.substring(colon + 1).replaceFirst("^/+", "");
+            if (!to.startsWith("refs/remotes/") && !to.startsWith("remotes/")) continue;
+            String[] parts = to.substring(to.indexOf("remotes/") + 8).split("/", 2);
+            String from = spec.substring(0, colon).replaceFirst("^\\+", "").replaceFirst("^refs/heads/", "");
+            if (parts.length == 2 && from.equals(parts[1]) && plain.contains(parts[0])) continue;
+            return Decision.deny("sets the local copy of a remote branch (`" + ShellRules.brief(to) + "`) from something other than that branch. Fetch the branch itself: git fetch origin.");
+        }
+        return Decision.allow();
+    }
+
+    // git symbolic-ref HEAD prints a ref; with a second word, or -d, it rewrites one
+    private static Decision symbolicRef(List<String> rest) {
+        int words = 0;
+        for (int i = 0; i < rest.size(); i++) {
+            String a = rest.get(i);
+            if (a.equals("-d") || a.equals("--delete")) return Decision.deny("rewrites git history or refs.");
+            if (a.equals("-m")) i++;
+            else if (!a.startsWith("-")) words++;
+        }
+        return words > 1 ? Decision.deny("rewrites git history or refs.") : Decision.allow();
     }
 
     static boolean abbrev(String arg, String full, int min) {
