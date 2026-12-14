@@ -290,7 +290,10 @@ Only kit-owned files are copied (`.agent/Sdlc.java`, `.agent/src`, `.agent/bin`,
 `instructions`, `hooks`, `copilot-instructions.md`, `AGENTS.md`). A team may change the texts among them
 (`AGENTS.md`, `.agent/templates`, `.github/agents`, `.github/prompts`), but `upgrade` puts the kit's
 version back: it prints `changed` for each file it replaced,
-and `git diff` shows what was replaced, so the team reviews that diff before it commits. `.agent/sdlc.yml`,
+and `git diff` shows what was replaced, so the team reviews that diff before it commits. For that, the
+last commit must hold each file it would replace: where one holds an edit that is not committed, or
+is not in git at all, `upgrade` writes nothing, names the files and stops with exit 3. Commit them,
+then run it again. `.agent/sdlc.yml`,
 `local.env`, `CODEOWNERS`, the PR template and `docs/agent/lessons.md` stay yours (the lessons
 file is created only when it is missing; add the CODEOWNERS line and the two pull request
 template lines for `docs/agent/review-decisions/` by hand, from the kit's template), agent model lines are re-applied from

@@ -1,6 +1,7 @@
 package sdlc.cli;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -15,6 +16,7 @@ import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
+import sdlc.util.SafeOut;
 
 public final class Upgrade {
     private Upgrade() {}
@@ -51,15 +53,25 @@ public final class Upgrade {
                 wants.put(rel, expected(rel, Files.readString(root.resolve(rel))));
             }
             Links.target(Ctx.root.resolve(".agent/kit.version"));
+            List<String> writes = new ArrayList<>();
+            Map<String, String> here = new LinkedHashMap<>();
             for (String rel : theirs) {
                 Path to = Ctx.root.resolve(rel);
-                String want = wants.get(rel);
-                if (!Files.exists(to)) added.add(rel);
-                else if (!lf(Files.readString(to)).equals(lf(want))) changed.add(rel);
-                else continue;
-                if (check) continue;
+                if (!Files.exists(to)) {
+                    added.add(rel);
+                } else {
+                    String text = Files.readString(to);
+                    if (lf(text).equals(lf(wants.get(rel)))) continue;
+                    changed.add(rel);
+                    here.put(rel, text);
+                }
+                writes.add(rel);
+            }
+            if (!check) committed(changed, here);
+            for (String rel : check ? List.<String>of() : writes) {
+                Path to = Ctx.root.resolve(rel);
                 sdlc.util.Fs.makeParent(to);
-                Files.writeString(to, want);
+                Files.writeString(to, wants.get(rel));
                 if (rel.startsWith(".agent/bin/") || rel.startsWith(".githooks/")) to.toFile().setExecutable(true);
             }
             for (String rel : ours) if (!theirs.contains(rel)) local.add(rel);
@@ -82,6 +94,40 @@ public final class Upgrade {
         } finally {
             if (tmp != null) delete(tmp);
         }
+    }
+
+    // A file upgrade replaces must hold here what the last commit holds (line ends aside): its text would be lost for good otherwise.
+    private static void committed(List<String> files, Map<String, String> here) {
+        if (files.isEmpty()) return;
+        String names = String.join(", ", files.stream().map(SafeOut::oneLine).toList());
+        Proc repo = Proc.run(Ctx.root, "git", "rev-parse", "--is-inside-work-tree");
+        if (!repo.ok() || !repo.out().strip().equals("true")) {
+            String why = repo.err().isBlank() ? "git did not run" : repo.err().strip().lines().findFirst().orElse("");
+            throw new UsageException("Upgrade would replace " + files.size() + " file(s) here, but git cannot read this folder as a repository (" + SafeOut.oneLine(why)
+                    + "), so their present text would be lost: " + names + ". Nothing was written. Make it a git repository (git init), commit the files, then run upgrade again.");
+        }
+        List<String> asked = files.stream().filter(f -> !SafeOut.breaksLine(f)).toList();
+        StringBuilder in = new StringBuilder();
+        asked.forEach(f -> in.append("HEAD:./").append(f).append('\n'));
+        Proc.Raw r = Proc.raw(Ctx.root, in.toString().getBytes(StandardCharsets.UTF_8), 120, "git", "cat-file", "--batch");
+        if (r.code() != 0) throw new UsageException("Upgrade could not read the last commit with git (exit " + r.code() + "). Nothing was written.");
+        byte[] out = r.out();
+        List<String> lost = new ArrayList<>(files);
+        int at = 0;
+        for (String rel : asked) {
+            int end = at;
+            while (end < out.length && out[end] != '\n') end++;
+            String[] head = new String(out, at, end - at, StandardCharsets.UTF_8).split(" ");
+            at = end + 1;
+            if (head.length != 3 || !head[2].matches("\\d{1,9}") || !head[0].matches("[0-9a-f]{40,64}")) continue;
+            int size = Integer.parseInt(head[2]);
+            if (at + size > out.length) break;
+            if (head[1].equals("blob") && lf(new String(out, at, size, StandardCharsets.UTF_8)).equals(lf(here.get(rel)))) lost.remove(rel);
+            at += size + 1;
+        }
+        if (lost.isEmpty()) return;
+        throw new UsageException("Upgrade would replace " + lost.size() + " file(s) whose text here is not in the last commit, so it would be lost: "
+                + String.join(", ", lost.stream().map(SafeOut::oneLine).toList()) + ". Nothing was written. Commit them, then run upgrade again.");
     }
 
     private static String expected(String rel, String text) {

@@ -74,6 +74,7 @@ public final class SelfTest {
             SettingsTests.run();
             HookTests.run();
             ConfigApplyTests.run();
+            UpgradeTests.run();
             LineBreakNameTests.run();
             if (!quick) QuotedNameTests.run();
             GitNameTests.run();
