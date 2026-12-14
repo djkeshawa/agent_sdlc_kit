@@ -95,10 +95,16 @@ public final class Work {
         return branch.isEmpty() || branch.equals(branchInUse()) ? "" : branch;
     }
 
-    // A rebase detaches HEAD; git keeps the name of the branch it rebases in head-name.
+    // A rebase detaches HEAD; git keeps the name of the branch it rebases in head-name. That name comes before the branch a CI system names
+    // for a detached checkout (GITHUB_HEAD_REF, CHANGE_BRANCH), which Git.branch falls back to.
     static String branchInUse() {
-        String branch = Git.branch();
-        if (!branch.isEmpty()) return branch;
+        Proc head = Proc.run(Ctx.root, "git", "symbolic-ref", "--short", "-q", "HEAD");
+        if (head.ok()) return head.out().trim();
+        String rebased = rebasedBranch();
+        return rebased.isEmpty() ? Git.branch() : rebased;
+    }
+
+    private static String rebasedBranch() {
         Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--git-path", "rebase-merge/head-name", "--git-path", "rebase-apply/head-name");
         if (!p.ok()) return "";
         for (String f : p.out().strip().split("\\R")) {

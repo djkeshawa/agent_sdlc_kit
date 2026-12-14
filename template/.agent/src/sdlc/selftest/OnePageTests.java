@@ -486,7 +486,13 @@ final class OnePageTests {
             check("proof: a test that could not be judged warns, and nothing is refused", Verify.proof("PROJ-41").refusal() == null && unclear != null
                     && unclear.startsWith("1 test(s) of PROJ-41 could not be judged before and after the change (checks/slow.t: ")
                     && unclear.endsWith("). A person checks that a test fails without the fix."));
-            check("proof: check-pr prints the warning", sdlc.workflow.Checks.prPolicy(null, false).warns().contains(unclear));
+            java.util.function.Function<String, String> runner = sdlc.core.Trusted.env;
+            sdlc.core.Trusted.env = v -> sdlc.core.Trusted.BASE_VARIABLES.contains(v) ? null : runner.apply(v); // a CI runner's own base is not this project's
+            try {
+                check("proof: check-pr prints the warning", sdlc.workflow.Checks.prPolicy(null, false).warns().contains(unclear));
+            } finally {
+                sdlc.core.Trusted.env = runner;
+            }
 
             Files.delete(r.resolve("checks/slow.t"));
             write(r, "checks/bug.t", "kept: pass\n");
