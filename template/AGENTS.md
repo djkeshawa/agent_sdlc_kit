@@ -66,8 +66,9 @@ request for approval unless that is the job. It reports the rest to its starter.
    delete, and ONE new test design version (qe-designer) if a scenario changes. Then stop once:
    name each published version and ask for its approval, never for an unpublished one. No code or
    test edit for them before `java .agent/Sdlc.java approval check <STORY> lld` (and
-   `test-design`, if published again) says approved: a yes in the chat is not an approval. Then
-   `docs pull <STORY>`, `tasks create <STORY>` (it reuses the sub-tasks), `task start`.
+   `test-design`, if published again) starts its answer with `APPROVED:` (exit 0): a yes in the
+   chat is not an approval. Then `docs pull <STORY>`, `tasks create <STORY>` (it reuses the
+   sub-tasks), `task start`.
 4. A rule that commits already on the branch do not meet (a line every commit message must end
    with): follow it from the next commit. Never rewrite those commits or rebuild them on a new
    branch, and do not ask a person to. Name them in the pull request's body.
