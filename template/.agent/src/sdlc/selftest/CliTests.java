@@ -140,8 +140,8 @@ final class CliTests {
         check("branch rule: a key of another project, and capitals and a blank in the rest", BranchRule.problem("fix/WB-512-Meter Wrap").endsWith("git switch -c bugfix/WB-512-meter-wrap"));
         check("branch rule: a name of the key alone gets the first prefix", BranchRule.problem("PROJ-9").endsWith("git switch -c feature/PROJ-9"));
         String noKey = BranchRule.problem("my-branch");
-        check("branch rule: a name with no key gets the rule and the forms it takes, no command", !noKey.contains("git switch")
-                && noKey.contains("Name it like feature/PROJ-123-short-name, or the same with bugfix/, hotfix/ or chore/."));
+        check("branch rule: a name with no key gets the rule and the forms it takes with <KEY>, no key that looks real and no command", !noKey.contains("git switch")
+                && noKey.contains("Name it like feature/<KEY>-short-name, or the same with bugfix/, hotfix/ or chore/.") && !noKey.contains("PROJ-123"));
         Ctx.cfg = Config.parse(RULES + "git:\n  branchPattern: \"^(feat|fix)/[A-Z]+-[0-9]+$\"\n");
         check("branch rule: the prefixes of a team's own rule, and a name the rule takes", BranchRule.problem("bugfix/PROJ-9-wrap").endsWith("git switch -c fix/PROJ-9")
                 && BranchRule.forms("PROJ-9").equals("feat/PROJ-9, or the same with fix/"));

@@ -32,7 +32,7 @@ public final class BranchRule {
         String said = "Branch '" + branch + "' does not match git.branchPattern " + pattern() + ".";
         String fix = valid(branch);
         if (fix != null) return said + " Make a branch with a valid name: git switch -c " + fix;
-        String forms = forms(sampleKey());
+        String forms = formsFor("");
         return forms.isEmpty() ? said : said + " Name it like " + forms + ".";
     }
 
