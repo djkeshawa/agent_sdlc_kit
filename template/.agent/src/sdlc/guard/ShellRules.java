@@ -313,7 +313,7 @@ public final class ShellRules {
 
     private Decision buildAndPackages(ShellCommand c) {
         Decision runner = run.packageRunner(c);
-        return build.isTool(c.cmd()) ? build.check(c.args()).strictest(runner) : runner;
+        return build.isTool(c.cmd()) ? build.check(c.cmd(), c.args()).strictest(runner) : runner;
     }
 
     // curl to this machine itself (the project's own dev server), printing the answer or dropping it: nothing leaves the machine and

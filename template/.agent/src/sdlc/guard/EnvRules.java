@@ -17,13 +17,17 @@ public final class EnvRules {
     private static final Pattern PS_ENV = Pattern.compile("(?is)^\\$env:([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$");
     private static final Pattern PROGRAM_VAR = Pattern.compile("^(GIT_SSH|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_EXEC_PATH"
             + "|GIT_TEMPLATE_DIR|GIT_PROXY_COMMAND|PAGER|EDITOR|VISUAL)$");
-    private static final Pattern BUILD_ENV = Pattern.compile("^(MAVEN_OPTS|MAVEN_ARGS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS|NODE_OPTIONS)$");
+    private static final Pattern BUILD_ENV = Pattern.compile("^(MAVEN_OPTS|MAVEN_ARGS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS|NODE_OPTIONS|RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS"
+            + "|RUSTDOCFLAGS|CARGO_BUILD_RUSTDOCFLAGS|CARGO_ENCODED_RUSTDOCFLAGS)$");
     private static final Pattern NPM_CONFIG = Pattern.compile("(?i)^npm_config_(.+)$");
     private static final Pattern INJECT_VAR = Pattern.compile("^(LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_[A-Z_]+|BASH_ENV|ENV|PROMPT_COMMAND|PERL5OPT|RUBYOPT|PYTHONSTARTUP)$");
     private static final Pattern JVM_VAR = Pattern.compile("^(MAVEN_OPTS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS)$");
     private static final Pattern JVM_INJECT = Pattern.compile("(?i)^(-javaagent|-agentlib|-agentpath|-Xbootclasspath|--patch-module|-Djava\\.security\\.|-Djavax\\.net\\.ssl\\.|-Dcom\\.sun\\.net\\.ssl\\."
             + "|-Dsdlc\\.|-D(https?|socks)\\.?proxy|-Djdk\\.internal\\.httpclient\\.).*");
     private static final Pattern NODE_INJECT = Pattern.compile("^(-r|--require|--import|--loader|--experimental-loader)(=.*)?$");
+    // cargo starts these programs in place of the compiler, of rustdoc (it runs the doc tests), of the linker or of the test binaries
+    private static final Pattern CARGO_PROGRAM_VAR = Pattern.compile("^(RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_BUILD_RUSTC|CARGO_BUILD_RUSTC_WRAPPER"
+            + "|CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER|RUSTDOC|CARGO_BUILD_RUSTDOC|CARGO_TARGET_[A-Za-z0-9_]+_(RUNNER|LINKER))$");
     private static final Pattern PROXY_VAR = Pattern.compile("(?i)^(https?_proxy|all_proxy)$");
 
     private final Guard g;
@@ -52,6 +56,12 @@ public final class EnvRules {
         }
         if (name.equals("NODE_OPTIONS") && options.stream().anyMatch(o -> NODE_INJECT.matcher(o).matches())) {
             return Decision.deny("`NODE_OPTIONS` loads a script into every Node program the command starts.");
+        }
+        if (CARGO_PROGRAM_VAR.matcher(name).matches() && !value.isBlank()) {
+            return Decision.deny("`" + name + "` makes cargo run `" + ShellRules.brief(value) + "` in place of the compiler or of the tests, a program the guard cannot check.");
+        }
+        if (name.equals("CARGO_HOME") && !value.isBlank()) {
+            return Decision.deny("`CARGO_HOME` makes cargo read its settings from `" + ShellRules.brief(value) + "`, where a test runner or a compiler wrapper can hide.");
         }
         String build = buildEnvProblem(g.cfg, name, value);
         if (build != null) return Decision.deny(build);
@@ -85,7 +95,7 @@ public final class EnvRules {
         List<String> tokens = new ArrayList<>();
         Matcher npm = NPM_CONFIG.matcher(name);
         if (npm.matches()) tokens.add("--" + npm.group(1).toLowerCase(Locale.ROOT).replace('_', '-'));
-        else if (BUILD_ENV.matcher(name).matches()) tokens.addAll(List.of(value.trim().split("\\s+")));
+        else if (BUILD_ENV.matcher(name).matches()) tokens.addAll(List.of(value.trim().split("[\\s\\x1f]+"))); // CARGO_ENCODED_* parts are split by 0x1f
         else return null;
         for (String t : tokens) {
             for (String re : cfg.list("build.forbiddenArgs")) {

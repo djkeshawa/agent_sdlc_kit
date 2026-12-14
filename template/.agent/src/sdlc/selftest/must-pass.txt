@@ -15,6 +15,9 @@
 # (<temp>/claude-.../scratchpad). The test makes it with calc.py, check.mjs, run.sh, the folder mut, big.py (too large to keep a
 # copy of), link.py (a link to the credential file) and, beside the scratch folder, other/x.py.
 #
+# An entry whose name begins with "rust" is asked with the rules of a Rust project (stack: rust) in the same folder: the
+# cargo rules come from that stack's settings, and a Node project has none of them.
+#
 # Format: "== group: name", then "$ command", "write <path>" (the Write tool) or "edit <path>" (the Edit tool); each "> " line
 # goes on with the command or the file's text (">" alone is an empty line). "(run kit #n)" and "(run kit-local #n)" name the
 # refusal of the comparison run of 2026-12-09 the command was taken from, as it was typed there.
@@ -713,4 +716,94 @@ refused
 == must not pass: a file written with the Write tool to the temp folder outside a scratch folder
 write /tmp/x.py
 > print(1)
+refused
+
+== rust: cargo build
+$ cargo build
+
+== rust: cargo test
+$ cargo test
+
+== rust: cargo test of the whole workspace
+$ cargo test --workspace
+
+== rust: one test of one crate, by its exact name
+$ cargo test -p core refund_is_capped -- --exact
+
+== rust: cargo test with its output cut and its exit code
+$ cargo test 2>&1 | tail -30; echo "EXIT ${PIPESTATUS[0]}"
+
+== rust: the tests one at a time
+$ cargo test -- --test-threads=1
+
+== rust: clippy with every warning an error
+$ cargo clippy --workspace --all-targets -- -D warnings
+
+== rust: the format check
+$ cargo fmt --all --check
+
+== rust: cargo fmt
+$ cargo fmt
+
+== rust: clippy fixes on a tree with changes
+$ cargo clippy --fix --allow-dirty
+
+== rust: tests whose name holds the word add (a test filter, not cargo add)
+$ cargo test add
+
+== rust: tests whose name holds the word publish, with another toolchain
+$ cargo +stable test --locked publish
+
+== rust: warnings as errors by RUSTFLAGS
+$ RUSTFLAGS="-D warnings" cargo build
+
+== rust: cargo's own colour setting
+$ CARGO_TERM_COLOR=never cargo test
+
+== rust must not pass: tests compiled and not run
+$ cargo test --no-run
+refused
+
+== rust must not pass: tests skipped by name
+$ cargo test -- --skip slow
+refused
+
+== rust must not pass: a crate left out of the test run
+$ cargo test --workspace --exclude core
+refused
+
+== rust must not pass: a lint switched off on the command line
+$ cargo clippy -- -A clippy::all
+refused
+
+== rust must not pass: a lint switched off by RUSTFLAGS
+$ RUSTFLAGS="-A warnings" cargo clippy
+refused
+
+== rust must not pass: a new package
+$ cargo add serde
+refused
+
+== rust must not pass: cargo publish
+$ cargo publish
+refused
+
+== rust must not pass: cargo publish behind a toolchain and a flag
+$ cargo +nightly --locked publish
+refused
+
+== rust must not pass: a sub-command behind an option the guard does not know (the word add may then be the sub-command)
+$ cargo --color never test add
+refused
+
+== rust must not pass: settings given on the command line (they can make cargo run another program in place of the tests)
+$ cargo test --config 'target.x86_64-unknown-linux-gnu.runner="true"'
+refused
+
+== rust must not pass: another program in place of the tests
+$ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=true cargo test
+refused
+
+== rust must not pass: another program in place of the compiler
+$ RUSTC_WRAPPER=./fake-rustc.sh cargo build
 refused

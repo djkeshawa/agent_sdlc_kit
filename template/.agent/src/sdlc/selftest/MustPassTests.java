@@ -56,7 +56,10 @@ final class MustPassTests {
             boolean linked = scratch(pad, repo);
             int ask = 0, deny = 0;
             List<String> threw = new ArrayList<>();
+            // an entry whose name begins with "rust" is asked with the rules of a Rust project (stack: rust) in the same folder
+            Config node = Ctx.cfg, rust = Config.parse("stack: rust\njira:\n  projectKeys: [PAY, SKE]\n");
             for (Entry listed : parsed.entries()) {
+                Ctx.cfg = listed.name().startsWith("rust") ? rust : node;
                 String at = pad.toString().replace('\\', '/');
                 Entry e = new Entry(listed.name(), listed.tool(), listed.path() == null ? null : listed.path().replace("{scratch}", at), listed.text().replace("{scratch}", at), listed.known());
                 // Windows has no /tmp, and a POSIX shell there names the scratch folder in its own way: there the path is one outside
@@ -78,6 +81,7 @@ final class MustPassTests {
                 if (e.known() != null && e.known().startsWith("ask: ")) ask++;
                 if (e.known() != null && e.known().startsWith("deny: ")) deny++;
             }
+            Ctx.cfg = node;
             long refused = parsed.entries().stream().filter(e -> "refused".equals(e.known())).count();
             System.out.println("must-pass list: " + (parsed.entries().size() - refused) + " ordinary commands, " + refused + " that must not pass, " + (ask + deny) + " known false alarms (" + ask + " ask, " + deny + " deny)");
             if (!threw.isEmpty()) System.out.println("must-pass list: on this platform the guard throws on " + threw.size() + " of them: " + threw);

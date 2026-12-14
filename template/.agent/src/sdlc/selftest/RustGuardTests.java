@@ -49,6 +49,27 @@ final class RustGuardTests {
             expect("rust: cargo add asks", shell("cargo add serde"), Decision.Kind.ASK);
             expect("rust: cargo install asks", shell("cargo install cargo-edit"), Decision.Kind.ASK);
             expect("rust: cargo update asks", shell("cargo update"), Decision.Kind.ASK);
+            // cargo's sub-command: after test, build, clippy and the like the other words are test filters or names, not sub-commands
+            for (String ok : List.of("cargo test add", "cargo test update -- --exact", "cargo +stable test --locked publish", "cargo -q test install", "cargo build -p publish",
+                    "cargo clippy --fix --allow-dirty --allow-staged", "RUSTFLAGS=\"-D warnings\" cargo build", "CARGO_TERM_COLOR=never cargo test", "cargo test -- --test-threads=1",
+                    "cargo test -- --ignored", "cargo doc --no-deps")) {
+                expect("rust: " + ok, shell(ok), Decision.Kind.ALLOW);
+            }
+            // behind an option cargo's sub-command is not looked for: the words are read as in any other build tool
+            for (String strict : List.of("cargo --color never test add", "cargo --color=never test add", "cargo -C crates test add", "cargo t add", "cargo -Z unstable-options test add")) {
+                check("rust: not allowed: " + strict, shell(strict).kind() != Decision.Kind.ALLOW);
+            }
+            expect("rust: cargo generate-lockfile asks", shell("cargo generate-lockfile"), Decision.Kind.ASK);
+            expect("rust: cargo add --dev asks", shell("cargo add --dev proptest"), Decision.Kind.ASK);
+            expect("rust: cargo install --path asks", shell("cargo install --path ."), Decision.Kind.ASK);
+            for (String off : List.of("cargo +nightly --locked publish", "timeout 60 cargo publish", "cargo --config 'target.x86_64-unknown-linux-gnu.runner=\"true\"' test",
+                    "cargo test --config=build.rustflags=-Awarnings", "RUSTFLAGS=\"-A warnings\" cargo clippy", "RUSTFLAGS=--cap-lints=allow cargo clippy",
+                    "RUSTDOCFLAGS=-Awarnings cargo test", "CARGO_BUILD_RUSTFLAGS='-A clippy::all' cargo clippy", "RUSTC_WRAPPER=./fake-rustc.sh cargo build",
+                    "RUSTC=./rustc cargo test", "RUSTDOC=./fake-rustdoc cargo test --doc", "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=true cargo test",
+                    "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=./ld.sh cargo test", "CARGO_HOME=./home cargo test", "env RUSTC_WRAPPER=./w.sh cargo build",
+                    "export RUSTC_WORKSPACE_WRAPPER=./w.sh; cargo test")) {
+                expect("rust: " + off, shell(off), Decision.Kind.DENY);
+            }
             expect("rust: rs code without task", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/src/lib.rs\"}"), Decision.Kind.DENY);
             expect("rust: rs code of a member crate without task", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/crates/core/src/money.rs\"}"), Decision.Kind.DENY);
             expect("rust: docs without task", tool("create_file", "{\"filePath\":\"" + json(tmp) + "/docs/x.md\"}"), Decision.Kind.ALLOW);

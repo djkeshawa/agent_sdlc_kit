@@ -36,7 +36,9 @@
 # 2026-12-14: 49 of the rust stack (stack: rust or cargo; the guard on cargo, the Rust paths, #[ignore]
 # found, analyse on a Cargo workspace): the floor is 4745.
 # Then 63 of the reader of Rust source text (check/RustSource.java): the floor is 4808.
+# Then 61 of the guard on cargo (its sub-command, RUSTFLAGS, RUSTC_WRAPPER and other programs cargo starts,
+# --config) and the rust entries of the must-pass list: the floor is 4869.
 #
 # One line with digits only follows.
 # Eight additional checks cover opt-in approval and external acceptance tests.
-4808
+4869

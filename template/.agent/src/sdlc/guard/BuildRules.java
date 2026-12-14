@@ -14,14 +14,39 @@ final class BuildRules {
         return tools.contains(word) || tools.contains(ShellRules.baseName(word));
     }
 
+    // cargo takes one sub-command. After one of these, every later word that is no option is a test filter or a name,
+    // never a second sub-command: `cargo test add` runs the tests named add, it does not add a package.
+    private static final java.util.Set<String> CARGO_WITH_NAMES = java.util.Set.of("test", "build", "check", "clippy", "fmt", "run", "bench", "doc");
+    // What may stand before cargo's sub-command and takes no value. Behind anything else the sub-command is not looked for.
+    private static final java.util.Set<String> CARGO_FLAGS = java.util.Set.of("-q", "--quiet", "-v", "-vv", "--verbose", "--locked", "--offline", "--frozen");
+
+    Decision check(String tool, List<String> args) {
+        return check(args, ShellRules.baseName(tool).equals("cargo") && cargoTakesNames(args));
+    }
+
     Decision check(List<String> args) {
+        return check(args, false);
+    }
+
+    static boolean cargoTakesNames(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (i == 0 && a.matches("\\+[A-Za-z0-9._-]+")) continue; // +nightly
+            if (CARGO_FLAGS.contains(a)) continue;
+            return CARGO_WITH_NAMES.contains(a);
+        }
+        return false;
+    }
+
+    // names: the words that are no options name tests or packages of the project (cargo, above), so none of them is a goal or an install.
+    private Decision check(List<String> args, boolean names) {
         for (String a : args) {
             if (a.matches("(?i)-D[\\w.]*skip[\\w.]*=false")) continue; // a skip switch set to false keeps the check on
             for (String re : g.cfg.list("build.forbiddenArgs")) {
                 if (a.matches(re)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(a) + "` switches off tests or quality checks, or hides failures. Fix the failure instead.");
             }
         }
-        List<String> plain = args.stream().filter(a -> !a.startsWith("-") && !a.contains("=")).toList();
+        List<String> plain = names ? List.of() : args.stream().filter(a -> !a.startsWith("-") && !a.contains("=")).toList();
         for (String a : plain) {
             for (String re : g.cfg.list("build.forbiddenGoals")) {
                 if (a.matches(re)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(a) + "` belongs to CI or the release manager, not to an agent.");
@@ -34,6 +59,7 @@ final class BuildRules {
         }
         if (knownInstall(args)) return Decision.allow();
         for (String a : args) {
+            if (names && !a.startsWith("-")) continue;
             for (String re : g.cfg.list("build.askArgs")) {
                 if (a.equals(re) || a.matches(re)) {
                     return Decision.ask("`" + sdlc.util.SafeOut.oneLine(a) + "` changes dependencies, test snapshots or the build profiles that run. Approve only if the LLD asks for it.");

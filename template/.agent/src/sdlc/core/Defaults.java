@@ -280,8 +280,8 @@ public final class Defaults {
               verifyWindows: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo build --workspace && cargo test --workspace
               testOne: "cargo test <test_name> -- --exact"
               tools: [cargo]
-              forbiddenArgs: ["--no-run", "--skip(=.*)?", "--exclude(=.*)?", "-A.*", "--allow(=.*)?", "--cap-lints(=.*)?"]
-              askArgs: [add, remove, rm, update, install, uninstall, upgrade]
+              forbiddenArgs: ["--no-run", "--skip(=.*)?", "--exclude(=.*)?", "-A.*", "--allow(=.*)?", "--cap-lints(=.*)?", "--config(=.*)?"]
+              askArgs: [add, remove, rm, update, install, uninstall, upgrade, generate-lockfile]
               forbiddenGoals: [publish, yank, login, logout, owner]
             paths:
               code: [src/**, "**/src/**", tests/**, "**/tests/**", benches/**, "**/benches/**", examples/**, "**/examples/**", "**/*.rs"]
