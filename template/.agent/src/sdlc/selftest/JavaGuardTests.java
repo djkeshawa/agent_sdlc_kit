@@ -436,6 +436,27 @@ final class JavaGuardTests {
         expect("the same with a move", shell("mv /tmp/x/AGENTS.md ./"), Decision.Kind.DENY);
         expect("the same with the folder named by -t", shell("cp -t . /tmp/x/AGENTS.md"), Decision.Kind.DENY);
         expect("the same among several files", shell("cp /tmp/x/a.md /tmp/x/AGENTS.md ."), Decision.Kind.DENY);
+        expect("a copy into the temp folder itself", shell("cp docs/a.md /tmp/"), Decision.Kind.ALLOW);
+        expect("a copy into the temp folder named by -t", shell("cp -t /tmp docs/a.md"), Decision.Kind.ALLOW);
+        // A file to write that a variable names which the line does not set: the function's $1, a name from outside.
+        expect("a function writes the file its first word names", shell("w() { echo x > \"$1\"; }; w .agent/sdlc.yml"), Decision.Kind.ASK);
+        expect("a function copies onto the file its first word names", shell("c() { cp docs/a.md \"$1\"; }; c AGENTS.md"), Decision.Kind.ASK);
+        expect("a function writes all its words with tee", shell("f() { tee \"$@\" < docs/a.md; }; f AGENTS.md"), Decision.Kind.ASK);
+        expect("a redirect into a name the line does not set", shell("echo x > \"$TARGET_FILE\""), Decision.Kind.ASK);
+        expect("a function that only reads the file its first word names", shell("show() { echo \"== $1\"; cat \"$1\"; }; show docs/a.md"), Decision.Kind.ALLOW);
+        expect("a file name the line sets is known", shell("F=/tmp/out.log; echo x > \"$F\""), Decision.Kind.ALLOW);
+        expect("the shell's own number in a temp file name", shell("echo x > /tmp/out.$$"), Decision.Kind.ALLOW);
+        expect("a name a function sets with local is known", shell("t() { local out=/tmp/lt.log; echo x > $out; tail $out; }; t"), Decision.Kind.ALLOW);
+        expect("a name set behind then is known, so the guardrail file is seen", shell("if true; then D=.agent; echo x > $D/sdlc.yml; fi"), Decision.Kind.DENY);
+        expect("the script of sed -i is no file", shell("r() { sed -i \"$2\" /tmp/x/Bill.java; }; r a 's/a/b/'"), Decision.Kind.ALLOW);
+        expect("the file of sed -i named by the function's word", shell("w() { sed -i 's/a/b/' \"$1\"; }; w AGENTS.md"), Decision.Kind.ASK);
+        expect("a copy of a file a loop reads into a temp folder", shell("while read -r f; do cp \"$f\" /tmp/backup/; done < docs/a.md"), Decision.Kind.ALLOW);
+        expect("a copy of a file a loop reads into the repository's root", shell("while read -r f; do cp \"/tmp/x/$f\" .; done < docs/a.md"), Decision.Kind.ASK);
+        expect("the question never stands in place of a refusal", shell("w() { rm -rf \"$HOME/$1\"; }; w x"), Decision.Kind.DENY);
+        // Code piped or typed into an interpreter is inline code, like python3 -c.
+        expect("code piped into python3", shell("echo 'print(1)' | python3"), Decision.Kind.ASK);
+        expect("code piped into node from a heredoc", shell("cat <<'EOF' | node\nconsole.log(1)\nEOF"), Decision.Kind.ASK);
+        expect("a module run on piped text is no inline code", shell("cat docs/a.json | python3 -m json.tool"), Decision.Kind.ALLOW);
         expect("move onto a guardrail file with its errors thrown away", shell("mv docs/a.md .agent/sdlc.yml 2>/dev/null"), Decision.Kind.DENY);
         expect(">| writes the file", shell("echo x >| .agent/sdlc.yml"), Decision.Kind.DENY);
         expect(">& with a file writes the file", shell("echo x >& .agent/sdlc.yml"), Decision.Kind.DENY);

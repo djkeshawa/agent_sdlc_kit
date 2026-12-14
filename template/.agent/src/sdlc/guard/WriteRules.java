@@ -26,20 +26,27 @@ final class WriteRules {
     private final Guard g;
     // Set by ShellRules for the command it checks: the files its input redirects name (cp a b < c: c). Such a word is no
     // operand of the command, so it is not what a copy writes to.
+    // (below) A variable still standing in a word after the line's own values went in: $F, ${F}, $1, $@, $*.
+    private static final java.util.regex.Pattern UNKNOWN_VALUE = java.util.regex.Pattern.compile("\\$\\{?([A-Za-z_]|[0-9@*])");
     Set<String> inputFiles = Set.of();
 
     WriteRules(Guard g) {
         this.g = g;
     }
 
-    Decision targets(ShellCommand c) {
+    // What a command writes, as its words say it. made: what the shell or the command itself makes (asked whether it lies outside
+    // the repository). inFolder: the file a copy into a folder makes there, as {folder, file}. edited: the files sed -i or perl -i changes.
+    private record Written(List<String> targets, List<String> made, List<String[]> inFolder, List<String> edited) {}
+
+    private Written written(ShellCommand c) {
         String name = c.name();
         List<String> args = c.args(), raw = c.raw();
         List<String> targets = new ArrayList<>();
         for (int i = 0; i < raw.size() - 1; i++) {
             if (raw.get(i).matches("^[0-9]?>>?$|^&>$")) targets.add(raw.get(i + 1));
         }
-        List<String> made = new ArrayList<>(targets); // what the shell itself writes: asked below whether it lies outside the repository
+        List<String> made = new ArrayList<>(targets);
+        List<String[]> inFolder = new ArrayList<>();
         List<String> operands = operands(args);
         if (WRITERS.contains(name)) targets.addAll(args.stream().filter(a -> !a.startsWith("-")).toList());
         if (ShellRules.COPIERS.contains(name) || TO_THE_LAST.contains(name)) {
@@ -61,7 +68,7 @@ final class WriteRules {
                     for (String n : names) {
                         String last = n.replace('\\', '/').replaceAll("/+$", "");
                         last = last.substring(last.lastIndexOf('/') + 1);
-                        if (!last.isEmpty() && !last.equals(".") && !last.equals("..")) targets.add(folder.replaceAll("[/\\\\]+$", "") + "/" + last);
+                        if (!last.isEmpty() && !last.equals(".") && !last.equals("..")) inFolder.add(new String[] {folder, folder.replaceAll("[/\\\\]+$", "") + "/" + last});
                     }
                 }
             }
@@ -71,6 +78,52 @@ final class WriteRules {
             // tee ~/x < ~/x: the word stands twice, so one of the two is a file the command makes
             for (String in : inputFiles) if (java.util.Collections.frequency(args, in) > 1) made.add(in);
         }
+        List<String> edited = new ArrayList<>();
+        if ((name.equals("sed") || name.equals("perl")) && args.stream().anyMatch(a -> a.startsWith("-i") || a.equals("--in-place"))) {
+            // the script is no file: the word after -e or -f, or else the first word that is no option
+            boolean given = false;
+            for (int i = 0; i < args.size(); i++) {
+                String a = args.get(i);
+                if (a.matches("-[A-Za-z0-9]*[ef]|--expression|--file")) {
+                    given = true;
+                    i++;
+                } else if (!a.startsWith("-")) {
+                    edited.add(a);
+                }
+            }
+            if (!given && !edited.isEmpty()) edited.remove(0);
+        }
+        return new Written(targets, made, inFolder, edited);
+    }
+
+    // echo x > "$1", cp a "$F": a file named by a variable the guard does not know ($1 of a function, a name the line does not
+    // set) can be any file. A word with a path in it was asked before; this asks for the bare variable too. It is asked beside
+    // every other rule, so it never stands in place of a refusal.
+    Decision unknownTarget(ShellCommand c) {
+        Written w = written(c);
+        List<String> named = new ArrayList<>(w.targets());
+        named.addAll(w.made());
+        named.addAll(w.edited());
+        // cp "$f" /tmp/backup/ makes a file in that folder whatever $f names: free in the temp folder, where no guardrail lies
+        for (String[] in : w.inFolder()) if (!belowTemp(ShellRules.expandHome(in[0]))) named.add(in[1]);
+        for (String t : named) {
+            if (UNKNOWN_VALUE.matcher(t).find()) {
+                return Decision.ask("`" + SafeOut.oneLine(t) + "` names the file to write through a variable the guard cannot resolve. Approve only if it cannot name a guardrail file. "
+                        + "To go on without a question, write the path out in the command.");
+            }
+        }
+        return Decision.allow();
+    }
+
+    Decision targets(ShellCommand c) {
+        String name = c.name();
+        List<String> args = c.args();
+        Written w = written(c);
+        List<String> targets = new ArrayList<>(w.targets()), made = w.made();
+        for (String[] in : w.inFolder()) targets.add(in[1]);
+        if (!w.edited().isEmpty() || (name.equals("sed") || name.equals("perl")) && args.stream().anyMatch(a -> a.startsWith("-i") || a.equals("--in-place"))) {
+            targets.addAll(args.stream().filter(a -> !a.startsWith("-")).toList());
+        }
         targets.replaceAll(ShellRules::expandHome);
         for (String t : made) {
             String to = ShellRules.expandHome(t);
@@ -78,9 +131,6 @@ final class WriteRules {
             if (g.files.writeTargets(to).stream().allMatch(rel -> rel.startsWith("..")) && !belowTemp(to)) {
                 return Decision.deny("`" + SafeOut.oneLine(t) + "` is outside the repository. Write files in the project or in the session's scratch folder.");
             }
-        }
-        if ((name.equals("sed") || name.equals("perl")) && args.stream().anyMatch(a -> a.startsWith("-i") || a.equals("--in-place"))) {
-            targets.addAll(args.stream().filter(a -> !a.startsWith("-")).toList());
         }
         if (name.equals("git") && !args.isEmpty() && Set.of("rm", "mv", "checkout", "restore").contains(args.get(0))) {
             targets.addAll(args.subList(1, args.size()).stream().filter(a -> !a.startsWith("-")).toList());
@@ -169,11 +219,17 @@ final class WriteRules {
             while (existing != null && !Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
             if (existing == null) return false;
             Path real = existing.toRealPath().resolve(existing.relativize(abs)).normalize();
-            for (String t : List.of("/tmp", "/var/tmp", "/dev/shm", System.getProperty("java.io.tmpdir"))) {
+            List<String> temps = new ArrayList<>(List.of("/tmp", "/var/tmp", "/dev/shm", System.getProperty("java.io.tmpdir")));
+            // the temp folder the user's own session names, unless it is a folder that holds the home folder or the repository
+            String named = System.getenv("TMPDIR");
+            if (named != null && Path.of(named).isAbsolute()) {
+                Path n = Path.of(named).normalize();
+                if (!Path.of(System.getProperty("user.home")).startsWith(n) && !g.root.startsWith(n)) temps.add(named);
+            }
+            for (String t : temps) {
                 Path temp = Path.of(t);
                 if (!Files.isDirectory(temp)) continue;
-                temp = temp.toRealPath();
-                if (real.startsWith(temp) && !real.equals(temp)) return true;
+                if (real.startsWith(temp.toRealPath())) return true; // the folder itself too: cp a /tmp/ makes /tmp/a
             }
         } catch (IOException | RuntimeException e) {
             return false;

@@ -284,7 +284,7 @@ public final class ShellRules {
             Matcher m = CHANGED_VALUE.matcher(EXIT_CODES.matcher(word).replaceAll("0"));
             while (m.find()) {
                 if (m.group(1) != null && !vars.containsKey(m.group(1)) && !SAFE_ENV.contains(m.group(1))) continue;
-                return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word.replace(ShellWords.LITERAL_DOLLAR, '$')) + "` changes a variable's value inside ${...} before it is used, and the guard cannot follow that. "
+                return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word.replace(ShellWords.LITERAL_DOLLAR, '$')) + "` reads a variable through ${...} in a form the guard cannot follow (a changed value, an array, a name held in another name). "
                         + "To go on without a question, write the value out in the command.");
             }
         }
@@ -353,6 +353,7 @@ public final class ShellRules {
         }
         if (words.isEmpty()) return question;
         ShellCommand command = new ShellCommand(raw, words);
+        question = question.strictest(write.unknownTarget(command));
         for (ShellRule rule : rules) {
             Decision d = rule.check(command);
             if (d != null) return d.strictest(question);
@@ -547,12 +548,19 @@ public final class ShellRules {
                 Matcher ref = VAR_REF.matcher(w);
                 while (ref.find()) if (!all.containsKey(ref.group(1)) && !outer.containsKey(ref.group(1))) used.add(ref.group(1));
             }
-            for (int i = 0; i < words.size(); i++) {
+            // { local out=/tmp/x, then D=docs, function f { o=x: the assignment stands right behind the keyword
+            int first = 0;
+            while (first < words.size() - 1) {
+                if (KEYWORDS.contains(words.get(first))) first++;
+                else if (words.get(first).equals("function") && first + 2 < words.size()) first += 2;
+                else break;
+            }
+            for (int i = first; i < words.size(); i++) {
                 String w = words.get(i);
-                if (i == 0 && DECLARERS.contains(w)) continue;
+                if (i == first && DECLARERS.contains(w)) continue;
                 Matcher m = ASSIGNMENT.matcher(w);
                 if (!m.matches()) {
-                    if (i > 0 && !DECLARERS.contains(words.get(0))) break;
+                    if (i > first && !DECLARERS.contains(words.get(first)) || first > 0) break;
                     continue;
                 }
                 // a value the shell changes on the way (${x%y}, ${!x}) is one the guard does not know: the name then stands for itself

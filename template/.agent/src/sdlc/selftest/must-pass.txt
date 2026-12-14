@@ -890,3 +890,17 @@ refused
 == must not pass: IFS set so that a harmless-looking name is cut into the credential file's name
 $ IFS=X; f=.agent/local.envX; cat $f
 refused
+
+== scratch: a copy of a source file kept in the temp folder itself
+$ cp src/sim/storm.ts /tmp/
+
+== reading: a small function that shows the files its words name
+$ show() { echo "== $1"; wc -l "$1"; }; show src/sim/storm.ts
+
+== must not pass: a function that writes the file its first word names
+$ w() { echo x > "$1"; }; w .agent/sdlc.yml
+refused
+
+== must not pass: code piped into an interpreter
+$ echo 'print(open(".agent/sdlc.yml").read())' | python3
+refused

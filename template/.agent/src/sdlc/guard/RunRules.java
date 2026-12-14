@@ -143,10 +143,22 @@ final class RunRules {
     Decision inlineCode(ShellCommand c) {
         String name = c.name();
         if (name.equals("node") && c.args().size() == 2 && Set.of("-e", "-p", "--eval", "--print").contains(c.args().get(0)) && plainJs(c.args().get(1))) return Decision.allow();
+        // echo 'print(1)' | python3, python3 <<'EOF': with no word of its own the program reads its code from what is piped or typed in
+        if (INLINE.contains(name) && ownWords(c.args()) == 0) return inline(name);
         if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval") || a.startsWith("--eval=") || a.startsWith("--print="))) {
             return inline(name);
         }
         return null;
+    }
+
+    // The words of a command that are no redirect and no file a redirect names.
+    private static int ownWords(List<String> args) {
+        int n = 0;
+        for (int i = 0; i < args.size(); i++) {
+            if (args.get(i).matches("[0-9]?(<<?<?|>>?)|&>")) i++;
+            else if (!args.get(i).matches("[0-9]?>&[0-9-]+")) n++;
+        }
+        return n;
     }
 
     private static Decision inline(String name) {
