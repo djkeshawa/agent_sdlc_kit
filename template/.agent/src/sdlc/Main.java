@@ -14,6 +14,7 @@ import sdlc.cli.Analyse;
 import sdlc.cli.GitHooks;
 import sdlc.cli.HookFormat;
 import sdlc.cli.Hooks;
+import sdlc.cli.Options;
 import sdlc.cli.Repos;
 import sdlc.cli.Setup;
 import sdlc.cli.Status;
@@ -70,7 +71,8 @@ public final class Main {
 
             Set up the team workflow
             setup                                one-time per clone: git hooks, ignores, MCP config, self test
-            doctor | selftest | config check     check tools and connections | built-in tests | validate sdlc.yml
+            doctor | config check                check tools and connections | validate sdlc.yml
+            selftest [--quick] [--kit-texts]     built-in tests (--quick: the fast ones; --kit-texts: only for the kit's own runs)
             config apply                         write agent models into .github/agents, regenerate .vscode/mcp.json
             upgrade --from <kit> [--version V] [--check]   pin this repo's kit to a version (a human runs it)
             analyse                              collect repository facts for /analyse
@@ -95,8 +97,8 @@ public final class Main {
             check --landed [--records DIR] [--since COMMIT] [--max N] [--out FILE]   in CI: each commit that landed on the base branch, against the records of verdicts
 
             Work with Jira and Confluence
-            jira get <KEY> [--comments N] | jira search "<JQL>" | jira comment <KEY> --file F | --text T
-            jira transitions <KEY> | jira transition <KEY> "<Status>" | jira link <KEY> <URL>
+            jira get <KEY> [--comments N] | jira search "<JQL>" [--max N] | jira comment <KEY> --file F | --text T
+            jira transitions <KEY> | jira transition <KEY> "<Status>" | jira link <KEY> <URL> [--title T]
             confluence get <PAGE_ID> [--storage]  (--storage: raw page markup)
 
             Plan local reviewer evidence
@@ -232,6 +234,7 @@ public final class Main {
         String c0 = a[0];
         String c1 = a.length > 1 ? a[1] : "";
         Map<String, String> opt = Checks.options(a, 1);
+        Options.check(a);
         if (c0.equals("check")) {
             boolean strict = false;
             for (int i = 1; i < a.length; i++) {

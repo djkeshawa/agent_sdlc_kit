@@ -79,6 +79,7 @@ public final class SelfTest {
             if (!quick) QuotedNameTests.run();
             GitNameTests.run();
             CliTests.run();
+            OptionsTests.run();
             TimeBudgetTests.run();
             if (kitTexts) PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);

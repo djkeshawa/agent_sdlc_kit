@@ -181,6 +181,10 @@ OWN_RUNS = ThreadPoolExecutor(max_workers=1).submit(own_texts)
 code, out = run("java", ".agent/Sdlc.java", "setup", "help", timeout=1800)
 check("setup help runs no setup: one line of usage, exit 3", code == 3 and out.strip().splitlines()[-1:] == ["usage: java .agent/Sdlc.java setup"]
       and git("config", "core.hooksPath")[1].strip() != ".githooks", out)
+# an option selftest does not read runs no self test: before the check it ran all of them, for minutes
+code, out = sdlc("selftest", "--bogus")
+check("selftest --bogus runs no self test: one line that names its options, exit 3", code == 3 and "SELFTEST" not in out
+      and out.strip().splitlines()[-1:] == ["--bogus is not an option of `selftest`, so nothing ran. Its options: --quick, --kit-texts."], out)
 # setup runs the self tests, which take more than ten minutes on a slow runner
 code, out = run("java", ".agent/Sdlc.java", "setup", timeout=1800)
 SELFTEST_OUT = out  # setup runs the quick suite, including the Vitest reporter
