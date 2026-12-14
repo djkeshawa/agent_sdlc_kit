@@ -304,7 +304,7 @@ public final class Checks {
             java.util.regex.Pattern.compile(pattern);
             return null;
         } catch (java.util.regex.PatternSyntaxException e) {
-            return "git.commitPattern in .agent/sdlc.yml is not a valid regular expression: " + pattern;
+            return "git.commitPattern in .agent/sdlc.yml is not a valid regular expression: `" + pattern + "`. A person must fix it: agents do not edit .agent/.";
         }
     }
 

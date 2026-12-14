@@ -202,7 +202,7 @@ final class CliTests {
                 && !out.contains("PROJ-123"));
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  branchPattern: \"^(feature\"\n");
         main(repo, "", "status");
-        String broken = "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: ^(feature";
+        String broken = "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: `^(feature`. A person must fix it: agents do not edit .agent/.";
         check("branch refusals: status with a rule that is no regular expression says so in plain words, and gives it as no rule to follow", code == 0
                 && out.startsWith("Branch: develop (PROTECTED - no branch is allowed until a person fixes git.branchPattern)\n" + broken + "\n")
                 && !out.contains("matches git.branchPattern"));
@@ -216,7 +216,7 @@ final class CliTests {
 
     // A rule that is no regular expression: each place that judges a branch refuses it in plain words, never with the regex error.
     private static void brokenRule(Path repo, Workflow w, Fakes.Recorder said, Path current) throws IOException {
-        String broken = "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: ^(feature";
+        String broken = "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: `^(feature`. A person must fix it: agents do not edit .agent/.";
         Proc.run(repo, "git", "switch", "-q", "bugfix/PROJ-9-meter-wrap");
         Ctx.root = repo;
         Ctx.cfg = Config.parse(RULES + "git:\n  branchPattern: \"^(feature\"\n");
@@ -252,7 +252,7 @@ final class CliTests {
         Proc.run(repo, "git", "add", "notes.md");
         main(repo, "", "git-hook", "pre-commit");
         check("branch rule that is no regular expression: pre-commit blocks in plain words", code == 1 && err.contains("BLOCKED " + broken) && !err.contains("Unclosed group"));
-        String commitRule = "git.commitPattern in .agent/sdlc.yml is not a valid regular expression: ^(feat";
+        String commitRule = "git.commitPattern in .agent/sdlc.yml is not a valid regular expression: `^(feat`. A person must fix it: agents do not edit .agent/.";
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  commitPattern: \"^(feat\"\n");
         // a commit above the base, so that check-pr has a subject to judge
         Proc.run(repo, "git", "-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "feat(PROJ-9): notes");

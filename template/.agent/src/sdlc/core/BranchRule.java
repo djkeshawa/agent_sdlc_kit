@@ -67,7 +67,7 @@ public final class BranchRule {
 
     /** The refusal of every branch while the rule is no regular expression. */
     public static String broken() {
-        return "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: " + pattern();
+        return "git.branchPattern in .agent/sdlc.yml is not a valid regular expression: `" + pattern() + "`. A person must fix it: agents do not edit .agent/.";
     }
 
     // A rule that is no regular expression takes no name; config check names it, and the hooks refuse every commit until it is fixed.
