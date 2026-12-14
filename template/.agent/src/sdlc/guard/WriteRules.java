@@ -269,6 +269,8 @@ final class WriteRules {
             String a = args[i];
             if (a.isEmpty() || Set.of("-d", "-q", "-u", "-t", "-dq", "-qd", "--directory", "--quiet", "--dry-run", "--tmpdir").contains(a)) {
                 inTemp |= a.equals("-t") || a.equals("--tmpdir");
+            } else if (a.startsWith("--suffix=") && !a.contains("/")) {
+                continue; // mktemp --suffix=.json: the end of the name
             } else if (a.equals("2>") && i + 1 < args.length && args[i + 1].equals("/dev/null")) {
                 i++; // mktemp -d 2>/dev/null
             } else if ((a.equals("-p") && i + 1 < args.length || a.startsWith("--tmpdir=")) && belowTemp(ShellRules.expandHome(a.equals("-p") ? args[++i] : a.substring(9)))) {

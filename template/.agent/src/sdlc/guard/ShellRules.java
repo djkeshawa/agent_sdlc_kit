@@ -118,6 +118,7 @@ public final class ShellRules {
                 this::ownTool,
                 read::wholeFolder,
                 cd::check,
+                this::trap,
                 this::nested,
                 this::machine,
                 env::dump,
@@ -161,7 +162,7 @@ public final class ShellRules {
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
         // the text of a file written with cat > FILE <<WORD is data: its words are no commands (only where a POSIX shell reads the line)
-        String run = scriptShell ? ShellWords.withoutFileText(line, false) : line;
+        String run = glued(scriptShell ? ShellWords.withoutFileText(line, false) : line);
         String expanded = scriptShell ? ShellWords.withoutFileText(line, true) : line;
         List<List<String>> commands = ShellWords.commands(run, false, true);
         lineOutputs = outputs(run);
@@ -194,6 +195,43 @@ public final class ShellRules {
             }
         }
         return result;
+    }
+
+    // echo y > $(pwd)/AGENTS.md: the words cut a $(...) out of the word it stands in, and the rest of the word becomes a command
+    // of its own. Such a $(...) is read as it is between double quotes, where the word stays whole: "$(pwd)"/AGENTS.md. A
+    // $(...) that stands alone, and one that gives a name its value (X=$(mktemp -d)/..), are read as before.
+    static String glued(String line) {
+        StringBuilder out = new StringBuilder(line.length() + 8);
+        char quote = 0;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '\\' && quote != '\'' && i + 1 < line.length()) {
+                out.append(c).append(line.charAt(++i));
+                continue;
+            }
+            if (quote != 0) {
+                if (c == quote) quote = 0;
+                out.append(c);
+                continue;
+            }
+            if (c == '\'' || c == '"') quote = c;
+            int close = c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '(' && !line.startsWith("$((", i) ? ShellWords.closing(line, i + 1) : -1;
+            if (close < 0) {
+                out.append(c);
+                continue;
+            }
+            int start = i;
+            while (start > 0 && " \t\r\n;&|()<>".indexOf(line.charAt(start - 1)) < 0) start--;
+            String before = line.substring(start, i);
+            boolean after = close + 1 < line.length() && " \t\r\n;&|()<>".indexOf(line.charAt(close + 1)) < 0;
+            if ((before.isEmpty() && !after) || before.matches("[A-Za-z_][A-Za-z0-9_]*\\+?=.*")) {
+                out.append(c);
+                continue;
+            }
+            out.append('"').append(line, i, close + 1).append('"');
+            i = close;
+        }
+        return out.toString();
     }
 
     // The words come with the $ of single quotes marked (ShellWords.LITERAL_DOLLAR) and the file of an input redirect marked
@@ -521,6 +559,20 @@ public final class ShellRules {
     }
 
     // The shell redirects the output of the outer command itself, whatever command that one carries: script -c '...' > file
+    // trap 'echo y > "$T"' EXIT; T=AGENTS.md: the text runs when the shell gets the signal, as a command line of its own. Its
+    // variables come in with the values the line gives them last, as they have when the shell leaves.
+    private Decision trap(ShellCommand c) {
+        if (!c.name().equals("trap")) return null;
+        List<String> a = c.args();
+        int k = 0;
+        while (k < a.size() && a.get(k).startsWith("-") && !a.get(k).equals("-")) {
+            if (a.get(k++).equals("--")) break;
+        }
+        // trap -p, trap -l, trap - EXIT and trap EXIT (one word) set no command
+        if (a.size() - k < 2 || a.get(k).equals("-") || a.get(k).isBlank()) return null;
+        return check(a.get(k));
+    }
+
     private Decision nested(ShellCommand c) {
         Decision d = run.nested(c);
         return d == null ? null : d.strictest(write.targets(c));
@@ -727,15 +779,15 @@ public final class ShellRules {
                 vars.remove(name + ALL); // an array the line sets twice is one the guard does not follow
             }
         });
-        // declare -n r=a; r=(AGENTS.md) sets a through another name: with such a name on the line no array is followed
-        if (commands.stream().anyMatch(c -> c.stream().anyMatch(DECLARERS::contains) && c.stream().anyMatch(w -> w.matches("-[A-Za-z]*n[A-Za-z]*")))) {
-            vars.keySet().removeIf(k -> k.endsWith(ALL));
-        }
+        // declare -n r=a; r=(AGENTS.md) sets a through another name: with such a name on the line no array is followed, and every
+        // name stands for itself as well (f=x; declare -n r=f; r=AGENTS.md; echo y > "$f")
+        boolean references = commands.stream().anyMatch(c -> c.stream().anyMatch(DECLARERS::contains) && c.stream().anyMatch(w -> w.matches("-[A-Za-z]*n[A-Za-z]*")));
+        if (references) vars.keySet().removeIf(k -> k.endsWith(ALL));
         // read D, printf -v D, for D in ..., D+=x, D[0]=x, declare -n D=E: a command gives the name a value the guard does not
         // follow, so the name stands for itself and a path built from it asks. The values the line itself gives the name are
         // read as well, each in a pass of its own: for f in a; do f=.env; cat "$f"; done reads .env.
         for (String name : List.copyOf(vars.keySet())) {
-            if (name.endsWith(ALL) || !setByCommand(name, commands, more)) continue;
+            if (name.endsWith(ALL) || !references && !setByCommand(name, commands, more)) continue;
             java.util.LinkedHashSet<String> values = new java.util.LinkedHashSet<>();
             for (String v : all.getOrDefault(name, new java.util.LinkedHashSet<>())) if (!v.matches("[0-9]*")) values.add(v); // a counter names no file
             values.addAll(loopWords(name, commands));

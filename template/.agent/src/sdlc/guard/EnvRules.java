@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 import sdlc.core.Config;
 
 public final class EnvRules {
-    private static final Set<String> ENV_DUMP = Set.of("env", "printenv", "set", "export", "declare", "compgen");
+    private static final Set<String> ENV_DUMP = Set.of("env", "printenv", "set", "export", "declare", "typeset", "local", "readonly", "compgen"); // typeset -x NAME=x exports as export does
     private static final Pattern GUARD_VAR = Pattern.compile("^(SDLC_|GIT_DIR=|GIT_WORK_TREE=|GIT_COMMON_DIR=|GIT_INDEX_FILE=|GIT_OBJECT_DIRECTORY=|GIT_CONFIG|HUSKY=0|SKIP=)");
     private static final Pattern IDENTITY_VAR = Pattern.compile("^(JIRA_|CONFLUENCE_|ATLASSIAN_|JENKINS_|SONAR_|GH_TOKEN|GITHUB_TOKEN|GH_HOST|GH_CONFIG_DIR|COPILOT_)");
     private static final Pattern PS_ENV = Pattern.compile("(?is)^\\$env:([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$");

@@ -42,8 +42,10 @@ final class CdRules {
         return i >= 0 && i + 1 < words.size() && words.get(i + 1).equals("-");
     }
 
-    // The folder cd names, as written; null where this is no cd, or the folder is in a variable or a command's output.
-    private static String arg(List<String> words) {
+    // The folder cd names, as written; null where this is no cd, or the folder is in a variable or a command's output. The
+    // current folder ($(pwd), `pwd`), the repository's root ($(git rev-parse --show-toplevel)) and a new temp folder
+    // ($(mktemp -d)) at its start are read as the folder they name: cd "$(pwd)/.agent" is cd .agent.
+    private String arg(List<String> words) {
         int i = index(words);
         if (i < 0) return null;
         String arg = null;
@@ -51,7 +53,18 @@ final class CdRules {
             if (!words.get(k).startsWith("-") && !words.get(k).equalsIgnoreCase("/d")) arg = words.get(k);
         }
         if (arg == null) arg = "~";
+        arg = known(arg);
         return arg.contains("$") || arg.contains("`") ? null : arg;
+    }
+
+    private static final java.util.regex.Pattern HERE = java.util.regex.Pattern.compile("^(?:\\$\\(pwd(?: -[LP])?\\)|`pwd(?: -[LP])?`|(\\$\\(git rev-parse --show-toplevel\\))"
+            + "|(\\$\\(mktemp(?: -d| -q| -t| -dq| -qd| --directory| --tmpdir)*\\)))(.*)$", java.util.regex.Pattern.DOTALL);
+
+    private String known(String arg) {
+        java.util.regex.Matcher m = HERE.matcher(arg.replace('\uE000', '$'));
+        if (!m.matches() || !m.group(3).isEmpty() && "/\\".indexOf(m.group(3).charAt(0)) < 0) return arg;
+        Path folder = m.group(1) != null ? g.root : m.group(2) != null ? Path.of(System.getProperty("java.io.tmpdir"), "tmp.new-folder") : g.folders.base();
+        return folder.toString().replace('\\', '/') + m.group(3);
     }
 
     Path target(List<String> words) {
