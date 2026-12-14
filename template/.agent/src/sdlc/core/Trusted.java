@@ -19,7 +19,8 @@ public final class Trusted {
         return base(BASE_VARIABLES);
     }
 
-    // The base a person set: SDLC_BASE_BRANCH, which the guard keeps an agent from setting. Not GITHUB_BASE_REF or CHANGE_TARGET, which any command line may set.
+    // Of the base variables only SDLC_BASE_BRANCH, which the guard keeps an agent from setting; not GITHUB_BASE_REF or CHANGE_TARGET, which any command
+    // line may set. It names a branch only: its commit is read from refs/remotes/origin, so that ref decides what the base is.
     public static String personBase() {
         return base(BASE_VARIABLES.subList(0, 1));
     }

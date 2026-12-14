@@ -45,9 +45,20 @@ public final class Change {
         return of(baseOption, Trusted.eventBase());
     }
 
-    // Against the base the project names, as on a local checkout: of the variables of a CI event only SDLC_BASE_BRANCH counts, which an agent cannot set.
+    // Against the project's base branch, SDLC_BASE_BRANCH or else delivery.baseBranch (GITHUB_BASE_REF and CHANGE_TARGET do not count), read only from
+    // refs/remotes/origin: a local branch, also one named origin/<base>, is never the base, and with no such ref here it is a usage error.
     public static Change ofProjectBase() {
-        return of(null, Trusted.personBase());
+        return of(null, projectBranch());
+    }
+
+    // The name ofProjectBase gives its base where there is a commit: origin/<branch>.
+    public static String projectBaseName() {
+        return Trusted.shortName("refs/remotes/origin/" + projectBranch());
+    }
+
+    private static String projectBranch() {
+        String person = Trusted.personBase();
+        return person.isEmpty() ? Ctx.cfg.baseBranch() : person;
     }
 
     private static Change of(String baseOption, String event) {
@@ -100,13 +111,19 @@ public final class Change {
             if (!Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD").ok()) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
             return new String[] {mergeBase(ref), Trusted.shortName(ref)};
         }
+        // Full names: a short origin/main resolves first to a local branch of that name.
         List<String> candidates = new ArrayList<>();
-        if (Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"))) candidates.add("origin/" + Ctx.cfg.baseBranch());
-        Proc remoteHead = Proc.run(Ctx.root, "git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD");
+        if (Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"))) candidates.add("refs/remotes/origin/" + Ctx.cfg.baseBranch());
+        Proc remoteHead = Proc.run(Ctx.root, "git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD");
         if (remoteHead.ok() && !remoteHead.out().isBlank()) candidates.add(remoteHead.out().strip());
-        candidates.addAll(List.of("origin/main", "origin/master", "origin/develop", "main", "master", "develop"));
-        for (String c : candidates) if (Git.refExists(c + "^{commit}")) return new String[] {mergeBase(c), c};
+        for (String b : List.of("main", "master", "develop")) candidates.add("refs/remotes/origin/" + b);
+        for (String b : List.of("main", "master", "develop")) candidates.add("refs/heads/" + b);
+        for (String c : candidates) if (Git.refExists(c + "^{commit}")) return new String[] {mergeBase(c), shortName(c)};
         return new String[] {rev("HEAD"), "HEAD (no base branch found: only uncommitted changes are checked)"};
+    }
+
+    private static String shortName(String ref) {
+        return ref.startsWith("refs/heads/") ? ref.substring("refs/heads/".length()) : Trusted.shortName(ref);
     }
 
     private static String mergeBase(String ref) {
