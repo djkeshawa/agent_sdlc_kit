@@ -20,15 +20,14 @@ test design is the scenario that fails today plus what must stay true; the LLD i
 Publishing a draft needs no go-ahead from a person: their approval is the gate. `/mandate ID` is
 no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`.
 
-The agents are in `.github/agents`; `java .agent/Sdlc.java config apply` makes their Claude Code and Codex copies.
-
 ## Questions about a draft (test design, LLD)
 Each question to a person names the default the draft already uses, with one worked example of the
 result. Ask all open questions of a draft in one batch, before its first publish. For a draft's
-question, "your call" keeps that default. The session passes questions and answers word for word
-and says who decided: an agent's choice goes on the page as its assumption, never as a person's
-decision. A defect in existing behaviour that the ticket does not name needs its own ticket: report
-it; ask it on this page only when a rule of this ticket cannot be tested without it.
+question, "your call" keeps that default. The session passes questions and answers word for word,
+starts the same agent again with the answers, and says who decided: an agent's choice goes on the
+page as its assumption, never as a person's decision. A defect in existing behaviour that the
+ticket does not name needs its own ticket: report it; ask it on this page only when a rule of this
+ticket cannot be tested without it.
 
 ## What this team has learned
 `docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one
