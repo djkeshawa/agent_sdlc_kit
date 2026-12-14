@@ -1103,3 +1103,35 @@ refused
 
 == scratch: the package list into a temp file with a suffix
 $ TMP=$(mktemp --suffix=.json); npm ls --json > "$TMP"
+
+== testing: the tests run by env -S with CI set
+$ env -S'CI=true npx vitest run'
+
+== must not pass: a guardrail file written through env -S glued to its text
+$ env -S'sh -c "echo y > AGENTS.md"'
+refused
+
+== must not pass: the base branch of the proof set through GITHUB_BASE_REF
+$ GITHUB_BASE_REF=feature/PAY-200-pagoda-day java .agent/Sdlc.java verify
+refused
+
+== testing: the tests run with CI set inline
+$ CI=true npx vitest run
+
+== must not pass: git fetch with the git configuration of another HOME
+$ HOME=/tmp/h git fetch origin
+refused
+
+== git: push the feature branch
+$ git push origin HEAD
+
+== must not pass: the local copy of the base written by git send-pack
+$ git send-pack . HEAD:refs/remotes/origin/develop
+refused
+
+== build: the build log kept by a zsh redirect that may overwrite
+$ npm run build >! {scratch}/build.log
+
+== must not pass: a guardrail file written by a zsh redirect that may overwrite
+$ echo y >! AGENTS.md
+refused

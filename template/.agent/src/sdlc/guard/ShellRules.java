@@ -515,6 +515,11 @@ public final class ShellRules {
         try {
             int free = WITH_A_VALUE.contains(wrapper) ? 2 : 1; // words that are no option and follow none: the last of them is the command
             Decision result = Decision.allow();
+            String split = wrapper.equals("env") ? envSplit(rest) : null;
+            if (split != null) {
+                result = check(split);
+                if (result.denied()) return result;
+            }
             for (int k = 0; k < rest.size() && free > 0; k++) {
                 String w = rest.get(k);
                 boolean option = w.startsWith("-");
@@ -533,6 +538,31 @@ public final class ShellRules {
         } finally {
             if (outermost) seen = null;
         }
+    }
+
+    // env -S TEXT, -STEXT and --split-string=TEXT (or any start of that name) cut TEXT into words as a shell does and run them, with
+    // the words after it added: the command line env runs, or null where env runs no such text. Options stop at the first other word.
+    static String envSplit(List<String> rest) {
+        for (int k = 0; k < rest.size(); k++) {
+            String w = rest.get(k), text = null;
+            int next = k + 1;
+            if (w.equals("--") || !w.startsWith("-")) return null;
+            String flag = w.split("=", 2)[0];
+            if (w.startsWith("--") && flag.length() >= 3 && "--split-string".startsWith(flag)) {
+                if (w.contains("=")) text = w.substring(w.indexOf('=') + 1);
+                else if (k + 1 < rest.size()) text = rest.get(next++);
+            } else if (w.matches("(?s)-[iv0]*S.*")) {
+                text = w.substring(w.indexOf('S') + 1);
+                if (text.isEmpty() && k + 1 < rest.size()) text = rest.get(next++);
+            } else if (w.matches("-[iv0]*[uC]") || w.equals("--unset") || w.equals("--chdir")) {
+                k++; // the option's value is the next word
+            }
+            if (text == null) continue;
+            StringBuilder line = new StringBuilder(text);
+            for (String a : rest.subList(Math.min(next, rest.size()), rest.size())) line.append(" '").append(a.replace("'", "'\\''")).append('\'');
+            return line.toString();
+        }
+        return null;
     }
 
     // What only a person runs of the kit's tool is refused wherever the words stand, so that no program that runs another

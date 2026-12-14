@@ -88,6 +88,7 @@ public final class ShellWords {
                     inWord = false;
                     words.add("&>");
                     i++;
+                    if (i + 1 < line.length() && (line.charAt(i + 1) == '|' || line.charAt(i + 1) == '!')) i++; // zsh's &>| and &>! write as &> does
                     continue;
                 }
                 flush(words, w, inWord, input);
@@ -108,9 +109,11 @@ public final class ShellWords {
                     op += c;
                     i++;
                 }
-                if (c == '>' && i + 1 < line.length() && line.charAt(i + 1) == '|') i++; // >| FILE writes the file as > FILE does
+                // >| FILE writes the file as > FILE does, and so do zsh's and tcsh's >! FILE and >>! FILE
+                if (c == '>' && i + 1 < line.length() && (line.charAt(i + 1) == '|' || line.charAt(i + 1) == '!')) i++;
                 if (i + 1 < line.length() && line.charAt(i + 1) == '&') {
                     i++;
+                    if (c == '>' && i + 1 < line.length() && (line.charAt(i + 1) == '|' || line.charAt(i + 1) == '!')) i++; // >&! FILE and >&| FILE
                     int to = i + 1;
                     while (to < line.length() && (line.charAt(to) == ' ' || line.charAt(to) == '\t')) to++;
                     int end = to;
