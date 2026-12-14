@@ -237,7 +237,16 @@ hookfile.write_text(original + "\n# local edit\n")
 code, out = sdlc("upgrade", "--from", str(TEMPLATE), "--check")
 check("upgrade --check: a drifted kit file is reported", code == 1 and "changed  .githooks/pre-commit" in out, out)
 code, out = sdlc("upgrade", "--from", str(TEMPLATE), "--version", "r4")
+check("upgrade: a kit file with an edit that is not committed stops it, and nothing is written", code == 3
+      and "1 file(s) whose text here is not in the last commit, so it would be lost: .githooks/pre-commit." in out
+      and hookfile.read_text() == original + "\n# local edit\n" and not (PROJ / ".agent/kit.version").exists(), out)
+git("add", ".githooks/pre-commit")
+git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore(PAY-100): a local edit of a kit hook")
+code, out = sdlc("upgrade", "--from", str(TEMPLATE), "--version", "r4")
 check("upgrade: restores the kit files and pins the version", code == 0 and hookfile.read_text() == original
       and json.loads((PROJ / ".agent/kit.version").read_text())["version"] == "r4", out)
+shipped = json.loads((PROJ / ".agent/kit.version").read_text()).get("texts", {})
+check("upgrade: records the kit's texts, and says nothing of them when it replaced none", "AGENTS.md" in shipped
+      and ".github/agents/reviewer.agent.md" in shipped and ".githooks/pre-commit" not in shipped and "replaced text" not in out, out)
 code, out = sdlc("config", "check")
 check("config check shows the pinned kit", code == 0 and "Kit: r4" in out, out)

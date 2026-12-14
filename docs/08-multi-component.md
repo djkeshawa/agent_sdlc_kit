@@ -290,7 +290,21 @@ Only kit-owned files are copied (`.agent/Sdlc.java`, `.agent/src`, `.agent/bin`,
 `instructions`, `hooks`, `copilot-instructions.md`, `AGENTS.md`). A team may change the texts among them
 (`AGENTS.md`, `.agent/templates`, `.github/agents`, `.github/prompts`), but `upgrade` puts the kit's
 version back: it prints `changed` for each file it replaced,
-and `git diff` shows what was replaced, so the team reviews that diff before it commits. `.agent/sdlc.yml`,
+and `git diff` shows what was replaced, so the team reviews that diff before it commits. For that, the
+last commit must hold each file it would replace: where one holds an edit that is not committed, or
+is not in git at all, `upgrade` writes nothing, names the files and stops with exit 3. Commit them,
+then run it again.
+
+`upgrade` also records in `.agent/kit.version` a SHA-256 of each of those texts as the kit shipped it
+(line ends and an agent's `model:` line do not count; `setup` writes no record). At the next upgrade, a
+replaced text that differs from that record held your own edit: after its usual lines, `upgrade`
+names those files in one more line and goes on. `git diff HEAD -- FILE` shows the lines that went;
+`git restore -p --source=HEAD -- FILE` takes the ones you pick back, then you commit. The first
+upgrade of a project has no record yet: it says it cannot tell this time, and lists every replaced
+text. A text you keep your own line in stays different from the kit's, so `--check` reports it
+(exit 1) at every run.
+
+`.agent/sdlc.yml`,
 `local.env`, `CODEOWNERS`, the PR template and `docs/agent/lessons.md` stay yours (the lessons
 file is created only when it is missing; add the CODEOWNERS line and the two pull request
 template lines for `docs/agent/review-decisions/` by hand, from the kit's template), agent model lines are re-applied from
