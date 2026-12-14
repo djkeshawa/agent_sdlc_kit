@@ -98,11 +98,13 @@ final class PromptTests {
             List.of(".github/agents/orchestrator.agent.md", "tasks create refuses an unapproved test design while its gate is required",
                     "`java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required,"),
             List.of(".github/agents/analyst.agent.md", "the analyst makes its own branch on a protected one",
-                    "On a protected branch (`git.protectedBranches` in .agent/sdlc.yml) first make a branch: `git switch -c chore/<KEY>-project-profile`"),
+                    "On a protected branch (`git.protectedBranches` in .agent/sdlc.yml) first make a branch from the base (`delivery.baseBranch`): `git fetch origin`,"
+                            + " then `git switch -c chore/<KEY>-project-profile origin/<base>`"),
             List.of(".github/agents/analyst.agent.md", "a branch the profile names comes from the repository and sdlc.yml",
                     "Name a branch (the base, the default) only if `git branch -a` lists it; the base is `delivery.baseBranch` in .agent/sdlc.yml. Never guess one."),
-            List.of(".github/agents/analyst.agent.md", "the analyst commits the profile without being asked, and does not push",
-                    "Commit the profile on the current branch, with message `docs(<KEY>): project profile`. This commit is part of the job: no person needs to ask for it. Do not push."),
+            List.of(".github/agents/analyst.agent.md", "the analyst commits the profile and its catalog draft without being asked, and does not push",
+                    "Commit the profile, and the catalog draft of step 2b if you wrote one, on the current branch with message `docs(<KEY>): project profile`."
+                            + " Do not ask first; do not push."),
             List.of(".github/agents/analyst.agent.md", "the report ends with the person's next step: push and open a pull request",
                     "End your report with the person's next step: push this branch (`git push -u origin HEAD`) and open a pull request to the base branch (`delivery.baseBranch`)."),
             List.of(".github/agents/reviewer.agent.md", "the first round does the whole attack; a risk the LLD accepts is named, not searched, and a wrong result on an allowed input is a finding",
