@@ -53,6 +53,8 @@ public final class Status {
         if (!story.isEmpty()) {
             var problems = Gates.prProblems(story, null);
             System.out.println(problems.isEmpty() ? "PR gate: READY" : "PR gate: not ready\n  - " + String.join("\n  - ", problems));
+            String warning = Verify.proof(story).warning();
+            if (warning != null) System.out.println("WARN  " + warning);
         }
         return 0;
     }

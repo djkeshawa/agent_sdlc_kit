@@ -13,8 +13,11 @@ result, what must stay true, one task), asks its open questions before the first
 publishes it as the ticket's LLD. A tech lead approves it, and that is the ticket's only approval:
 no QE approval, and no QA round from test design scenarios. The person reads one short page in
 place of two. The page must be the bug's own (an LLD of its parent does not count) and hold exactly
-one task; with two or more the test design is needed as for a story. To switch the route off, set
-`onePage: []`.
+one task; with two or more the test design is needed as for a story. In place of the QE approval,
+`verify` runs the change's tests before and after it, and the pull request gate wants one that fails
+before the fix and passes after it. Where no runner here runs the test files, `status` and
+`check-pr` print a WARN line, the agent copies it into the pull request's body, and a person checks
+the test. To switch the route off, set `onePage: []`.
 
 ## Before you start
 

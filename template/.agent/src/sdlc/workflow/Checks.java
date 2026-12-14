@@ -233,6 +233,8 @@ public final class Checks {
         warns.addAll(contracts.warns());
         List<String> guardrails = files.stream().filter(f -> Glob.any(Ctx.cfg.list("paths.protected"), f)).toList();
         if (!guardrails.isEmpty()) warns.add(guardrails.size() + " guardrail file(s) changed (CODEOWNERS review required)");
+        String unproved = story.isEmpty() ? null : Verify.proof(story).warning();
+        if (unproved != null) warns.add(unproved);
         if (withTrace) {
             if (!story.isEmpty()) {
                 List<String> trace = Trace.problems(story);

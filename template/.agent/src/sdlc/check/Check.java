@@ -301,6 +301,28 @@ public final class Check {
         return out;
     }
 
+    private static String proofRunners = "";
+
+    // The runners of the proof below: "" the automatic paths' (Maven, Gradle, Vitest); for the self tests "stand-in", or "fails" for an engine that throws.
+    public static void proofRunners(String how) {
+        proofRunners = how;
+    }
+
+    // What the PR gate of a one-page ticket keeps of the change against its base, judged by one run on each side: tests that fail before it and
+    // pass after it, new tests that pass on both sides, tests not judged (with the first reason), and test files no runner here runs. Prints nothing.
+    public static Map<String, Object> proof(int timeoutSeconds) {
+        if (proofRunners.equals("fails")) throw new IllegalStateException("planted");
+        List<Runner> runners = proofRunners.equals("stand-in") ? List.of(new SelfTestRunner()) : Runners.all();
+        Witness.Result w = Witness.run(Change.of(null), runners, 1, timeoutSeconds);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("failBefore", w.count(Kind.SENSITIVE) + w.count(Kind.SENSITIVE_BY_ERROR) + w.count(Kind.SENSITIVE_ELSEWHERE));
+        out.put("passBoth", w.count(Kind.PASSES_ON_BOTH));
+        out.put("unclear", w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE));
+        out.put("why", w.verdicts().stream().filter(v -> v.kind() == Kind.UNKNOWN || v.kind() == Kind.UNSTABLE).map(v -> v.file() + ": " + v.bare()).findFirst().orElse(""));
+        out.put("noRunner", List.copyOf(w.unsupported()));
+        return out;
+    }
+
     public static void order(int how) {
         SelfTestRunner.order = how;
     }

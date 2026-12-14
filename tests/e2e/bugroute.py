@@ -58,3 +58,33 @@ code, out = bug_sdlc("task", "start", subs[0] if subs else "none")
 check("bug: the task starts, its scope is the page's", code == 0 and "src/main/java/com/acme/payments/billing/Meter.java" in out, out)
 code, out = bug_sdlc("status")
 check("bug: no QA round is asked for, as there are no test design scenarios", "QA: not required" in out, out)
+
+# The proof: verify runs the change's tests before and after it. Here no Maven runs them, so status and check-pr warn and the gate does not refuse.
+bug_write("src/test/java/com/acme/payments/billing/MeterTest.java", """package com.acme.payments.billing;
+
+public class MeterTest {
+    public static void main(String[] a) {
+        if (Meter.units(9998, 1) != 3) throw new AssertionError("a meter that rolls over bills the units used");
+        System.out.println("MeterTest ok");
+    }
+}
+""")
+bug_write("src/main/java/com/acme/payments/billing/Meter.java", """package com.acme.payments.billing;
+
+public final class Meter {
+    private Meter() {}
+
+    public static int units(int before, int after) {
+        return after >= before ? after - before : 10000 - before + after;
+    }
+}
+""")
+code, out = bug_sdlc("verify")
+check("bug: verify runs the change's tests before and after it, as the ticket takes the one-page route", code == 0 and "VERIFY PASSED" in out
+      and "%s takes the one-page route: running the change's tests before and after it" % KEY in out, out[-1500:])
+code, out = bug_sdlc("status")
+warn = [ln for ln in out.splitlines() if ln.startswith("WARN  ") and KEY in ln]
+check("bug: with no runner that judged the test, status warns that a person checks it, and the gate does not refuse for it",
+      warn and warn[0].endswith("A person checks that a test fails without the fix.") and "none of its new tests fails before" not in out, out)
+code, out = bug_sdlc("check-pr")
+check("bug: check-pr prints the same warning", bool(warn) and warn[0] in out, out)

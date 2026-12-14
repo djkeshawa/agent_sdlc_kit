@@ -12,6 +12,7 @@ import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Work;
 import sdlc.workflow.Approvals;
+import sdlc.workflow.Verify;
 import sdlc.workflow.Workflow;
 
 // The one-page route: a tracker type in gates.onePage needs one page of its own with one task, and no test design.
@@ -222,5 +223,126 @@ final class OnePageTests {
 
     private static String err() {
         return String.join("\n", said.err);
+    }
+
+    // The PR gate of a one-page ticket: verify runs the change's tests before and after it (the stand-in runner here) for the files it verified.
+    static void proof() throws IOException {
+        Config savedCfg = Ctx.cfg;
+        Path savedRoot = Ctx.root;
+        Path repo = Files.createTempDirectory("sdlc-one-page").toRealPath();
+        try {
+            Path origin = repo.resolve("origin.git");
+            Path r = repo.resolve("work");
+            Files.createDirectories(r);
+            write(r, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PROJ]\nbuild:\n  verify: \"true\"\n");
+            write(r, ".gitignore", ".sdlc/\n");
+            write(r, "prod.txt", "v1\n");
+            write(r, "checks/bug.t", "kept: pass\n");
+            sdlc.util.Proc.run(repo, "git", "init", "-q", "--bare", "-b", "develop", origin.toString());
+            git(r, "init", "-q", "-b", "develop");
+            git(r, "add", "-A");
+            git(r, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "base");
+            git(r, "remote", "add", "origin", origin.toString());
+            git(r, "push", "-q", "origin", "develop");
+            git(r, "switch", "-q", "-c", "bugfix/PROJ-41-rollover");
+            Ctx.init(r);
+            sdlc.check.Check.proofRunners("stand-in");
+            Work.save("PROJ-41", new java.util.LinkedHashMap<>(Map.of("route", "one-page")));
+            Work.setCurrent("PROJ-41", "");
+            String refusal = "PROJ-41 takes the one-page route, and none of its new tests fails before the change and passes after it (1 pass on both sides)."
+                    + " Add a test that fails without the fix. If the fix cannot be tested that way, stop and tell the person: they open the pull request.";
+
+            write(r, "prod.txt", "FIX\n");
+            write(r, "checks/bug.t", "kept: pass\nfixed: needs FIX\nstays: pass\n");
+            String said = verify(r);
+            check("proof: verify of a one-page story runs its tests before and after the change, and says what it found",
+                    said.contains("1 fail before the change and pass after it, 1 new pass on both sides, 0 could not be judged"));
+            check("proof: a test that fails before the fix opens the gate, though another new one passes on both sides",
+                    Verify.proof("PROJ-41").refusal() == null && Verify.proof("PROJ-41").warning() == null && !String.join("\n", gate()).contains("one-page route"));
+
+            write(r, "checks/bug.t", "kept: pass\nstays: pass\n");
+            check("proof: the result of an older tree does not open the gate", Verify.proof("PROJ-41").refusal() == null
+                    && String.join("\n", gate()).contains("the build was not verified for the current files"));
+            verify(r);
+            check("proof: with no new test that fails before the fix, the PR gate refuses and names the way out", gate().contains(refusal)
+                    && Verify.proof("PROJ-41").warning() == null);
+            check("proof: check-pr gives no warning then, the gate refuses", sdlc.workflow.Checks.prPolicy(null, false).warns().stream().noneMatch(x -> x.contains("PROJ-41")));
+            write(r, "checks/bug.t", "kept: pass\nfixed: needs FIX\n");
+            check("proof: once a file changed, that refusal is of an older tree: the gate asks for verify again", Verify.proof("PROJ-41").refusal() == null
+                    && !gate().contains(refusal) && gate().contains("the build was not verified for the current files (java .agent/Sdlc.java verify)"));
+            write(r, "checks/bug.t", "kept: pass\nstays: pass\n");
+
+            write(r, "checks/slow.t", "hangs: timeout\n");
+            verify(r);
+            String unclear = Verify.proof("PROJ-41").warning();
+            check("proof: a test that could not be judged warns, and nothing is refused", Verify.proof("PROJ-41").refusal() == null && unclear != null
+                    && unclear.startsWith("1 test(s) of PROJ-41 could not be judged before and after the change (checks/slow.t: ")
+                    && unclear.endsWith("). A person checks that a test fails without the fix."));
+            check("proof: check-pr prints the warning", sdlc.workflow.Checks.prPolicy(null, false).warns().contains(unclear));
+
+            Files.delete(r.resolve("checks/slow.t"));
+            write(r, "checks/bug.t", "kept: pass\n");
+            write(r, "src/bill.test.js", "test('rollover', () => {})\n");
+            verify(r);
+            check("proof: with no runner for the test file, a warning names it and nothing is refused", Verify.proof("PROJ-41").refusal() == null
+                    && "no test of PROJ-41 was run before and after the change: no runner here runs src/bill.test.js. A person checks that a test fails without the fix."
+                    .equals(Verify.proof("PROJ-41").warning()));
+
+            sdlc.check.Check.proofRunners("fails");
+            write(r, "src/bill.test.js", "test('rollover', () => { expect(1).toBe(1) })\n");
+            check("proof: an engine that fails does not fail verify, and warns", verify(r).contains("VERIFY PASSED") && Verify.proof("PROJ-41").refusal() == null
+                    && Verify.proof("PROJ-41").warning().startsWith("the tests of PROJ-41 could not be run before and after the change (IllegalStateException: planted)"));
+            sdlc.check.Check.proofRunners("stand-in");
+
+            Work.save("PROJ-41", new java.util.LinkedHashMap<>(Map.of("route", "full")));
+            write(r, "src/bill.test.js", "test('rollover', () => {})\n");
+            check("proof: a story on the full route is not measured", !verify(r).contains("one-page route") && !Verify.last().containsKey("proof")
+                    && Verify.proof("PROJ-41").refusal() == null);
+            Work.save("PROJ-41", new java.util.LinkedHashMap<>(Map.of("route", "one-page")));
+            check("proof: a verify that measured nothing for a one-page story does not open the gate",
+                    gate().contains("verify did not run the tests of PROJ-41 before and after the change: run java .agent/Sdlc.java verify"));
+        } finally {
+            sdlc.check.Check.proofRunners("");
+            Ctx.root = savedRoot;
+            Ctx.cfg = savedCfg;
+            sdlc.check.Check.removeLeft();
+            try (java.util.stream.Stream<Path> s = Files.walk(repo)) {
+                for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+            }
+        }
+    }
+
+    private static List<String> gate() {
+        return sdlc.workflow.Gates.prProblems("PROJ-41", null);
+    }
+
+    private static String verify(Path r) {
+        java.io.PrintStream out = System.out, err = System.err;
+        java.io.ByteArrayOutputStream said = new java.io.ByteArrayOutputStream();
+        java.io.PrintStream to = new java.io.PrintStream(said, true, java.nio.charset.StandardCharsets.UTF_8);
+        System.setOut(to);
+        System.setErr(to);
+        try {
+            Verify.run();
+        } catch (RuntimeException e) {
+            to.println("verify threw " + e);
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+        }
+        return said.toString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static void write(Path r, String rel, String text) throws IOException {
+        Path p = r.resolve(rel);
+        sdlc.util.Fs.makeParent(p);
+        Files.writeString(p, text);
+    }
+
+    private static void git(Path r, String... args) {
+        String[] cmd = new String[args.length + 1];
+        cmd[0] = "git";
+        System.arraycopy(args, 0, cmd, 1, args.length);
+        sdlc.util.Proc.run(r, cmd);
     }
 }
