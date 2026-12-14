@@ -157,7 +157,8 @@ yml += "\nbuild:\n  verify: sh build.sh\n"
 (PROJ / ".agent/sdlc.yml").write_text(yml)
 
 # A team may reword its own AGENTS.md, templates and agents: the self tests of its repository do not check their wording (only the
-# kit's own run does, with --kit-texts). Both runs, in a copy of the template, side by side with the flow; the result is checked at the end.
+# kit's own run does, with --kit-texts). Both runs and setup (which runs the quick ones), in a copy of the template, side by side with
+# the flow; the result is checked at the end.
 OWN = WORK / "own-texts"
 shutil.copytree(TEMPLATE, OWN, ignore=shutil.ignore_patterns(".build"))
 for rel, old, new in [("AGENTS.md", "takes this flow. A bug takes it small", "follows this flow. A bug follows it in small"),
@@ -170,8 +171,8 @@ for rel, old, new in [("AGENTS.md", "takes this flow. A bug takes it small", "fo
 
 def own_texts():
     subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=OWN, check=True)
-    return [subprocess.run(["java", ".agent/Sdlc.java", "selftest"] + extra, cwd=OWN, capture_output=True, text=True, timeout=3600)
-            for extra in (["--quick"], [])]
+    return [subprocess.run(["java", ".agent/Sdlc.java"] + args, cwd=OWN, capture_output=True, text=True, timeout=3600)
+            for args in (["selftest", "--quick"], ["selftest"], ["setup"])]
 
 
 OWN_RUNS = ThreadPoolExecutor(max_workers=1).submit(own_texts)
@@ -634,7 +635,7 @@ exec((HERE / "prreport.py").read_text())
 
 exec((HERE / "prworkflow.py").read_text())
 
-for name, r in zip(("selftest --quick", "selftest"), OWN_RUNS.result(), strict=True):
+for name, r in zip(("selftest --quick", "selftest", "setup"), OWN_RUNS.result(), strict=True):
     out = r.stdout + r.stderr
     check("a team's own wording of AGENTS.md, the LLD template and the designer passes %s in its repository" % name,
           r.returncode == 0 and "\nSELFTEST PASSED" in "\n" + out, out[-1500:])
