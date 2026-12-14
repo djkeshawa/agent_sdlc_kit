@@ -42,4 +42,8 @@
 # (the wording a reviewer asked for, a branch rule that is no regular expression, the commit-msg
 # example, tasks list without tasks, a task saved on another branch): 4949 not as root, so the
 # floor is 4946.
-4946
+# Then round 2 of the trial gaps (git hooks named ./.githooks, a commit rule that is no regular
+# expression, task finish with no task, a story key inside a longer key, the ASIA key shape, the
+# designer's command order, the kit's own text checks behind selftest --kit-texts): 4971 not as
+# root, so the floor is 4968.
+4968
