@@ -46,4 +46,6 @@
 # expression, task finish with no task, a story key inside a longer key, the ASIA key shape, the
 # designer's command order, the kit's own text checks behind selftest --kit-texts): 4971 not as
 # root, so the floor is 4968.
-4968
+# Then round 3 of the trial gaps (check-pr's --amend only for HEAD, task start with a broken branch rule,
+# doctor's git hooks line, a saved task's branch that is gone): 4977 not as root, so the floor is 4974.
+4974
