@@ -160,7 +160,7 @@ final class TrustTests {
         git(repo, "update-ref", "refs/remotes/origin/org-stack", "HEAD");
         String stack = rules("refs/remotes/origin/org-stack");
         check("trust: an unknown stack of the base branch's org.yml names org.yml (said " + stack + ")",
-                stack.equals(".agent/org.yml at the tip of the base branch origin/org-stack is not valid: unknown stack 'nodejs' in .agent/org.yml (use java-maven, java-gradle or node)"));
+                stack.equals(".agent/org.yml at the tip of the base branch origin/org-stack is not valid: unknown stack 'nodejs' in .agent/org.yml (use java-maven, java-gradle, node or rust)"));
         Files.delete(repo.resolve(".agent/org.yml"));
         Files.write(repo.resolve(".agent/sdlc.yml"), new byte[] {'g', 'i', 't', ':', '\n', ' ', ' ', 'b', ':', ' ', 'x', (byte) 0xe9, '\n'});
         commit(repo, "wip: rules in Latin-1");

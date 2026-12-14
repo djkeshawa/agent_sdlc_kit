@@ -106,8 +106,8 @@ public final class Config {
     // stack names the one preset a rules file takes: a list, a map or stack+ (which adds to a list) is refused in either file, even where the other file names the stack.
     private static void oneStack(Map<String, Object> layer, String file) {
         Object st = layer.get("stack");
-        String msg = layer.containsKey("stack+") ? "stack+ in " + file + " adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node"
-                : st != null && !(st instanceof String) ? "stack in " + file + " must be one name: java-maven, java-gradle or node" : null;
+        String msg = layer.containsKey("stack+") ? "stack+ in " + file + " adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle, node or rust"
+                : st != null && !(st instanceof String) ? "stack in " + file + " must be one name: java-maven, java-gradle, node or rust" : null;
         if (msg != null) throw new Invalid(file, 0, msg, msg);
     }
 

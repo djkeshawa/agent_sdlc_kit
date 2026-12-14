@@ -36,4 +36,6 @@
 #
 # One line with digits only follows.
 # Eight additional checks cover opt-in approval and external acceptance tests.
-4696
+# 2026-12-14: 49 of the rust stack (stack: rust or cargo; the guard on cargo, the Rust paths, #[ignore]
+# found, analyse on a Cargo workspace).
+4745

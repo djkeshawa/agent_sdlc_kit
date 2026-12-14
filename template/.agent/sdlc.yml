@@ -11,7 +11,7 @@
 # Agents cannot edit this file (the hooks refuse); CODEOWNERS makes a tech lead review changes.
 # =====================================================================================
 
-# java-maven | java-gradle | node   (node = JavaScript / TypeScript with npm, yarn or pnpm)
+# java-maven | java-gradle | node | rust   (node = JavaScript / TypeScript with npm, yarn or pnpm; rust = Cargo)
 stack: java-maven
 
 project:

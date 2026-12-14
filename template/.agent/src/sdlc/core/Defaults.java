@@ -273,6 +273,26 @@ public final class Defaults {
               disabledPatterns: ["\\\\b(it|test|describe|context|suite)\\\\.(skip|only|todo)\\\\s*\\\\(", "\\\\bx(it|test|describe|context)\\\\s*\\\\(", "\\\\bf(it|describe)\\\\s*\\\\(", "@ts-nocheck", "eslint-disable(?!-next-line)"]
             """;
 
+    // A src/x/tests.rs holds the body of `#[cfg(test)] mod tests;` by convention, so it is test code.
+    static final String RUST = """
+            build:
+              verify: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo build --workspace && cargo test --workspace
+              verifyWindows: cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo build --workspace && cargo test --workspace
+              testOne: "cargo test <test_name> -- --exact"
+              tools: [cargo]
+              forbiddenArgs: ["--no-run", "--skip(=.*)?", "--exclude(=.*)?", "-A.*", "--allow(=.*)?", "--cap-lints(=.*)?"]
+              askArgs: [add, remove, rm, update, install, uninstall, upgrade]
+              forbiddenGoals: [publish, yank, login, logout, owner]
+            paths:
+              code: [src/**, "**/src/**", tests/**, "**/tests/**", benches/**, "**/benches/**", examples/**, "**/examples/**", "**/*.rs"]
+              main: [src/**, "**/src/**"]
+              test: [tests/**, "**/tests/**", "**/tests.rs"]
+              ask: [Cargo.toml, "**/Cargo.toml", Cargo.lock, "**/Cargo.lock", build.rs, "**/build.rs", rust-toolchain, rust-toolchain.toml, .cargo/**, "**/.cargo/**", clippy.toml, .clippy.toml, rustfmt.toml, .rustfmt.toml, deny.toml, "**/migrations/**"]
+            tests:
+              codeExtensions: [rs]
+              disabledPatterns: ["#\\\\[\\\\s*ignore\\\\s*[\\\\]=]", "#\\\\[\\\\s*cfg_attr\\\\s*\\\\(.*,\\\\s*ignore\\\\s*[,)=]"]
+            """;
+
     public static final String NODE_VERIFY = "npm run lint --if-present && npm test && npm run build --if-present";
 
     // file: the rules file that names the stack, for the message.
@@ -281,7 +301,8 @@ public final class Defaults {
             case "java-maven", "maven", "java" -> JAVA_MAVEN;
             case "java-gradle", "gradle" -> JAVA_GRADLE;
             case "node", "javascript", "typescript", "js", "ts" -> NODE;
-            default -> throw new IllegalArgumentException("unknown stack '" + stack + "' in " + file + " (use java-maven, java-gradle or node)");
+            case "rust", "cargo" -> RUST;
+            default -> throw new IllegalArgumentException("unknown stack '" + stack + "' in " + file + " (use java-maven, java-gradle, node or rust)");
         };
     }
 }

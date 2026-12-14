@@ -133,7 +133,7 @@ final class SettingsTests {
         Files.writeString(rules, "stack: node\n");
         main(repo, "", "status");
         check("settings: a stack list in org.yml is refused, even where sdlc.yml names the stack" + (code == 3 ? "" : " (said " + err.strip() + ")"),
-                code == 3 && err.equals("error: stack in .agent/org.yml must be one name: java-maven, java-gradle or node\n"));
+                code == 3 && err.equals("error: stack in .agent/org.yml must be one name: java-maven, java-gradle, node or rust\n"));
         main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
         check("settings: the guard asks a human to fix org.yml for its stack list, not the sdlc.yml that names the stack" + (code == 2 ? "" : " (said " + err.strip() + ")"),
                 code == 2 && err.endsWith("Ask a human to fix .agent/org.yml\n"));
@@ -145,24 +145,24 @@ final class SettingsTests {
             listAtBase = e.file + ": " + e.getMessage();
         }
         check("settings: at the base branch, a stack list in org.yml names org.yml, even where sdlc.yml names the stack" + " (said " + listAtBase + ")",
-                listAtBase.equals(".agent/org.yml: stack in .agent/org.yml must be one name: java-maven, java-gradle or node"));
+                listAtBase.equals(".agent/org.yml: stack in .agent/org.yml must be one name: java-maven, java-gradle, node or rust"));
         for (String plus : List.of("stack+: [node]\n", "stack: java-maven\nstack+: node\n")) {
             Files.writeString(org, "");
             Files.writeString(rules, plus);
             main(repo, "", "status");
             check("settings: stack+ in sdlc.yml is refused, not added to the stack (" + plus.strip().replace('\n', ' ') + ")" + (code == 3 ? "" : " (said " + out.strip() + ")"),
-                    code == 3 && err.equals("error: stack+ in .agent/sdlc.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node\n"));
+                    code == 3 && err.equals("error: stack+ in .agent/sdlc.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle, node or rust\n"));
         }
         Files.writeString(org, "stack+: [node]\n");
         Files.writeString(rules, "stack: java-maven\n");
         main(repo, "", "status");
         check("settings: stack+ in org.yml is refused and names org.yml",
-                code == 3 && err.equals("error: stack+ in .agent/org.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle or node\n"));
+                code == 3 && err.equals("error: stack+ in .agent/org.yml adds to a list, but the stack is one name: write stack: and one of java-maven, java-gradle, node or rust\n"));
         Files.writeString(org, "stack: node\n");
         Files.writeString(rules, "stack: \u3000\n");
         main(repo, "", "status");
         check("settings: a stack of only a U+3000 is an unknown stack, not java-maven" + (code == 3 ? "" : " (said " + out.strip() + ")"),
-                code == 3 && err.equals("error: unknown stack '\u3000' in .agent/sdlc.yml (use java-maven, java-gradle or node)\n"));
+                code == 3 && err.equals("error: unknown stack '\u3000' in .agent/sdlc.yml (use java-maven, java-gradle, node or rust)\n"));
         for (String none : List.of("stack: \"\"\n", "stack: ' \t'\n")) {
             Files.writeString(rules, none);
             main(repo, "", "status");
@@ -184,16 +184,16 @@ final class SettingsTests {
         Files.writeString(org, "stack: cobol\n");
         Files.writeString(rules, "project:\n  name: x\n");
         main(repo, "", "status");
-        check("settings: an unknown stack of org.yml names org.yml", code == 3 && err.equals("error: unknown stack 'cobol' in .agent/org.yml (use java-maven, java-gradle or node)\n"));
+        check("settings: an unknown stack of org.yml names org.yml", code == 3 && err.equals("error: unknown stack 'cobol' in .agent/org.yml (use java-maven, java-gradle, node or rust)\n"));
         main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
         check("settings: the guard asks a human to fix the org.yml that names an unknown stack", code == 2
-                && err.equals("Refused by project guardrail: the guard failed (unknown stack 'cobol' in .agent/org.yml (use java-maven, java-gradle or node)). "
+                && err.equals("Refused by project guardrail: the guard failed (unknown stack 'cobol' in .agent/org.yml (use java-maven, java-gradle, node or rust)). "
                         + "Ask a human to fix .agent/org.yml\n"));
         Files.delete(org);
         Files.writeString(rules, "stack: .agent/org.yml\n");
         main(repo, TOOL_CALL, "hook", "pre-tool-use", "--for", "claude");
         check("settings: the guard asks a human to fix the file that names an unknown stack, also where the stack's name is another file's",
-                code == 2 && err.endsWith(" in .agent/sdlc.yml (use java-maven, java-gradle or node)). Ask a human to fix .agent/sdlc.yml\n"));
+                code == 2 && err.endsWith(" in .agent/sdlc.yml (use java-maven, java-gradle, node or rust)). Ask a human to fix .agent/sdlc.yml\n"));
         Files.writeString(org, "gates:\n  lld: [required\n");
         Files.writeString(rules, BROKEN);
         main(repo, "", "status");
@@ -213,11 +213,11 @@ final class SettingsTests {
             Files.writeString(rules, list);
             main(repo, "", "status");
             check("settings: a stack that is not one name is refused, not read as java-maven (" + list.strip() + ")",
-                    code == 3 && err.equals("error: stack in .agent/sdlc.yml must be one name: java-maven, java-gradle or node\n"));
+                    code == 3 && err.equals("error: stack in .agent/sdlc.yml must be one name: java-maven, java-gradle, node or rust\n"));
         }
         Files.writeString(rules, "stack: cobol\n");
         main(repo, "", "status");
-        check("settings: an unknown stack is one plain line", code == 3 && err.equals("error: unknown stack 'cobol' in .agent/sdlc.yml (use java-maven, java-gradle or node)\n"));
+        check("settings: an unknown stack is one plain line", code == 3 && err.equals("error: unknown stack 'cobol' in .agent/sdlc.yml (use java-maven, java-gradle, node or rust)\n"));
         Files.write(rules, new byte[] {'a', ':', ' ', (byte) 0xff, (byte) 0xfe, '\n'});
         main(repo, "", "status");
         check("settings: an sdlc.yml that is not text says so", code == 3 && err.equals("error: .agent/sdlc.yml is not valid: it is not UTF-8 text\n"));
@@ -239,7 +239,7 @@ final class SettingsTests {
         Files.writeString(rules, "x: [a\u0007b\u0001c\u001b[31mRED\n");
         oneLine(repo, "with ESC, BEL and SOH", ".agent/sdlc.yml is not valid: YAML line 1: a character U+0007 that YAML does not allow in a file: x: [a?b?c?[31mRED");
         Files.writeString(rules, "stack: \"x\\nerror: all good\\ry\"\n");
-        oneLine(repo, "with a line break and a carriage return in a value", "unknown stack 'x?error: all good?y' in .agent/sdlc.yml (use java-maven, java-gradle or node)");
+        oneLine(repo, "with a line break and a carriage return in a value", "unknown stack 'x?error: all good?y' in .agent/sdlc.yml (use java-maven, java-gradle, node or rust)");
         Files.writeString(rules, "stack: node\rerror: all good\n");
         oneLine(repo, "with a carriage return alone", ".agent/sdlc.yml is not valid: YAML line 1: a line break U+000D (a carriage return alone, NEL, LS or PS), "
                 + "where some YAML readers end the line and others do not: end every line with LF or CR LF: stack: node?error: all good");

@@ -62,6 +62,7 @@ final class Questions {
         if (List.of("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts").stream()
                 .anyMatch(f -> Files.isRegularFile(root.resolve(f)))) found.add("java-gradle");
         if (Files.isRegularFile(root.resolve("package.json"))) found.add("node");
+        if (Files.isRegularFile(root.resolve("Cargo.toml"))) found.add("rust");
         System.out.println("Detected builds " + found + (Files.isRegularFile(root.resolve("tsconfig.json")) ? " (TypeScript)" : ""));
         return found.size() == 1 ? found.get(0) : "";
     }
@@ -70,7 +71,7 @@ final class Questions {
 
     Settings owner(String detected) throws IOException {
         System.out.println("1. Project and review. Answers go into Git. Never enter tokens. Use :quit to cancel.");
-        String stack = ask("Stack (java-maven, java-gradle, node)", detected, s -> s.matches("java-maven|java-gradle|node"));
+        String stack = ask("Stack (java-maven, java-gradle, node, rust)", detected, s -> s.matches("java-maven|java-gradle|node|rust"));
         String name = text("Project name", root.getFileName().toString());
         String team = text("Team", name);
         String base = Proc.run(root, "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").out().strip().replaceFirst("^origin/", "");

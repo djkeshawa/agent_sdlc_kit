@@ -75,6 +75,8 @@ def exercise(jar, work):
     run(gradle, cli + ["--plan"], "java-gradle", "datacenter", 'projectKey: "org:example"', answers=interview(deploy="datacenter", ci=True))
     (gradle / "package.json").write_text("{}\n")
     run(gradle, cli + ["--plan"], "Invalid value", "stack: node", answers=["2", "bogus"] + interview("node")[1:])
+    cargo = repo("Cargo", "Cargo.toml")
+    run(cargo, cli + ["--plan"], "Detected builds [rust]", "stack: rust", answers=interview())
     maven = repo("Maven", "pom.xml")
     run(maven, cli + ["--plan"], "stack: java-maven", answers=interview())
     run(maven, ["git", "switch", "-q", "-c", "main"])
@@ -89,7 +91,7 @@ def exercise(jar, work):
     before = files(maven)
     run(maven, cli, "Custom core.hooksPath", answers=["2"], code=3)
     same(maven, before)
-    print("PASS Maven, Gradle, mixed builds, private CI, conflicts and custom hooks", flush=True)
+    print("PASS Maven, Gradle, Cargo, mixed builds, private CI, conflicts and custom hooks", flush=True)
 
     if os.name != "nt":
         other = work / "outside"
