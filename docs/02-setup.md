@@ -239,8 +239,9 @@ git switch -c chore/PAY-1-project-profile origin/develop
 
 Then run `/analyse PAY-1` in Copilot Chat (VS Code), Claude Code or Codex. The analyst writes
 `docs/agent/project-profile.md`: your stack, structure, the patterns to follow (each with
-evidence files) and what not to copy. It commits the profile on this branch
-(`docs(PAY-1): project profile`) and does not push. You push the branch (`git push -u origin HEAD`)
+evidence files) and what not to copy. When the repository has no `catalog-info.yaml`, it also
+drafts one as `docs/agent/catalog-info.draft.yaml`. It commits the profile, and that draft if it
+wrote one, on this branch (`docs(PAY-1): project profile`) and does not push. You push the branch (`git push -u origin HEAD`)
 and open the pull request to `develop`. Review it like any PR; agents follow it before the generic
 skills.
 
