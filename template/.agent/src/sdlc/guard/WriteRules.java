@@ -51,6 +51,20 @@ final class WriteRules {
             if (comment < args.size()) to.addAll(destinations(args.subList(0, comment)));
             targets.addAll(to);
             made.addAll(to);
+            // cp /tmp/x/AGENTS.md . writes ./AGENTS.md: a copy into a folder makes a file there with the name of each source
+            for (String folder : to) {
+                if (!isFolder(folder)) continue;
+                for (String from : operands) {
+                    if (from.equals(folder)) continue;
+                    List<Path> hits = FileRules.isGlob(from) ? g.files.expandGlob(ShellRules.expandHome(from)) : null;
+                    List<String> names = hits == null ? List.of(from) : hits.stream().map(Path::toString).toList();
+                    for (String n : names) {
+                        String last = n.replace('\\', '/').replaceAll("/+$", "");
+                        last = last.substring(last.lastIndexOf('/') + 1);
+                        if (!last.isEmpty() && !last.equals(".") && !last.equals("..")) targets.add(folder.replaceAll("[/\\\\]+$", "") + "/" + last);
+                    }
+                }
+            }
         }
         if (MAKERS.contains(name)) {
             made.addAll(operands);
@@ -100,6 +114,16 @@ final class WriteRules {
         return null;
     }
 
+    private boolean isFolder(String word) {
+        if (word.endsWith("/") || word.endsWith("\\") || word.equals(".") || word.equals("..")) return true;
+        try {
+            Path p = Path.of(ShellRules.expandHome(word).replace('\\', '/'));
+            return Files.isDirectory(p.isAbsolute() ? p : g.folders.base().resolve(p));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     // The words of a command that are no option, no redirect sign and no file a redirect names.
     private List<String> operands(List<String> args) {
         List<String> out = new ArrayList<>();
@@ -112,14 +136,18 @@ final class WriteRules {
     }
 
     // What a copy writes to. The folder an option names (cp -t DIR a b, cp --target-directory=DIR a, Copy-Item a -Destination
-    // DIR), or else the last operand. Where a group of short options holds a t (cp -vt DIR a, install -ostaff a b) the guard
+    // DIR; --target-directory in every short form the tools take), or else the last operand. Where a group of short options holds a t (cp -vt DIR a, install -ostaff a b) the guard
     // cannot tell which of the two it is, so both are returned.
     private List<String> destinations(List<String> args) {
         List<String> perhaps = new ArrayList<>();
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
-            if (a.startsWith("--target-directory=")) return List.of(a.substring("--target-directory=".length()));
-            if ((a.equals("-t") || a.equals("--target-directory") || a.equalsIgnoreCase("-destination")) && i + 1 < args.size()) return List.of(args.get(i + 1));
+            // the tools take every short form of the long option that no other option shares: --target=DIR, --tar DIR, --t=DIR
+            int eq = a.indexOf('=');
+            String option = eq < 0 ? a : a.substring(0, eq);
+            boolean target = option.length() >= 3 && "--target-directory".startsWith(option);
+            if (target && eq >= 0) return List.of(a.substring(eq + 1));
+            if ((a.equals("-t") || target || a.equalsIgnoreCase("-destination")) && i + 1 < args.size()) return List.of(args.get(i + 1));
             if (a.startsWith("--") || !a.matches("^-[a-zA-Z]*t.*$")) continue;
             String rest = a.substring(a.indexOf('t') + 1);
             if (!rest.isEmpty()) perhaps.add(rest);

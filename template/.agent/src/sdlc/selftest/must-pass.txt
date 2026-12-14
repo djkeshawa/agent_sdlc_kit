@@ -879,3 +879,14 @@ refused
 == must not pass: a guardrail file named with a variable that the line sets only afterwards
 $ echo "x" > AGENTS.md$D; D=.txt
 refused
+
+== reading: a file read line by line with IFS emptied for the read
+$ while IFS= read -r line; do echo "> $line"; done < docs/test-links/PAY-200.md
+
+== must not pass: a copy into the kit's folder, named by a shortened --target-directory
+$ cp --target=.agent src/sim/sdlc.yml
+refused
+
+== must not pass: IFS set so that a harmless-looking name is cut into the credential file's name
+$ IFS=X; f=.agent/local.envX; cat $f
+refused

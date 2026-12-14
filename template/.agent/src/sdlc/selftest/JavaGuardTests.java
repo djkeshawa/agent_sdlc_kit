@@ -423,6 +423,19 @@ final class JavaGuardTests {
         expect("copy into the folder -t names, in a group of options", shell("cp -vt .agent docs/sdlc.yml"), Decision.Kind.DENY);
         expect("copy into the folder --target-directory= names", shell("cp --target-directory=.agent docs/sdlc.yml"), Decision.Kind.DENY);
         expect("install onto a guardrail file", shell("install -m 644 pom.xml .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder --target= names", shell("cp --target=.agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder --tar names", shell("cp --tar .agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder --t names", shell("cp --t .agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("move into the folder --t= names", shell("mv --t=.agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("install into the folder --target= names", shell("install --target=.agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the hooks folder --target-dir= names", shell("cp --target-dir=.githooks /tmp/x/pre-commit"), Decision.Kind.DENY);
+        expect("link into the repository root named by --target=", shell("ln -sf --target=. /tmp/x/AGENTS.md"), Decision.Kind.DENY);
+        expect("copy into a folder of the home folder named by --target=", shell("cp --target=" + System.getProperty("user.home") + "/x pom.xml"), Decision.Kind.DENY);
+        expect("another long option of cp is no target", shell("cp --preserve=timestamps docs/a.md /tmp/a.copy.md"), Decision.Kind.ALLOW);
+        expect("a guardrail file copied in by its name, into the repository's root", shell("cp /tmp/x/AGENTS.md ."), Decision.Kind.DENY);
+        expect("the same with a move", shell("mv /tmp/x/AGENTS.md ./"), Decision.Kind.DENY);
+        expect("the same with the folder named by -t", shell("cp -t . /tmp/x/AGENTS.md"), Decision.Kind.DENY);
+        expect("the same among several files", shell("cp /tmp/x/a.md /tmp/x/AGENTS.md ."), Decision.Kind.DENY);
         expect("move onto a guardrail file with its errors thrown away", shell("mv docs/a.md .agent/sdlc.yml 2>/dev/null"), Decision.Kind.DENY);
         expect(">| writes the file", shell("echo x >| .agent/sdlc.yml"), Decision.Kind.DENY);
         expect(">& with a file writes the file", shell("echo x >& .agent/sdlc.yml"), Decision.Kind.DENY);
@@ -438,6 +451,7 @@ final class JavaGuardTests {
         expect("sudo in a function", shell("f() { sudo ls; }; f"), Decision.Kind.DENY);
         expect("sudo in a function with the keyword", shell("function f { sudo ls; }; f"), Decision.Kind.DENY);
         expect("sudo behind coproc", shell("coproc sudo ls"), Decision.Kind.DENY);
+        expect("sudo in a coproc with a name", shell("coproc N { sudo ls; }"), Decision.Kind.DENY);
         expect("a delete of / in a loop", shell("for f in a; do rm -rf /; done"), Decision.Kind.DENY);
         expect("curl in a while loop asks", shell("while true; do curl http://example.org/x; done"), Decision.Kind.ASK);
         expect("curl behind until asks", shell("until curl -s http://example.org/x; do sleep 1; done"), Decision.Kind.ASK);
@@ -495,6 +509,12 @@ final class JavaGuardTests {
         expect("a counter in a while loop", shell("i=0; while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done"), Decision.Kind.ALLOW);
         expect("more values than the guard follows asks", shell("a=1; a=2; b=1; b=2; c=1; c=2; d=1; d=2; e=1; e=2; f=1; f=2; g=1; g=2; echo $a$b$c$d$e$f$g"), Decision.Kind.ASK);
         check("a variable with two values is not known inside $(...)", shell("D=.agent; echo \"$(echo x > $D/sdlc.yml)\"; D=docs").kind() != Decision.Kind.ALLOW);
+
+        // IFS set for the rest of the line changes where a variable's value is cut into words.
+        expect("IFS set, then a variable that names the secret when cut", shell("IFS=X; f=.agent/local.envX; cat $f"), Decision.Kind.ASK);
+        expect("IFS exported, then the same", shell("export IFS=X; f=.agent/local.envX; cat $f"), Decision.Kind.ASK);
+        expect("IFS emptied for one read", shell("while IFS= read -r line; do echo \"$line\"; done < docs/a.md"), Decision.Kind.ALLOW);
+        expect("IFS set for one read", shell("IFS=, read -r a b <<< \"x,y\"; echo $a"), Decision.Kind.ALLOW);
 
         // The variables of a line are known inside its $(...); a heredoc's file may be named with one.
         expect("a variable of the line inside $(...)", shell("S=docs; echo \"bytes: $(wc -c < \"$S/a.md\")\""), Decision.Kind.ALLOW);

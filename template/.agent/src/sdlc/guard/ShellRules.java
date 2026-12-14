@@ -217,7 +217,7 @@ public final class ShellRules {
                 }
                 if (d.denied()) return d;
                 result = result.strictest(d).strictest(unresolved(opened(kept.get(n).stream().map(w -> substitute(w, known)).toList())))
-                        .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known));
+                        .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)));
                 cd.follow(words, lineStart);
             }
         } finally {
@@ -291,6 +291,22 @@ public final class ShellRules {
         return Decision.allow();
     }
 
+    // IFS=X; f=local.envX; cat $f reads local.env: the shell cuts the value of $f at each X. The guard reads a variable's value
+    // as one word, so a line that sets IFS for the commands after it asks. IFS= read -r line and IFS=, read -r a b set it for
+    // that one command only, whose words the shell has cut before: they pass.
+    private static Decision splitting(List<String> words) {
+        int i = 0;
+        while (i < words.size() && (KEYWORDS.contains(words.get(i)) || DECLARERS.contains(words.get(i)))) i++;
+        boolean set = false;
+        for (; i < words.size(); i++) {
+            Matcher m = ASSIGNMENT.matcher(words.get(i));
+            if (!m.matches()) return Decision.allow();
+            set |= m.group(1).equals("IFS") && !m.group(2).isEmpty();
+        }
+        return !set ? Decision.allow() : Decision.ask("the line sets IFS, which changes where the shell cuts a variable's value into words, and the guard cannot follow that. "
+                + "To go on without a question, leave IFS as it is, or set it for one command only (IFS=, read -r a b).");
+    }
+
     // The program a command runs has to be readable. c="rm -rf"; $c / runs rm: the shell splits the value into words. A value
     // that is empty runs the next word, and a variable the guard does not know names a program it cannot see.
     private Decision program(List<String> words, Map<String, String> vars) {
@@ -314,7 +330,10 @@ public final class ShellRules {
         Decision question = Decision.allow();
         while (!words.isEmpty()) {
             String w = words.get(0);
-            if ((KEYWORDS.contains(w) || w.isEmpty()) && words.size() > 1) { // an empty word: c=; $c rm -rf / runs rm
+            if (w.equals("coproc") && words.size() > 3 && words.get(2).equals("{")) { // coproc NAME { command
+                words.remove(0);
+                words.remove(0);
+            } else if ((KEYWORDS.contains(w) || w.isEmpty()) && words.size() > 1) { // an empty word: c=; $c rm -rf / runs rm
                 words.remove(0);
             } else if (w.equals("function") && words.size() > 2) { // function NAME { command
                 words.remove(0);
