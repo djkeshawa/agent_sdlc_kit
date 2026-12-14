@@ -254,9 +254,12 @@ final class CliTests {
         check("branch rule that is no regular expression: pre-commit blocks in plain words", code == 1 && err.contains("BLOCKED " + broken) && !err.contains("Unclosed group"));
         String commitRule = "git.commitPattern in .agent/sdlc.yml is not a valid regular expression: ^(feat";
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  commitPattern: \"^(feat\"\n");
+        // a commit above the base, so that check-pr has a subject to judge
+        Proc.run(repo, "git", "-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "feat(PROJ-9): notes");
         main(repo, "", "check-pr");
-        check("commit rule that is no regular expression: check-pr fails it in plain words", code != 0 && (out + err).contains("FAIL  " + commitRule)
-                && !(out + err).contains("PatternSyntax") && !(out + err).contains("Unclosed group"));
+        check("commit rule that is no regular expression: check-pr fails it in plain words, also with a commit above the base", code != 0 && (out + err).contains("FAIL  " + commitRule)
+                && (out + err).contains("PASS  Branch ") && !(out + err).contains("PatternSyntax") && !(out + err).contains("Unclosed group"));
+        Proc.run(repo, "git", "reset", "-q", "HEAD~1");
         Path msg = repo.resolve(".git/COMMIT_EDITMSG");
         Files.writeString(msg, "feat(PROJ-9): add refunds\n");
         main(repo, "", "git-hook", "commit-msg", msg.toString());
