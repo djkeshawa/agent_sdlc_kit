@@ -70,6 +70,13 @@ public final class ShellWords {
             } else if (c == '\\' && i + 1 < line.length() && (posix || " \t\"'\\$`;&|()<>\n".indexOf(line.charAt(i + 1)) >= 0)) {
                 w.append(line.charAt(++i));
                 inWord = true;
+            } else if (c == '(' && inWord && ARRAY_START.matcher(w).matches() && arrayEnd(line, i) > 0) {
+                // files=(a b), failed+=("$t"): an array's values are data of the assignment, no commands. The word keeps them:
+                // plain values with one blank between them, any other text as typed.
+                int end = arrayEnd(line, i);
+                String values = line.substring(i + 1, end);
+                w.append('(').append(PLAIN_VALUES.matcher(values).matches() ? values.strip().replaceAll("\\s+", " ") : values).append(')');
+                i = end;
             } else if (c == ';' || c == '|' || c == '&' || c == '\n' || c == '(' || c == ')') {
                 if (c == '&' && i + 1 < line.length() && line.charAt(i + 1) == '>') {
                     flush(words, w, inWord, input);
@@ -122,6 +129,25 @@ public final class ShellWords {
         flush(words, w, inWord, input);
         if (!words.isEmpty()) out.add(words);
         return out;
+    }
+
+    private static final Pattern ARRAY_START = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*\\+?=");
+    private static final Pattern PLAIN_VALUES = Pattern.compile("[A-Za-z0-9_./@%+,:=*?\\s-]*");
+
+    // The index of the ) that closes the ( at open, quotes and inner brackets counted; -1 where none closes it.
+    private static int arrayEnd(String line, int open) {
+        int depth = 0;
+        for (int i = open; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '\\') i++;
+            else if (c == '\'' || c == '"') {
+                int close = i + 1;
+                while (close < line.length() && line.charAt(close) != c) close += c == '"' && line.charAt(close) == '\\' ? 2 : 1;
+                i = close;
+            } else if (c == '(') depth++;
+            else if (c == ')' && --depth == 0) return i;
+        }
+        return -1;
     }
 
     // $'...' as bash 5 reads it: the text ends at the first quote no backslash escapes, and its escapes give bytes. A NUL byte ends

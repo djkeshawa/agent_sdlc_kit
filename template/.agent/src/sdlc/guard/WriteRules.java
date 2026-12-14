@@ -27,7 +27,10 @@ final class WriteRules {
     // Set by ShellRules for the command it checks: the files its input redirects name (cp a b < c: c). Such a word is no
     // operand of the command, so it is not what a copy writes to.
     // (below) A variable still standing in a word after the line's own values went in: $F, ${F}, $1, $@, $*.
-    private static final java.util.regex.Pattern NO_PATH = java.util.regex.Pattern.compile("\\$\\((date|hostname|whoami|uuidgen)( [^()$`]*)?\\)");
+    private static final java.util.regex.Pattern BASENAME = java.util.regex.Pattern.compile("\\$\\(basename ([A-Za-z0-9_./@%+,:=*?~-]+)\\)");
+    private static final java.util.regex.Pattern NO_PATH = java.util.regex.Pattern.compile("\\$\\(((date|hostname|whoami|uuidgen)( [^()$`]*)?|git rev-parse( --short(=[0-9]+)?)? HEAD)\\)");
+    static final java.util.regex.Pattern ANY_BASENAME = java.util.regex.Pattern.compile("\\$\\(basename [^()`]*\\)");
+    private static final java.util.regex.Pattern MKTEMP = java.util.regex.Pattern.compile("\\$\\(mktemp((?: [A-Za-z0-9_./~=-]+)*)\\)(/[^$`]*)?");
     private static final java.util.regex.Pattern ALL_WORDS = java.util.regex.Pattern.compile("\\$\\{?[@*]");
     private static final java.util.regex.Pattern UNKNOWN_VALUE = java.util.regex.Pattern.compile("\\$\\{?([A-Za-z_]|[0-9@*])");
     Set<String> inputFiles = Set.of();
@@ -45,8 +48,11 @@ final class WriteRules {
         String name = c.name();
         // "$(pwd)/AGENTS.md" is the folder the command runs in
         String here = g.folders.base().toString();
-        List<String> args = c.args().stream().map(a -> a.replace("$(pwd)", here).replace("`pwd`", here)).toList();
-        List<String> raw = c.raw().stream().map(a -> a.replace("$(pwd)", here).replace("`pwd`", here)).toList();
+        // "./$(basename /tmp/x/AGENTS.md)" is ./AGENTS.md, and "./$(basename /tmp/x/*.md)" is a file of that pattern here
+        java.util.function.UnaryOperator<String> fixed = a -> BASENAME.matcher(a.replace("$(pwd)", here).replace("`pwd`", here).replace("$(git rev-parse --show-toplevel)", g.root.toString()))
+                .replaceAll(m -> java.util.regex.Matcher.quoteReplacement(m.group(1).replaceAll("/+$", "").replaceAll(".*/", "")));
+        List<String> args = c.args().stream().map(fixed).toList();
+        List<String> raw = c.raw().stream().map(fixed).toList();
         List<String> targets = new ArrayList<>();
         for (int i = 0; i < raw.size() - 1; i++) {
             if (raw.get(i).matches("^[0-9]?>>?$|^&>$")) targets.add(raw.get(i + 1));
@@ -123,8 +129,8 @@ final class WriteRules {
         List<String> named = new ArrayList<>(w.targets());
         named.addAll(w.made());
         named.addAll(w.edited());
-        // cp "$f" /tmp/backup/ makes a file in that folder whatever $f names: free in the temp folder, where no guardrail lies
-        for (String[] in : w.inFolder()) if (!belowTemp(ShellRules.expandHome(in[0]))) named.add(in[1]);
+        // cp "$f" docs/ makes a file in that folder whatever $f names: asked only where a guardrail file lies in the folder
+        for (String[] in : w.inFolder()) if (guardrailFileIn(in[0])) named.add(in[1]);
         if (ShellRules.COPIERS.contains(c.name()) || TO_THE_LAST.contains(c.name())) {
             // cp "$@", cp "$1": all the words of the copy come from outside the line, also the one it writes to
             List<String> operands = operands(c.args());
@@ -134,10 +140,18 @@ final class WriteRules {
             if (!fixed && (operands.stream().anyMatch(o -> ALL_WORDS.matcher(o).find()) || destinations(c.args()).isEmpty())) named.addAll(operands);
         }
         for (String t : named) {
+            // "docs/$(basename "$f" .txt).md": basename gives one name, never a path, so the file lies in the folder the word
+            // names. Free where no guardrail file can lie in that folder.
+            String plain = ANY_BASENAME.matcher(t).replaceAll("x");
+            if (!plain.equals(t) && plain.indexOf('$') < 0 && plain.indexOf('`') < 0 && !t.contains("..")) {
+                int slash = Math.max(plain.lastIndexOf('/'), plain.lastIndexOf('\\'));
+                String folder = slash < 0 ? "." : slash == 0 ? "/" : plain.substring(0, slash);
+                if (t.startsWith(folder.equals(".") ? "" : folder) && (belowTemp(ShellRules.expandHome(folder)) || !guardrailFileIn(folder))) continue;
+            }
             // the output of a command in the name: free where the fixed start of the name lies in the temp folder (/tmp/out-$(date +%s).log)
             // also free: a new temp file or folder ($(mktemp), "$(mktemp -d)/x"), and output that names no path ($(date +%s), $(whoami))
             int sub = Math.min(t.indexOf("$(") < 0 ? t.length() : t.indexOf("$("), t.indexOf('`') < 0 ? t.length() : t.indexOf('`'));
-            boolean output = sub < t.length() && !t.matches("\\$\\(mktemp( -d)?\\)(/[^$`]*)?") && !(sub > 0 && belowTemp(ShellRules.expandHome(t.substring(0, sub))))
+            boolean output = sub < t.length() && !newTemp(t) && !(sub > 0 && belowTemp(ShellRules.expandHome(t.substring(0, sub))))
                     && !NO_PATH.matcher(t).replaceAll("").matches("[^$`]*");
             if (t.contains("..")) output |= sub < t.length();
             if (UNKNOWN_VALUE.matcher(t).find() || output) {
@@ -190,7 +204,19 @@ final class WriteRules {
             if (odd != null) return odd;
         }
         for (String t : expanded) {
-            if (t.isBlank() || t.equals("/dev/null") || t.equalsIgnoreCase("nul")) continue;
+            // a new temp folder: cp -r src "$(mktemp -d)/" writes nothing in the repository
+            if (t.isBlank() || t.equals("/dev/null") || t.equalsIgnoreCase("nul") || newTemp(t)) continue;
+            // a pattern that stands for names to come (the name of each file a loop or a copy brings) may name a guardrail file
+            if (FileRules.isGlob(t)) {
+                for (String rel : g.files.writeTargets(t)) {
+                    if (!rel.matches("[A-Za-z0-9_./@%+,=~*?-]+")) continue; // a plain pattern only: any other word is no name to come
+                    for (String guarded : g.cfg.list("paths.protected")) {
+                        if (!FileRules.isGlob(guarded) && Glob.any(List.of(rel), Glob.normalize(guarded)) && g.files.isProtected(Glob.normalize(guarded))) {
+                            return Decision.deny("`" + SafeOut.oneLine(t) + "` may name `" + guarded + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
+                        }
+                    }
+                }
+            }
             for (String alt : g.files.otherReadings(t)) {
                 if (g.files.isProtected(alt)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
             }
@@ -212,6 +238,33 @@ final class WriteRules {
             if (r.isEmpty() || g.files.isProtected(r) || g.cfg.list("paths.protected").stream().anyMatch(glob -> Glob.normalize(glob).startsWith(r + "/"))) return true;
         }
         return false;
+    }
+
+    // A file made right in the folder can be a guardrail file: the root, a guardrail folder, or a folder a protected path names a file in.
+    private boolean guardrailFileIn(String folder) {
+        for (String rel : g.files.writeTargets(ShellRules.expandHome(folder))) {
+            if (rel.startsWith("..")) continue;
+            String r = rel.equals(".") ? "" : rel.replaceAll("/+$", "");
+            if (r.isEmpty() || g.files.isProtected(r) || g.files.isProtected(r + "/x")) return true;
+            for (String glob : g.cfg.list("paths.protected")) {
+                String n = Glob.normalize(glob);
+                if (n.startsWith("*") || n.startsWith(r + "/") && n.indexOf('/', r.length() + 1) < 0) return true;
+            }
+        }
+        return false;
+    }
+
+    // "$(mktemp)", "$(mktemp -d)/x", "$(mktemp /tmp/notes.XXXXXX)": a new file or folder in the temp folder. mktemp -p DIR and a
+    // pattern outside the temp folder make it elsewhere.
+    private boolean newTemp(String word) {
+        java.util.regex.Matcher m = MKTEMP.matcher(word);
+        if (!m.matches()) return false;
+        boolean inTemp = false;
+        for (String a : m.group(1).strip().split("\\s+")) {
+            if (a.isEmpty() || Set.of("-d", "-q", "-u", "-t", "-dq", "-qd", "--directory", "--quiet", "--dry-run").contains(a)) inTemp |= a.equals("-t");
+            else if (a.startsWith("-") || !inTemp && !belowTemp(ShellRules.expandHome(a))) return false;
+        }
+        return true;
     }
 
     private boolean isFolder(String word) {
@@ -261,7 +314,7 @@ final class WriteRules {
     }
 
     // Below the system's temp folder, by the real path: build logs and the agent's scratch folder lie there.
-    private boolean belowTemp(String word) {
+    boolean belowTemp(String word) {
         try {
             Path p = Path.of(word.replace('\\', '/'));
             Path abs = (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
@@ -269,6 +322,7 @@ final class WriteRules {
             while (existing != null && !Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
             if (existing == null) return false;
             Path real = existing.toRealPath().resolve(existing.relativize(abs)).normalize();
+            if (real.startsWith(g.root.toRealPath())) return false; // a repository that lies in the temp folder is no temp folder
             List<String> temps = new ArrayList<>(List.of("/tmp", "/var/tmp", "/dev/shm", System.getProperty("java.io.tmpdir")));
             // the temp folder the user's own session names, unless it is a folder that holds the home folder or the repository
             String named = System.getenv("TMPDIR");

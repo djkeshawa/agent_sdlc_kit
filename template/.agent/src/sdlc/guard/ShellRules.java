@@ -64,6 +64,11 @@ public final class ShellRules {
     private Map<String, String> outer = Map.of();
 
     private record Loop(int at, String name, List<String> values) {}
+    // files=(a b), failed+=("$t"): one word (ShellWords). It opens no file and runs nothing.
+    private static final Pattern ARRAY_WORD = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*\\+?=\\(.*\\)$", Pattern.DOTALL);
+    private static final Pattern PLAIN_ARRAY = Pattern.compile("\\(([A-Za-z0-9_./@%+,:=*? -]*)\\)");
+    private static final Pattern ARRAY_REF = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)\\[[@*]\\]\\}");
+    private static final String ALL = "[@]"; // vars holds every value of a plain array under NAME[@], with one blank between them
 
     ShellRules(Guard g) {
         this.g = g;
@@ -180,7 +185,9 @@ public final class ShellRules {
             passes = 1;
             result = Decision.ask("the line gives its variables more values than the guard can follow. To go on without a question, write the values out in the commands.");
         }
-        loops.addAll(loops(marked, commands, vars, MOST_PASSES / passes));
+        Map<String, String> once = new HashMap<>(vars); // the names the line gives one value
+        once.keySet().removeAll(several.keySet());
+        loops.addAll(loops(marked, commands, vars, once, MOST_PASSES / passes));
         int[] value = new int[loops.size()];
         try {
             while (true) { // once for each set of values; with no loop and no variable set twice, once
@@ -241,7 +248,7 @@ public final class ShellRules {
         for (String w : words) {
             String value = substitute(w, known);
             // a word that holds a blank itself stood in quotes; an assignment is never cut
-            boolean cut = !value.equals(w) && !ASSIGNMENT.matcher(w).matches() && w.chars().noneMatch(Character::isWhitespace) && value.chars().anyMatch(Character::isWhitespace);
+            boolean cut = !value.equals(w) && !value.contains("$(") && !ASSIGNMENT.matcher(w).matches() && !ARRAY_WORD.matcher(w).matches() && w.chars().noneMatch(Character::isWhitespace) && value.chars().anyMatch(Character::isWhitespace);
             if (!cut) out.add(value);
             // a part that looks like a redirect is a plain word to the shell: M="a > b"; echo $M writes no file
             else for (String part : value.strip().split("\\s+")) if (!part.isEmpty()) out.add(part.matches("[0-9]?[<>]+[&|]?[0-9-]*|&>>?|[|&;]+") ? "./" + part : part);
@@ -260,7 +267,7 @@ public final class ShellRules {
     // for NAME in plain words; do ...: the guard reads the rest of the line once for each value, as the shell runs it. Only
     // where it can be sure of the value: every value is plain text, there are few of them, and nothing else on the line sets
     // the name. Any other loop stays as it was: its variable is one the guard cannot resolve.
-    private static List<Loop> loops(List<List<String>> marked, List<List<String>> commands, Map<String, String> vars, long most) {
+    private static List<Loop> loops(List<List<String>> marked, List<List<String>> commands, Map<String, String> vars, Map<String, String> once, long most) {
         List<Loop> loops = new ArrayList<>();
         for (List<String> words : commands) {
             int first = start(words);
@@ -273,7 +280,14 @@ public final class ShellRules {
             int first = start(words);
             if (words.size() < first + 4 || !words.get(first).equals("for") || !words.get(first + 2).equals("in")) continue;
             String name = words.get(first + 1);
-            List<String> values = List.copyOf(words.subList(first + 3, words.size()));
+            // for f in $FILES, for f in "${files[@]}": a value the line set once, in plain words, is read as those words
+            List<String> values = new ArrayList<>();
+            for (String v : words.subList(first + 3, words.size())) {
+                String value = v.indexOf('$') < 0 ? v : substitute(v, once);
+                if (value.equals(v)) values.add(v);
+                else for (String part : value.strip().split("\\s+")) if (!part.isEmpty()) values.add(part);
+            }
+            if (values.isEmpty()) continue;
             if (!name.matches("[A-Za-z_][A-Za-z0-9_]*") || vars.containsKey(name) || SAFE_ENV.contains(name) || values.size() > MOST_VALUES
                     || !values.stream().allMatch(v -> LOOP_VALUE.matcher(v).matches()) || setElsewhere(name, commands, n)) continue;
             loops.add(new Loop(n, name, values));
@@ -304,7 +318,9 @@ public final class ShellRules {
     private static Decision changedValue(List<String> words, Map<String, String> vars) {
         for (String word : words) {
             if (ASSIGNMENT.matcher(word).matches()) continue; // the name it sets counts as not known (assignments)
-            Matcher m = CHANGED_VALUE.matcher(EXIT_CODES.matcher(word).replaceAll("0"));
+            if (ARRAY_WORD.matcher(word).matches()) continue;
+            String read = ARRAY_REF.matcher(EXIT_CODES.matcher(word).replaceAll("0")).replaceAll(r -> vars.containsKey(r.group(1) + ALL) ? "0" : Matcher.quoteReplacement(r.group()));
+            Matcher m = CHANGED_VALUE.matcher(read);
             while (m.find()) {
                 if (m.group(1) != null && !vars.containsKey(m.group(1)) && !SAFE_ENV.contains(m.group(1))) continue;
                 return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word.replace(ShellWords.LITERAL_DOLLAR, '$')) + "` reads a variable through ${...} in a form the guard cannot follow (a changed value, an array, a name held in another name). "
@@ -341,7 +357,7 @@ public final class ShellRules {
         while (i < words.size() && (KEYWORDS.contains(words.get(i)) || ASSIGNMENT.matcher(words.get(i)).matches())) i++;
         if (i == words.size()) return Decision.allow();
         String word = words.get(i);
-        if (word.indexOf('$') < 0 || word.equals("$")) return Decision.allow();
+        if (word.indexOf('$') < 0 || word.equals("$") || ARRAY_WORD.matcher(word).matches()) return Decision.allow();
         String value = substitute(word, vars);
         boolean known = value.indexOf('$') < 0;
         // PowerShell starts an assignment and an expression with a variable ($x = 1, $list | ...) and runs no program that way: where
@@ -365,8 +381,17 @@ public final class ShellRules {
             } else if (w.equals("function") && words.size() > 2) { // function NAME { command
                 words.remove(0);
                 words.remove(0);
-            } else if (w.matches("(?s)^[A-Za-z_][A-Za-z0-9_]*=.*")) {
-                Decision variable = env.variable(w);
+            } else if (w.matches("(?s)^[A-Za-z_][A-Za-z0-9_]*\\+?=.*")) { // x+=1 rm -rf / runs rm, as x=1 rm -rf / does
+                if (ARRAY_WORD.matcher(w).matches()) { // a credential file among an array's values is refused like any word that names one
+                    List<String> values = List.of(w.substring(w.indexOf('(') + 1, w.length() - 1).replaceAll("[\"']", "").strip().split("\\s+"));
+                    Decision secret = secretsAndToolCopy(new ShellCommand(values, values));
+                    if (secret != null) return secret;
+                }
+                if (w.matches("(?s)^[A-Za-z_][A-Za-z0-9_]*\\+=.*")) { // f+=.env names a credential file like any word that does
+                    Decision secret = secretsAndToolCopy(new ShellCommand(List.of(w), List.of(w)));
+                    if (secret != null) return secret;
+                }
+                Decision variable = env.variable(w.replaceFirst("\\+=", "="));
                 if (variable != null && variable.denied()) return variable;
                 if (variable != null) question = question.strictest(variable);
                 words.remove(0);
@@ -537,6 +562,10 @@ public final class ShellRules {
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
             if (CURL_PLAIN.contains(a)) continue;
+            if (a.matches("[0-9]?>>?|&>") && i + 1 < args.size() && args.get(i + 1).equals("/dev/null")) { // > /dev/null drops the answer
+                i++;
+                continue;
+            }
             if (a.equals("-o") || a.equals("--output")) {
                 if (i + 1 >= args.size() || !args.get(++i).equals("/dev/null")) return false;
             } else if (CURL_WITH_TEXT.contains(a)) {
@@ -571,7 +600,8 @@ public final class ShellRules {
         Map<String, String> vars = new HashMap<>(outer);
         Map<String, java.util.LinkedHashSet<String>> all = new HashMap<>();
         Set<String> used = new java.util.HashSet<>();
-        for (List<String> words : commands) {
+        for (int n = 0; n < commands.size(); n++) {
+            List<String> words = commands.get(n);
             // a command reads its words before its own assignments count: D=.agent cat $D/x reads the D from before
             for (String w : words) {
                 Matcher ref = VAR_REF.matcher(w);
@@ -594,29 +624,61 @@ public final class ShellRules {
                 }
                 // a value the shell changes on the way (${x%y}, ${!x}) is one the guard does not know: the name then stands for itself
                 boolean changed = CHANGED_VALUE.matcher(EXIT_CODES.matcher(m.group(2)).replaceAll("0")).find();
-                vars.put(m.group(1), changed ? "${" + m.group(1) + "}" : substitute(m.group(2), vars));
+                Matcher array = PLAIN_ARRAY.matcher(m.group(2));
+                vars.remove(m.group(1) + ALL);
+                if (m.group(2).matches("(?s)(.*[^$])?\\$") && i == words.size() - 1 && n + 1 < commands.size()) { // not $$, the shell's own number
+                    // WORK=$(mktemp -d): the words of the command stand as the next command; the value is its output
+                    vars.put(m.group(1), substitute(m.group(2) + "(" + String.join(" ", commands.get(n + 1)) + ")", vars));
+                } else if (array.matches()) { // files=(a b): $files is a, "${files[@]}" is a b
+                    vars.put(m.group(1) + ALL, array.group(1).strip());
+                    vars.put(m.group(1), array.group(1).strip().split(" ")[0]);
+                } else {
+                    changed |= m.group(2).startsWith("(");
+                    vars.put(m.group(1), changed ? "${" + m.group(1) + "}" : substitute(m.group(2), vars));
+                }
                 java.util.LinkedHashSet<String> values = all.computeIfAbsent(m.group(1), k -> new java.util.LinkedHashSet<>());
                 if (values.isEmpty() && used.contains(m.group(1))) values.add("");
                 values.add(vars.get(m.group(1)));
             }
         }
         all.forEach((name, values) -> {
-            if (values.size() > 1) several.put(name, List.copyOf(values));
+            if (values.size() > 1) {
+                several.put(name, List.copyOf(values));
+                vars.remove(name + ALL); // an array the line sets twice is one the guard does not follow
+            }
         });
         // read D, printf -v D, for D in ..., D+=x, D[0]=x, declare -n D=E: a command gives the name a value the guard does not
-        // follow, so the name stands for itself and a path built from it asks
+        // follow, so the name stands for itself and a path built from it asks. The values the line itself gives the name are
+        // read as well, each in a pass of its own: for f in a; do f=.env; cat "$f"; done reads .env.
         for (String name : List.copyOf(vars.keySet())) {
-            if (!setByCommand(name, commands)) continue;
+            if (name.endsWith(ALL) || !setByCommand(name, commands)) continue;
+            java.util.LinkedHashSet<String> values = new java.util.LinkedHashSet<>();
+            for (String v : all.getOrDefault(name, new java.util.LinkedHashSet<>())) if (!v.matches("[0-9]*")) values.add(v); // a counter names no file
+            values.addAll(loopWords(name, commands));
+            values.add("${" + name + "}");
             vars.put(name, "${" + name + "}");
-            several.remove(name);
+            vars.remove(name + ALL);
+            if (values.size() > 1 && values.size() <= MOST_VALUES) several.put(name, List.copyOf(values));
+            else several.remove(name);
         }
         return vars;
+    }
+
+    // The plain words of each for NAME in ... on the line.
+    private static List<String> loopWords(String name, List<List<String>> commands) {
+        List<String> out = new ArrayList<>();
+        for (List<String> words : commands) {
+            int first = start(words);
+            if (words.size() < first + 4 || !words.get(first).equals("for") || !words.get(first + 1).equals(name) || !words.get(first + 2).equals("in")) continue;
+            for (String v : words.subList(first + 3, words.size())) if (LOOP_VALUE.matcher(v).matches()) out.add(v);
+        }
+        return out;
     }
 
     private static final Set<String> NAME_SETTERS = Set.of("read", "readarray", "mapfile", "for", "select", "getopts", "unset", "let", "declare", "typeset", "local");
 
     private static boolean setByCommand(String name, List<List<String>> commands) {
-        Pattern sets = Pattern.compile("(^|[^A-Za-z0-9_$])" + name + "(\\[|\\+\\+|--|[-+*/%&|^]=)|(\\+\\+|--)" + name + "($|[^A-Za-z0-9_])");
+        Pattern sets = Pattern.compile("(^|[^A-Za-z0-9_${])" + name + "(\\[|\\+\\+|--|[-+*/%&|^]=)|(\\+\\+|--)" + name + "($|[^A-Za-z0-9_])");
         for (List<String> words : commands) {
             int first = start(words);
             String program = first < words.size() ? words.get(first) : "";
@@ -633,11 +695,13 @@ public final class ShellRules {
 
     private static String substitute(String word, Map<String, String> vars) {
         if (word.indexOf('$') < 0) return word;
+        if (word.indexOf('[') > 0) word = ARRAY_REF.matcher(word).replaceAll(r -> Matcher.quoteReplacement(vars.getOrDefault(r.group(1) + ALL, r.group())));
         Matcher m = VAR_REF.matcher(word);
         StringBuilder sb = new StringBuilder();
         while (m.find()) {
             String name = m.group(1);
             String value = vars.containsKey(name) ? vars.get(name) : SAFE_ENV.contains(name) ? System.getenv(name) : null;
+            if (("${" + name + "}").equals(value)) value = null; // a name the guard does not follow stays as typed
             m.appendReplacement(sb, Matcher.quoteReplacement(value == null ? m.group() : value));
         }
         m.appendTail(sb);
@@ -654,10 +718,15 @@ public final class ShellRules {
         return targets;
     }
 
-    private static Decision unresolved(List<String> words) {
+    private Decision unresolved(List<String> words) {
         for (String word : words) {
-            if (ASSIGNMENT.matcher(word).matches()) continue;
+            if (ASSIGNMENT.matcher(word).matches() || ARRAY_WORD.matcher(word).matches()) continue;
             String w = EXIT_CODES.matcher(word).replaceAll("0"); // exit codes of the last pipeline: numbers, never a path
+            // "/tmp/$(basename "$f" .java).log": basename gives one name, so the file lies in the temp folder whatever $f is
+            // -Dtest="$(basename "$f" .java)" names no folder at all
+            int sub = w.indexOf("$(basename ");
+            String named = WriteRules.ANY_BASENAME.matcher(w).replaceAll("x");
+            if (sub >= 0 && w.indexOf('$') == sub && (named.indexOf('/') < 0 && named.indexOf('\\') < 0 || sub > 0 && write.belowTemp(expandHome(w.substring(0, sub))))) w = named;
             if (VAR_REF.matcher(w).find() && (w.contains("/") || w.contains("\\") || w.contains(".") || FileRules.isGlob(w))) {
                 return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word.replace(ShellWords.LITERAL_DOLLAR, '$')) + "` builds a path from a variable the guard cannot resolve. Approve only if it cannot name a credential file. To go on without a question, write the path out in the command.");
             }
