@@ -82,6 +82,7 @@ final class PromptTests {
             List.of(".github/agents/designer.agent.md", "a second run goes on from the draft", "from .agent/templates/lld.md. If the draft file exists, go on from it."),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
                     "`java .agent/Sdlc.java approval check <KEY> test-design`. " + TEST_DESIGN_GATE),
+            List.of(".github/agents/designer.agent.md", "the report says what is still open, if anything", "Report the link, what is still open, if anything, cross-team dependencies"),
             List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
             List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
                     "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + TEST_DESIGN_GATE),
