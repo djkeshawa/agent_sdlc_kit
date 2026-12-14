@@ -100,7 +100,7 @@ final class PromptTests {
             List.of(".github/agents/analyst.agent.md", "the analyst makes its own branch on a protected one",
                     "On a protected branch (`git.protectedBranches` in .agent/sdlc.yml) first make a branch: `git switch -c chore/<KEY>-project-profile`"),
             List.of(".github/agents/analyst.agent.md", "a branch the profile names comes from the repository and sdlc.yml",
-                    "A branch you name (the one pull requests go to, the default one) comes from the repository and .agent/sdlc.yml, never from a guess:"),
+                    "Name a branch (the base, the default) only if `git branch -a` lists it; the base is `delivery.baseBranch` in .agent/sdlc.yml. Never guess one."),
             List.of(".github/agents/analyst.agent.md", "the analyst commits the profile without being asked, and does not push",
                     "Commit the profile on the current branch, with message `docs(<KEY>): project profile`. This commit is part of the job: no person needs to ask for it. Do not push."),
             List.of(".github/agents/analyst.agent.md", "the report ends with the person's next step: push and open a pull request",
