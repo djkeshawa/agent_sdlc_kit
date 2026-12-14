@@ -86,7 +86,9 @@ was approved before and links Confluence's own comparison with it, so the approv
 what changed. The agents ask all open questions of a draft in one batch before they publish,
 each with the default the draft uses, so the first version to approve is the final one. "Your
 call" keeps that default. The page's "Overview for the approver" lists what a person decided
-(their words), what the agent assumed, and what is still open.
+(their words), what the agent assumed, and what is still open. A `<!-- ... -->` hint of a template
+is a note for the writer: `docs publish` leaves a hint on one line off the page, but keeps
+anything inside code.
 
 ## 3. Developer: deliver the story
 

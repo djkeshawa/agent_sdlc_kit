@@ -13,10 +13,45 @@ public final class Markdown {
     private static final Pattern ITEM = Pattern.compile("^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$");
     private static final Pattern IMAGE = Pattern.compile("^!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)$");
     private static final Set<String> CODE_LANGS = Set.of("java", "javascript", "js", "typescript", "ts", "sql", "xml", "html", "bash", "sh", "shell", "json", "yaml", "yml", "python", "groovy", "kotlin", "css", "text");
+    private static final Pattern COMMENT = Pattern.compile("<!--.*?-->");
+    private static final Pattern CODE_SPAN = Pattern.compile("`[^`]+`");
 
     private Markdown() {}
 
     public record Converted(String storage, List<String> images) {}
+
+    /** The draft without the HTML comments that open and close on one line (the hints of a template): a page would show them as text.
+     *  A comment in a fenced block or a code span stays, as does one over several lines. A line that held only comments goes.
+     *  A draft without a comment comes back as it is. */
+    public static String withoutComments(String md) {
+        if (!md.contains("<!--")) return md;
+        List<String> kept = new ArrayList<>();
+        boolean fenced = false;
+        for (String line : md.split("\n", -1)) {
+            boolean fence = line.trim().startsWith("```");
+            String cut = fenced || fence ? line : withoutComment(line);
+            if (fence) fenced = !fenced;
+            if (cut != null) kept.add(cut);
+        }
+        return String.join("\n", kept);
+    }
+
+    /** Null for a line that held only comments. A line with an odd number of backticks may hold half of a code span: it stays. */
+    private static String withoutComment(String line) {
+        String end = line.endsWith("\r") ? "\r" : "";
+        String text = line.substring(0, line.length() - end.length());
+        if (!text.contains("<!--") || text.chars().filter(ch -> ch == '`').count() % 2 == 1) return line;
+        StringBuilder sb = new StringBuilder();
+        Matcher code = CODE_SPAN.matcher(text);
+        int at = 0;
+        while (code.find()) {
+            sb.append(COMMENT.matcher(text.substring(at, code.start())).replaceAll("")).append(code.group());
+            at = code.end();
+        }
+        String s = sb.append(COMMENT.matcher(text.substring(at)).replaceAll("")).toString();
+        if (s.equals(text)) return line;
+        return s.isBlank() ? null : s.stripTrailing() + end;
+    }
 
     public static Converted toStorage(String md) {
         return toStorage(md, "");
