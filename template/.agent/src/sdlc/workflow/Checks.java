@@ -127,13 +127,15 @@ public final class Checks {
         String brokenRule = commitRuleBroken();
         List<String> bad = brokenRule != null ? List.of() : subjects.stream().filter(s -> !s.matches(pattern) && !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
         String example = "feat(" + (Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0)) + "-123): add refund endpoint";
-        // --amend changes only HEAD: it is advised only when HEAD itself, no merge and not pushed, is one of them. Rewording any other commit rewrites history.
+        // --amend changes only HEAD: it is advised only when HEAD itself, no merge, is one of them. Rewording any other commit rewrites history.
+        // A pushed commit that is amended cannot be pushed again without a force push, which the guard refuses. A run in CI or a remote-tracking
+        // branch with HEAD proves it pushed; no such branch proves nothing (a single-branch clone has none), so then the advice depends on it.
         boolean headBad = !bad.isEmpty() && !Git.refExists("HEAD^2") && bad.contains(Proc.run(Ctx.root, "git", "log", "-1", "--format=%s", "HEAD").out().trim())
-                && notPushed();
-        String amend = headBad ? " The newest commit (HEAD) is one of them and is not pushed: reword it with git commit --amend, "
+                && !ci && !seenOnRemote();
+        String amend = headBad ? " The newest commit (HEAD) is one of them: if it is not pushed, reword it with git commit --amend, "
                 + (example.matches(pattern) ? "like " + example : "to match " + pattern) + "." : "";
-        String others = !headBad || bad.size() > 1 ? " Change no " + (headBad ? "other " : "") + "commit: stop and tell a person that this check stays red until they reword "
-                + (headBad ? "the others" : "them") + " or change git.commitPattern." : "";
+        String stop = ": stop and tell a person that this check stays red until they reword " + (bad.size() == 1 ? "it" : "them") + " or change git.commitPattern.";
+        String others = !headBad ? " Change no commit" + stop : bad.size() == 1 ? " If it is pushed, change no commit" + stop : " Change no other commit, nor HEAD if it is pushed" + stop;
         check(brokenRule == null && bad.isEmpty(), "All " + subjects.size() + " commit subjects follow the format", brokenRule != null ? brokenRule
                 : bad.size() + " of " + subjects.size() + " commit subjects do not follow the format: " + bad + "." + amend + others, passes, fails);
         List<String> files = Git.changed("--diff-filter=ACMR", base + "...HEAD");
@@ -284,10 +286,9 @@ public final class Checks {
                 && !Glob.any(Ctx.cfg.list("paths.protected"), f) && !Glob.any(Ctx.cfg.list("paths.doc"), f)).toList();
     }
 
-    // A pushed commit that is amended cannot be pushed again without a force push, which the guard refuses.
-    private static boolean notPushed() {
+    private static boolean seenOnRemote() {
         Proc p = Proc.run(Ctx.root, "git", "branch", "-r", "--contains", "HEAD");
-        return p.ok() && p.out().isBlank();
+        return p.ok() && !p.out().isBlank();
     }
 
     private static void check(boolean ok, String pass, String fail, List<String> passes, List<String> fails) {

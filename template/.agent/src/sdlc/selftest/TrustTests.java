@@ -41,11 +41,15 @@ final class TrustTests {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
+            delete(repo);
+        }
+    }
+
+    private static void delete(Path dir) throws IOException {
+        try (Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.deleteIfExists(p);
             }
         }
     }
@@ -117,8 +121,7 @@ final class TrustTests {
         String named = ci.fails().stream().filter(f -> f.startsWith("Branch 'hack' does not match the naming rule")).findFirst().orElse("");
         check("trust: a pull request cannot relax the branch rule it is judged by", named.endsWith("with git switch -c <new-name>"));
         Asserts.expect("trust: an agent may follow the branch rule's next step", Asserts.shell("git switch -c feature/PROJ-1-refunds"), sdlc.guard.Decision.Kind.ALLOW);
-        check("trust: nor the commit rule", ci.fails().stream().anyMatch(f -> f.startsWith("1 of 1 commit subjects do not follow the format: [wip]")
-                && f.contains("feat(PROJ-123): add refund endpoint")));
+        check("trust: nor the commit rule", ci.fails().stream().anyMatch(f -> f.startsWith("1 of 1 commit subjects do not follow the format: [wip]")));
         check("trust: nor the tests-with-code rule", ci.fails().stream().anyMatch(f -> f.startsWith("Main code changes come without test changes: add or change a test")));
         check("trust: a failed rule says what is wrong, not the sentence of the passing case", !ci.fails().isEmpty() && !readsAsPass(ci));
         check("trust: the checkout's configuration is back after the check", Ctx.cfg == own);
@@ -439,9 +442,10 @@ final class TrustTests {
         commit(repo, "feat(PROJ-25): the kit's usual form");
         Ctx.init(repo);
         String bad = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
-        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("[feat(PROJ-25): the kit's usual form]. The newest commit (HEAD) is one of them"
-                + " and is not pushed: reword it with git commit --amend, to match ^\\[PROJ-[0-9]+\\] .{5,}.")
-                && !bad.contains("refund endpoint") && !bad.contains("Change no"));
+        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("[feat(PROJ-25): the kit's usual form]. The newest commit (HEAD) is one of them:"
+                + " if it is not pushed, reword it with git commit --amend, to match ^\\[PROJ-[0-9]+\\] .{5,}. If it is pushed, change no commit: stop and tell a person"
+                + " that this check stays red until they reword it or change git.commitPattern.")
+                && !bad.contains("refund endpoint"));
         amendOnlyHead(repo);
     }
 
@@ -458,21 +462,25 @@ final class TrustTests {
         String older = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
         check("trust: with HEAD good and an older subject bad, check-pr advises no --amend and says to stop and tell a person", older.equals(
                 "1 of 2 commit subjects do not follow the format: [notes without format]. Change no commit: stop and tell a person that this check stays red until they"
-                + " reword them or change git.commitPattern."));
+                + " reword it or change git.commitPattern."));
         write(repo, "src/main/java/A.java", "class A { int s; }\n");
         commit(repo, "wip");
         String both = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
         check("trust: with HEAD bad too, --amend is advised for HEAD only, and no other commit is changed", both.equals(
-                "2 of 3 commit subjects do not follow the format: [wip, notes without format]. The newest commit (HEAD) is one of them and is not pushed:"
-                + " reword it with git commit --amend, like feat(PROJ-123): add refund endpoint. Change no other commit: stop and tell a person that this check stays red"
-                + " until they reword the others or change git.commitPattern."));
+                "2 of 3 commit subjects do not follow the format: [wip, notes without format]. The newest commit (HEAD) is one of them: if it is not pushed,"
+                + " reword it with git commit --amend, like feat(PROJ-123): add refund endpoint. Change no other commit, nor HEAD if it is pushed: stop and tell a person"
+                + " that this check stays red until they reword them or change git.commitPattern."));
         amendNotPushedOnly(repo);
     }
 
     // An amended commit that is pushed cannot be pushed again without a force push, and an amended merge is no merge: neither is advised.
+    // No remote-tracking branch with HEAD proves nothing (a single-branch clone, a failed git branch): the advice then depends on it.
     private static void amendNotPushedOnly(Path repo) throws IOException {
         String stop = "1 of 2 commit subjects do not follow the format: [wip]. Change no commit: stop and tell a person that this check stays red until they"
-                + " reword them or change git.commitPattern.";
+                + " reword it or change git.commitPattern.";
+        String unsure = "1 of 2 commit subjects do not follow the format: [wip]. The newest commit (HEAD) is one of them: if it is not pushed, reword it with"
+                + " git commit --amend, like feat(PROJ-123): add refund endpoint. If it is pushed, change no commit: stop and tell a person that this check stays red"
+                + " until they reword it or change git.commitPattern.";
         git(repo, "switch", "-q", "-c", "feature/PROJ-27-pushed", "origin/main");
         write(repo, ".agent/sdlc.yml", STRICT);
         write(repo, "src/main/java/A.java", "class A { int t; }\n");
@@ -482,8 +490,24 @@ final class TrustTests {
         commit(repo, "wip");
         Ctx.init(repo);
         String local = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
-        check("trust: with HEAD the only bad subject and not pushed, check-pr advises --amend", local.equals("1 of 2 commit subjects do not follow the format: [wip]."
-                + " The newest commit (HEAD) is one of them and is not pushed: reword it with git commit --amend, like feat(PROJ-123): add refund endpoint."));
+        check("trust: with HEAD the only bad subject and on no remote-tracking branch, check-pr advises --amend only if it is not pushed", local.equals(unsure));
+        Path elsewhere = Files.createTempDirectory("sdlc-trust-remote").toRealPath();
+        try {
+            git(elsewhere, "init", "-q", "--bare");
+            git(repo, "push", "-q", elsewhere.toString(), "HEAD:refs/heads/feature/PROJ-27-pushed");
+            String single = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+            check("trust: with HEAD pushed but no remote-tracking branch (a single-branch clone), check-pr does not say it is not pushed", single.equals(unsure));
+        } finally {
+            delete(elsewhere);
+        }
+        git(repo, "config", "branch.sort", "no-such-field");
+        String unknown = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        git(repo, "config", "--unset", "branch.sort");
+        check("trust: when git branch -r fails, check-pr claims nothing of HEAD beyond the advice that depends on it", unknown.equals(unsure));
+        env(Map.of("GITHUB_BASE_REF", "main"));
+        String inCi = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        env(Map.of());
+        check("trust: in CI, where HEAD is pushed, check-pr advises no --amend and says to stop and tell a person", inCi.equals(stop));
         git(repo, "update-ref", "refs/remotes/origin/feature/PROJ-27-pushed", "HEAD");
         String pushed = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
         check("trust: with HEAD the only bad subject and pushed, check-pr advises no --amend and says to stop and tell a person", pushed.equals(stop));
