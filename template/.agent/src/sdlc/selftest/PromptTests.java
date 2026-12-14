@@ -48,8 +48,10 @@ final class PromptTests {
     private static final String TEST_DESIGN_GATE = "Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`."
             + " Else stop and report the check's answer as it is: it names the next step.";
 
-    private static final String OVERVIEW = "## Overview for the approver - Decided by a person: D-01 {the decision} - \"{their words}\" ({who}, {date})"
-            + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option} - Still open:";
+    // No decision of a person is written as an example: an agent fills in the line and invents one.
+    private static final String OVERVIEW = "## Overview for the approver - Decided by a person: none <!-- or a line each: D-01 {the decision} - \"{their words}\" ({who}, {date}) -->"
+            + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}"
+            + " - Still open: none <!-- only a question a person said to leave open, with its default -->";
 
     // Each sentence is a rule of a kit text agents read (file, rule, sentence); an edit that drops one fails its check.
     // Line breaks and runs of spaces in the file count as one space.

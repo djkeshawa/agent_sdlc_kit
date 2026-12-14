@@ -6,9 +6,9 @@
 
 ## Overview for the approver
 
-- Decided by a person: D-01 {the decision} - "{their words}" ({who}, {date})
+- Decided by a person: none <!-- or a line each: D-01 {the decision} - "{their words}" ({who}, {date}) -->
 - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}
-- Still open: none
+- Still open: none <!-- only a question a person said to leave open, with its default -->
 
 ## 1. Context and scope
 
