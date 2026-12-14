@@ -331,6 +331,38 @@ final class OnePageTests {
                         + " (git fetch origin). Then run java .agent/Sdlc.java verify again.";
                 check("proof: a usage error of the measure (a base branch that is not here) passes verify, and the gate refuses with it", said.contains("VERIFY PASSED")
                         && fetch.equals(Verify.proof("PROJ-41").refusal()) && gate().contains(fetch) && Verify.proof("PROJ-41").warning() == null);
+
+                // A local branch named origin/develop at the branch's first commit does not move the base: it is read from refs/remotes/origin. Against
+                // that commit, where prod.txt is BROKEN, the weak test would fail before the change.
+                write(r, "prod.txt", "BROKEN\n");
+                git(r, "add", "prod.txt");
+                git(r, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "x");
+                String x = sdlc.util.Proc.run(r, "git", "rev-parse", "HEAD").out().strip();
+                write(r, "prod.txt", "FIX\n");
+                write(r, "checks/bug.t", "kept: pass\nweak: fails-with BROKEN\n");
+                git(r, "branch", "origin/develop", x);
+                for (String person : List.of("", "develop")) {
+                    sdlc.core.Trusted.env = v -> v.equals("SDLC_BASE_BRANCH") && !person.isEmpty() ? person : env.apply(v);
+                    said = verify(r);
+                    check("proof: a local branch origin/develop does not move the base" + (person.isEmpty() ? "" : " that SDLC_BASE_BRANCH names")
+                            + ": the new test passes on both sides, and the gate refuses", said.contains("VERIFY PASSED") && refusal.equals(Verify.proof("PROJ-41").refusal())
+                            && "origin/develop".equals(proofMap().get("base")));
+                }
+                sdlc.core.Trusted.env = v -> sdlc.core.Trusted.BASE_VARIABLES.contains(v) ? null : env.apply(v);
+                String develop = sdlc.util.Proc.run(r, "git", "rev-parse", "refs/remotes/origin/develop").out().strip();
+                sdlc.check.Change local = sdlc.check.Change.of(null);
+                check("sdlc check: a local branch origin/develop does not move its base either", develop.equals(local.base) && "origin/develop".equals(local.baseName));
+                git(r, "branch", "-D", "-q", "origin/develop");
+                git(r, "update-ref", "-d", "refs/remotes/origin/develop");
+                check("sdlc check: with no origin/develop fetched it still takes the local branch develop", "develop".equals(sdlc.check.Change.of(null).baseName));
+                sdlc.core.Trusted.env = env;
+                said = verify(r);
+                check("proof: with no origin/develop fetched, the local branch develop is not the base: the gate refuses until it is fetched", said.contains("VERIFY PASSED")
+                        && ("verify could not run the tests of PROJ-41 before and after the change: the base branch origin/develop is not in this checkout: fetch it first"
+                        + " (git fetch origin). Then run java .agent/Sdlc.java verify again.").equals(Verify.proof("PROJ-41").refusal()));
+                git(r, "fetch", "-q", "origin");
+                write(r, "checks/bug.t", "kept: pass\nstays: pass\n");
+                verify(r);
             } finally {
                 sdlc.core.Trusted.env = env;
             }
@@ -351,6 +383,17 @@ final class OnePageTests {
                     ("PROJ-41 takes the one-page route, and no test fails before the change and passes after it: 1 other test is skipped, moved, or not passing after it" + exit)
                     .equals(Verify.proof("PROJ-41").refusal()));
             Files.delete(r.resolve("checks/off.t"));
+            write(r, "checks/bug.t", "kept: pass\nlater: skip\n");
+            verify(r);
+            check("proof: a skipped test added to a test file that was there is a skipped test, not one that could not be judged: the gate refuses",
+                    ("PROJ-41 takes the one-page route, and no test fails before the change and passes after it: 1 test that was there before passes before and after it;"
+                    + " 1 other test is skipped, moved, or not passing after it" + exit).equals(Verify.proof("PROJ-41").refusal()) && Verify.proof("PROJ-41").warning() == null);
+            write(r, "checks/bug.t", "kept: pass\nfixed: jsthrows-unless FIX TypeError - twice is not a function\n");
+            verify(r);
+            String absent = Verify.proof("PROJ-41").warning();
+            check("proof: a test that threw before the change as what it calls did not exist yet still warns, and nothing is refused", Verify.proof("PROJ-41").refusal() == null
+                    && absent != null && absent.startsWith("1 test(s) of PROJ-41 could not be judged before and after the change (checks/bug.t: before the change it threw TypeError"));
+            write(r, "checks/bug.t", "kept: pass\n");
 
             write(r, "checks/bug.t", "kept: pass\nthrows: error-unless FIX\n");
             said = verify(r);
@@ -362,6 +405,33 @@ final class OnePageTests {
             check("proof: a test of an abstract file counts in each file that extends it, also where it fails before the change only in another one",
                     proofMap().get("failBefore") instanceof Number n && n.longValue() == 2 && Verify.proof("PROJ-41").refusal() == null);
             write(r, "cn/base.t", "abstract\nzero: pass\n");
+            verify(r);
+
+            // The test that proves the fix must be there, unchanged, at the gate: verify's fingerprint leaves out folders such as build/.
+            write(r, "checks/build/proof.t", "fixed: needs FIX\n");
+            said = verify(r);
+            check("proof: verify keeps the test files that prove the fix, with a hash of each", said.contains("1 fail before the change and pass after it")
+                    && proofMap().get("proofFiles") instanceof Map<?, ?> kept && kept.keySet().equals(java.util.Set.of("checks/build/proof.t"))
+                    && Verify.proof("PROJ-41").refusal() == null && Verify.proof("PROJ-41").warning() == null);
+            String again = ": run java .agent/Sdlc.java verify again.";
+            Files.delete(r.resolve("checks/build/proof.t"));
+            check("proof: the proving test deleted after verify, in a folder the fingerprint leaves out: the gate refuses and names it", Verify.current()
+                    && ("PROJ-41 takes the one-page route, and checks/build/proof.t, the test file that failed before the change and passed after it, was deleted after verify ran it" + again)
+                    .equals(Verify.proof("PROJ-41").refusal()));
+            write(r, "checks/build/proof.t", "fixed: needs FIX\nmore: pass\n");
+            check("proof: the proving test changed after verify: the gate refuses and names it", Verify.current()
+                    && ("PROJ-41 takes the one-page route, and checks/build/proof.t, the test file that failed before the change and passed after it, changed after verify ran it" + again)
+                    .equals(Verify.proof("PROJ-41").refusal()));
+            write(r, "checks/build/proof.t", "fixed: needs FIX\n");
+            check("proof: the proving test as verify ran it opens the gate again", Verify.proof("PROJ-41").refusal() == null);
+            Map<String, Object> unkept = new java.util.LinkedHashMap<>(Verify.last());
+            Map<Object, Object> measured = new java.util.LinkedHashMap<>(proofMap());
+            measured.remove("proofFiles");
+            unkept.put("proof", measured);
+            sdlc.core.Store.write(Ctx.work("verify.json"), unkept);
+            check("proof: a verify.json of the earlier version with a test that fails before the change refuses: verify did not keep its file",
+                    ("PROJ-41 takes the one-page route, and verify did not keep which test file failed before the change and passed after it" + again).equals(Verify.proof("PROJ-41").refusal()));
+            Files.delete(r.resolve("checks/build/proof.t"));
             verify(r);
 
             // A verify.json of the version before passBothOld, other and base were kept reads as it is.
