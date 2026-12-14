@@ -287,7 +287,9 @@ java .agent/Sdlc.java upgrade --from <kit checkout or git URL> [--version r4]   
 
 Only kit-owned files are copied (`.agent/Sdlc.java`, `.agent/src`, `.agent/bin`,
 `.agent/templates`, `.agent/org.yml`, `.githooks`, `.github/agents`, `prompts`, `skills`,
-`instructions`, `hooks`, `copilot-instructions.md`, `AGENTS.md`). `.agent/sdlc.yml`,
+`instructions`, `hooks`, `copilot-instructions.md`, `AGENTS.md`). A team may change these files
+too, but `upgrade` puts the kit's version back: it prints `changed` for each file it replaced,
+and `git diff` shows what was replaced, so the team reviews that diff before it commits. `.agent/sdlc.yml`,
 `local.env`, `CODEOWNERS`, the PR template and `docs/agent/lessons.md` stay yours (the lessons
 file is created only when it is missing; add the CODEOWNERS line and the two pull request
 template lines for `docs/agent/review-decisions/` by hand, from the kit's template), agent model lines are re-applied from
