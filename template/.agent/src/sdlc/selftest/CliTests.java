@@ -252,6 +252,11 @@ final class CliTests {
         Proc.run(repo, "git", "add", "notes.md");
         main(repo, "", "git-hook", "pre-commit");
         check("branch rule that is no regular expression: pre-commit blocks in plain words", code == 1 && err.contains("BLOCKED " + broken) && !err.contains("Unclosed group"));
+        Proc.run(repo, "git", "switch", "-q", "develop");
+        main(repo, "", "git-hook", "pre-commit");
+        check("branch rule that is no regular expression: pre-commit on a protected branch names no branch to make, only the plain sentence",
+                code == 1 && err.contains("BLOCKED You are on protected branch 'develop'. " + broken) && !err.contains("git switch -c"));
+        Proc.run(repo, "git", "switch", "-q", "bugfix/PROJ-9-meter-wrap");
         String commitRule = "git.commitPattern in .agent/sdlc.yml is not a valid regular expression: `^(feat`. A person must fix it: agents do not edit .agent/.";
         Files.writeString(repo.resolve(".agent/sdlc.yml"), RULES + "git:\n  commitPattern: \"^(feat\"\n");
         // a commit above the base, so that check-pr has a subject to judge
