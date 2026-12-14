@@ -323,6 +323,20 @@ public final class Check {
     // more after the change; tests not judged (with the first reason); and test files no runner here runs. An abstract test file counts in the files
     // that extend it. Prints nothing.
     public static Map<String, Object> proof(int timeoutSeconds) {
+        String replace = sdlc.util.Proc.ENV.get(NO_REPLACE);
+        // a replace ref of the checkout would show another commit or tree in the place of the base, and of every object read after it
+        sdlc.util.Proc.ENV.put(NO_REPLACE, "1");
+        try {
+            return measure(timeoutSeconds);
+        } finally {
+            if (replace == null) sdlc.util.Proc.ENV.remove(NO_REPLACE);
+            else sdlc.util.Proc.ENV.put(NO_REPLACE, replace);
+        }
+    }
+
+    private static final String NO_REPLACE = "GIT_NO_REPLACE_OBJECTS";
+
+    private static Map<String, Object> measure(int timeoutSeconds) {
         if (proofRunners.equals("fails")) throw new IllegalStateException("planted");
         List<Runner> runners = proofRunners.equals("stand-in") ? List.of(new SelfTestRunner()) : Runners.all();
         beforeProof.run();

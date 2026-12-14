@@ -93,6 +93,13 @@ public final class Verify {
         } catch (RuntimeException | Error e) {
             p = Store.map("error", e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
         }
+        if (!p.containsKey("base")) {
+            try {
+                p.put("base", sdlc.check.Change.projectBaseName());
+            } catch (UsageException e) {
+                // a base variable that names no branch: the measure stopped on it, and the gate refuses
+            }
+        }
         p.put("seconds", (System.nanoTime() - start) / 1_000_000_000L);
         System.out.println("[sdlc] " + (p.containsKey("stopped") ? "the tests could not be run before and after the change: " + p.get("stopped")
                 : p.containsKey("error") ? "the tests could not be run before and after the change (" + p.get("error") + ")"
@@ -105,11 +112,14 @@ public final class Verify {
     /** What verify measured of a one-page story's tests for the current files: a refusal of the PR gate, a warning, or neither (null). */
     public record Proof(String refusal, String warning) {}
 
-    // In this order: a test that fails before the change and passes after it opens the gate while its test file is as verify ran it; a test not
-    // judged, a test file no runner here runs or an engine that failed warns; anything else refuses, also a change with no test.
+    // In this order: a proof measured against another base than the one verify measures against now refuses; a test that fails before the change
+    // and passes after it opens the gate while its test file is as verify ran it; a test not judged, a test file no runner here runs or an engine
+    // that failed warns; anything else refuses, also a change with no test. A verify.json of a version that kept no base is read without that check.
     public static Proof proof(String story) {
         if (!onePage(story) || !current()) return new Proof(null, null);
         if (!(last().get("proof") instanceof Map<?, ?> m)) return new Proof("verify did not run the tests of " + story + " before and after the change: run java .agent/Sdlc.java verify", null);
+        String moved = moved(story, m.get("base"));
+        if (moved != null) return new Proof(moved, null);
         if (m.get("stopped") != null) return new Proof("verify could not run the tests of " + story + " before and after the change: "
                 + String.valueOf(m.get("stopped")).replaceAll("\\.$", "") + ". Then run java .agent/Sdlc.java verify again.", null);
         String person = ". A person checks that a test fails without the fix.";
@@ -124,6 +134,21 @@ public final class Verify {
         String against = m.get("base") == null ? "" : " against " + m.get("base");
         return new Proof(story + " takes the one-page route, and no test fails before the change and passes after it: " + (seen.isEmpty() ? "the change" + against + " has no test"
                 : String.join("; ", seen)) + ". Add a test that fails without the fix. If the fix cannot be tested that way, stop and tell the person: they open the pull request.", null);
+    }
+
+    // The base the proof was measured against, where it is kept, must be the one verify measures against now: origin/<SDLC_BASE_BRANCH, else
+    // delivery.baseBranch>. null: it is, or none is kept.
+    private static String moved(String story, Object measured) {
+        if (measured == null) return null;
+        String now;
+        try {
+            now = sdlc.check.Change.projectBaseName();
+        } catch (UsageException e) {
+            return "verify cannot tell the base it measures the tests of " + story + " against: " + e.getMessage().replaceAll("\\.$", "") + ". Then run java .agent/Sdlc.java verify again.";
+        }
+        if (now.equals(measured)) return null;
+        return "verify measured the tests of " + story + " before and after the change against " + measured + ", not against " + now
+                + ", the base it measures against now: run java .agent/Sdlc.java verify again.";
     }
 
     // The fingerprint leaves out folders such as build/ and out/, where a runner still finds tests: each test file that gave the proof must still be

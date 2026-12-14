@@ -48,8 +48,17 @@ public final class Change {
     // Against the project's base branch, SDLC_BASE_BRANCH or else delivery.baseBranch (GITHUB_BASE_REF and CHANGE_TARGET do not count), read only from
     // refs/remotes/origin: a local branch, also one named origin/<base>, is never the base, and with no such ref here it is a usage error.
     public static Change ofProjectBase() {
+        return of(null, projectBranch());
+    }
+
+    // The name ofProjectBase gives its base where there is a commit: origin/<branch>.
+    public static String projectBaseName() {
+        return Trusted.shortName("refs/remotes/origin/" + projectBranch());
+    }
+
+    private static String projectBranch() {
         String person = Trusted.personBase();
-        return of(null, person.isEmpty() ? Ctx.cfg.baseBranch() : person);
+        return person.isEmpty() ? Ctx.cfg.baseBranch() : person;
     }
 
     private static Change of(String baseOption, String event) {

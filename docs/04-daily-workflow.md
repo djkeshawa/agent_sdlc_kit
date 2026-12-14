@@ -16,7 +16,8 @@ place of two. The page must be the bug's own (an LLD of its parent does not coun
 one task; with two or more the test design is needed as for a story. In place of the QE approval,
 `verify` runs the change's tests before and after it, against the base branch as fetched from
 origin, and the pull request gate wants one that fails before the fix and passes after it. That
-test must still be there, unchanged, when the pull request is made; else run `verify` again. A test
+test must still be there, unchanged, when the pull request is made, and measured against the base the
+gate would measure against then; else run `verify` again. A test
 that passes on both sides is no proof, new or old, and neither is a change with no test: the gate
 refuses. Where a test could not be judged or no runner here runs a test file, `status` and
 `check-pr` print a WARN line, the agent copies it into the pull request's body, and a person checks

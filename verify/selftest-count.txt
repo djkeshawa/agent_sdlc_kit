@@ -53,4 +53,6 @@
 # floor is 4983.
 # Then round 5 of the trial gaps (check-pr's --amend advice that depends on HEAD being unpushed, in a
 # single-branch clone, in CI and when git branch -r fails): 4989 not as root, so the floor is 4986.
-4986
+# Then 5 of the one-page gate's base (a proof measured against another base than the gate's, a base
+# variable that names no branch at the gate, a replace ref over the base commit): 4991.
+4991

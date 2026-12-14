@@ -361,6 +361,45 @@ final class OnePageTests {
                         && ("verify could not run the tests of PROJ-41 before and after the change: the base branch origin/develop is not in this checkout: fetch it first"
                         + " (git fetch origin). Then run java .agent/Sdlc.java verify again.").equals(Verify.proof("PROJ-41").refusal()));
                 git(r, "fetch", "-q", "origin");
+
+                // A proof counts only against the base the gate would measure against now: one of the branch's own pushed commit, where prod.txt is
+                // BROKEN, measured while SDLC_BASE_BRANCH named it, does not count once the variable is gone.
+                git(r, "push", "-q", "origin", "HEAD:refs/heads/bugfix/PROJ-41-rollover");
+                git(r, "fetch", "-q", "origin");
+                java.util.function.Function<String, String> none = v -> sdlc.core.Trusted.BASE_VARIABLES.contains(v) ? null : env.apply(v);
+                sdlc.core.Trusted.env = v -> v.equals("SDLC_BASE_BRANCH") ? "bugfix/PROJ-41-rollover" : none.apply(v);
+                said = verify(r);
+                boolean own = said.contains("1 fail before the change and pass after it") && "origin/bugfix/PROJ-41-rollover".equals(proofMap().get("base"));
+                check("proof: a proof measured against the base the gate measures against opens it", own && Verify.proof("PROJ-41").refusal() == null
+                        && Verify.proof("PROJ-41").warning() == null);
+                sdlc.core.Trusted.env = none;
+                String moved = "verify measured the tests of PROJ-41 before and after the change against origin/bugfix/PROJ-41-rollover, not against origin/develop,"
+                        + " the base it measures against now: run java .agent/Sdlc.java verify again.";
+                check("proof: the same proof against another base than the gate's refuses, and names both bases", own && moved.equals(Verify.proof("PROJ-41").refusal())
+                        && gate().contains(moved) && Verify.proof("PROJ-41").warning() == null);
+                sdlc.core.Trusted.env = v -> v.equals("SDLC_BASE_BRANCH") ? "a..b" : none.apply(v);
+                check("proof: with a base variable that names no branch at the gate, the gate cannot tell the base and refuses",
+                        ("verify cannot tell the base it measures the tests of PROJ-41 against: SDLC_BASE_BRANCH does not hold a branch name: a..b."
+                        + " Then run java .agent/Sdlc.java verify again.").equals(Verify.proof("PROJ-41").refusal()));
+                sdlc.core.Trusted.env = none;
+                said = verify(r);
+                check("proof: verify again measures against origin/develop, where the weak test passes on both sides: the gate refuses",
+                        "origin/develop".equals(proofMap().get("base")) && refusal.equals(Verify.proof("PROJ-41").refusal()));
+
+                // A replace ref over the base commit, to a commit whose prod.txt is BROKEN, does not change the tree the tests run against before the change.
+                String fake = sdlc.util.Proc.run(r, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit-tree", "-m", "y",
+                        "HEAD^{tree}").out().strip();
+                git(r, "replace", develop, fake);
+                boolean replaced = "BROKEN".equals(sdlc.util.Proc.run(r, "git", "show", develop + ":prod.txt").out().strip());
+                try {
+                    said = verify(r);
+                    check("proof: a replace ref over the base commit does not change the measure: the weak test passes on both sides, and the gate refuses",
+                            replaced && said.contains("0 fail before the change and pass after it") && refusal.equals(Verify.proof("PROJ-41").refusal())
+                            && !sdlc.util.Proc.ENV.containsKey("GIT_NO_REPLACE_OBJECTS"));
+                } finally {
+                    git(r, "replace", "-d", develop);
+                }
+                sdlc.core.Trusted.env = env;
                 write(r, "checks/bug.t", "kept: pass\nstays: pass\n");
                 verify(r);
             } finally {
