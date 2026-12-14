@@ -42,8 +42,17 @@ public final class Change {
     }
 
     public static Change of(String baseOption) {
+        return of(baseOption, Trusted.eventBase());
+    }
+
+    // Against the base the project names, as on a local checkout: of the variables of a CI event only SDLC_BASE_BRANCH counts, which an agent cannot set.
+    public static Change ofProjectBase() {
+        return of(null, Trusted.personBase());
+    }
+
+    private static Change of(String baseOption, String event) {
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException("sdlc check needs a git repository: " + Ctx.root + " is not one");
-        String[] base = base(baseOption);
+        String[] base = base(baseOption, event);
         String head = snapshot();
         return new Change(base[0], base[1], head, diff(base[0], head));
     }
@@ -78,15 +87,15 @@ public final class Change {
         return new Diff(files, submodules);
     }
 
-    private static String[] base(String option) {
+    private static String[] base(String option, String event) {
         boolean hasHead = Git.refExists("HEAD");
         if (option != null && !option.isBlank()) {
             if (option.startsWith("-") || !Git.refExists(option + "^{commit}")) throw new UsageException("--base " + option + " is not a commit of this repository");
             return new String[] {hasHead ? mergeBase(option) : rev(option), "--base " + option};
         }
         if (!hasHead) return new String[] {emptyTree(), "an empty repository (no commit yet)"};
-        if (Trusted.inCi()) {
-            String ref = Trusted.baseRef();
+        if (!event.isEmpty()) {
+            String ref = "refs/remotes/origin/" + event;
             if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + Trusted.shortName(ref) + " is not in this checkout: fetch it first (git fetch origin)");
             if (!Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD").ok()) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
             return new String[] {mergeBase(ref), Trusted.shortName(ref)};

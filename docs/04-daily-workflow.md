@@ -15,9 +15,10 @@ no QE approval, and no QA round from test design scenarios. The person reads one
 place of two. The page must be the bug's own (an LLD of its parent does not count) and hold exactly
 one task; with two or more the test design is needed as for a story. In place of the QE approval,
 `verify` runs the change's tests before and after it, and the pull request gate wants one that fails
-before the fix and passes after it. Where no runner here runs the test files, `status` and
-`check-pr` print a WARN line, the agent copies it into the pull request's body, and a person checks
-the test. To switch the route off, set `onePage: []`.
+before the fix and passes after it. A test that passes on both sides is no proof, new or old, and
+neither is a change with no test: the gate refuses. Where a test could not be judged or no runner
+here runs a test file, `status` and `check-pr` print a WARN line, the agent copies it into the pull
+request's body, and a person checks the test. To switch the route off, set `onePage: []`.
 
 ## Before you start
 

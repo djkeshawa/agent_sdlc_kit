@@ -83,7 +83,10 @@ final class Fakes {
             pages.put(id, new sdlc.workflow.Wiki.Page(id, p.title(), p.space(), p.version() + 1, p.storage() + append, p.url(), author));
         }
 
-        public sdlc.workflow.Wiki.Page page(String id) { return pages.get(id); }
+        // What a read of a page gives: the page as kept, unless a test changes it on the way (a page edited between two reads).
+        java.util.function.UnaryOperator<sdlc.workflow.Wiki.Page> read = p -> p;
+
+        public sdlc.workflow.Wiki.Page page(String id) { return read.apply(pages.get(id)); }
         boolean attachFails;
         int attachments;
 
