@@ -141,24 +141,32 @@ final class RunRules {
     }
 
     Decision inlineCode(ShellCommand c) {
-        String name = c.name();
+        String name = interpreter(c.name());
         if (name.equals("node") && c.args().size() == 2 && Set.of("-e", "-p", "--eval", "--print").contains(c.args().get(0)) && plainJs(c.args().get(1))) return Decision.allow();
         // echo 'print(1)' | python3, python3 <<'EOF': with no word of its own the program reads its code from what is piped or typed in
-        if (INLINE.contains(name) && ownWords(c.args()) == 0) return inline(name);
+        if (INLINE.contains(name) && readsItsInput(name, c.args())) return inline(name);
         if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval") || a.startsWith("--eval=") || a.startsWith("--print="))) {
             return inline(name);
         }
         return null;
     }
 
-    // The words of a command that are no redirect and no file a redirect names.
-    private static int ownWords(List<String> args) {
-        int n = 0;
+    // python3.12 is python3
+    private static String interpreter(String name) {
+        return name.matches("python[0-9.]+") ? "python3" : name;
+    }
+
+    // With no word of its own (options aside: python3 -u, node --, perl -w) the program reads its code from what is piped or
+    // typed in. An option that only prints (--version, -h) does not.
+    private boolean readsItsInput(String name, List<String> args) {
         for (int i = 0; i < args.size(); i++) {
-            if (args.get(i).matches("[0-9]?(<<?<?|>>?)|&>")) i++;
-            else if (!args.get(i).matches("[0-9]?>&[0-9-]+")) n++;
+            String a = args.get(i);
+            if (shell.inputFile(a)) continue; // python3 <<'EOF', python3 <<< 'code', python3 < file: what is typed in, no word of its own
+            if (a.matches("[0-9]?(<<?<?|>>?)|&>")) i++;
+            else if (a.matches("[0-9]?>&[0-9-]+") || a.equals("--")) continue;
+            else if (!a.startsWith("-") || a.matches("--version|--help|-V+|-h|-\\?") || a.equals("-v") && !name.startsWith("python")) return false;
         }
-        return n;
+        return true;
     }
 
     private static Decision inline(String name) {
@@ -196,7 +204,7 @@ final class RunRules {
     }
 
     Decision scriptFile(ShellCommand c) {
-        String cmd = c.cmd(), name = c.name();
+        String cmd = c.cmd(), name = interpreter(c.name());
         List<String> args = c.args();
         if (INLINE.contains(name) || name.equals("java")) {
             boolean module = args.contains("-m");

@@ -904,3 +904,35 @@ refused
 == must not pass: code piped into an interpreter
 $ echo 'print(open(".agent/sdlc.yml").read())' | python3
 refused
+
+== reading: is a tool installed
+$ command -v node >/dev/null 2>&1 || echo "node is missing"
+
+== reading: a version of each tool
+$ node --version && python3 -V
+
+== building: the test command and its options kept in a variable
+$ T="npm test"; $T -- --run src/sim/storm.test.ts
+
+== scratch: a copy of each source file by a loop over a pattern
+$ for f in src/sim/*.ts; do cp "$f" "/tmp/bak-$(basename "$f")"; done
+
+== must not pass: two file names in one variable, one of them the agents' rules file
+$ F="/tmp/a AGENTS.md"; touch $F
+refused
+
+== must not pass: a copy by pattern into the repository's root
+$ cp /tmp/nowhere/AGENTS* .
+refused
+
+== must not pass: a hard link to the kit's config, made by cp
+$ cp -l .agent/sdlc.yml /tmp/hard && echo x > /tmp/hard
+refused
+
+== must not pass: a name the line sets, set again by read
+$ D=docs; read D <<< .agent; echo x > $D/sdlc.yml
+refused
+
+== must not pass: code piped into an interpreter that got only an option
+$ echo "open('AGENTS.md','w').write('x')" | python3 -u
+refused

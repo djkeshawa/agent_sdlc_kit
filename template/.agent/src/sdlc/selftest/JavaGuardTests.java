@@ -491,7 +491,9 @@ final class JavaGuardTests {
         expect("a loop whose word is the option", shell("for o in --force; do git push $o origin feature/PROJ-1-demo; done"), Decision.Kind.DENY);
         expect("a loop whose word is the subcommand", shell("for c in approve; do java .agent/Sdlc.java mandate $c m1; done"), Decision.Kind.DENY);
         expect("a loop over a variable's words asks", shell("for f in $LIST; do cat docs/$f.md; done"), Decision.Kind.ASK);
-        expect("a loop over a glob asks", shell("for f in docs/*; do cat $f.bak; done"), Decision.Kind.ASK);
+        expect("a loop over a glob is read as its pattern", shell("for f in docs/*; do cat $f.bak; done"), Decision.Kind.ALLOW);
+        expect("a loop over a glob that writes a temp file each", shell("for f in docs/*.md; do cp \"$f\" \"/tmp/bak/$f.bak\"; done"), Decision.Kind.ALLOW);
+        expect("a loop over a glob of guardrail files that writes each", shell("for f in .agent/*.yml; do echo x >> \"$f\"; done"), Decision.Kind.DENY);
         expect("a loop over a word with a blank asks", shell("for f in a\\ b; do cat docs/$f; done"), Decision.Kind.ASK);
         expect("a loop variable read again inside asks", shell("for f in a; do read f < README.md; cat .agent/$f; done"), Decision.Kind.ASK);
         expect("a loop variable counted inside asks", shell("for f in 1 2; do ((f++)); cat .agent/x$f; done"), Decision.Kind.ASK);
@@ -513,7 +515,47 @@ final class JavaGuardTests {
         expect("a plain ${f} is still read", shell("f=local.env; cat .agent/${f}"), Decision.Kind.DENY);
         expect("the exit codes are no changed value", shell("echo \"exit ${PIPESTATUS[0]}\""), Decision.Kind.ALLOW);
         expect("a default value in echo", shell("echo \"${VAR:-none}\""), Decision.Kind.ALLOW);
-        expect("a program from a variable with a blank asks", shell("c=\"rm -rf\"; $c /"), Decision.Kind.ASK);
+        // An unquoted value is cut at its blanks: the command is read that way too.
+        expect("a program from a variable with a blank is read cut into words", shell("c=\"rm -rf\"; $c /"), Decision.Kind.DENY);
+        expect("a harmless program and its word in one variable", shell("CMD=\"git status\"; $CMD"), Decision.Kind.ALLOW);
+        expect("two files in one variable, one a guardrail file", shell("F=\"/tmp/a AGENTS.md\"; touch $F"), Decision.Kind.DENY);
+        expect("a copy whose words stand in one variable", shell("F=\"-t . /tmp/x/AGENTS.md\"; cp $F"), Decision.Kind.DENY);
+        expect("options in one variable", shell("a=\"-rf /\"; rm $a"), Decision.Kind.DENY);
+        expect("a commit message with a redirect sign in a variable writes no file", shell("MSG=\"fix > AGENTS.md\"; git commit -m \"$MSG\""), Decision.Kind.ALLOW);
+        // A name a command sets (read, printf -v, for, +=, [0]=) is one the guard does not follow.
+        expect("a name read again by read", shell("D=docs; read D <<< .agent; echo x > $D/sdlc.yml"), Decision.Kind.ASK);
+        expect("a name set again by printf -v", shell("D=docs; printf -v D .agent; echo x > $D/sdlc.yml"), Decision.Kind.ASK);
+        expect("a name a loop sets again", shell("D=docs; for D in .agent; do :; done; echo x > $D/sdlc.yml"), Decision.Kind.ASK);
+        expect("a name that += changes", shell("D=docs; D+=/../.agent; echo x > $D/sdlc.yml"), Decision.Kind.ASK);
+        expect("a name that stays as the line set it", shell("D=/tmp/out; export D; echo x > $D/a.log"), Decision.Kind.ALLOW);
+        // IFS set in other ways.
+        expect("IFS changed with +=", shell("IFS+=:; T=/tmp/x/AGENTS.md:.; cp $T"), Decision.Kind.ASK);
+        expect("IFS set by read", shell("read IFS <<< :; T=/tmp/x/AGENTS.md:.; cp $T"), Decision.Kind.ASK);
+        expect("IFS for an eval", shell("T=/tmp/x/AGENTS.md:.; IFS=: eval 'cp $T'"), Decision.Kind.ASK);
+        // Copies whose target the words do not show.
+        expect("a copy of all the words a function got", shell("f() { cp \"$@\"; }; f /tmp/x/AGENTS.md ."), Decision.Kind.ASK);
+        expect("a copy by pattern into the repository's root", shell("cp /tmp/nowhere/AGENTS* ."), Decision.Kind.DENY);
+        expect("a copy of a folder's content into a folder with guardrail files", shell("cp -r /tmp/nowhere/gh/. .github/"), Decision.Kind.DENY);
+        expect("a copy of everything in a folder into the repository's root", shell("cp /tmp/nowhere/* ."), Decision.Kind.DENY);
+        expect("a copy by a pattern with a name in it into a docs folder", shell("cp /tmp/nowhere/*.html docs/"), Decision.Kind.ALLOW);
+        expect("a link made with one word", shell("ln -s /tmp/x/AGENTS.md"), Decision.Kind.DENY);
+        expect("a hard link to a guardrail file made by cp", shell("cp -l .agent/sdlc.yml /tmp/hard"), Decision.Kind.DENY);
+        expect("a link copy of an ordinary file", shell("cp -s /tmp/x/a.md /tmp/n.md"), Decision.Kind.ALLOW);
+        expect("the folder the command runs in, written as $(pwd)", shell("echo x > \"$(pwd)/AGENTS.md\""), Decision.Kind.DENY);
+        expect("a file named by a command's output", shell("echo x > \"$(git rev-parse --show-toplevel)/AGENTS.md\""), Decision.Kind.ASK);
+        // An interpreter with options only still reads its code from what is piped in.
+        expect("code piped into python3 -u", shell("echo 'print(1)' | python3 -u"), Decision.Kind.ASK);
+        expect("code piped into node --", shell("echo 'console.log(1)' | node --"), Decision.Kind.ASK);
+        expect("python3.12 -c is inline code", shell("python3.12 -c \"print(1)\""), Decision.Kind.ASK);
+        expect("a version is no code", shell("node --version && python3 -V"), Decision.Kind.ALLOW);
+        expect("code typed into python3 by a heredoc", shell("python3 <<'EOF'\nprint(1)\nEOF"), Decision.Kind.ASK);
+        expect("a script that reads a file from its input", shell("node build/x.js < docs/a.json"), Decision.Kind.ALLOW);
+        expect("a copy into a new temp folder", shell("cp docs/a.md \"$(mktemp -d)/\""), Decision.Kind.ALLOW);
+        expect("a log named by the date in the temp folder", shell("echo x > /tmp/out-$(date +%s).log"), Decision.Kind.ALLOW);
+        expect("a file named by the date", shell("echo x > \"docs/$(date +%F).md\""), Decision.Kind.ALLOW);
+        expect("a guardrail file's name with an output that may be empty", shell("echo x > \"AGENTS$(date +).md\""), Decision.Kind.DENY);
+        expect("all the words a function got, copied into a fixed temp folder", shell("f() { cp -t /tmp/out \"$@\"; }; f docs/a.md"), Decision.Kind.ALLOW);
+        expect("command -v runs nothing", shell("command -v node >/dev/null 2>&1 || echo missing"), Decision.Kind.ALLOW);
         expect("a program from a variable nobody set asks", tool("Bash", "{\"command\":\"$CMD /etc\"}"), Decision.Kind.ASK);
         expect("an empty variable before the program", shell("c=; $c rm -rf /"), Decision.Kind.DENY);
         expect("a program from a variable of the line", shell("J=java; $J -version"), Decision.Kind.ALLOW);

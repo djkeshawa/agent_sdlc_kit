@@ -51,7 +51,8 @@ public final class ShellRules {
     // checked like any other.
     static final Set<String> KEYWORDS = Set.of("do", "then", "else", "elif", "if", "while", "until", "{", "!", "coproc");
     // A loop value the guard reads exactly as the shell does: plain text, so no glob, no quote, no blank and no expansion.
-    private static final Pattern LOOP_VALUE = Pattern.compile("[A-Za-z0-9_./@%+,:=-]+");
+    // a glob is read as its pattern: for f in docs/*.md; do sed -i ... "$f" is judged like sed -i ... docs/*.md
+    private static final Pattern LOOP_VALUE = Pattern.compile("[A-Za-z0-9_./@%+,:=*?-]+");
     private static final int MOST_VALUES = 16, MOST_PASSES = 64;
     // Programs that can give a variable another value in ways the guard does not read: with one of them on the line, a loop is
     // not followed.
@@ -211,6 +212,10 @@ public final class ShellRules {
                 Decision d;
                 try {
                     d = command(words);
+                    // F="docs/a AGENTS.md"; touch $F writes both: the shell cuts an unquoted value at its blanks. The guard
+                    // does not know whether the word stood in quotes, so it reads the command both ways.
+                    List<String> cut = cut(commands.get(n), known);
+                    if (!d.denied() && !cut.equals(words)) d = d.strictest(command(cut));
                 } finally {
                     cd.onlyReadsFollow = false;
                     write.inputFiles = outerInputs;
@@ -224,6 +229,24 @@ public final class ShellRules {
             g.folders.returnTo(lineStart);
         }
         return result;
+    }
+
+    // A word that a command's input redirect names (the file after <, the end word of a heredoc, the text after <<<).
+    boolean inputFile(String word) {
+        return write.inputFiles.contains(word);
+    }
+
+    private static List<String> cut(List<String> words, Map<String, String> known) {
+        List<String> out = new ArrayList<>();
+        for (String w : words) {
+            String value = substitute(w, known);
+            // a word that holds a blank itself stood in quotes; an assignment is never cut
+            boolean cut = !value.equals(w) && !ASSIGNMENT.matcher(w).matches() && w.chars().noneMatch(Character::isWhitespace) && value.chars().anyMatch(Character::isWhitespace);
+            if (!cut) out.add(value);
+            // a part that looks like a redirect is a plain word to the shell: M="a > b"; echo $M writes no file
+            else for (String part : value.strip().split("\\s+")) if (!part.isEmpty()) out.add(part.matches("[0-9]?[<>]+[&|]?[0-9-]*|&>>?|[|&;]+") ? "./" + part : part);
+        }
+        return out;
     }
 
     // The files a command's input redirects name (cp a b < c: c), read as the rules read every other word.
@@ -294,21 +317,25 @@ public final class ShellRules {
     // IFS=X; f=local.envX; cat $f reads local.env: the shell cuts the value of $f at each X. The guard reads a variable's value
     // as one word, so a line that sets IFS for the commands after it asks. IFS= read -r line and IFS=, read -r a b set it for
     // that one command only, whose words the shell has cut before: they pass.
+    // IFS+=:, read IFS, printf -v IFS, for IFS in set it too; IFS=: eval '...' reads the line again with it.
     private static Decision splitting(List<String> words) {
+        boolean set = words.stream().anyMatch(w -> w.equals("IFS") || w.startsWith("IFS+="));
         int i = 0;
         while (i < words.size() && (KEYWORDS.contains(words.get(i)) || DECLARERS.contains(words.get(i)))) i++;
-        boolean set = false;
+        boolean first = false; // IFS=x among the assignments the command starts with
         for (; i < words.size(); i++) {
             Matcher m = ASSIGNMENT.matcher(words.get(i));
-            if (!m.matches()) return Decision.allow();
-            set |= m.group(1).equals("IFS") && !m.group(2).isEmpty();
+            if (!m.matches()) break;
+            first |= m.group(1).equals("IFS") && !m.group(2).isEmpty();
         }
+        // with no command behind the assignments IFS stays set for the line; eval, source and . read text again with it
+        set |= first && (i == words.size() || Set.of("eval", "source", ".").contains(words.get(i)));
         return !set ? Decision.allow() : Decision.ask("the line sets IFS, which changes where the shell cuts a variable's value into words, and the guard cannot follow that. "
                 + "To go on without a question, leave IFS as it is, or set it for one command only (IFS=, read -r a b).");
     }
 
-    // The program a command runs has to be readable. c="rm -rf"; $c / runs rm: the shell splits the value into words. A value
-    // that is empty runs the next word, and a variable the guard does not know names a program it cannot see.
+    // The program a command runs has to be readable. A value that is empty runs the next word, and a variable the guard does
+    // not know names a program it cannot see.
     private Decision program(List<String> words, Map<String, String> vars) {
         int i = 0;
         while (i < words.size() && (KEYWORDS.contains(words.get(i)) || ASSIGNMENT.matcher(words.get(i)).matches())) i++;
@@ -320,7 +347,7 @@ public final class ShellRules {
         // PowerShell starts an assignment and an expression with a variable ($x = 1, $list | ...) and runs no program that way: where
         // the line may be PowerShell (Windows, and the shell is not known) a variable the guard does not know is left alone.
         boolean posix = scriptShell || java.io.File.separatorChar == '/';
-        if (known ? !value.isEmpty() && value.chars().noneMatch(Character::isWhitespace) : !posix) return Decision.allow();
+        if (known ? !value.isBlank() : !posix) return Decision.allow(); // a value with blanks is read cut into words as well (cut)
         return Decision.ask("`" + sdlc.util.SafeOut.oneLine(word) + "` names the program to run through a variable, and the guard cannot see which program that is. "
                 + "To go on without a question, write the program's name out.");
     }
@@ -343,6 +370,8 @@ public final class ShellRules {
                 if (variable != null && variable.denied()) return variable;
                 if (variable != null) question = question.strictest(variable);
                 words.remove(0);
+            } else if (w.equals("command") && words.size() > 1 && words.get(1).matches("-[vV]")) {
+                return question; // command -v node says where node is; it runs nothing
             } else if (WRAPPERS.contains(baseName(w)) && words.size() > 1) {
                 // a wrapper named with a path is a file like any other: one that nobody reviewed asks, whatever it is called
                 Decision file = w.contains("/") || w.contains("\\") ? run.scriptFile(new ShellCommand(List.of(w), List.of(w))) : null;
@@ -574,7 +603,32 @@ public final class ShellRules {
         all.forEach((name, values) -> {
             if (values.size() > 1) several.put(name, List.copyOf(values));
         });
+        // read D, printf -v D, for D in ..., D+=x, D[0]=x, declare -n D=E: a command gives the name a value the guard does not
+        // follow, so the name stands for itself and a path built from it asks
+        for (String name : List.copyOf(vars.keySet())) {
+            if (!setByCommand(name, commands)) continue;
+            vars.put(name, "${" + name + "}");
+            several.remove(name);
+        }
         return vars;
+    }
+
+    private static final Set<String> NAME_SETTERS = Set.of("read", "readarray", "mapfile", "for", "select", "getopts", "unset", "let", "declare", "typeset", "local");
+
+    private static boolean setByCommand(String name, List<List<String>> commands) {
+        Pattern sets = Pattern.compile("(^|[^A-Za-z0-9_$])" + name + "(\\[|\\+\\+|--|[-+*/%&|^]=)|(\\+\\+|--)" + name + "($|[^A-Za-z0-9_])");
+        for (List<String> words : commands) {
+            int first = start(words);
+            String program = first < words.size() ? words.get(first) : "";
+            boolean reference = DECLARERS.contains(program) && words.stream().anyMatch(w -> w.matches("-[A-Za-z]*n[A-Za-z]*"));
+            for (int i = first + 1; i < words.size(); i++) {
+                String w = words.get(i);
+                if (w.equals(name) && (NAME_SETTERS.contains(program) || program.equals("printf") && words.get(i - 1).equals("-v"))) return true;
+                if (reference && w.startsWith(name + "=")) return true;
+            }
+            for (String w : words) if (sets.matcher(w).find()) return true;
+        }
+        return false;
     }
 
     private static String substitute(String word, Map<String, String> vars) {
