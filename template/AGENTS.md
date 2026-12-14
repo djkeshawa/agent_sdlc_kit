@@ -15,7 +15,9 @@ runs); a refusal means "change your approach", never "find a way around it". One
 4. Humans merge. Agents never approve, merge, tag or push to protected branches.
 
 Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small: the
-test design is the scenario that fails today plus what must stay true; the LLD is one task.
+test design is the scenario that fails today plus what must stay true; the LLD is one task. When
+`java .agent/Sdlc.java approval check KEY test-design` answers `NOT NEEDED:`, the ticket takes one
+page in place of the two: do what that answer says.
 `java .agent/Sdlc.java docs find KEY` shows which pages the ticket has; with none, start at step 1.
 Publishing a draft needs no go-ahead from a person: their approval is the gate. `/mandate ID` is
 no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`.

@@ -46,7 +46,7 @@ final class PromptTests {
             + " A question a person answered, also with \"your call\", is settled: write it on the page (a \"your call\" under Assumed, with their words) and never ask it again.";
     // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start. A refusal is passed on
     // as the check gives it: it names the next step (draft the test design, or the line the approver posts).
-    private static final String TEST_DESIGN_GATE = "Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`."
+    private static final String TEST_DESIGN_GATE = "Go on only if its answer starts with `APPROVED:` or `NOT NEEDED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`."
             + " Else stop and report the check's answer as it is: it names the next step.";
 
     // No decision of a person is written as an example: an agent fills in the line and invents one.
@@ -85,6 +85,10 @@ final class PromptTests {
             List.of(".github/agents/designer.agent.md", "a second run goes on from the draft", "from .agent/templates/lld.md. If the draft file exists, go on from it."),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
                     "`java .agent/Sdlc.java approval check <KEY> test-design`. " + TEST_DESIGN_GATE),
+            List.of(".github/agents/designer.agent.md", "on the one-page route the designer takes the template the check names, with one task",
+                    "After `NOT NEEDED:` write the draft from the template that answer names, with exactly one task."),
+            List.of("AGENTS.md", "the tool, not the agent, names the one-page route", "When `java .agent/Sdlc.java approval check KEY test-design` answers `NOT NEEDED:`,"
+                    + " the ticket takes one page in place of the two: do what that answer says."),
             List.of(".github/agents/designer.agent.md", "the report says what is still open, if anything", "Report the link, cross-team dependencies, anything still open, and that a tech lead must approve."),
             List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
             List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",

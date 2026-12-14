@@ -56,13 +56,88 @@ public final class Verify {
                     return 1;
                 }
             }
-            Store.write(Ctx.work("verify.json"), Store.map("fingerprint", before, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd));
+            Map<String, Object> record = Store.map("fingerprint", before, "at", Instant.now().toString(), "commit", Git.head(), "command", cmd);
+            String story = Work.currentStory();
+            if (onePage(story)) {
+                record.put("proof", measure(story));
+                if (!fingerprint().equals(before)) {
+                    System.err.println("[sdlc] files changed while the build ran; run verify again.");
+                    return 1;
+                }
+            }
+            Store.write(Ctx.work("verify.json"), record);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
         } else {
             System.err.println("[sdlc] VERIFY FAILED (exit " + code + "). Fix the failures above.");
         }
         Store.log("verify", Store.map("exit", code, "commit", Git.shortHead(), "story", Work.currentStory()));
         return code;
+    }
+
+    private static final int PROOF_SECONDS = 300;
+
+    static boolean onePage(String story) {
+        return !story.isEmpty() && "one-page".equals(Work.state(story).get("route"));
+    }
+
+    // The tests of a one-page ticket before and after its change, by the engine of `sdlc check`. Its failure never fails verify: it is recorded. A
+    // usage error (a base branch to fetch) is one a person can repair: the gate then refuses until verify runs again.
+    private static Map<String, Object> measure(String story) {
+        System.out.println("[sdlc] " + story + " takes the one-page route: running the change's tests before and after it (as sdlc check does, one run each)");
+        long start = System.nanoTime();
+        Map<String, Object> p;
+        try {
+            p = sdlc.check.Check.proof(PROOF_SECONDS);
+        } catch (UsageException e) {
+            p = Store.map("stopped", e.getMessage());
+        } catch (RuntimeException | Error e) {
+            p = Store.map("error", e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()));
+        }
+        p.put("seconds", (System.nanoTime() - start) / 1_000_000_000L);
+        System.out.println("[sdlc] " + (p.containsKey("stopped") ? "the tests could not be run before and after the change: " + p.get("stopped")
+                : p.containsKey("error") ? "the tests could not be run before and after the change (" + p.get("error") + ")"
+                : p.get("failBefore") + " fail before the change and pass after it, " + p.get("passBoth") + " new and " + p.get("passBothOld") + " older pass on both sides, "
+                + p.get("unclear") + " could not be judged" + (Work.strings(p.get("noRunner")).isEmpty() ? "" : ", no runner for " + String.join(", ", Work.strings(p.get("noRunner")))))
+                + " (" + p.get("seconds") + " s).");
+        return p;
+    }
+
+    /** What verify measured of a one-page story's tests for the current files: a refusal of the PR gate, a warning, or neither (null). */
+    public record Proof(String refusal, String warning) {}
+
+    // In this order: a test that fails before the change and passes after it opens the gate; a test not judged, a test file no runner here runs or
+    // an engine that failed warns; anything else refuses, also a change with no test.
+    public static Proof proof(String story) {
+        if (!onePage(story) || !current()) return new Proof(null, null);
+        if (!(last().get("proof") instanceof Map<?, ?> m)) return new Proof("verify did not run the tests of " + story + " before and after the change: run java .agent/Sdlc.java verify", null);
+        if (m.get("stopped") != null) return new Proof("verify could not run the tests of " + story + " before and after the change: "
+                + String.valueOf(m.get("stopped")).replaceAll("\\.$", "") + ". Then run java .agent/Sdlc.java verify again.", null);
+        String person = ". A person checks that a test fails without the fix.";
+        if (m.get("error") != null) return new Proof(null, "the tests of " + story + " could not be run before and after the change (" + m.get("error") + ")" + person);
+        if (count(m, "failBefore") > 0) return new Proof(null, null);
+        if (count(m, "unclear") > 0) return new Proof(null, count(m, "unclear") + " test(s) of " + story + " could not be judged before and after the change ("
+                + m.get("why") + ")" + person);
+        List<String> seen = seen(m);
+        List<String> none = Work.strings(m.get("noRunner"));
+        if (!none.isEmpty()) return new Proof(null, (seen.isEmpty() ? "no test of " + story + " was run before and after the change"
+                : "no test of " + story + " that ran fails before the change and passes after it (" + String.join("; ", seen) + ")") + ": no runner here runs " + String.join(", ", none) + person);
+        String against = m.get("base") == null ? "" : " against " + m.get("base");
+        return new Proof(story + " takes the one-page route, and no test fails before the change and passes after it: " + (seen.isEmpty() ? "the change" + against + " has no test"
+                : String.join("; ", seen)) + ". Add a test that fails without the fix. If the fix cannot be tested that way, stop and tell the person: they open the pull request.", null);
+    }
+
+    // What the tests that ran show, in words: none of it is a test that fails before the change and passes after it.
+    private static List<String> seen(Map<?, ?> m) {
+        List<String> out = new ArrayList<>();
+        long n = count(m, "passBoth"), old = count(m, "passBothOld"), other = count(m, "other");
+        if (n > 0) out.add("its " + n + (n == 1 ? " new test passes" : " new tests pass") + " before and after it");
+        if (old > 0) out.add(old + (old == 1 ? " test that was there before passes" : " tests that were there before pass") + " before and after it");
+        if (other > 0) out.add(other + (other == 1 ? " other test is" : " other tests are") + " skipped, moved, or not passing after it");
+        return out;
+    }
+
+    private static long count(Map<?, ?> m, String key) {
+        return m.get(key) instanceof Number n ? n.longValue() : 0;
     }
 
     public static boolean current() {

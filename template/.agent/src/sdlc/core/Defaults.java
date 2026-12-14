@@ -70,6 +70,7 @@ public final class Defaults {
               testDesign: required
               lld: required
               solution: required
+              onePage: []
               approvers:
                 testDesign: []
                 lld: []

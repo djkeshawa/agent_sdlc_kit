@@ -301,6 +301,43 @@ public final class Check {
         return out;
     }
 
+    private static String proofRunners = "";
+
+    // The runners of the proof below: "" the automatic paths' (Maven, Gradle, Vitest); for the self tests "stand-in", or "fails" for an engine that throws.
+    public static void proofRunners(String how) {
+        proofRunners = how;
+    }
+
+    private static Runnable beforeProof = () -> {};
+
+    // A seam of the self tests: what happens to the files as the proof below starts, before it records the change.
+    public static void beforeProof(Runnable r) {
+        beforeProof = r;
+    }
+
+    // What the PR gate of a one-page ticket keeps of the change against the project's base, judged by one run on each side: tests that fail before
+    // it and pass after it, new tests and tests that were already there that pass on both sides, other tests (skipped, moved, not passing after it),
+    // tests not judged (with the first reason), and test files no runner here runs. An abstract test file counts in the files that extend it. Prints
+    // nothing.
+    public static Map<String, Object> proof(int timeoutSeconds) {
+        if (proofRunners.equals("fails")) throw new IllegalStateException("planted");
+        List<Runner> runners = proofRunners.equals("stand-in") ? List.of(new SelfTestRunner()) : Runners.all();
+        beforeProof.run();
+        Change change = Change.ofProjectBase();
+        Witness.Result w = Witness.run(change, runners, 1, timeoutSeconds);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("base", change.baseName);
+        out.put("failBefore", w.count(Kind.SENSITIVE) + w.count(Kind.SENSITIVE_BY_ERROR) + w.count(Kind.SENSITIVE_ELSEWHERE));
+        out.put("passBoth", w.count(Kind.PASSES_ON_BOTH));
+        out.put("passBothOld", w.count(Kind.EXISTING_PASSES_ON_BOTH));
+        out.put("other", w.count(Kind.FAILS_AFTER) + w.count(Kind.OLD_FAILS_AFTER) + w.count(Kind.NOT_RUN_NOW) + w.count(Kind.SKIPPED) + w.count(Kind.EXISTING_SKIPPED)
+                + w.count(Kind.MOVED));
+        out.put("unclear", w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE));
+        out.put("why", w.verdicts().stream().filter(v -> v.kind() == Kind.UNKNOWN || v.kind() == Kind.UNSTABLE).map(v -> v.file() + ": " + v.bare()).findFirst().orElse(""));
+        out.put("noRunner", List.copyOf(w.unsupported()));
+        return out;
+    }
+
     public static void order(int how) {
         SelfTestRunner.order = how;
     }

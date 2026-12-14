@@ -75,6 +75,8 @@ public final class Gates {
         }
         if (!Git.dirtyFiles().isEmpty()) out.add("uncommitted changes: commit or discard them");
         if (!Verify.current()) out.add("the build was not verified for the current files (java .agent/Sdlc.java verify)");
+        String unproved = Verify.proof(story).refusal();
+        if (unproved != null) out.add(unproved);
         Checks.Result policy = Checks.prPolicy(title, true);
         out.addAll(policy.fails());
         return out;

@@ -120,12 +120,19 @@ public final class Tasks {
     }
 
     public int create(String story) {
-        boolean testDesign = !Ctx.cfg.str("gates.testDesign", "required").equals("required") || w.approvals.gate(story, "testDesign");
+        Approvals.Route route = w.approvals.route(story);
+        if (!route.note().isEmpty()) w.console.err(route.note());
+        if (route.onePage()) w.console.out(story + " is a " + route.type() + ": it takes the one-page route (gates.onePage), so no test design is needed.");
+        boolean testDesign = route.onePage() || !Ctx.cfg.str("gates.testDesign", "required").equals("required") || w.approvals.gate(story, "testDesign");
         if (!w.approvals.gate(story, "lld") || !testDesign) return 1;
-        Docs.Doc lld = w.docs.own(story, "lld");
+        Docs.Doc lld = w.docs.own(story, "lld", !route.listed());
         if (lld == null) throw new UsageException("no LLD found for " + story);
         Wiki.Page page = w.wiki.page(lld.id());
         List<Map<String, Object>> tasks = parseStorage(page.storage());
+        if (route.onePage() && tasks.size() != 1) {
+            w.console.err("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
+            return 1;
+        }
         String lane = "";
         if (Lanes.enabled()) {
             Map<String, Object> block = blockStorage(page.storage());
@@ -145,7 +152,8 @@ public final class Tasks {
         Map<String, Object> state = Work.state(story);
         if (!lane.isEmpty()) state.put("lane", lane);
         state.put("lld", Store.map("key", lld.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
-        state.put("qaScenarios", qaScenarios(story));
+        state.put("route", route.onePage() ? "one-page" : "full");
+        state.put("qaScenarios", route.onePage() ? List.of() : qaScenarios(story));
         Map<String, String> existing = new LinkedHashMap<>();
         boolean subtasks = Ctx.cfg.bool("delivery.createSubtasks", true);
         if (subtasks) {

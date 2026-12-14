@@ -53,6 +53,9 @@ public final class SelfTest {
             TextTests.run();
             WorkflowTests.run(tmp);
             HintCommentTests.run(kitTexts ? savedRoot : null);
+            OnePageTests.run(tmp);
+            if (kitTexts) OnePageTests.texts(savedRoot);
+            if (!quick) OnePageTests.proof();
             RoundTests.run();
             MultiRepoTests.run(tmp);
             if (!quick) TrustTests.run();
