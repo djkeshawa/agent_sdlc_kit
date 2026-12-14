@@ -211,7 +211,10 @@ java .agent/Sdlc.java doctor
 ```
 
 Every line must say `OK` (the project profile line turns OK after step 7). A `FAIL` line says
-what to fix; [docs/07](07-troubleshooting.md) has the common ones. Example:
+what to fix; [docs/07](07-troubleshooting.md) has the common ones. Without the GitHub CLI, or
+when it is not logged in, the line `gh (GitHub CLI) logged in` says `FAIL`: then the pull request
+steps do not work (`gh pr create`, `ci status` and `ci wait`, and the Jira moves that follow the
+pull request); the rest of the flow does. Example:
 
 ```
 OK    Java 21
