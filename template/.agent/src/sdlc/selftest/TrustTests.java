@@ -439,8 +439,8 @@ final class TrustTests {
         commit(repo, "feat(PROJ-25): the kit's usual form");
         Ctx.init(repo);
         String bad = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
-        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("[feat(PROJ-25): the kit's usual form]. The newest commit (HEAD) is one of them:"
-                + " if it is not pushed, reword it with git commit --amend, to match ^\\[PROJ-[0-9]+\\] .{5,}.")
+        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("[feat(PROJ-25): the kit's usual form]. The newest commit (HEAD) is one of them"
+                + " and is not pushed: reword it with git commit --amend, to match ^\\[PROJ-[0-9]+\\] .{5,}.")
                 && !bad.contains("refund endpoint") && !bad.contains("Change no"));
         amendOnlyHead(repo);
     }
@@ -463,9 +463,45 @@ final class TrustTests {
         commit(repo, "wip");
         String both = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
         check("trust: with HEAD bad too, --amend is advised for HEAD only, and no other commit is changed", both.equals(
-                "2 of 3 commit subjects do not follow the format: [wip, notes without format]. The newest commit (HEAD) is one of them: if it is not pushed,"
+                "2 of 3 commit subjects do not follow the format: [wip, notes without format]. The newest commit (HEAD) is one of them and is not pushed:"
                 + " reword it with git commit --amend, like feat(PROJ-123): add refund endpoint. Change no other commit: stop and tell a person that this check stays red"
                 + " until they reword the others or change git.commitPattern."));
+        amendNotPushedOnly(repo);
+    }
+
+    // An amended commit that is pushed cannot be pushed again without a force push, and an amended merge is no merge: neither is advised.
+    private static void amendNotPushedOnly(Path repo) throws IOException {
+        String stop = "1 of 2 commit subjects do not follow the format: [wip]. Change no commit: stop and tell a person that this check stays red until they"
+                + " reword them or change git.commitPattern.";
+        git(repo, "switch", "-q", "-c", "feature/PROJ-27-pushed", "origin/main");
+        write(repo, ".agent/sdlc.yml", STRICT);
+        write(repo, "src/main/java/A.java", "class A { int t; }\n");
+        write(repo, "src/test/java/TTest.java", "class TTest {}\n");
+        commit(repo, "feat(PROJ-27): add b");
+        write(repo, "src/main/java/A.java", "class A { int u; }\n");
+        commit(repo, "wip");
+        Ctx.init(repo);
+        String local = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD the only bad subject and not pushed, check-pr advises --amend", local.equals("1 of 2 commit subjects do not follow the format: [wip]."
+                + " The newest commit (HEAD) is one of them and is not pushed: reword it with git commit --amend, like feat(PROJ-123): add refund endpoint."));
+        git(repo, "update-ref", "refs/remotes/origin/feature/PROJ-27-pushed", "HEAD");
+        String pushed = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD the only bad subject and pushed, check-pr advises no --amend and says to stop and tell a person", pushed.equals(stop));
+        git(repo, "update-ref", "-d", "refs/remotes/origin/feature/PROJ-27-pushed");
+
+        git(repo, "switch", "-q", "-c", "feature/PROJ-28-side", "origin/main");
+        write(repo, "src/main/java/B.java", "class B {}\n");
+        commit(repo, "wip");
+        git(repo, "switch", "-q", "-c", "feature/PROJ-28-merge", "origin/main");
+        write(repo, ".agent/sdlc.yml", STRICT);
+        write(repo, "src/main/java/A.java", "class A { int v; }\n");
+        write(repo, "src/test/java/VTest.java", "class VTest {}\n");
+        commit(repo, "feat(PROJ-28): add v");
+        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                "merge", "-q", "--no-ff", "-m", "wip", "feature/PROJ-28-side");
+        Ctx.init(repo);
+        String merge = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD a merge whose subject the rule refuses, check-pr advises no --amend and says to stop and tell a person", merge.equals(stop));
     }
 
     private static void declaredStory(Path repo) throws IOException {

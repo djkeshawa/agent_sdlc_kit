@@ -127,9 +127,10 @@ public final class Checks {
         String brokenRule = commitRuleBroken();
         List<String> bad = brokenRule != null ? List.of() : subjects.stream().filter(s -> !s.matches(pattern) && !s.startsWith("fixup! ") && !s.startsWith("Revert \"")).toList();
         String example = "feat(" + (Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0)) + "-123): add refund endpoint";
-        // --amend changes only HEAD: it is advised only when HEAD itself, and no merge, is one of them. Rewording any other commit rewrites history.
-        boolean headBad = !bad.isEmpty() && !Git.refExists("HEAD^2") && bad.contains(Proc.run(Ctx.root, "git", "log", "-1", "--format=%s", "HEAD").out().trim());
-        String amend = headBad ? " The newest commit (HEAD) is one of them: if it is not pushed, reword it with git commit --amend, "
+        // --amend changes only HEAD: it is advised only when HEAD itself, no merge and not pushed, is one of them. Rewording any other commit rewrites history.
+        boolean headBad = !bad.isEmpty() && !Git.refExists("HEAD^2") && bad.contains(Proc.run(Ctx.root, "git", "log", "-1", "--format=%s", "HEAD").out().trim())
+                && notPushed();
+        String amend = headBad ? " The newest commit (HEAD) is one of them and is not pushed: reword it with git commit --amend, "
                 + (example.matches(pattern) ? "like " + example : "to match " + pattern) + "." : "";
         String others = !headBad || bad.size() > 1 ? " Change no " + (headBad ? "other " : "") + "commit: stop and tell a person that this check stays red until they reword "
                 + (headBad ? "the others" : "them") + " or change git.commitPattern." : "";
@@ -281,6 +282,12 @@ public final class Checks {
         Map<String, sdlc.core.Locks.Entry> locked = sdlc.core.Locks.locked(Ctx.root);
         return changed.stream().filter(f -> Glob.any(Ctx.cfg.list("paths.code"), f) && !Glob.any(scopes, f) && !locked.containsKey(f) && !Glob.any(Ctx.cfg.list("paths.ask"), f)
                 && !Glob.any(Ctx.cfg.list("paths.protected"), f) && !Glob.any(Ctx.cfg.list("paths.doc"), f)).toList();
+    }
+
+    // A pushed commit that is amended cannot be pushed again without a force push, which the guard refuses.
+    private static boolean notPushed() {
+        Proc p = Proc.run(Ctx.root, "git", "branch", "-r", "--contains", "HEAD");
+        return p.ok() && p.out().isBlank();
     }
 
     private static void check(boolean ok, String pass, String fail, List<String> passes, List<String> fails) {
