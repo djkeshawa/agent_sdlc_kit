@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
+import sdlc.cli.Setup;
 import sdlc.cli.Upgrade;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
@@ -46,6 +47,7 @@ final class UpgradeTests {
             write(kit, RULES, "# rules of the kit, r2\n");
             write(kit, LLD, "# LLD of the kit, r2\n");
             uncommitted(kit);
+            record();
         } finally {
             System.setOut(out);
             Ctx.root = savedRoot;
@@ -141,12 +143,88 @@ final class UpgradeTests {
         }
     }
 
+    // What the kit shipped is recorded in .agent/kit.version at each upgrade; at the next one a replaced text that differs from that
+    // record held the team's own edit, and the tool says which and how to take lines back. It warns and goes on.
+    private static void record() throws IOException {
+        String agent = ".github/agents/reviewer.agent.md", prompt = ".github/prompts/plan.prompt.md", ours = ".github/prompts/ours.prompt.md";
+        String how = " `git diff HEAD -- FILE` shows the lines that went, and `git restore -p --source=HEAD -- FILE` takes lines back before you commit.\n";
+        Path r2 = Files.createTempDirectory("sdlc-upgrade-kit").toRealPath(), r3 = Files.createTempDirectory("sdlc-upgrade-kit").toRealPath();
+        Path repo = project(true);
+        try {
+            for (Path kit : java.util.List.of(r2, r3)) {
+                String v = kit.equals(r2) ? "r2" : "r3";
+                write(kit, ".agent/Sdlc.java", "class Sdlc {}\n");
+                write(kit, HOOK, "#!/bin/sh\necho kit " + v + "\n");
+                write(kit, RULES, "# rules of the kit, " + v + "\n");
+                write(kit, LLD, "# LLD of the kit, r2\n");
+                write(kit, agent, "---\nname: reviewer\ndescription: 'Reviews.'\ntools: ['read']\n---\nReview, " + v + ".\n");
+                write(kit, prompt, "---\nname: plan\n---\nPlan, " + v + ".\n");
+            }
+            write(r3, ours, "---\nname: ours\n---\nThe kit's own, r3.\n");
+            write(repo, agent, "---\nname: reviewer\ndescription: 'Reviews.'\ntools: ['read']\n---\nReview, r1.\n");
+            write(repo, prompt, "---\nname: plan\n---\nPlan, r1.\n");
+            commit(repo, "kit r1 texts");
+            Ctx.cfg = Config.parse("stack: java-maven\nagents:\n  reviewer:\n    model: 'GPT-5 (copilot)'\n");
+            Result first = upgrade(r2, "r2", false);
+            Map<String, Object> pinned = sdlc.core.Store.read(repo.resolve(".agent/kit.version"));
+            check("upgrade: with no record yet it says it cannot tell the team's edits this time, names the replaced texts, and goes on", first.code() == 0
+                    && first.printed().endsWith("Upgrade has no record yet of the texts the kit shipped before, so this time it cannot tell your own edits from the kit's changes in 4 replaced text(s): "
+                            + LLD + ", " + agent + ", " + prompt + ", " + RULES + "." + how)
+                    && first.printed().contains("changed  " + HOOK + "\n") && first.printed().contains("5 kit file(s) updated to r2. Next: "));
+            check("upgrade: .agent/kit.version records the kit's texts and only those", pinned.get("version").equals("r2") && pinned.get("texts") instanceof Map<?, ?> texts
+                    && texts.keySet().equals(java.util.Set.of(LLD, agent, prompt, RULES)) && texts.values().stream().allMatch(h -> String.valueOf(h).matches("[0-9a-f]{64}")));
+            write(repo, RULES, "# rules of the kit, r2\n- our own rule\n");
+            write(repo, LLD, "# LLD of the kit, r2\n## our own section\n");
+            write(repo, prompt, read(repo, prompt).replace("\n", "\r\n"));
+            write(repo, ours, "---\nname: ours\n---\nOur own prompt.\n");
+            Ctx.cfg = Config.parse("stack: java-maven\nagents:\n  reviewer:\n    model: 'Claude Sonnet (copilot)'\n");
+            write(repo, agent, Setup.setModel(read(repo, agent), "Claude Sonnet (copilot)"));
+            commit(repo, "our edits");
+            Result checked = upgrade(r3, "r3", true);
+            check("upgrade --check: says nothing of the team's edits, as before", checked.code() == 1 && !checked.printed().contains("own edits"));
+            Result second = upgrade(r3, "r3", false);
+            String said = "Your own edits were in 3 of the replaced texts, as they differ from what the kit shipped at r2: " + LLD + ", " + ours + ", " + RULES + "." + how;
+            check("upgrade: names the replaced texts that held the team's edits, not those only the kit changed, a model line from sdlc.yml or line ends",
+                    second.code() == 0 && second.printed().endsWith(said) && read(repo, agent).contains("\nmodel: 'Claude Sonnet (copilot)'\n"));
+            check("upgrade: every line it printed before stays word for word", second.printed().equals("changed  " + LLD + "\nchanged  " + HOOK + "\nchanged  " + agent
+                    + "\nchanged  " + ours + "\nchanged  " + prompt + "\nchanged  " + RULES + "\n"
+                    + "6 kit file(s) updated to r3. Next: java .agent/Sdlc.java selftest, config apply (if you use Claude Code or Codex), "
+                    + "then commit on a branch; CODEOWNERS review the guardrail changes.\n" + said));
+            Proc.run(repo, "git", "restore", "--source=HEAD", "--", RULES);
+            commit(repo, "our rule kept");
+            for (String broken : java.util.List.of("not json {", "[1, 2]", "{\"version\": \"r3\", \"texts\": \"none\"}")) {
+                Files.writeString(repo.resolve(".agent/kit.version"), broken);
+                Result r = upgrade(r3, "r3", false);
+                check("upgrade: a .agent/kit.version that holds " + broken + " gives the sentence of no record, and the upgrade goes on", r.code() == 0
+                        && r.printed().endsWith("in 1 replaced text(s): " + RULES + "." + how) && sdlc.core.Store.read(repo.resolve(".agent/kit.version")).get("texts") instanceof Map);
+                Proc.run(repo, "git", "restore", "--source=HEAD", "--", RULES);
+            }
+            Files.writeString(repo.resolve(".agent/kit.version"), "{\"texts\": {\"AGENTS.md\": 7}}");
+            Result odd = upgrade(r3, "r3", false);
+            check("upgrade: a record whose hash is no text, and no version, names the file as the team's", odd.code() == 0
+                    && odd.printed().endsWith("Your own edits were in 1 of the replaced texts, as they differ from what the kit shipped at the last upgrade: " + RULES + "." + how));
+            Files.delete(repo.resolve(".agent/kit.version"));
+            Files.createDirectories(repo.resolve(".githooks"));
+            write(repo, ".agent/local.env.example", "JIRA_TOKEN=\n");
+            Ctx.cfg = Config.parse("stack: java-maven\n");
+            check("setup: writes no record of the kit's texts", Setup.setup(() -> 0) == 0 && !Files.exists(repo.resolve(".agent/kit.version")));
+        } finally {
+            delete(repo);
+            delete(r2);
+            delete(r3);
+        }
+    }
+
     private static Result upgrade(Path kit, boolean check) throws IOException {
+        return upgrade(kit, "r2", check);
+    }
+
+    private static Result upgrade(Path kit, String version, boolean check) throws IOException {
         PRINTED.reset();
         int code;
         String refusal = null;
         try {
-            code = Upgrade.run(kit.toString(), "r2", check);
+            code = Upgrade.run(kit.toString(), version, check);
         } catch (UsageException e) {
             code = 3;
             refusal = e.getMessage();

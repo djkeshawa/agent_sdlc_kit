@@ -245,5 +245,8 @@ git("-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "chore(PAY-100): a l
 code, out = sdlc("upgrade", "--from", str(TEMPLATE), "--version", "r4")
 check("upgrade: restores the kit files and pins the version", code == 0 and hookfile.read_text() == original
       and json.loads((PROJ / ".agent/kit.version").read_text())["version"] == "r4", out)
+shipped = json.loads((PROJ / ".agent/kit.version").read_text()).get("texts", {})
+check("upgrade: records the kit's texts, and says nothing of them when it replaced none", "AGENTS.md" in shipped
+      and ".github/agents/reviewer.agent.md" in shipped and ".githooks/pre-commit" not in shipped and "replaced text" not in out, out)
 code, out = sdlc("config", "check")
 check("config check shows the pinned kit", code == 0 and "Kit: r4" in out, out)
