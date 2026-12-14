@@ -77,9 +77,14 @@ public final class Docs {
 
     // By exact title, not by search: a page published a minute ago is not in the search index yet.
     Doc own(String key, String type) {
+        return own(key, type, true);
+    }
+
+    // parents false: the ticket's own page only, as a type of gates.onePage needs.
+    Doc own(String key, String type, boolean parents) {
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
         if (space.isBlank()) return null;
-        for (String k : keysFor(key)) {
+        for (String k : parents ? keysFor(key) : List.of(key)) {
             Wiki.Ref r = w.wiki.byTitle(space, title(type, k));
             if (r != null) return new Doc(type, k, r.id(), r.title(), space, r.version(), r.url(), true);
         }
@@ -228,7 +233,7 @@ public final class Docs {
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
         if (space.isBlank()) throw new UsageException("confluence.publish." + type + ".space is not set in .agent/sdlc.yml");
         String md = Files.readString(file);
-        if (type.equals("lld")) Tasks.parse(md);
+        int tasks = type.equals("lld") ? Tasks.parse(md).size() : 0;
         List<String> badIds = type.equals("testDesign") ? Holdout.badIds(md) : List.of();
         if (!badIds.isEmpty()) throw new UsageException("scenario id(s) the trace and the gates cannot read: " + String.join(", ", badIds)
                 + ". A scenario id is TS- and digits only (TS-08, never TS-08b or TS-8.1): give the scenario the next free number.");
@@ -262,14 +267,19 @@ public final class Docs {
         String line = Approvals.line(key, type, live);
         w.console.out("Published " + label(type) + " v" + page.version() + ": " + page.url());
         if (!gate.equals("off")) {
+            Approvals.Route route = type.equals("lld") ? w.approvals.route(key, tasks) : Approvals.Route.FULL;
+            String only = route.onePage() ? "This is the only approval for " + key + ": a " + route.type() + " takes the one-page route, so no test design and no QE approval follow."
+                    : route.listed() ? route.note() : "";
+            if (!route.listed() && !route.note().isEmpty()) w.console.err(route.note());
             Approvals.Earlier was = w.approvals.earlier(key, type, live);
             String link = was == null ? "" : w.wiki.compare(live, was.version());
             String since = was == null ? "" : "A comment by " + was.by() + " approved v" + was.version() + "; the page history shows what changed since then"
                     + (link.isEmpty() ? "" : ": " + link) + ".";
             w.issues.comment(key, Approvals.BOT_MARK + " " + label(type) + " v" + page.version() + " published: [" + title + "|" + page.url() + "]\n"
-                    + (since.isEmpty() ? "" : since + "\n")
+                    + (since.isEmpty() ? "" : since + "\n") + (only.isEmpty() ? "" : only + "\n")
                     + "Approver: review the page (edit it in Confluence if needed, then ask for a new approval line), and approve this exact version by posting this line as a NEW comment:\n{noformat}" + line + "{noformat}", false);
             if (!since.isEmpty()) w.console.out(since);
+            if (!only.isEmpty()) w.console.out(only);
             w.console.out("\nApproval (" + gate + "): the approver posts this line as a NEW Jira comment on " + key + ":\n\n    " + line + "\n");
             w.console.out("A comment with the line was added to " + key + " for the approver. Any later page edit needs a new approval.");
         }

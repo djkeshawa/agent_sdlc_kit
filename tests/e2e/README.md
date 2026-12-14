@@ -26,6 +26,7 @@ Both processes must succeed.
 | `mock.py` | Jira Cloud, Confluence Cloud, Jenkins and SonarQube in one small HTTP server, plus a PR store for the fake `gh`. Test control is under `/__admin/*` |
 | `bin/gh` | a fake GitHub CLI: `pr create`, `pr view`, `pr checks`, `auth status` |
 | `flow.py` | the test itself: installs the template into a scratch repository and walks the flow |
+| `bugroute.py` | a ticket of type Bug on the one-page route (one page, one approval, no test design), run by `flow.py` in its namespace, in a copy of its project |
 | `vitest.py` | `sdlc check` against real Vitest, run by `flow.py` in its namespace (below) |
 | `maven.py` | `sdlc check` against real Maven, Surefire and JUnit 4 and 5: `python3 tests/e2e/maven.py BUILD WORKDIR`. Not part of `run.py`; `sh verify/run.sh real` runs it |
 | `gradle.py` | `sdlc check` against real Gradle and JUnit 4 and 5: `python3 tests/e2e/gradle.py BUILD WORKDIR` ([below](#real-gradle)). Not part of `run.py`; `sh verify/run.sh real` runs it |

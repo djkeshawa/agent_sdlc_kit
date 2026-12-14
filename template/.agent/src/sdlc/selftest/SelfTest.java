@@ -52,6 +52,8 @@ public final class SelfTest {
             MustPassTests.run(savedRoot);
             TextTests.run();
             WorkflowTests.run(tmp);
+            OnePageTests.run(tmp);
+            if (kitTexts) OnePageTests.texts(savedRoot);
             RoundTests.run();
             MultiRepoTests.run(tmp);
             if (!quick) TrustTests.run();

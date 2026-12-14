@@ -5,6 +5,17 @@ Replace the keys with yours. `sdlc` below means `java .agent/Sdlc.java`. A bug o
 changes code takes the same flow, small: the test design is the scenario that fails today plus
 what must stay true, and the LLD is one task.
 
+**A bug on the one-page route.** With `gates.onePage: [Bug]` (the template's setting, see
+[docs/03](03-configuration.md)) a ticket whose Jira type is Bug skips the test design:
+`sdlc approval check KEY test-design` answers `NOT NEEDED:` and names `.agent/templates/bugfix.md`.
+`/design KEY` writes that one page (the cause, the scenario that fails today with its expected
+result, what must stay true, one task), asks its open questions before the first publish, and
+publishes it as the ticket's LLD. A tech lead approves it, and that is the ticket's only approval:
+no QE approval, and no QA round from test design scenarios. The person reads one short page in
+place of two. The page must be the bug's own (an LLD of its parent does not count) and hold exactly
+one task; with two or more the test design is needed as for a story. To switch the route off, set
+`onePage: []`.
+
 ## Before you start
 
 - The story exists in Jira with a clear description, under its epic.

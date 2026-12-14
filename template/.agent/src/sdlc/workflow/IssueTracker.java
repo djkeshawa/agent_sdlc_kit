@@ -17,6 +17,9 @@ public interface IssueTracker {
 
     List<String> parents(String key);
 
+    // The issue type's name, as `jira get KEY` prints it under Type.
+    String type(String key);
+
     List<Comment> comments(String key);
 
     void comment(String key, String body, boolean fromAgent);

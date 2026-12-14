@@ -627,6 +627,8 @@ check("an sdlc.yml that is not valid: the guard refuses with exit 2, and names t
 write(".agent/sdlc.yml", RULES)
 check("the valid sdlc.yml put back: status runs again", sdlc("status")[0] == 0)
 
+exec((HERE / "bugroute.py").read_text())
+
 exec((HERE / "vitest.py").read_text())
 
 exec((HERE / "multi.py").read_text())

@@ -109,6 +109,10 @@ gates:
   testDesign: required            # required | optional | off - QE lead approves the test design
   lld: required                   # required | optional | off - tech lead approves the LLD before tickets and code
   solution: required              # required | optional | off - architect approves an epic's solution design before stories
+  # Tracker issue types that take the one-page route: one short page (.agent/templates/bugfix.md, one task),
+  # approved by a tech lead, and no test design, so no QE approval. Names as `jira get KEY` prints under Type.
+  # Needs lld: required. [] = every ticket takes the full route.
+  onePage: [Bug]
   approvers:                      # Cloud: account ids, Data Center: usernames. Empty = any human.
     testDesign: []
     lld: []

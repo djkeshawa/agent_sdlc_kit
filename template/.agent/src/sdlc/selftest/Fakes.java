@@ -39,6 +39,15 @@ final class Fakes {
             return out;
         }
         boolean down;
+        final Map<String, String> types = new LinkedHashMap<>();
+        int typeReads;
+        boolean typeDown;
+
+        public String type(String key) {
+            typeReads++;
+            if (typeDown) throw new IllegalStateException("the tracker is down");
+            return types.getOrDefault(key, "Story");
+        }
 
         public List<Comment> comments(String key) {
             if (down) throw new IllegalStateException("the tracker is down");
