@@ -33,9 +33,10 @@
 # scope line with a note in brackets behind the path: 4690 not as root, so the floor is 4687.
 # Then 1 of a scenario's title read behind "TS-08:" as behind "TS-08": 4691 not as root, so the floor
 # is 4688.
+# 2026-12-14: 49 of the rust stack (stack: rust or cargo; the guard on cargo, the Rust paths, #[ignore]
+# found, analyse on a Cargo workspace): the floor is 4745.
+# Then 63 of the reader of Rust source text (check/RustSource.java): the floor is 4808.
 #
 # One line with digits only follows.
 # Eight additional checks cover opt-in approval and external acceptance tests.
-# 2026-12-14: 49 of the rust stack (stack: rust or cargo; the guard on cargo, the Rust paths, #[ignore]
-# found, analyse on a Cargo workspace).
-4745
+4808

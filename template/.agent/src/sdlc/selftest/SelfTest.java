@@ -67,6 +67,7 @@ public final class SelfTest {
             ReviewModeTests.run();
             if (!quick) PlanningTests.run(tmp);
             ChangeHunkTests.run();
+            RustSourceTests.run();
             if (!quick) LandedTests.run();
             if (!quick) VitestStartTests.run();
             SettingsTests.run();
