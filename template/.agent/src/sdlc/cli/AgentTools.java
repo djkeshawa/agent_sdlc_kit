@@ -343,7 +343,7 @@ public final class AgentTools {
 
     // The two agents that draft a page for a person's approval get that person's decisions; any other agent, the reviewer above all, only the key.
     private static String given(String agent, String key) {
-        return DRAFTERS.contains(agent) ? key + " and, word for word, every decision the person gave in this chat about this ticket" : "only " + key;
+        return DRAFTERS.contains(agent) ? key + " and, word for word, every answer and decision the person gave in this chat about this ticket, a \"your call\" too" : "only " + key;
     }
 
     // The designer stops at once without an approved test design: the command checks it before it starts one.

@@ -42,7 +42,8 @@ final class PromptTests {
     private static final String QUESTIONS = "What the ticket, an approved page or what the code does today answers is no question: follow it and write it under Assumed."
             + " Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
             + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default."
-            + " A default follows the ticket's examples and what the code does today: no new convention (sign, unit, format, name).";
+            + " A default follows the ticket's examples and what the code does today: no new convention (sign, unit, format, name)."
+            + " A question a person answered, also with \"your call\", is settled: write it on the page (a \"your call\" under Assumed, with their words) and never ask it again.";
     // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start. A refusal is passed on
     // as the check gives it: it names the next step (draft the test design, or the line the approver posts).
     private static final String TEST_DESIGN_GATE = "Go on only if its answer starts with `APPROVED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`."
@@ -65,6 +66,8 @@ final class PromptTests {
             List.of("AGENTS.md", "a question names the draft's default with an example", "Each question to a person names the default the draft already uses, with one worked example of the result."),
             List.of("AGENTS.md", "all questions of a draft go in one batch", "Ask all open questions of a draft in one batch, before its first publish."),
             List.of("AGENTS.md", "\"your call\" on a draft's question keeps the default", "For a draft's question, \"your call\" keeps that default."),
+            List.of("AGENTS.md", "a draft's question a person answered is never asked again",
+                    "A question of a draft that a person answered, also with \"your call\", is settled: never ask it again."),
             List.of("AGENTS.md", "the session passes the answers to the same agent and says who decided",
                     "The session passes questions and answers word for word, starts the same agent again with the answers, and says who decided:"
                             + " an agent's choice goes on the page as its assumption, never as a person's decision."),
@@ -86,6 +89,8 @@ final class PromptTests {
             List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
             List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
                     "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + TEST_DESIGN_GATE),
+            List.of(".github/agents/orchestrator.agent.md", "a draft's question a person answered is passed on and never asked again",
+                    "A question of a draft that a person answered, also with \"your call\", is settled: pass it on with their words and never ask it again."),
             List.of(".github/agents/orchestrator.agent.md", "a bug's branch may be bugfix/", "(or switch to it); a bug may use `bugfix/<STORY>-<slug>`."),
             List.of(".github/agents/orchestrator.agent.md", "a changed page counts as approved only by the check's passing answer",
                     "(and `test-design`, if it was published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval."),
@@ -184,7 +189,7 @@ final class PromptTests {
                         && read(repo.resolve(".claude/agents/implementer.md")).contains("\ndisallowedTools: Task\n")
                         && read(repo.resolve(".claude/agents/architect.md")).contains("\ndisallowedTools: Skill\n") && read(repo.resolve(".claude/agents/reviewer.md")).contains("\ntools: ")
                         && !read(repo.resolve(".claude/agents/reviewer.md")).contains("disallowedTools"));
-        String decisions = "the key and, word for word, every decision the person gave in this chat about this ticket";
+        String decisions = "the key and, word for word, every answer and decision the person gave in this chat about this ticket, a \"your call\" too";
         String review = read(repo.resolve(".claude/commands/review.md"));
         check("prompts: /design and /test-design give their agent the person's decisions word for word; /review stays blind, for Claude Code and Codex",
                 design.contains("Give it " + decisions + ".") && read(repo.resolve(".claude/commands/test-design.md")).contains("Give it " + decisions + ".")
