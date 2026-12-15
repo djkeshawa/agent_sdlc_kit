@@ -68,7 +68,13 @@ public final class MindMap {
     static String addImage(String md, Path draft) throws IOException {
         Node root = parse(md);
         if (root.children().isEmpty()) return md;
-        render(root, sdlc.util.Fs.parent(draft).resolve("mindmap.png"));
+        try {
+            render(root, sdlc.util.Fs.parent(draft).resolve("mindmap.png"));
+        } catch (RuntimeException | java.awt.AWTError | UnsatisfiedLinkError e) {
+            // a machine with no fonts or no graphics library, such as a slim container, draws no picture: the page goes without the map
+            System.err.println("[sdlc] the mind map could not be drawn on this machine (" + e.getMessage() + "), so the page is published without it.");
+            return md;
+        }
         return withImage(md, root);
     }
 

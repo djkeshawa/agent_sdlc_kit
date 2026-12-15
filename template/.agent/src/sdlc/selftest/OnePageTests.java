@@ -528,7 +528,10 @@ final class OnePageTests {
             Ctx.cfg = savedCfg;
             sdlc.check.Check.removeLeft();
             try (java.util.stream.Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+                for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    p.toFile().setWritable(true); // git's objects are read-only, and Windows deletes no read-only file
+                    Files.deleteIfExists(p);
+                }
             }
         }
     }
