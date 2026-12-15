@@ -333,6 +333,14 @@ final class MandateTests {
         check("mandate draft: it prints the card, then says the draft is not approved and how a person approves it", first.startsWith("Mandate d1\n")
                 && first.contains("This mandate is the file with blob " + Mandate.blobId(repo, "d1")) && first.contains("It is not approved")
                 && first.contains("sdlc mandate approve d1") && first.indexOf("sdlc mandate approve d1") > first.indexOf("Locked tests"));
+        check("mandate draft: outside a kit install it ends with how a person approves it, and names no task start",
+                first.stripTrailing().endsWith("\nA person approves it in a terminal, with: sdlc mandate approve d1") && !first.contains("task start"));
+        write(repo, ".agent/Sdlc.java", "class Sdlc {}\n");
+        String inKit = cli("mandate", "draft", "d1");
+        Files.delete(repo.resolve(".agent/Sdlc.java"));
+        Files.delete(repo.resolve(".agent"));
+        check("mandate draft: in a kit install its last line says this approval opens no code edit of a ticket, and releases no wait",
+                inKit.stripTrailing().endsWith(" with: sdlc mandate approve d1\nCode edits of a ticket open with task start, not with this approval.") && !inKit.contains("Wait for it only"));
         check("mandate draft: it never approves", sdlc.mandate.SelfApproval.of(repo, "d1") == null);
         String checked = cli("mandate", "check", "d1");
         check("mandate draft: mandate check finds nothing to warn about in what it wrote", code == 0 && checked.contains("is a valid mandate") && !checked.contains("warning"));

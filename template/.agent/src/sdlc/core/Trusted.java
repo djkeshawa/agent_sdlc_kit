@@ -16,7 +16,17 @@ public final class Trusted {
     private static final Pattern NOT_A_BRANCH = Pattern.compile("^[-/.]|[\\x00-\\x20\\x7f~^:?*\\[\\\\]|\\.\\.|@\\{|//|/\\.|\\.lock(/|$)|[/.]$");
 
     public static String eventBase() {
-        for (String name : BASE_VARIABLES) {
+        return base(BASE_VARIABLES);
+    }
+
+    // Of the base variables only SDLC_BASE_BRANCH, which the guard keeps an agent from setting; not GITHUB_BASE_REF or CHANGE_TARGET, which any command
+    // line may set. It names a branch only: its commit is read from refs/remotes/origin, so that ref decides what the base is.
+    public static String personBase() {
+        return base(BASE_VARIABLES.subList(0, 1));
+    }
+
+    private static String base(List<String> names) {
+        for (String name : names) {
             String v = env.apply(name);
             if (v == null || v.isBlank()) continue;
             v = v.trim();

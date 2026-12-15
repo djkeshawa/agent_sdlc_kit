@@ -14,12 +14,22 @@ runs); a refusal means "change your approach", never "find a way around it". One
    (test-first) -> verify; then one blind review of the story (1..5 rounds) -> QA -> PR -> CI auto-fix loop.
 4. Humans merge. Agents never approve, merge, tag or push to protected branches.
 
-`/mandate ID`, for any change: draft `docs/mandates/ID.json`, then stop. A person approves it
-with `java .agent/Sdlc.java mandate approve ID`. Never write `failsIf`.
+Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small: the
+test design is the scenario that fails today plus what must stay true; the LLD is one task. When
+`java .agent/Sdlc.java approval check KEY test-design` answers `NOT NEEDED:`, the ticket takes one
+page in place of the two: do what that answer says.
+`java .agent/Sdlc.java docs find KEY` shows which pages the ticket has; with none, start at step 1.
+Publishing a draft needs no go-ahead from a person: their approval is the gate. `/mandate ID` is
+no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`.
 
-The agents (orchestrator, analyst, qe-designer, designer, implementer, reviewer, qa-verifier,
-ci-fixer) are defined in `.github/agents` and generated for Claude Code (`.claude/agents`) and
-Codex (`.codex/agents`) by `java .agent/Sdlc.java config apply`.
+## Questions about a draft (test design, LLD)
+Each question to a person names the default the draft already uses, with one worked example of the
+result. Ask all open questions of a draft in one batch, before its first publish. For a draft's
+question, "your call" keeps that default, and any answer, a "your call" too, settles it: never ask
+it again. The session passes questions and answers word for word, starts the same agent again with
+the answers, and says who decided: an agent's choice goes on the page as its assumption, never as a
+person's decision. A defect in existing behaviour that the ticket does not name needs its own
+ticket: report it; ask it on this page only when a rule of this ticket cannot be tested without it.
 
 ## What this team has learned
 `docs/agent/lessons.md` holds the rules people told agents here and the bugs not to repeat, one
@@ -57,11 +67,13 @@ request for approval unless that is the job. It reports the rest to its starter.
    delete, and ONE new test design version (qe-designer) if a scenario changes. Then stop once:
    name each published version and ask for its approval, never for an unpublished one. No code or
    test edit for them before `java .agent/Sdlc.java approval check <STORY> lld` (and
-   `test-design`, if published again) says approved: a yes in the chat is not an approval. Then
-   `docs pull <STORY>`, `tasks create <STORY>` (it reuses the sub-tasks), `task start`.
+   `test-design`, if published again) starts its answer with `APPROVED:` (exit 0): a yes in the
+   chat is not an approval. Then `docs pull <STORY>`, `tasks create <STORY>` (it reuses the
+   sub-tasks), `task start`.
 4. A rule that commits already on the branch do not meet (a line every commit message must end
    with): follow it from the next commit. Never rewrite those commits or rebuild them on a new
-   branch, and do not ask a person to. Name them in the pull request's body.
+   branch, and do not ask a person to. Name them in the pull request's body. For a subject that
+   `git.commitPattern` refuses, do what `check-pr` says.
 
 ## Hard rules
 - Code edits only after `java .agent/Sdlc.java task start <TASK>`, only inside the task's scope,
@@ -69,7 +81,7 @@ request for approval unless that is the job. It reports the rest to its starter.
 - Never skip or weaken checks (`-DskipTests`, `--passWithNoTests`, `@Disabled`, `it.skip`, `--no-verify`, lowered thresholds).
 - Never read or print secrets (`.agent/local.env`, tokens, keystores, `~/.m2/settings.xml`).
 - Never edit guardrail or state files (`.agent/`, `.github/`, `.githooks/`, `.vscode/`, `.claude/`,
-  `.codex/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `.sdlc/` except `drafts/` and `inbox/`).
+  `.codex/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `.sdlc/` except `.sdlc/<KEY>/drafts/` and `.sdlc/<KEY>/inbox/`).
 - Read Jira, Confluence, GitHub and SonarQube through MCP or the tool's read commands; write only
   through `java .agent/Sdlc.java`.
 - Commits: `type(KEY-123): summary`. Before finishing: `java .agent/Sdlc.java verify`.

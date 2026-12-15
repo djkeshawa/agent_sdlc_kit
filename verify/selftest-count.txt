@@ -36,4 +36,28 @@
 #
 # One line with digits only follows.
 # Eight additional checks cover opt-in approval and external acceptance tests.
-4696
+# 2026-12-13: 1 of `cases split` and `cases quota` refused as unknown cases after their removal:
+# 4707 not as root, so the floor is 4704.
+# 2026-12-14, the fixes of the kit trial gaps (cli, state, checks, hooks, texts) and their follow-ups
+# (the wording a reviewer asked for, a branch rule that is no regular expression, the commit-msg
+# example, tasks list without tasks, a task saved on another branch): 4949 not as root, so the
+# floor is 4946.
+# Then round 2 of the trial gaps (git hooks named ./.githooks, a commit rule that is no regular
+# expression, task finish with no task, a story key inside a longer key, the ASIA key shape, the
+# designer's command order, the kit's own text checks behind selftest --kit-texts): 4971 not as
+# root, so the floor is 4968.
+# Then round 3 of the trial gaps (check-pr's --amend only for HEAD, task start with a broken branch rule,
+# doctor's git hooks line, a saved task's branch that is gone): 4977 not as root, so the floor is 4974.
+# Then round 4 of the trial gaps (check-pr's --amend only for a HEAD that is not pushed, pre-commit on a
+# protected branch with a broken branch rule, five sentences of the agent texts): 4986 not as root, so the
+# floor is 4983.
+# Then round 5 of the trial gaps (check-pr's --amend advice that depends on HEAD being unpushed, in a
+# single-branch clone, in CI and when git branch -r fails): 4989 not as root, so the floor is 4986.
+# Then 5 of the one-page gate's base (a proof measured against another base than the gate's, a base
+# variable that names no branch at the gate, a replace ref over the base commit): 4991.
+# 2026-12-14, feat/next-improvements with the guard's rounds 4 to 6 (must-pass and refused entries of
+# each new rule) and the bug route (the one-page gate, its proof and its base): 5507 as root, so the
+# floor is 5507 (5510 not as root).
+# 2026-12-15, the CI fixes of pull request 68: 2 of a home folder that lies in the temp folder (its dot
+# entries are no temp files): 5509 as root, so the floor is 5509 (5512 not as root).
+5509

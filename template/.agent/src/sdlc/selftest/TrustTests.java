@@ -35,18 +35,32 @@ final class TrustTests {
             rulesFromTheBase(repo);
             locksAddedOnTheBase(repo);
             blinding(repo);
+            ownCommitPattern(repo);
             declaredStory(repo);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
+            delete(repo);
+        }
+    }
+
+    private static void delete(Path dir) throws IOException {
+        try (Stream<Path> s = Files.walk(dir)) {
+            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
+                p.toFile().setWritable(true);
+                Files.deleteIfExists(p);
             }
         }
+    }
+
+    // The sentence of each rule's passing case. A failed rule must say what is wrong, so it never starts with one of these.
+    private static final java.util.regex.Pattern PASSING = java.util.regex.Pattern.compile("Branch '.*' matches the naming rule|PR title '.*' names a Jira issue|All \\d+ commit subjects follow"
+            + "|No changed file has|Main code changes come with test|No switch that turns|No secrets added|No local state|Changed code stays inside|Locked acceptance tests unchanged"
+            + "|Every test scenario");
+
+    static boolean readsAsPass(Checks.Result r) {
+        return r.fails().stream().anyMatch(f -> PASSING.matcher(f).lookingAt());
     }
 
     private static void env(Map<String, String> values) {
@@ -104,9 +118,12 @@ final class TrustTests {
         env(Map.of("GITHUB_BASE_REF", "main"));
         Checks.Result ci = Checks.prPolicy(null, false);
         check("trust: in a pull request build the rules come from the base branch", ci.passes().stream().anyMatch(p -> p.contains("rules are read from origin/main")));
-        check("trust: a pull request cannot relax the branch rule it is judged by", ci.fails().stream().anyMatch(f -> f.contains("naming rule")));
-        check("trust: nor the commit rule", ci.fails().stream().anyMatch(f -> f.contains("commit subjects")));
-        check("trust: nor the tests-with-code rule", ci.fails().stream().anyMatch(f -> f.contains("Main code changes come with test changes")));
+        String named = ci.fails().stream().filter(f -> f.startsWith("Branch 'hack' does not match the naming rule")).findFirst().orElse("");
+        check("trust: a pull request cannot relax the branch rule it is judged by", named.endsWith("with git switch -c <new-name>"));
+        Asserts.expect("trust: an agent may follow the branch rule's next step", Asserts.shell("git switch -c feature/PROJ-1-refunds"), sdlc.guard.Decision.Kind.ALLOW);
+        check("trust: nor the commit rule", ci.fails().stream().anyMatch(f -> f.startsWith("1 of 1 commit subjects do not follow the format: [wip]")));
+        check("trust: nor the tests-with-code rule", ci.fails().stream().anyMatch(f -> f.startsWith("Main code changes come without test changes: add or change a test")));
+        check("trust: a failed rule says what is wrong, not the sentence of the passing case", !ci.fails().isEmpty() && !readsAsPass(ci));
         check("trust: the checkout's configuration is back after the check", Ctx.cfg == own);
 
         env(Map.of("CHANGE_TARGET", "bare"));
@@ -236,7 +253,8 @@ final class TrustTests {
         commit(repo, "feat(PROJ-11): with local state");
         Ctx.init(repo);
         Checks.Result state = Checks.prPolicy(null, true);
-        check("trust: local state committed into a pull request fails the check", state.fails().stream().anyMatch(f -> f.contains("No local state (.sdlc/) is committed")));
+        check("trust: local state committed into a pull request fails the check", state.fails().stream().anyMatch(f -> f.startsWith("Local state (.sdlc/) is committed: [.sdlc/current.json]") && f.contains("Ask a person to remove it")) && !readsAsPass(state));
+        Asserts.expect("trust: removing local state is a person's step, as the guard refuses it to an agent", Asserts.shell("git rm -r --cached .sdlc"), sdlc.guard.Decision.Kind.DENY);
         check("trust: and the story it names is not used", state.passes().stream().noneMatch(p -> p.contains("PROJ-99")) && state.fails().stream().noneMatch(f -> f.contains("PROJ-99")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-12-binary", "origin/main");
@@ -246,7 +264,20 @@ final class TrustTests {
         commit(repo, "feat(PROJ-12): quietly switch a test off");
         Ctx.init(repo);
         Checks.Result binary = Checks.prPolicy(null, false);
-        check("trust: lines of a file the pull request marks as binary are still scanned", binary.fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found")));
+        check("trust: lines of a file the pull request marks as binary are still scanned", binary.fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines")));
+        check("trust: a test switched off reads as a failure, with the next step", !readsAsPass(binary)
+                && binary.fails().stream().anyMatch(f -> f.startsWith("A test is switched off or focused on the added test lines: [src/test/java/DTest.java") && f.endsWith("Remove the switch and fix the test")));
+
+        git(repo, "switch", "-q", "-c", "feature/PROJ-24-secret", "origin/main");
+        write(repo, "src/main/resources/application.yml", "spring:\n  password: " + "Sup3r" + "S3cretValue\n");
+        write(repo, "src/main/java/A.java", "class A { int y; }\n");
+        write(repo, "src/test/java/YTest.java", "class YTest {}\n");
+        commit(repo, "feat(PROJ-24): a password in the settings");
+        Ctx.init(repo);
+        Checks.Result secret = Checks.prPolicy(null, false);
+        check("trust: a secret reads as a failure, masked, with the next step", !readsAsPass(secret) && secret.fails().stream().anyMatch(f -> f.startsWith("Possible secrets added: [src/main/resources/application.yml: password: Su...(masked)]")
+                && f.contains("rotate") && !f.contains("S3cretValue")));
+        check("trust: the push and the pull request do not teach the waiver of the secret check", secret.fails().stream().noneMatch(f -> f.contains("guard:allow-secret")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-15-spread", "origin/main");
         write(repo, "src/test/java/WebTest.java", "class WebTest {\n  @\n  Disabled\n  @Test void later() {}\n}\n");
@@ -254,7 +285,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-15): switch a test off over two lines");
         Ctx.init(repo);
         check("trust: a test switched off by a call written over two lines is still found",
-                Checks.prPolicy(null, false).fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("WebTest.java")));
+                Checks.prPolicy(null, false).fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("WebTest.java")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-17-script", "origin/main");
         write(repo, "src/test/java/web.test.ts", "it.skip('later', () => {})\nit\n  .skip('sooner', () => {})\nconst r = /'/; it.skip('a', () => { expect(false).toBe(true); }); const x = 'ok';\n");
@@ -262,7 +293,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-17): switch script tests off");
         Ctx.init(repo);
         check("trust: a script test switched off on an added line fails, and so does one written over two lines",
-                Checks.prPolicy(null, false).fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("web.test.ts: it.skip('later'") && f.contains("web.test.ts: it .skip('sooner'")
+                Checks.prPolicy(null, false).fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("web.test.ts: it.skip('later'") && f.contains("web.test.ts: it .skip('sooner'")
                         && f.contains("web.test.ts: const r = /'/; it.skip('a'")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-19-deep", "origin/main");
@@ -283,7 +314,7 @@ final class TrustTests {
         Ctx.init(repo);
         Checks.Result offJava = Checks.prPolicy(null, false);
         check("trust: a Java test switched off on an added line fails, by the line",
-                offJava.fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("OffTest.java: @Disabled(\"later\")")
+                offJava.fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("OffTest.java: @Disabled(\"later\")")
                         && !f.contains("assumeTrue(false)") && !f.contains("Assumptions.<Void>abort(")));
         check("trust: Assumptions.abort, which a condition on another line may hold, and an assumption on a line of its own in a test method are warnings, not failures",
                 offJava.warns().stream().anyMatch(w -> w.contains("OffTest.java: may switch a test off") && w.contains("Assumptions.<Void>abort(\"later\")")
@@ -298,7 +329,7 @@ final class TrustTests {
         Ctx.init(repo);
         Checks.Result example = Checks.prPolicy(null, false);
         check("trust: a skip inside a text block of a test file fails the pull request, by its line: the lint does not know a text over several lines",
-                example.fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("DocsTest.java: @Disabled")));
+                example.fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("DocsTest.java: @Disabled")));
 
         git(repo, "switch", "-q", "-c", "feature/PROJ-19-conditional", "origin/main");
         write(repo, "src/test/java/browser.spec.ts", "test.skip(browserName === 'webkit', 'not on Safari');\ntest('x', async () => {})\nconst data = '" + "x".repeat(3000) + "';\n");
@@ -322,7 +353,7 @@ final class TrustTests {
         Ctx.init(repo);
         Checks.Result honest = Checks.prPolicy(null, false);
         check("trust: a skip under a condition with a statement between, and a computed condition, are warnings; a plain condition by keyword fails",
-                honest.fails().stream().anyMatch(f -> f.contains("No switch that turns a test off or focuses one was found") && f.contains("test_marks.py: @pytest.mark.skipif(")
+                honest.fails().stream().anyMatch(f -> f.contains("A test is switched off or focused on the added test lines") && f.contains("test_marks.py: @pytest.mark.skipif(")
                         && !f.contains("ready.spec.ts"))
                 && honest.warns().stream().anyMatch(w -> w.contains("ready.spec.ts: may switch a test off") && w.contains("this.skip();") && w.contains("test.fixme(isMobile, ISSUE_REASON);")
                         && !w.contains("false,")));
@@ -336,7 +367,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-21): conditional switches and one that is not");
         Ctx.init(repo);
         Checks.Result gate = Checks.prPolicy(null, false);
-        String failed = gate.fails().stream().filter(f -> f.contains("No switch that turns a test off or focuses one was found")).findFirst().orElse("");
+        String failed = gate.fails().stream().filter(f -> f.contains("A test is switched off or focused on the added test lines")).findFirst().orElse("");
         check("trust: check-pr fails on a True among skipif's conditions, and only on it",
                 failed.contains("test_gate.py: @pytest.mark.skipif(False, True, reason='off')") && !failed.contains("gate.spec.ts") && !failed.contains("GateTest.java")
                         && !failed.contains("if IS_CI"));
@@ -354,7 +385,7 @@ final class TrustTests {
         write(repo, "src/main/java/A.java", "class A { int j; }\n");
         commit(repo, "feat(PROJ-22): script tests outside the configured test paths");
         Ctx.init(repo);
-        String outside = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("No switch that turns a test off or focuses one was found")).findFirst().orElse("");
+        String outside = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("A test is switched off or focused on the added test lines")).findFirst().orElse("");
         check("trust: a script test file outside the configured test paths, named or placed like one, fails check-pr as it fails sdlc check",
                 outside.contains("web/disabled.test.ts: it.skip('x', () => {});") && outside.contains("web/__tests__/cases.ts: describe.only('y', () => {});")
                         && !outside.contains("web/helpers.ts"));
@@ -367,7 +398,7 @@ final class TrustTests {
         commit(repo, "feat(PROJ-23): the round 6 shapes");
         Ctx.init(repo);
         Checks.Result round6 = Checks.prPolicy(null, false);
-        String failed6 = round6.fails().stream().filter(f -> f.contains("No switch that turns a test off or focuses one was found")).findFirst().orElse("");
+        String failed6 = round6.fails().stream().filter(f -> f.contains("A test is switched off or focused on the added test lines")).findFirst().orElse("");
         check("trust: check-pr fails on @Test @Disabled, and only on it",
                 failed6.contains("Round6Test.java: @Test @Disabled void off() {}") && !failed6.contains("round6.test.ts") && !failed6.contains("caught") && !failed6.contains("DisabledIf"));
         check("trust: and warns on the quoted override, the declaration under a condition on the line before and the caught assumption; @DisabledIf(\"false\") is not said",
@@ -400,6 +431,101 @@ final class TrustTests {
             check("trust: a locked test whose name git would quote is still protected", quoted.fails().stream().anyMatch(f -> f.contains("has locked since the branch was made") && f.contains("(PROJ-15)")));
         }
         env(Map.of());
+    }
+
+    private static void ownCommitPattern(Path repo) throws IOException {
+        env(Map.of());
+        git(repo, "switch", "-q", "-c", "feature/PROJ-25-pattern", "origin/main");
+        write(repo, ".agent/sdlc.yml", STRICT + "git:\n  commitPattern: '^\\[PROJ-[0-9]+\\] .{5,}'\n");
+        write(repo, "src/main/java/A.java", "class A { int p; }\n");
+        write(repo, "src/test/java/PTest.java", "class PTest {}\n");
+        commit(repo, "feat(PROJ-25): the kit's usual form");
+        Ctx.init(repo);
+        String bad = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: a team's own commit rule is shown, not an example of the kit's", bad.endsWith("[feat(PROJ-25): the kit's usual form]. The newest commit (HEAD) is one of them:"
+                + " if it is not pushed, reword it with git commit --amend, to match ^\\[PROJ-[0-9]+\\] .{5,}. If it is pushed, change no commit: stop and tell a person"
+                + " that this check stays red until they reword it or change git.commitPattern.")
+                && !bad.contains("refund endpoint"));
+        amendOnlyHead(repo);
+    }
+
+    // git commit --amend changes only HEAD: it is advised only when HEAD is one of the subjects the rule refuses.
+    private static void amendOnlyHead(Path repo) throws IOException {
+        git(repo, "switch", "-q", "-c", "feature/PROJ-26-amend", "origin/main");
+        write(repo, ".agent/sdlc.yml", STRICT);
+        write(repo, "src/main/java/A.java", "class A { int q; }\n");
+        write(repo, "src/test/java/QTest.java", "class QTest {}\n");
+        commit(repo, "notes without format");
+        write(repo, "src/main/java/A.java", "class A { int r; }\n");
+        commit(repo, "feat(PROJ-26): a good subject here");
+        Ctx.init(repo);
+        String older = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD good and an older subject bad, check-pr advises no --amend and says to stop and tell a person", older.equals(
+                "1 of 2 commit subjects do not follow the format: [notes without format]. Change no commit: stop and tell a person that this check stays red until they"
+                + " reword it or change git.commitPattern."));
+        write(repo, "src/main/java/A.java", "class A { int s; }\n");
+        commit(repo, "wip");
+        String both = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD bad too, --amend is advised for HEAD only, and no other commit is changed", both.equals(
+                "2 of 3 commit subjects do not follow the format: [wip, notes without format]. The newest commit (HEAD) is one of them: if it is not pushed,"
+                + " reword it with git commit --amend, like feat(PROJ-123): add refund endpoint. Change no other commit, nor HEAD if it is pushed: stop and tell a person"
+                + " that this check stays red until they reword them or change git.commitPattern."));
+        amendNotPushedOnly(repo);
+    }
+
+    // An amended commit that is pushed cannot be pushed again without a force push, and an amended merge is no merge: neither is advised.
+    // No remote-tracking branch with HEAD proves nothing (a single-branch clone, a failed git branch): the advice then depends on it.
+    private static void amendNotPushedOnly(Path repo) throws IOException {
+        String stop = "1 of 2 commit subjects do not follow the format: [wip]. Change no commit: stop and tell a person that this check stays red until they"
+                + " reword it or change git.commitPattern.";
+        String unsure = "1 of 2 commit subjects do not follow the format: [wip]. The newest commit (HEAD) is one of them: if it is not pushed, reword it with"
+                + " git commit --amend, like feat(PROJ-123): add refund endpoint. If it is pushed, change no commit: stop and tell a person that this check stays red"
+                + " until they reword it or change git.commitPattern.";
+        git(repo, "switch", "-q", "-c", "feature/PROJ-27-pushed", "origin/main");
+        write(repo, ".agent/sdlc.yml", STRICT);
+        write(repo, "src/main/java/A.java", "class A { int t; }\n");
+        write(repo, "src/test/java/TTest.java", "class TTest {}\n");
+        commit(repo, "feat(PROJ-27): add b");
+        write(repo, "src/main/java/A.java", "class A { int u; }\n");
+        commit(repo, "wip");
+        Ctx.init(repo);
+        String local = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD the only bad subject and on no remote-tracking branch, check-pr advises --amend only if it is not pushed", local.equals(unsure));
+        Path elsewhere = Files.createTempDirectory("sdlc-trust-remote").toRealPath();
+        try {
+            git(elsewhere, "init", "-q", "--bare");
+            git(repo, "push", "-q", elsewhere.toString(), "HEAD:refs/heads/feature/PROJ-27-pushed");
+            String single = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+            check("trust: with HEAD pushed but no remote-tracking branch (a single-branch clone), check-pr does not say it is not pushed", single.equals(unsure));
+        } finally {
+            delete(elsewhere);
+        }
+        git(repo, "config", "branch.sort", "no-such-field");
+        String unknown = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        git(repo, "config", "--unset", "branch.sort");
+        check("trust: when git branch -r fails, check-pr claims nothing of HEAD beyond the advice that depends on it", unknown.equals(unsure));
+        env(Map.of("GITHUB_BASE_REF", "main"));
+        String inCi = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        env(Map.of());
+        check("trust: in CI, where HEAD is pushed, check-pr advises no --amend and says to stop and tell a person", inCi.equals(stop));
+        git(repo, "update-ref", "refs/remotes/origin/feature/PROJ-27-pushed", "HEAD");
+        String pushed = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD the only bad subject and pushed, check-pr advises no --amend and says to stop and tell a person", pushed.equals(stop));
+        git(repo, "update-ref", "-d", "refs/remotes/origin/feature/PROJ-27-pushed");
+
+        git(repo, "switch", "-q", "-c", "feature/PROJ-28-side", "origin/main");
+        write(repo, "src/main/java/B.java", "class B {}\n");
+        commit(repo, "wip");
+        git(repo, "switch", "-q", "-c", "feature/PROJ-28-merge", "origin/main");
+        write(repo, ".agent/sdlc.yml", STRICT);
+        write(repo, "src/main/java/A.java", "class A { int v; }\n");
+        write(repo, "src/test/java/VTest.java", "class VTest {}\n");
+        commit(repo, "feat(PROJ-28): add v");
+        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                "merge", "-q", "--no-ff", "-m", "wip", "feature/PROJ-28-side");
+        Ctx.init(repo);
+        String merge = Checks.prPolicy(null, false).fails().stream().filter(f -> f.contains("commit subjects do not follow")).findFirst().orElse("");
+        check("trust: with HEAD a merge whose subject the rule refuses, check-pr advises no --amend and says to stop and tell a person", merge.equals(stop));
     }
 
     private static void declaredStory(Path repo) throws IOException {

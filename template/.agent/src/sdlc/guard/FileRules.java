@@ -476,13 +476,14 @@ public final class FileRules {
         boolean code = Glob.any(g.cfg.list("paths.code"), rel);
         if (task == null) {
             if (code && g.cfg.bool("guard.requireTaskForCodeEdits", true)) {
-                return Decision.deny("no active task. Code edits start after the LLD is approved and a task is started: java .agent/Sdlc.java task start <TASK-KEY>");
+                return Decision.deny("no active task on branch `" + (g.branch().isEmpty() ? "(detached)" : g.branch()) + "`. Run java .agent/Sdlc.java tasks list <KEY>, then java .agent/Sdlc.java task start <TASK-KEY>."
+                        + " With no tasks, tasks list names the next step. A yes in the chat does not open an edit.");
             }
             return Decision.allow();
         }
         if (Glob.any(task.scope(), rel)) return Decision.allow();
         if (Glob.any(g.cfg.list("paths.ask"), rel)) return Decision.allow();
-        return Decision.deny("`" + rel + "` is outside the scope of task " + task.key() + " (" + String.join(", ", task.scope())
+        return Decision.deny("`" + rel + "` is outside the scope of task " + task.key() + " of story " + task.story() + " (" + String.join(", ", task.scope())
                 + "). If the work truly needs it, stop this edit and report BLOCKED: the orchestrator has a new LLD version published that names it, and a person approves it.");
     }
 }

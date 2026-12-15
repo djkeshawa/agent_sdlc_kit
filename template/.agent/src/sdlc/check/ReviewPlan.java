@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,11 +34,20 @@ record ReviewPlan(List<Requirement> requirements) {
             "org.junit.ComparisonFailure", "org.junit.internal.ArrayComparisonFailure",
             "junit.framework.AssertionFailedError", "junit.framework.ComparisonFailure");
 
+    private static final String TEST_SIDE = "a test or test helper", IN_GENERATED = "in a generated or dependency folder";
+    private static final Set<String> GENERATED = Set.of("node_modules", "vendor", "deps", "dependencies", "target", "dist", "out", "build", "coverage");
+    private static final Set<String> TEST_FOLDERS = Set.of("test", "tests", "__tests__", "__mocks__", "fixtures");
+    private static final Set<String> TOOL_FOLDERS = Set.of("scripts", "config", "configs");
+    private static final Set<String> TEST_WORDS = Set.of("test", "spec");
+    // Matched as whole dot- or dash-separated words: jest.config.js and jest-setup.ts, never latest.js or rebuild.js.
+    private static final Set<String> TOOL_WORDS = Set.of("config", "setup", "build", "gulpfile", "gruntfile", "webpack", "rollup", "vite",
+            "jest", "babel", "eslint", "postcss", "tailwind");
+
     record Requirement(String id, String file, String name, Fault fault, long budgetMs) {}
 
     record Fault(String file, String find, String replace) {
         void apply(Path root, boolean write) throws IOException {
-            Path target = regular(root.resolve(file), "known-fault source " + file);
+            Path target = inside(root, file, "known-fault source " + file);
             String original = read(target, SOURCE_BYTES);
             int at = original.indexOf(find);
             if (at < 0 || original.indexOf(find, at + 1) >= 0) {
@@ -51,8 +61,10 @@ record ReviewPlan(List<Requirement> requirements) {
 
     static ReviewPlan load(String value, Set<String> tests) {
         try {
-            Path p = regular(Path.of(value), "review plan");
-            if (p.startsWith(Ctx.root.toRealPath())) throw invalid("keep the review plan outside the repository");
+            Path p = external(Path.of(value), "review plan"), repo = Ctx.root.toRealPath();
+            if (p.startsWith(repo) || viaRepository(Path.of(value).toAbsolutePath(), repo)) {
+                throw invalid("keep the review plan outside the repository");
+            }
             return parse(read(p, PLAN_BYTES), tests);
         } catch (IOException | IllegalArgumentException e) {
             throw invalid(e.getMessage());
@@ -60,7 +72,7 @@ record ReviewPlan(List<Requirement> requirements) {
     }
 
     static ReviewPlan forComparison(String value) throws IOException {
-        return parse(read(regular(Path.of(value), "review plan"), PLAN_BYTES), null);
+        return parse(read(external(Path.of(value), "review plan"), PLAN_BYTES), null);
     }
 
     static ReviewPlan parse(String json, Set<String> tests) {
@@ -129,37 +141,72 @@ record ReviewPlan(List<Requirement> requirements) {
         String file = string(spec, "file", 512, false);
         String find = string(spec, "find", 4096, true);
         String replace = string(spec, "replace", 4096, true);
-        if (!source(file) || find.isEmpty() || find.equals(replace)) throw invalid("invalid known fault for " + file);
+        String why = notSource(file);
+        if (why != null) throw invalid("invalid known fault for " + file + " (" + why + ")");
+        if (find.isEmpty() || find.equals(replace)) throw invalid("invalid known fault for " + file);
         return new Fault(file, find, replace);
     }
 
-    static boolean source(String path) {
-        if (!path.matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*\\.(?:java|[cm]?[jt]s|[jt]sx)")) return false;
-        if (path.endsWith(".java") && path.contains("/") && !("/" + path).contains("/src/main/java/")) return false;
-        if (Integrity.isTestFile(path) || Runners.Vitest.testSide(path)) return false;
-        for (String part : path.toLowerCase(Locale.ROOT).split("/")) {
-            if (part.isEmpty() || part.startsWith(".") || part.matches("node_modules|vendor|deps|dependencies|target|dist|out|build|scripts|config|configs|test|tests|__tests__|__mocks__|fixtures|coverage")
-                    || part.matches(".*(?:config|setup|build|gulpfile|gruntfile|webpack|rollup|vite|jest|babel|eslint|postcss|tailwind|module-info|package-info|test|spec)(?:[.-].*)?")) return false;
+    // Why a path is not production source a fault may go into, or null when it is.
+    static String notSource(String path) {
+        if (!path.matches(".*\\.(?:java|[cm]?[jt]s|[jt]sx)")) return "not a supported file type";
+        String[] parts = path.split("/", -1);
+        if (!path.matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*") || Arrays.stream(parts).anyMatch(p -> p.isEmpty() || p.startsWith("."))) {
+            return "not a plain repository-relative path";
         }
-        return true;
+        if (Integrity.isTestFile(path) || Runners.Vitest.testSide(path)) return TEST_SIDE;
+        String name = parts[parts.length - 1];
+        List<String> folders = Arrays.stream(parts, 0, parts.length - 1).map(p -> p.toLowerCase(Locale.ROOT)).toList();
+        if (path.endsWith(".java")) {
+            if (name.equals("module-info.java") || name.equals("package-info.java")) return "not a supported file type";
+            if (parts.length == 1) return null;
+            int layout = ("/" + path).indexOf("/src/main/java/");
+            if (layout < 0) return "a Java file outside src/main/java/";
+            // Below src/main/java/ the layout makes a file production code, whatever its package or class is named.
+            return Arrays.stream(path.substring(0, layout).toLowerCase(Locale.ROOT).split("/")).anyMatch(GENERATED::contains) ? IN_GENERATED : null;
+        }
+        if (folders.stream().anyMatch(GENERATED::contains)) return IN_GENERATED;
+        List<String> words = Arrays.stream(parts).flatMap(p -> Arrays.stream(p.toLowerCase(Locale.ROOT).split("[.-]"))).toList();
+        if (folders.stream().anyMatch(TEST_FOLDERS::contains) || words.stream().anyMatch(TEST_WORDS::contains)) return TEST_SIDE;
+        if (folders.stream().anyMatch(TOOL_FOLDERS::contains) || words.stream().anyMatch(TOOL_WORDS::contains)) {
+            return "a build or tool configuration file";
+        }
+        return null;
     }
 
-    // Check the supplied path components before normalization can remove a link followed by "..".
-    static boolean linkFree(Path absolute) {
+    // A reviewer's file: links in the folders above it are the reviewer's own layout, so they are resolved
+    // as the system does. The returned path has none, and the file itself must not be one.
+    static Path external(Path path, String label) throws IOException {
+        Path absolute = path.toAbsolutePath(), parent = absolute.getParent(), name = absolute.getFileName();
+        if (parent == null || name == null) throw invalid(label + " must be a regular file");
+        Path file = parent.toRealPath().resolve(name.toString());
+        if (Files.isSymbolicLink(file)) throw invalid(label + " must not be a symbolic link");
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
+        return file;
+    }
+
+    // A link inside the repository on the way to a reviewer's file is the project's to aim.
+    static boolean viaRepository(Path absolute, Path repo) throws IOException {
         Path at = absolute.getRoot();
-        if (at == null) return false;
+        if (at == null) return true;
         for (Path part : absolute) {
+            Path parent = at;
             at = at.resolve(part);
-            if (Files.isSymbolicLink(at)) return false;
+            if (Files.isSymbolicLink(at) && parent.toRealPath().startsWith(repo)) return true;
         }
-        return true;
+        return false;
     }
 
-    static Path regular(Path path, String label) throws IOException {
-        Path absolute = path.toAbsolutePath();
-        if (!linkFree(absolute)) throw invalid(label + " must not use symbolic links");
-        if (!Files.isRegularFile(absolute, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
-        return absolute.normalize();
+    // A repository-relative file: links above the base are not the repository's, but one below it could lead out.
+    static Path inside(Path base, String file, String label) throws IOException {
+        Path at = base.toRealPath();
+        for (String part : file.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) throw invalid(label + " must be a plain repository-relative path");
+            at = at.resolve(part);
+            if (Files.isSymbolicLink(at)) throw invalid(label + " must not use symbolic links inside the repository");
+        }
+        if (!Files.isRegularFile(at, LinkOption.NOFOLLOW_LINKS)) throw invalid(label + " must be a regular file");
+        return at;
     }
 
     static String read(Path path, int limit) throws IOException {

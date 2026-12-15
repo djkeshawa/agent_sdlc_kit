@@ -4,6 +4,12 @@
 - Sources: one pager {link v}, HLD {link v}, test design {link v} (approved: yes/no), other LLDs {links}
 - Status: Draft until a tech lead approves it in Jira. Design only: no implementation code.
 
+## Overview for the approver
+
+- Decided by a person: none <!-- or a line each: D-01 {the decision} - "{their words}" ({who}, {date}) -->
+- Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}
+- Still open: none <!-- only a question a person said to leave open, with its default -->
+
 ## 1. Context and scope
 
 What the HLD asks of this team, in two or three sentences. In scope / out of scope.
@@ -107,7 +113,7 @@ Testcontainers / contract / e2e), test data, and which scenarios are covered els
 
 At most three, with why they were not chosen.
 
-## 8. Risks and open questions
+## 8. Risks
 
 ## 9. Work breakdown
 

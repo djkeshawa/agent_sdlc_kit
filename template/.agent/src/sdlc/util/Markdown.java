@@ -13,10 +13,58 @@ public final class Markdown {
     private static final Pattern ITEM = Pattern.compile("^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$");
     private static final Pattern IMAGE = Pattern.compile("^!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)$");
     private static final Set<String> CODE_LANGS = Set.of("java", "javascript", "js", "typescript", "ts", "sql", "xml", "html", "bash", "sh", "shell", "json", "yaml", "yml", "python", "groovy", "kotlin", "css", "text");
+    private static final Pattern COMMENT = Pattern.compile("<!--.*?-->");
+    private static final Pattern CODE_SPAN = Pattern.compile("`[^`]+`");
+    private static final Pattern BARE_MARK = Pattern.compile("\\s*([-*+]|\\d+[.)]|#{1,6})\\s*");
 
     private Markdown() {}
 
     public record Converted(String storage, List<String> images) {}
+
+    /** The draft without the HTML comments that open and close on one line (the hints of a template): a page would show them as text.
+     *  A comment goes whole, backticks in it too. A comment that starts in a code span stays, as does one in a fenced block or over
+     *  several lines. A line that held only comments, or only a list mark or heading mark and comments, goes. A draft without a
+     *  comment comes back as it is. */
+    public static String withoutComments(String md) {
+        if (!md.contains("<!--")) return md;
+        List<String> kept = new ArrayList<>();
+        boolean fenced = false;
+        for (String line : md.split("\n", -1)) {
+            boolean fence = line.trim().startsWith("```");
+            String cut = fenced || fence ? line : withoutComment(line);
+            if (fence) fenced = !fenced;
+            if (cut != null) kept.add(cut);
+        }
+        return String.join("\n", kept);
+    }
+
+    /** Null for a line left with nothing to show. Whether a comment starts in a code span is read from the text before it, by the
+     *  converter's rule for a span. A backtick before a comment that no later backtick on the line closes may open a span that the
+     *  next line of the paragraph closes: then the line stays whole. */
+    private static String withoutComment(String line) {
+        String end = line.endsWith("\r") ? "\r" : "";
+        String text = line.substring(0, line.length() - end.length());
+        StringBuilder sb = new StringBuilder();
+        Matcher code = CODE_SPAN.matcher(text);
+        Matcher comment = COMMENT.matcher(text);
+        int at = 0;
+        for (int open = text.indexOf("<!--"); open >= 0; open = text.indexOf("<!--", at)) {
+            if (code.find(at) && code.start() < open) {
+                sb.append(text, at, code.end());
+                at = code.end();
+            } else if (text.lastIndexOf('`', open) >= at) {
+                return line;
+            } else if (comment.find(open)) {
+                sb.append(text, at, open);
+                at = comment.end();
+            } else {
+                break;
+            }
+        }
+        String s = sb.append(text, at, text.length()).toString();
+        if (s.equals(text)) return line;
+        return s.isBlank() || BARE_MARK.matcher(s).matches() ? null : s.stripTrailing() + end;
+    }
 
     public static Converted toStorage(String md) {
         return toStorage(md, "");

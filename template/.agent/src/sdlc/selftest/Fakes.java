@@ -39,6 +39,15 @@ final class Fakes {
             return out;
         }
         boolean down;
+        final Map<String, String> types = new LinkedHashMap<>();
+        int typeReads;
+        boolean typeDown;
+
+        public String type(String key) {
+            typeReads++;
+            if (typeDown) throw new IllegalStateException("the tracker is down");
+            return types.getOrDefault(key, "Story");
+        }
 
         public List<Comment> comments(String key) {
             if (down) throw new IllegalStateException("the tracker is down");
@@ -74,7 +83,10 @@ final class Fakes {
             pages.put(id, new sdlc.workflow.Wiki.Page(id, p.title(), p.space(), p.version() + 1, p.storage() + append, p.url(), author));
         }
 
-        public sdlc.workflow.Wiki.Page page(String id) { return pages.get(id); }
+        // What a read of a page gives: the page as kept, unless a test changes it on the way (a page edited between two reads).
+        java.util.function.UnaryOperator<sdlc.workflow.Wiki.Page> read = p -> p;
+
+        public sdlc.workflow.Wiki.Page page(String id) { return read.apply(pages.get(id)); }
         boolean attachFails;
         int attachments;
 
@@ -103,6 +115,16 @@ final class Fakes {
 
         private static sdlc.workflow.Wiki.Ref ref(sdlc.workflow.Wiki.Page p) {
             return new sdlc.workflow.Wiki.Ref(p.id(), p.title(), p.space(), String.valueOf(p.version()), p.url());
+        }
+
+        // A story's test design in space QE, with one unit scenario.
+        sdlc.workflow.Wiki.Page testDesign(String story) {
+            return publish("QE", "", story + " - Test scenarios", sdlc.util.Markdown.toStorage("# " + story + "\n\n## Rules\n\n### TS-01 A rule\n\n- Level: unit\n- Given x\n- Then y\n").storage());
+        }
+
+        // The same, approved by a person: what tasks create needs while gates.testDesign is required.
+        void approvedTestDesign(Tracker tracker, String story) {
+            tracker.say(story, sdlc.workflow.Approvals.line(story, "testDesign", testDesign(story)), "qe", false);
         }
     }
 }

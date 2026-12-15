@@ -1577,7 +1577,7 @@ final class Witness {
         if (n.s1() > n.s0()) why = "more skipped";
         else if (!n.off().isEmpty()) why = "off, and " + n.fresh().size() + " fresh, " + n.gone().size() + " gone, " + n.on() + " on";
         else why = "skipped under new names";
-        if (n.s1() > n.s0()) story = ". So more are skipped while as many or more run: it cannot be told whether skipped tests were added, or a test that ran was switched off and another added";
+        if (n.s1() > n.s0()) story = MORE_SKIPPED;
         else if (!n.off().isEmpty()) story = ", and its list of cases changed as well (" + n.fresh().size() + " names it did not report, " + n.gone().size() + " it no longer reports, "
                 + n.on() + " skipped before and run now). It cannot be told whether a test that ran was switched off, or cases changed names, as cases named by their place "
                 + "do when a row is put in or taken out before them";
@@ -1586,6 +1586,15 @@ final class Witness {
         long candidates = n.off().stream().mapToLong(Flip::tests).sum() + freshOff.size();
         answer.add(new Verdict(f, "", Kind.UNKNOWN, counts + skippedNow(n) + story, by, (int) candidates, cover));
         return new Skips(answer, listed, false, List.of(Kind.UNKNOWN + " " + candidates + " " + why + " " + tally(n)));
+    }
+
+    private static final String MORE_SKIPPED = ". So more are skipped while as many or more run: it cannot be told whether skipped tests were added, "
+            + "or a test that ran was switched off and another added";
+
+    // A file's verdict not judged only as it skips more tests after the change than before while as many or more run: every test it counts is skipped
+    // after the change, whether added so or switched off.
+    static boolean onlyMoreSkipped(Verdict v) {
+        return v.kind() == Kind.UNKNOWN && v.name().isEmpty() && v.bare().endsWith(MORE_SKIPPED);
     }
 
     private static String tally(Names n) {

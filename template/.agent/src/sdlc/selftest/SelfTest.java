@@ -14,13 +14,15 @@ public final class SelfTest {
     private SelfTest() {}
 
     public static int run() throws IOException {
-        return run(false);
+        return run(false, false);
     }
 
     /** quick: without the test classes that run `sdlc check` on scratch repositories. They are nine tenths of the time (each run
      *  of the check starts about forty git processes, and they run it some thousand times) and test nothing of the machine that
-     *  the others do not: `setup` runs the quick ones, `selftest` all, `selftest --quick` the quick ones. */
-    public static int run(boolean quick) throws IOException {
+     *  the others do not: `setup` runs the quick ones, `selftest` all, `selftest --quick` the quick ones.
+     *  kitTexts: also the wording of the kit's own texts (AGENTS.md, templates, agents, prompts). Only the kit's own runs ask for it
+     *  (`selftest --kit-texts`, verify/run.sh): in a repository these texts are the team's, free to change. */
+    public static int run(boolean quick, boolean kitTexts) throws IOException {
         Asserts.passed = 0;
         Asserts.failed = 0;
         Path savedRoot = Ctx.root;
@@ -46,9 +48,14 @@ public final class SelfTest {
             YamlTests.run();
             JavaGuardTests.run(tmp);
             NodeGuardTests.run(tmp);
+            SecretShapeTests.run();
             MustPassTests.run(savedRoot);
             TextTests.run();
             WorkflowTests.run(tmp);
+            HintCommentTests.run(kitTexts ? savedRoot : null);
+            OnePageTests.run(tmp);
+            if (kitTexts) OnePageTests.texts(savedRoot);
+            if (!quick) OnePageTests.proof();
             RoundTests.run();
             MultiRepoTests.run(tmp);
             if (!quick) TrustTests.run();
@@ -69,12 +76,16 @@ public final class SelfTest {
             if (!quick) LandedTests.run();
             if (!quick) VitestStartTests.run();
             SettingsTests.run();
+            HookTests.run();
             ConfigApplyTests.run();
+            UpgradeTests.run();
             LineBreakNameTests.run();
             if (!quick) QuotedNameTests.run();
             GitNameTests.run();
+            CliTests.run();
+            OptionsTests.run();
             TimeBudgetTests.run();
-            PromptTests.run(savedRoot);
+            if (kitTexts) PromptTests.run(savedRoot);
             PrWorkflowTests.run(savedRoot);
         } finally {
             Ctx.root = savedRoot;

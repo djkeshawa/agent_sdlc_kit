@@ -42,8 +42,28 @@ public final class Change {
     }
 
     public static Change of(String baseOption) {
+        return of(baseOption, Trusted.eventBase());
+    }
+
+    // Against the project's base branch, SDLC_BASE_BRANCH or else delivery.baseBranch (GITHUB_BASE_REF and CHANGE_TARGET do not count), read only from
+    // refs/remotes/origin: a local branch, also one named origin/<base>, is never the base, and with no such ref here it is a usage error.
+    public static Change ofProjectBase() {
+        return of(null, projectBranch());
+    }
+
+    // The name ofProjectBase gives its base where there is a commit: origin/<branch>.
+    public static String projectBaseName() {
+        return Trusted.shortName("refs/remotes/origin/" + projectBranch());
+    }
+
+    private static String projectBranch() {
+        String person = Trusted.personBase();
+        return person.isEmpty() ? Ctx.cfg.baseBranch() : person;
+    }
+
+    private static Change of(String baseOption, String event) {
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException("sdlc check needs a git repository: " + Ctx.root + " is not one");
-        String[] base = base(baseOption);
+        String[] base = base(baseOption, event);
         String head = snapshot();
         return new Change(base[0], base[1], head, diff(base[0], head));
     }
@@ -78,26 +98,32 @@ public final class Change {
         return new Diff(files, submodules);
     }
 
-    private static String[] base(String option) {
+    private static String[] base(String option, String event) {
         boolean hasHead = Git.refExists("HEAD");
         if (option != null && !option.isBlank()) {
             if (option.startsWith("-") || !Git.refExists(option + "^{commit}")) throw new UsageException("--base " + option + " is not a commit of this repository");
             return new String[] {hasHead ? mergeBase(option) : rev(option), "--base " + option};
         }
         if (!hasHead) return new String[] {emptyTree(), "an empty repository (no commit yet)"};
-        if (Trusted.inCi()) {
-            String ref = Trusted.baseRef();
+        if (!event.isEmpty()) {
+            String ref = "refs/remotes/origin/" + event;
             if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + Trusted.shortName(ref) + " is not in this checkout: fetch it first (git fetch origin)");
             if (!Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD").ok()) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
             return new String[] {mergeBase(ref), Trusted.shortName(ref)};
         }
+        // Full names: a short origin/main resolves first to a local branch of that name.
         List<String> candidates = new ArrayList<>();
-        if (Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"))) candidates.add("origin/" + Ctx.cfg.baseBranch());
-        Proc remoteHead = Proc.run(Ctx.root, "git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD");
+        if (Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"))) candidates.add("refs/remotes/origin/" + Ctx.cfg.baseBranch());
+        Proc remoteHead = Proc.run(Ctx.root, "git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD");
         if (remoteHead.ok() && !remoteHead.out().isBlank()) candidates.add(remoteHead.out().strip());
-        candidates.addAll(List.of("origin/main", "origin/master", "origin/develop", "main", "master", "develop"));
-        for (String c : candidates) if (Git.refExists(c + "^{commit}")) return new String[] {mergeBase(c), c};
+        for (String b : List.of("main", "master", "develop")) candidates.add("refs/remotes/origin/" + b);
+        for (String b : List.of("main", "master", "develop")) candidates.add("refs/heads/" + b);
+        for (String c : candidates) if (Git.refExists(c + "^{commit}")) return new String[] {mergeBase(c), shortName(c)};
         return new String[] {rev("HEAD"), "HEAD (no base branch found: only uncommitted changes are checked)"};
+    }
+
+    private static String shortName(String ref) {
+        return ref.startsWith("refs/heads/") ? ref.substring("refs/heads/".length()) : Trusted.shortName(ref);
     }
 
     private static String mergeBase(String ref) {

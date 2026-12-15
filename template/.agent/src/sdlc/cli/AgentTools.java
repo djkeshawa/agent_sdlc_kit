@@ -21,6 +21,10 @@ import sdlc.util.SafeOut;
 
 public final class AgentTools {
     static final List<String> EVENTS = List.of("PreToolUse:pre-tool-use", "PostToolUse:post-tool-use", "Stop:stop", "SessionStart:session-start");
+    // The hook after a tool use has work only after a tool that changes files or runs a command (PowerShell: Claude Code on Windows;
+    // Codex: Bash, and apply_patch also as Edit or Write). A read tool would only start the tool once more. The guard before a tool
+    // use runs for every tool.
+    static final String CHANGING_TOOLS = "Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit|apply_patch";
 
     record Agent(String name, String description, List<String> tools, String body) {}
 
@@ -32,6 +36,7 @@ public final class AgentTools {
     // A name becomes a file path and a line of front matter: only names like the kit's own pass.
     static final Pattern NAME = Pattern.compile("[a-z][a-z0-9]*(-[a-z0-9]+)*");
     static final int NAME_MAX = 64;
+    static final Set<String> DRAFTERS = Set.of("qe-designer", "designer");
 
     private AgentTools() {}
 
@@ -95,7 +100,7 @@ public final class AgentTools {
         for (String e : EVENTS) {
             String[] p = e.split(":");
             Map<String, Object> entry = new LinkedHashMap<>();
-            if (p[0].endsWith("ToolUse")) entry.put("matcher", "*");
+            if (p[0].endsWith("ToolUse")) entry.put("matcher", p[0].equals("PostToolUse") ? CHANGING_TOOLS : "*");
             entry.put("hooks", List.of(Store.map("type", "command", "command", hookCommand(p[1], tool), "timeout", p[0].equals("Stop") ? 120 : 30)));
             hooks.put(p[0], List.of(entry));
         }
@@ -112,13 +117,22 @@ public final class AgentTools {
             StringBuilder fm = new StringBuilder("---\nname: " + a.name() + "\ndescription: " + yamlString(a.description()) + "\n");
             List<String> mapped = claudeTools(a.tools());
             if (mapped != null) fm.append("tools: ").append(String.join(", ", mapped)).append('\n');
-            plan.text(root.resolve(".claude/agents/" + a.name() + ".md"), fm + "---\n" + generated() + a.body());
+            else {
+                // An agent a command starts must not load that command as a skill: it would start itself again.
+                List<String> deny = new ArrayList<>();
+                if (!a.tools().contains("agent")) deny.add("Task");
+                if (!self(a, prompts).isEmpty()) deny.add("Skill");
+                if (!deny.isEmpty()) fm.append("disallowedTools: ").append(String.join(", ", deny)).append('\n');
+            }
+            plan.text(root.resolve(".claude/agents/" + a.name() + ".md"), fm + "---\n" + generated() + self(a, prompts) + a.body());
         }
         for (Prompt p : prompts) {
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? "The user typed after the command: $ARGUMENTS\n\n" + p.body()
                     : p.agent().equals("orchestrator")
                     ? "You are the orchestrator for: $ARGUMENTS\nFollow `.claude/agents/orchestrator.md` exactly: read that file yourself now, do not start an orchestrator subagent. Start the other agents it names as subagents (Task tool); never edit code yourself.\n"
-                    : "Use the `" + p.agent() + "` subagent for: $ARGUMENTS\nGive it only the key. When it finishes, report its result to the user as it is.\n";
+                    : (before(p.agent()).isEmpty() ? "Use the `" + p.agent() + "` subagent for: $ARGUMENTS\n"
+                    : "Key: $ARGUMENTS\n" + before(p.agent()) + "Going on: use the `" + p.agent() + "` subagent for that key. ")
+                    + "Give it " + given(p.agent(), "the key") + ". When it finishes, report its result to the user as it is.\n";
             plan.text(root.resolve(".claude/commands/" + p.name() + ".md"),
                     "---\ndescription: " + yamlString(p.description()) + "\nargument-hint: " + yamlString(p.argumentHint()) + "\n---\n" + generated() + body);
         }
@@ -170,7 +184,7 @@ public final class AgentTools {
                     + "name = " + tomlString(a.name()) + "\n"
                     + "description = " + tomlString(a.description()) + "\n"
                     + (a.tools().contains("edit") || a.tools().contains("execute") ? "" : "sandbox_mode = \"read-only\"\n")
-                    + "developer_instructions = " + tomlString(a.body()) + "\n";
+                    + "developer_instructions = " + tomlString(self(a, prompts) + a.body()) + "\n";
             plan.text(root.resolve(".codex/agents/" + a.name() + ".toml"), toml);
         }
         Path skills = root.resolve(".agents/skills");
@@ -181,7 +195,8 @@ public final class AgentTools {
             String body = p.agent().equals(OWN_INSTRUCTIONS) ? p.body()
                     : p.agent().equals("orchestrator")
                     ? "You are the orchestrator. Follow the developer_instructions in `.codex/agents/orchestrator.toml` exactly, for the story the user named: read them yourself now, do not start an orchestrator subagent. Start the other agents it names (designer, qe-designer, implementer, reviewer, qa-verifier, ci-fixer) as subagents by name; never edit code yourself.\n"
-                    : "Start the `" + p.agent() + "` agent (`.codex/agents/" + p.agent() + ".toml`) as a subagent with only the key the user named, then report its result as it is.\n";
+                    : before(p.agent()) + (before(p.agent()).isEmpty() ? "Start" : "Going on: start") + " the `" + p.agent() + "` agent (`.codex/agents/" + p.agent() + ".toml`) as a subagent with "
+                    + given(p.agent(), "the key the user named") + ", then report its result as it is.\n";
             plan.text(skills.resolve(p.name()).resolve("SKILL.md"), "---\nname: " + p.name() + "\ndescription: " + yamlString(p.description()
                     + " Use when the user types /" + p.name() + " " + p.argumentHint() + " or asks for this step.") + "\n---\n" + generated() + body);
         }
@@ -317,6 +332,24 @@ public final class AgentTools {
     // TOML takes the escapes of JSON, but not a DEL as it is.
     static String tomlString(String s) {
         return Json.write(s).replace("\u007f", "\\u007f");
+    }
+
+    // A subagent can run the command that starts it, and so start itself again: the agent of a command is told it is that agent.
+    private static String self(Agent a, List<Prompt> prompts) {
+        List<String> commands = prompts.stream().filter(p -> p.agent().equals(a.name())).map(p -> "/" + p.name()).toList();
+        return commands.isEmpty() ? "" : "You are the `" + a.name() + "` agent already: do these steps yourself. Never run " + String.join(" or ", commands)
+                + " and never start another `" + a.name() + "` agent.\n";
+    }
+
+    // The two agents that draft a page for a person's approval get that person's decisions; any other agent, the reviewer above all, only the key.
+    private static String given(String agent, String key) {
+        return DRAFTERS.contains(agent) ? key + " and, word for word, every answer and decision the person gave in this chat about this ticket, a \"your call\" too" : "only " + key;
+    }
+
+    // The designer stops at once without an approved test design: the command checks it before it starts one.
+    private static String before(String agent) {
+        return agent.equals("designer") ? "Before you start the designer, run `java .agent/Sdlc.java approval check <KEY> test-design` for the key the user named. Go on only if its answer starts"
+                + " with `APPROVED:` or `NOT NEEDED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else stop and report the check's answer as it is: it names the next step. Do not start the designer.\n" : "";
     }
 
     private static String generated() {

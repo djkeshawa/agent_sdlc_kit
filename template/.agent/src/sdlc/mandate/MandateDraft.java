@@ -85,6 +85,7 @@ final class MandateDraft {
         }
         out.println("This is a draft. It is not approved.");
         out.println("A person approves it in a terminal, with: sdlc mandate approve " + id);
+        if (Files.isRegularFile(root.resolve(".agent/Sdlc.java"))) out.println("Code edits of a ticket open with task start, not with this approval.");
         return 0;
     }
 

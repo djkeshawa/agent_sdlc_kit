@@ -301,6 +301,72 @@ public final class Check {
         return out;
     }
 
+    private static String proofRunners = "";
+
+    // The runners of the proof below: "" the automatic paths' (Maven, Gradle, Vitest); for the self tests "stand-in", or "fails" for an engine that throws.
+    public static void proofRunners(String how) {
+        proofRunners = how;
+    }
+
+    private static Runnable beforeProof = () -> {};
+
+    // A seam of the self tests: what happens to the files as the proof below starts, before it records the change.
+    public static void beforeProof(Runnable r) {
+        beforeProof = r;
+    }
+
+    private static final java.util.Set<Kind> FAIL_BEFORE = java.util.EnumSet.of(Kind.SENSITIVE, Kind.SENSITIVE_BY_ERROR, Kind.SENSITIVE_ELSEWHERE);
+
+    // What the PR gate of a one-page ticket keeps of the change against the project's base, judged by one run on each side: tests that fail before
+    // it and pass after it, with the test files they were judged in and the id git gives each as it was measured; new tests and tests that were
+    // already there that pass on both sides; other tests (skipped, moved, not passing after it), with the tests of a file not judged only as it skips
+    // more after the change; tests not judged (with the first reason); and test files no runner here runs. An abstract test file counts in the files
+    // that extend it. Prints nothing.
+    public static Map<String, Object> proof(int timeoutSeconds) {
+        String replace = sdlc.util.Proc.ENV.get(NO_REPLACE);
+        // a replace ref of the checkout would show another commit or tree in the place of the base, and of every object read after it
+        sdlc.util.Proc.ENV.put(NO_REPLACE, "1");
+        try {
+            return measure(timeoutSeconds);
+        } finally {
+            if (replace == null) sdlc.util.Proc.ENV.remove(NO_REPLACE);
+            else sdlc.util.Proc.ENV.put(NO_REPLACE, replace);
+        }
+    }
+
+    private static final String NO_REPLACE = "GIT_NO_REPLACE_OBJECTS";
+
+    private static Map<String, Object> measure(int timeoutSeconds) {
+        if (proofRunners.equals("fails")) throw new IllegalStateException("planted");
+        List<Runner> runners = proofRunners.equals("stand-in") ? List.of(new SelfTestRunner()) : Runners.all();
+        beforeProof.run();
+        Change change = Change.ofProjectBase();
+        Witness.Result w = Witness.run(change, runners, 1, timeoutSeconds);
+        long skipped = w.verdicts().stream().filter(Witness::onlyMoreSkipped).mapToLong(Verdict::tests).sum();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("base", change.baseName);
+        out.put("failBefore", w.count(Kind.SENSITIVE) + w.count(Kind.SENSITIVE_BY_ERROR) + w.count(Kind.SENSITIVE_ELSEWHERE));
+        Map<String, String> files = new java.util.TreeMap<>();
+        for (Verdict v : w.verdicts()) if (FAIL_BEFORE.contains(v.kind())) files.computeIfAbsent(v.file(), f -> blob(change.head, f));
+        out.put("proofFiles", files);
+        out.put("passBoth", w.count(Kind.PASSES_ON_BOTH));
+        out.put("passBothOld", w.count(Kind.EXISTING_PASSES_ON_BOTH));
+        out.put("other", w.count(Kind.FAILS_AFTER) + w.count(Kind.OLD_FAILS_AFTER) + w.count(Kind.NOT_RUN_NOW) + w.count(Kind.SKIPPED) + w.count(Kind.EXISTING_SKIPPED)
+                + w.count(Kind.MOVED) + skipped);
+        out.put("unclear", w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE) - skipped);
+        out.put("why", w.verdicts().stream().filter(v -> (v.kind() == Kind.UNKNOWN || v.kind() == Kind.UNSTABLE) && !Witness.onlyMoreSkipped(v))
+                .map(v -> v.file() + ": " + v.bare()).findFirst().orElse(""));
+        out.put("noRunner", List.copyOf(w.unsupported()));
+        return out;
+    }
+
+    // The id git gives a file of the measured tree: what `git hash-object` gives that file in the checkout while it is unchanged.
+    private static String blob(String tree, String path) {
+        sdlc.util.Proc p = sdlc.util.Proc.run(sdlc.core.Ctx.root, "git", "rev-parse", "-q", "--verify", tree + ":" + path);
+        if (!p.ok() || p.out().isBlank()) throw new UsageException("cannot read " + path + " as verify measured it (git rev-parse): " + p.err().strip());
+        return p.out().strip();
+    }
+
     public static void order(int how) {
         SelfTestRunner.order = how;
     }

@@ -14,6 +14,7 @@ import sdlc.cli.Analyse;
 import sdlc.cli.GitHooks;
 import sdlc.cli.HookFormat;
 import sdlc.cli.Hooks;
+import sdlc.cli.Options;
 import sdlc.cli.Repos;
 import sdlc.cli.Setup;
 import sdlc.cli.Status;
@@ -70,7 +71,8 @@ public final class Main {
 
             Set up the team workflow
             setup                                one-time per clone: git hooks, ignores, MCP config, self test
-            doctor | selftest | config check     check tools and connections | built-in tests | validate sdlc.yml
+            doctor | config check                check tools and connections | validate sdlc.yml
+            selftest [--quick] [--kit-texts]     built-in tests (--quick: the fast ones; --kit-texts: only for the kit's own runs)
             config apply                         write agent models into .github/agents, regenerate .vscode/mcp.json
             upgrade --from <kit> [--version V] [--check]   pin this repo's kit to a version (a human runs it)
             analyse                              collect repository facts for /analyse
@@ -95,8 +97,8 @@ public final class Main {
             check --landed [--records DIR] [--since COMMIT] [--max N] [--out FILE]   in CI: each commit that landed on the base branch, against the records of verdicts
 
             Work with Jira and Confluence
-            jira get <KEY> [--comments N] | jira search "<JQL>" | jira comment <KEY> --file F | --text T
-            jira transitions <KEY> | jira transition <KEY> "<Status>" | jira link <KEY> <URL>
+            jira get <KEY> [--comments N] | jira search "<JQL>" [--max N] | jira comment <KEY> --file F | --text T
+            jira transitions <KEY> | jira transition <KEY> "<Status>" | jira link <KEY> <URL> [--title T]
             confluence get <PAGE_ID> [--storage]  (--storage: raw page markup)
 
             Plan local reviewer evidence
@@ -232,6 +234,7 @@ public final class Main {
         String c0 = a[0];
         String c1 = a.length > 1 ? a[1] : "";
         Map<String, String> opt = Checks.options(a, 1);
+        Options.check(a);
         if (c0.equals("check")) {
             boolean strict = false;
             for (int i = 1; i < a.length; i++) {
@@ -248,10 +251,10 @@ public final class Main {
         return switch (c0) {
             case "hook" -> Hooks.run(c1, stdin, hookFormat(a), w.sync);
             case "git-hook" -> GitHooks.run(c1, Arrays.copyOfRange(a, 2, a.length), stdin);
-            case "setup" -> Setup.setup(Main::selfTest);
+            case "setup" -> a.length == 1 ? Setup.setup(Main::selfTest) : refuse("setup");
             case "upgrade" -> Upgrade.run(opt.getOrDefault("from", ""), opt.getOrDefault("version", ""), opt.containsKey("check"));
             case "doctor" -> Setup.doctor(w.issues, w.wiki);
-            case "selftest" -> SelfTest.run(opt.containsKey("quick"));
+            case "selftest" -> SelfTest.run(opt.containsKey("quick"), opt.containsKey("kit-texts"));
             case "config" -> c1.equals("apply") ? Setup.configApply() : Setup.configCheck();
             case "status" -> Status.run();
             case "analyse", "analyze" -> Analyse.facts();
@@ -266,11 +269,16 @@ public final class Main {
             };
             case "approval" -> w.approvals.cli(c1, need(a, 2, "KEY"), Approvals.fromCli(need(a, 3, "test-design|lld|solution")));
             case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
-            case "repos" -> Repos.sync();
+            case "repos" -> c1.equals("sync") ? Repos.sync() : refuse("repos sync");
             case "tasks" -> c1.equals("create") ? w.tasks.create(need(a, 2, "STORY")) : w.tasks.list(pos(a, 2));
-            case "task" -> c1.equals("start") ? w.tasks.start(need(a, 2, "TASK")) : w.tasks.finish();
-            case "review" -> Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt));
-            case "qa" -> Loops.recordQa(a.length > 2 && !a[2].startsWith("--") ? a[2] : "", file(opt));
+            case "task" -> switch (c1) {
+                case "start" -> w.tasks.start(need(a, 2, "TASK"));
+                case "finish" -> w.tasks.finish();
+                case "help" -> help("task", "tasks");
+                default -> refuse("task start <TASK> | task finish | task help");
+            };
+            case "review" -> c1.equals("record") ? Loops.recordReview(need(a, 2, "TASK or STORY"), file(opt)) : refuse("review record <TASK|STORY> --file <report> | review help");
+            case "qa" -> c1.equals("record") ? Loops.recordQa(pos(a, 2), file(opt)) : refuse("qa record [<STORY>] --file <report>");
             case "ci" -> switch (c1) {
                 case "wait" -> Ci.waitFor(w.issues, opt);
                 case "failures" -> Ci.failures(w.issues, opt);
@@ -342,7 +350,7 @@ public final class Main {
 
     private static int selfTest() {
         try {
-            return SelfTest.run(true);
+            return SelfTest.run(true, false);
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
@@ -351,6 +359,17 @@ public final class Main {
     private static int usage() {
         System.err.println(USAGE);
         return 3;
+    }
+
+    // A word the command does not know changes nothing: one line of usage, exit 3.
+    private static int refuse(String forms) {
+        throw new UsageException("usage: java .agent/Sdlc.java " + forms);
+    }
+
+    private static int help(String... commands) {
+        List<String> words = List.of(commands);
+        USAGE.lines().filter(l -> words.contains(l.strip().split(" ")[0])).forEach(System.out::println);
+        return 0;
     }
 
     private static String need(String[] a, int i, String what) {

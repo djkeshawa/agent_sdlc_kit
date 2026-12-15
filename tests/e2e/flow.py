@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 TEMPLATE, WORK, PORT = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
@@ -155,6 +156,35 @@ for old, new in [("url: https://yourcompany.atlassian.net\n", "url: %s\n" % base
 yml += "\nbuild:\n  verify: sh build.sh\n"
 (PROJ / ".agent/sdlc.yml").write_text(yml)
 
+# A team may reword its own AGENTS.md, templates and agents: the self tests of its repository do not check their wording (only the
+# kit's own run does, with --kit-texts). Both runs and setup (which runs the quick ones), in a copy of the template, side by side with
+# the flow; the result is checked at the end.
+OWN = WORK / "own-texts"
+shutil.copytree(TEMPLATE, OWN, ignore=shutil.ignore_patterns(".build"))
+for rel, old, new in [("AGENTS.md", "takes this flow. A bug takes it small", "follows this flow. A bug follows it in small"),
+                      (".agent/templates/lld.md", "## Overview for the approver", "## Summary for the approver"),
+                      (".github/agents/designer.agent.md", "If the draft file exists, go on from it.", "If the draft file exists, continue it.")]:
+    text = (OWN / rel).read_text()
+    assert old in text, (rel, old)
+    (OWN / rel).write_text(text.replace(old, new))
+
+
+def own_texts():
+    subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=OWN, check=True)
+    return [subprocess.run(["java", ".agent/Sdlc.java"] + args, cwd=OWN, capture_output=True, text=True, timeout=3600)
+            for args in (["selftest", "--quick"], ["selftest"], ["setup"])]
+
+
+OWN_RUNS = ThreadPoolExecutor(max_workers=1).submit(own_texts)
+
+# a word setup does not take changes nothing (the self tests cannot try it: setup runs them)
+code, out = run("java", ".agent/Sdlc.java", "setup", "help", timeout=1800)
+check("setup help runs no setup: one line of usage, exit 3", code == 3 and out.strip().splitlines()[-1:] == ["usage: java .agent/Sdlc.java setup"]
+      and git("config", "core.hooksPath")[1].strip() != ".githooks", out)
+# an option selftest does not read runs no self test: before the check it ran all of them, for minutes
+code, out = sdlc("selftest", "--bogus")
+check("selftest --bogus runs no self test: one line that names its options, exit 3", code == 3 and "SELFTEST" not in out
+      and out.strip().splitlines()[-1:] == ["--bogus is not an option of `selftest`, so nothing ran. Its options: --quick, --kit-texts."], out)
 # setup runs the self tests, which take more than ten minutes on a slow runner
 code, out = run("java", ".agent/Sdlc.java", "setup", timeout=1800)
 SELFTEST_OUT = out  # setup runs the quick suite, including the Vitest reporter
@@ -197,6 +227,12 @@ check("docs pull: story, epic (parent chain), one pager, HLD, other team's LLD",
       and any(n.startswith("onePager-") for n in names) and any(n.startswith("hld-") for n in names) and any(n.startswith("lld-other-") for n in names), out + str(names))
 
 td = """# PAY-100 Refunds - Test scenarios
+
+## Overview for the approver
+
+- Decided by a person: D-01 the window counts calendar days - "calendar days" (QE lead, 2026-12-01)
+- Assumed by the agent: A-01 day 30 is inside the window, e.g. paid 30 days ago is refunded; not chosen: day 30 refused
+- Still open: none
 
 ## Requirements
 
@@ -246,6 +282,9 @@ st = state()
 td_page = next((pid for pid, p in st["pages"].items() if p["title"] == "PAY-100 - Test scenarios"), None)
 check("test design published to Confluence (QE space)", code == 0 and td_page and st["pages"][td_page]["space"] == "QE", out)
 check("mind map image attached", any(a["file"] == "mindmap.png" for a in st["attachments"]), json.dumps(st["attachments"]))
+mind = re.search(r"mindmap\n(.*?)\]\]>", st["pages"][td_page]["storage"], re.S) if td_page else None
+check("the approver's overview is on the page and no area of the mind map", mind is not None and "Refund window" in mind.group(1) and "Overview" not in mind.group(1)
+      and "Overview for the approver" in st["pages"][td_page]["storage"], st["pages"][td_page]["storage"] if td_page else out)
 check("draft image pointing at local.env NOT uploaded", not any("local.env" in a["file"] for a in st["attachments"]) and "not uploading" in out, out)
 check("bot comment with the approval line on PAY-100", any("SDLC-APPROVED PAY-100 test-design" in c["body"] for c in st["comments"].get("PAY-100", [])))
 
@@ -265,6 +304,12 @@ code, out = sdlc("approval", "check", "PAY-100", "test-design")
 check("QE lead approval counts", code == 0 and "APPROVED" in out, out)
 
 lld = """# PAY-100 - LLD - payments
+
+## Overview for the approver
+
+- Decided by a person: none
+- Assumed by the agent: A-01 the policy is its own class, e.g. RefundWindowPolicy; not chosen: a check inside the controller
+- Still open: none
 
 ## 9. Work breakdown
 
@@ -317,6 +362,12 @@ lline = sdlc("approval", "line", "PAY-100", "lld")[1].strip().splitlines()[-1]
 admin("/__admin/comment", {"key": "PAY-100", "body": lline, "accountId": "tech-lead-1", "name": "Tech Lead"})
 code, out = sdlc("approval", "check", "PAY-100", "lld")
 check("four eyes: approval of someone else's version counts", code == 0, out)
+admin("/__admin/edit", {"id": td_page, "append": "<p>late edit of the test design</p>", "author": "dev-1"})
+code, out = sdlc("tasks", "create", "PAY-100")
+check("tasks create refused while the test design is not approved, with the line its approver posts", code != 0 and "Test design of PAY-100 is NOT approved" in out
+      and "SDLC-APPROVED PAY-100 test-design " in out and not any(v["type"] == "Sub-task" for v in state()["issues"].values()), out)
+line = sdlc("approval", "line", "PAY-100", "test-design")[1].strip().splitlines()[-1]
+admin("/__admin/comment", {"key": "PAY-100", "body": line, "accountId": "qe-lead-1", "name": "QE Lead"})
 
 code, out = sdlc("tasks", "create", "PAY-100")
 st = state()
@@ -340,6 +391,16 @@ check("time budget: status shows the time used and left", code == 0 and TIME.sea
 code, out = run("sh", ".agent/bin/sdlc", "hook", "session-start", "--for", "claude", inp="{}")
 check("time budget: the session-start hook gives the agent the time used and left",
       code == 0 and any(TIME.search(json.loads(ln)["hookSpecificOutput"]["additionalContext"]) for ln in out.splitlines() if ln.startswith("{")), out)
+git("switch", "-q", "-c", "bugfix/PAY-200-other")
+d, why = hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/payments/refund/policy/RefundPolicy.java")})
+check("on another ticket's branch the task is not active: an edit in its scope is refused", d == "deny" and "no active task on branch `bugfix/PAY-200-other`" in why and "tasks list <KEY>" in why, why)
+code, out = sdlc("status")
+check("status on another ticket's branch: no active task, the story stays", code == 0 and "Story: PAY-100" in out
+      and "Story PAY-100: its task PAY-101 belongs to branch feature/PAY-100-refunds; this branch has no active task (code edits blocked)."
+      " To go on with it: git switch feature/PAY-100-refunds." in out, out)
+git("switch", "-q", "feature/PAY-100-refunds")
+check("back on the story's branch the task is active again",
+      hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/payments/refund/policy/RefundPolicy.java")})[0] == "allow")
 check("edit outside the task scope refused", hook("create_file", {"filePath": str(PROJ / "src/main/java/com/acme/payments/refund/api/X.java")})[0] == "deny")
 check("edit of a guardrail file refused", hook("replace_string_in_file", {"filePath": str(PROJ / ".agent/sdlc.yml")})[0] == "deny")
 check("shell write outside scope refused", bash("echo x > src/main/java/com/acme/payments/App.java")[0] == "deny")
@@ -424,6 +485,10 @@ check("pre-commit refuses a secret", code != 0 and "ecret" in out, out)
 (PROJ / P / "Keys.java").unlink()
 code, out = commit("feat(PAY-101): add refund window policy")
 check("good commit passes the hooks", code == 0, out)
+code, out = sdlc("check-pr", "--title", "Refund window")
+check("check-pr says what is wrong with a title without a key and with scenarios not linked yet", code != 0
+      and "FAIL  PR title 'Refund window' names no Jira issue of [PAY]: put the issue key in the title" in out
+      and "FAIL  Test scenarios of PAY-100's tasks do not link to an existing test: [TS-01: no row, TS-03: no row]. Fix the links in docs/test-links/PAY-100.md" in out, out)
 
 
 def review(task, verdict, extra="", commit_sha=None):
@@ -507,6 +572,10 @@ out = hook("run_in_terminal", {"command": 'gh pr create --base develop --title "
 st = state()
 check("after gh pr create: story and tasks In Review, PR linked in Jira", all(st["issues"][k]["status"] == "In Review" for k in ("PAY-100", T1, T2))
       and any(link["key"] == "PAY-100" for link in st["links"]), out + json.dumps({k: st["issues"][k]["status"] for k in ("PAY-100", T1, T2)}))
+check("after gh pr create: the hook names the open PR and each ticket it moved", "Pull request #1 is open. Jira: " in out
+      and all(k + " -> In Review" in out for k in ("PAY-100", T1, T2)) and "linked PR #1" in out, out)
+out = hook("run_in_terminal", {"command": 'gh pr create --base develop --title "PAY-100: Refunds for paid orders"'}, event="post-tool-use")
+check("gh pr create again: the hook says Jira was already up to date", "Pull request #1 is open. Jira was already up to date." in out and "->" not in out, out)
 
 admin("/__admin/ci", {"round": 1})
 code, out = sdlc("ci", "wait", "--pr", "1")
@@ -562,6 +631,8 @@ check("an sdlc.yml that is not valid: the guard refuses with exit 2, and names t
 write(".agent/sdlc.yml", RULES)
 check("the valid sdlc.yml put back: status runs again", sdlc("status")[0] == 0)
 
+exec((HERE / "bugroute.py").read_text())
+
 exec((HERE / "vitest.py").read_text())
 
 exec((HERE / "multi.py").read_text())
@@ -569,6 +640,11 @@ exec((HERE / "multi.py").read_text())
 exec((HERE / "prreport.py").read_text())
 
 exec((HERE / "prworkflow.py").read_text())
+
+for name, r in zip(("selftest --quick", "selftest", "setup"), OWN_RUNS.result(), strict=True):
+    out = r.stdout + r.stderr
+    check("a team's own wording of AGENTS.md, the LLD template and the designer passes %s in its repository" % name,
+          r.returncode == 0 and "\nSELFTEST PASSED" in "\n" + out, out[-1500:])
 
 passed = sum(1 for _, ok in RESULTS if ok)
 print("\n%d/%d checks passed" % (passed, len(RESULTS)))

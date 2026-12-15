@@ -1,7 +1,27 @@
 # 4. Daily workflow: one story from ticket to merge
 
 This follows a real run of the kit (story `PAY-9` "Refunds for paid orders", two tasks).
-Replace the keys with yours. `sdlc` below means `java .agent/Sdlc.java`.
+Replace the keys with yours. `sdlc` below means `java .agent/Sdlc.java`. A bug or a task that
+changes code takes the same flow, small: the test design is the scenario that fails today plus
+what must stay true, and the LLD is one task.
+
+**A bug on the one-page route.** With `gates.onePage: [Bug]` (the template's setting, see
+[docs/03](03-configuration.md)) a ticket whose Jira type is Bug skips the test design:
+`sdlc approval check KEY test-design` answers `NOT NEEDED:` and names `.agent/templates/bugfix.md`.
+`/design KEY` writes that one page (the cause, the scenario that fails today with its expected
+result, what must stay true, one task), asks its open questions before the first publish, and
+publishes it as the ticket's LLD. A tech lead approves it, and that is the ticket's only approval:
+no QE approval, and no QA round from test design scenarios. The person reads one short page in
+place of two. The page must be the bug's own (an LLD of its parent does not count) and hold exactly
+one task; with two or more the test design is needed as for a story. In place of the QE approval,
+`verify` runs the change's tests before and after it, against the base branch as fetched from
+origin, and the pull request gate wants one that fails before the fix and passes after it. That
+test must still be there, unchanged, when the pull request is made, and measured against the base the
+gate would measure against then; else run `verify` again. A test
+that passes on both sides is no proof, new or old, and neither is a change with no test: the gate
+refuses. Where a test could not be judged or no runner here runs a test file, `status` and
+`check-pr` print a WARN line, the agent copies it into the pull request's body, and a person checks
+the test. To switch the route off, set `onePage: []`.
 
 ## Before you start
 
@@ -40,8 +60,10 @@ sdlc approval check PAY-9 test-design
 
 ## 2. Developer: the LLD
 
-`/design PAY-9`. The designer agent pulls the sources again (now with the approved test
-design), reads other teams' LLDs and repositories, `docs/agent/project-profile.md` and the code,
+`/design PAY-9`. While the test design is not approved (and `gates.testDesign` is not `optional`
+or `off`), it stops and reports the answer of `approval check` as it is: that answer names the next
+step (draft the test design, or the line the approver posts). Else the designer agent pulls the sources
+again (now with the approved test design), reads other teams' LLDs and repositories, `docs/agent/project-profile.md` and the code,
 and writes `.sdlc/PAY-9/drafts/lld.md` from `.agent/templates/lld.md`. Section 9 is the work
 breakdown the tool turns into Jira sub-tasks:
 
@@ -79,8 +101,15 @@ until the new version is approved and `sdlc tasks create` runs again.
 An approval covers one version of a page. To keep a second approval short, the tool publishes
 nothing when the draft did not change, and the comment for a new version names the version that
 was approved before and links Confluence's own comparison with it, so the approver reads only
-what changed. The agents ask open questions that would change a result or a contract before
-they publish, so the first version to approve is the final one.
+what changed. The agents ask all open questions of a draft in one batch before they publish,
+each with the default the draft uses, so the first version to approve is the final one. "Your
+call" keeps that default. The page's "Overview for the approver" lists what a person decided
+(their words), what the agent assumed, and what is still open. A `<!-- ... -->` hint of a template
+is a note for the writer: `docs publish` leaves a hint on one line off the page, backticks in it
+too, and a line that held only a hint (`- <!-- add more lines -->`) goes with it. It keeps
+anything inside code, and keeps a line whole when a backtick before the hint opens a code span
+that nothing on that line closes: that span may end on the next line, so take such a hint out by
+hand.
 
 ## 3. Developer: deliver the story
 

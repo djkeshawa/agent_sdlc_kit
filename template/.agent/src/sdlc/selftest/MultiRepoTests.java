@@ -453,6 +453,7 @@ final class MultiRepoTests {
         w.docs.publish(payStory, "lld", lld);
         String lldPage = wiki.byTitle("DEV", payStory + " - LLD - pay").id();
         tracker.say(payStory, Approvals.line(payStory, "lld", wiki.page(lldPage)), "lead", false);
+        wiki.approvedTestDesign(tracker, payStory);
         check("lanes: an LLD from an old slice is refused", w.tasks.create(payStory) == 1 && String.join("\n", said.err).contains("solutionSlice is '000000000000'"));
         Store.writeText(lld, lldText("patch", s.sliceHash("payments-service")));
         w.docs.publish(payStory, "lld", lld);
@@ -483,6 +484,7 @@ final class MultiRepoTests {
         Store.writeText(tmp.resolve(".sdlc/PROJ-60/drafts/lld.md"), lldText("patch", "").replace("src/main/java/com/acme/refund/**", "api/openapi.yaml"));
         w.docs.publish("PROJ-60", "lld", tmp.resolve(".sdlc/PROJ-60/drafts/lld.md"));
         tracker.say("PROJ-60", Approvals.line("PROJ-60", "lld", wiki.page(wiki.byTitle("DEV", "PROJ-60 - LLD - pay").id())), "lead", false);
+        wiki.approvedTestDesign(tracker, "PROJ-60");
         check("lanes: a patch whose task edits a contract file is refused", w.tasks.create("PROJ-60") == 1 && String.join("\n", said.err).contains("may edit contract file api/openapi.yaml"));
         said.out.clear();
         check("lanes: classify names the floor and why", Lanes.classify(w, "PROJ-60") == 0 && String.join("\n", said.out).contains("Lowest lane for PROJ-60: component"));

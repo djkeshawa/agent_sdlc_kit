@@ -89,9 +89,10 @@ It sets `git config core.hooksPath .githooks`, adds `.sdlc/`, `.agent/local.env`
 `.agent/.build/` to `.gitignore`, sets line endings in `.gitattributes`, creates
 `.agent/local.env` from the example, writes the agent models and `.vscode/mcp.json` from
 `sdlc.yml`, creates `docs/agent/lessons.md` when it is missing (step 7), and runs the quick self test, some seconds (it must end with `SELFTEST PASSED`; `java .agent/Sdlc.java selftest`
-runs all of them, in some minutes: they add the tests of `sdlc check`). Run it again any time;
-it only adds what is missing. **Every developer runs it once after cloning** (git hooks are not
-cloned).
+runs all of them, in some minutes: they add the tests of `sdlc check`). The agent models and
+`mcp.json` come from `sdlc.yml` as it is before step 3; the `config apply` at the end of step 3
+writes them again from your values. Run setup again any time; it only adds what is missing.
+**Every developer runs it once after cloning** (git hooks are not cloned).
 
 ## Step 3. Fill in `.agent/sdlc.yml`
 
@@ -102,6 +103,7 @@ every setting and its default. The minimum:
 | --- | --- | --- |
 | `stack` | `java-maven`, `java-gradle` or `node` | your build. `sdlc check` does not read it: it runs each test with the build of the nearest build file above it ([docs/09](09-check.md#which-tests-it-can-run)) |
 | `project.name`, `project.team` | `payments-service`, `payments` | `{team}` goes into your LLD's title |
+| `tools` | the coding agents your team uses: `[copilot]` (the default), or `[copilot, claude, codex]` | Claude Code and Codex get their setup only when they are listed here (step 8.6) |
 | `jira.deployment`, `jira.url` | `cloud` + `https://yourcompany.atlassian.net`, or `datacenter` + your URL | the browser address bar |
 | `jira.projectKeys` | `[PAY]` | the prefix of your issue keys |
 | `jira.statuses.*` | the exact names of your In Progress / In Review / Done statuses | open an issue, click the status button |
@@ -114,7 +116,7 @@ every setting and its default. The minimum:
 | `gates.botAccounts` | the account id of the bot user whose token the tool uses | the author of the `[sdlc-bot]` comments, once you have published something |
 | `delivery.baseBranch` | `develop` (or `main`) | |
 
-Choose your agents under `tools` (step 8.6), then validate and regenerate their settings.
+Then validate the file and regenerate the agents' settings.
 
 ```bash
 java .agent/Sdlc.java config check
@@ -209,7 +211,10 @@ java .agent/Sdlc.java doctor
 ```
 
 Every line must say `OK` (the project profile line turns OK after step 7). A `FAIL` line says
-what to fix; [docs/07](07-troubleshooting.md) has the common ones. Example:
+what to fix; [docs/07](07-troubleshooting.md) has the common ones. Without the GitHub CLI, or
+when it is not logged in, the line `gh (GitHub CLI) logged in` says `FAIL`: then the pull request
+steps do not work (`gh pr create`, `ci status` and `ci wait`, and the Jira moves that follow the
+pull request); the rest of the flow does. Example:
 
 ```
 OK    Java 21
@@ -234,8 +239,10 @@ git switch -c chore/PAY-1-project-profile origin/develop
 
 Then run `/analyse PAY-1` in Copilot Chat (VS Code), Claude Code or Codex. The analyst writes
 `docs/agent/project-profile.md`: your stack, structure, the patterns to follow (each with
-evidence files) and what not to copy. It commits the profile on this branch
-(`docs(PAY-1): project profile`). Review it like any PR; agents follow it before the generic
+evidence files) and what not to copy. When the repository has no `catalog-info.yaml`, it also
+drafts one as `docs/agent/catalog-info.draft.yaml`. It commits the profile, and that draft if it
+wrote one, on this branch (`docs(PAY-1): project profile`) and does not push. You push the branch (`git push -u origin HEAD`)
+and open the pull request to `develop`. Review it like any PR; agents follow it before the generic
 skills.
 
 Merge this pull request **before the first story**. `/feature` cuts each story branch from

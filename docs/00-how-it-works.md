@@ -45,7 +45,8 @@ story -> epic), so an HLD titled with the epic key is found for every story of t
 
 /feature PAY-100             orchestrator (never edits code)
    git switch -c feature/PAY-100-refunds origin/develop
-   sdlc tasks create PAY-100   -> Jira sub-tasks PAY-101, PAY-102 (refused if the LLD is not approved)
+   sdlc tasks create PAY-100   -> Jira sub-tasks PAY-101, PAY-102 (refused if the LLD is not approved, or the
+                                  test design while gates.testDesign is required)
    per task, in dependency order:
       sdlc task start PAY-101  -> agents may now edit ONLY this task's paths; Jira -> In Progress
       implementer: failing test -> code -> green; links TS in docs/test-links; sdlc verify; commit
@@ -111,7 +112,8 @@ and the skills in their formats (`tools` in `sdlc.yml`, [docs/02 step 8](02-setu
 
 `/mandate ID` starts no other agent. The agent you chat with drafts the mandate of one change in
 `docs/mandates/ID.json`, then stops; a person approves it in a terminal
-([10. Mandates](10-mandate.md)).
+([10. Mandates](10-mandate.md)). It is no step of the ticket flow and opens no code edit: an agent
+runs it only when a person asks for a mandate.
 
 Tip: give the **reviewer a different model family** than the implementer (`agents.reviewer.model`
 in `sdlc.yml`, then `java .agent/Sdlc.java config apply`). Different models miss different things.
@@ -120,7 +122,7 @@ in `sdlc.yml`, then `java .agent/Sdlc.java config apply`). Different models miss
 
 | Layer | Runs | Catches | Can be skipped by |
 | --- | --- | --- | --- |
-| 1. **Agent hooks**: Copilot `.github/hooks/guardrails.json`, Claude Code `.claude/settings.json`, Codex `.codex/hooks.json` -> the same tool | before and after every agent tool call, at session start, and when the agent wants to stop | dangerous commands, edits outside the task (by edit tools **and** shell writes), edits to guardrail files, reading secrets, MCP writes, skipped checks, the PR gate, unreviewed pushes, finishing without a passing build | an IDE without hook support, or someone switching hooks off |
+| 1. **Agent hooks**: Copilot `.github/hooks/guardrails.json`, Claude Code `.claude/settings.json`, Codex `.codex/hooks.json` -> the same tool | before every agent tool call, after each edit or command (Copilot: after every tool call), at session start, and when the agent wants to stop | dangerous commands, edits outside the task (by edit tools **and** shell writes), edits to guardrail files, reading secrets, MCP writes, skipped checks, the PR gate, unreviewed pushes, finishing without a passing build | an IDE without hook support, or someone switching hooks off |
 | 2. **Git hooks** (`.githooks/`) | every `git commit` / `git push`, for humans and agents | commits on protected branches, branch names, commit messages, secrets, the usual ways of writing a disabled test (a text check), big files, tags, pushes of unverified builds, changed code outside the tasks' paths | `--no-verify` (agents are refused it by layer 1) |
 | 3. **Your CI** (Jenkins + SonarQube; optionally `sdlc check-pr` as a stage) | every PR | the build and every test, coverage and the Sonar quality gate; with the `check-pr` stage also branch, commit and secret rules, and a text check for the usual ways of writing a disabled test | the build and the gate: nothing, if branch protection requires them. The disabled-test text check: a switch written so that it does not read as one (it is a helper; `sdlc check` in the pipeline shows a test that no longer runs) |
 | 4. **GitHub branch protection + CODEOWNERS** | merge | merging without green CI or human approval; guardrail changes without a tech lead | org admins only |

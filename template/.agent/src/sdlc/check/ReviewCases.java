@@ -13,30 +13,15 @@ import sdlc.core.UsageException;
 final class ReviewCases {
     private ReviewCases() {}
 
-    private static final String USAGE = "Use cases minimum|maximum|split|quota N with a decimal integer.";
+    private static final String USAGE = "Use cases minimum|maximum N with a decimal integer, or cases rank FIELD:ORDER ...";
 
     static int run(String[] args, PrintStream out) {
         if (args.length >= 2 && args[1].equals("rank")) return rank(args, out);
-        if (args.length != 3 || !args[2].matches("-?[0-9]{1,19}")) throw new UsageException(USAGE);
+        if (args.length != 3 || !List.of("minimum", "maximum").contains(args[1])
+                || !args[2].matches("-?[0-9]{1,19}")) throw new UsageException(USAGE);
         BigInteger n = new BigInteger(args[2]);
         if (n.bitLength() > 63) throw new UsageException("Use a signed 64-bit value.");
-        switch (args[1]) {
-            case "minimum", "maximum" -> threshold(out, n, args[1].equals("minimum"));
-            case "split" -> {
-                if (n.signum() < 0) throw new UsageException("Use a nonnegative budget.");
-                out.println("Split whole units in the ratio 1 to 2 by largest remainder, without caps.");
-                out.println("Budget | First | Second");
-                for (int i = 0; i < 3; i++) split(out, n.add(BigInteger.valueOf(i)));
-                BigInteger large = BigInteger.ONE.shiftLeft(53).add(BigInteger.ONE);
-                if (n.compareTo(large) > 0 || n.add(BigInteger.TWO).compareTo(large) < 0) split(out, large);
-                out.println("Also try equal weights with one unit. Reverse the priority to test the tie rule.");
-            }
-            case "quota" -> {
-                if (n.signum() < 1) throw new UsageException("Use a positive quota.");
-                quota(out, n);
-            }
-            default -> throw new UsageException(USAGE);
-        }
+        threshold(out, n, args[1].equals("minimum"));
         out.println("Review these examples against the requirement. No tests ran.");
         return 0;
     }
@@ -110,27 +95,5 @@ final class ReviewCases {
             String result = (minimum ? i >= 0 : i <= 0) ? "accept" : "reject";
             out.println(v + " | " + (v.bitLength() > 63 ? "outside signed 64-bit range" : result));
         }
-    }
-
-    private static void split(PrintStream out, BigInteger value) {
-        if (value.bitLength() > 63) return;
-        BigInteger first = value.add(BigInteger.ONE).divide(BigInteger.valueOf(3));
-        out.println(value + " | " + first + " | " + value.subtract(first));
-    }
-
-    private static void quota(PrintStream out, BigInteger n) {
-        out.println("Per-account quota " + n + ". One window, one refund per ID, retries replay the original decision.");
-        out.println("Step | Account | Action | Expected | Remaining for this account");
-        out.println("1 | A | charge x " + n + " | accept | 0");
-        out.println("2 | B | charge x " + n + " | accept | 0");
-        out.println("3 | A | charge y 1 | reject | 0");
-        out.println("4 | A | cancel x | accept | " + n);
-        out.println("5 | A | retry x | accept | " + n);
-        out.println("6 | A | cancel x again | reject | " + n);
-        out.println("7 | B | charge z 1 | reject | 0");
-        out.println("For expiring credits, interleave two accounts and spend across two original grants.");
-        out.println("If the contract supports partial reversal, check its slice order before and at expiry.");
-        out.println("Retry the partial request, vary its payload, then reverse the remainder and spend the restored units.");
-        out.println("Check a denied oversized reversal leaves the remainder and available credit unchanged.");
     }
 }

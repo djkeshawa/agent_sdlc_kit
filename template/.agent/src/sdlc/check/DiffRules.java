@@ -25,13 +25,24 @@ public final class DiffRules {
     private static final Pattern CONFIG_FILE = Pattern.compile("(?i).*\\.(properties|ya?ml|xml|json|conf|cfg|ini|env|sh|ps1|bat|cmd|tf|tfvars|groovy|toml)$|(^|.*/)Jenkinsfile$");
     private static final List<Pattern> TOKENS = List.of(
             Pattern.compile("AKIA[0-9A-Z]{16}"),
+            Pattern.compile("\\bASIA[A-Z2-7]{16}\\b"),
             Pattern.compile("-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY"),
             Pattern.compile("gh[pousr]_[A-Za-z0-9]{36,}"),
             Pattern.compile("github_pat_[A-Za-z0-9_]{40,}"),
+            Pattern.compile("\\bglpat-[A-Za-z0-9_-]{20,}"),
             Pattern.compile("xox[abprs]-[A-Za-z0-9-]{10,}"),
+            Pattern.compile("\\bxapp-[0-9]-[A-Z0-9]{6,}-[0-9]{6,}-[a-f0-9]{32,}"),
+            Pattern.compile("hooks\\.slack\\.com/services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{20,}"),
+            Pattern.compile("\\b[rs]k_(?:live|test)_(?=[A-Za-z]*[0-9])[0-9A-Za-z]{24,}"),
+            Pattern.compile("\\bSG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"),
+            Pattern.compile("\\bSK[0-9a-f]{32}\\b"),
+            Pattern.compile("\\bsk-(?:proj|svcacct|admin)-(?=[a-z0-9_-]*[A-Z])[A-Za-z0-9_-]{40,}|\\bsk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}\\b"),
+            Pattern.compile("\\bsk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{40,}"),
             Pattern.compile("ATATT3[A-Za-z0-9_\\-=]{20,}"),
             Pattern.compile("\\bsq[pua]_[a-f0-9]{40}\\b"),
             Pattern.compile("AIza[0-9A-Za-z_\\-]{35}"),
+            Pattern.compile("\\bGOCSPX-[A-Za-z0-9_-]{28}(?![A-Za-z0-9_-])"),
+            Pattern.compile("AccountKey=[A-Za-z0-9+/]{86}=="),
             Pattern.compile("npm_[A-Za-z0-9]{36}"),
             Pattern.compile("(?i)jdbc:[a-z]+://[^\\s]*password=[^&\\s;$]{4,}"));
 

@@ -57,6 +57,8 @@ The verifier reads the external files before the build starts. It adds them to a
 copy of the candidate and runs them once using the project's test runners. They cannot supply
 before/after evidence or replace an existing file. The directory must be separate from the
 repository, contain only regular supported tests and their directories, and have no links.
+The directory itself must not be a link, and the way to it must not pass a link inside the
+repository. A link in a folder above it (`/tmp` on macOS, a `~/work` link to another disk) is fine.
 The limits are 1,024 entries and 10 MB of content. Use normal test names. An empty directory,
 unsupported file or collision is a usage error. An acceptance failure, missing result, skipped
 test or retry prevents a passing decision. The acceptance result never clears an earlier failure.
@@ -98,18 +100,26 @@ the whole-file runner. It rejects all named selections, including `"whole file"`
 Requirement IDs start with an uppercase letter and use
 uppercase letters, digits and hyphen-delimited parts, up to 48 characters.
 
-The verifier snapshots both inputs before the project's tests start. It rejects links,
-unknown or duplicate keys, unsupported versions, unloaded files and unsafe paths. Plans are
+The verifier snapshots both inputs before the project's tests start. It rejects a plan file
+that is a link or that really lies in the repository (also when a link leads there), unknown or duplicate keys, unsupported versions, unloaded files and unsafe paths. Plans are
 limited to 64 KiB and 32 requirements. A requirement reports PASS, FAIL or INCOMPLETE from
 observed candidate results. Skips, retries, ambiguous or missing results cannot pass. All
 acceptance files still run and any original finding still applies.
 
 - A known fault replaces one exact UTF-8 literal in a regular project source in a fresh checkout
   from the candidate snapshot. It requires exactly one match. The path must use letters, digits,
-  underscores, periods, slashes or hyphens, with no hidden or traversal components. Java sources
+  underscores, periods, slashes or hyphens, with no hidden or traversal components and no link
+  below the root of the checkout (a link above it does not count). Java sources
   must be under `src/main/java/`. For a root standalone Java reviewer test, a root Java
   source is also allowed. JavaScript and TypeScript source extensions are supported.
-  Test, test support, dependency, generated, configuration and build paths are excluded. Source
+  Tests and test helpers (as the check and the runners name them) are excluded, and so are
+  `module-info.java` and `package-info.java`. Below `src/main/java/` any package or class name
+  counts (`config/Limits.java`, `Latest.java`, `AppConfig.java`); dependency and generated
+  folders (`node_modules`, `target`, `build`, `dist`, ...) before it do not. A JavaScript or
+  TypeScript file is excluded in such a folder, in `scripts/` or `config/`, and when a whole
+  dot- or dash-separated word of its path names a test or a tool (`x.test.js`, `jest.config.js`,
+  `vite.config.ts`, `jest-setup.ts`, `gulpfile.js`); `latest.js` and `rebuild.js` count.
+  The refusal says which rule it met. Source
   files are limited to 1 MB and each literal to 4,096 characters. Use a trusted reviewer plan.
   A **DETECTED** result requires an assertion failure in a selected case that previously passed,
   with unchanged case identities and no unrelated failure in the rerun. **SURVIVED** means the
@@ -152,7 +162,7 @@ so `--strict-review` cannot be combined with `--mandate`.
 Run these from the project root with `java .agent/Sdlc.java` or `java -jar /path/to/sdlc-pilot.jar`.
 
 ```text
-cases rank time:min cost:min hops:min id:lex-asc
+cases rank price:min rating:max id:lex-asc
 review complexity src/shipping.js
 review faults src/shipping.js
 review plan-diff ../before.json ../after.json
@@ -165,15 +175,15 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
   or ASCII prefix boundaries. `min`/`asc` and `max`/`desc` are numeric aliases.
   Use `lex-asc` or `lex-desc` for case-sensitive ASCII text. The `Z` vs `a` pair
   exposes a reversed order after case folding. The `A` vs `a` pair exposes a false tie.
-  Test both input orders with earlier priorities tied. `cases quota N` includes prompts for
-  interleaved expiry and partial reversals. Translate the examples into the approved contract.
+  Test both input orders with earlier priorities tied. Translate the examples into the
+  approved contract.
 - **Complexity** scans one explicitly selected plain Java or JavaScript production file up
   to 256 KiB. It gives line locations for up to 20 nested or repeated braced loop, sort and common
   collection-scan hints. In JavaScript with division, regex or templates, it labels independent
   line hints as best-effort and skips ambiguous spans. Check the calls and bounds, then exercise increasing sizes,
   dense input, ties and late matches. The hints do not infer complexity or measure time.
 - **Faults** prints a JSON array of possible `knownFault` objects. The source must be
-  regular and accessed through link-free repository-relative paths. The helper omits comments,
+  regular, with a repository-relative path that passes no link below the repository root. The helper omits comments,
   strings and any operator with multiple raw matches. It declines ambiguous lexical forms,
   including Java Unicode escapes and JavaScript regex/division or templates. Review each
   substitute for the actual logic and paste a confirmed object into your external plan.
@@ -189,31 +199,6 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
   environment with comparable runner commands and fixtures. The verifier times only the
   candidate in the existing three-run check. Use dedicated performance validation for
   production performance claims.
-
-### Exercise an ordinal tie-breaker in JavaScript
-
-For a routing API that returns the selected route, save this as `routes.test.cjs`
-alongside `routes.cjs`, which exports `selectRoute(routes, { idOrder })`. The route
-contract minimizes time, cost and hops before considering the ID. Run
-`node routes.test.cjs` from the project root.
-
-```js
-const assert = require('node:assert/strict');
-const { selectRoute } = require('./routes.cjs');
-
-for (const [upper, lower] of [['Z', 'a'], ['A', 'a']]) {
-  const a = { id: upper, time: 30, cost: 100, hops: 2 };
-  const b = { ...a, id: lower };
-  for (const routes of [[a, b], [b, a]]) {
-    assert.equal(selectRoute([...routes], { idOrder: 'asc' }).id, upper);
-    assert.equal(selectRoute([...routes], { idOrder: 'desc' }).id, lower);
-  }
-}
-```
-
-For an ordinal ASCII contract, use the original strings without locale comparison or
-case folding. A team can put these assertions in an [independent reviewer suite](#independent-acceptance-tests)
-and use a [strict reviewer plan](#strict-reviewer-evidence) to replay a known case-folding fault.
 
 ### Faster replay
 

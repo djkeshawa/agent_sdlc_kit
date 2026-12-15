@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
@@ -119,11 +120,19 @@ public final class Tasks {
     }
 
     public int create(String story) {
-        if (!w.approvals.gate(story, "lld")) return 1;
-        Docs.Doc lld = w.docs.own(story, "lld");
+        Approvals.Route route = w.approvals.route(story);
+        if (!route.note().isEmpty()) w.console.err(route.note());
+        if (route.onePage()) w.console.out(story + " is a " + route.type() + ": it takes the one-page route (gates.onePage), so no test design is needed.");
+        boolean testDesign = route.onePage() || !Ctx.cfg.str("gates.testDesign", "required").equals("required") || w.approvals.gate(story, "testDesign");
+        if (!w.approvals.gate(story, "lld") || !testDesign) return 1;
+        Docs.Doc lld = w.docs.own(story, "lld", !route.listed());
         if (lld == null) throw new UsageException("no LLD found for " + story);
         Wiki.Page page = w.wiki.page(lld.id());
         List<Map<String, Object>> tasks = parseStorage(page.storage());
+        if (route.onePage() && tasks.size() != 1) {
+            w.console.err("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
+            return 1;
+        }
         String lane = "";
         if (Lanes.enabled()) {
             Map<String, Object> block = blockStorage(page.storage());
@@ -143,7 +152,8 @@ public final class Tasks {
         Map<String, Object> state = Work.state(story);
         if (!lane.isEmpty()) state.put("lane", lane);
         state.put("lld", Store.map("key", lld.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
-        state.put("qaScenarios", qaScenarios(story));
+        state.put("route", route.onePage() ? "one-page" : "full");
+        state.put("qaScenarios", route.onePage() ? List.of() : qaScenarios(story));
         Map<String, String> existing = new LinkedHashMap<>();
         boolean subtasks = Ctx.cfg.bool("delivery.createSubtasks", true);
         if (subtasks) {
@@ -206,8 +216,18 @@ public final class Tasks {
         String story = storyOf(taskKey);
         if (story == null) throw new UsageException(taskKey + " is not a task of any story here. Run: java .agent/Sdlc.java tasks create <STORY>");
         String branch = Git.branch();
-        if (Ctx.cfg.isProtectedBranch(branch) || !branch.contains(story)) {
-            w.console.err("Switch to the story's branch first (its name must contain " + story + "):\n  git switch -c feature/" + story + "-short-name origin/" + Ctx.cfg.baseBranch());
+        if (!BranchRule.compiles()) {
+            w.console.err(BranchRule.broken());
+            return 1;
+        }
+        if (Ctx.cfg.isProtectedBranch(branch) || !names(branch, story)) {
+            List<String> names = BranchRule.names(story);
+            w.console.err(names.isEmpty() ? "Switch to the story's branch first. Its name contains " + story + " and matches git.branchPattern " + BranchRule.pattern() + "."
+                    : "Switch to the story's branch first. Its name contains " + story + ", like " + BranchRule.forms(story) + ":\n  git switch -c " + names.get(0) + " origin/" + Ctx.cfg.baseBranch());
+            return 1;
+        }
+        if (!BranchRule.ok(branch)) {
+            w.console.err(BranchRule.problem(branch));
             return 1;
         }
         Map<String, Object> state = Work.state(story);
@@ -289,6 +309,11 @@ public final class Tasks {
         return few.isEmpty() ? "" : "WARNING: " + String.join(", ", few) + " (loops.review.min): review it again before the pull request, which needs them.";
     }
 
+    // The story's own key in the branch's name, not a longer key that holds it: PAY-10 is in feature/PAY-10-x, not in feature/PAY-100-x.
+    static boolean names(String branch, String story) {
+        return Pattern.compile("(?<![A-Za-z0-9])" + Pattern.quote(story) + "(?![0-9])").matcher(branch).find();
+    }
+
     static String storyOf(String taskKey) {
         String cur = Work.currentStory();
         if (!cur.isEmpty() && Work.tasks(Work.state(cur)).containsKey(taskKey)) return cur;
@@ -304,8 +329,10 @@ public final class Tasks {
 
     public int finish() {
         Map<String, Object> c = Work.current();
+        String task = Work.str(c.get("task"));
+        if (task.isBlank()) throw new UsageException("No task is active, so task finish has nothing to close. Start one with: java .agent/Sdlc.java task start <TASK>");
         Work.setCurrent(String.valueOf(c.getOrDefault("story", "")), "");
-        w.console.out("Task " + c.getOrDefault("task", "(none)") + " closed locally; code edits need a started task again.");
+        w.console.out("Task " + task + " closed locally; code edits need a started task again.");
         timeLine(Work.str(c.get("story")));
         return 0;
     }
@@ -313,6 +340,10 @@ public final class Tasks {
     public int list(String story) {
         if (story.isBlank()) story = Work.currentStory();
         if (story.isBlank()) throw new UsageException("usage: sdlc tasks list <STORY>");
+        if (Work.tasks(Work.state(story)).isEmpty()) {
+            w.console.out(story + " has no tasks yet. Next: java .agent/Sdlc.java tasks create " + story + " (it needs the approved LLD).");
+            return 0;
+        }
         for (String line : Gates.summary(story)) w.console.out(line);
         timeLine(story);
         return 0;

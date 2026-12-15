@@ -4,6 +4,12 @@
 - Sources: one pager {link + version}, HLD {link + version}, repository at commit {sha}
 - Author: QE (drafted by the qe-designer agent) - status: Draft until approved in Jira
 
+## Overview for the approver
+
+- Decided by a person: none <!-- or a line each: D-01 {the decision} - "{their words}" ({who}, {date}) -->
+- Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}
+- Still open: none <!-- only a question a person said to leave open, with its default -->
+
 ## Scope
 
 What this test design covers and what it does not (performance is tested in the performance
@@ -43,6 +49,16 @@ environment; list it under "Out of scope" with a pointer if the one pager states
 - When a refund is requested
 - Then 409 with error code REFUND_WINDOW_CLOSED; nothing is stored
 
+### TS-04 Refund over 1000 EUR waits for a second approval
+
+- Requirements: R-02
+- Level: integration
+- Priority: P1
+- Type: boundary
+- Given an order paid 3 days ago, amount 1000.01 EUR
+- When the customer requests a full refund
+- Then the refund is stored with status AWAITING_APPROVAL and no money moves until a second person approves
+
 ## Security
 
 ### TS-03 Another customer's order cannot be refunded
@@ -60,14 +76,8 @@ environment; list it under "Out of scope" with a pointer if the one pager states
 | Requirement | Scenarios |
 | --- | --- |
 | R-01 | TS-01, TS-02, TS-03 |
-| R-02 | (gap - see open questions) |
+| R-02 | TS-04 |
 
 ## Out of scope
 
 - Performance (perf environment)
-
-## Assumptions
-
-## Open questions
-
-1. R-02: who is the second approver? Suggested: a finance role from the HLD.

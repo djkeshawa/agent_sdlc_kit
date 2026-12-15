@@ -2,6 +2,7 @@ package sdlc.cli;
 
 import java.util.Map;
 
+import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Work;
@@ -14,11 +15,15 @@ public final class Status {
 
     static String text() {
         StringBuilder sb = new StringBuilder();
-        String branch = Git.branch();
+        String branch = Git.branch(), story = Work.currentStory();
         sb.append("Branch: ").append(branch.isEmpty() ? "(detached)" : branch);
-        if (Ctx.cfg.isProtectedBranch(branch)) sb.append(" (PROTECTED - create a feature branch before editing)");
+        if (Ctx.cfg.isProtectedBranch(branch) && !BranchRule.compiles()) sb.append(" (PROTECTED - no branch is allowed until a person fixes git.branchPattern)");
+        else if (Ctx.cfg.isProtectedBranch(branch)) {
+            String forms = BranchRule.formsFor(story);
+            sb.append(" (PROTECTED - before editing, create a branch ").append(forms.isEmpty() ? "that matches git.branchPattern " + BranchRule.pattern() : "named like " + forms).append(')');
+        }
+        if (!BranchRule.compiles()) sb.append('\n').append(BranchRule.broken());
         sb.append("\nStack: ").append(Ctx.cfg.stack());
-        String story = Work.currentStory();
         if (story.isEmpty()) {
             sb.append("\nStory: none. Code edits are blocked until a task is started (java .agent/Sdlc.java task start <TASK>).");
             return sb.toString();
@@ -27,7 +32,13 @@ public final class Status {
         String time = sdlc.workflow.TimeBudget.of(Ctx.cfg, story, Work.state(story), java.time.Instant.now()).line();
         if (!time.isEmpty()) sb.append('\n').append(time);
         Work.Task t = Work.currentTask();
-        if (t == null) sb.append("\nActive task: none (code edits blocked)");
+        String elsewhere = Work.savedOnOtherBranch(), task = Work.str(Work.current().get("task"));
+        // git switch takes a local branch, or one of origin's, which it then makes local; a branch deleted after its merge is neither.
+        boolean there = !elsewhere.isEmpty() && (Git.refExists("refs/heads/" + elsewhere) || Git.refExists("refs/remotes/origin/" + elsewhere));
+        if (t == null && !elsewhere.isEmpty()) sb.append("\nStory ").append(story).append(task.isEmpty() ? "" : ": its task " + task).append(" belongs to branch ")
+                .append(elsewhere).append(there ? "" : ", which is gone (neither here nor on origin)").append("; this branch has no active task (code edits blocked). ")
+                .append(there ? "To go on with it: git switch " + elsewhere + "." : "To see what is left of the story: java .agent/Sdlc.java tasks list " + story + ".");
+        else if (t == null) sb.append("\nActive task: none (code edits blocked)");
         else sb.append("\nActive task: ").append(t.key()).append(" [").append(t.id()).append("] ").append(t.title()).append("\nScope: ").append(String.join(", ", t.scope()));
         Map<String, Object> state = Work.state(story);
         if (state.get("lld") instanceof Map<?, ?> lld) sb.append("\nLLD: v").append(Json.str(lld, "version")).append(" ").append(lld.get("url"));
@@ -42,6 +53,8 @@ public final class Status {
         if (!story.isEmpty()) {
             var problems = Gates.prProblems(story, null);
             System.out.println(problems.isEmpty() ? "PR gate: READY" : "PR gate: not ready\n  - " + String.join("\n  - ", problems));
+            String warning = Verify.proof(story).warning();
+            if (warning != null) System.out.println("WARN  " + warning);
         }
         return 0;
     }

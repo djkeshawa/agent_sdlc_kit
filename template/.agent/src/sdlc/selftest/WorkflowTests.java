@@ -57,6 +57,16 @@ final class WorkflowTests {
             check("offline: the tool's own comment is no approval", !w.approvals.check("PROJ-7", "lld").approved());
             check("offline: tasks refused before approval", w.tasks.create("PROJ-7") == 1 && tracker.created.isEmpty());
             check("offline: the refusal says what is missing", String.join("\n", said.err).contains("is NOT approved"));
+            check("offline: with gates.testDesign required the refusal names the test design and the LLD",
+                    String.join("\n", said.err).contains("Test design of PROJ-7 is NOT approved") && String.join("\n", said.err).contains("LLD of PROJ-7 is NOT approved"));
+            Config required = Ctx.cfg;
+            for (String mode : java.util.List.of("optional", "off")) {
+                Ctx.cfg = Config.parse(rules + "  testDesign: " + mode + "\n");
+                said.err.clear();
+                check("offline: with gates.testDesign " + mode + " tasks create does not ask for the test design", w.tasks.create("PROJ-7") == 1 && tracker.created.isEmpty()
+                        && !String.join("\n", said.err).contains("Test design") && String.join("\n", said.err).contains("LLD of PROJ-7 is NOT approved"));
+            }
+            Ctx.cfg = required;
             // An approval covers one version of a page, so the tool makes no version nobody needs, and says what changed since the approved one.
             check("republish: the same draft again makes no new version and no new comment", w.docs.publish("PROJ-7", "lld", draft) == 0
                     && wiki.page(page).version() == 1 && tracker.comments.get("PROJ-7").size() == 1 && String.join("\n", said.out).contains("LLD v1 is unchanged"));
@@ -142,6 +152,12 @@ final class WorkflowTests {
             wiki.edit(page, "<p>edit by someone else</p>", "dev");
             tracker.say("PROJ-7", Approvals.line("PROJ-7", "lld", wiki.page(page)), "lead", false);
             check("offline: approval of someone else's version counts", w.approvals.check("PROJ-7", "lld").approved());
+            sdlc.workflow.Wiki.Page testDesign = wiki.testDesign("PROJ-7");
+            said.err.clear();
+            check("offline: with an approved LLD, tasks refused while the test design is not approved, with the line its approver posts",
+                    w.tasks.create("PROJ-7") == 1 && tracker.created.isEmpty() && String.join("\n", said.err).contains("Test design of PROJ-7 is NOT approved")
+                    && String.join("\n", said.err).contains(Approvals.line("PROJ-7", "testDesign", testDesign)));
+            tracker.say("PROJ-7", Approvals.line("PROJ-7", "testDesign", testDesign), "qe", false);
             check("offline: sub-tasks created from the approved LLD", w.tasks.create("PROJ-7") == 0 && tracker.created.size() == 2
                     && tracker.created.get(0).summary().equals("[T1] Refund policy"));
             check("offline: creating tasks again adds nothing", w.tasks.create("PROJ-7") == 0 && tracker.created.size() == 2);

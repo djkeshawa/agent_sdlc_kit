@@ -102,6 +102,11 @@ public final class Jira implements IssueTracker {
         return out;
     }
 
+    @Override
+    public String type(String key) {
+        return Json.str(issue(key, "issuetype"), "fields.issuetype.name");
+    }
+
     private String status(String key) {
         return Json.str(issue(key, "status"), "fields.status.name");
     }

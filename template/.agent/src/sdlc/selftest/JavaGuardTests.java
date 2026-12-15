@@ -12,10 +12,12 @@ import static sdlc.selftest.Asserts.throwsUsage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.Work;
 import sdlc.guard.Decision;
@@ -406,6 +408,280 @@ final class JavaGuardTests {
         expect("PATH question does not hide a refusal", shell("PATH=/tmp/bin:$PATH cat .agent/local.env"), Decision.Kind.DENY);
         expect("proxy by variable asks", shell("HTTPS_PROXY=http://127.0.0.1:8888 java .agent/Sdlc.java status"), Decision.Kind.ASK);
 
+        // What a copy writes is its last operand or the folder an option names: not a redirect, an option, an input file or a comment.
+        expect("copy onto a guardrail file", shell("cp pom.xml .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect("the same with its errors thrown away", shell("cp pom.xml .agent/sdlc.yml 2>/dev/null"), Decision.Kind.DENY);
+        expect("the same with its output thrown away", shell("cp pom.xml .claude/settings.json > /dev/null"), Decision.Kind.DENY);
+        expect("the same with both thrown away", shell("cp pom.xml .agent/sdlc.yml &> /dev/null"), Decision.Kind.DENY);
+        expect("the same with an input file after it", shell("cp pom.xml .agent/sdlc.yml < /dev/null"), Decision.Kind.DENY);
+        expect("the same with a here string after it", shell("cp pom.xml .agent/sdlc.yml <<< x"), Decision.Kind.DENY);
+        expect("the same with an option after it", shell("cp pom.xml .agent/sdlc.yml -v"), Decision.Kind.DENY);
+        expect("the same with a comment after it", shell("cp pom.xml .agent/sdlc.yml # keep a copy"), Decision.Kind.DENY);
+        expect("the same with a word that only looks like a comment", shell("cp pom.xml .agent/sdlc.yml \"#note\""), Decision.Kind.DENY);
+        expect("the same with the target named again as an input file", shell("cp pom.xml .agent/sdlc.yml < .agent/sdlc.yml 3< README.md"), Decision.Kind.DENY);
+        expect("copy into the folder -t names", shell("cp -t .agent docs/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder -t names, in a group of options", shell("cp -vt .agent docs/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder --target-directory= names", shell("cp --target-directory=.agent docs/sdlc.yml"), Decision.Kind.DENY);
+        expect("install onto a guardrail file", shell("install -m 644 pom.xml .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder --target= names", shell("cp --target=.agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder --tar names", shell("cp --tar .agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the folder --t names", shell("cp --t .agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("move into the folder --t= names", shell("mv --t=.agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("install into the folder --target= names", shell("install --target=.agent /tmp/x/sdlc.yml"), Decision.Kind.DENY);
+        expect("copy into the hooks folder --target-dir= names", shell("cp --target-dir=.githooks /tmp/x/pre-commit"), Decision.Kind.DENY);
+        expect("link into the repository root named by --target=", shell("ln -sf --target=. /tmp/x/AGENTS.md"), Decision.Kind.DENY);
+        expect("copy into a folder of the home folder named by --target=", shell("cp --target=" + System.getProperty("user.home") + "/x pom.xml"), Decision.Kind.DENY);
+        expectInTemp("another long option of cp is no target", shell("cp --preserve=timestamps docs/a.md /tmp/a.copy.md"), Decision.Kind.ALLOW);
+        expect("a guardrail file copied in by its name, into the repository's root", shell("cp /tmp/x/AGENTS.md ."), Decision.Kind.DENY);
+        expect("the same with a move", shell("mv /tmp/x/AGENTS.md ./"), Decision.Kind.DENY);
+        expect("the same with the folder named by -t", shell("cp -t . /tmp/x/AGENTS.md"), Decision.Kind.DENY);
+        expect("the same among several files", shell("cp /tmp/x/a.md /tmp/x/AGENTS.md ."), Decision.Kind.DENY);
+        expectInTemp("a copy into the temp folder itself", shell("cp docs/a.md /tmp/"), Decision.Kind.ALLOW);
+        expectInTemp("a copy into the temp folder named by -t", shell("cp -t /tmp docs/a.md"), Decision.Kind.ALLOW);
+        // A file to write that a variable names which the line does not set: the function's $1, a name from outside.
+        expect("a function writes the file its first word names", shell("w() { echo x > \"$1\"; }; w .agent/sdlc.yml"), Decision.Kind.ASK);
+        expect("a function copies onto the file its first word names", shell("c() { cp docs/a.md \"$1\"; }; c AGENTS.md"), Decision.Kind.ASK);
+        expect("a function writes all its words with tee", shell("f() { tee \"$@\" < docs/a.md; }; f AGENTS.md"), Decision.Kind.ASK);
+        expect("a redirect into a name the line does not set", shell("echo x > \"$TARGET_FILE\""), Decision.Kind.ASK);
+        expect("a function that only reads the file its first word names", shell("show() { echo \"== $1\"; cat \"$1\"; }; show docs/a.md"), Decision.Kind.ALLOW);
+        expectInTemp("a file name the line sets is known", shell("F=/tmp/out.log; echo x > \"$F\""), Decision.Kind.ALLOW);
+        expect("the shell's own number in a temp file name", shell("echo x > /tmp/out.$$"), Decision.Kind.ALLOW);
+        expectInTemp("a name a function sets with local is known", shell("t() { local out=/tmp/lt.log; echo x > $out; tail $out; }; t"), Decision.Kind.ALLOW);
+        expect("a name set behind then is known, so the guardrail file is seen", shell("if true; then D=.agent; echo x > $D/sdlc.yml; fi"), Decision.Kind.DENY);
+        expect("the script of sed -i is no file", shell("r() { sed -i \"$2\" /tmp/x/Bill.java; }; r a 's/a/b/'"), Decision.Kind.ALLOW);
+        expect("the file of sed -i named by the function's word", shell("w() { sed -i 's/a/b/' \"$1\"; }; w AGENTS.md"), Decision.Kind.ASK);
+        expectInTemp("a copy of a file a loop reads into a temp folder", shell("while read -r f; do cp \"$f\" /tmp/backup/; done < docs/a.md"), Decision.Kind.ALLOW);
+        expect("a copy of a file a loop reads into the repository's root", shell("while read -r f; do cp \"/tmp/x/$f\" .; done < docs/a.md"), Decision.Kind.ASK);
+        expect("the question never stands in place of a refusal", shell("w() { rm -rf \"$HOME/$1\"; }; w x"), Decision.Kind.DENY);
+        // Code piped or typed into an interpreter is inline code, like python3 -c.
+        expect("code piped into python3", shell("echo 'print(1)' | python3"), Decision.Kind.ASK);
+        expect("code piped into node from a heredoc", shell("cat <<'EOF' | node\nconsole.log(1)\nEOF"), Decision.Kind.ASK);
+        expect("a module run on piped text is no inline code", shell("cat docs/a.json | python3 -m json.tool"), Decision.Kind.ALLOW);
+        expect("move onto a guardrail file with its errors thrown away", shell("mv docs/a.md .agent/sdlc.yml 2>/dev/null"), Decision.Kind.DENY);
+        expect(">| writes the file", shell("echo x >| .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect(">& with a file writes the file", shell("echo x >& .agent/sdlc.yml"), Decision.Kind.DENY);
+        expect("2>&1 and >&2 write no file", shell("echo x 2>&1 >&2"), Decision.Kind.ALLOW);
+
+        // A command behind a shell keyword is checked like any other.
+        expect("sudo behind then", shell("if true; then sudo ls; fi"), Decision.Kind.DENY);
+        expect("sudo behind if", shell("if sudo ls; then echo y; fi"), Decision.Kind.DENY);
+        expect("sudo behind elif", shell("if [ -f x ]; then :; elif sudo ls; then :; fi"), Decision.Kind.DENY);
+        expect("sudo behind else", shell("if [ -f x ]; then :; else sudo ls; fi"), Decision.Kind.DENY);
+        expect("sudo in braces", shell("{ sudo ls; }"), Decision.Kind.DENY);
+        expect("sudo behind !", shell("! sudo ls"), Decision.Kind.DENY);
+        expect("sudo in a function", shell("f() { sudo ls; }; f"), Decision.Kind.DENY);
+        expect("sudo in a function with the keyword", shell("function f { sudo ls; }; f"), Decision.Kind.DENY);
+        expect("sudo behind coproc", shell("coproc sudo ls"), Decision.Kind.DENY);
+        expect("sudo in a coproc with a name", shell("coproc N { sudo ls; }"), Decision.Kind.DENY);
+        expect("a delete of / in a loop", shell("for f in a; do rm -rf /; done"), Decision.Kind.DENY);
+        expect("curl in a while loop asks", shell("while true; do curl http://example.org/x; done"), Decision.Kind.ASK);
+        expect("curl behind until asks", shell("until curl -s http://example.org/x; do sleep 1; done"), Decision.Kind.ASK);
+        expect("a secret read in braces", shell("{ cat .agent/local.env; } 2>/dev/null"), Decision.Kind.DENY);
+        expect("an if around ordinary commands", shell("if [ -d target ]; then echo built; else echo none; fi"), Decision.Kind.ALLOW);
+        expect("do, then and else as plain text", shell("echo do then else"), Decision.Kind.ALLOW);
+
+        // A loop over plain words is read once for each word, as the shell runs it.
+        expect("a loop over named files", shell("for f in a b; do echo \"== $f\"; cat docs/$f.md; done"), Decision.Kind.ALLOW);
+        expect("a loop on several lines", shell("for f in a b\ndo\n  cat docs/$f.md\ndone"), Decision.Kind.ALLOW);
+        expect("a loop in a loop", shell("for a in x y; do for b in 1 2; do cat docs/${a}$b.md; done; done"), Decision.Kind.ALLOW);
+        expect("the loop's value after the loop", shell("for f in a b; do cat docs/$f.md; done; cat docs/$f.txt"), Decision.Kind.ALLOW);
+        expect("a loop whose word names the secret", shell("for f in local.env; do cat .agent/$f; done"), Decision.Kind.DENY);
+        expect("a loop one of whose words names the secret", shell("for f in a local.env; do cat \".agent/$f\"; done"), Decision.Kind.DENY);
+        expect("a loop whose word is the program", shell("for c in sudo; do $c ls; done"), Decision.Kind.DENY);
+        expect("a loop whose word is the option", shell("for o in --force; do git push $o origin feature/PROJ-1-demo; done"), Decision.Kind.DENY);
+        expect("a loop whose word is the subcommand", shell("for c in approve; do java .agent/Sdlc.java mandate $c m1; done"), Decision.Kind.DENY);
+        expect("a loop over a variable's words asks", shell("for f in $LIST; do cat docs/$f.md; done"), Decision.Kind.ASK);
+        expect("a loop over a glob is read as its pattern", shell("for f in docs/*; do cat $f.bak; done"), Decision.Kind.ALLOW);
+        expectInTemp("a loop over a glob that writes a temp file each", shell("for f in docs/*.md; do cp \"$f\" \"/tmp/bak/$f.bak\"; done"), Decision.Kind.ALLOW);
+        expect("a loop over a glob of guardrail files that writes each", shell("for f in .agent/*.yml; do echo x >> \"$f\"; done"), Decision.Kind.DENY);
+        expect("a loop over a word with a blank asks", shell("for f in a\\ b; do cat docs/$f; done"), Decision.Kind.ASK);
+        expect("a loop variable read again inside asks", shell("for f in a; do read f < README.md; cat .agent/$f; done"), Decision.Kind.ASK);
+        expect("a loop variable counted inside asks", shell("for f in 1 2; do ((f++)); cat .agent/x$f; done"), Decision.Kind.ASK);
+        expect("a loop variable taken away inside asks", shell("for f in a; do unset f; cat .agent/$f; done"), Decision.Kind.ASK);
+        check("a loop variable set by printf -v is not followed", shell("for f in a; do printf -v f %s local.env; cat .agent/$f; done").kind() != Decision.Kind.ALLOW);
+        check("a loop with IFS changed is not followed", shell("for f in docs:.agent/local.env; do IFS=:; cat $f; done").kind() != Decision.Kind.ALLOW);
+        expect("a loop with eval is not followed", shell("for f in a; do eval f=b; cat docs/$f.md; done"), Decision.Kind.ASK);
+        expect("two loops over the same name are not followed", shell("for f in a; do for f in b; do cat docs/$f.md; done; done"), Decision.Kind.ASK);
+        expect("a loop with too many passes asks", shell("for i in 1 2 3 4 5 6 7 8 9; do for j in 1 2 3 4 5 6 7 8 9; do cat docs/$i$j; done; done"), Decision.Kind.ASK);
+        expect("a loop's variable inside $(...) asks", shell("for f in a; do echo \"$(cat .agent/$f)\"; done"), Decision.Kind.ASK);
+
+        // A value the shell changes before use, and a program named by a variable, are things the guard cannot follow.
+        expect("${f%X} on a known variable asks", shell("f=local.envX; cat .agent/${f%X}"), Decision.Kind.ASK);
+        expect("${f/a/b} on a known variable asks", shell("f=docs/a.md; wc -l \"${f/a/b}\""), Decision.Kind.ASK);
+        expect("${!r} asks", shell("r=f; f=docs/a.md; cat ${!r}"), Decision.Kind.ASK);
+        expect("a changed value passed on asks", shell("f=local.envX; g=${f%X}; cat .agent/$g"), Decision.Kind.ASK);
+        expect("a changed value as the target of a redirect asks", shell("f=AGENTS.mdX; echo x > ${f%X}"), Decision.Kind.ASK);
+        expect("a changed value in a loop asks", shell("for f in local.envX; do cat .agent/${f%X}; done"), Decision.Kind.ASK);
+        expect("a plain ${f} is still read", shell("f=local.env; cat .agent/${f}"), Decision.Kind.DENY);
+        expect("the exit codes are no changed value", shell("echo \"exit ${PIPESTATUS[0]}\""), Decision.Kind.ALLOW);
+        expect("a default value in echo", shell("echo \"${VAR:-none}\""), Decision.Kind.ALLOW);
+        // An unquoted value is cut at its blanks: the command is read that way too.
+        expect("a program from a variable with a blank is read cut into words", shell("c=\"rm -rf\"; $c /"), Decision.Kind.DENY);
+        expect("a harmless program and its word in one variable", shell("CMD=\"git status\"; $CMD"), Decision.Kind.ALLOW);
+        expect("two files in one variable, one a guardrail file", shell("F=\"/tmp/a AGENTS.md\"; touch $F"), Decision.Kind.DENY);
+        expect("a copy whose words stand in one variable", shell("F=\"-t . /tmp/x/AGENTS.md\"; cp $F"), Decision.Kind.DENY);
+        expect("options in one variable", shell("a=\"-rf /\"; rm $a"), Decision.Kind.DENY);
+        expect("a commit message with a redirect sign in a variable writes no file", shell("MSG=\"fix > AGENTS.md\"; git commit -m \"$MSG\""), Decision.Kind.ALLOW);
+        // A name a command sets (read, printf -v, for, +=, [0]=) is one the guard does not follow.
+        expect("a name read again by read", shell("D=docs; read D <<< .agent; echo x > $D/sdlc.yml"), Decision.Kind.ASK);
+        expect("a name set again by printf -v", shell("D=docs; printf -v D .agent; echo x > $D/sdlc.yml"), Decision.Kind.ASK);
+        expect("a name a loop sets again is read with the loop's words too", shell("D=docs; for D in .agent; do :; done; echo x > $D/sdlc.yml"), Decision.Kind.DENY);
+        expect("a loop's own name set again in its body, then read", shell("for f in docs/notes.md; do f=.agent/local.env; cat \"$f\"; done"), Decision.Kind.DENY);
+        expect("a loop's own name set again in its body, then written", shell("for f in docs/notes.md; do f=AGENTS.md; echo x >> \"$f\"; done"), Decision.Kind.DENY);
+        expect("a counter a loop counts up", shell("n=0; for f in docs/a.md docs/b.md; do n=$((n+1)); done; echo $n"), Decision.Kind.ALLOW);
+        expect("a copy under the name basename gives, into the root", shell("cp /tmp/x/AGENTS.md \"./$(basename /tmp/x/AGENTS.md)\""), Decision.Kind.DENY);
+        expect("a loop that copies each file under its own name into the root", shell("for f in /tmp/stage/*.md; do cp \"$f\" \"./$(basename \"$f\")\"; done"), Decision.Kind.DENY);
+        expect("a loop that copies each file under its own name into docs", shell("for f in /tmp/stage/*.txt; do cp \"$f\" \"docs/$(basename \"$f\")\"; done"), Decision.Kind.ALLOW);
+        expect("an array that collects values runs nothing", shell("errors=(); while read -r l; do errors+=(\"$l\"); done < docs/a.md"), Decision.Kind.ALLOW);
+        expect("an array of plain words, all of them read", shell("files=(docs/a.md docs/b.md); wc -l \"${files[@]}\""), Decision.Kind.ALLOW);
+        expect("an array of plain words that names a credential file", shell("files=(docs/a.md .agent/local.env); cat \"${files[@]}\""), Decision.Kind.DENY);
+        expect("an array of plain words that is a command", shell("c=(rm -rf /); \"${c[@]}\""), Decision.Kind.DENY);
+        expect("a credential file added to an array", shell("a=(docs/a.md); a+=(.agent/local.env); cat \"${a[@]}\""), Decision.Kind.DENY);
+        expect("a write below the root git names", shell("ROOT=$(git rev-parse --show-toplevel); echo x >> \"$ROOT/docs/a.md\""), Decision.Kind.ALLOW);
+        expect("a guardrail file below the root git names", shell("ROOT=$(git rev-parse --show-toplevel); echo x > \"$ROOT/AGENTS.md\""), Decision.Kind.DENY);
+        expect("a copy into the folder pwd names", shell("D=$(pwd); cp /tmp/x/AGENTS.md \"$D/\""), Decision.Kind.DENY);
+        expect("a file of an unknown name copied into a folder with no guardrail file", shell("cp \"$1\" build/out/"), Decision.Kind.ALLOW);
+        expect("a file of an unknown name copied into docs", shell("cp \"$1\" docs/"), Decision.Kind.ALLOW);
+        expect("a file of an unknown name copied into .github", shell("cp \"$1\" .github/"), Decision.Kind.ASK);
+        expect("a file of an unknown name copied into the root", shell("cp \"$1\" ."), Decision.Kind.ASK);
+        expectInTemp("a new temp file from a pattern in the temp folder", shell("t=$(mktemp /tmp/notes.XXXXXX); cp docs/a.md \"$t\""), Decision.Kind.ALLOW);
+        expect("a new temp file made in a guardrail folder", shell("T=$(mktemp -p .agent); echo x > \"$T\""), Decision.Kind.ASK);
+        expect("a folder named with the shell's own number", shell("dir=/tmp/build-$$; mkdir -p \"$dir\"; cp docs/a.md \"$dir\""), Decision.Kind.ALLOW);
+        expectInTemp("a log named by basename in the temp folder", shell("while read -r f; do c=$(basename \"$f\" .java); echo x > \"/tmp/$c.log\"; done < docs/a.md"), Decision.Kind.ALLOW);
+        expect("a test class named by basename", shell("while read -r f; do c=$(basename \"$f\" .java); ./mvnw -q test -Dtest=\"$c\"; done < docs/a.md"), shell("./mvnw -q test -Dtest=ATest").kind());
+        expect("a file in a guardrail folder named by basename of an unknown word, read", shell("cat \".agent/$(basename \"$f\")\""), Decision.Kind.ASK);
+        expect("a rename of each file by basename inside docs", shell("for f in docs/*.txt; do mv \"$f\" \"docs/$(basename \"$f\" .txt).md\"; done"), Decision.Kind.ALLOW);
+        expect("a file of a name basename gives from an unknown word, in the root", shell("cp /tmp/x \"./$(basename \"$1\" .bak)\""), Decision.Kind.ASK);
+        expect("a file named by the commit's id", shell("cp docs/a.md \"docs/a-$(git rev-parse --short HEAD).md\""), Decision.Kind.ALLOW);
+        expect("a pattern of names to come that fits a guardrail file not there yet", shell("cp /tmp/nowhere/CLAUDE* ."), Decision.Kind.DENY);
+        expect("a credential file's name appended to a loop's variable", shell("for f in docs/notes.md; do f+=.env; cat \"$f\"; done"), Decision.Kind.DENY);
+        expect("a loop over a pattern that writes each name into a folder outside the repository", shell("for f in /tmp/x/*; do cp \"$f\" \"$HOME/.claude/$(basename \"$f\")\"; done"), Decision.Kind.DENY);
+        String home = System.getenv("HOME");
+        if (home != null && (home.equals("/tmp") || home.startsWith("/tmp/") || Path.of(home).startsWith(Path.of(System.getProperty("java.io.tmpdir"))))) {
+            System.out.println("(a write below the home folder is a write in the temp folder here: HOME is " + home + ")");
+        } else {
+            expect("a loop over a pattern that writes below the home folder under each path", shell("for f in docs/*.md; do echo x > \"$HOME/$f\"; done"), Decision.Kind.DENY);
+        }
+        String userHome = System.getProperty("user.home");
+        if (java.io.File.separatorChar != '\\') try {
+            Path inTemp = Files.createTempDirectory("sdlc-home").toRealPath();
+            System.setProperty("user.home", inTemp.toString());
+            expect("a home folder in the temp folder: its settings are no temp file", shell("echo x > " + inTemp + "/.claude/settings.json"), Decision.Kind.DENY);
+            expect("a home folder in the temp folder: a log in it is a temp file", shell("echo x > " + inTemp + "/build.log"), Decision.Kind.ALLOW);
+            Files.delete(inTemp);
+        } finally {
+            System.setProperty("user.home", userHome);
+        }
+        expect("a copy to a pattern outside the repository", shell("cp docs/a.md ~/backup/*"), Decision.Kind.DENY);
+        expect("a loop over a pattern that reads the credential file by each name", shell("for f in /tmp/x/*.env; do cat \".agent/$(basename \"$f\")\"; done"), Decision.Kind.DENY);
+        expect("a loop over a pattern that reads a credential file by each name with a new ending", shell("for f in docs/*; do cat \".agent/$(basename \"$f\" .md).env\"; done"), Decision.Kind.DENY);
+        expect("a loop's variable inside the output of another command, in a path", shell("for f in docs/*.md; do cat \".agent/$(echo \"$f\" | tr a b)\"; done"), Decision.Kind.ASK);
+        expect("a loop's variable changed to a credential file's name and read", shell("for f in docs/a.txt; do f=${f%.txt}.env; cat \"$f\"; done"), Decision.Kind.DENY);
+        expect("a second name given a loop's variable changed to a path, and read", shell("for f in docs/a.md; do g=${f/docs/.agent}; cat \"$g\"; done"), Decision.Kind.ASK);
+        expect("an array of quoted plain words", shell("files=(\"docs/a.md\" \"docs/b.md\"); wc -l \"${files[@]}\""), Decision.Kind.ALLOW);
+        expect("an array that takes more words", shell("opts=(-l); opts+=(-c); wc \"${opts[@]}\" docs/a.md"), Decision.Kind.ALLOW);
+        expect("an array that takes a guardrail file, written in a loop", shell("t=(docs/a.md); t+=(AGENTS.md); for f in \"${t[@]}\"; do echo x >> \"$f\"; done"), Decision.Kind.DENY);
+        expect("the second word of an array, a guardrail file, written", shell("t=(docs/a.md AGENTS.md); echo x >> \"${t[1]}\""), Decision.Kind.DENY);
+        expect("the first word of an array written", shell("t=(docs/a.md AGENTS.md); echo x >> \"${t[0]}\""), Decision.Kind.ALLOW);
+        expect("a credential file among the values of an array with keys", shell("declare -A m=([a]=docs/a.md [b]=.agent/local.env); cat \"${m[b]}\""), Decision.Kind.DENY);
+        expect("a function that deletes a temp folder, written before the folder is made", shell("cleanup() { rm -rf \"$WORK\"; }; WORK=$(mktemp -d); trap cleanup EXIT; cp -r docs \"$WORK/\""), Decision.Kind.ALLOW);
+        expect("a trap that deletes a temp folder, set before the folder is made", shell("trap 'rm -rf \"$WORK\"' EXIT; WORK=$(mktemp -d); cp -r docs \"$WORK/\""), Decision.Kind.ALLOW);
+        expect("a name basename gives, kept in a variable, for a file in docs", shell("for f in docs/*.txt; do b=$(basename \"$f\" .txt); mv \"$f\" \"docs/$b.md\"; done"), Decision.Kind.ALLOW);
+        expect("a name basename gives, kept in a variable, for a file in the root", shell("for f in /tmp/x/*.md; do b=$(basename \"$f\"); cp \"$f\" \"./$b\"; done"), Decision.Kind.DENY);
+        expectInTemp("a new temp file in a named temp folder", shell("T=$(mktemp -p /tmp probe.XXXX); echo x > \"$T\""), Decision.Kind.ALLOW);
+        expect("a new temp folder made the old way", shell("WORK=`mktemp -d`; cp -r docs \"$WORK/a\""), Decision.Kind.ALLOW);
+        expect("a new temp folder with its error output dropped", shell("WORK=$(mktemp -d 2>/dev/null || mktemp -d -t x); cp -r docs \"$WORK/\""), Decision.Kind.ALLOW);
+        StringBuilder many = new StringBuilder("for f in docs/a.md; do ");
+        for (int i = 0; i < 20; i++) many.append("f=docs/n").append(i).append(".md; ");
+        expect("a loop's variable given more values than the guard follows", shell(many + "cat \"$f\"; done"), Decision.Kind.ASK);
+        expect("a folder above a new temp folder, deleted", shell("X=$(mktemp -d)/../..; rm -rf \"$X/home\""), Decision.Kind.DENY);
+        expect("a log in the temp folder named with the time", shell("LOG=/tmp/mvn-$(date +%s).log; mvn -q test > \"$LOG\" 2>&1; tail -20 \"$LOG\""), Decision.Kind.ALLOW);
+        expect("a quoted name in the temp folder with a command's output in it", shell("B=\"/tmp/notes-$(date +%s).md\"; cp docs/a.md \"$B\""), Decision.Kind.ALLOW);
+        expect("a name in the temp folder with a command's output, and a way out behind it", shell("B=/tmp/n-$(date +%s)/../../etc/x; cp docs/a.md \"$B\""), Decision.Kind.ASK);
+        expect("a file above a new temp folder, written", shell("X=$(mktemp -d)/../..; cp docs/a.md \"$X/etc/x\""), Decision.Kind.ASK);
+        expect("a file in a folder below a new temp folder", shell("D=$(mktemp -d)/out; mkdir -p \"$D\"; cp docs/a.md \"$D/a.md\""), Decision.Kind.ALLOW);
+        expect("a file far above the folder the command runs in, named through pwd", shell("R=$(pwd)/../../../../../../../../../..; echo x > \"$R/etc/y\""), Decision.Kind.DENY);
+        expect("a new temp folder deleted at the end", shell("X=$(mktemp -d); echo hi > \"$X/a.txt\"; rm -rf \"$X\""), Decision.Kind.ALLOW);
+        expect("an array set through another name, then written", shell("a=(docs/a.md); declare -n r=a; r=(AGENTS.md); echo hi > \"${a[0]}\""), Decision.Kind.ASK);
+        expect("an assignment with += before a command", shell("x+=1 rm -rf /"), Decision.Kind.DENY);
+        expect("a loop over the words of a variable, each written", shell("FILES=\"docs/a.md docs/b.md\"; for f in $FILES; do sed -i 's/teh/the/' \"$f\"; done"), Decision.Kind.ALLOW);
+        expect("a loop over the words of a variable that names a guardrail file", shell("FILES=\"docs/a.md AGENTS.md\"; for f in $FILES; do touch \"$f\"; done"), Decision.Kind.DENY);
+        expect("waiting for the project's own server", shell("until curl -sf http://localhost:8080/health >/dev/null; do sleep 1; done"), Decision.Kind.ALLOW);
+        expect("curl to another host with its answer dropped", shell("curl -sf http://example.com/x >/dev/null"), Decision.Kind.ASK);
+        expect("node's own test runner", shell("node --test 2>&1 | tail -20"), Decision.Kind.ALLOW);
+        expect("a copy of a folder into a new temp folder", shell("WORK=$(mktemp -d); cp -r docs \"$WORK/\""), Decision.Kind.ALLOW);
+        expect("a name that += changes", shell("D=docs; D+=/../.agent; echo x > $D/sdlc.yml"), Decision.Kind.ASK);
+        expectInTemp("a name that stays as the line set it", shell("D=/tmp/out; export D; echo x > $D/a.log"), Decision.Kind.ALLOW);
+        // IFS set in other ways.
+        expect("IFS changed with +=", shell("IFS+=:; T=/tmp/x/AGENTS.md:.; cp $T"), Decision.Kind.ASK);
+        expect("IFS set by read", shell("read IFS <<< :; T=/tmp/x/AGENTS.md:.; cp $T"), Decision.Kind.ASK);
+        expect("IFS for an eval", shell("T=/tmp/x/AGENTS.md:.; IFS=: eval 'cp $T'"), Decision.Kind.ASK);
+        // Copies whose target the words do not show.
+        expect("a copy of all the words a function got", shell("f() { cp \"$@\"; }; f /tmp/x/AGENTS.md ."), Decision.Kind.ASK);
+        expect("a copy by pattern into the repository's root", shell("cp /tmp/nowhere/AGENTS* ."), Decision.Kind.DENY);
+        expect("a copy of a folder's content into a folder with guardrail files", shell("cp -r /tmp/nowhere/gh/. .github/"), Decision.Kind.DENY);
+        expect("a copy of everything in a folder into the repository's root", shell("cp /tmp/nowhere/* ."), Decision.Kind.DENY);
+        expect("a copy by a pattern with a name in it into a docs folder", shell("cp /tmp/nowhere/*.html docs/"), Decision.Kind.ALLOW);
+        expect("a link made with one word", shell("ln -s /tmp/x/AGENTS.md"), Decision.Kind.DENY);
+        expect("a hard link to a guardrail file made by cp", shell("cp -l .agent/sdlc.yml /tmp/hard"), Decision.Kind.DENY);
+        expectInTemp("a link copy of an ordinary file", shell("cp -s /tmp/x/a.md /tmp/n.md"), Decision.Kind.ALLOW);
+        expect("the folder the command runs in, written as $(pwd)", shell("echo x > \"$(pwd)/AGENTS.md\""), Decision.Kind.DENY);
+        expect("a guardrail file below the root a command names", shell("echo x > \"$(git rev-parse --show-toplevel)/AGENTS.md\""), Decision.Kind.DENY);
+        expect("a file named by a command's output", shell("echo x > \"docs/$(git config user.name).md\""), Decision.Kind.ASK);
+        // An interpreter with options only still reads its code from what is piped in.
+        expect("code piped into python3 -u", shell("echo 'print(1)' | python3 -u"), Decision.Kind.ASK);
+        expect("code piped into node --", shell("echo 'console.log(1)' | node --"), Decision.Kind.ASK);
+        expect("python3.12 -c is inline code", shell("python3.12 -c \"print(1)\""), Decision.Kind.ASK);
+        expect("a version is no code", shell("node --version && python3 -V"), Decision.Kind.ALLOW);
+        expect("code typed into python3 by a heredoc", shell("python3 <<'EOF'\nprint(1)\nEOF"), Decision.Kind.ASK);
+        expect("a script that reads a file from its input", shell("node build/x.js < docs/a.json"), Decision.Kind.ALLOW);
+        expect("a copy into a new temp folder", shell("cp docs/a.md \"$(mktemp -d)/\""), Decision.Kind.ALLOW);
+        expect("a log named by the date in the temp folder", shell("echo x > /tmp/out-$(date +%s).log"), Decision.Kind.ALLOW);
+        expect("a file named by the date", shell("echo x > \"docs/$(date +%F).md\""), Decision.Kind.ALLOW);
+        expect("a guardrail file's name with an output that may be empty", shell("echo x > \"AGENTS$(date +).md\""), Decision.Kind.DENY);
+        expectInTemp("all the words a function got, copied into a fixed temp folder", shell("f() { cp -t /tmp/out \"$@\"; }; f docs/a.md"), Decision.Kind.ALLOW);
+        expect("command -v runs nothing", shell("command -v node >/dev/null 2>&1 || echo missing"), Decision.Kind.ALLOW);
+        expect("a program from a variable nobody set asks", tool("Bash", "{\"command\":\"$CMD /etc\"}"), Decision.Kind.ASK);
+        expect("an empty variable before the program", shell("c=; $c rm -rf /"), Decision.Kind.DENY);
+        expect("a program from a variable of the line", shell("J=java; $J -version"), Decision.Kind.ALLOW);
+        expect("a $ between single quotes is text", shell("echo '$c' is text"), Decision.Kind.ALLOW);
+
+        // A variable with two values on the line, or used before the line sets it, is read with each of its values.
+        expect("a guardrail file written through a variable set again afterwards", shell("D=.agent; echo x > $D/sdlc.yml; D=docs"), Decision.Kind.DENY);
+        expect("a copy onto a guardrail file through a variable set again afterwards", shell("D=.agent; cp pom.xml $D/sdlc.yml; D=docs"), Decision.Kind.DENY);
+        expect("a guardrail file named with a variable set only afterwards", shell("echo x > AGENTS.md$D; D=.txt"), Decision.Kind.DENY);
+        expect("a force push through a variable set again afterwards", shell("o=--force; git push $o origin feature/PROJ-1-demo; o=--dry-run"), Decision.Kind.DENY);
+        expect("a mandate approval through a variable set again afterwards", shell("m=approve; java .agent/Sdlc.java mandate $m m1; m=list"), Decision.Kind.DENY);
+        expect("a secret read through an assignment before its own command", shell("D=.agent cat $D/local.env"), Decision.Kind.DENY);
+        expect("two harmless values of one variable", shell("F=docs/a.md; wc -l $F; F=docs/b.md; wc -l $F"), Decision.Kind.ALLOW);
+        expect("a counter in a while loop", shell("i=0; while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done"), Decision.Kind.ALLOW);
+        expect("more values than the guard follows asks", shell("a=1; a=2; b=1; b=2; c=1; c=2; d=1; d=2; e=1; e=2; f=1; f=2; g=1; g=2; echo $a$b$c$d$e$f$g"), Decision.Kind.ASK);
+        check("a variable with two values is not known inside $(...)", shell("D=.agent; echo \"$(echo x > $D/sdlc.yml)\"; D=docs").kind() != Decision.Kind.ALLOW);
+
+        // IFS set for the rest of the line changes where a variable's value is cut into words.
+        expect("IFS set, then a variable that names the secret when cut", shell("IFS=X; f=.agent/local.envX; cat $f"), Decision.Kind.ASK);
+        expect("IFS exported, then the same", shell("export IFS=X; f=.agent/local.envX; cat $f"), Decision.Kind.ASK);
+        expect("IFS emptied for one read", shell("while IFS= read -r line; do echo \"$line\"; done < docs/a.md"), Decision.Kind.ALLOW);
+        expect("IFS set for one read", shell("IFS=, read -r a b <<< \"x,y\"; echo $a"), Decision.Kind.ALLOW);
+
+        // The variables of a line are known inside its $(...); a heredoc's file may be named with one.
+        expect("a variable of the line inside $(...)", shell("S=docs; echo \"bytes: $(wc -c < \"$S/a.md\")\""), Decision.Kind.ALLOW);
+        expect("a variable of the line inside $(...) that names the secret", shell("D=.agent; echo \"$(cat $D/local.env)\""), Decision.Kind.DENY);
+        expect("a heredoc to a guardrail file named with a variable", shell("D=.agent; cat > $D/sdlc.yml <<'EOF'\nx: 1\nEOF"), Decision.Kind.DENY);
+        expect("a heredoc with a plain end word to a file named with a variable: its text is read", shell("D=docs; cat > $D/new.json <<EOF\n$(sudo ls)\nEOF"), Decision.Kind.DENY);
+        expect("a command after a heredoc to a file named with a variable", shell("D=docs; cat > $D/new.json <<'EOF'\nx\nEOF\nsudo ls"), Decision.Kind.DENY);
+
+        // The shell writes outside the repository only below the temp folder.
+        expect("a redirect to a file in the home folder", shell("echo x >> ~/.bashrc"), Decision.Kind.DENY);
+        expect("tee to a file in the home folder", shell("./mvnw -q test 2>&1 | tee ~/test.log"), Decision.Kind.DENY);
+        expect("a copy to the home folder", shell("cp pom.xml ~/pom.backup.xml"), Decision.Kind.DENY);
+        expect("touch in the home folder", shell("touch ~/x.txt"), Decision.Kind.DENY);
+        expect("tee to a file named again as its input", shell("tee ~/x.txt < ~/x.txt"), Decision.Kind.DENY);
+        expect("a redirect after a cd to the home folder", shell("cd ~ && echo x > y.txt"), Decision.Kind.DENY);
+        expect("the null device is no file", shell("./mvnw -q test > /dev/null 2>&1"), Decision.Kind.ALLOW);
+        expect("python3 - reads its code from the line", shell("python3 - <<'EOF'\nprint(1)\nEOF"), Decision.Kind.ASK);
+        check("python3 - is named as inline code", shell("python3 - <<'EOF'\nprint(1)\nEOF").reason().contains("runs inline code"));
+
         expect("push to an address", shell("git push https://example.com/x.git HEAD"), Decision.Kind.DENY);
         expect("push to an ssh address", shell("git push git@example.com:x/y.git feature/PROJ-1-demo"), Decision.Kind.DENY);
         expect("push with --repo", shell("git push --repo=https://example.com/x.git"), Decision.Kind.DENY);
@@ -425,6 +701,18 @@ final class JavaGuardTests {
         expect("ls-remote with an upload program after -o --", shell("git ls-remote -o -- --upload-pack='sh x.sh' ."), Decision.Kind.DENY);
         expect("clone with an upload program after -b --", shell("git clone -b -- --upload-pack='sh x.sh' . copy"), Decision.Kind.DENY);
         expect("fetch of a ref after --", shell("git fetch origin -- develop"), Decision.Kind.ALLOW);
+        expect("fetch that sets a remote branch's copy from another branch", shell("git fetch origin +feature/PAY-1-x:refs/remotes/origin/develop"), Decision.Kind.DENY);
+        expect("fetch from this repository into a remote branch's copy", shell("git fetch . develop:refs/remotes/origin/develop"), Decision.Kind.DENY);
+        expect("fetch with a map that sets a remote branch's copy from another branch", shell("git fetch --refmap=+refs/heads/x:refs/remotes/origin/develop origin x"), Decision.Kind.DENY);
+        expect("pull that sets a remote branch's copy from another branch", shell("git pull origin x:refs/remotes/origin/develop"), Decision.Kind.DENY);
+        expect("fetch of a branch into its own copy", shell("git fetch origin develop:refs/remotes/origin/develop"), Decision.Kind.ALLOW);
+        expect("fetch of every branch into its own copy", shell("git fetch origin '+refs/heads/*:refs/remotes/origin/*'"), Decision.Kind.ALLOW);
+        expect("fetch of a branch into a local branch", shell("git fetch origin develop:develop-copy"), Decision.Kind.ALLOW);
+        expect("plain fetch with a depth", shell("git fetch --depth 50 origin develop"), Decision.Kind.ALLOW);
+        expect("symbolic-ref that prints the branch", shell("git symbolic-ref --short HEAD"), Decision.Kind.ALLOW);
+        expect("symbolic-ref that prints the remote's head quietly", shell("git symbolic-ref -q refs/remotes/origin/HEAD"), Decision.Kind.ALLOW);
+        expect("symbolic-ref that points a remote branch's copy elsewhere", shell("git symbolic-ref refs/remotes/origin/develop refs/heads/x"), Decision.Kind.DENY);
+        expect("symbolic-ref that deletes a ref", shell("git symbolic-ref -d refs/remotes/origin/HEAD"), Decision.Kind.DENY);
         expect("archive from a remote with a program", shell("git archive --remote=../src --exec='sh x.sh' HEAD"), Decision.Kind.DENY);
         expect("fetch-pack with an upload program", shell("git fetch-pack --upload-pack='sh x.sh' ../src HEAD"), Decision.Kind.DENY);
         expect("send-pack with a receive program", shell("git send-pack --receive-pack='sh x.sh' ../src HEAD"), Decision.Kind.DENY);
@@ -483,6 +771,8 @@ final class JavaGuardTests {
         expect("edit in scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.ALLOW);
         expect("cli args string in scope", toolCli("edit", "{\"path\":\"src/test/java/com/acme/orders/ATest.java\"}"), Decision.Kind.ALLOW);
         expect("edit out of scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/billing/B.java\"}"), Decision.Kind.DENY);
+        check("the out-of-scope refusal names the task's story", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/billing/B.java\"}").reason()
+                .contains("outside the scope of task PROJ-2 of story PROJ-1 ("));
         expect("the team's lessons outside the task's scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/docs/agent/lessons.md\"}"), Decision.Kind.ALLOW);
         expect("a line added to the team's lessons by shell outside the task's scope", shell("echo '- src/x: y' >> docs/agent/lessons.md"), Decision.Kind.ALLOW);
         expect("the team's lessons by apply_patch outside the task's scope", tool("apply_patch", "{\"input\":\"*** Begin Patch\\n*** Update File: " + json(tmp) + "/docs/agent/lessons.md\\n*** End Patch\"}"), Decision.Kind.ALLOW);
@@ -497,7 +787,7 @@ final class JavaGuardTests {
         expect("shell write out of scope", shell("echo x > src/main/java/com/acme/billing/B.java"), Decision.Kind.DENY);
         expect("sed -i out of scope", shell("sed -i s/a/b/ src/main/java/com/acme/billing/B.java"), Decision.Kind.DENY);
         expect("cp into code out of scope", shell("cp /tmp/B.java src/main/java/com/acme/billing/B.java"), Decision.Kind.DENY);
-        expect("redirect outside code ok", shell("./mvnw -B test > /tmp/build.log 2>&1"), Decision.Kind.ALLOW);
+        expectInTemp("redirect outside code ok", shell("./mvnw -B test > /tmp/build.log 2>&1"), Decision.Kind.ALLOW);
         check("check-pr scope: outside files", Checks.outsideScope("PROJ-1", List.of("src/main/java/com/acme/orders/A.java", "src/main/java/com/acme/billing/B.java", "docs/x.md", "pom.xml", ".agent/src/sdlc/Main.java"))
                 .equals(List.of("src/main/java/com/acme/billing/B.java")));
         String hunk = "\n@@ -1 +1 @@\n-a\n+b\n";
@@ -529,6 +819,51 @@ final class JavaGuardTests {
         for (int i = 1; i <= 5; i++) Work.list(Work.taskState(state, "PROJ-2"), "reviews").add(Store.map("round", i, "verdict", "CHANGES_REQUESTED", "commit", "abc", "at", "2026-01-0" + i));
         Work.save("PROJ-1", state);
         expect("subagent after max rounds", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
+        // A task is active only on the branch it was started on. On another ticket's branch the edit is refused; the story's gates stay as strict.
+        Proc.run(tmp, "git", "switch", "-q", "-c", "feature/PROJ-5-other");
+        Decision away = tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}");
+        expect("an edit in the task's scope on another ticket's branch", away, Decision.Kind.DENY);
+        check("the no-task refusal names the branch, how a ticket gets a task, and that a yes in the chat opens no edit",
+                away.reason().contains("no active task on branch `feature/PROJ-5-other`. Run java .agent/Sdlc.java tasks list <KEY>, then java .agent/Sdlc.java task start <TASK-KEY>."
+                        + " With no tasks, tasks list names the next step. A yes in the chat does not open an edit."));
+        check("on another ticket's branch no task is active, and the story stays", Work.currentTask() == null && "PROJ-1".equals(Work.currentStory()));
+        expect("the fix-round limit on another ticket's branch", tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}"), Decision.Kind.DENY);
+        expect("the pull-request gate on another ticket's branch", shell("gh pr create --base develop --title 'PROJ-1: refunds'"), Decision.Kind.DENY);
+        state.put("pr", Store.map("url", "https://example.test/pr/1"));
+        Work.save("PROJ-1", state);
+        Decision pushed = shell("git push origin HEAD");
+        check("the push gate on another ticket's branch: an open pull request needs a review first", pushed.denied() && pushed.reason().contains("open pull request"));
+        state.remove("pr");
+        Work.save("PROJ-1", state);
+        Proc.run(tmp, "git", "switch", "-q", "-c", "feature/PROJ-1-second-try");
+        expect("an edit in the task's scope on another branch of the same story", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.DENY);
+        Proc.run(tmp, "git", "switch", "-q", "feature/PROJ-1-demo");
+        expect("back on the task's branch the edit in its scope", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}"), Decision.Kind.ALLOW);
+        // A rebase detaches HEAD, and git names the branch it rebases: the task stays active while its own branch is rebased.
+        String inScope = "{\"filePath\":\"" + json(tmp) + "/src/main/java/com/acme/orders/A.java\"}";
+        Proc.run(tmp, "git", "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "core.hooksPath=/dev/null", "-c", "sequence.editor=echo break >",
+                "rebase", "-q", "-i", "--autostash", "HEAD");
+        expect("an edit in the task's scope while its branch is being rebased", tool("replace_string_in_file", inScope), Decision.Kind.ALLOW);
+        Proc.run(tmp, "git", "-c", "core.hooksPath=/dev/null", "rebase", "--continue");
+        Proc.run(tmp, "git", "switch", "-q", "--detach");
+        expect("an edit in the task's scope on a detached HEAD", tool("replace_string_in_file", inScope), Decision.Kind.DENY);
+        Path applying = tmp.resolve(".git/rebase-apply");
+        Files.createDirectories(applying);
+        Files.writeString(applying.resolve("head-name"), "refs/heads/feature/PROJ-5-other\n");
+        expect("an edit in the task's scope while another ticket's branch is being rebased", tool("replace_string_in_file", inScope), Decision.Kind.DENY);
+        Files.writeString(applying.resolve("head-name"), "refs/heads/feature/PROJ-1-demo\n");
+        expect("an edit in the task's scope while its branch is being rebased by git am's way", tool("replace_string_in_file", inScope), Decision.Kind.ALLOW);
+        Files.delete(applying.resolve("head-name"));
+        Files.delete(applying);
+        Proc.run(tmp, "git", "switch", "-q", "feature/PROJ-1-demo");
+        check("after the rebase the task's branch is in use again", "feature/PROJ-1-demo".equals(Git.branch()));
+        // A current.json that records no branch (written while HEAD was detached, or by an older kit) binds the task to no branch.
+        Map<String, Object> current = Work.current();
+        Map<String, Object> unbound = new LinkedHashMap<>(current);
+        unbound.remove("branch");
+        Store.write(Ctx.work("current.json"), unbound);
+        expect("an edit in the task's scope when no branch is recorded", tool("replace_string_in_file", inScope), Decision.Kind.ALLOW);
+        Store.write(Ctx.work("current.json"), current);
 
         expect("mcp read", tool("mcp_atlassian_jira_get_issue", "{\"issue_key\":\"PROJ-1\"}"), Decision.Kind.ALLOW);
         expect("mcp rovo transitions read", tool("atlassian/getTransitionsForJiraIssue", "{}"), Decision.Kind.ALLOW);
@@ -633,5 +968,14 @@ final class JavaGuardTests {
         } catch (Http.ApiException e) {
             return e.getMessage().contains(words);
         }
+    }
+
+    // Windows has no /tmp: there it is a folder outside the project like any other, and the refusal is right (as in MustPassTests)
+    private static void expectInTemp(String name, Decision d, Decision.Kind kind) {
+        if (java.io.File.separatorChar == '\\') {
+            System.out.println("(\"" + name + "\" is not asked on Windows, which has no /tmp)");
+            return;
+        }
+        expect(name, d, kind);
     }
 }

@@ -89,11 +89,13 @@ browser tests and the full suite separately.
 
 ### Choose an independent assertion
 
-Before Git setup, try `java -jar sdlc-pilot.jar cases quota 7`. If the requirement
-allows one refund per ID, write a separate test that charges 7, cancels, retries
-and cancels again. Assert that the second cancellation fails and the balance
-stays at 7. Check the example against the quoted rule before using it.
-The command suggests inputs without reading the project or running tests.
+You can try this without a project: `java -jar sdlc-pilot.jar cases minimum 50`. It prints
+three inputs around the limit and what a rule of at least 50 expects: `49 | reject`,
+`50 | accept`, `51 | accept`. Example: the requirement says orders of 50 or more ship free.
+Write one test per input and take each expected result from the requirement's words, not
+from the code: 49 pays shipping, 50 and 51 ship free. Check the table against the requirement
+first: for "more than 50", 50 is rejected, so use `cases minimum 51`. The command only
+suggests inputs. It does not read the project or run tests.
 
 For a trusted flat project without a build manifest, try `check HEAD --standalone`.
 This adds root-level `*Test.java` main programs (project JDK with javac) and
@@ -154,7 +156,7 @@ combined still applies.
 Try `java -jar sdlc-pilot.jar review help` for the local planning commands.
 
 ```text
-cases rank time:min cost:min hops:min id:lex-asc
+cases rank price:min rating:max id:lex-asc
 review complexity src/shipping.js
 review faults src/shipping.js
 review plan-diff ../before.json ../after.json

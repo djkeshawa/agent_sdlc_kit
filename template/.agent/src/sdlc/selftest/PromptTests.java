@@ -35,9 +35,101 @@ final class PromptTests {
             "the intent is not read from the diff", "Do not read the diff to write the intent",
             "the agent runs mandate draft until it passes", "Run `java .agent/Sdlc.java mandate draft <ID>`. When it reports a problem, fix the file and run it again, until it exits 0.",
             "the hand-over names the command a person runs", "for the person to run in a terminal: `java .agent/Sdlc.java mandate approve <ID>`",
-            "the agent stops after the hand-over", "Then stop. Do not start the change in this turn unless the user asked for that.");
+            "the agent stops after the hand-over", "Then stop. Do not start the change in this turn unless the user asked for that.",
+            "the agent stops when no person asked for a mandate, and names the ticket's commands", "If no person asked for a mandate, stop: a ticket takes /test-design KEY, /design KEY, /feature KEY.",
+            "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
-    // The tool on its own (the packaged sdlc) carries no prompts; the kit's run counts these checks (verify/selftest-count.txt).
+    private static final String QUESTIONS = "A question that the ticket, an approved page or today's code already answers is no question: follow that answer and write it under Assumed."
+            + " Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
+            + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default."
+            + " A default follows the ticket's examples and what the code does today: no new convention (sign, unit, format, name)."
+            + " A question a person answered, also with \"your call\", is settled: write it on the page (a \"your call\" under Assumed, with their words) and never ask it again.";
+    // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start. A refusal is passed on
+    // as the check gives it: it names the next step (draft the test design, or the line the approver posts).
+    private static final String TEST_DESIGN_GATE = "Go on only if its answer starts with `APPROVED:` or `NOT NEEDED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`."
+            + " Else stop and report the check's answer as it is: it names the next step.";
+
+    // No decision of a person is written as an example: an agent fills in the line and invents one.
+    private static final String OVERVIEW = "## Overview for the approver - Decided by a person: none <!-- or a line each: D-01 {the decision} - \"{their words}\" ({who}, {date}) -->"
+            + " - Assumed by the agent: A-01 {the choice}, e.g. {one worked example}; not chosen: {the other option}"
+            + " - Still open: none <!-- only a question a person said to leave open, with its default -->";
+
+    // Each sentence is a rule of a kit text agents read (file, rule, sentence); an edit that drops one fails its check.
+    // Line breaks and runs of spaces in the file count as one space.
+    static final List<List<String>> TEXT_RULES = List.of(
+            List.of("AGENTS.md", "every ticket that changes code takes the flow, a bug a small one", "Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small"),
+            List.of("AGENTS.md", "docs find shows a ticket's pages, and with none the flow starts at step 1",
+                    "`java .agent/Sdlc.java docs find KEY` shows which pages the ticket has; with none, start at step 1."),
+            List.of("AGENTS.md", "/mandate is no step of the flow", "`/mandate ID` is no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`."),
+            List.of("AGENTS.md", "a draft is published for approval without asking", "Publishing a draft needs no go-ahead from a person: their approval is the gate."),
+            List.of("AGENTS.md", "agents write only the real draft and inbox folders", "`.sdlc/` except `.sdlc/<KEY>/drafts/` and `.sdlc/<KEY>/inbox/`"),
+            List.of("AGENTS.md", "a question names the draft's default with an example", "Each question to a person names the default the draft already uses, with one worked example of the result."),
+            List.of("AGENTS.md", "all questions of a draft go in one batch", "Ask all open questions of a draft in one batch, before its first publish."),
+            List.of("AGENTS.md", "\"your call\" on a draft's question keeps the default", "For a draft's question, \"your call\" keeps that default,"),
+            List.of("AGENTS.md", "a draft's question a person answered is never asked again",
+                    "and any answer, a \"your call\" too, settles it: never ask it again."),
+            List.of("AGENTS.md", "the session passes the answers to the same agent and says who decided",
+                    "The session passes questions and answers word for word, starts the same agent again with the answers, and says who decided:"
+                            + " an agent's choice goes on the page as its assumption, never as a person's decision."),
+            List.of("AGENTS.md", "a defect the ticket does not name needs its own ticket", "A defect in existing behaviour that the ticket does not name needs its own ticket"),
+            List.of("AGENTS.md", "a changed page counts as approved only by the check's passing answer",
+                    "(and `test-design`, if published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval."),
+            List.of(".github/agents/qe-designer.agent.md", "every expected value from a calculation is computed with a script, and without a scratch folder a person allows the run",
+                    "compute every expected value that comes from a calculation (an amount, a total, a count, a rounding, a date) with a small script in your scratch folder (the guard keeps a copy of what runs; where you have none, a person allows the run)"),
+            List.of(".github/agents/qe-designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/qe-designer.agent.md", "a second run goes on from the draft", "from .agent/templates/test-design.md. If the draft file exists, go on from it."),
+            List.of(".github/agents/qe-designer.agent.md", "an ambiguity is an open question, asked before the publish",
+                    "flag ambiguities as open questions. Before you publish"),
+            List.of(".github/agents/qe-designer.agent.md", "the report says what is still open, if anything", "Report the page link, what is still open, if anything,"),
+            List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/designer.agent.md", "a second run goes on from the draft", "from .agent/templates/lld.md. If the draft file exists, go on from it."),
+            List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
+                    "`java .agent/Sdlc.java approval check <KEY> test-design`. " + TEST_DESIGN_GATE),
+            List.of(".github/agents/designer.agent.md", "on the one-page route the designer takes the template the check names, with one task",
+                    "After `NOT NEEDED:` write the draft from the template that answer names, with exactly one task."),
+            List.of("AGENTS.md", "the tool, not the agent, names the one-page route", "When `java .agent/Sdlc.java approval check KEY test-design` answers `NOT NEEDED:`,"
+                    + " the ticket takes one page in place of the two: do what that answer says."),
+            List.of(".github/agents/designer.agent.md", "the report says what is still open, if anything", "Report the link, cross-team dependencies, anything still open, and that a tech lead must approve."),
+            List.of(".github/agents/designer.agent.md", "index.md is named with its folder", "If .sdlc/<KEY>/sources/index.md says this component is NOT in the solution"),
+            List.of(".github/agents/orchestrator.agent.md", "no designer before the test design is approved",
+                    "No LLD (\"ours\")? First `java .agent/Sdlc.java approval check <STORY> test-design`. " + TEST_DESIGN_GATE),
+            List.of(".github/agents/orchestrator.agent.md", "the designer's open questions go to the person, its answers back to the designer, and are never asked again",
+                    "Going on: start **designer**. If it reports open questions, pass them to the person word for word and stop. When the person has answered, start **designer** again with every"
+                            + " answer in their words, a \"your call\" too: an answered question is settled, never ask it again. Once it has published, stop: a tech lead must approve."),
+            List.of(".github/agents/orchestrator.agent.md", "open questions of the designers a person's review starts go the same way as the designer's in step 2",
+                    "If a scenario changes too, start **qe-designer** after it, with the same words. If either reports open questions: pass them to the person word for word"
+                            + " and stop, as in step 2. When the person has answered, start that same agent again with the answers."),
+            List.of(".github/agents/orchestrator.agent.md", "a commit subject the commit rule refuses is handled as check-pr says",
+                    "never rewrite history, note it in the pull request's body. For a subject that `git.commitPattern` refuses, do what `check-pr` says."),
+            List.of(".github/agents/orchestrator.agent.md", "a bug's branch may be bugfix/", "(or switch to it); a bug may use `bugfix/<STORY>-<slug>`."),
+            List.of(".github/agents/orchestrator.agent.md", "a changed page counts as approved only by the check's passing answer",
+                    "(and `test-design`, if it was published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval."),
+            List.of(".github/agents/orchestrator.agent.md", "tasks create refuses an unapproved test design while its gate is required",
+                    "`java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required,"),
+            List.of(".github/agents/analyst.agent.md", "the analyst makes its own branch on a protected one",
+                    "On a protected branch (`git.protectedBranches` in .agent/sdlc.yml) first make a branch from the base (`delivery.baseBranch`): `git fetch origin`,"
+                            + " then `git switch -c chore/<KEY>-project-profile origin/<base>`"),
+            List.of(".github/agents/analyst.agent.md", "with no base branch on origin the analyst stops, and a person sets it",
+                    "If origin has no branch `<base>`, stop and say so: a person sets `delivery.baseBranch` in .agent/sdlc.yml to the branch pull requests go to,"
+                            + " or pushes that branch if it is only local."),
+            List.of(".github/agents/analyst.agent.md", "a branch the profile names comes from the repository and sdlc.yml",
+                    "Name a branch (the base, the default) only if `git branch -a` lists it; the base is `delivery.baseBranch` in .agent/sdlc.yml. Never guess one."),
+            List.of(".github/agents/analyst.agent.md", "the analyst commits the profile and its catalog draft without being asked, and does not push",
+                    "Commit the profile, and the catalog draft of step 2b if you wrote one, on the current branch with message `docs(<KEY>): project profile`."
+                            + " Do not ask first; do not push."),
+            List.of(".github/agents/analyst.agent.md", "the report ends with the person's next step: push and open a pull request",
+                    "End your report with the person's next step: push this branch (`git push -u origin HEAD`) and open a pull request to the base branch (`delivery.baseBranch`)."),
+            List.of(".github/agents/reviewer.agent.md", "the first round does the whole attack; a risk the LLD accepts is named, not searched, and a wrong result on an allowed input is a finding",
+                    "The first round does the whole attack: break each rule the test design names and try the largest values those rules allow. For a risk the approved LLD names"
+                            + " and accepts, do not search for where it begins: name it in one line. A wrong result on an input the test design's rules allow is still a finding."),
+            List.of(".agent/templates/test-design.md", "the page opens with the approver's overview", OVERVIEW),
+            List.of(".agent/templates/test-design.md", "a published page leaves open only what a person said to leave open",
+                    "- Still open: none <!-- only a question a person said to leave open, with its default -->"),
+            List.of(".agent/templates/test-design.md", "every requirement of the example has a scenario", "| R-02 | TS-04 |"),
+            List.of(".agent/templates/lld.md", "the page opens with the approver's overview", OVERVIEW));
+
+    // Only the kit's own runs check these texts (selftest --kit-texts): in a repository they are the team's. The tool on its own
+    // (the packaged sdlc) carries no prompts; the kit's run counts these checks (verify/selftest-count.txt).
     static void run(Path kit) throws IOException {
         if (!Files.isRegularFile(kit.resolve(".github/prompts/mandate.prompt.md"))) return;
         Path savedRoot = Ctx.root;
@@ -45,6 +137,7 @@ final class PromptTests {
         Path repo = Files.createTempDirectory("sdlc-prompts").toRealPath();
         Path drafted = Files.createTempDirectory("sdlc-prompt-example").toRealPath();
         try {
+            texts(kit);
             String body = generated(kit, repo);
             rules(body);
             example(body, drafted);
@@ -98,11 +191,48 @@ final class PromptTests {
                     && read(repo.resolve(".codex/agents/" + name + ".toml")).contains("\nname = \"" + name + "\"\n");
         }
         check("prompts: every agent of the kit keeps a name config apply takes, and becomes a Claude Code and a Codex agent of that name", everyAgent);
+        String design = read(repo.resolve(".claude/commands/design.md"));
+        String designCodex = read(repo.resolve(".agents/skills/design/SKILL.md"));
+        String gate = "Before you start the designer, run `java .agent/Sdlc.java approval check <KEY> test-design` for the key the user named. "
+                + TEST_DESIGN_GATE + " Do not start the designer.";
+        check("prompts: /design checks the test design's approval before it starts the designer, for Claude Code and Codex",
+                design.contains(gate) && designCodex.contains(gate) && !read(repo.resolve(".claude/commands/test-design.md")).contains("approval check"));
+        check("prompts: read top to bottom, /design names the key and the check before the designer, for Claude Code and Codex",
+                design.contains("-->\nKey: $ARGUMENTS\n" + gate + "\nGoing on: use the `designer` subagent for that key. Give it ")
+                        && design.indexOf("subagent") > design.indexOf(gate) && designCodex.contains("-->\n" + gate + "\nGoing on: start the `designer` agent"));
+        String self = "You are the `designer` agent already: do these steps yourself. Never run /design and never start another `designer` agent.\n";
+        String designer = read(repo.resolve(".claude/agents/designer.md"));
+        check("prompts: an agent a command starts is told it is that agent already, never to run its command or start one of its kind, for Claude Code and Codex",
+                designer.contains("-->\n" + self + "1. ") && read(repo.resolve(".codex/agents/designer.toml")).contains("developer_instructions = \"" + self.replace("\n", "\\n"))
+                        && read(repo.resolve(".claude/agents/orchestrator.md")).contains("Never run /feature or /fix-ci and never start another `orchestrator` agent.")
+                        && !read(repo.resolve(".claude/agents/implementer.md")).contains("agent already"));
+        check("prompts: a Claude Code agent without the agent tool may not start subagents, and one a command starts no skill, also when an MCP tool drops its tools line",
+                designer.contains("\ndisallowedTools: Task, Skill\n") && !designer.contains("\ntools: ")
+                        && read(repo.resolve(".claude/agents/qe-designer.md")).contains("\ndisallowedTools: Task, Skill\n")
+                        && read(repo.resolve(".claude/agents/implementer.md")).contains("\ndisallowedTools: Task\n")
+                        && read(repo.resolve(".claude/agents/architect.md")).contains("\ndisallowedTools: Skill\n") && read(repo.resolve(".claude/agents/reviewer.md")).contains("\ntools: ")
+                        && !read(repo.resolve(".claude/agents/reviewer.md")).contains("disallowedTools"));
+        String decisions = "the key and, word for word, every answer and decision the person gave in this chat about this ticket, a \"your call\" too";
+        String review = read(repo.resolve(".claude/commands/review.md"));
+        check("prompts: /design and /test-design give their agent the person's decisions word for word; /review stays blind, for Claude Code and Codex",
+                design.contains("Give it " + decisions + ".") && read(repo.resolve(".claude/commands/test-design.md")).contains("Give it " + decisions + ".")
+                        && designCodex.contains("with " + decisions.replace("the key", "the key the user named") + ", then report")
+                        && read(repo.resolve(".agents/skills/test-design/SKILL.md")).contains("word for word")
+                        && review.contains("Give it only the key.") && !review.contains("decision")
+                        && read(repo.resolve(".agents/skills/review/SKILL.md")).contains("with only the key the user named"));
         check("prompts: a prompt that names an agent still hands over to it",
                 read(repo.resolve(".claude/commands/analyse.md")).contains("Use the `analyst` subagent for: $ARGUMENTS")
                         && read(repo.resolve(".agents/skills/analyse/SKILL.md")).contains("Start the `analyst` agent")
                         && read(repo.resolve(".claude/commands/feature.md")).contains("You are the orchestrator for: $ARGUMENTS"));
         return body;
+    }
+
+    private static void texts(Path kit) throws IOException {
+        for (List<String> r : TEXT_RULES) {
+            Path f = kit.resolve(r.get(0));
+            String text = Files.isRegularFile(f) ? Files.readString(f).replaceAll("\\s+", " ") : "";
+            check(r.get(0) + ": " + r.get(1), text.contains(r.get(2)));
+        }
     }
 
     private static void rules(String body) {

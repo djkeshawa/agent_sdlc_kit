@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
@@ -139,16 +140,9 @@ public final class Hooks {
         List<String> paths = FileRules.paths(args);
         Store.log("tool-use", Store.map("tool", tool, "paths", String.join(",", paths), "story", Work.currentStory()));
         List<String> notes = new ArrayList<>();
-        if (args.get("command") instanceof String cmd && (cmd.contains("gh pr create") || cmd.contains("gh pr new"))) {
-            try {
-                sync.prOpened();
-                notes.add("The pull request was linked to Jira and the tickets moved to In Review. Now wait for CI: java .agent/Sdlc.java ci wait");
-            } catch (RuntimeException e) {
-                notes.add("Could not update Jira after the PR was created (" + e.getMessage() + "). Run: java .agent/Sdlc.java sync");
-            }
-        }
+        if (args.get("command") instanceof String cmd && (cmd.contains("gh pr create") || cmd.contains("gh pr new"))) notes.add(prNote(sync));
         FileRules files = Gates.guard(shellFolder(input)).files;
-        for (String path : paths) {
+        for (String path : isReadTool(tool) ? List.<String>of() : paths) {
             String rel = files.relative(path);
             if (Checks.isMainCode(rel)) notes.add("You changed main code (" + rel + "). Add or update the test that proves it, then run: java .agent/Sdlc.java verify");
             try {
@@ -164,6 +158,42 @@ public final class Hooks {
         String text = String.join("\n", notes);
         System.out.println(Json.write(format.context("PostToolUse", text)));
         return 0;
+    }
+
+    // What the sync after `gh pr create` found and moved, as its own log line says: the command may have made no pull request.
+    private static String prNote(Sync sync) {
+        String story = Work.currentStory();
+        if (story.isEmpty()) return "No story is in progress, so nothing moved in Jira. Run: java .agent/Sdlc.java sync <STORY>";
+        Instant start = Instant.now();
+        try {
+            sync.prOpened();
+        } catch (RuntimeException e) {
+            return "Could not update Jira (" + e.getMessage() + "). Whether gh pr create made a pull request is not known: check with gh pr view. Then run: java .agent/Sdlc.java sync";
+        }
+        List<String> moved = List.of();
+        for (Map<String, Object> line : Store.readLog("sync")) {
+            try {
+                if (story.equals(line.get("story")) && !Instant.parse(String.valueOf(line.get("ts"))).isBefore(start)) moved = Work.strings(line.get("moved"));
+            } catch (java.time.format.DateTimeParseException ignored) {
+            }
+        }
+        Map<String, Object> pr = prNow();
+        String jira = "Jira: " + String.join(", ", moved) + ".";
+        if ("OPEN".equals(pr.get("state"))) {
+            return "Pull request #" + Json.str(pr, "number") + " is open. " + (moved.isEmpty() ? "Jira was already up to date." : jira) + " Now wait for CI: java .agent/Sdlc.java ci wait";
+        }
+        return "No open pull request was found for this branch" + (moved.isEmpty() ? ", so nothing moved in Jira." : ". " + jira)
+                + " Read the output of gh pr create, fix the cause, then run it again.";
+    }
+
+    // What gh sees now, not the pull request an earlier sync saved: gh may fail now (logged out, no network).
+    private static Map<String, Object> prNow() {
+        sdlc.util.Proc p = sdlc.util.Proc.run(Ctx.root, "gh", "pr", "view", "--json", "number,state");
+        try {
+            return p.ok() ? Json.obj(Json.parse(p.out())) : Map.of();
+        } catch (RuntimeException e) {
+            return Map.of();
+        }
     }
 
     static int stop(HookFormat format, Sync sync) {
@@ -202,11 +232,21 @@ public final class Hooks {
         }
     }
 
+    // core.hooksPath is local to a clone: a fresh clone has no git hooks until a person runs setup. A warning, no refusal.
     static int sessionStart(HookFormat format) {
-        String text = Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on a feature branch; edit code only inside "
+        String text = (GitHooks.active() ? "" : "Warning: git hooks are not active in this clone, so commits and pushes are not checked. Ask a person to run: java .agent/Sdlc.java setup\n")
+                + Status.text() + "\nRules: read docs/agent/project-profile.md and docs/agent/lessons.md before coding; work only on " + branches() + "; edit code only inside "
                 + "the task scope; never skip tests or checks; run `java .agent/Sdlc.java verify` before you finish; never merge, tag or push to protected "
                 + "branches. Humans approve the test design and the LLD and merge pull requests.";
         System.out.println(Json.write(format.context("SessionStart", text)));
         return 0;
+    }
+
+    // The names git.branchPattern takes, so that a bug's bugfix/ branch reads as allowed as a story's feature/ one.
+    private static String branches() {
+        if (!BranchRule.compiles()) return "a branch that git.branchPattern takes, once a person fixes it";
+        String story = Work.currentStory();
+        String forms = BranchRule.formsFor(story);
+        return forms.isEmpty() ? "a branch that matches git.branchPattern " + BranchRule.pattern() : "a branch named like " + forms;
     }
 }

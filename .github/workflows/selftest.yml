@@ -65,7 +65,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/repo"
           # shellcheck disable=SC2086  # empty, or the one flag
-          java .agent/Sdlc.java selftest $QUICK
+          java .agent/Sdlc.java selftest --kit-texts $QUICK
 
   flow:
     strategy:

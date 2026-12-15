@@ -44,10 +44,10 @@ final class Acceptance {
         Acceptance suite = new Acceptance();
         try {
             Path path = Path.of(folder);
-            if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw new UsageException("Expected an acceptance directory without a link: " + folder);
-            if (reviewPlan != null && !ReviewPlan.linkFree(path.toAbsolutePath())) throw invalid(folder);
+            if (Files.isSymbolicLink(path)) throw new UsageException("The acceptance directory must not be a symbolic link: " + folder);
+            if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) throw new UsageException("Expected an acceptance directory: " + folder);
             Path root = path.toRealPath(), project = Ctx.root.toRealPath();
-            if (root.startsWith(project) || project.startsWith(root)) throw new UsageException("Keep the acceptance directory separate from the repository.");
+            if (root.startsWith(project) || project.startsWith(root) || ReviewPlan.viaRepository(path.toAbsolutePath(), project)) throw new UsageException("Keep the acceptance directory separate from the repository.");
             long bytes = 0;
             try (var paths = Files.walk(root)) {
                 List<Path> entries = paths.limit(1026).sorted().toList();

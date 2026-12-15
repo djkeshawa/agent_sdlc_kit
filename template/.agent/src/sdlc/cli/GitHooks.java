@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.guard.FileRules;
@@ -29,12 +30,30 @@ public final class GitHooks {
         };
     }
 
+    // core.hooksPath names the kit's folder however it is written: .githooks, ./.githooks/ or the folder's full path.
+    static boolean active() {
+        String value = Proc.run(Ctx.root, "git", "config", "--path", "core.hooksPath").out().strip();
+        if (value.isEmpty()) return false;
+        Path want = Ctx.root.resolve(".githooks");
+        try {
+            Path got = Ctx.root.resolve(value);
+            try {
+                return Files.isSameFile(want, got);
+            } catch (IOException e) {
+                return want.normalize().equals(got.normalize());
+            }
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
+    }
+
     static int preCommit() throws IOException {
         List<String> errors = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         String branch = Git.branch();
-        if (Ctx.cfg.isProtectedBranch(branch)) errors.add("You are on protected branch '" + branch + "'. Commit on a branch of its own: git switch -c feature/<KEY>-short-name for a story, chore/<KEY>-short-name for other work (such as adding the kit)");
-        else if (!branch.isEmpty() && !branch.matches(Ctx.cfg.str("git.branchPattern", ".*"))) errors.add("Branch '" + branch + "' does not match " + Ctx.cfg.str("git.branchPattern"));
+        if (Ctx.cfg.isProtectedBranch(branch)) errors.add("You are on protected branch '" + branch + "'. " + (!BranchRule.compiles() ? BranchRule.broken()
+                : "Commit on a branch of its own: git switch -c feature/<KEY>-short-name for a story, chore/<KEY>-short-name for other work (such as adding the kit)"));
+        else if (!branch.isEmpty() && !BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
         Map<String, List<String>> added = Git.addedLines(Git.patch("--cached"));
         for (String s : Checks.secrets(added)) errors.add("Possible secret: " + s + "  (false positive? add the comment guard:allow-secret on that line)");
         for (String s : Checks.disabledTests(added)) errors.add("Disabled or focused test: " + s + "  (fix the test; do not switch it off)");
@@ -99,8 +118,13 @@ public final class GitHooks {
         if (first.startsWith("Merge ") || first.startsWith("Revert \"") || first.startsWith("fixup! ") || first.startsWith("squash! ")) return 0;
         List<String> errors = new ArrayList<>();
         String key = Ctx.cfg.projectKeys().isEmpty() ? "PROJ" : Ctx.cfg.projectKeys().get(0);
-        if (!first.matches(Ctx.cfg.str("git.commitPattern", ".*"))) {
-            errors.add("Commit subject '" + first + "' must look like:  feat(" + key + "-123): add refund endpoint");
+        String pattern = Ctx.cfg.str("git.commitPattern", ".*");
+        String example = "feat(" + key + "-123): add refund endpoint";
+        String broken = Checks.commitRuleBroken();
+        if (broken != null) {
+            errors.add(broken);
+        } else if (!first.matches(pattern)) {
+            errors.add("Commit subject '" + first + "' " + (example.matches(pattern) ? "must look like:  " + example : "must match git.commitPattern " + pattern));
         } else if (!Ctx.cfg.keyPattern().matcher(first).find()) {
             errors.add("Commit subject must name an issue of project(s) " + Ctx.cfg.projectKeys());
         }
@@ -121,7 +145,7 @@ public final class GitHooks {
             String branch = remoteRef.replaceFirst("^refs/heads/", "");
             if (f[1].matches("0+")) errors.add("Deleting remote branch '" + branch + "' is not allowed from here.");
             else if (Ctx.cfg.isProtectedBranch(branch)) errors.add("Direct push to protected branch '" + branch + "'. Open a pull request.");
-            else if (!branch.matches(Ctx.cfg.str("git.branchPattern", ".*"))) errors.add("Branch name '" + branch + "' does not match " + Ctx.cfg.str("git.branchPattern"));
+            else if (!BranchRule.ok(branch)) errors.add(BranchRule.problem(branch));
             else pushesBranch = true;
         }
         if (errors.isEmpty() && pushesBranch) {

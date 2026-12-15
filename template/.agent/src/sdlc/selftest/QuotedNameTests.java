@@ -502,6 +502,7 @@ final class QuotedNameTests {
     // A base branch that already holds such a name (committed before the rule): a pull request may rename or delete it.
     private static void checkPr(Path repo) throws IOException {
         String rule = "No changed file has a line break or a control character in its name";
+        String broken = "Changed files have a line break or a control character in their name";
         git(repo, "switch", "-q", "develop");
         if (!make(repo, "docs/a\nb.md")) {
             NOTE.println("  (quoted name: this file system does not take a name with a line break, so check-pr is not checked with one on the base)");
@@ -513,20 +514,20 @@ final class QuotedNameTests {
         git(repo, "switch", "-q", "-C", "feature/PROJ-1-rename", "develop");
         git(repo, "mv", "docs/a\nb.md", "docs/ab.md");
         Checks.Result renamed = policy(repo, "docs(PROJ-1): give the note a plain name");
-        check("quoted name: check-pr lets a pull request give such a name a plain one", renamed.passes().contains(rule) && !fails(renamed, rule, ""));
+        check("quoted name: check-pr lets a pull request give such a name a plain one", renamed.passes().contains(rule) && !fails(renamed, broken, ""));
         git(repo, "switch", "-q", "-C", "feature/PROJ-1-delete", "develop");
         git(repo, "rm", "-q", "docs/a\nb.md");
         Checks.Result deleted = policy(repo, "docs(PROJ-1): remove the odd note");
-        check("quoted name: check-pr lets a pull request delete such a name", deleted.passes().contains(rule) && !fails(deleted, rule, ""));
+        check("quoted name: check-pr lets a pull request delete such a name", deleted.passes().contains(rule) && !fails(deleted, broken, ""));
         git(repo, "switch", "-q", "-C", "feature/PROJ-1-change", "develop");
         write(repo, "docs/a\nb.md", "changed\n");
         Checks.Result changed = policy(repo, "docs(PROJ-1): change the odd note");
-        check("quoted name: check-pr still fails a pull request that changes such a file and keeps its name", fails(changed, rule, "docs/a?b.md"));
+        check("quoted name: check-pr still fails a pull request that changes such a file and keeps its name", fails(changed, broken, "docs/a?b.md"));
     }
 
     // git diff gives a name whose bytes are no UTF-8 as bytes, which Java reads with U+FFFD: check-pr fails it as it fails a control character.
     private static void checkPrBytes(Path repo) {
-        String rule = "No changed file has a line break or a control character in its name";
+        String rule = "Changed files have a line break or a control character in their name";
         git(repo, "switch", "-q", "-C", "feature/PROJ-1-bytes", "refs/remotes/origin/develop");
         boolean made = sh(repo, "mkdir -p docs && printf 'x\\n' > \"$(printf 'docs/A\\377B.md')\" && printf 'x\\n' > docs/Café.md");
         Checks.Result bytes = made ? policy(repo, "docs(PROJ-1): a note whose name is no UTF-8") : null;

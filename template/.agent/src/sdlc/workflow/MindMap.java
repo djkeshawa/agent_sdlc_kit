@@ -68,16 +68,29 @@ public final class MindMap {
     static String addImage(String md, Path draft) throws IOException {
         Node root = parse(md);
         if (root.children().isEmpty()) return md;
-        Path png = sdlc.util.Fs.parent(draft).resolve("mindmap.png");
-        render(root, png);
-        StringBuilder out = new StringBuilder();
-        if (!md.contains("](mindmap.png)")) {
-            String[] parts = md.split("\n", 2);
-            out.append(parts[0]).append("\n\n## Mind map\n\n![Mind map](mindmap.png)\n\n```mermaid\n").append(mermaid(root)).append("```\n\n");
-            if (parts.length > 1) out.append(parts[1]);
-            return out.toString();
+        try {
+            render(root, sdlc.util.Fs.parent(draft).resolve("mindmap.png"));
+        } catch (RuntimeException | java.awt.AWTError | UnsatisfiedLinkError e) {
+            // a machine with no fonts or no graphics library, such as a slim container, draws no picture: the page goes without the map
+            System.err.println("[sdlc] the mind map could not be drawn on this machine (" + e.getMessage() + "), so the page is published without it.");
+            return md;
         }
-        return md;
+        return withImage(md, root);
+    }
+
+    /** The text addImage gives, and no picture written. */
+    static String withImage(String md) {
+        Node root = parse(md);
+        return root.children().isEmpty() ? md : withImage(md, root);
+    }
+
+    private static String withImage(String md, Node root) {
+        if (md.contains("](mindmap.png)")) return md;
+        StringBuilder out = new StringBuilder();
+        String[] parts = md.split("\n", 2);
+        out.append(parts[0]).append("\n\n## Mind map\n\n![Mind map](mindmap.png)\n\n```mermaid\n").append(mermaid(root)).append("```\n\n");
+        if (parts.length > 1) out.append(parts[1]);
+        return out.toString();
     }
 
     static void render(Node root, Path out) throws IOException {

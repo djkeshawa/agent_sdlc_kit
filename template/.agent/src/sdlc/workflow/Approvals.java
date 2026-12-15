@@ -43,12 +43,68 @@ public final class Approvals {
 
     public Result check(String key, String type) {
         List<String> reasons = new ArrayList<>();
-        Docs.Doc doc = w.docs.own(key, type);
+        Route route = type.equals("lld") ? typed(key) : Route.FULL;
+        Docs.Doc doc = w.docs.own(key, type, !route.listed());
         if (doc == null) {
-            reasons.add("no " + Docs.label(type) + " titled '" + Docs.title(type, key) + "' (or for a parent issue) in space " + Ctx.cfg.str("confluence.publish." + type + ".space"));
+            String space = Ctx.cfg.str("confluence.publish." + type + ".space");
+            if (!route.listed()) reasons.add("no " + Docs.label(type) + " titled '" + Docs.title(type, key) + "' (or for a parent issue) in space " + space);
+            else reasons.add(key + " is a " + route.type() + ", which takes the one-page route: it needs its own LLD titled '" + Docs.title(type, key) + "' in space " + space
+                    + (w.docs.own(key, type) == null ? "" : ", and the LLD of a parent issue does not count") + ". Write it with /design " + key);
             return new Result(false, "", null, reasons, "");
         }
         return checkDoc(doc, type);
+    }
+
+    public static final String ONE_PAGE = ".agent/templates/bugfix.md";
+
+    /** The way a ticket goes. A type in gates.onePage (listed) takes one page, the LLD, with exactly one task, and no test design (onePage); a note says why not. */
+    public record Route(boolean listed, boolean onePage, String type, String note) {
+        static final Route FULL = new Route(false, false, "", "");
+    }
+
+    Route route(String key) {
+        return route(key, -1);
+    }
+
+    // tasks: the tasks of the LLD about to be published, or -1 for those of the ticket's own LLD page.
+    Route route(String key, int tasks) {
+        Route r = typed(key);
+        if (!r.listed()) return r;
+        int n = tasks >= 0 ? tasks : ownTasks(key);
+        return n < 2 ? r : new Route(true, false, r.type(), key + " is a " + r.type() + ", but its LLD has " + n + " tasks. The one-page route takes exactly one, so "
+                + key + " also needs an approved test design.");
+    }
+
+    // Only while the LLD's approval is required: the one page is then the ticket's only approval. With no list the tracker is not asked.
+    private Route typed(String key) {
+        List<String> types = Ctx.cfg.list("gates.onePage");
+        if (types.isEmpty() || !Ctx.cfg.str("gates.lld", "required").equals("required")) return Route.FULL;
+        String type;
+        try {
+            type = w.issues.type(key);
+        } catch (RuntimeException e) {
+            return new Route(false, false, "", "Could not read the type of " + key + " from Jira (" + e.getMessage() + "), so it takes the full route: a test design and an LLD.");
+        }
+        if (type == null || type.isBlank()) return new Route(false, false, "", "Jira gives no type for " + key + ", so it takes the full route: a test design and an LLD.");
+        return types.stream().anyMatch(type.strip()::equalsIgnoreCase) ? new Route(true, true, type.strip(), "") : new Route(false, false, type, "");
+    }
+
+    private int ownTasks(String key) {
+        Docs.Doc d = w.docs.own(key, "lld", false);
+        if (d == null) return 0;
+        try {
+            return Tasks.parseStorage(w.wiki.page(d.id()).storage()).size();
+        } catch (UsageException e) {
+            return 0;
+        }
+    }
+
+    static String notNeeded(String key, Route route) {
+        String draft = ".sdlc/" + key + "/drafts/lld.md";
+        return "NOT NEEDED: " + key + " is a " + route.type() + ", which takes the one-page route (gates.onePage in .agent/sdlc.yml): no test design.\n"
+                + "Write one page from " + ONE_PAGE + " to " + draft + ", with exactly one task. Put your open questions to a person before the first publish.\n"
+                + "Publish it with: java .agent/Sdlc.java docs publish " + key + " lld --file " + draft + "\n"
+                + "A person approves that page; it is the ticket's only approval.";
     }
 
     public Result checkDoc(Docs.Doc doc, String type) {
@@ -139,13 +195,42 @@ public final class Approvals {
             w.console.out(line(d.key(), type, w.wiki.page(d.id())));
             return 0;
         }
+        Route route = type.equals("solution") ? Route.FULL : route(key);
+        if (type.equals("testDesign") && route.onePage()) {
+            w.console.out(notNeeded(key, route));
+            return 0;
+        }
         Result r = check(key, type);
         if (r.approved()) {
             w.console.out("APPROVED: " + Docs.label(type) + " v" + r.doc().version() + " of " + r.doc().key() + " by " + r.by());
             return 0;
         }
+        if (!route.note().isEmpty()) w.console.err(route.note());
         w.console.err("NOT APPROVED: " + String.join("; ", r.reasons()));
         if (!r.expectedLine().isEmpty()) w.console.err("Line to post on " + r.doc().key() + ":\n    " + r.expectedLine());
+        if (r.doc() == null && !type.equals("solution")) {
+            String next = next(key, type, r, route);
+            if (!next.isEmpty()) w.console.err(next);
+        }
         return 1;
+    }
+
+    // The steps of the flow still open for a ticket, in order, as the gates are set: test design, LLD (tasks come from it), then /feature.
+    private String next(String key, String type, Result known, Route route) {
+        List<String> steps = new ArrayList<>();
+        try {
+            for (String t : List.of("testDesign", "lld")) {
+                String mode = Ctx.cfg.str("gates." + t, "required");
+                if (t.equals("testDesign") && (mode.equals("off") || route.onePage())) continue;
+                Result r = t.equals(type) ? known : check(key, t);
+                if (r.doc() == null) steps.add(t.equals("testDesign") ? "/test-design " + key : "/design " + key + (route.onePage() ? " (" + key + " is a " + route.type()
+                        + ", which takes the one-page route: one page from " + ONE_PAGE + " with exactly one task, and no test design)" : ""));
+                else if (!r.approved() && mode.equals("required")) steps.add("a person approves the " + (t.equals("lld") ? "LLD" : "test design"));
+            }
+        } catch (RuntimeException e) {
+            return "";
+        }
+        steps.add("/feature " + key);
+        return "Next for " + key + ": " + String.join(", then ", steps) + ".";
     }
 }
