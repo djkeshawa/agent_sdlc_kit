@@ -55,6 +55,7 @@ public final class Main {
 
             Check one change locally
             check [--base REF] [--runs N] [--timeout S] [--no-run] [--no-lines]   the change in front of you, nothing to configure: its tests before and after it
+              --isolate                         locally undo individual Java or JS edits and report which changed tests notice
             check --since 30d [--max N]          replay the check over recent commits
             check --stop-hook                    report blocking findings once to an agent at Stop
 
@@ -67,7 +68,7 @@ public final class Main {
               --acceptance DIR                  run separate reviewer tests on the candidate (also with --mandate)
               --strict-review                   require a detected fault per requirement and cover every reviewer file
               --review-plan FILE                map requirements to reviewer tests (requires --acceptance)
-              --parallel                        overlap Maven or Jest before/after runs for independent builds
+              --parallel                        overlap independent Maven or Jest runs, also standalone with --isolate
 
             Set up the team workflow
             setup                                one-time per clone: git hooks, ignores, MCP config, self test
@@ -236,13 +237,13 @@ public final class Main {
         Map<String, String> opt = Checks.options(a, 1);
         Options.check(a);
         if (c0.equals("check")) {
-            boolean strict = false;
+            var seen = new java.util.HashSet<String>();
             for (int i = 1; i < a.length; i++) {
-                if (a[i].startsWith("--strict-review=")
-                        || a[i].equals("--strict-review") && (strict || i + 1 < a.length && !a[i + 1].startsWith("--"))) {
-                    throw new UsageException("--strict-review takes no value and may be given once.");
+                String flag = a[i];
+                if ((flag.equals("--strict-review") || flag.equals("--isolate"))
+                        && (!seen.add(flag) || i + 1 < a.length && !a[i + 1].startsWith("--"))) {
+                    throw new UsageException(flag + " takes no value and may be given once.");
                 }
-                strict |= a[i].equals("--strict-review");
             }
             return sdlc.check.Check.run(opt);
         }

@@ -60,4 +60,5 @@
 # floor is 5507 (5510 not as root).
 # 2026-12-15, the CI fixes of pull request 68: 2 of a home folder that lies in the temp folder (its dot
 # entries are no temp files): 5509 as root, so the floor is 5509 (5512 not as root).
-5509
+# Six isolation checks exercise sampling, missing evidence and separate edits (5518 not as root).
+5515

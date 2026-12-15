@@ -93,8 +93,7 @@ final class Acceptance {
         }
     }
 
-    private Map<Runner, List<String>> prepare(Scratch copy, List<Runner> runners) throws IOException {
-        Map<Runner, List<String>> groups = new LinkedHashMap<>();
+    void overlay(Scratch copy) throws IOException {
         for (String file : tests.keySet()) {
             Path target = copy.dir.resolve(file).normalize();
             Path parent = target.getParent();
@@ -108,6 +107,11 @@ final class Acceptance {
             Files.createDirectories(parent);
             Files.write(target, tests.get(file), StandardOpenOption.CREATE_NEW);
         }
+    }
+
+    private Map<Runner, List<String>> prepare(Scratch copy, List<Runner> runners) throws IOException {
+        overlay(copy);
+        Map<Runner, List<String>> groups = new LinkedHashMap<>();
         for (String file : tests.keySet()) {
             Runner owner = runners.stream().filter(r -> r.runs(copy.dir, file)).findFirst()
                     .orElseThrow(() -> new UsageException("No supported runner for acceptance test: " + file));
@@ -131,7 +135,13 @@ final class Acceptance {
         }
     }
 
+    record Result(boolean passed, Acceptance suite, Map<Runner, List<String>> groups, Map<String, Runner.FileRun> observed) {}
+
     boolean check(Change change, List<Runner> runners, int timeout, PrintStream out) {
+        return run(change, runners, timeout, out).passed();
+    }
+
+    Result run(Change change, List<Runner> runners, int timeout, PrintStream out) {
         try (Scratch copy = Scratch.of(change.head, "acceptance")) {
             var groups = prepare(copy, runners);
             Map<String, Runner.FileRun> observed = new LinkedHashMap<>();
@@ -149,7 +159,7 @@ final class Acceptance {
                     if (strict && state == MandateVerdict.State.SATISFIED && !ReviewPlan.strictClean(run)) {
                         state = MandateVerdict.State.UNKNOWN;
                     }
-                    if (plan != null && (!strict || state == MandateVerdict.State.SATISFIED)) observed.put(file, run);
+                    if (!strict || state == MandateVerdict.State.SATISFIED) observed.put(file, run);
                     boolean ok = state == MandateVerdict.State.SATISFIED;
                     passed &= ok;
                     String result = ok ? "PASS" : state == MandateVerdict.State.VIOLATED ? "FAIL" : "INCOMPLETE";
@@ -163,7 +173,7 @@ final class Acceptance {
             }
             if (plan != null) passed &= plan.report(observed, initialTiming,
                     (r, fault, bound) -> replay(change, runners, r, fault, bound), timeout, out);
-            return passed;
+            return new Result(passed, this, groups, observed);
         } catch (IOException e) {
             throw new UsageException("Cannot prepare acceptance tests: " + e.getMessage());
         }

@@ -44,6 +44,25 @@ file catches the change. The [full CLI](packaging/README.md) keeps its stricter
 policy and additional reports. To prepare a ZIP from source, run `python3 packaging/pilot.py`
 with Python 3.10+ and JDK 21+. See [how to run a team pilot](docs/12-team-pilot.md).
 
+### Which part of the fix could disappear?
+
+A patch fixes two prices. Its new test fails on the old code and passes now. Does it
+notice **both** fixes? In a trusted checkout, try the local experiment.
+
+```sh
+java -jar /path/to/sdlc-pilot.jar check HEAD --isolate
+```
+
+```text
+ISOLATE | DETECTED | shipping.js:1 | shipping.test.js # threshold | 2 runs
+ISOLATE | SURVIVED | shipping.js:3 | Tests still passed in 2 runs
+```
+
+The test caught the threshold change. The express fee could revert unnoticed. Ask the
+agent to add an assertion for express shipping above the threshold and rerun. The
+[isolation check](docs/09-check.md#which-edits-can-disappear) samples up to four edits
+in temporary copies. It runs extra builds and leaves the ordinary verdict unchanged.
+
 ### Check a requirement the patch might miss
 
 A test at the free-shipping threshold can catch a fix while missing a broken express-shipping rule.

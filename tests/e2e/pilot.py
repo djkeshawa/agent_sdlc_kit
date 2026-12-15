@@ -106,7 +106,7 @@ def test(build, modules, work):
     review_classpath = os.pathsep.join((str(review_classes), str(build)))
     print(run(["java", "-cp", review_classpath, "sdlc.check.ReviewPlanTest"]), end="", flush=True)
 
-    run(pilot + ["help"], 0, "doctor [base]", "check <base>", "--strict-review", "review help")
+    run(pilot + ["help"], 0, "doctor [base]", "check <base>", "--isolate", "--strict-review", "review help")
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/pilot_doctor.py", jar], check=True, timeout=180)
     # Generate edge cases offline, before a repository exists.
     rank_examples(pilot, repo)
@@ -119,6 +119,7 @@ def test(build, modules, work):
         run(pilot + ["cases", *args], 3)
     run(pilot + ["cases", "split", "9223372036854775808"], 3, "Use cases minimum|maximum N")
     check(not list(repo.iterdir()), "case suggestions cover limits and refuse unknown cases without project files")
+    subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/isolate.py", build, jar], check=True, timeout=240)
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/standalone.py", jar, build], check=True, timeout=240)
     if os.name == "posix":
         subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/maven_probe.py", jar], check=True, timeout=120)
@@ -169,7 +170,7 @@ def test(build, modules, work):
     run(full + ["--stop-hook"], 2, "passes with and without your change")
     check(snapshot() == before, "full CLI and Stop hook retain strict behavior")
     spec.write_text(imp + "test('paired', () => { expect(free(50)).toBe(true); expect(free(49)).toBe(false); });\n")
-    paired = run(pilot + ["check", "HEAD"], 0, "Detected for changed tests: Vitest", "CAUGHT | shipping.test.js > paired", "EVIDENCE")
+    paired = run(pilot + ["check", "HEAD", "--isolate"], 0, "ISOLATE | DETECTED | shipping.js:1-2 | shipping.test.js # paired", "Detected for changed tests: Vitest", "CAUGHT | shipping.test.js > paired", "EVIDENCE")
     check("REVIEW |" not in paired, "grouping the two assertions gives the same outcome")
     check("Setup |" not in paired, "an ignored installation is available without a tracked dependency warning")
     (repo / "node_modules").unlink()

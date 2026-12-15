@@ -19,6 +19,73 @@ sdlc check
 From a repository that has the kit installed, the same command is
 `java .agent/Sdlc.java check`.
 
+## Which edits can disappear?
+
+Use `--isolate` on a trusted local change that fixes more than one behavior. The ordinary
+check removes the entire patch. Isolation restores one contiguous edit to its old text,
+leaving the other fixes and the candidate tests in place. Each attempt starts from a
+fresh temporary copy. No plan, external files or new dependencies are required.
+
+```sh
+sdlc check --base HEAD --isolate
+# With separate tests supplied by a reviewer
+sdlc check --base HEAD --isolate --acceptance ../review-tests
+```
+
+Suppose the patch makes standard shipping free at 50 and always charges for express.
+A test exercises only standard shipping at 50. A reviewer also checks express at 60.
+For example, the second command can show
+
+```text
+ISOLATE | DETECTED | shipping.js:1 | shipping.test.js # threshold | 2 runs
+ISOLATE | SURVIVED | shipping.js:3 | Tests still passed in 2 runs
+REVIEWER | DETECTED | shipping.js:3 | express.test.js # expressFee | 2 runs
+```
+
+The reviewer caught a gap in the patch's tests. Keep the reviewer test separate. Add
+a regression test for the express rule to the project and run again. Look for
+`ISOLATE | DETECTED` at line 3. If a refactor survives, check whether the original and
+new code are meant to behave identically before adding a test.
+
+| Observation | How to read it |
+| --- | --- |
+| DETECTED | The same previously passing cases failed by a recognized assertion on each attempt. The row names one and counts any others. Inspect the assertion to confirm the reason. |
+| SURVIVED | The observed cases still passed with that edit undone. A missing assertion, redundant fix or equivalent implementation can all explain this. |
+| INCONCLUSIVE | A clean comparison was unavailable. Check compilation, setup, missing or duplicate cases, skips, retries, errors, timeouts and inconsistent results. Dependent edits may need to stay together. |
+
+**Scope and cost**
+
+- The first eight eligible modified sources in Git order contribute up to four edits
+  total. Take one per file before a second from any file. A zero-context Git diff
+  defines the edits. When two to four consecutive lines replace the same number
+  of lines, each line gets a separate attempt. Other blocks stay together. Locations use candidate
+  line numbers. `after-0` denotes a deletion before line 1. The sample count covers
+  readable files only. New and deleted files are outside the sample.
+- Sources follow the [known fault](#requirement-plans) path rules, plus configured
+  test exclusions. Each side must be regular UTF-8 text up to 256 KiB. No links
+  inside the checkout. Root Java sources need standalone Java tests.
+- The comparison reuses clean candidate observations. It runs supported added or
+  modified Java tests for Java edits and JS/TS tests for JS/TS edits. It compares
+  the suite and case names in each file. With `--standalone`, each file is one case.
+  Unsupported tests, other languages and unchanged tests provide no evidence here.
+- Each edit gets two attempts, one with `--runs 1`. An inconclusive attempt stops
+  that comparison. Extra runner calls use the local timeout capped at 120 seconds.
+  This is per build or process, so large projects can take longer. With independent
+  Maven, Jest or standalone tests, `--parallel` can overlap the before/after builds and
+  try two edits at once. Gradle, Vitest and the reviewer comparison stay sequential.
+  Ensure concurrent runs can safely share caches and external resources.
+- When acceptance and any plan pass, the saved reviewer tests run in their own fresh
+  copies only for edits the patch tests let survive. They can add up to two more
+  attempts per survivor. Reviewer rows never give credit to the patch tests or
+  satisfy a known-fault requirement. A failing acceptance result still fails the check.
+- Isolation is advisory. It leaves the exit code and existing evidence rules intact.
+  It cannot show an entirely missing requirement, prove correctness or separate
+  changes within an edit. Builds run as you and may use shared resources. Keep the
+  full suite and human review. Use a local executing check outside mandate, report,
+  history and hook modes.
+
+[Reproduce the Java and Node comparison](experiments/isolate.md) with a baseline build.
+
 ## Standalone tests in a trusted local project
 
 In a flat project use `sdlc check --base HEAD --standalone` or
