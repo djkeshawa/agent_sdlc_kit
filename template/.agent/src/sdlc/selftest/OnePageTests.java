@@ -254,7 +254,7 @@ final class OnePageTests {
             Path origin = repo.resolve("origin.git");
             Path r = repo.resolve("work");
             Files.createDirectories(r);
-            write(r, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PROJ]\nbuild:\n  verify: \"true\"\n");
+            write(r, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PROJ]\nbuild:\n  verify: \"true\"\n  verifyWindows: \"exit 0\"\n"); // the stack's Windows command is mvnw.cmd
             write(r, ".gitignore", ".sdlc/\n");
             write(r, "prod.txt", "v1\n");
             write(r, "checks/bug.t", "kept: pass\n");

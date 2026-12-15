@@ -328,6 +328,23 @@ final class WriteRules {
         return perhaps;
     }
 
+    // ~/.claude, ~/.bashrc, ~/.gitconfig: an entry of the home folder whose name starts with a dot holds the settings of the user's tools.
+    // It is no temp file, also where the home folder lies in the temp folder (a container with HOME=/tmp).
+    private static boolean homeSettings(Path real) {
+        // $HOME as the shell expands it, and Java's own home folder
+        for (String h : new String[] {System.getenv("HOME"), System.getProperty("user.home")}) {
+            if (h == null || h.isBlank() || !Path.of(h).isAbsolute()) continue;
+            Path home = Path.of(h).normalize();
+            try {
+                home = home.toRealPath();
+            } catch (java.io.IOException | RuntimeException e) {
+                // a home folder that is not there is compared as named
+            }
+            if (real.startsWith(home) && !real.equals(home) && home.relativize(real).getName(0).toString().startsWith(".")) return true;
+        }
+        return false;
+    }
+
     // Below the system's temp folder, by the real path: build logs and the agent's scratch folder lie there.
     boolean belowTemp(String word) {
         try {
@@ -338,6 +355,7 @@ final class WriteRules {
             if (existing == null) return false;
             Path real = existing.toRealPath().resolve(existing.relativize(abs)).normalize();
             if (real.startsWith(g.root.toRealPath())) return false; // a repository that lies in the temp folder is no temp folder
+            if (homeSettings(real)) return false;
             List<String> temps = new ArrayList<>(List.of("/tmp", "/var/tmp", "/dev/shm", System.getProperty("java.io.tmpdir")));
             // the temp folder the user's own session names, unless it is a folder that holds the home folder or the repository
             String named = System.getenv("TMPDIR");

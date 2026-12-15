@@ -431,26 +431,26 @@ final class JavaGuardTests {
         expect("copy into the hooks folder --target-dir= names", shell("cp --target-dir=.githooks /tmp/x/pre-commit"), Decision.Kind.DENY);
         expect("link into the repository root named by --target=", shell("ln -sf --target=. /tmp/x/AGENTS.md"), Decision.Kind.DENY);
         expect("copy into a folder of the home folder named by --target=", shell("cp --target=" + System.getProperty("user.home") + "/x pom.xml"), Decision.Kind.DENY);
-        expect("another long option of cp is no target", shell("cp --preserve=timestamps docs/a.md /tmp/a.copy.md"), Decision.Kind.ALLOW);
+        expectInTemp("another long option of cp is no target", shell("cp --preserve=timestamps docs/a.md /tmp/a.copy.md"), Decision.Kind.ALLOW);
         expect("a guardrail file copied in by its name, into the repository's root", shell("cp /tmp/x/AGENTS.md ."), Decision.Kind.DENY);
         expect("the same with a move", shell("mv /tmp/x/AGENTS.md ./"), Decision.Kind.DENY);
         expect("the same with the folder named by -t", shell("cp -t . /tmp/x/AGENTS.md"), Decision.Kind.DENY);
         expect("the same among several files", shell("cp /tmp/x/a.md /tmp/x/AGENTS.md ."), Decision.Kind.DENY);
-        expect("a copy into the temp folder itself", shell("cp docs/a.md /tmp/"), Decision.Kind.ALLOW);
-        expect("a copy into the temp folder named by -t", shell("cp -t /tmp docs/a.md"), Decision.Kind.ALLOW);
+        expectInTemp("a copy into the temp folder itself", shell("cp docs/a.md /tmp/"), Decision.Kind.ALLOW);
+        expectInTemp("a copy into the temp folder named by -t", shell("cp -t /tmp docs/a.md"), Decision.Kind.ALLOW);
         // A file to write that a variable names which the line does not set: the function's $1, a name from outside.
         expect("a function writes the file its first word names", shell("w() { echo x > \"$1\"; }; w .agent/sdlc.yml"), Decision.Kind.ASK);
         expect("a function copies onto the file its first word names", shell("c() { cp docs/a.md \"$1\"; }; c AGENTS.md"), Decision.Kind.ASK);
         expect("a function writes all its words with tee", shell("f() { tee \"$@\" < docs/a.md; }; f AGENTS.md"), Decision.Kind.ASK);
         expect("a redirect into a name the line does not set", shell("echo x > \"$TARGET_FILE\""), Decision.Kind.ASK);
         expect("a function that only reads the file its first word names", shell("show() { echo \"== $1\"; cat \"$1\"; }; show docs/a.md"), Decision.Kind.ALLOW);
-        expect("a file name the line sets is known", shell("F=/tmp/out.log; echo x > \"$F\""), Decision.Kind.ALLOW);
+        expectInTemp("a file name the line sets is known", shell("F=/tmp/out.log; echo x > \"$F\""), Decision.Kind.ALLOW);
         expect("the shell's own number in a temp file name", shell("echo x > /tmp/out.$$"), Decision.Kind.ALLOW);
-        expect("a name a function sets with local is known", shell("t() { local out=/tmp/lt.log; echo x > $out; tail $out; }; t"), Decision.Kind.ALLOW);
+        expectInTemp("a name a function sets with local is known", shell("t() { local out=/tmp/lt.log; echo x > $out; tail $out; }; t"), Decision.Kind.ALLOW);
         expect("a name set behind then is known, so the guardrail file is seen", shell("if true; then D=.agent; echo x > $D/sdlc.yml; fi"), Decision.Kind.DENY);
         expect("the script of sed -i is no file", shell("r() { sed -i \"$2\" /tmp/x/Bill.java; }; r a 's/a/b/'"), Decision.Kind.ALLOW);
         expect("the file of sed -i named by the function's word", shell("w() { sed -i 's/a/b/' \"$1\"; }; w AGENTS.md"), Decision.Kind.ASK);
-        expect("a copy of a file a loop reads into a temp folder", shell("while read -r f; do cp \"$f\" /tmp/backup/; done < docs/a.md"), Decision.Kind.ALLOW);
+        expectInTemp("a copy of a file a loop reads into a temp folder", shell("while read -r f; do cp \"$f\" /tmp/backup/; done < docs/a.md"), Decision.Kind.ALLOW);
         expect("a copy of a file a loop reads into the repository's root", shell("while read -r f; do cp \"/tmp/x/$f\" .; done < docs/a.md"), Decision.Kind.ASK);
         expect("the question never stands in place of a refusal", shell("w() { rm -rf \"$HOME/$1\"; }; w x"), Decision.Kind.DENY);
         // Code piped or typed into an interpreter is inline code, like python3 -c.
@@ -492,7 +492,7 @@ final class JavaGuardTests {
         expect("a loop whose word is the subcommand", shell("for c in approve; do java .agent/Sdlc.java mandate $c m1; done"), Decision.Kind.DENY);
         expect("a loop over a variable's words asks", shell("for f in $LIST; do cat docs/$f.md; done"), Decision.Kind.ASK);
         expect("a loop over a glob is read as its pattern", shell("for f in docs/*; do cat $f.bak; done"), Decision.Kind.ALLOW);
-        expect("a loop over a glob that writes a temp file each", shell("for f in docs/*.md; do cp \"$f\" \"/tmp/bak/$f.bak\"; done"), Decision.Kind.ALLOW);
+        expectInTemp("a loop over a glob that writes a temp file each", shell("for f in docs/*.md; do cp \"$f\" \"/tmp/bak/$f.bak\"; done"), Decision.Kind.ALLOW);
         expect("a loop over a glob of guardrail files that writes each", shell("for f in .agent/*.yml; do echo x >> \"$f\"; done"), Decision.Kind.DENY);
         expect("a loop over a word with a blank asks", shell("for f in a\\ b; do cat docs/$f; done"), Decision.Kind.ASK);
         expect("a loop variable read again inside asks", shell("for f in a; do read f < README.md; cat .agent/$f; done"), Decision.Kind.ASK);
@@ -544,10 +544,10 @@ final class JavaGuardTests {
         expect("a file of an unknown name copied into docs", shell("cp \"$1\" docs/"), Decision.Kind.ALLOW);
         expect("a file of an unknown name copied into .github", shell("cp \"$1\" .github/"), Decision.Kind.ASK);
         expect("a file of an unknown name copied into the root", shell("cp \"$1\" ."), Decision.Kind.ASK);
-        expect("a new temp file from a pattern in the temp folder", shell("t=$(mktemp /tmp/notes.XXXXXX); cp docs/a.md \"$t\""), Decision.Kind.ALLOW);
+        expectInTemp("a new temp file from a pattern in the temp folder", shell("t=$(mktemp /tmp/notes.XXXXXX); cp docs/a.md \"$t\""), Decision.Kind.ALLOW);
         expect("a new temp file made in a guardrail folder", shell("T=$(mktemp -p .agent); echo x > \"$T\""), Decision.Kind.ASK);
         expect("a folder named with the shell's own number", shell("dir=/tmp/build-$$; mkdir -p \"$dir\"; cp docs/a.md \"$dir\""), Decision.Kind.ALLOW);
-        expect("a log named by basename in the temp folder", shell("while read -r f; do c=$(basename \"$f\" .java); echo x > \"/tmp/$c.log\"; done < docs/a.md"), Decision.Kind.ALLOW);
+        expectInTemp("a log named by basename in the temp folder", shell("while read -r f; do c=$(basename \"$f\" .java); echo x > \"/tmp/$c.log\"; done < docs/a.md"), Decision.Kind.ALLOW);
         expect("a test class named by basename", shell("while read -r f; do c=$(basename \"$f\" .java); ./mvnw -q test -Dtest=\"$c\"; done < docs/a.md"), shell("./mvnw -q test -Dtest=ATest").kind());
         expect("a file in a guardrail folder named by basename of an unknown word, read", shell("cat \".agent/$(basename \"$f\")\""), Decision.Kind.ASK);
         expect("a rename of each file by basename inside docs", shell("for f in docs/*.txt; do mv \"$f\" \"docs/$(basename \"$f\" .txt).md\"; done"), Decision.Kind.ALLOW);
@@ -556,7 +556,22 @@ final class JavaGuardTests {
         expect("a pattern of names to come that fits a guardrail file not there yet", shell("cp /tmp/nowhere/CLAUDE* ."), Decision.Kind.DENY);
         expect("a credential file's name appended to a loop's variable", shell("for f in docs/notes.md; do f+=.env; cat \"$f\"; done"), Decision.Kind.DENY);
         expect("a loop over a pattern that writes each name into a folder outside the repository", shell("for f in /tmp/x/*; do cp \"$f\" \"$HOME/.claude/$(basename \"$f\")\"; done"), Decision.Kind.DENY);
-        expect("a loop over a pattern that writes below the home folder under each path", shell("for f in docs/*.md; do echo x > \"$HOME/$f\"; done"), Decision.Kind.DENY);
+        String home = System.getenv("HOME");
+        if (home != null && (home.equals("/tmp") || home.startsWith("/tmp/") || Path.of(home).startsWith(Path.of(System.getProperty("java.io.tmpdir"))))) {
+            System.out.println("(a write below the home folder is a write in the temp folder here: HOME is " + home + ")");
+        } else {
+            expect("a loop over a pattern that writes below the home folder under each path", shell("for f in docs/*.md; do echo x > \"$HOME/$f\"; done"), Decision.Kind.DENY);
+        }
+        String userHome = System.getProperty("user.home");
+        if (java.io.File.separatorChar != '\\') try {
+            Path inTemp = Files.createTempDirectory("sdlc-home").toRealPath();
+            System.setProperty("user.home", inTemp.toString());
+            expect("a home folder in the temp folder: its settings are no temp file", shell("echo x > " + inTemp + "/.claude/settings.json"), Decision.Kind.DENY);
+            expect("a home folder in the temp folder: a log in it is a temp file", shell("echo x > " + inTemp + "/build.log"), Decision.Kind.ALLOW);
+            Files.delete(inTemp);
+        } finally {
+            System.setProperty("user.home", userHome);
+        }
         expect("a copy to a pattern outside the repository", shell("cp docs/a.md ~/backup/*"), Decision.Kind.DENY);
         expect("a loop over a pattern that reads the credential file by each name", shell("for f in /tmp/x/*.env; do cat \".agent/$(basename \"$f\")\"; done"), Decision.Kind.DENY);
         expect("a loop over a pattern that reads a credential file by each name with a new ending", shell("for f in docs/*; do cat \".agent/$(basename \"$f\" .md).env\"; done"), Decision.Kind.DENY);
@@ -573,7 +588,7 @@ final class JavaGuardTests {
         expect("a trap that deletes a temp folder, set before the folder is made", shell("trap 'rm -rf \"$WORK\"' EXIT; WORK=$(mktemp -d); cp -r docs \"$WORK/\""), Decision.Kind.ALLOW);
         expect("a name basename gives, kept in a variable, for a file in docs", shell("for f in docs/*.txt; do b=$(basename \"$f\" .txt); mv \"$f\" \"docs/$b.md\"; done"), Decision.Kind.ALLOW);
         expect("a name basename gives, kept in a variable, for a file in the root", shell("for f in /tmp/x/*.md; do b=$(basename \"$f\"); cp \"$f\" \"./$b\"; done"), Decision.Kind.DENY);
-        expect("a new temp file in a named temp folder", shell("T=$(mktemp -p /tmp probe.XXXX); echo x > \"$T\""), Decision.Kind.ALLOW);
+        expectInTemp("a new temp file in a named temp folder", shell("T=$(mktemp -p /tmp probe.XXXX); echo x > \"$T\""), Decision.Kind.ALLOW);
         expect("a new temp folder made the old way", shell("WORK=`mktemp -d`; cp -r docs \"$WORK/a\""), Decision.Kind.ALLOW);
         expect("a new temp folder with its error output dropped", shell("WORK=$(mktemp -d 2>/dev/null || mktemp -d -t x); cp -r docs \"$WORK/\""), Decision.Kind.ALLOW);
         StringBuilder many = new StringBuilder("for f in docs/a.md; do ");
@@ -596,7 +611,7 @@ final class JavaGuardTests {
         expect("node's own test runner", shell("node --test 2>&1 | tail -20"), Decision.Kind.ALLOW);
         expect("a copy of a folder into a new temp folder", shell("WORK=$(mktemp -d); cp -r docs \"$WORK/\""), Decision.Kind.ALLOW);
         expect("a name that += changes", shell("D=docs; D+=/../.agent; echo x > $D/sdlc.yml"), Decision.Kind.ASK);
-        expect("a name that stays as the line set it", shell("D=/tmp/out; export D; echo x > $D/a.log"), Decision.Kind.ALLOW);
+        expectInTemp("a name that stays as the line set it", shell("D=/tmp/out; export D; echo x > $D/a.log"), Decision.Kind.ALLOW);
         // IFS set in other ways.
         expect("IFS changed with +=", shell("IFS+=:; T=/tmp/x/AGENTS.md:.; cp $T"), Decision.Kind.ASK);
         expect("IFS set by read", shell("read IFS <<< :; T=/tmp/x/AGENTS.md:.; cp $T"), Decision.Kind.ASK);
@@ -609,7 +624,7 @@ final class JavaGuardTests {
         expect("a copy by a pattern with a name in it into a docs folder", shell("cp /tmp/nowhere/*.html docs/"), Decision.Kind.ALLOW);
         expect("a link made with one word", shell("ln -s /tmp/x/AGENTS.md"), Decision.Kind.DENY);
         expect("a hard link to a guardrail file made by cp", shell("cp -l .agent/sdlc.yml /tmp/hard"), Decision.Kind.DENY);
-        expect("a link copy of an ordinary file", shell("cp -s /tmp/x/a.md /tmp/n.md"), Decision.Kind.ALLOW);
+        expectInTemp("a link copy of an ordinary file", shell("cp -s /tmp/x/a.md /tmp/n.md"), Decision.Kind.ALLOW);
         expect("the folder the command runs in, written as $(pwd)", shell("echo x > \"$(pwd)/AGENTS.md\""), Decision.Kind.DENY);
         expect("a guardrail file below the root a command names", shell("echo x > \"$(git rev-parse --show-toplevel)/AGENTS.md\""), Decision.Kind.DENY);
         expect("a file named by a command's output", shell("echo x > \"docs/$(git config user.name).md\""), Decision.Kind.ASK);
@@ -624,7 +639,7 @@ final class JavaGuardTests {
         expect("a log named by the date in the temp folder", shell("echo x > /tmp/out-$(date +%s).log"), Decision.Kind.ALLOW);
         expect("a file named by the date", shell("echo x > \"docs/$(date +%F).md\""), Decision.Kind.ALLOW);
         expect("a guardrail file's name with an output that may be empty", shell("echo x > \"AGENTS$(date +).md\""), Decision.Kind.DENY);
-        expect("all the words a function got, copied into a fixed temp folder", shell("f() { cp -t /tmp/out \"$@\"; }; f docs/a.md"), Decision.Kind.ALLOW);
+        expectInTemp("all the words a function got, copied into a fixed temp folder", shell("f() { cp -t /tmp/out \"$@\"; }; f docs/a.md"), Decision.Kind.ALLOW);
         expect("command -v runs nothing", shell("command -v node >/dev/null 2>&1 || echo missing"), Decision.Kind.ALLOW);
         expect("a program from a variable nobody set asks", tool("Bash", "{\"command\":\"$CMD /etc\"}"), Decision.Kind.ASK);
         expect("an empty variable before the program", shell("c=; $c rm -rf /"), Decision.Kind.DENY);
@@ -772,7 +787,7 @@ final class JavaGuardTests {
         expect("shell write out of scope", shell("echo x > src/main/java/com/acme/billing/B.java"), Decision.Kind.DENY);
         expect("sed -i out of scope", shell("sed -i s/a/b/ src/main/java/com/acme/billing/B.java"), Decision.Kind.DENY);
         expect("cp into code out of scope", shell("cp /tmp/B.java src/main/java/com/acme/billing/B.java"), Decision.Kind.DENY);
-        expect("redirect outside code ok", shell("./mvnw -B test > /tmp/build.log 2>&1"), Decision.Kind.ALLOW);
+        expectInTemp("redirect outside code ok", shell("./mvnw -B test > /tmp/build.log 2>&1"), Decision.Kind.ALLOW);
         check("check-pr scope: outside files", Checks.outsideScope("PROJ-1", List.of("src/main/java/com/acme/orders/A.java", "src/main/java/com/acme/billing/B.java", "docs/x.md", "pom.xml", ".agent/src/sdlc/Main.java"))
                 .equals(List.of("src/main/java/com/acme/billing/B.java")));
         String hunk = "\n@@ -1 +1 @@\n-a\n+b\n";
@@ -953,5 +968,14 @@ final class JavaGuardTests {
         } catch (Http.ApiException e) {
             return e.getMessage().contains(words);
         }
+    }
+
+    // Windows has no /tmp: there it is a folder outside the project like any other, and the refusal is right (as in MustPassTests)
+    private static void expectInTemp(String name, Decision d, Decision.Kind kind) {
+        if (java.io.File.separatorChar == '\\') {
+            System.out.println("(\"" + name + "\" is not asked on Windows, which has no /tmp)");
+            return;
+        }
+        expect(name, d, kind);
     }
 }

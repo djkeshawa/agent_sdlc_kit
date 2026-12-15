@@ -7,7 +7,6 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Map;
@@ -65,6 +64,9 @@ final class UpgradeTests {
         write(repo, LLD, "# LLD of the kit, r1\n");
         if (git) {
             Proc.run(repo, "git", "init", "-q", "-b", "develop");
+            // git on macOS runs its maintenance in the background after a commit, which makes and removes files below .git
+            Proc.run(repo, "git", "config", "maintenance.auto", "false");
+            Proc.run(repo, "git", "config", "gc.auto", "0");
             commit(repo, "kit r1");
         }
         Ctx.root = repo;
@@ -234,12 +236,21 @@ final class UpgradeTests {
 
     private static Map<String, String> tree(Path repo) throws IOException {
         Map<String, String> out = new TreeMap<>();
-        try (Stream<Path> s = Files.walk(repo)) {
-            for (Path p : s.filter(f -> Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)).toList()) {
-                String rel = repo.relativize(p).toString().replace('\\', '/');
-                if (!rel.startsWith(".git/")) out.put(rel, new String(Files.readAllBytes(p), StandardCharsets.ISO_8859_1) + (Files.isExecutable(p) ? " x" : ""));
+        // .git is not walked: git may make and remove files there while the walk runs
+        Files.walkFileTree(repo, new java.nio.file.SimpleFileVisitor<>() {
+            @Override
+            public java.nio.file.FileVisitResult preVisitDirectory(Path d, java.nio.file.attribute.BasicFileAttributes a) {
+                return d.equals(repo.resolve(".git")) ? java.nio.file.FileVisitResult.SKIP_SUBTREE : java.nio.file.FileVisitResult.CONTINUE;
             }
-        }
+
+            @Override
+            public java.nio.file.FileVisitResult visitFile(Path p, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
+                if (a.isRegularFile()) {
+                    out.put(repo.relativize(p).toString().replace('\\', '/'), new String(Files.readAllBytes(p), StandardCharsets.ISO_8859_1) + (Files.isExecutable(p) ? " x" : ""));
+                }
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
         return out;
     }
 
