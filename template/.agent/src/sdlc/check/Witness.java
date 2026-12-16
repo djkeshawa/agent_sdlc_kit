@@ -168,6 +168,16 @@ final class Witness {
         return (all == 1 ? "it ran" : "of them, " + n + " ran") + " alone on both sides, as before the change " + file + " did not end within " + seconds + " s";
     }
 
+    static Map<Runner, List<String>> owned(Change change, List<Runner> runners, java.nio.file.Path head, List<String> unsupported) {
+        Map<Runner, List<String>> owned = new LinkedHashMap<>();
+        for (String path : change.paths("AM")) {
+            Runner owner = runners.stream().filter(r -> r.runs(head, path)).findFirst().orElse(null);
+            if (owner != null) owned.computeIfAbsent(owner, k -> new ArrayList<>()).add(path);
+            else if (Integrity.testNamed(path)) unsupported.add(path);
+        }
+        return owned;
+    }
+
     static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds) {
         return run(change, runners, runs, timeoutSeconds, Limits.NONE);
     }
@@ -192,12 +202,7 @@ final class Witness {
         List<Verdict> verdicts = new ArrayList<>();
         List<String> unsupported = new ArrayList<>();
         Scratch head = sides.head();
-        Map<Runner, List<String>> owned = new LinkedHashMap<>();
-        for (String path : change.paths("AM")) {
-            Runner owner = runners.stream().filter(r -> r.runs(head.dir, path)).findFirst().orElse(null);
-            if (owner != null) owned.computeIfAbsent(owner, k -> new ArrayList<>()).add(path);
-            else if (Integrity.testNamed(path)) unsupported.add(path);
-        }
+        Map<Runner, List<String>> owned = owned(change, runners, head.dir, unsupported);
         verdicts.addAll(movedAway(change, runners, owned, sides, timeoutSeconds));
         if (owned.isEmpty()) return new Result(verdicts, unsupported, verdicts.isEmpty() ? 0 : 1);
         Set<String> edited = new LinkedHashSet<>(change.paths("M"));
@@ -748,7 +753,7 @@ final class Witness {
             Budget budget, Map<String, List<FileRun>> afterRuns, boolean lone) {
         String by = runner.name();
         Scratch head = sides.head(), base = sides.base();
-        boolean parallel = sides.parallel && lone && (runner instanceof Runners.Maven || runner instanceof Jest);
+        boolean parallel = lone && sides.canOverlap(runner);
         Pair first = pair(parallel, runner, head, files, base, files, timeout);
         Map<String, FileRun> after = first.after();
         Map<String, FileRun> before = new LinkedHashMap<>(first.before());

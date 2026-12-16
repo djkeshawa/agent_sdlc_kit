@@ -103,6 +103,29 @@ This adds root-level `*Test.java` main programs (project JDK with javac) and
 One result covers the entire file. A compile error or missing tool is inconclusive.
 Doctor can suggest this option when it finds no supported build. Its hints are advisory.
 
+### Check individual edits
+
+In a trusted local checkout, run `java -jar sdlc-pilot.jar check HEAD --isolate`.
+Add `--standalone` for flat Java or Node projects. This option runs extra builds.
+It restores one edit at a time in fresh copies, sampling up to four edits from the
+first eight eligible modified Java or JS/TS sources. A block of two to four lines
+can split when each line keeps a distinct assignment target or function header
+in place. Ambiguous blocks stay together. New files, deleted files and
+permission-only changes take no slots.
+
+- **DETECTED** names an assertion that failed when the edit was undone.
+- **SURVIVED** means the changed tests still passed. Check the rule at the printed
+  line and add a missing regression test if the behavior matters.
+- **INCONCLUSIVE** means the tests could not be compared reliably. For example,
+  undoing an API change can prevent compilation.
+
+The pilot tries each edit twice unless the comparison is inconclusive.
+Add `--parallel` only for independent Maven, Jest or standalone builds. It can
+overlap before/after runs and pairs of edits in separate copies. With a
+passing `--acceptance` suite and any plan passing, it also tries surviving edits
+against the reviewer tests separately. These observations leave exit codes unchanged.
+A green pilot can still have surviving edits. Keep normal review and the full suite.
+
 ### Optional reviewer tests
 
 To check a separate rule, put new tests outside your repository. For example, the patch checks

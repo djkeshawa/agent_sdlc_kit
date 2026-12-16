@@ -344,14 +344,18 @@ record ReviewPlan(List<Requirement> requirements) {
         return cases;
     }
 
-    private static boolean comparable(FileRun clean, FileRun replay) {
+    static boolean comparable(FileRun clean, FileRun replay) {
         return replay != null && replay.problem() == null && replay.unloaded() == null && replay.retriesUnknown() == null
                 && replay.timedOut() == 0 && !replay.broken() && !ambiguous(replay.cases())
                 && byIdentity(clean).keySet().equals(byIdentity(replay).keySet());
     }
 
-    private static boolean cleanMatch(FileRun clean, FileRun replay) {
+    static boolean cleanMatch(FileRun clean, FileRun replay) {
         return comparable(clean, replay) && replay.cases().stream().allMatch(c -> c.status() == Status.PASSED && !c.retried());
+    }
+
+    static boolean assertion(Case c) {
+        return c.status() == Status.FAILED && ASSERTIONS.contains(c.type());
     }
 
     static String detection(Requirement requirement, FileRun clean, FileRun fault) {
@@ -361,7 +365,7 @@ record ReviewPlan(List<Requirement> requirements) {
         for (Case c : fault.cases()) {
             if (c.retried()) return "INCONCLUSIVE";
             if (c.status() == Status.PASSED) continue;
-            if (c.status() != Status.FAILED || !ASSERTIONS.contains(c.type()) || !selected.contains(new Identity(c))) return "INCONCLUSIVE";
+            if (!assertion(c) || !selected.contains(new Identity(c))) return "INCONCLUSIVE";
             detected = true;
         }
         return detected ? "DETECTED" : "SURVIVED";

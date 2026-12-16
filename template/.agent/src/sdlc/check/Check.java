@@ -57,11 +57,15 @@ public final class Check {
         boolean standalone = opt.containsKey("standalone");
         boolean strict = opt.containsKey("strict-review");
         if (standalone && sdlc.core.Trusted.inCi()) throw new UsageException("--standalone requires a local checkout.");
-        boolean replay = opt.containsKey("acceptance") || opt.containsKey("parallel") || planned || standalone || strict;
+        boolean isolate = opt.containsKey("isolate");
+        if (isolate && (opt.containsKey("mandate") || sdlc.core.Trusted.inCi())) {
+            throw new UsageException("--isolate requires a local check without a mandate.");
+        }
+        boolean replay = isolate || opt.containsKey("acceptance") || opt.containsKey("parallel") || planned || standalone || strict;
         if ((policy || replay) && (opt.containsKey("pr-report") || opt.containsKey("landed") || opt.containsKey("since") || opt.containsKey("stop-hook"))) {
             throw new UsageException("Use these options only with a local check or check --mandate.");
         }
-        for (String flag : List.of("require-approval", "require-evidence", "parallel", "standalone", "strict-review")) {
+        for (String flag : List.of("require-approval", "require-evidence", "parallel", "standalone", "strict-review", "isolate")) {
             if (!"true".equals(opt.getOrDefault(flag, "true"))) throw new UsageException("--" + flag + " takes no value.");
         }
         if (policy && !opt.containsKey("mandate")) throw new UsageException("--require-approval and --require-evidence need --mandate ID.");
@@ -96,11 +100,13 @@ public final class Check {
         Lines.Said lines;
         boolean failed;
         Witness.Result w;
+        Isolation isolation;
         List<Finding> findings = Integrity.scan(change);
         boolean problem = findings.stream().anyMatch(f -> f.level() == Finding.Level.PROBLEM);
         // the copies stay until the lines are measured, on the copy after the change
-        Sides sides = new Sides(change, runners, opt.containsKey("parallel"));
+        Sides sides = new Sides(change, runners, opt.containsKey("parallel"), isolate);
         try {
+            isolation = isolate ? Isolation.prepare(change, runners, sides) : null;
             // pass A and pass B: every verdict exists when this returns
             w = opt.containsKey("no-run") ? null : Witness.run(change, runners, runs, timeout, sides, new Witness.Limits(problem, Long.MAX_VALUE, ""));
             failed = report(out, change, w, findings);
@@ -128,7 +134,9 @@ public final class Check {
         out.println();
         out.println("Not checked");
         for (String line : notChecked(w, lines.notChecked())) out.println("  - " + line);
-        if (suite != null && !suite.check(change, runners, timeout, out)) failed = true;
+        Acceptance.Result review = suite == null ? null : suite.run(change, runners, timeout, out);
+        if (review != null && !review.passed()) failed = true;
+        if (isolation != null) isolation.report(change, w, review, timeout, out);
         return failed ? 1 : 0;
     }
 

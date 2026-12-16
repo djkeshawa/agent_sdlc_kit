@@ -3,6 +3,12 @@
 Inputs and results of the experiments in [proposal 02](../proposals/02-mandate-direction.md),
 section 9.
 
+## Local verification
+
+[Which fix can disappear?](isolate.md) compares weak and strong Java and Node
+tests across the baseline, the full CLI and the pilot. Run it offline with
+temporary Git repositories.
+
 ## E-A: what the short review view loses
 
 `e-a-tasks.json` lists the 60 tasks selected for experiment E-A from

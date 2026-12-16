@@ -18,16 +18,28 @@ final class Sides implements AutoCloseable {
     private Scratch truths;
     private final Map<Runner, Scratch> oldTests = new IdentityHashMap<>();
 
-    final boolean parallel;
+    private final boolean parallel;
+    private final boolean isolate;
 
     Sides(Change change, List<Runner> runners) {
         this(change, runners, false);
     }
 
     Sides(Change change, List<Runner> runners, boolean parallel) {
+        this(change, runners, parallel, false);
+    }
+
+    Sides(Change change, List<Runner> runners, boolean parallel, boolean isolate) {
+        this.isolate = isolate;
         this.parallel = parallel;
         this.change = change;
         this.runners = runners;
+    }
+
+    // Standalone drivers have separate class directories. Overlap them only when the
+    // caller opted into both isolation and parallel builds, never in an existing mode.
+    boolean canOverlap(Runner runner) {
+        return parallel && (runner instanceof Runners.Maven || runner instanceof Jest || isolate && runner instanceof Standalone);
     }
 
     Scratch head() {

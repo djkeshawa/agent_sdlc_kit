@@ -122,6 +122,7 @@ final class IntegrityTests {
             callers(repo);
             deletedCost(repo);
             movedCost(repo);
+            isolation(repo);
         } finally {
             Trusted.env = System::getenv;
             Ctx.root = savedRoot;
@@ -1129,6 +1130,63 @@ final class IntegrityTests {
             System.setErr(err);
             System.setIn(in);
         }
+    }
+
+    private static void isolation(Path repo) throws IOException {
+        reset(repo);
+        write(repo, "a.js", "old\r\nkeep\r\nfee\r\nkeep\r\nend");
+        write(repo, "b.ts", "unchanged\n");
+        write(repo, "c.mjs", "gone\nkept\n");
+        write(repo, "ignored.test.js", "old\n");
+        write(repo, "vite.config.js", "old\n");
+        write(repo, "fees.js", "function standard() { return 51; }\r\nfunction express() { return 12; }");
+        write(repo, "repeat.ts", "cost=5;\ncost = 10;\n");
+        write(repo, "example.ts", "/*\nconst fee = 4; */\nconst cost = 11;\n");
+        git(repo, "add", "-A");
+        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false",
+                "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "two shipping rules");
+        String candidate = "new\r\nkeep\r\nfree\r\nkeep\r\nlast";
+        write(repo, "a.js", candidate);
+        write(repo, "b.ts", "added\nunchanged\n");
+        write(repo, "c.mjs", "kept\n");
+        write(repo, "ignored.test.js", "new\n");
+        write(repo, "vite.config.js", "new\n");
+        write(repo, "new.js", "new\n");
+        var options = Map.of("base", "HEAD", "isolate", "true", "selftest-runner", "true", "runs", "2");
+        Said none = checkWith(options);
+        check("isolation: no runner gives no signal", none.out().contains("No changed test results") && !none.out().contains("ISOLATE |"));
+        write(repo, "rules.t", "threshold: agrees a.js old\nremoved: agrees c.mjs gone\n");
+        Said weak = checkWith(options);
+        check("isolation: a clean changed test observes the first edit, with its name and repeat count",
+                weak.code() == 0 && weak.out().contains("ISOLATE | DETECTED | a.js:1 | rules.t # threshold | 2 runs"));
+        check("isolation: a second edit in the same file survives, without changing the normal verdict",
+                weak.out().contains("ISOLATE | SURVIVED | a.js:3 |") && Files.readString(repo.resolve("a.js")).equals(candidate));
+        check("isolation: zero-length ranges, files first, bounded sample, no tests, config or new files",
+                weak.out().contains("ISOLATE | SURVIVED | b.ts:1 |") && weak.out().contains("ISOLATE | DETECTED | c.mjs:after-0 |")
+                && weak.out().contains("4 of 5 edits across 3 readable") && weak.out().lines().filter(l -> l.startsWith("ISOLATE |")).count() == 4);
+        write(repo, "rules.t", "threshold: agrees a.js old\nexpress: agrees a.js fee\n");
+        Said strong = checkWith(options);
+        check("isolation: the missing assertion now catches the second edit",
+                strong.code() == 0 && strong.out().contains("ISOLATE | DETECTED | a.js:3 | rules.t # express"));
+        write(repo, "rules.t", "broken: agrees a.js new\n");
+        Said broken = checkWith(options);
+        check("isolation: no credit when the candidate fails", broken.code() == 1 && broken.out().contains("INCONCLUSIVE | a.js:1")
+                && !broken.out().contains("ISOLATE | DETECTED") && !broken.out().contains("ISOLATE | SURVIVED"));
+        reset(repo);
+
+        String standard = "function standard() { return 50; }", express = "function express() { return 10; }";
+        write(repo, "fees.js", standard + "\r\n" + express);
+        write(repo, "repeat.ts", "cost=4;\ncost = 9;\n");
+        write(repo, "example.ts", "/*\nconst fee = 3; */\nconst cost = 10;\n");
+        write(repo, "rules.t", "threshold: agrees fees.js 51\nfee: agrees example.ts 11\n");
+        String paired = checkWith(options).out();
+        check("isolation: adjacent named functions can be restored separately",
+                paired.contains("DETECTED | fees.js:1 |") && paired.contains("SURVIVED | fees.js:2 |"));
+        check("isolation: repeated assignments to the same target stay together", paired.contains("SURVIVED | repeat.ts:1-2 |"));
+        check("isolation: an assignment inside a block comment does not anchor a split", paired.contains("DETECTED | example.ts:2-3 |"));
+        write(repo, "fees.js", express + "\r\n" + standard);
+        check("isolation: reordered definitions stay together", checkWith(options).out().contains("DETECTED | fees.js:1-2 |"));
+        reset(repo);
     }
 
     private static void callers(Path repo) throws IOException {

@@ -29,7 +29,8 @@ public final class Pilot {
               Options for check: --standalone (root Java main or Node assert files, trusted local checkout only)
                                  --acceptance DIR (reviewer tests), --review-plan FILE (requires --acceptance)
                                  --strict-review (require a detected fault per requirement and cover every reviewer file)
-                                 --parallel (independent Maven or Jest runs)
+                                 --isolate (undo individual Java or JS edits and report which changed tests notice)
+                                 --parallel (independent Maven or Jest runs, also standalone with --isolate)
 
             From a trusted project root, run doctor, then scan, then check when ready to run tests.
             Use HEAD for uncommitted edits or the target branch (e.g. origin/main) for committed work.
@@ -66,10 +67,11 @@ public final class Pilot {
             System.err.print(HELP);
             return 3;
         }
-        boolean runTests = args[0].equals("check"), parallel = false, standalone = false, strict = false;
+        boolean runTests = args[0].equals("check"), parallel = false, standalone = false, strict = false, isolate = false;
         String directory = null, plan = null;
         for (int i = 2; i < args.length; i++) {
             if (runTests && args[i].equals("--parallel") && !parallel) parallel = true;
+            else if (runTests && args[i].equals("--isolate") && !isolate) isolate = true;
             else if (runTests && args[i].equals("--strict-review") && !strict) strict = true;
             else if (runTests && args[i].equals("--standalone") && !standalone) standalone = true;
             else if (runTests && args[i].equals("--acceptance") && directory == null && i + 1 < args.length && !args[i + 1].startsWith("-")) directory = args[++i];
@@ -102,16 +104,19 @@ public final class Pilot {
         if (!precheck) suite = Acceptance.load(directory);
         if (runTests) System.err.println("Preparing temporary copies and checking test setup.");
         Witness.Result result;
-        try (Sides sides = new Sides(change, runners, parallel)) {
+        Isolation isolation;
+        try (Sides sides = new Sides(change, runners, parallel, isolate)) {
             if (runTests) {
                 preflight(change, runners, sides.head().dir);
                 System.err.println("Checking changed tests before and after the patch. This may take several minutes.");
             }
+            isolation = isolate ? Isolation.prepare(change, runners, sides) : null;
             result = runTests ? Witness.run(change, runners, 3, 900, sides) : null;
         }
         if (suite != null) System.err.println("Running reviewer tests on a fresh copy of the patch.");
-        boolean accepted = suite == null || suite.check(change, runners, 900, System.out);
-        return PilotReport.print(System.out, findings, result, accepted);
+        Acceptance.Result review = suite == null ? null : suite.run(change, runners, 900, System.out);
+        if (isolation != null) isolation.report(change, result, review, 900, System.out);
+        return PilotReport.print(System.out, findings, result, review == null || review.passed());
     }
 
     // Advisory only. Inspect the same candidate copy as Witness, before it links installed dependencies.
