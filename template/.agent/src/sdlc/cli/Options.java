@@ -14,7 +14,7 @@ public final class Options {
     // V after an option: it takes the next word as its value. Every other option is a flag.
     private static final Map<String, String> FORMS = Map.ofEntries(
             Map.entry("check", "--base V --runs V --timeout V --no-run --no-lines --since V --max V --stop-hook --mandate V --require-approval --require-evidence"
-                    + " --standalone --isolate --acceptance V --strict-review --review-plan V --parallel --pr-report --reports V --out V --pull V --reviews V --events V"
+                    + " --standalone --isolate --linked --acceptance V --strict-review --review-plan V --parallel --pr-report --reports V --out V --pull V --reviews V --events V"
                     + " --commits V --landed --records V"),
             Map.entry("mandate check", ""), Map.entry("mandate show", ""), Map.entry("mandate draft", ""), Map.entry("mandate list", ""), Map.entry("mandate approve", ""),
             Map.entry("upgrade", "--from V --version V --check"),

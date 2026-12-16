@@ -20,6 +20,15 @@ final class Sides implements AutoCloseable {
 
     private final boolean parallel;
     private final boolean isolate;
+    // Pass A sees the baseline results before the scratch trees are closed.
+    // Retain only bounded diagnostics for the subsequent advisory report.
+    final java.util.Set<String> baselineHints = new java.util.LinkedHashSet<>();
+
+    void baselineHint(Runner.FileRun run) {
+        if (isolate && run != null && run.isolationHint() != null && baselineHints.size() < 4) {
+            baselineHints.add(run.isolationHint());
+        }
+    }
 
     Sides(Change change, List<Runner> runners) {
         this(change, runners, false);

@@ -106,7 +106,7 @@ def test(build, modules, work):
     review_classpath = os.pathsep.join((str(review_classes), str(build)))
     print(run(["java", "-cp", review_classpath, "sdlc.check.ReviewPlanTest"]), end="", flush=True)
 
-    run(pilot + ["help"], 0, "doctor [base]", "check <base>", "--isolate", "--strict-review", "review help")
+    run(pilot + ["help"], 0, "doctor [base]", "check <base>", "--isolate", "--linked", "--strict-review", "review help")
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/pilot_doctor.py", jar], check=True, timeout=180)
     # Generate edge cases offline, before a repository exists.
     rank_examples(pilot, repo)
@@ -120,6 +120,7 @@ def test(build, modules, work):
     run(pilot + ["cases", "split", "9223372036854775808"], 3, "Use cases minimum|maximum N")
     check(not list(repo.iterdir()), "case suggestions cover limits and refuse unknown cases without project files")
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/isolate.py", build, jar], check=True, timeout=240)
+    subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/linked.py", build, jar], check=True, timeout=240)
     subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/standalone.py", jar, build], check=True, timeout=240)
     if os.name == "posix":
         subprocess.run([sys.executable, "-I", ROOT / "tests/e2e/maven_probe.py", jar], check=True, timeout=120)

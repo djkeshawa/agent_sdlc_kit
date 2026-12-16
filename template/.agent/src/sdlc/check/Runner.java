@@ -112,13 +112,22 @@ interface Runner {
     // timedOut: the seconds of the bound the run reached, 0 when it ended. alone: in a run before the change made of single runs, the seconds of the
     // bound the run of the file reached; 0 otherwise.
     // unloaded: where the runner reported the file that did not load as a case of its own, what it said; null otherwise.
-    record FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded) {
+    record FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded, String isolationHint) {
+        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded) {
+            this(cases, problem, broken, retriesUnknown, timedOut, alone, unloaded, null);
+        }
+
+        // Keep the established build verdict intact. Only the advisory replay reads this hint.
+        FileRun withHint(String hint) {
+            return new FileRun(cases, problem, broken, retriesUnknown, timedOut, alone, unloaded, hint);
+        }
+
         FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone) {
             this(cases, problem, broken, retriesUnknown, timedOut, alone, null);
         }
 
         FileRun unloaded(String said) {
-            return new FileRun(cases, problem, broken, retriesUnknown, timedOut, alone, said);
+            return new FileRun(cases, problem, broken, retriesUnknown, timedOut, alone, said, isolationHint);
         }
 
         FileRun(List<JUnitXml.Case> cases, String problem) {

@@ -1187,6 +1187,21 @@ final class IntegrityTests {
         write(repo, "fees.js", express + "\r\n" + standard);
         check("isolation: reordered definitions stay together", checkWith(options).out().contains("DETECTED | fees.js:1-2 |"));
         reset(repo);
+
+        write(repo, "event.js", "function oldEvent(x) { return x; }\n// separator\nexports.read = x => oldEvent(x);\n");
+        git(repo, "add", "event.js");
+        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false",
+                "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "event helper");
+        write(repo, "event.js", "function nextEvent(x) { return x + 1; }\n// separator\nexports.read = x => nextEvent(x);\n");
+        write(repo, "event.t", "contract: agrees event.js oldEvent\n");
+        var linked = new java.util.HashMap<>(options);
+        linked.put("linked", "true");
+        String retained = checkWith(linked).out();
+        check("linked review excludes individually conclusive edits", retained.contains("2 detected, 0 survived")
+                && retained.contains("No eligible declaration") && !retained.contains("LINKED |"));
+        linked.put("runs", "1");
+        check("linked review requires two observations", checkWith(linked).out().contains("Need at least two runs"));
+        reset(repo);
     }
 
     private static void callers(Path repo) throws IOException {

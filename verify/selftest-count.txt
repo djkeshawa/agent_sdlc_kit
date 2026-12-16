@@ -62,4 +62,5 @@
 # entries are no temp files): 5509 as root, so the floor is 5509 (5512 not as root).
 # Six isolation checks exercise sampling, missing evidence and separate edits (5518 not as root).
 # Four isolation checks cover aligned, reordered, repeated and commented definitions (5522 not as root).
-5519
+# Nine offline example checks and two linked review checks (5533 not as root).
+5530

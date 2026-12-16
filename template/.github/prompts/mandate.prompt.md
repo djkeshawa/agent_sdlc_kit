@@ -11,6 +11,7 @@ It is no step of the ticket flow in AGENTS.md and opens no code edit. If no pers
 
 1. The id is what the user typed after the command: lower-case words with dashes, such as `fix-empty-search`. If it is missing, ask for it and wait.
 2. If `docs/mandates/<ID>.json` exists and holds `failsIf`, a person approved it. Never edit a mandate a person approved: an edit needs a new approval. Tell the person and ask before you change it.
+   When asked to extend an earlier change, read its card with `java .agent/Sdlc.java mandate show <prior-id>`. Keep the approved file intact. Use a new id for the new rule, carry forward only applicable constraints, and recheck the supporting tests against the current base. A new draft needs its own human approval.
 3. Find what the change is for. Look in this order, use the first one that says it, and tell the user which one you used:
    1. what the user said in this chat;
    2. an issue or story the user named;

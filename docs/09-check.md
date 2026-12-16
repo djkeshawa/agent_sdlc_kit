@@ -53,6 +53,36 @@ new code are meant to behave identically before adding a test.
 | SURVIVED | The observed cases still passed with that edit undone. A missing assertion, redundant fix or equivalent implementation can all explain this. |
 | INCONCLUSIVE | A clean comparison was unavailable. Check compilation, setup, missing or duplicate cases, skips, retries, errors, timeouts and inconsistent results. Dependent edits may need to stay together. |
 
+### Linked edits
+
+Changing a helper and its caller can make either single reversion fail before
+an assertion runs. Try `sdlc check --base HEAD --isolate --linked` locally.
+The original four slots, observations and exit code stay intact. Look for
+a separate `LINKED` row with two locations and a possible shared name.
+A detection there applies only to undoing both together. Check the assertion
+against the requirement. It cannot say which edit mattered.
+
+The extra pass considers the first eight edits per eligible file. At least one
+member must have been individually inconclusive. The other may be inconclusive
+or unsampled. A decisive single result excludes that edit. It tries up to four
+pairs in file and source order. It looks for a Java method with an explicit
+visibility or `static` modifier, a JS function or an assigned arrow, and a
+call in another edit of that file. It skips a declaration block if its
+helpers have calls in several different edits in that window. This is a
+name match. Overloads, shadowing, ambiguous literals and changes across files can
+produce false matches or misses. No match says nothing about independence.
+
+Every trial starts from the candidate with only those two ranges restored. The
+changed tests must give the same answer twice. With `--runs 1`, joint trials
+are skipped. Reviewer tests still apply to individual survivors only. The extra
+rows never satisfy a gate. Isolation also shows up to four distinct baseline
+hints when a build names a missing declaration or a standalone driver fails
+with a recognized runtime error. This includes new APIs with no eligible edits.
+When a compiler names a missing declaration, check
+its import and callers. When assertions mix with runtime errors, reproduce the
+first error on its own before trusting a failure count. The report keeps the
+result inconclusive in both cases.
+
 **Scope and cost**
 
 - The first eight eligible modified sources in Git order contribute up to four edits
@@ -233,6 +263,9 @@ so `--strict-review` cannot be combined with `--mandate`.
 Run these from the project root with `java .agent/Sdlc.java` or `java -jar /path/to/sdlc-pilot.jar`.
 
 ```text
+cases money 99999 0.125
+cases arrays java Numbers.sorted "[[4,1]]" "[1,4]" "[[]]" IllegalArgumentException
+cases arrays js numbers.cjs:sorted "[[4,1]]" "[1,4]" "[[]]" RangeError
 cases rank price:min rating:max id:lex-asc
 review complexity src/shipping.js
 review faults src/shipping.js
@@ -241,6 +274,33 @@ review budget SHIP-402 express.test.js target 10000
 review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
 ```
 
+- **Money** takes a maximum in cents (up to 38 digits) and one decimal rate
+  from 0 through 1 (up to 12 decimal places). It shows the first possible
+  half-cent tie and neighbors in range, zero and the upper boundary. Amounts
+  use exact decimal arithmetic with one half-up rounding step. The two total
+  columns illustrate opposite signs. Confirm the base, sign and rounding with
+  the owner before writing a test. This rule assumes nonnegative amounts.
+- **Arrays** prints a standalone test from one to sixteen pairs of arguments
+  and expectations you supply. Each argument list is JSON with one to eight
+  signed 32-bit integers or integer arrays. Include at least one array and
+  at most 128 entries per array. Supply an expected array, `IllegalArgumentException`
+  for Java or `RangeError` or `TypeError` for Node. For a long uniform input or
+  expected array, use `{"length":1000,"fill":7}` in place of the array. It
+  represents 1000 sevens. The length must be between 0 and 65,536 inclusive.
+  Each JSON argument is limited to 4096 characters. The examples above assume a
+  sort that preserves its input and rejects empty arrays. For allocations or
+  other transformations, use your own independently calculated examples.
+  For derived priorities, find a tie with unequal inputs and reverse the
+  order. For a weighted allocation this can mean equal remainders with
+  different weights. For iterative limits, choose a case where applying
+  one cap causes another to bind on a later pass. Trace each pass on paper
+  and check both the final values and the sum.
+  No files are read or written. Inspect the source before saving it as
+  `ArrayExamplesTest.java` or `arrays.test.cjs` in a trusted flat project.
+  Use a simple Java class and static method or a sibling CommonJS module and
+  named export. Input checks run after each call, even on rejection. An export
+  assertion covers availability only. A Java test that cannot compile on the
+  base still has incomplete before evidence.
 - **Rank** gives each priority its own witness with earlier fields tied, later priorities
   favoring the other choice, and both input orders. It also includes exact ties and numeric
   or ASCII prefix boundaries. `min`/`asc` and `max`/`desc` are numeric aliases.
@@ -680,6 +740,8 @@ uncommitted changes are checked, and the report says so.
 | Option | Effect |
 | --- | --- |
 | `--base REF` | Compare with this branch, tag or commit |
+| `--isolate` | Locally undo up to four edits individually. Requires execution without a mandate. |
+| `--linked` | With `--isolate`, also try up to four [linked pairs](#linked-edits) in separate copies. |
 | `--standalone` | Opt-in local whole-file runner for flat Java or CommonJS projects. |
 | `--acceptance DIR` | Additional reviewer tests for a local check or mandate. Requires execution. |
 | `--review-plan FILE` | External versioned requirement plan. Requires `--acceptance` and a local executing check. |

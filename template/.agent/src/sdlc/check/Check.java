@@ -57,7 +57,8 @@ public final class Check {
         boolean standalone = opt.containsKey("standalone");
         boolean strict = opt.containsKey("strict-review");
         if (standalone && sdlc.core.Trusted.inCi()) throw new UsageException("--standalone requires a local checkout.");
-        boolean isolate = opt.containsKey("isolate");
+        boolean isolate = opt.containsKey("isolate"), linked = opt.containsKey("linked");
+        if (linked && !isolate) throw new UsageException("--linked requires --isolate.");
         if (isolate && (opt.containsKey("mandate") || sdlc.core.Trusted.inCi())) {
             throw new UsageException("--isolate requires a local check without a mandate.");
         }
@@ -65,7 +66,7 @@ public final class Check {
         if ((policy || replay) && (opt.containsKey("pr-report") || opt.containsKey("landed") || opt.containsKey("since") || opt.containsKey("stop-hook"))) {
             throw new UsageException("Use these options only with a local check or check --mandate.");
         }
-        for (String flag : List.of("require-approval", "require-evidence", "parallel", "standalone", "strict-review", "isolate")) {
+        for (String flag : List.of("require-approval", "require-evidence", "parallel", "standalone", "strict-review", "isolate", "linked")) {
             if (!"true".equals(opt.getOrDefault(flag, "true"))) throw new UsageException("--" + flag + " takes no value.");
         }
         if (policy && !opt.containsKey("mandate")) throw new UsageException("--require-approval and --require-evidence need --mandate ID.");
@@ -106,7 +107,7 @@ public final class Check {
         // the copies stay until the lines are measured, on the copy after the change
         Sides sides = new Sides(change, runners, opt.containsKey("parallel"), isolate);
         try {
-            isolation = isolate ? Isolation.prepare(change, runners, sides) : null;
+            isolation = isolate ? Isolation.prepare(change, runners, sides, linked) : null;
             // pass A and pass B: every verdict exists when this returns
             w = opt.containsKey("no-run") ? null : Witness.run(change, runners, runs, timeout, sides, new Witness.Limits(problem, Long.MAX_VALUE, ""));
             failed = report(out, change, w, findings);

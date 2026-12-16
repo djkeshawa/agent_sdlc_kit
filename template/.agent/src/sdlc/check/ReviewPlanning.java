@@ -18,6 +18,8 @@ public final class ReviewPlanning {
 
     private static final String HELP = """
             Local reviewer planning
+              cases money MAX_CENTS RATE
+              cases arrays java Class.method | js module.cjs:method ARGS EXPECTED ...
               cases rank FIELD:min|max|asc|desc|lex-asc|lex-desc ...
               review complexity SOURCE
               review faults SOURCE
