@@ -1139,6 +1139,9 @@ final class IntegrityTests {
         write(repo, "c.mjs", "gone\nkept\n");
         write(repo, "ignored.test.js", "old\n");
         write(repo, "vite.config.js", "old\n");
+        write(repo, "fees.js", "function standard() { return 51; }\r\nfunction express() { return 12; }");
+        write(repo, "repeat.ts", "cost=5;\ncost = 10;\n");
+        write(repo, "example.ts", "/*\nconst fee = 4; */\nconst cost = 11;\n");
         git(repo, "add", "-A");
         git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false",
                 "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "two shipping rules");
@@ -1169,6 +1172,20 @@ final class IntegrityTests {
         Said broken = checkWith(options);
         check("isolation: no credit when the candidate fails", broken.code() == 1 && broken.out().contains("INCONCLUSIVE | a.js:1")
                 && !broken.out().contains("ISOLATE | DETECTED") && !broken.out().contains("ISOLATE | SURVIVED"));
+        reset(repo);
+
+        String standard = "function standard() { return 50; }", express = "function express() { return 10; }";
+        write(repo, "fees.js", standard + "\r\n" + express);
+        write(repo, "repeat.ts", "cost=4;\ncost = 9;\n");
+        write(repo, "example.ts", "/*\nconst fee = 3; */\nconst cost = 10;\n");
+        write(repo, "rules.t", "threshold: agrees fees.js 51\nfee: agrees example.ts 11\n");
+        String paired = checkWith(options).out();
+        check("isolation: adjacent named functions can be restored separately",
+                paired.contains("DETECTED | fees.js:1 |") && paired.contains("SURVIVED | fees.js:2 |"));
+        check("isolation: repeated assignments to the same target stay together", paired.contains("SURVIVED | repeat.ts:1-2 |"));
+        check("isolation: an assignment inside a block comment does not anchor a split", paired.contains("DETECTED | example.ts:2-3 |"));
+        write(repo, "fees.js", express + "\r\n" + standard);
+        check("isolation: reordered definitions stay together", checkWith(options).out().contains("DETECTED | fees.js:1-2 |"));
         reset(repo);
     }
 

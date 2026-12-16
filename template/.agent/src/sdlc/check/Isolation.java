@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.regex.Pattern;
 
 import sdlc.check.Runner.FileRun;
 import sdlc.core.Ctx;
@@ -44,6 +45,26 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
         return starts;
     }
 
+    // Split only where each line keeps a distinct assignment target or function
+    // header. Equal counts alone can pair a deleted declaration with a comment
+    // and leave its use undefined when the next line is restored on its own.
+    private static final Pattern DEFINITION = Pattern.compile(
+            "(\\p{javaJavaIdentifierStart}[\\p{javaJavaIdentifierPart}.\\h]*+)(?:=(?![=>])|\\([^(){};]*+\\)\\h*+\\{)");
+
+    private static boolean aligned(ChangeHunk.Hunk h, String old, List<Integer> a, String now, List<Integer> b) {
+        if (h.oldCount() != h.newCount() || h.newCount() < 2 || h.newCount() > MAX_EDITS || old == null || now == null) return false;
+        Set<String> seen = new LinkedHashSet<>();
+        for (int k = 0; k < h.newCount(); k++) {
+            int i = h.oldStart() - 1 + k, j = h.newStart() - 1 + k;
+            String left = old.substring(a.get(i), a.get(i + 1)).strip(), right = now.substring(b.get(j), b.get(j + 1)).strip();
+            var before = DEFINITION.matcher(left);
+            var after = DEFINITION.matcher(right);
+            if (left.equals(right) || !before.lookingAt() || !after.lookingAt()
+                    || !before.group().equals(after.group()) || !seen.add(before.group(1).stripTrailing())) return false;
+        }
+        return true;
+    }
+
     private record FileEdits(List<Edit> first, int count) {}
 
     private static FileEdits edits(String path, Path base, Path head) throws IOException {
@@ -56,6 +77,8 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
         var patch = ChangeHunk.parse(diff.out());
         if (patch.problem() != null || patch.hunks().isEmpty()) throw new IOException("no readable text edits");
         List<Integer> a = offsets(old), b = offsets(now);
+        boolean java = path.endsWith(".java");
+        String oldCode = ReviewSource.codeOnly(old, java), newCode = ReviewSource.codeOnly(now, java);
         List<Edit> edits = new ArrayList<>();
         int lastOld = 0, lastNew = 0, count = 0;
         for (var h : patch.hunks()) {
@@ -65,9 +88,7 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
                     || !old.substring(lastOld, a.get(i)).equals(now.substring(lastNew, b.get(j)))) throw new IOException("diff mismatch");
             lastOld = a.get(i + h.oldCount());
             lastNew = b.get(j + h.newCount());
-            // Two nearby rules often change on consecutive lines. For a short one-for-one
-            // replacement try each line, without guessing the alignment of unequal blocks.
-            if (h.oldCount() == h.newCount() && h.newCount() <= MAX_EDITS) {
+            if (aligned(h, oldCode, a, newCode, b)) {
                 count += h.newCount();
                 for (int k = 0; k < h.newCount() && edits.size() < MAX_EDITS; k++) {
                     edits.add(new Edit(path, now, b.get(j + k), b.get(j + k + 1),
@@ -95,7 +116,8 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
         if (!tests.isEmpty()) {
             Path base = sides.base().dir;
             for (String path : change.paths("M")) {
-                if (path.length() > 512 || ReviewPlan.notSource(path) != null || change.submodules.contains(path)
+                if (change.modeOnly.contains(path) || path.length() > 512 || ReviewPlan.notSource(path) != null
+                        || change.submodules.contains(path)
                         || Integrity.testFile(path, Ctx.cfg.list("paths.test"))
                         || runners.stream().anyMatch(r -> r.support(path) || r.runs(head, path) || r.runs(base, path))) continue;
                 if (++sources > MAX_FILES) continue;
@@ -130,7 +152,7 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
         }
         if (sources > MAX_FILES) out.println("Isolation skipped | " + (sources - MAX_FILES) + " more source files beyond the limit.");
         out.println("Isolation sample | " + sample.size() + " of " + total + " edits across " + readable
-                + " readable modified source " + (readable == 1 ? "file" : "files") + ". New and deleted files excluded.");
+                + " readable modified source " + (readable == 1 ? "file" : "files") + ". New, deleted and mode-only files excluded.");
         var patch = new Suite(tests, result.after(), null);
         Suite reviewer = null;
         if (review != null && !review.passed()) {

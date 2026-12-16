@@ -108,9 +108,10 @@ Doctor can suggest this option when it finds no supported build. Its hints are a
 In a trusted local checkout, run `java -jar sdlc-pilot.jar check HEAD --isolate`.
 Add `--standalone` for flat Java or Node projects. This option runs extra builds.
 It restores one edit at a time in fresh copies, sampling up to four edits from the
-first eight eligible modified Java or JS/TS sources. Short blocks of
-up to four one-for-one replacements are tried line by line. Other blocks stay together.
-New and deleted files are excluded.
+first eight eligible modified Java or JS/TS sources. A block of two to four lines
+can split when each line keeps a distinct assignment target or function header
+in place. Ambiguous blocks stay together. New files, deleted files and
+permission-only changes take no slots.
 
 - **DETECTED** names an assertion that failed when the edit was undone.
 - **SURVIVED** means the changed tests still passed. Check the rule at the printed

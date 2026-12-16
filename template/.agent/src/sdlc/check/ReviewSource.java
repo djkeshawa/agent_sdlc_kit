@@ -138,6 +138,13 @@ final class ReviewSource {
 
     private record Masked(String text, boolean partial) {}
 
+    // Preserve offsets, including those inside multiline comments and literals.
+    // A null result means the caller cannot safely identify code on each line.
+    static String codeOnly(String raw, boolean java) {
+        Masked code = mask(raw, java, false);
+        return code == null ? null : code.text();
+    }
+
     // Strict mutation discovery declines ambiguous syntax. Hints may recover at a safe lexical boundary.
     private static Masked mask(String raw, boolean java, boolean bestEffort) {
         if (java && raw.contains("\\u")) return null;

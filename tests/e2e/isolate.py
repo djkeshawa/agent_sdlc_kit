@@ -40,6 +40,44 @@ assert.equal(shipping.standard(50), 0);
     test.write_text(code, encoding="utf-8")
 
 
+def replacements(repo, jvm, run, commands):
+    # Restoring just the declaration creates dead code. Restoring just the
+    # comparison leaves LIMIT undefined. The original two lines work together.
+    if jvm:
+        source, test, lines = "Shipping.java", "ShippingTest.java", "2-3"
+        declaration = "static final int LIMIT = 50;"
+        original = "class Shipping {\n    " + declaration + "\n    static boolean free(int n) { return n > LIMIT; }\n}"
+        assertion = "class ShippingTest { public static void main(String[] args) { assert Shipping.free(50); } }"
+    else:
+        source, test, lines = "shipping.cjs", "shipping.test.cjs", "1-2"
+        declaration = "const LIMIT = 50;"
+        original = declaration + "\nexports.free = n => n > LIMIT;"
+        assertion = "require('node:assert/strict').equal(require('./shipping.cjs').free(50), true);"
+    src = repo / source
+    src.write_text(original, encoding="utf-8")
+    # Stage executable bits in the index so this works on filesystems without them.
+    run(["git", "config", "core.filemode", "false"])
+    modes = [f"A{i}{src.suffix}" for i in range(8)]
+    for name in modes:
+        (repo / name).write_text("// unchanged\n", encoding="utf-8")
+    run(["git", "add", source, *modes])
+    run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "named threshold"])
+    src.write_text(original.replace(declaration, "// Inclusive threshold.").replace("> LIMIT", ">= 50"), encoding="utf-8")
+    (repo / test).write_text(assertion, encoding="utf-8")
+    for name in ("full", "pilot"):
+        if name == "pilot":
+            # Eight permission-only paths sort before the real edit. It also
+            # changes mode, but its content change must still be sampled.
+            run(["git", "update-index", "--chmod=+x", *modes, source])
+        staged = run(["git", "diff", "--cached", "--raw"])
+        assert staged.count(":100644 100755 ") == (len(modes) + 1 if name == "pilot" else 0), staged
+        report = run(commands[name] + ["--isolate"])
+        rows = [line for line in report.splitlines() if line.startswith("ISOLATE |")]
+        assert len(rows) == 1 and f"DETECTED | {source}:{lines} |" in rows[0], report
+        assert "1 of 1 edits across 1 readable modified source file." in report and "Isolation skipped" not in report, report
+        assert staged == run(["git", "diff", "--cached", "--raw"])
+
+
 def experiment(root, args):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")
            and k not in ("SDLC_BASE_BRANCH", "GITHUB_BASE_REF", "CHANGE_TARGET", "NODE_OPTIONS")}
@@ -167,6 +205,7 @@ if (standard(50) && express(60)) {
         report = run(pilot + ["--isolate"], 2)
         assert "ISOLATE | INCONCLUSIVE" in report and "ISOLATE | DETECTED" not in report, report
         assert "EVIDENCE |" not in report
+        replacements(repo, jvm, run, commands)
 
 
 if __name__ == "__main__":

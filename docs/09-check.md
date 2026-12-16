@@ -57,10 +57,14 @@ new code are meant to behave identically before adding a test.
 
 - The first eight eligible modified sources in Git order contribute up to four edits
   total. Take one per file before a second from any file. A zero-context Git diff
-  defines the edits. When two to four consecutive lines replace the same number
-  of lines, each line gets a separate attempt. Other blocks stay together. Locations use candidate
-  line numbers. `after-0` denotes a deletion before line 1. The sample count covers
-  readable files only. New and deleted files are outside the sample.
+  defines the edits. New files, deleted files and permission-only changes take
+  no slots. The sample count covers readable files only.
+- A replacement of two to four lines can split into separate attempts when each
+  line keeps a distinct assignment target or function header in the same position.
+  The check masks comments and literals before matching. Ambiguous blocks stay
+  together. For example, replacing a constant with a comment and inlining its
+  value on the next line gives one result for both lines. Locations use candidate
+  line numbers. `after-0` denotes a deletion before line 1.
 - Sources follow the [known fault](#requirement-plans) path rules, plus configured
   test exclusions. Each side must be regular UTF-8 text up to 256 KiB. No links
   inside the checkout. Root Java sources need standalone Java tests.

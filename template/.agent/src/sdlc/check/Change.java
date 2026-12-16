@@ -31,7 +31,11 @@ public final class Change {
     // The changed paths that are a submodule entry before or after the change.
     public final Set<String> submodules;
 
-    private record Diff(List<File> files, Set<String> submodules) {}
+    // Two trees can differ only in the executable bit on a path. Keep those paths
+    // in the ordinary change, but do not spend a source replay on identical blobs.
+    final Set<String> modeOnly;
+
+    private record Diff(List<File> files, Set<String> submodules, Set<String> modeOnly) {}
 
     private Change(String base, String baseName, String head, Diff diff) {
         this.base = base;
@@ -39,6 +43,7 @@ public final class Change {
         this.head = head;
         this.files = List.copyOf(diff.files());
         this.submodules = Set.copyOf(diff.submodules());
+        this.modeOnly = Set.copyOf(diff.modeOnly());
     }
 
     public static Change of(String baseOption) {
@@ -86,16 +91,18 @@ public final class Change {
     // --raw gives the status and path that --name-status gives, after the modes before and after: ":100644 160000 <id> <id> T".
     private static Diff diff(String base, String head) {
         List<File> files = new ArrayList<>();
-        Set<String> submodules = new HashSet<>();
+        Set<String> submodules = new HashSet<>(), modeOnly = new HashSet<>();
         Proc diff = Proc.run(Ctx.root, "git", "diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", base, head);
         if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
         String[] parts = diff.out().split("\0");
         for (int i = 0; i + 1 < parts.length; i += 2) {
             String[] meta = parts[i].split(" ");
-            files.add(new File(meta[meta.length - 1].substring(0, 1), parts[i + 1]));
-            if (meta[0].equals(":160000") || meta[1].equals("160000")) submodules.add(parts[i + 1]);
+            String status = meta[meta.length - 1].substring(0, 1), path = parts[i + 1];
+            files.add(new File(status, path));
+            if (status.equals("M") && meta[2].equals(meta[3])) modeOnly.add(path);
+            if (meta[0].equals(":160000") || meta[1].equals("160000")) submodules.add(path);
         }
-        return new Diff(files, submodules);
+        return new Diff(files, submodules, modeOnly);
     }
 
     private static String[] base(String option, String event) {
