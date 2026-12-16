@@ -5,6 +5,10 @@ section 9.
 
 ## Local verification
 
+[Review and handoff](review/README.md) compares the pilot on the same Java and
+JavaScript tickets before and after two revisions. It includes per-session
+results, the scoring rules and a script to recalculate the tables.
+
 [Which fix can disappear?](isolate.md) compares weak and strong Java and Node
 tests across the baseline, the full CLI and the pilot. Run it offline with
 temporary Git repositories.
