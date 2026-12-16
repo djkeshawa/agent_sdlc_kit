@@ -2,6 +2,7 @@ package sdlc.check;
 
 import java.io.PrintStream;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -36,64 +37,98 @@ final class ArrayCases {
         if (java && (args[3].startsWith("ArrayExamplesTest.") || RESERVED.contains(args[3].split("\\.")[1]))) {
             throw new UsageException(USAGE);
         }
-        // Validate the entire invocation before printing any source, including the last row.
-        StringBuilder source = new StringBuilder("// Caller-supplied examples. Check the expected values and array preservation rule before use.\n");
-        if (java) {
-            source.append("class ArrayExamplesTest {\n    public static void main(String[] args) {\n");
-            for (int i = 4; i < args.length; i += 2) source.append("        example").append(i / 2 - 1).append("();\n");
-            source.append("    }\n");
-        } else {
-            source.append("const assert = require('node:assert/strict');\nconst run = require('./")
-                    .append(target.group(1)).append("').").append(target.group(2)).append(";\n")
-                    .append("assert.equal(typeof run, 'function', 'missing export');\n");
-        }
+        // Validate every row before emitting source. An example with eight
+        // large arrays can be too big to inline sixteen times in a JVM method.
+        StringBuilder examples = new StringBuilder(), start = new StringBuilder();
+        Set<String> helpers = new LinkedHashSet<>();
         for (int i = 4; i < args.length; i += 2) {
             if (!(parse(args[i]) instanceof List<?> inputs) || inputs.isEmpty() || inputs.size() > 8) {
                 throw new UsageException("Give one to eight arguments per example.");
             }
+            List<String> values = new ArrayList<>();
+            List<Boolean> arrays = new ArrayList<>();
+            for (Object input : inputs) {
+                boolean array = input instanceof List<?> || input instanceof Map<?, ?>;
+                arrays.add(array);
+                values.add(array ? vector(input, java) : integer(input));
+            }
+            if (!arrays.contains(true)) throw new UsageException("Supply at least one input array.");
             String expected = args[i + 1];
             boolean reject = java ? expected.equals("IllegalArgumentException") : List.of("TypeError", "RangeError").contains(expected);
             if (!reject) expected = vector(parse(expected), java);
-            source.append(java ? "    static void example" + (i / 2 - 1) + "() {\n" : "{\n");
-            String indent = java ? "        " : "    ";
-            List<String> call = new ArrayList<>();
-            StringBuilder snapshots = new StringBuilder();
-            for (int k = 0; k < inputs.size(); k++) {
-                if (inputs.get(k) instanceof List<?> || inputs.get(k) instanceof Map<?, ?>) {
-                    String name = "input" + k;
-                    String data = vector(inputs.get(k), java);
-                    source.append(indent).append(java ? "int[] " : "const ").append(name).append(" = ").append(data).append(";\n");
-                    call.add(name);
-                    snapshots.append(indent).append("    ").append(java
-                            ? "if (!java.util.Arrays.equals(" + name + ", " + data + ")) throw new AssertionError(\"" + name + " modified\");"
-                            : "assert.deepEqual(" + name + ", " + data + ", '" + name + " modified');").append('\n');
-                } else call.add(integer(inputs.get(k)));
-            }
-            if (snapshots.isEmpty()) throw new UsageException("Supply at least one input array.");
-            String invoke = (java ? args[3] : "run") + "(" + String.join(", ", call) + ")";
+            int number = i / 2 - 1;
+            String invoke = "checked(" + String.join(", ", values) + ")";
             if (java) {
-                if (reject) source.append(JAVA_REJECT.formatted(invoke));
-                else source.append(JAVA_VALUE.formatted(invoke, expected));
+                helpers.add(javaHelper(args[3], arrays));
+                start.append("        example").append(number).append("();\n");
+                examples.append("    static void example").append(number).append("() {\n");
+                if (reject) examples.append(JAVA_REJECT.formatted(invoke));
+                else examples.append("        if (!java.util.Arrays.equals(").append(invoke).append(", ").append(expected)
+                        .append(")) throw new AssertionError(\"example ").append(number).append("\");\n");
+                examples.append("    }\n");
             } else {
-                if (reject) source.append("    try {\n        assert.throws(() => ").append(invoke).append(", ").append(expected).append(");\n");
-                else source.append("    try {\n        assert.deepEqual(").append(invoke).append(", ").append(expected).append(");\n");
+                examples.append(reject ? "assert.throws(() => " : "assert.deepEqual(")
+                        .append(invoke).append(", ").append(expected).append(");\n");
             }
-            source.append(indent).append("} finally {\n").append(snapshots).append(indent).append("}\n").append(java ? "    }\n" : "}\n");
         }
-        out.print(java ? source.append("}\n") : source);
+        out.println("// Caller-supplied examples. Check the expected values and array preservation rule before use.");
+        out.println("// Call checked for every test so a later call cannot hide a change to an input.");
+        if (java) {
+            out.println("class ArrayExamplesTest {");
+            helpers.forEach(out::print);
+            out.println("    public static void main(String[] args) {");
+            out.print(start);
+            out.println("    }");
+            out.print(examples);
+            out.println("}");
+        } else {
+            out.print(JS_HELPER.formatted(target.group(1), target.group(2)));
+            out.print(examples);
+        }
         return 0;
     }
 
-    private static final String JAVA_VALUE = """
-                    try {
-                        if (!java.util.Arrays.equals(%s, %s)) throw new AssertionError("unexpected result");
-            """;
+    // Overloads keep ordinary, statically typed calls when examples have different signatures.
+    private static String javaHelper(String target, List<Boolean> arrays) {
+        List<String> parameters = new ArrayList<>(), arguments = new ArrayList<>();
+        StringBuilder copy = new StringBuilder(), checks = new StringBuilder();
+        for (int i = 0; i < arrays.size(); i++) {
+            String name = "input" + i;
+            arguments.add(name);
+            parameters.add((arrays.get(i) ? "int[] " : "int ") + name);
+            if (!arrays.get(i)) continue;
+            copy.append("        int[] before").append(i).append(" = ").append(name).append(" == null ? null : ").append(name).append(".clone();\n");
+            checks.append("            if (!java.util.Arrays.equals(").append(name).append(", before").append(i)
+                    .append(")) throw new AssertionError(\"").append(name).append(" modified\");\n");
+        }
+        return "    static int[] checked(" + String.join(", ", parameters) + ") {\n" + copy
+                + "        try {\n            return " + target + "(" + String.join(", ", arguments) + ");\n"
+                + "        } finally {\n" + checks + "        }\n    }\n";
+    }
+
     private static final String JAVA_REJECT = """
                     try {
                         %s;
                         throw new AssertionError("expected IllegalArgumentException");
                     } catch (IllegalArgumentException expected) {
                         // The contract rejects this input.
+                    }
+            """;
+
+    private static final String JS_HELPER = """
+            const assert = require('node:assert/strict');
+            const run = require('./%s').%s;
+            assert.equal(typeof run, 'function', 'missing export');
+            function checked(...args) {
+                const before = args.map(x => Array.isArray(x) ? x.slice() : x);
+                try {
+                    return run(...args);
+                } finally {
+                    args.forEach((x, i) => {
+                        if (Array.isArray(x)) assert.deepEqual(x, before[i], 'input' + i + ' modified');
+                    });
+                }
+            }
             """;
 
     private static Object parse(String text) {

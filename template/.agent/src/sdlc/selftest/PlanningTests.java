@@ -65,10 +65,12 @@ final class PlanningTests {
                 && cli(project, "cases", "money", "9", "1.01").exit == 3);
         Result java = cli(project, "cases", "arrays", "java", "Trim.take", "[1,[7,8]]", "[7]", "[-1,[]]", "IllegalArgumentException");
         Result js = cli(project, "cases", "arrays", "js", "trim.cjs:take", "[1,[7,8]]", "[7]", "[-1,[]]", "RangeError");
-        check("Java array examples protect inputs on success and rejection", java.exit == 0 && java.text.contains("Trim.take(1, input1)")
+        check("Java array examples protect inputs on success and rejection", java.exit == 0 && java.text.contains("return Trim.take(input0, input1)")
+                && java.text.contains("checked(1, new int[]{7, 8})") && java.text.contains("input1.clone()")
                 && java.text.contains("catch (IllegalArgumentException") && java.text.contains("finally") && java.text.contains("input1 modified"));
         check("JS array examples check the export and both paths", js.exit == 0 && js.text.contains("typeof run")
-                && js.text.contains("assert.throws(() => run(-1, input1), RangeError)") && js.text.contains("input1 modified"));
+                && js.text.contains("assert.throws(() => checked(-1, []), RangeError)") && js.text.contains("x.slice()")
+                && js.text.contains("return run(...args)") && js.text.contains("finally") && js.text.contains("assert.deepEqual(x, before[i]"));
         check("array examples cannot embed executable text or paths",
                 cli(project, "cases", "arrays", "java", "Trim.take();", "[[]]", "[]").exit == 3
                 && cli(project, "cases", "arrays", "js", "../trim.cjs:take", "[[]]", "[]").exit == 3

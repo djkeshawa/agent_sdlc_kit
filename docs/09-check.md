@@ -298,8 +298,11 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
   No files are read or written. Inspect the source before saving it as
   `ArrayExamplesTest.java` or `arrays.test.cjs` in a trusted flat project.
   Use a simple Java class and static method or a sibling CommonJS module and
-  named export. Input checks run after each call, even on rejection. An export
-  assertion covers availability only. A Java test that cannot compile on the
+  named export. Reuse the generated `checked` function for each call. It
+  snapshots the inputs and compares them in `finally`, even on rejection.
+  For a fresh result, use it for both calls before comparing the references.
+  This catches a write on the first call even if the second would undo it.
+  An export assertion covers availability only. A Java test that cannot compile on the
   base still has incomplete before evidence.
 - **Rank** gives each priority its own witness with earlier fields tied, later priorities
   favoring the other choice, and both input orders. It also includes exact ties and numeric

@@ -124,10 +124,15 @@ cases arrays js numbers.cjs:sorted "[[4,1]]" "[1,4]" "[[]]" RangeError
 ```
 
 These examples assume an empty input must be rejected. Replace that expectation if
-your contract differs. The checks compare each input immediately, including on error.
-The JS export assertion checks availability. Check the returned values separately.
-If a rule compares computed scores, try different inputs that lead to the same score.
-If a rule recomputes after applying a limit, exercise a second pass that hits a new limit.
+your contract differs. Reuse the printed `checked` function for every call, including
+rejections and a second call to check fresh storage. It snapshots each array and
+compares it in `finally`. Calling twice before checking the inputs can hide a write
+or make the second call throw. In JS the export assertion checks availability only.
+
+For computed scores, use unequal inputs that tie and try both orders. Check that
+an alternative tie rule would actually choose a different winner. For large values,
+look for two unequal exact scores that round to the same floating-point number.
+For iterative limits, exercise a second pass that hits a new limit.
 For a length boundary, use `{"length":1000,"fill":7}` in place of an input or expected
 array of 1000 sevens. Choose the size from the actual contract (up to 65,536).
 

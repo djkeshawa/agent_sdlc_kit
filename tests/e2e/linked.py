@@ -82,6 +82,58 @@ def linked(repo, java, full, pilot):
     print(f"PASS {src.name} joint assertion, equivalent observation, separate witnesses, unchanged index and sources", flush=True)
 
 
+def reuse(repo, java, full, pilot):
+    """Reversing twice restores the input. Require an assertion on the first call and on a rejected call."""
+    name = "Flip.first" if java else "flip.cjs:first"
+    invalid = "IllegalArgumentException" if java else "RangeError"
+    case = ["cases", "arrays", "java" if java else "js", name, "[1,[3,2]]", "[3]", "[-1,[3,2]]", invalid]
+    source = run(repo, full + case)
+    assert source == run(repo, pilot + case)
+    if java:
+        assert source.count("static int[] checked(") == 1
+        (repo / "ArrayExamplesTest.java").write_text(source, encoding="utf-8")
+        (repo / "Flip.java").write_text("""
+class Flip {
+    static String mode;
+    static int[] first(int n, int[] v) {
+        if (n < 0) {
+            if ("reject".equals(mode)) v[0]++;
+            throw new IllegalArgumentException();
+        }
+        if ("twice".equals(mode)) v[0] ^= 1;
+        return new int[]{v[0]};
+    }
+    public static void main(String[] args) {
+        if (args[0].equals("reject")) mode = "reject";
+        ArrayExamplesTest.main(args);
+        mode = args[0];
+        int[] v = {7, 9};
+        ArrayExamplesTest.checked(1, v);
+        ArrayExamplesTest.checked(1, v);
+    }
+}
+""", encoding="utf-8")
+        run(repo, ["javac", "-proc:none", "Flip.java", "ArrayExamplesTest.java"])
+        cmd = ["java", "Flip"]
+    else:
+        (repo / "flip.cjs").write_text("""
+exports.first = (n, v) => {
+    if (n < 0) {
+        if (process.argv[2] === 'reject') v[0]++;
+        throw new RangeError();
+    }
+    if (process.argv[2] === 'twice' && v[1] === 9) v[0] ^= 1;
+    return [v[0]];
+};
+""", encoding="utf-8")
+        (repo / "again.cjs").write_text(source + "const v = [7, 9];\nchecked(1, v);\nchecked(1, v);\n", encoding="utf-8")
+        cmd = ["node", "again.cjs"]
+    run(repo, cmd + ["clean"])
+    for fault in ("twice", "reject"):
+        p = subprocess.run([*cmd, fault], cwd=repo, capture_output=True, text=True, timeout=30)
+        assert p.returncode == 1 and "AssertionError" in p.stderr and "input1 modified" in p.stderr, p.stderr
+
+
 def arrays(repo, java, full, pilot):
     repo.mkdir()
     name = "Numbers.sorted" if java else "numbers.cjs:sorted"
@@ -112,7 +164,8 @@ def arrays(repo, java, full, pilot):
             command = ["node", test.name]
         result = subprocess.run(command, cwd=repo, text=True, capture_output=True, timeout=30)
         assert result.returncode == int(mutate) and ("input0 modified" in result.stderr) == mutate, result.stderr
-    print(f"PASS {name} generated source runs and detects an input write", flush=True)
+    reuse(repo, java, full, pilot)
+    print(f"PASS {name} generated source detects writes on success, rejection and repeated calls", flush=True)
 
 
 if __name__ == "__main__":
