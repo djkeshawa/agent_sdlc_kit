@@ -1,0 +1,103 @@
+{
+  "dispatch": {
+    "additions": [
+      {
+        "args": [
+          [
+            [
+              4294967296,
+              1
+            ]
+          ]
+        ],
+        "expected": [
+          1
+        ],
+        "faults": [
+          "narrow"
+        ],
+        "gain": 13,
+        "index": 9
+      }
+    ],
+    "assertions": {
+      "owner": [
+        "cardinality",
+        "forbidden",
+        "greedy",
+        "rounded",
+        "ties",
+        "unmatched",
+        "write"
+      ],
+      "selected": [
+        "cardinality",
+        "forbidden",
+        "greedy",
+        "narrow",
+        "rounded",
+        "ties",
+        "unmatched",
+        "write"
+      ]
+    },
+    "surviving": {
+      "narrow": 13,
+      "rounded": 3
+    }
+  },
+  "frames": {
+    "additions": [],
+    "assertions": {
+      "owner": [
+        "bom",
+        "boundary",
+        "embedded",
+        "leading",
+        "precedence",
+        "replace",
+        "resync",
+        "truncated",
+        "write"
+      ],
+      "selected": [
+        "bom",
+        "boundary",
+        "embedded",
+        "leading",
+        "precedence",
+        "replace",
+        "resync",
+        "truncated",
+        "write"
+      ]
+    },
+    "surviving": {}
+  },
+  "leases": {
+    "additions": [],
+    "assertions": {
+      "owner": [
+        "basket",
+        "conflict",
+        "late",
+        "lazy",
+        "partial",
+        "purchase",
+        "retry",
+        "write"
+      ],
+      "selected": [
+        "basket",
+        "conflict",
+        "late",
+        "lazy",
+        "partial",
+        "purchase",
+        "retry",
+        "write"
+      ]
+    },
+    "surviving": {}
+  }
+}
