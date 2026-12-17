@@ -7,6 +7,10 @@ Extract it **outside your repository**. The portable ZIP needs Java 21+ and Git 
 A platform pilot ZIP with `runtime/` supplies Java. No agent, account, hooks or kit
 installation are required.
 
+**Already have a patch?** Start at step 2. Run one `check` for each version you review.
+`check HEAD --isolate` includes the ordinary replay. Choose all options before starting it.
+Run the full project suite separately. If a later change touches the code or tests, check it again.
+
 ## 1. Run the offline example
 
 Open a terminal in the folder containing this file. With the portable ZIP, run:
@@ -33,7 +37,9 @@ test. Use the same base for all three commands.
 | Committed on a feature branch | Your target branch, for example `origin/main` | Changes since the common ancestor, including any local edits |
 
 From the project root, replace the quoted JAR path with the location you extracted.
-Start with doctor and scan. Run check explicitly when ready to execute project tests.
+Start with doctor and scan. Choose one check command when ready to execute project tests.
+For independent, warmed Maven or Jest builds choose `--parallel`. Flat Java or CommonJS
+projects can combine `--standalone --isolate --parallel`. Keep shared resources sequential.
 
 ```sh
 java -jar "/path/to/SDLC Pilot/sdlc-pilot.jar" doctor HEAD
@@ -103,6 +109,33 @@ This adds root-level `*Test.java` main programs (project JDK with javac) and
 One result covers the entire file. A compile error or missing tool is inconclusive.
 Doctor can suggest this option when it finds no supported build. Its hints are advisory.
 
+For exact amounts, `cases money 25000 0.125` gives half-up rounding examples in cents.
+Use your own maximum and rate. Where the rule leaves room for interpretation, take one
+worked example to the owner with the unresolved choices together. Record the agreed
+base, rounding step and whether each amount adds or subtracts. Reuse confirmed answers.
+
+For functions that preserve input arrays, `cases arrays` prints a standalone test from
+**your** arguments and expected output. Review it before saving it as `ArrayExamplesTest.java`
+or `arrays.test.cjs`. For example, prefix these lines with the pilot command.
+
+```text
+cases arrays java Numbers.sorted "[[4,1]]" "[1,4]" "[[]]" IllegalArgumentException
+cases arrays js numbers.cjs:sorted "[[4,1]]" "[1,4]" "[[]]" RangeError
+```
+
+These examples assume an empty input must be rejected. Replace that expectation if
+your contract differs. Reuse the printed `checked` function for every call, including
+rejections and a second call to check fresh storage. It snapshots each array and
+compares it in `finally`. Calling twice before checking the inputs can hide a write
+or make the second call throw. In JS the export assertion checks availability only.
+
+For computed scores, use unequal inputs that tie and try both orders. Check that
+an alternative tie rule would actually choose a different winner. For large values,
+look for two unequal exact scores that round to the same floating-point number.
+For iterative limits, exercise a second pass that hits a new limit.
+For a length boundary, use `{"length":1000,"fill":7}` in place of an input or expected
+array of 1000 sevens. Choose the size from the actual contract (up to 65,536).
+
 ### Check individual edits
 
 In a trusted local checkout, run `java -jar sdlc-pilot.jar check HEAD --isolate`.
@@ -118,6 +151,11 @@ permission-only changes take no slots.
   line and add a missing regression test if the behavior matters.
 - **INCONCLUSIVE** means the tests could not be compared reliably. For example,
   undoing an API change can prevent compilation.
+
+When a helper and a call change together, try `check HEAD --isolate --linked`.
+It keeps the individual results and can try up to four same-file pairs in extra copies.
+A `LINKED` result describes the pair together. Use the named assertion to check why it
+failed. A compiler problem or a mixture of assertions and other errors stays inconclusive.
 
 The pilot tries each edit twice unless the comparison is inconclusive.
 Add `--parallel` only for independent Maven, Jest or standalone builds. It can
@@ -221,6 +259,11 @@ the fix. A separate test at 49 protects an existing rule. The pilot reports the 
 a **NOTE** when an assertion in that file catches the change. In a file with no such evidence
 it asks for **REVIEW**. A test that only throws before the fix needs investigation.
 The full kit keeps its stricter rule. This pilot does not measure coverage or approve a merge.
+
+For a handoff, add one short paragraph to the review note. Name the approved rule, one
+behavior to preserve, its test and the exact command, base and result. Include unresolved
+decisions or incomplete evidence. The next developer should confirm the base and rerun
+that test before changing the rule.
 
 Run your normal full suite and request review. Fill one row of `feedback.csv` for the change,
 including an incomplete or failed attempt. Record active human minutes separately from tool

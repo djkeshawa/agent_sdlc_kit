@@ -437,11 +437,12 @@ public final class Runners {
                     }
                 }
                 String text = p.out() + "\n" + p.err();
+                FileRun failedBuild = doesNotCompile.get() ? FileRun.broken(Witness.DOES_NOT_COMPILE).withHint(IsolationFeedback.compiler(text)) : null;
                 for (String f : m.getValue()) {
                     List<JUnitXml.Case> mine = ofClass(cases, jvmClass(f));
                     if (!mine.isEmpty()) out.put(f, new FileRun(mine, null));
                     else if (unreadable != null) out.put(f, FileRun.failed("its report cannot be read (" + unreadable + ")"));
-                    else if (doesNotCompile.get()) out.put(f, FileRun.broken(Witness.DOES_NOT_COMPILE));
+                    else if (failedBuild != null) out.put(f, failedBuild);
                     else if (p.code() == 127) out.put(f, FileRun.failed("Maven could not be started (" + tail(text, 1) + ")"));
                     else if (p.code() == 0) out.put(f, new FileRun(List.of(), null));
                     else out.put(f, FileRun.failed("did not run (Maven exit " + p.code() + ": " + firstError(text) + ")"));
@@ -1582,11 +1583,12 @@ public final class Runners {
                     List<String> wrong = wentWrong(text);
                     boolean noTests = wrong.size() == 1 && wrong.get(0).contains("No tests found for given includes");
                     boolean testsRan = p.code() == 0 || noTests || wrong.size() == 1 && wrong.get(0).contains("There were failing tests");
+                    FileRun failedBuild = doesNotCompile.get() ? FileRun.broken(Witness.DOES_NOT_COMPILE).withHint(IsolationFeedback.compiler(text)) : null;
                     for (String f : m.getValue()) {
                         List<JUnitXml.Case> mine = ofClass(cases, jvmClass(f));
                         if (!mine.isEmpty()) out.put(f, setUpStopped(checkout, f, account.named(jvmClass(f), mine)));
                         else if (unreadable != null) out.put(f, FileRun.failed("its report cannot be read (" + unreadable + ")"));
-                        else if (doesNotCompile.get()) out.put(f, FileRun.broken(Witness.DOES_NOT_COMPILE));
+                        else if (failedBuild != null) out.put(f, failedBuild);
                         else if (p.code() == 127) out.put(f, FileRun.failed("Gradle could not be started (" + tail(text, 1) + ")"));
                         else if (noTests || testsRan && read > 0) out.put(f, new FileRun(List.of(), null));
                         else if (testsRan) out.put(f, FileRun.failed("gave no result: Gradle " + (p.code() == 0 ? "ended without an error" : "says tests failed") + " but wrote no test report in "
@@ -1625,7 +1627,7 @@ public final class Runners {
                 boolean first = stopped.remove(c.suite());
                 cases.add(first ? new JUnitXml.Case(c.suite(), INITIALIZATION_ERROR, c.status(), c.type(), c.message(), c.retried(), c.frame()) : c);
             }
-            return new FileRun(cases, run.problem(), run.broken(), run.retriesUnknown(), run.timedOut(), run.alone(), run.unloaded());
+            return new FileRun(cases, run.problem(), run.broken(), run.retriesUnknown(), run.timedOut(), run.alone(), run.unloaded(), run.isolationHint());
         }
 
         // true also where the file cannot be read: then a "classMethod" is not known not to be a test method

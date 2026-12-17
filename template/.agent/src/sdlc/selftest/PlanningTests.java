@@ -50,6 +50,37 @@ final class PlanningTests {
         check("planning refuses the task-specific split and quota cases as unknown",
                 split.exit == 3 && quota.exit == 3 && split.text.isEmpty() && quota.text.isEmpty()
                         && split.err.contains("Use cases minimum|maximum N") && quota.err.equals(split.err));
+        Result half = cli(project, "cases", "money", "9999999999999999", "0.125");
+        check("money examples find the first half-cent and round it once in both totals", half.exit == 0
+                && half.text.contains("First exact half-cent at 4 input cents.")
+                && half.text.contains("4 | 0.500 | 0.01 | 0.05 | 0.03"));
+        check("money examples preserve adjacent cents beyond binary64", half.text.contains("9999999999999999 | 1249999999999999.875 | 12500000000000.00 | 112499999999999.99 | 87499999999999.99"));
+        check("money examples respect the entered domain and reduced denominator",
+                cli(project, "cases", "money", "3", "0.125").text.contains("No exact half-cent")
+                && cli(project, "cases", "money", "55", "0.20").text.contains("No exact half-cent")
+                && cli(project, "cases", "money", "0", "0").text.contains("0 | 0 | 0.00 | 0.00 | 0.00"));
+        check("money rejects scientific notation, negative amounts and out-of-range rates",
+                cli(project, "cases", "money", "9", "5e-2").exit == 3
+                && cli(project, "cases", "money", "-9", "0.5").exit == 3
+                && cli(project, "cases", "money", "9", "1.01").exit == 3);
+        Result java = cli(project, "cases", "arrays", "java", "Trim.take", "[1,[7,8]]", "[7]", "[-1,[]]", "IllegalArgumentException");
+        Result js = cli(project, "cases", "arrays", "js", "trim.cjs:take", "[1,[7,8]]", "[7]", "[-1,[]]", "RangeError");
+        check("Java array examples protect inputs on success and rejection", java.exit == 0 && java.text.contains("return Trim.take(input0, input1)")
+                && java.text.contains("checked(1, new int[]{7, 8})") && java.text.contains("input1.clone()")
+                && java.text.contains("catch (IllegalArgumentException") && java.text.contains("finally") && java.text.contains("input1 modified"));
+        check("JS array examples check the export and both paths", js.exit == 0 && js.text.contains("typeof run")
+                && js.text.contains("assert.throws(() => checked(-1, []), RangeError)") && js.text.contains("x.slice()")
+                && js.text.contains("return run(...args)") && js.text.contains("finally") && js.text.contains("assert.deepEqual(x, before[i]"));
+        check("array examples cannot embed executable text or paths",
+                cli(project, "cases", "arrays", "java", "Trim.take();", "[[]]", "[]").exit == 3
+                && cli(project, "cases", "arrays", "js", "../trim.cjs:take", "[[]]", "[]").exit == 3
+                && cli(project, "cases", "arrays", "js", "trim.cjs:take", "[[]]", "Error);run()").exit == 3);
+        Result badRow = cli(project, "cases", "arrays", "java", "Trim.take", "[[1]]", "[1]", "[[2147483648]]", "[]");
+        check("a late invalid row emits no partial test", badRow.exit == 3 && badRow.text.isEmpty());
+        check("array examples require bounded integer vectors",
+                cli(project, "cases", "arrays", "js", "x.cjs:f", "[[1.0]]", "[]").exit == 3
+                && cli(project, "cases", "arrays", "js", "x.cjs:f", "[9]", "[]").exit == 3
+                && cli(project, "cases", "arrays", "js", "x.cjs:f", "[[" + "1,".repeat(128) + "1]]", "[]").exit == 3);
         Result budget = cli(project, "review", "budget", "RULE-101", "bounds.test.cjs",
                 "baseline", "12", "1500", "1000", "2000");
         check("planning emits the rounded median with headroom", budget.exit == 0 && budget.text.contains("\"medianBudgetMs\":1680"));

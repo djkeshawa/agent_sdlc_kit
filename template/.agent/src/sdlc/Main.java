@@ -55,6 +55,7 @@ public final class Main {
 
             Check one change locally
             check [--base REF] [--runs N] [--timeout S] [--no-run] [--no-lines]   the change in front of you, nothing to configure: its tests before and after it
+              --linked                          with --isolate, try up to four declaration and call pairs together
               --isolate                         locally undo individual Java or JS edits and report which changed tests notice
             check --since 30d [--max N]          replay the check over recent commits
             check --stop-hook                    report blocking findings once to an agent at Stop
@@ -103,6 +104,8 @@ public final class Main {
             confluence get <PAGE_ID> [--storage]  (--storage: raw page markup)
 
             Plan local reviewer evidence
+            cases money MAX_CENTS RATE            half-up examples with an exact decimal rate
+            cases arrays java|js TARGET ARGS EXPECTED ...   print input-preserving array tests for your examples
             cases rank FIELD:ORDER...             produce competing priorities and boundaries
             review help                          inspect local planning commands
 
@@ -240,7 +243,7 @@ public final class Main {
             var seen = new java.util.HashSet<String>();
             for (int i = 1; i < a.length; i++) {
                 String flag = a[i];
-                if ((flag.equals("--strict-review") || flag.equals("--isolate"))
+                if ((flag.equals("--strict-review") || flag.equals("--isolate") || flag.equals("--linked"))
                         && (!seen.add(flag) || i + 1 < a.length && !a[i + 1].startsWith("--"))) {
                     throw new UsageException(flag + " takes no value and may be given once.");
                 }

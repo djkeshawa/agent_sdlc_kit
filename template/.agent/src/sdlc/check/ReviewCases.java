@@ -1,11 +1,14 @@
 package sdlc.check;
 
 import java.io.PrintStream;
+import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.TreeSet;
 
 import sdlc.core.UsageException;
 
@@ -13,9 +16,12 @@ import sdlc.core.UsageException;
 final class ReviewCases {
     private ReviewCases() {}
 
-    private static final String USAGE = "Use cases minimum|maximum N with a decimal integer, or cases rank FIELD:ORDER ...";
+    private static final String USAGE = "Use cases minimum|maximum N with a decimal integer, cases rank FIELD:ORDER ..., "
+            + "cases arrays java|js TARGET ARGS EXPECTED or cases money MAX_CENTS RATE.";
 
     static int run(String[] args, PrintStream out) {
+        if (args.length >= 2 && args[1].equals("arrays")) return ArrayCases.print(args, out);
+        if (args.length >= 2 && args[1].equals("money")) return money(args, out);
         if (args.length >= 2 && args[1].equals("rank")) return rank(args, out);
         if (args.length != 3 || !List.of("minimum", "maximum").contains(args[1])
                 || !args[2].matches("-?[0-9]{1,19}")) throw new UsageException(USAGE);
@@ -24,6 +30,42 @@ final class ReviewCases {
         threshold(out, n, args[1].equals("minimum"));
         out.println("Review these examples against the requirement. No tests ran.");
         return 0;
+    }
+
+    private static int money(String[] args, PrintStream out) {
+        if (args.length != 4 || !args[2].matches("[0-9]{1,38}") || !args[3].matches("0(?:\\.[0-9]{1,12})?|1(?:\\.0{1,12})?")) {
+            throw new UsageException("Use cases money MAX_CENTS RATE with up to 38 digits and a rate from 0 to 1, e.g. 0.125.");
+        }
+        BigInteger max = new BigInteger(args[2]);
+        BigDecimal rate = new BigDecimal(args[3]);
+        BigInteger scale = BigInteger.TEN.pow(rate.scale());
+        BigInteger denominator = scale.divide(scale.gcd(rate.unscaledValue()));
+        // In lowest terms an exact half-cent occurs first at half an even denominator.
+        BigInteger half = denominator.shiftRight(1);
+        TreeSet<BigInteger> values = new TreeSet<>();
+        for (BigInteger n : List.of(BigInteger.ZERO, half, max)) {
+            for (int offset = -1; offset <= 1; offset++) {
+                BigInteger v = n.add(BigInteger.valueOf(offset));
+                if (v.signum() >= 0 && v.compareTo(max) <= 0) values.add(v);
+            }
+        }
+        out.println("One rate of " + args[3] + " on integer cents. Round this charge once, half up.");
+        out.println(denominator.testBit(0) || half.compareTo(max) > 0
+                ? "No exact half-cent in this range." : "First exact half-cent at " + half + " input cents.");
+        out.println("Input (cents) | Exact charge (cents) | Rounded charge (currency units) | "
+                + "Total if added (currency units) | Total if deducted (currency units)");
+        for (BigInteger input : values) {
+            BigDecimal exact = new BigDecimal(input).multiply(rate);
+            BigInteger rounded = exact.setScale(0, RoundingMode.HALF_UP).toBigIntegerExact();
+            out.println(input + " | " + exact.toPlainString() + " | " + amount(rounded) + " | "
+                    + amount(input.add(rounded)) + " | " + amount(input.subtract(rounded)));
+        }
+        out.println("Confirm the base, sign and rounding step with the owner. No tests ran.");
+        return 0;
+    }
+
+    private static String amount(BigInteger cents) {
+        return new BigDecimal(cents, 2).toPlainString();
     }
 
     private record Rule(String field, boolean ascending, boolean lexical) {

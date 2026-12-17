@@ -665,7 +665,7 @@ final class Witness {
         Map<String, FileRun> out = new LinkedHashMap<>();
         for (Map.Entry<String, FileRun> e : runner.run(dir, files, timeout).entrySet()) {
             FileRun r = e.getValue();
-            out.put(e.getKey(), r == null ? null : new FileRun(r.cases().stream().sorted(ORDER).toList(), r.problem(), r.broken(), r.retriesUnknown(), r.timedOut(), r.alone(), r.unloaded()));
+            out.put(e.getKey(), r == null ? null : new FileRun(r.cases().stream().sorted(ORDER).toList(), r.problem(), r.broken(), r.retriesUnknown(), r.timedOut(), r.alone(), r.unloaded(), r.isolationHint()));
         }
         return out;
     }
@@ -772,6 +772,7 @@ final class Witness {
         for (String f : files) if (before.get(f) != null && before.get(f).broken()) alone.add(f);
         if (!lone || alone.size() < 2 || alone.size() > MAX_ALONE) alone.clear();
         for (String f : alone) before.put(f, runAlone(change, runner, files, f, base, timeout));
+        if (lone) for (String f : files) sides.baselineHint(before.get(f));
         Map<String, Set<String>> lonely = new LinkedHashMap<>();
         for (String f : alone) {
             FileRun a = after.get(f);

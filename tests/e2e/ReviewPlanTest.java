@@ -97,6 +97,86 @@ public final class ReviewPlanTest {
         return new Case("price", name, status, type, "");
     }
 
+    private static void isolationDiagnostics(FileRun clean, Case failure) {
+        var mixed = new IsolationFeedback();
+        var fault = new FileRun(List.of(failure, observed("other", Status.ERRORED, "TypeError")), null);
+        check(mixed.problem(FILE, clean, fault) == null
+                && mixed.mixed().equals("1 assertion failure, 1 other error (TypeError). Check declarations and exports used by " + FILE + "."),
+                "count mixed errors without crediting the assertion");
+        check(mixed.problem("flat.cjs", clean, FileRun.failed("runtime failure").withHint("ReferenceError")) == null
+                && mixed.mixed().contains("1 assertion failure, 2 other errors (TypeError, ReferenceError)"),
+                "a standalone failure remains visible alongside another file's assertion");
+        var result = new IsolationFeedback();
+        check(result.problem(FILE, clean, clean) == null && result.mixed() == null
+                && result.problem(FILE, clean, new FileRun(List.of(failure), null)) != null
+                && result.problem(FILE, clean, FileRun.timedOut(2)).equals("Timeout")
+                && result.problem(FILE, clean, new FileRun(List.of(failure, observed("other", Status.SKIPPED, "")), null)).contains("Skipped")
+                && result.problem(FILE, clean, new FileRun(List.of(failure, new Case("price", "other", Status.PASSED, "", "", true)), null)).equals("Retry"),
+                "isolation still requires complete case identities, no skips, timeouts or retries");
+        String compiler = "cannot find symbol\n  symbol:   method amount(PrivateValue)\n  location: undisclosed";
+        String hint = IsolationFeedback.compiler(compiler);
+        String call = IsolationFeedback.compiler("method adjust in class Rate cannot be applied to given types;");
+        check(hint.equals("missing symbol amount")
+                && IsolationFeedback.compiler("cannot find symbol\n[ERROR]   symbol: class Tax\n").equals("missing symbol Tax")
+                && call.equals("incompatible call to adjust")
+                && IsolationFeedback.compiler("cannot find symbol\n  symbol: method name|more") == null
+                && IsolationFeedback.compiler("cannot find symbol\n  symbol: class " + "a".repeat(65)) == null,
+                "compiler hints take one bounded name without arguments or diagnostic text");
+        check(IsolationFeedback.describe(hint).equals("The baseline cannot resolve amount. This is expected if the patch introduces it.")
+                && IsolationFeedback.describe(call).contains("expected if the patch changes the method signature")
+                && result.problem(FILE, clean, FileRun.broken(Witness.DOES_NOT_COMPILE).withHint(call))
+                        .equals("Compilation failed, incompatible call to adjust. Check the arguments against the declaration.")
+                && result.problem(FILE, clean, FileRun.broken(Witness.DOES_NOT_COMPILE).withHint(hint))
+                        .equals("Compilation failed, missing symbol amount. Check its import or declaration and callers."),
+                "distinguish new APIs on the baseline from a broken call after undoing an edit");
+        check(IsolationFeedback.runtime("details\nTypeError: do not display this").equals("TypeError")
+                && IsolationFeedback.runtime("Error: TypeError: more") == null
+                && IsolationFeedback.runtime("Exception in thread \"main\" java.lang.IllegalArgumentException") != null
+                && IsolationFeedback.runtime("AssertionError: boom") == null, "only recognized runtime types can be printed");
+    }
+
+    private static void linkedSelection() {
+        String text = "const next = n => n + 1;\n// next(1)\nconst s = 'next(2)';\n" + "use(next(3));\n".repeat(5);
+        List<Isolation.Edit> edits = new java.util.ArrayList<>();
+        for (int at = 0; at < text.length();) {
+            int end = text.indexOf('\n', at) + 1;
+            edits.add(new Isolation.Edit("a.js", text, at, end, "", "a.js:" + (edits.size() + 1)));
+            at = end;
+        }
+        String java = "private int step(int n) {return n;}\nint use() {return step(2);}";
+        int cut = java.indexOf('\n') + 1;
+        var instance = List.of(new Isolation.Edit("C.java", java, 0, cut, "", "C.java:1"),
+                new Isolation.Edit("C.java", java, cut, java.length(), "", "C.java:2"));
+        check(LinkedEdits.find(instance, java, true).size() == 1, "a private instance method and a changed caller");
+        String literal = "const s = `call ${next(n)}`;\nconst n = next(3);";
+        String hints = ReviewSource.linkHints(literal);
+        check(ReviewSource.codeOnly(literal, false) == null && hints.length() == literal.length()
+                && !hints.contains("next(n)") && hints.contains("next(3)")
+                && !ReviewSource.linkHints("`${`nested`}`\nnext(4)").contains("next(4)"),
+                "only linked selection can resume after a simple masked template");
+        String record = "public record Item(int n) {}\nItem a = new Item(2);";
+        int newline = record.indexOf('\n') + 1;
+        var constructor = List.of(new Isolation.Edit("C.java", record, 0, newline, "", "C.java:1"),
+                new Isolation.Edit("C.java", record, newline, record.length(), "", "C.java:2"));
+        check(LinkedEdits.find(constructor, record, true).isEmpty(), "a record is not a method");
+        String code = ReviewSource.codeOnly(text, false);
+        var single = LinkedEdits.find(edits.subList(0, 4), code, false);
+        check(single.size() == 1 && single.get(0).right().equals(edits.get(3)) && single.get(0).name().equals("next"),
+                "changed arrow calls exclude strings and comments");
+        check(LinkedEdits.find(edits, code, false).isEmpty(), "avoid partial groups with multiple changed callers");
+        var pairs = edits.subList(3, edits.size()).stream().map(e -> new LinkedEdits.Pair(edits.get(0), e, "next")).toList();
+        var out = new PrintStream(new ByteArrayOutputStream());
+        var declaration = List.of(edits.get(0));
+        check(LinkedEdits.select(pairs, declaration, declaration, 2, out).size() == 4
+                && LinkedEdits.select(pairs, declaration, declaration, 1, out).isEmpty()
+                && LinkedEdits.select(pairs, declaration, List.of(), 2, out).isEmpty()
+                && LinkedEdits.select(pairs, edits, declaration, 2, out).isEmpty(),
+                "limit four joint trials, require an inconclusive edit and exclude every decisive edit");
+        var reversed = LinkedEdits.select(pairs, List.of(edits.get(4)), List.of(edits.get(4)), 2, out);
+        check(reversed.size() == 1 && reversed.get(0).original().equals(text.substring(edits.get(0).to(), edits.get(4).from())),
+                "the caller may be pending, and the intervening edits must stay unchanged");
+    }
+
     private static void verdict(ReviewPlan p, FileRun clean, ReviewPlan.Replay replay, boolean pass, String expected) {
         var log = new ByteArrayOutputStream();
         var output = new PrintStream(log, false, StandardCharsets.UTF_8);
@@ -123,6 +203,8 @@ public final class ReviewPlanTest {
         check(ReviewPlan.detection(r, clean, clean).equals("SURVIVED"), "unchanged suite survives");
         var failure = observed("limit", Status.FAILED, "AssertionError");
         check(ReviewPlan.detection(r, clean, new FileRun(List.of(failure, other), null)).equals("DETECTED"), "selected assertion detects");
+        isolationDiagnostics(clean, failure);
+        linkedSelection();
         Case junit4 = observed("limit", Status.FAILED, "org.junit.internal.ArrayComparisonFailure");
         check(ReviewPlan.detection(r, clean, new FileRun(List.of(junit4, other), null)).equals("DETECTED"), "JUnit 4 array comparison detects");
         for (FileRun fault : List.of(

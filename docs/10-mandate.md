@@ -84,6 +84,23 @@ list `claude` and `codex` under `tools` in `.agent/sdlc.yml` and run
 
 3. **Make the change**, then run `sdlc check --mandate <id>`.
 
+## Handing a change to another developer
+
+Give the next developer the mandate id and base commit, the test that protects an
+unchanged behavior, the command and result, and any question still open. Keep this
+in the existing review note. For a resumed change, use `sdlc mandate check <id>`
+and `sdlc mandate show <id>` to validate and read the current file, then run
+the named test. Check approval on this machine with
+`sdlc check --mandate <id> --require-approval --no-run`. A stale result or someone else's local approval cannot establish the
+state of this checkout.
+
+When a later ticket adds a rule, keep the original approval intact. If the owner
+wants a mandate, draft the added rule under a new id and have the person approve
+that version. Carry forward only the constraints that still apply and use the
+current test files for any locks. Collect open decisions in one request with a
+worked input and competing outcomes. For a charge, show how the choice of base,
+rounding point or sign changes the total. Keep the existing ticket approvals.
+
 ## Reading the verdict
 
 ```text

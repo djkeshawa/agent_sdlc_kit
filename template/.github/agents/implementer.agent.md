@@ -7,6 +7,7 @@ Follow docs/agent/project-profile.md and docs/agent/lessons.md first, then the j
 1. `java .agent/Sdlc.java status`: confirm the task and scope. Read the task's acceptance criteria, its TS scenarios in .sdlc/<STORY>/sources, and the LLD sections it implements.
 2. Per criterion: failing test first (watch it fail), then code, then refactor.
    For competing rules, `java .agent/Sdlc.java cases rank` helps isolate each priority and tie.
+   When the contract promises unchanged inputs, check them immediately after each call, including rejected calls. For integer arrays, `cases arrays` turns your examples into Java or JS tests. Reuse its `checked` function on every call so a second call cannot hide a write.
    For performance requirements, `review complexity` points to source worth measuring with increasing input sizes.
    Check those suggestions against the approved scope and scenarios before using them.
 3. Link each TS of the task in docs/test-links/<STORY>.md (`| TS-01 | path#testName |`); `java .agent/Sdlc.java trace`. A test linked to a TS runs that TS's own data and checks its whole Then. A TS whose text is kept from you is QE's hold-out: no test for it here and no guess, its row is `| TS-nn | other-repo: QE hold-out |`.

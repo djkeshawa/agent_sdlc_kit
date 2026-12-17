@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 import sdlc.check.Runner.FileRun;
@@ -24,7 +25,7 @@ import sdlc.util.SafeOut;
 
 /** Advisory local experiment. Keep the candidate tests and undo one contiguous source edit per copy. */
 record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, int readable, int sources,
-        List<String> skipped, boolean parallel) {
+        List<String> skipped, boolean parallel, boolean linked, List<LinkedEdits.Pair> pairs, Set<String> baselineHints) {
     private static final int MAX_FILES = 8, MAX_EDITS = 4, MAX_BYTES = 256 * 1024;
 
     record Edit(String path, String candidate, int from, int to, String original, String location) {
@@ -65,9 +66,10 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
         return true;
     }
 
-    private record FileEdits(List<Edit> first, int count) {}
+    private record FileEdits(List<Edit> first, int count, List<LinkedEdits.Pair> links) {}
 
-    private static FileEdits edits(String path, Path base, Path head) throws IOException {
+    private static FileEdits edits(String path, Path base, Path head, boolean linked) throws IOException {
+        int window = linked ? LinkedEdits.WINDOW : MAX_EDITS;
         Path before = ReviewPlan.inside(base, path, "base source"), after = ReviewPlan.inside(head, path, "candidate source");
         String old = ReviewPlan.read(before, MAX_BYTES), now = ReviewPlan.read(after, MAX_BYTES);
         if (old.indexOf(0) >= 0 || now.indexOf(0) >= 0) throw new IOException("binary source");
@@ -90,24 +92,25 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
             lastNew = b.get(j + h.newCount());
             if (aligned(h, oldCode, a, newCode, b)) {
                 count += h.newCount();
-                for (int k = 0; k < h.newCount() && edits.size() < MAX_EDITS; k++) {
+                for (int k = 0; k < h.newCount() && edits.size() < window; k++) {
                     edits.add(new Edit(path, now, b.get(j + k), b.get(j + k + 1),
                             old.substring(a.get(i + k), a.get(i + k + 1)), path + ":" + (j + k + 1)));
                 }
             } else {
                 count++;
-                if (edits.size() == MAX_EDITS) continue;
+                if (edits.size() == window) continue;
                 String lines = h.newCount() == 0 ? "after-" + j : (j + 1) + (h.newCount() == 1 ? "" : "-" + (j + h.newCount()));
                 edits.add(new Edit(path, now, b.get(j), lastNew, old.substring(a.get(i), lastOld), path + ":" + lines));
             }
         }
         if (!old.substring(lastOld).equals(now.substring(lastNew))) throw new IOException("diff mismatch");
-        return new FileEdits(edits, count);
+        if (linked && !java && newCode == null) newCode = ReviewSource.linkHints(now);
+        return new FileEdits(edits, count, linked ? LinkedEdits.find(edits, newCode, java) : List.of());
     }
 
     // Read both existing scratch trees before any build can change them. The baseline has the
     // candidate test overlay, so exclude all runner support paths as well as configured tests.
-    static Isolation prepare(Change change, List<Runner> runners, Sides sides) {
+    static Isolation prepare(Change change, List<Runner> runners, Sides sides, boolean linked) {
         Path head = sides.head().dir;
         var tests = Witness.owned(change, runners, head, new ArrayList<>());
         List<FileEdits> files = new ArrayList<>();
@@ -122,7 +125,7 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
                         || runners.stream().anyMatch(r -> r.support(path) || r.runs(head, path) || r.runs(base, path))) continue;
                 if (++sources > MAX_FILES) continue;
                 try {
-                    files.add(edits(path, base, head));
+                    files.add(edits(path, base, head, linked));
                 } catch (IOException | UsageException e) {
                     skipped.add(path);
                 }
@@ -137,7 +140,8 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
             }
         }
         boolean parallel = tests.keySet().stream().allMatch(sides::canOverlap);
-        return new Isolation(tests, sample, total, files.size(), sources, skipped, parallel);
+        return new Isolation(tests, sample, total, files.size(), sources, skipped, parallel, linked,
+                files.stream().flatMap(f -> f.links().stream()).toList(), sides.baselineHints);
     }
 
     void report(Change change, Witness.Result result, Acceptance.Result review, int timeout, PrintStream out) {
@@ -146,6 +150,9 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
         if (result.after().isEmpty() || result.runs() < 1) {
             out.println("Isolation unavailable | No changed test results.");
             return;
+        }
+        for (String hint : baselineHints) {
+            out.println("Baseline hint | " + SafeOut.oneLine(IsolationFeedback.describe(hint)));
         }
         for (String path : skipped) {
             out.println("Isolation skipped | " + path + " | Need two regular UTF-8 sources up to 256 KiB and a readable diff.");
@@ -164,23 +171,22 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
             out.println("Reviewer tests run separately on surviving edits only.");
         }
         int bound = Math.min(120, timeout), repeats = Math.min(2, result.runs());
+        List<Edit> pending = new ArrayList<>();
         int detected = 0, survived = 0, caughtByReviewer = 0;
-        for (int i = 0; i < sample.size();) {
-            Edit first = sample.get(i);
-            List<Outcome> outcomes = parallel && review == null && i + 1 < sample.size()
-                    ? patch.pair(change, first, sample.get(i + 1), bound, repeats)
-                    : List.of(patch.probe(change, first, bound, repeats));
-            for (Outcome outcome : outcomes) {
-                Edit edit = sample.get(i++);
-                outcome.print(out, "ISOLATE", edit);
-                if (outcome.status() == Status.DETECTED) detected++;
-                if (outcome.status() != Status.SURVIVED) continue;
-                survived++;
-                if (reviewer != null) {
-                    Outcome extra = reviewer.probe(change, edit, bound, repeats);
-                    extra.print(out, "REVIEWER", edit);
-                    if (extra.status() == Status.DETECTED) caughtByReviewer++;
-                }
+        boolean overlap = parallel && review == null;
+        List<Outcome> singleResults = overlap ? patch.overlap(change, sample, bound, repeats) : List.of();
+        for (int i = 0; i < sample.size(); i++) {
+            Edit edit = sample.get(i);
+            Outcome outcome = overlap ? singleResults.get(i) : patch.probe(change, edit, bound, repeats);
+            outcome.print(out, "ISOLATE", edit);
+            if (outcome.status() == Status.DETECTED) detected++;
+            if (outcome.status() == Status.INCONCLUSIVE) pending.add(edit);
+            if (outcome.status() != Status.SURVIVED) continue;
+            survived++;
+            if (reviewer != null) {
+                Outcome extra = reviewer.probe(change, edit, bound, repeats);
+                extra.print(out, "REVIEWER", edit);
+                if (extra.status() == Status.DETECTED) caughtByReviewer++;
             }
         }
         if (sample.isEmpty()) return;
@@ -188,6 +194,15 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
                 + (sample.size() - detected - survived) + " inconclusive."
                 + (caughtByReviewer == 0 ? "" : " Reviewer tests caught " + caughtByReviewer + " of the survivors."));
         if (survived > 0) out.println("A surviving edit may preserve behavior. If it matters, add a test that fails without it.");
+        if (linked) {
+            List<Edit> trials = LinkedEdits.select(pairs, sample, pending, repeats, out);
+            List<Outcome> results = overlap ? patch.overlap(change, trials, bound, repeats) : List.of();
+            for (int i = 0; i < trials.size(); i++) {
+                Edit edit = trials.get(i);
+                Outcome outcome = overlap ? results.get(i) : patch.probe(change, edit, bound, repeats);
+                outcome.print(out, "LINKED", edit);
+            }
+        }
     }
 
     private enum Status { DETECTED, SURVIVED, INCONCLUSIVE }
@@ -205,13 +220,17 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
     private record Hit(String file, String suite, String name) {}
 
     private record Suite(Map<Runner, List<String>> tests, Map<String, List<FileRun>> after, Acceptance reviewer) {
-        List<Outcome> pair(Change change, Edit first, Edit second, int timeout, int repeats) {
-            var next = CompletableFuture.supplyAsync(() -> probe(change, second, timeout, repeats));
+        List<Outcome> overlap(Change change, List<Edit> edits, int timeout, int repeats) {
+            if (edits.size() < 2) return edits.stream().map(e -> probe(change, e, timeout, repeats)).toList();
+            var pool = Executors.newFixedThreadPool(2);
             try {
-                return List.of(probe(change, first, timeout, repeats), next.join());
+                var trials = edits.stream()
+                        .map(edit -> CompletableFuture.supplyAsync(() -> probe(change, edit, timeout, repeats), pool)).toList();
+                // Wait for every scratch copy to close, even if a runner throws. Report in sample order.
+                CompletableFuture.allOf(trials.toArray(CompletableFuture<?>[]::new)).join();
+                return trials.stream().map(CompletableFuture::join).toList();
             } finally {
-                // Finish cleanup even if the first runner throws.
-                next.handle((value, failure) -> null).join();
+                pool.shutdown();
             }
         }
 
@@ -235,19 +254,26 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
             Set<Hit> previous = Set.of();
             for (int n = 0; n < repeats; n++) {
                 Set<Hit> hits = new LinkedHashSet<>();
+                IsolationFeedback feedback = new IsolationFeedback();
                 try (Scratch copy = Scratch.of(change.head, "isolate")) {
                     edit.restore(copy.dir);
                     if (reviewer != null) reviewer.overlay(copy);
                     for (var entry : groups.entrySet()) {
                         var runs = entry.getKey().run(copy.dir, entry.getValue(), timeout);
                         for (String file : entry.getValue()) {
-                            String problem = compare(file, runs.get(file), hits);
-                            if (problem != null) return unknown(problem + " in " + file);
+                            FileRun run = runs.get(file);
+                            String problem = feedback.problem(file, after.get(file).get(0), run);
+                            if (problem != null) return unknown(file + " | " + problem);
+                            for (var c : run.cases()) {
+                                if (ReviewPlan.assertion(c)) hits.add(new Hit(file, c.suite(), c.name()));
+                            }
                         }
                     }
                 } catch (IOException | UsageException e) {
                     return unknown("Could not prepare or run a fresh copy.");
                 }
+                String mixed = feedback.mixed();
+                if (mixed != null) return unknown(mixed);
                 if (n > 0 && !previous.equals(hits)) return unknown("Different results between copies.");
                 previous = hits;
             }
@@ -258,17 +284,5 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
                     + (previous.size() > 1 ? " and " + (previous.size() - 1) + " more" : "") + " | " + runs);
         }
 
-        private String compare(String file, FileRun run, Set<Hit> hits) {
-            if (run == null) return "No result";
-            if (run.timedOut() > 0) return "Timeout";
-            if (!ReviewPlan.comparable(after.get(file).get(0), run)) return "Build, load or case mismatch";
-            for (var c : run.cases()) {
-                if (c.retried()) return "Retry";
-                if (c.status() == JUnitXml.Status.PASSED) continue;
-                if (!ReviewPlan.assertion(c)) return "Skip or non-assertion failure";
-                hits.add(new Hit(file, c.suite(), c.name()));
-            }
-            return null;
-        }
     }
 }

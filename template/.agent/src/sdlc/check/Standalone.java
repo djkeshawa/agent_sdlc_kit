@@ -87,7 +87,7 @@ final class Standalone implements Runner {
                     "-classpath", dir, "-sourcepath", ".", "-d", dir, file);
             if (build.code() == 124) return FileRun.timedOut(seconds);
             if (build.code() == 127) return FileRun.failed("cannot start javac, check JAVA_HOME and PATH");
-            if (!build.ok()) return FileRun.failed(COMPILATION_FAILED + build.code() + "), check sources and API on this version");
+            if (!build.ok()) return FileRun.failed(COMPILATION_FAILED + build.code() + "), check sources and API on this version").withHint(IsolationFeedback.compiler(build.err()));
             return result(file, seconds, Proc.runBuild(root, CLEAN, seconds, null, null, tool("java"), "-ea", "-cp", dir,
                     file.substring(0, file.length() - 5)));
         } catch (IOException e) {
@@ -114,7 +114,7 @@ final class Standalone implements Runner {
                 : err.contains("SyntaxError:") ? "syntax error, check the script"
                 : err.startsWith("Exception in thread ") ? "uncaught Java exception"
                 : "no recognized assertion, check the driver and runtime";
-        return FileRun.failed("standalone exit " + p.code() + ": " + why);
+        return FileRun.failed("standalone exit " + p.code() + ": " + why).withHint(IsolationFeedback.runtime(err));
     }
 
     private static FileRun observation(String file, JUnitXml.Status status) {

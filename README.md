@@ -63,6 +63,12 @@ agent to add an assertion for express shipping above the threshold and rerun. Th
 [isolation check](docs/09-check.md#which-edits-can-disappear) samples up to four edits
 in temporary copies. It runs extra builds and leaves the ordinary verdict unchanged.
 
+If undoing a helper alone breaks a call, add
+[`--linked`](docs/09-check.md#linked-edits) to `check HEAD --isolate`.
+The extra result covers both edits together. For new test ideas,
+[`cases money` and `cases arrays`](docs/09-check.md#local-planning-commands)
+show rounding boundaries or turn your own examples into Java and Node tests.
+
 ### Check a requirement the patch might miss
 
 A test at the free-shipping threshold can catch a fix while missing a broken express-shipping rule.

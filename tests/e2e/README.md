@@ -225,6 +225,13 @@ supplied directory. The Maven fixture covers a new overload whose changed test
 fails to compile on the baseline, then verifies the reviewer assertion against
 a known fault and an actual partial fix.
 
+The pilot smoke run also invokes `linked.py` with those full classes and the
+portable pilot JAR. It checks advisory helper/caller replays in Java and
+CommonJS, including an unrelated intervening edit, and distinguishes a
+missing API on the baseline from a broken reversion. It checks the units in
+both money tables and runs the generated array tests against copying and
+mutating implementations.
+
 The existing pilot end-to-end run also exercises the offline case generator and invokes
 `standalone.py` once with the portable pilot JAR it just built. To run only the flat
 Java and Node fixtures, use `python3 -I tests/e2e/standalone.py "$PILOT_JAR" "$CLASSES"`.

@@ -145,8 +145,19 @@ final class ReviewSource {
         return code == null ? null : code.text();
     }
 
+    // Only for selecting extra advisory pairs. Recover past masked division and
+    // regex lines where possible. Never use this to split or rewrite an edit.
+    static String linkHints(String raw) {
+        Masked masked = mask(raw, false, true, true);
+        return masked == null ? null : masked.text();
+    }
+
     // Strict mutation discovery declines ambiguous syntax. Hints may recover at a safe lexical boundary.
     private static Masked mask(String raw, boolean java, boolean bestEffort) {
+        return mask(raw, java, bestEffort, false);
+    }
+
+    private static Masked mask(String raw, boolean java, boolean bestEffort, boolean links) {
         if (java && raw.contains("\\u")) return null;
         char[] code = raw.toCharArray();
         boolean partial = false;
@@ -167,6 +178,7 @@ final class ReviewSource {
                 if (!bestEffort) return null;
                 partial = true;
                 end = ch == '/' ? slashEnd(raw, at + 1) : quoted(raw, at, "`");
+                if (end < 0 && links && ch == '`') end = simpleTemplateEnd(raw, at + 1);
                 if (end < 0) end = code.length;
             } else {
                 at = end;
@@ -197,6 +209,38 @@ final class ReviewSource {
             if (ch == '\'' || ch == '"' || ch == '`' || raw.startsWith("/*", at)) return raw.length();
         }
         return at;
+    }
+
+    // Mask the whole template, expressions included. Give up on nested
+    // templates, blocks, comments or a possible regex in an interpolation.
+    private static int simpleTemplateEnd(String raw, int at) {
+        boolean expression = false;
+        for (int i = at; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (lineBreak(ch, false)) return -1;
+            if (!expression) {
+                if (ch == '`') return i + 1;
+                if (ch == '\\') i++;
+                else if (raw.startsWith("$" + "{", i)) {
+                    expression = true;
+                    i++;
+                }
+            } else if (ch == '}') expression = false;
+            else if (ch == '`' || ch == '{' || ch == '\\') return -1;
+            else if (ch == '"' || ch == '\'') {
+                int end = quoted(raw, i, String.valueOf(ch));
+                if (end < 0) return -1;
+                i = end - 1;
+            } else if (ch == '/') {
+                // Accept only the unambiguous division of an operand by a number.
+                int left = i - 1, right = i + 1;
+                while (left >= at && raw.charAt(left) == ' ') left--;
+                while (right < raw.length() && raw.charAt(right) == ' ') right++;
+                if (left < at || !Character.isJavaIdentifierPart(raw.charAt(left))
+                        || right == raw.length() || !Character.isDigit(raw.charAt(right))) return -1;
+            }
+        }
+        return -1;
     }
 
     private static int quoted(String raw, int at, String quote) {

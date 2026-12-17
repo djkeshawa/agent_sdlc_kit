@@ -24,11 +24,14 @@ public final class Pilot {
               java -jar sdlc-pilot.jar scan  <base>     Inspect the diff without running tests
               java -jar sdlc-pilot.jar check <base>     Also run changed tests before and after
               java -jar sdlc-pilot.jar cases minimum|maximum N | rank FIELD:ORDER...
+              java -jar sdlc-pilot.jar cases money MAX_CENTS RATE
+              java -jar sdlc-pilot.jar cases arrays java|js TARGET ARGS EXPECTED ...
               java -jar sdlc-pilot.jar review help    Plan reviewer evidence offline
 
               Options for check: --standalone (root Java main or Node assert files, trusted local checkout only)
                                  --acceptance DIR (reviewer tests), --review-plan FILE (requires --acceptance)
                                  --strict-review (require a detected fault per requirement and cover every reviewer file)
+                                 --linked (with --isolate, try up to four declaration and call pairs together)
                                  --isolate (undo individual Java or JS edits and report which changed tests notice)
                                  --parallel (independent Maven or Jest runs, also standalone with --isolate)
 
@@ -67,17 +70,19 @@ public final class Pilot {
             System.err.print(HELP);
             return 3;
         }
-        boolean runTests = args[0].equals("check"), parallel = false, standalone = false, strict = false, isolate = false;
+        boolean runTests = args[0].equals("check"), parallel = false, standalone = false, strict = false, isolate = false, linked = false;
         String directory = null, plan = null;
         for (int i = 2; i < args.length; i++) {
             if (runTests && args[i].equals("--parallel") && !parallel) parallel = true;
             else if (runTests && args[i].equals("--isolate") && !isolate) isolate = true;
+            else if (runTests && args[i].equals("--linked") && !linked) linked = true;
             else if (runTests && args[i].equals("--strict-review") && !strict) strict = true;
             else if (runTests && args[i].equals("--standalone") && !standalone) standalone = true;
             else if (runTests && args[i].equals("--acceptance") && directory == null && i + 1 < args.length && !args[i + 1].startsWith("-")) directory = args[++i];
             else if (runTests && args[i].equals("--review-plan") && plan == null && i + 1 < args.length && !args[i + 1].startsWith("-")) plan = args[++i];
             else throw new UsageException("Unexpected or incomplete option: " + args[i]);
         }
+        if (linked && !isolate) throw new UsageException("--linked requires --isolate.");
         if (Trusted.inCi()) throw new UsageException("Use the pilot locally outside a pull request job.");
         if (System.getenv("GIT_DIR") != null || System.getenv("GIT_WORK_TREE") != null || System.getenv("GIT_INDEX_FILE") != null) {
             throw new UsageException("Run from a checkout in a terminal without Git directory or index overrides.");
@@ -110,7 +115,7 @@ public final class Pilot {
                 preflight(change, runners, sides.head().dir);
                 System.err.println("Checking changed tests before and after the patch. This may take several minutes.");
             }
-            isolation = isolate ? Isolation.prepare(change, runners, sides) : null;
+            isolation = isolate ? Isolation.prepare(change, runners, sides, linked) : null;
             result = runTests ? Witness.run(change, runners, 3, 900, sides) : null;
         }
         if (suite != null) System.err.println("Running reviewer tests on a fresh copy of the patch.");
