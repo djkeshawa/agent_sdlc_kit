@@ -5,6 +5,7 @@ from pathlib import Path
 from statistics import median
 
 from integrity import HERE, PANELS, checks, faults, inputs, other, reviewers, timings
+from invariants import validate as check_pairs
 from prepare import LANGS, ROUTES, TASKS
 
 
@@ -48,6 +49,17 @@ def routes(runs, records):
         times = [mid([r for r in rows if lang in ("all", r["language"])], "seconds") for lang in ["all", *LANGS]]
         print(route, len(rows), sum(r["passed"] == r["total"] for r in rows), times,
               *(fmt(scores(rows, records, k)) for k in PANELS), sep=" | ")
+
+
+def signals(runs, records):
+    print("Primary assertions plus read-only exceptions, Java and JS assertions, additional panel by language, median other files")
+    for route in ROUTES:
+        rows = [r for r in runs.values() if r["route"] == route]
+        primary = scores(rows, records, "primary")
+        by_lang = [scores([r for r in rows if r["language"] == lang], records, panel)
+                   for panel in PANELS for lang in LANGS]
+        print(route, primary["assertions"] + primary["readonly"], "of", primary["n"],
+              [s["assertions"] for s in by_lang], mid(rows, "other_files"))
 
 
 def matches(runs, records):
@@ -149,10 +161,12 @@ def report(data):
     print("JS dispatch adapter sensitivity analysis")
     adjusted = {**original, **adapter}
     routes(runs, adjusted)
+    signals(runs, adjusted)
     matches(runs, adjusted)
     handoff(runs, adjusted, packs)
     verification(data, runs)
     load_test(data, runs)
+    check_pairs(data, runs)
 
 
 if __name__ == "__main__":
