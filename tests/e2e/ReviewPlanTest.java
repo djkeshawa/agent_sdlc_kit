@@ -114,12 +114,21 @@ public final class ReviewPlanTest {
                 && result.problem(FILE, clean, new FileRun(List.of(failure, new Case("price", "other", Status.PASSED, "", "", true)), null)).equals("Retry"),
                 "isolation still requires complete case identities, no skips, timeouts or retries");
         String compiler = "cannot find symbol\n  symbol:   method amount(PrivateValue)\n  location: undisclosed";
-        check(IsolationFeedback.compiler(compiler).equals("missing symbol amount. Check its import or declaration and callers")
-                && IsolationFeedback.compiler("cannot find symbol\n[ERROR]   symbol: class Tax\n").startsWith("missing symbol Tax.")
-                && IsolationFeedback.compiler("method adjust in class Rate cannot be applied to given types;").startsWith("incompatible call to adjust.")
+        String hint = IsolationFeedback.compiler(compiler);
+        String call = IsolationFeedback.compiler("method adjust in class Rate cannot be applied to given types;");
+        check(hint.equals("missing symbol amount")
+                && IsolationFeedback.compiler("cannot find symbol\n[ERROR]   symbol: class Tax\n").equals("missing symbol Tax")
+                && call.equals("incompatible call to adjust")
                 && IsolationFeedback.compiler("cannot find symbol\n  symbol: method name|more") == null
                 && IsolationFeedback.compiler("cannot find symbol\n  symbol: class " + "a".repeat(65)) == null,
                 "compiler hints take one bounded name without arguments or diagnostic text");
+        check(IsolationFeedback.describe(hint).equals("The baseline cannot resolve amount. This is expected if the patch introduces it.")
+                && IsolationFeedback.describe(call).contains("expected if the patch changes the method signature")
+                && result.problem(FILE, clean, FileRun.broken(Witness.DOES_NOT_COMPILE).withHint(call))
+                        .equals("Compilation failed, incompatible call to adjust. Check the arguments against the declaration.")
+                && result.problem(FILE, clean, FileRun.broken(Witness.DOES_NOT_COMPILE).withHint(hint))
+                        .equals("Compilation failed, missing symbol amount. Check its import or declaration and callers."),
+                "distinguish new APIs on the baseline from a broken call after undoing an edit");
         check(IsolationFeedback.runtime("details\nTypeError: do not display this").equals("TypeError")
                 && IsolationFeedback.runtime("Error: TypeError: more") == null
                 && IsolationFeedback.runtime("Exception in thread \"main\" java.lang.IllegalArgumentException") != null

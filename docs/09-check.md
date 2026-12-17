@@ -78,10 +78,11 @@ are skipped. Reviewer tests still apply to individual survivors only. The extra
 rows never satisfy a gate. Isolation also shows up to four distinct baseline
 hints when a build names a missing declaration or a standalone driver fails
 with a recognized runtime error. This includes new APIs with no eligible edits.
-When a compiler names a missing declaration, check
-its import and callers. When assertions mix with runtime errors, reproduce the
-first error on its own before trusting a failure count. The report keeps the
-result inconclusive in both cases.
+If a test uses a method introduced by the patch, the baseline will lack
+that method. A missing symbol after undoing one edit can instead mean that
+the declaration and caller need to change together. When assertions mix
+with runtime errors, reproduce the first error on its own before trusting a
+failure count. The report keeps the result inconclusive in both cases.
 
 **Scope and cost**
 
@@ -277,7 +278,9 @@ review budget SHIP-402 express.test.js baseline 25 7500 8000 9000
 - **Money** takes a maximum in cents (up to 38 digits) and one decimal rate
   from 0 through 1 (up to 12 decimal places). It shows the first possible
   half-cent tie and neighbors in range, zero and the upper boundary. Amounts
-  use exact decimal arithmetic with one half-up rounding step. The two total
+  use exact decimal arithmetic with one half-up rounding step. The input and
+  exact charge are in cents. The rounded charge and totals are in currency
+  units. For example, 12.500 cents rounds to 0.13 currency units. The two total
   columns illustrate opposite signs. Confirm the base, sign and rounding with
   the owner before writing a test. This rule assumes nonnegative amounts.
 - **Arrays** prints a standalone test from one to sixteen pairs of arguments

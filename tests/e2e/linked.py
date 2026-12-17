@@ -71,15 +71,25 @@ def linked(repo, java, full, pilot):
     if java:
         (repo / "Shift.java").write_text("class Shift { static int plus(int n) { return n + 1; } }")
         test.write_text("class CounterTest { public static void main(String[] args) { assert Shift.plus(1) == 2; } }")
-        hint = "missing symbol Shift."
+        hint = "The baseline cannot resolve Shift. This is expected if the patch introduces it."
     else:
         src.write_bytes(src.read_bytes() + b"\r\nexports.plus = n => n + 1;")
         test.write_text("require('node:assert/strict').equal(require('./counter.cjs').plus(1), 2);")
-        hint = "TypeError."
+        hint = "TypeError. Check that the test can call the baseline API before comparing behavior."
     report = run(repo, pilot + ["check", "HEAD", "--standalone", "--isolate", "--parallel"], 2)
-    assert "Baseline hint | " + hint in report, report
+    assert "Baseline hint | " + hint in report.splitlines(), report
     assert ("Isolation sample | 0 of 0" if java else "ISOLATE | INCONCLUSIVE") in report, report
     print(f"PASS {src.name} joint assertion, equivalent observation, separate witnesses, unchanged index and sources", flush=True)
+
+
+def money(repo, full, pilot):
+    case = ["cases", "money", "100", "0.125"]
+    output = run(repo, full + case)
+    assert output == run(repo, pilot + case)
+    assert ("Input (cents) | Exact charge (cents) | Rounded charge (currency units) | "
+            "Total if added (currency units) | Total if deducted (currency units)") in output.splitlines(), output
+    assert "100 | 12.500 | 0.13 | 1.13 | 0.87" in output.splitlines(), output
+    print("PASS both CLIs label cent and currency amounts on each column", flush=True)
 
 
 def reuse(repo, java, full, pilot):
@@ -173,6 +183,7 @@ if __name__ == "__main__":
         root = Path(folder)
         cli = ["java", "-cp", str(Path(sys.argv[1]).resolve()), "sdlc.Main"]
         jar = ["java", "-jar", str(Path(sys.argv[2]).resolve())]
+        money(root, cli, jar)
         for jvm in (False, True):
             lang = "Java" if jvm else "JS"
             arrays(root / ("arrays " + lang), jvm, cli, jar)

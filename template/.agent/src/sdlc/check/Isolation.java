@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 import sdlc.check.Runner.FileRun;
@@ -220,25 +220,17 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
     private record Hit(String file, String suite, String name) {}
 
     private record Suite(Map<Runner, List<String>> tests, Map<String, List<FileRun>> after, Acceptance reviewer) {
-        // Keep two independent builds busy even when one edit fails to compile
-        // before its neighbour can finish both runs. Emit results in sample order.
         List<Outcome> overlap(Change change, List<Edit> edits, int timeout, int repeats) {
             if (edits.size() < 2) return edits.stream().map(e -> probe(change, e, timeout, repeats)).toList();
-            AtomicInteger next = new AtomicInteger();
-            Outcome[] results = new Outcome[edits.size()];
-            Runnable worker = () -> {
-                for (int i = next.getAndIncrement(); i < results.length; i = next.getAndIncrement()) {
-                    results[i] = probe(change, edits.get(i), timeout, repeats);
-                }
-            };
-            var other = CompletableFuture.runAsync(worker);
+            var pool = Executors.newFixedThreadPool(2);
             try {
-                worker.run();
-                other.join();
-                return List.of(results);
+                var trials = edits.stream()
+                        .map(edit -> CompletableFuture.supplyAsync(() -> probe(change, edit, timeout, repeats), pool)).toList();
+                // Wait for every scratch copy to close, even if a runner throws. Report in sample order.
+                CompletableFuture.allOf(trials.toArray(CompletableFuture<?>[]::new)).join();
+                return trials.stream().map(CompletableFuture::join).toList();
             } finally {
-                // Wait for both scratch trees to be closed even when a runner throws.
-                other.handle((value, failure) -> null).join();
+                pool.shutdown();
             }
         }
 

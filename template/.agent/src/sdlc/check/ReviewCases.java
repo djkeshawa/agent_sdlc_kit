@@ -52,14 +52,15 @@ final class ReviewCases {
         out.println("One rate of " + args[3] + " on integer cents. Round this charge once, half up.");
         out.println(denominator.testBit(0) || half.compareTo(max) > 0
                 ? "No exact half-cent in this range." : "First exact half-cent at " + half + " input cents.");
-        out.println("Input cents | Exact charge in cents | Rounded charge | Total if added | Total if deducted");
+        out.println("Input (cents) | Exact charge (cents) | Rounded charge (currency units) | "
+                + "Total if added (currency units) | Total if deducted (currency units)");
         for (BigInteger input : values) {
             BigDecimal exact = new BigDecimal(input).multiply(rate);
             BigInteger rounded = exact.setScale(0, RoundingMode.HALF_UP).toBigIntegerExact();
             out.println(input + " | " + exact.toPlainString() + " | " + amount(rounded) + " | "
                     + amount(input.add(rounded)) + " | " + amount(input.subtract(rounded)));
         }
-        out.println("Last three columns are amounts. Confirm the base, sign and rounding step with the owner. No tests ran.");
+        out.println("Confirm the base, sign and rounding step with the owner. No tests ran.");
         return 0;
     }
 

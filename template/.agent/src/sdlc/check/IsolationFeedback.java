@@ -8,6 +8,7 @@ import sdlc.check.Runner.FileRun;
 
 /** Hints only. Never turn a failed build or a runtime error into an assertion. */
 final class IsolationFeedback {
+    private static final String MISSING = "missing symbol ";
     // Compiler output is untrusted and can contain source text. Capture one short
     // identifier from a javac diagnostic. Do not echo the line or method arguments.
     private static final Pattern SYMBOL = Pattern.compile(
@@ -30,17 +31,20 @@ final class IsolationFeedback {
         int start = output.indexOf("cannot find symbol");
         if (start >= 0) {
             var match = SYMBOL.matcher(output).region(start, Math.min(output.length(), start + 2048));
-            if (match.find()) return "missing symbol " + match.group(1) + ". Check its import or declaration and callers";
+            if (match.find()) return MISSING + match.group(1);
         }
         var method = ARGUMENTS.matcher(output);
-        return method.find() ? "incompatible call to " + method.group(1) + ". Check the arguments against the declaration" : null;
+        return method.find() ? "incompatible call to " + method.group(1) : null;
     }
 
     static String describe(String hint) {
+        if (hint.startsWith(MISSING)) {
+            return "The baseline cannot resolve " + hint.substring(MISSING.length()) + ". This is expected if the patch introduces it.";
+        }
         if (KINDS.contains(hint)) {
             return hint + ". Check that the test can call the baseline API before comparing behavior.";
         }
-        return hint + ".";
+        return hint + ". This is expected if the patch changes the method signature.";
     }
 
     private final Set<String> kinds = new LinkedHashSet<>();
@@ -52,8 +56,10 @@ final class IsolationFeedback {
         if (run == null) return "No result";
         if (run.timedOut() > 0) return "Timeout";
         if (Witness.DOES_NOT_COMPILE.equals(run.problem()) || Standalone.sourceCompilationFailed(run.problem())) {
-            return run.isolationHint() == null ? "Compilation failed. Check imports and changed declarations."
-                    : "Compilation failed, " + run.isolationHint() + ".";
+            String hint = run.isolationHint();
+            if (hint == null) return "Compilation failed. Check imports and changed declarations.";
+            return "Compilation failed, " + hint + (hint.startsWith(MISSING)
+                    ? ". Check its import or declaration and callers." : ". Check the arguments against the declaration.");
         }
         // Standalone drivers have no case report after a runtime failure. Count
         // that error but keep inspecting other files for a mixed result.
