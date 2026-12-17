@@ -61,9 +61,23 @@ Each row starts with the second-block tests. A borrowed suite earns credit only 
 | Earlier suite from the same workflow | 400 | 248 |
 | All seven earlier suites | 402 | 252 |
 | Reviewer examples | 416 | 240 |
+| Earlier suite from the same workflow and reviewer examples | 416 | 249 |
 | All seven suites and reviewer examples | 416 | 252 |
 
-The seven suites added five detections on new Java faults and ten on new JS faults. For both kit routes the additional score rose from 33 to 36 of 36. Yet **all seven missed the same 32-bit cost error** in both languages. The selected example caught it. A practical next trial is to give one independent test author only the contract, then combine those tests with a few targeted cases. Compare the gain and execution cost on new tasks. These unions reuse already measured fault outcomes. Generating seven complete solutions has a cost, and the results do not estimate what a single test author would achieve.
+The seven suites added five detections on new Java faults and ten on new JS faults. For both kit routes the additional score rose from 33 to 36 of 36. Yet **all seven missed the same 32-bit cost error** in both languages. The selected example caught it.
+
+### What would a smaller second check cost?
+
+One earlier suite from the same workflow plus the reviewer examples caught 12 of the 15 additional faults the second block had missed. The three remaining silent failures were in JS. Two missed a timestamp truncated to 32 bits and one missed a changed line ending in a frame. With this combination both kit routes reached 60/60 primary. On the additional panel local reached 35/36 and simulated Jira 36/36.
+
+We separately ran each delivered suite, the earlier suite and the reviewer examples on each held-out program. All [252 executions](costs.csv) passed over two rounds in reverse order. The last column is the median additional time to run both extra suites as separate processes, including fresh compilation for Java and the public smoke checks. [Timing method](REPRODUCE.md#time-the-extra-checks)
+
+| Median per delivery | Original suite | Earlier suite | Reviewer cases | Both extras |
+| --- | ---: | ---: | ---: | ---: |
+| Java | 688 ms | 702 ms | 620 ms | 1,306 ms |
+| JS | 62 ms | 64 ms | 50 ms | 111 ms |
+
+The detection totals combine separate outcomes against the same reference faults. The timings exclude writing the tests. We already had independent suites for these exact contracts. A practical next trial is to give a fresh test author only the contract, combine those tests with targeted cases, and measure both generation and execution on new tasks.
 
 ## Same edits, two forms of verification
 

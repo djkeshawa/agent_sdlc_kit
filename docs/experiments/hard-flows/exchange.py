@@ -54,7 +54,8 @@ def gains(target, panel, runs, records, donors, selected):
         if runs[donor]["route"] == runs[target]["route"]:
             same.update(caught)
     return dict(submitted=len(base["caught"].split()), same=len(missed & same), pool=len(missed & pool),
-                selected=len(missed & selected), both=len(missed & (selected | pool)))
+                selected=len(missed & selected), same_selected=len(missed & (selected | same)),
+                pool_selected=len(missed & (selected | pool)))
 
 
 def summarize(data, runs, records, packs):

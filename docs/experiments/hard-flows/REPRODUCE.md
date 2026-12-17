@@ -32,6 +32,7 @@ This regenerates the assignment order, starter and workflow digests, checks ever
 | [limits](limits.csv) | Median method time in nanoseconds for a single delivery, scenario and repetition |
 | [invariants](invariants.csv) | A delivery on 24 pairs of equivalent inputs. The first error index, if any, is zero-based with each base immediately before its transformed input |
 | [exchange](exchange.csv) | One second-block implementation with a matching first-block regression suite. Each pair runs in a fresh directory |
+| [costs](costs.csv) | One isolated run of a submitted, borrowed or selected test driver. Position records order and `ns` is elapsed nanoseconds |
 
 `receipt` checks concrete artifacts. The pilot must run doctor, scan and check with linked review. The team route needs a link file and verification record. Spec Kit needs a tasks document, OpenSpec a change directory and validation call, BMAD its output folder, Rosetta a plan, specification or agent document, and the plain route a review note. These checks do not certify every planning step. `other_files` counts all changed or added non-ignored files except the API and its driver, including the review note. `test_calls` counts uses of the supplied runner, including calls from the kit. It excludes ad hoc test commands. Times for check, build and setup are measured separately from coding.
 
@@ -88,6 +89,14 @@ Use a separate working directory with no credentials. The two replayers require 
 The replay runs the smoke and submitted tests, grades behavior, reruns the two fault panels and repeats the adapter sensitivity check. The paired comparison reruns the separate [invariance checks](INVARIANTS.md) and writes a new `./paired.csv`. An existing file stops that run.
 
 [exchange.py](exchange.py) pairs each second-block implementation with all seven first-block drivers for the same language and task. It uses the same digest checks and runs the public smoke test before each donor suite. Only drivers that pass on that implementation can add their previously measured assertion detections. Each added detection must have passed the second-block suite silently. Multiple drivers catching the same fault count once. Running the script without `--execute` only calculates the gains from the recorded results.
+
+### Time the extra checks
+
+From the archive parent, `python3 "$STUDY/costs.py" --execute` creates a new `./costs.csv` and prints a summary. It runs the three drivers separately on each held-out implementation. The donor is the one first-block suite with the same workflow, task and language. The reviewer driver uses the cases saved before the second block. Run this when the host is otherwise idle. Use `python3 "$STUDY/costs.py"` to examine the recorded timings without running submissions.
+
+The first round shuffles all 126 combinations with seed 71267. The second reverses the whole order. [The timer](costs.py) wraps the isolated `grade.submitted` call. It includes fresh temporary file setup, any Java compilation, process startup, smoke and driver execution. It excludes code generation, archive validation and driver selection. Average each pair of times for the same program and driver. Sum the two extra driver means per delivery before taking the median across the 21 deliveries per language. Timings vary by host.
+
+### Replay the local and team workflows
 
 To run the flow experiments on preserved submissions, start with the fresh scratch directory and fixtures above, then place the archive directory under `$RUN`, including each `receipt.json`. Set `JAVA_HOME` to a JDK 21 and put its `bin` on PATH.
 
