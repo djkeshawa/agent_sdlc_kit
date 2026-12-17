@@ -31,6 +31,7 @@ This regenerates the assignment order, starter and workflow digests, checks ever
 | [clients](clients.csv) | Two workspaces sharing one simulated issue tracker. `final` counts matching children only |
 | [limits](limits.csv) | Median method time in nanoseconds for a single delivery, scenario and repetition |
 | [invariants](invariants.csv) | A delivery on 24 pairs of equivalent inputs. The first error index, if any, is zero-based with each base immediately before its transformed input |
+| [exchange](exchange.csv) | One second-block implementation with a matching first-block regression suite. Each pair runs in a fresh directory |
 
 `receipt` checks concrete artifacts. The pilot must run doctor, scan and check with linked review. The team route needs a link file and verification record. Spec Kit needs a tasks document, OpenSpec a change directory and validation call, BMAD its output folder, Rosetta a plan, specification or agent document, and the plain route a review note. These checks do not certify every planning step. `other_files` counts all changed or added non-ignored files except the API and its driver, including the review note. `test_calls` counts uses of the supplied runner, including calls from the kit. It excludes ad hoc test commands. Times for check, build and setup are measured separately from coding.
 
@@ -78,11 +79,15 @@ python3 "$STUDY/replay.py" --archive archive --ids d01 d05 d29
 python3 "$STUDY/replay.py" --archive archive
 python3 "$STUDY/invariants.py" --archive archive --output paired.csv
 diff -u "$STUDY/invariants.csv" paired.csv
+(set -C && python3 "$STUDY/exchange.py" --execute > exchanged.csv)
+diff -u "$STUDY/exchange.csv" exchanged.csv
 ```
 
 Use a separate working directory with no credentials. The two replayers require a real `./archive` directory and the recorded session IDs. They reject symbolic links and stage only the two files whose bytes match the measured digests. The digests identify submissions. They do not make arbitrary code safe.
 
 The replay runs the smoke and submitted tests, grades behavior, reruns the two fault panels and repeats the adapter sensitivity check. The paired comparison reruns the separate [invariance checks](INVARIANTS.md) and writes a new `./paired.csv`. An existing file stops that run.
+
+[exchange.py](exchange.py) pairs each second-block implementation with all seven first-block drivers for the same language and task. It uses the same digest checks and runs the public smoke test before each donor suite. Only drivers that pass on that implementation can add their previously measured assertion detections. Each added detection must have passed the second-block suite silently. Multiple drivers catching the same fault count once. Running the script without `--execute` only calculates the gains from the recorded results.
 
 To run the flow experiments on preserved submissions, start with the fresh scratch directory and fixtures above, then place the archive directory under `$RUN`, including each `receipt.json`. Set `JAVA_HOME` to a JDK 21 and put its `bin` on PATH.
 

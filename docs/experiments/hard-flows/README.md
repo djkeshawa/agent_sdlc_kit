@@ -49,6 +49,22 @@ On the primary panel, the chosen case added 14 detections on the second block, s
 
 The 24 missed detections on the additional panel comprised 11 timestamp wraps, seven conversions of CRLF inside a framed payload, four saturated costs and two incorrectly rounded assignment totals. The next holdout should use new contracts. Try cases that cross a time boundary mid-operation, preserve a two-byte line ending inside a byte-counted record, or choose between two feasible assignments whose exact sums differ by one.
 
+## Can another implementation's tests help?
+
+The two approaches helped on different faults. In an exploratory [test exchange](exchange.py), each of the 42 second-block programs ran the seven first-block suites for its language and task, one at a time in fresh directories. The smoke test and borrowed suite passed on [all 294 pairs](exchange.csv), 147 per language. No agent saw another solution during development.
+
+Each row starts with the second-block tests. A borrowed suite earns credit only for its measured assertions on previously surviving faults, once per fault per delivery. The reviewer row uses the fixed cases and the one selected case. The four JS write errors remain separate.
+
+| Tests added to the delivered suite | Primary / 420 | Additional / 252 |
+| --- | ---: | ---: |
+| None | 398 | 237 |
+| Earlier suite from the same workflow | 400 | 248 |
+| All seven earlier suites | 402 | 252 |
+| Reviewer examples | 416 | 240 |
+| All seven suites and reviewer examples | 416 | 252 |
+
+The seven suites added five detections on new Java faults and ten on new JS faults. For both kit routes the additional score rose from 33 to 36 of 36. Yet **all seven missed the same 32-bit cost error** in both languages. The selected example caught it. A practical next trial is to give one independent test author only the contract, then combine those tests with a few targeted cases. Compare the gain and execution cost on new tasks. These unions reuse already measured fault outcomes. Generating seven complete solutions has a cost, and the results do not estimate what a single test author would achieve.
+
 ## Same edits, two forms of verification
 
 We replayed every delivery, including all peers, through both modes with the same source and test bytes. This isolates what each command establishes. Framework-specific planning files were excluded from replay. The 84 local runs used [standalone checks](../../09-check.md), including linked review. For the team runs we supplied a common link to the regression file. The [separate link experiment](TEAM.md#what-a-scenario-link-proves) used the 12 original Jira submissions.

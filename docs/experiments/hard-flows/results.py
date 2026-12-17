@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 
+from exchange import summarize as exchange
 from integrity import HERE, PANELS, checks, faults, inputs, other, reviewers, timings
 from invariants import validate as check_pairs
 from prepare import LANGS, ROUTES, TASKS
@@ -167,6 +168,7 @@ def report(data):
     verification(data, runs)
     load_test(data, runs)
     check_pairs(data, runs)
+    exchange(data, runs, adjusted, packs)
 
 
 if __name__ == "__main__":
