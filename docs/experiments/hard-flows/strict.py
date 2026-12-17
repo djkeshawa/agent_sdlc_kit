@@ -36,8 +36,14 @@ def run(row, cli, base, arena, folder):
     shutil.copyfile(base / "archive" / uid / impl, repo / impl)
     write(repo / test, vectors(task, lang, [BASIC[task]]))
     before = snapshot(repo)
-    full = arena / "staged" / (task + "-" + lang) / ".agent/bin/sdlc"
-    tool = ["sh", str(full)] if cli == "full" else ["java", "-jar", str(arena / "pilot/kit/sdlc-pilot.jar")]
+    # A launcher under another project's .agent/ selects that project. Use the
+    # standalone e2e arrangement with the exact compiled classes outside .agent.
+    if cli == "full":
+        classes = folder / "classes"
+        shutil.copytree(arena / "staged" / (task + "-" + lang) / ".agent/.build", classes)
+        tool = ["java", "-cp", str(classes), "sdlc.Main"]
+    else:
+        tool = ["java", "-jar", str(arena / "pilot/kit/sdlc-pilot.jar")]
     target = task.title() + "." + METHOD[task] if lang == "java" else task + ".cjs:" + METHOD[task]
     examples = ["cases", "arrays", lang, target]
     supported = "Numbers.sorted" if lang == "java" else "numbers.cjs:sorted"
@@ -52,7 +58,8 @@ def run(row, cli, base, arena, folder):
         fault = dict(file=impl, find=original, replace=replacement)
         rules = {"SERVICE-1": dict(file=name, knownFault=fault)}
         write(folder / "plan.json", json.dumps(dict(version=1, requirements=rules)))
-        args = ["check", "HEAD", "--standalone", "--acceptance", "../independent", "--review-plan", "../plan.json", "--strict-review"]
+        args = ["check", *(["--base"] if cli == "full" else []), "HEAD", "--standalone",
+                "--acceptance", "../independent", "--review-plan", "../plan.json", "--strict-review"]
         rc, out = command(repo, tool + args)
         status = re.findall(r"known fault (DETECTED|SURVIVED|INCONCLUSIVE)", out)
         data[tier] = dict(rc=rc, report=out, fault=status[0] if len(status) == 1 else "unknown")
