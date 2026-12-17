@@ -1,0 +1,23 @@
+'use strict';
+const { isDeepStrictEqual } = require('node:util');
+const { hrtime } = require('node:process');
+const fs = require('node:fs');
+const fn = require('./@TASK@.cjs').@METHOD@;
+for (const line of fs.readFileSync(0, 'utf8').trimEnd().split('\n')) {
+  const a = JSON.parse(line);
+  if ('@TASK@' === 'frames') a[0] = a[0].map(b => Uint8Array.from(b));
+  const before = structuredClone(a);
+  const control = structuredClone(fn(...a));
+  console.log('::' + JSON.stringify(control));
+  if (!isDeepStrictEqual(a, before)) throw new Error('input changed');
+  const times = [];
+  for (let i = -5; i < 11; i++) {
+    const start = hrtime.bigint();
+    const result = fn(...a);
+    const elapsed = Number(hrtime.bigint() - start);
+    if (!isDeepStrictEqual(control, result) || !isDeepStrictEqual(a, before))
+      throw new Error('result or input changed');
+    if (i >= 0) times.push(elapsed);
+  }
+  console.log(JSON.stringify(times));
+}

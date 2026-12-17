@@ -1,0 +1,9 @@
+# Paired input stress tests
+
+The original suite had no failures after 69 deliveries. This follow-up asks whether *different representations of the same problem* ever yield a different result. It is exploratory, runs after the original comparison and cannot affect reviewer selection. Apply the same 24 pairs to every delivery of a task, including both languages. Retain both scores and the index of the first failure. Do not tune a solution on this evidence.
+
+* **Leases.** Use 64 distinct IDs, including names differing only by case and by leading zeros. Interleave reservations at equal timestamps, expiry, equivalent retries and terminal actions. Move the same history across a 32-bit boundary or up to the maximum timestamp. Regroup the basket and rename every ID with a collision-free mapping. Only durations, quantities and identity relationships matter.
+* **Dispatch.** Generate rectangular and square markets up to 48 by 48. Include absent workers and rows competing for one place. Add the same large integer to every usable edge, keeping each cost valid. Every maximum-cardinality assignment pays the same extra total. The cheapest exact solutions and the lexicographic tie-break must be unchanged.
+* **Frames.** Combine Unicode including CRLF, NUL and combining characters with bad headers, incomplete payloads and invalid UTF-8. Split the same stream into 512 pieces with empty pieces and one-byte boundaries. In JavaScript, use offsets into typed arrays with decoy frames outside each view. Only bytes in the input count.
+
+Compare both answers against two independent reference implementations before evaluating any candidate. The probes also check repeated calls and visible input changes. A timeout or bridge failure is a separate outcome and counts as no verified comparisons for that delivery. Passing this panel does not imply that all transformations preserve behavior. See [invariants.py](invariants.py).

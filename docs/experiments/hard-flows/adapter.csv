@@ -1,0 +1,29 @@
+run,panel,control,calls,eligible,survived,caught,timeouts,errors,readonly
+d05,primary,pass,45,1,rounded narrow,greedy forbidden cardinality ties unmatched shape invalid write,,,
+d05,additional,pass,45,1,saturate,limit32 zeroWidth floatSum backward rowShift,,,
+d11,primary,pass,1506,1,narrow,greedy forbidden cardinality ties unmatched rounded shape invalid write,,,
+d11,additional,pass,1506,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d17,primary,pass,1509,1,narrow,greedy forbidden cardinality ties unmatched rounded shape invalid,,write,write
+d17,additional,pass,1509,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d23,primary,pass,1505,1,rounded narrow,greedy forbidden cardinality ties unmatched shape invalid write,,,
+d23,additional,pass,1505,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d29,primary,pass,1513,1,narrow,greedy forbidden cardinality ties unmatched rounded shape invalid,,write,write
+d29,additional,pass,1513,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d35,primary,pass,1502,1,narrow,greedy forbidden cardinality ties unmatched rounded shape invalid,,write,write
+d35,additional,pass,1502,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d41,primary,pass,1504,1,rounded narrow,greedy forbidden cardinality ties unmatched shape invalid write,,,
+d41,additional,pass,1504,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d44,primary,pass,21186,1,narrow,greedy forbidden cardinality ties unmatched rounded shape invalid,,write,write
+d44,additional,pass,21186,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d50,primary,pass,349,1,narrow,greedy forbidden cardinality ties unmatched rounded shape invalid,,write,write
+d50,additional,pass,349,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d56,primary,pass,21189,1,rounded narrow,greedy forbidden cardinality ties unmatched shape invalid,,write,write
+d56,additional,pass,21189,1,saturate,limit32 zeroWidth floatSum backward rowShift,,,
+d62,primary,pass,1504,1,rounded narrow,greedy forbidden cardinality ties unmatched shape invalid write,,,
+d62,additional,pass,1504,1,saturate,limit32 zeroWidth floatSum backward rowShift,,,
+d68,primary,pass,47,1,rounded narrow,greedy forbidden cardinality ties unmatched shape invalid write,,,
+d68,additional,pass,47,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d74,primary,pass,1506,1,narrow,greedy forbidden cardinality ties unmatched rounded shape invalid write,,,
+d74,additional,pass,1506,1,,limit32 zeroWidth floatSum saturate backward rowShift,,,
+d80,primary,pass,50,1,rounded narrow,greedy forbidden cardinality ties unmatched shape invalid write,,,
+d80,additional,pass,50,1,saturate,limit32 zeroWidth floatSum backward rowShift,,,

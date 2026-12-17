@@ -3,6 +3,13 @@
 Inputs and results of the experiments in [proposal 02](../proposals/02-mandate-direction.md),
 section 9.
 
+## Matched Java and JavaScript tasks
+
+[Hard changes and the Jira flow](hard-flows/README.md) compares 84 independent
+deliveries across seven workflows. It separates program behavior, test strength
+and delivery time. The [team experiments](hard-flows/TEAM.md) cover approval
+freshness, duplicate sub-tasks, three-state workflows and test links.
+
 ## Local verification
 
 [Review and handoff](review/README.md) compares the pilot on the same Java and
