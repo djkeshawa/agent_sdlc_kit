@@ -1,0 +1,19 @@
+task,language,states,extended,negatives,preStart,conventionalBefore,inScope,outside,conventionalAfter,setup_s,requests,links,reminders,on_open,up_to_date,mapping
+dispatch,java,3,1,1,deny,deny,allow,deny,deny,24.33,347,1,1,In Progress,1,1
+dispatch,java,3,0,0,allow,deny,allow,deny,deny,10.84,185,1,1,In Progress,1,1
+dispatch,java,4,1,1,deny,deny,allow,deny,deny,22.16,344,1,1,In Review,1,0
+dispatch,java,4,0,0,allow,deny,allow,deny,deny,12.21,182,1,1,In Review,1,0
+dispatch,js,3,0,1,deny,deny,allow,deny,deny,27.28,347,1,1,In Progress,1,1
+dispatch,js,4,0,1,deny,deny,allow,deny,deny,24.83,344,1,1,In Review,1,0
+frames,java,3,1,1,deny,deny,allow,deny,deny,30.6,347,1,1,In Progress,1,1
+frames,java,3,0,0,allow,deny,allow,deny,deny,11.11,185,1,1,In Progress,1,1
+frames,java,4,1,1,deny,deny,allow,deny,deny,32.23,344,1,1,In Review,1,0
+frames,java,4,0,0,allow,deny,allow,deny,deny,16.05,182,1,1,In Review,1,0
+frames,js,3,0,1,deny,deny,allow,deny,deny,29.27,347,1,1,In Progress,1,1
+frames,js,4,0,1,deny,deny,allow,deny,deny,23.89,344,1,1,In Review,1,0
+leases,java,3,1,1,deny,deny,allow,deny,deny,22.15,347,1,1,In Progress,1,1
+leases,java,3,0,0,allow,deny,allow,deny,deny,9.16,185,1,1,In Progress,1,1
+leases,java,4,1,1,deny,deny,allow,deny,deny,20.11,344,1,1,In Review,1,0
+leases,java,4,0,0,allow,deny,allow,deny,deny,9.2,182,1,1,In Review,1,0
+leases,js,3,0,1,deny,deny,allow,deny,deny,20.05,347,1,1,In Progress,1,1
+leases,js,4,0,1,deny,deny,allow,deny,deny,20.33,344,1,1,In Review,1,0

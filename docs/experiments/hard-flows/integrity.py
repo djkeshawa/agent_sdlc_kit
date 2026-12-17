@@ -132,7 +132,7 @@ def checks(path, runs):
     for row in flows.values():
         assert count(row, "compile") <= count(row, "inconclusive")
         assert count(row, "linked_compile", "linked_detected", "linked_survived") <= count(row, "linked")
-        assert all(float(row[k]) > 0 for k in ("local_s", "independent_s", "verify_s"))
+        assert all(float(row[k]) > 0 for k in ("local_s", "independent_s", "verify_s", "review_s", "qa_s", "guard_s"))
         assert all(row[k] in ("0", "1") for k in ("missing_closed", "ready", "stale_closed", "recovered", "acceptance"))
     native = keyed(path, "native", "run")
     assert set(native) == {k for k, r in runs.items() if r["route"] in ("local", "jira")}

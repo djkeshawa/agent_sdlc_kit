@@ -111,7 +111,7 @@ def verification(data, runs):
         rows = [r for uid, r in flow.items() if group in ("all", runs[uid]["language"], runs[uid]["task"])]
         print(group, len(rows), "edits and linked", {k: total(rows, k) for k in (
             "detected", "survived", "inconclusive", "compile", "linked", "linked_detected", "linked_survived", "linked_compile")})
-        print("medians (s)", {k: mid(rows, k) for k in ("local_s", "independent_s", "verify_s")})
+        print("medians (s)", {k: mid(rows, k) for k in ("local_s", "independent_s", "verify_s", "review_s", "qa_s", "guard_s")})
     print_counts(flow.values(), "doctor", "scan", "local", "independent", "acceptance", "before")
     print_counts(flow.values(), "missing_closed", "ready", "stale_closed", "recovered")
     print_counts(native.values(), "smoke", "build", "doctor", "check", "acceptance")

@@ -21,7 +21,7 @@ This regenerates the assignment order, starter and workflow digests, checks ever
 | [faults](faults.csv) | One driver and panel, including its reference control, API call count and disjoint outcomes. A blank score on an ineligible driver means unscored. `readonly` is a subset of errors |
 | [adapter](adapter.csv) | Same two panels for **all** JS Dispatch drivers with the corrected type transport |
 | [reviewer](reviewer.csv) | Faults the independent reviewer examples caught on each platform |
-| [flows](flows.csv) | Local and simulated team replay on identical source and test bytes. `compile` and `linked_compile` are subsets of inconclusive trials |
+| [flows](flows.csv) | Local and simulated team replay on identical source and test bytes. `compile` and `linked_compile` are subsets of inconclusive trials. The team times in seconds are for the first successful verification, review record, QA record and pre-PR decision |
 | [links](links.csv) | Original Jira scenario link and exit codes when the reference changes. `specific` marks a named test |
 | [native](native.csv) | Original kit submission with its test driver wrapped in JUnit or Vitest |
 | [boundaries](boundaries.csv) | One comparator change. A blank witness gives no proof of equivalence |

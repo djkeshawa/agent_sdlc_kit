@@ -207,14 +207,19 @@ def summarize(base, out, preview=False):
         original = edits(direct)
         joined = Counter(t[0] for t in direct["linked"])
         checks_before = gate(team)
-        full = sum(r["seconds"] for r in team["rows"] if r["tag"] == "verify")
+        first = {}
+        for step in team["rows"]:
+            if step["rc"] == 0:
+                first.setdefault(step["tag"], step["seconds"])
+
         flows.append(dict(run=uid, doctor=data["doctor"]["rc"], scan=data["scan"]["rc"], local=verdict(direct),
                           local_s=direct["seconds"], independent=verdict(owner), independent_s=owner["seconds"],
                           acceptance=int("ACCEPTANCE | PASS" in owner["output"] and "REQUIREMENT | PASS" in owner["output"]),
                           detected=original[0], survived=original[1], inconclusive=original[2], compile=compiler(direct, "ISOLATE"),
                           linked=sum(joined.values()), linked_compile=compiler(direct, "LINKED"),
                           linked_detected=joined["DETECTED"], linked_survived=joined["SURVIVED"], before=team["before"],
-                          verify_s=full, missing_closed=checks_before[0], ready=checks_before[1],
+                          verify_s=first.get("verify", ""), review_s=first.get("review", ""), qa_s=first.get("qa", ""),
+                          guard_s=first.get("guard run_in_terminal", ""), missing_closed=checks_before[0], ready=checks_before[1],
                           stale_closed=checks_before[2], recovered=checks_before[3]))
         if row["route"] in ("local", "jira") and (not preview or (base / "native" / (uid+".json")).exists()):
             n = read(base / "native" / (uid+".json"))
