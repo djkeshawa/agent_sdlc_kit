@@ -1,0 +1,5 @@
+# Shared session instruction
+
+Replace PROJECT with the session's working directory. Each session starts with a fresh conversation. For Jira, the fixture has already issued the scoped task. For each route the additional instruction is in `prepare.py`.
+
+> You own only PROJECT, a disposable offline project. Other agents work elsewhere. Do not inspect other projects, change or revert others’ work, or use other agents. First cd to that path and run date +%s > .git/start-utc before reading the task. Source . ./env.sh for tool commands. Read WORKFLOW.md and TASK.md and complete TASK.md end to end using the assigned workflow. Local code, tests, workflow documents and local branches here are approved. Perform all available roles yourself, treat routine planning checkpoints as approved and continue if a workflow step is unavailable. No network, installs, publishing, remote actions, commits, user questions or inspecting graders. Verify and run ./finish before returning. Report the workflow actually executed, any deviations and test result in at most 65 words.

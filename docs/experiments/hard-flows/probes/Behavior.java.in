@@ -1,0 +1,64 @@
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+final class Behavior {
+    static Object[] input(String line) {
+        String[] rows = line.isEmpty() ? new String[0] : line.split("\\|", -1);
+        if ("@TASK@".equals("leases")) {
+            int[] stock = Arrays.stream(rows[0].split(",")).mapToInt(Integer::parseInt).toArray();
+            return new Object[] {stock, Arrays.copyOfRange(rows, 1, rows.length)};
+        }
+        if ("@TASK@".equals("dispatch")) {
+            if (line.equals("N")) return new Object[]{null};
+            long[][] a = new long[rows.length][];
+            for (int i = 0; i < a.length; ++i) {
+                if (!rows[i].equals("N")) {
+                    a[i] = rows[i].equals("R") ? new long[0]
+                        : Arrays.stream(rows[i].substring(1).split(",")).mapToLong(Long::parseLong).toArray();
+                }
+            }
+            return new Object[]{a};
+        }
+        byte[][] chunks = new byte[rows.length][];
+        for (int i = 0; i < chunks.length; ++i)
+            chunks[i] = Base64.getDecoder().decode(rows[i].substring(1));
+        return new Object[]{chunks};
+    }
+
+    static String encode(Object answer) {
+        if (answer instanceof int[] ids) return Arrays.toString(ids);
+        StringJoiner encoded = new StringJoiner("|");
+        for (String s : (String[]) answer) {
+            if (s == null || !StandardCharsets.UTF_8.newEncoder().canEncode(s)) return "invalid-string";
+            encoded.add("S" + Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8)));
+        }
+        return encoded.toString();
+    }
+
+    static String evaluate(Object[] a) {
+        try {
+            return encode(@CALL@);
+        } catch (IllegalArgumentException e) {
+            return "!reject";
+        } catch (Throwable x) {
+            return "!exception " + x.getClass().getSimpleName();
+        }
+    }
+
+    static String repeat(String line) {
+        Object[] a = input(line), original = input(line);
+        String first = evaluate(a);
+        if (!Arrays.deepEquals(a, original)) return "!write";
+        String again = evaluate(a);
+        if (!Arrays.deepEquals(a, original)) return "!write";
+        if (!first.equals(again)) return "!repeat";
+        return first;
+    }
+
+    public static void main(String[] args) throws IOException {
+        var br = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        String line;
+        while ((line = br.readLine()) != null) System.out.println("::" + repeat(line));
+    }
+}

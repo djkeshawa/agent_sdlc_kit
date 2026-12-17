@@ -1,0 +1,30 @@
+'use strict';
+const fs = require('node:fs');
+const task = '@TASK@';
+const buf = Buffer.alloc(16384);
+function reply() {
+  const parts = [];
+  while (true) {
+    const n = fs.readSync(0, buf, 0, buf.length, null);
+    if (n === 0) throw new Error('lost reference');
+    parts.push(buf.toString('utf8', 0, n));
+    if (buf[n - 1] === 10) break;
+  }
+  return parts.join('').trimEnd();
+}
+exports.@METHOD@ = (...args) => {
+  const a = args[0];
+  if (task === 'frames') args[0] = a.map(b => Array.from(b));
+  const line = Buffer.from('::CALL::' + JSON.stringify(args, (_, v) => typeof v === 'bigint' ? null : v) + '\n');
+  for (let i = 0; i < line.length; ) i += fs.writeSync(1, line, i, line.length - i);
+  const value = reply();
+  if (value !== '!reject' && process.env.REFERENCE_VARIANT === 'write') {
+    if (task === 'leases') a[0] ^= 1;
+    else if (Array.isArray(a)) {
+      const row = a.find(x => x && x.length);
+      if (row && (Array.isArray(row) || row instanceof Uint8Array)) row[0] ^= 1;
+    }
+  }
+  if (value === '!reject') throw new RangeError();
+  return JSON.parse(value);
+};
