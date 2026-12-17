@@ -15,7 +15,7 @@ import grade
 import integrity
 import transfer
 from assignment import names
-from prepare import sha, write
+from prepare import write
 from tabulate import reviewer_rows, score
 
 
@@ -41,10 +41,7 @@ def selection(work, runs, records, expected):
 
 def verify(source, row, records, updated):
     uid, task, lang = (row[k] for k in ("run", "task", "language"))
-    impl, driver, _ = names(task, lang)
-    for file, column in [(impl, "api_sha256"), (driver, "test_sha256")]:
-        p = source / file
-        assert p.is_file() and not p.is_symlink() and sha(p.read_bytes()) == row[column], (uid, file)
+    driver = names(task, lang)[1]
     output = grade.grade(source, task, lang)
     assert output["suite"] == "pass" and not output["behavior"]["fatal"]
     for k in ("passed", "total"):
@@ -68,13 +65,12 @@ def verify(source, row, records, updated):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=integrity.HERE)
-    parser.add_argument("--archive", type=Path, help="Execute inspected solutions and tests from DIR/d01, DIR/d02, etc.")
+    parser.add_argument("--archive", choices=["archive"], help="Execute inspected solutions and tests under ./archive")
     parser.add_argument("--ids", nargs="+", help="Regrade only these session IDs in the archive.")
     args = parser.parse_args()
-    rows = integrity.inputs(args.data)
-    original, changed = integrity.faults(args.data, rows)
-    packs = integrity.reviewers(args.data, rows, original)
+    rows = integrity.inputs(integrity.HERE)
+    original, changed = integrity.faults(integrity.HERE, rows)
+    packs = integrity.reviewers(integrity.HERE, rows, original)
     if not args.archive:
         if args.ids:
             parser.error("--ids requires --archive")
@@ -85,7 +81,8 @@ def main():
     if len(set(ids)) != len(ids) or not set(ids) <= rows.keys():
         parser.error("Repeated or unknown session ID")
     for uid in ids:
-        verify(args.archive / uid, rows[uid], original, changed)
+        with integrity.submission(rows[uid]) as source:
+            verify(source, rows[uid], original, changed)
 
 
 if __name__ == "__main__":

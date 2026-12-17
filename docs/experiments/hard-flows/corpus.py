@@ -110,13 +110,13 @@ def cases(task, language):
 def brute(matrix):
     # Separate from the weighted matching construction. Enumerate all legal partial assignments.
     n, m = len(matrix), len(matrix[0]) if matrix else 0
-    best = None
+    best = (0, 0, [m] * n)  # Leaving every job unmatched is always feasible.
 
     def visit(i, busy, cost, vector):
         nonlocal best
         if i == n:
             key = (-len(busy), cost, vector)
-            if best is None or key < best:
+            if key < best:
                 best = key
             return
         for j, x in enumerate(matrix[i]):

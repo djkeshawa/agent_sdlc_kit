@@ -15,8 +15,8 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def write_csv(path, rows):
-    with path.open("w", encoding="utf-8", newline="") as f:
+def write_csv(path, rows, *, exclusive=False):
+    with path.open("x" if exclusive else "w", encoding="utf-8", newline="") as f:
         out = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
         out.writeheader()
         out.writerows(rows)

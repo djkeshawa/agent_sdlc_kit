@@ -4,18 +4,30 @@ import io
 import json
 import random
 import re
+import tempfile
 from collections import Counter
+from contextlib import contextmanager
 from itertools import product
 from pathlib import Path
 
 from assignment import JAVA_TEST, NODE_TEST, TEST, inputs as assignment_inputs
 from deeper import EXTRA
+from grade import FILES
 from prepare import LANGS, ROUTES, TASKS, plan, sha
 from reference import FAULTS
 
 HERE = Path(__file__).resolve().parent
 PANELS = {"primary": FAULTS, "additional": EXTRA}
 SIZE = {"leases": 1018, "dispatch": 1806, "frames": 3611}
+# Keep the preregistration at a3865eb intact. Only these three harness files
+# changed in review. REPRODUCE.md describes the equivalence checks.
+REGISTRATION = "f3f685472f9eea75e6584b208b0bbe4b96a0e92053cc0db5f665e6c1d4271521"
+REVISED = {
+    "corpus.py": "38ad8dd72a4105bb920dadf3d3aa639fc1634e3e071439b34ece862a17277791",
+    "grade.py": "1638096da2f7ef6dd0c77250f3e2e5ab4758c94347d1b8fec919c2243d0944c4",
+    "profile.py": "513ce124174b318cf5712009d80c8ba6a5bbdb6f3d425096c9d4efae970f0460",
+}
+RUNS = "c310340ed31aa20e2479379e59e7a4c5505b93a987d721454ef7e4d0509e95a4"
 
 
 def keyed(path, name, *keys):
@@ -52,9 +64,11 @@ def lock_block(runs, records):
 def inputs(path):
     if not __debug__:
         raise RuntimeError("Enable Python assertions to verify this study.")
-    freeze = json.loads((HERE / "FREEZE.json").read_text())
+    registration = (HERE / "FREEZE.json").read_bytes()
+    assert sha(registration) == REGISTRATION, "study registration changed"
+    freeze = json.loads(registration)
     for name, digest in freeze["files"].items():
-        assert sha((HERE / name).read_bytes()) == digest, ("frozen file changed", name)
+        assert sha((HERE / name).read_bytes()) == REVISED.get(name, digest), ("study input changed", name)
     assert sha((json.dumps(plan(), indent=2)+"\n").encode()) == freeze["plan"]
     projects = []
     for row in plan():
@@ -76,7 +90,29 @@ def inputs(path):
         assert all(int(r[k]) > 0 for k in ["seconds", "source_bytes", "test_bytes", "suite"])
         assert all(r[k] in ("0", "1") for k in ["receipt", "note"])
         assert all(re.fullmatch("[0-9a-f]{64}", r[k]) for k in ["api_sha256", "test_sha256"])
+    assert sha((path / "runs.csv").read_bytes()) == RUNS, "delivery records changed"
     return runs
+
+
+@contextmanager
+def submission(row):
+    """Only stage the two measured files. Run the exact bytes we hashed."""
+    item = {entry["run"]: entry for entry in plan()}[row["run"]]
+    archive = Path.cwd() / "archive"
+    src = archive / item["run"]
+    if archive.is_symlink() or src.is_symlink():
+        raise ValueError("Linked archive directories are not supported")
+    impl, driver, _ = FILES[item["task"], item["language"]]
+    with tempfile.TemporaryDirectory() as folder:
+        for name, column in ((impl, "api_sha256"), (driver, "test_sha256")):
+            p = src / name
+            if p.is_symlink() or not p.is_file():
+                raise ValueError(f"Expected a regular file at {p}")
+            data = p.read_bytes()
+            if sha(data) != row[column]:
+                raise ValueError(f"Submission digest mismatch at {p}")
+            (Path(folder) / name).write_bytes(data)
+        yield Path(folder)
 
 
 def faults(path, runs):

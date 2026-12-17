@@ -39,6 +39,7 @@ This regenerates the assignment order, starter and workflow digests, checks ever
 Use Linux, Python 3.10+, a JDK 21 with javac and Node 22 on PATH. The reference bridge uses POSIX signals. These checks write temporary files. Use only trusted checkouts. The runner executes local programs with your permissions.
 
 ```sh
+python3 "$STUDY/safeguards.py"
 python3 "$STUDY/corpus.py"
 python3 "$STUDY/crosscheck.py"
 python3 "$STUDY/controls.py"
@@ -52,15 +53,15 @@ The last command rebuilds the input to selection using only the original first-b
 
 ## Run the Jira experiments offline
 
-From the same shell, use a fresh scratch directory on each attempt. Keep the kit checkout at the measured revision or the research branch with the identical product. Git, sh, the JDK and Python must be available. The fixture uses local Git repositories, test hooks, sample identities and loopback HTTP on ephemeral ports. It requires no real Jira, Confluence or GitHub credentials.
+From the same shell, use a fresh scratch directory on each attempt. Run the installer from the research branch. It reads that checkout's kit template and creates new repositories only in `./arena/fixtures/java` and `./arena/fixtures/js`. The branch contains the same product as the measured revision. Git, sh, the JDK and Python must be available. The fixture uses local Git repositories, test hooks, sample identities and loopback HTTP on ephemeral ports. It requires no real Jira, Confluence or GitHub credentials.
 
 ```sh
 mkdir -p "$HOME/sdlc-work"
 export RUN="$(mktemp -d "$HOME/sdlc-work/hard.XXXXXXXX")"
 export ARENA="$RUN/arena"
 cd "$RUN"
-python3 "$STUDY/profile.py" "$CODEROOT" "$ARENA/fixtures/java" java
-python3 "$STUDY/profile.py" "$CODEROOT" "$ARENA/fixtures/js" js
+python3 "$STUDY/profile.py" java
+python3 "$STUDY/profile.py" js
 python3 "$STUDY/transitions.py"
 python3 "$STUDY/retries.py"
 python3 "$STUDY/writers.py"
@@ -79,7 +80,9 @@ python3 "$STUDY/invariants.py" --archive archive --output paired.csv
 diff -u "$STUDY/invariants.csv" paired.csv
 ```
 
-The replay checks file hashes before execution, runs the smoke and submitted tests, grades behavior, reruns the two fault panels and repeats the adapter sensitivity check. The paired comparison reruns the separate [invariance checks](INVARIANTS.md) using the same source digests. Use a separate working directory with no credentials and a new output path. The digests identify submissions. They do not make arbitrary code safe.
+Use a separate working directory with no credentials. The two replayers require a real `./archive` directory and the recorded session IDs. They reject symbolic links and stage only the two files whose bytes match the measured digests. The digests identify submissions. They do not make arbitrary code safe.
+
+The replay runs the smoke and submitted tests, grades behavior, reruns the two fault panels and repeats the adapter sensitivity check. The paired comparison reruns the separate [invariance checks](INVARIANTS.md) and writes a new `./paired.csv`. An existing file stops that run.
 
 To run the flow experiments on preserved submissions, start with the fresh scratch directory and fixtures above, then place the archive directory under `$RUN`, including each `receipt.json`. Set `JAVA_HOME` to a JDK 21 and put its `bin` on PATH.
 
@@ -127,7 +130,15 @@ python3 "$STUDY/limits.py"
 python3 "$STUDY/tabulate.py" --output published
 ```
 
-Run the load tests serially after other jobs. The tabulator expects the recorded experiment's file layout and passing controls. The separate `invariants.py` command writes `invariants.csv` alongside the other CSVs. If a task is incomplete, diagnose and retain the failure before changing an assumption. The published report checker is deliberately pinned to the original first block. Make a separate copy with its own first-block hashes and choices for a new study.
+Run the load tests serially after other jobs. The tabulator expects the recorded experiment's file layout and passing controls. If a task is incomplete, diagnose and retain the failure before changing an assumption. The published report checker and replayers are pinned to the measured submissions. A fresh study needs its own registration, first-block hashes, choices and delivery digest in a separate copy. For that study, move its validated `paired.csv` to `published/invariants.csv` before calculating the report.
+
+## Changes after registration
+
+The [original registration](https://github.com/djkeshawa/agent_sdlc_kit/tree/a3865ebba7fba66cac4e98fc21776be60477b16b/docs/experiments/hard-flows) and [FREEZE.json](FREEZE.json) preserve the exact files used before the first delivery. After review, three registered programs changed. [integrity.py](integrity.py) checks the original registration digest, the three revised file digests and the original digests of every other registered file. It also pins all 84 records in `runs.csv`.
+
+* The assignment oracle starts with the feasible solution that leaves every job unmatched. The generated corpus hashes and independent answer checks stayed identical.
+* The grader takes filenames from the six known task and language pairs. The arbitrary command-line file arguments were removed. Use the replay and collection commands above.
+* The fixture installer uses fixed locations and filters the child environment with explicit prefixes and suffixes. [safeguards.py](safeguards.py) tests path restrictions, file identity and protection against overwrites without executing a submission.
 
 ## Corrections during the study
 

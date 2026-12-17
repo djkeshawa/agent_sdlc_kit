@@ -10,9 +10,8 @@ from unittest.mock import patch
 import crosscheck
 import grade
 import integrity
-from assignment import names
 from corpus import packet
-from prepare import TASKS, sha
+from prepare import TASKS
 from reference import MAX, answer
 from tabulate import write_csv
 
@@ -84,13 +83,12 @@ def with_views(name, task, original=grade.expand):
     : Uint8Array.from([64,48,58,44,...b,64,48,58,44]).subarray(4,4+b.length)""")
 
 
-def replay(archive, rows):
+def replay(rows):
     for uid, row in rows.items():
         task, lang = row["task"], row["language"]
-        impl = archive / uid / names(task, lang)[0]
-        assert not impl.is_symlink() and sha(impl.read_bytes()) == row["api_sha256"]
-        with patch.object(grade, "panel", return_value=examples(task)), patch.object(grade, "expand", with_views):
-            result = grade.behavior(impl.parent, task, lang)
+        with (integrity.submission(row) as source, patch.object(grade, "panel", return_value=examples(task)),
+              patch.object(grade, "expand", with_views)):
+            result = grade.behavior(source, task, lang)
         outcome = "error" if result["fatal"] else "wrong" if result["errors"] else "pass"
         first = min((v["index"] for v in result["errors"].values()), default="")
         scores = {k: passed for k, (passed, count) in result["groups"].items() if count == PAIRS}
@@ -119,9 +117,8 @@ def validate(data, rows):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--archive", type=Path)
-    args.add_argument("--output", type=Path)
-    args.add_argument("--data", type=Path, default=integrity.HERE)
+    args.add_argument("--archive", choices=["archive"])
+    args.add_argument("--output", choices=["paired.csv"])
     opts = args.parse_args()
     if not __debug__:
         raise RuntimeError("Enable assertions to check the references.")
@@ -130,6 +127,7 @@ if __name__ == "__main__":
     for family in TASKS:
         print(family, len(examples(family)), "reference answers agree", flush=True)
     if opts.archive:
-        if opts.output.exists():
-            args.error("choose a new output path")
-        write_csv(opts.output, list(replay(opts.archive, integrity.inputs(opts.data))))
+        output = Path.cwd() / "paired.csv"
+        if output.is_symlink() or output.exists():
+            args.error("use a fresh directory without paired.csv")
+        write_csv(output, list(replay(integrity.inputs(integrity.HERE))), exclusive=True)

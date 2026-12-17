@@ -1,9 +1,8 @@
 """Offline, isolated grading of trusted solutions and assertion sensitivity. No installs.
 
-Example: python3 grade.py PATH_WITH_SOURCE_AND_DRIVER leases java result.json
+Use replay.py for recorded submissions or collect.py for a new study.
 Do not use on untrusted code. A separate process and temporary directory are not a sandbox.
 """
-import argparse
 import base64
 import hashlib
 import json
@@ -22,6 +21,7 @@ from corpus import cases
 from reference import FAULTS, answer
 
 SAMPLES = HERE / "probes"
+FILES = {(task, lang): names(task, lang) for task in FAULTS for lang in ("java", "js")}
 CALL = {"leases": "Leases.replay((int[])a[0], (String[])a[1])", "frames": "Frames.decode((byte[][])a[0])",
         "dispatch": "Dispatch.assign((long[][])a[0])"}
 EVALUATE = {
@@ -108,7 +108,7 @@ def compare(task, lang, actual, expected):
 
 
 def behavior(src, task, lang):
-    impl = names(task, lang)[0]
+    impl = FILES[task, lang][0]
     examples = panel(task, lang)
     errors = {}
     passes, total = Counter(), Counter(x[0] for x in examples)
@@ -139,7 +139,7 @@ def behavior(src, task, lang):
 
 
 def submitted(src, task, lang):
-    impl, tests, smoke = names(task, lang)
+    impl, tests, smoke = FILES[task, lang]
     with tempfile.TemporaryDirectory() as work:
         base = Path(work)
         for f in [impl, tests]:
@@ -203,7 +203,7 @@ def evaluate_driver(base, lang, task, tests, fault):
 
 
 def tests_on_variants(src, task, lang, good):
-    impl, tests, _ = names(task, lang)
+    impl, tests, _ = FILES[task, lang]
     with tempfile.TemporaryDirectory() as work:
         base = Path(work)
         shutil.copyfile(src / tests, base / tests)
@@ -219,21 +219,9 @@ def tests_on_variants(src, task, lang, good):
 
 
 def grade(src, task, lang):
-    impl, tests, _ = names(task, lang)
+    impl, tests, _ = FILES[task, lang]
     files = {name: hashlib.sha256((src / name).read_bytes()).hexdigest() for name in [impl, tests]}
     own = submitted(src, task, lang)
     results = behavior(src, task, lang)
     mutations = tests_on_variants(src, task, lang, own == "pass")
     return dict(task=task, language=lang, files=files, suite=own, behavior=results, testing=mutations)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path)
-    parser.add_argument("task", choices=FAULTS)
-    parser.add_argument("language", choices=["java", "js"])
-    parser.add_argument("result", type=Path)
-    a = parser.parse_args()
-    result = grade(a.project, a.task, a.language)
-    a.result.write_text(json.dumps(result, indent=2) + "\n")
-    print(result["suite"], result["behavior"]["passed"], result["testing"]["score"])
