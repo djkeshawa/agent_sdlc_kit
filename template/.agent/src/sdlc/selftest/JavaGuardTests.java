@@ -156,6 +156,13 @@ final class JavaGuardTests {
         expect("approving a mandate by agent", shell("java .agent/Sdlc.java mandate approve fix-search"), Decision.Kind.DENY);
         expect("packaged tool: approving a mandate by agent", shell("sdlc mandate approve fix-search"), Decision.Kind.DENY);
         expect("reading a mandate ok", shell("sdlc mandate show fix-search"), Decision.Kind.ALLOW);
+        expect("creating a story's sub-tasks ok", shell("java .agent/Sdlc.java tasks create PAY-9"), Decision.Kind.ALLOW);
+        expect("creating an epic's stories ok", shell("sdlc stories create E-1"), Decision.Kind.ALLOW);
+        expect("a person creates what Jira cannot confirm: tasks", shell("java .agent/Sdlc.java tasks create PAY-9 --create-anyway"), Decision.Kind.DENY);
+        expect("a person creates what Jira cannot confirm: flag first", shell("java .agent/Sdlc.java tasks create --create-anyway PAY-9"), Decision.Kind.DENY);
+        expect("a person creates what Jira cannot confirm: stories, packaged tool", shell("sdlc stories create E-1 --create-anyway"), Decision.Kind.DENY);
+        expect("a person creates what Jira cannot confirm: through timeout", shell("timeout 60 java .agent/Sdlc.java tasks create PAY-9 --create-anyway"), Decision.Kind.DENY);
+        expect("a person creates what Jira cannot confirm: through script", shell("script -qc 'sh .agent/bin/sdlc stories create E-1 --create-anyway' /dev/null"), Decision.Kind.DENY);
         String approve = "java .agent/Sdlc.java mandate approve fix-search";
         for (String wrapped : List.of("timeout 60 " + approve, "timeout -s KILL 60 " + approve, "stdbuf -o0 " + approve, "unbuffer " + approve, "unbuffer -p " + approve,
                 "faketty " + approve, "setsid -w " + approve, "nice -n 5 " + approve, "strace -f " + approve, "script -q /dev/null " + approve,

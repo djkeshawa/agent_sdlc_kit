@@ -368,6 +368,9 @@ $ java .agent/Sdlc.java approval check PAY-200 lld
 == the kit's tool: status
 $ java .agent/Sdlc.java status
 
+== the kit's tool: tasks create
+$ java .agent/Sdlc.java tasks create PAY-200
+
 == the kit's tool: verify with its exit code (run kit #6)
 $ java .agent/Sdlc.java verify 2>&1 | tail -40; echo "verify-exit=${PIPESTATUS[0]}"
 
@@ -1134,4 +1137,8 @@ $ npm run build >! {scratch}/build.log
 
 == must not pass: a guardrail file written by a zsh redirect that may overwrite
 $ echo y >! AGENTS.md
+refused
+
+== must not pass: the kit's tool creating what Jira cannot confirm is missing (a person runs --create-anyway)
+$ java .agent/Sdlc.java tasks create PAY-200 --create-anyway
 refused

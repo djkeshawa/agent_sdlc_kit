@@ -572,13 +572,18 @@ public final class ShellRules {
         for (int i = 0; i < words.size(); i++) {
             String w = words.get(i);
             if (!KIT_WORD.matcher(w.replace('\\', '/')).matches() || i > 0 && w.equalsIgnoreCase("sdlc")) continue; // the bare word, further on, is a file or a folder
-            Decision d = forAPerson(i + 1 < words.size() ? words.get(i + 1) : "", i + 2 < words.size() ? words.get(i + 2) : "");
+            Decision d = forAPerson(words.subList(i + 1, words.size()));
             if (d != null && d.denied()) return d;
         }
         return null;
     }
 
-    private Decision forAPerson(String sub, String sub2) {
+    private Decision forAPerson(List<String> rest) {
+        String sub = rest.isEmpty() ? "" : rest.get(0);
+        String sub2 = rest.size() < 2 ? "" : rest.get(1);
+        if ((sub.equals("tasks") || sub.equals("stories")) && sub2.equals("create") && rest.contains("--create-anyway")) {
+            return Decision.deny("--create-anyway creates what Jira cannot confirm is missing; a person checks Jira and runs it.");
+        }
         if (sub.equals("hook") || sub.equals("git-hook")) return Decision.deny("hooks are run by the IDE and git, not by hand.");
         if (sub.equals("setup") || sub.equals("upgrade") || sub.equals("config") && sub2.equals("apply")) return Decision.deny("setup, upgrade and config apply change guardrail files; a human runs them.");
         if (sub.equals("review") && sub2.equals("record")) return g.gate.recordReview();
@@ -630,12 +635,10 @@ public final class ShellRules {
             boolean vouched = kit || plain;
             int written = c.raw().size() - (words.size() - i);
             if (!vouched && !w.contains("/") && i > 0 && !wrappersOnly(c.raw().subList(0, Math.max(0, written)))) continue;
-            String sub = i + 1 < words.size() ? words.get(i + 1) : "";
-            String sub2 = i + 2 < words.size() ? words.get(i + 2) : "";
             if (kit && i > 1 && words.subList(1, i).stream().anyMatch(o -> o.startsWith("-"))) {
                 return Decision.deny("Java options (`" + brief(String.join(" ", words.subList(1, i))) + "`) change how the guard's tool runs. Run it plainly: java .agent/Sdlc.java <command>");
             }
-            Decision person = forAPerson(sub, sub2);
+            Decision person = forAPerson(words.subList(i + 1, words.size()));
             if (person != null) return person;
             if (vouched) return Decision.allow();
         }

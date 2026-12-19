@@ -73,4 +73,6 @@
 # root, so the floor is 5581.
 # Then 2 that the orchestrator and AGENTS.md stop at a refusal or CONFLICT line of tasks create, with no --create-anyway:
 # 5586 not as root, so the floor is 5583.
-5583
+# Then 9 that the guard refuses tasks create and stories create with --create-anyway (7 guard checks, 2 must-pass entries):
+# 5595 not as root, so the floor is 5592.
+5592
