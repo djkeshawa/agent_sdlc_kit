@@ -176,6 +176,12 @@ final class JavaGuardTests {
                 "watch -n 1 '" + approve + "'", "flock /tmp/l -c '" + approve + "'")) {
             expect("approving a mandate through a wrapper: " + wrapped, shell(wrapped), Decision.Kind.DENY);
         }
+        String anyway = "java .agent/Sdlc.java tasks create PAY-9 --create-anyway";
+        for (String wrapped : List.of("find . -maxdepth 0 -exec " + anyway + " \\;", "screen -dm " + anyway, "gdb --args " + anyway, "valgrind " + anyway,
+                "parallel java .agent/Sdlc.java tasks create ::: PAY-9 ::: --create-anyway", "tmux new-session -d '" + anyway + "'", "watch -n 1 '" + anyway + "'",
+                "nice -n 5 " + anyway, "flock /tmp/l -c '" + anyway + "'", "script -qc 'cd .agent && java Sdlc.java stories create E-1 --create-anyway'")) {
+            expect("--create-anyway through a wrapper: " + wrapped, shell(wrapped), Decision.Kind.DENY);
+        }
         for (String unread : List.of("echo '" + approve + "' | script -q /dev/null", "script -qc 'java .agent/Sdlc.java mandate $(echo approve) fix-search'",
                 "script -qc 'java .agent/Sdlc.java mandate `echo approve` fix-search'")) {
             check("a command the guard cannot read to the end is not waved through: " + unread, shell(unread).kind() != Decision.Kind.ALLOW);

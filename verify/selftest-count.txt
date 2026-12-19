@@ -75,4 +75,6 @@
 # 5586 not as root, so the floor is 5583.
 # Then 9 that the guard refuses tasks create and stories create with --create-anyway (7 guard checks, 2 must-pass entries):
 # 5595 not as root, so the floor is 5592.
-5592
+# Then 10 that --create-anyway is refused behind programs that run another (find -exec, screen, gdb, parallel, ...):
+# 5605 not as root, so the floor is 5602.
+5602
