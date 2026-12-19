@@ -265,7 +265,7 @@ final class ChildrenTests {
         tracker.afterCreate = key -> {
             throw new Http.ApiException(0, "cannot reach jira.test: timeout");
         };
-        failsRemote(() -> w.tasks.create("PROJ-241"));
+        check("pending: the first run stops at the create that got no answer", failsRemote(() -> w.tasks.create("PROJ-241")));
         tracker.afterCreate = key -> { };
         check("pending: --create-anyway creates it again after a person checked Jira", w.tasks.create("PROJ-241", true) == 0 && tracker.posts == 2);
         start();
@@ -288,7 +288,7 @@ final class ChildrenTests {
         lld("PROJ-243", 2);
         tracker.childrenRead = l -> List.of();
         tracker.createFails = summary -> summary.startsWith("[T2]") ? new Http.ApiException(502, "502 at issue: Bad Gateway") : null;
-        failsRemote(() -> w.tasks.create("PROJ-243"));
+        check("anyway: the first run stops at the 502 on T2", failsRemote(() -> w.tasks.create("PROJ-243")));
         check("anyway: after T1 was created and T2 got a 502, the state keeps T1's key and an open mark for T2",
                 Json.map(Work.state("PROJ-243").get("creating")).equals(Map.of("T1", "PROJ-101", "T2", "")) && tracker.created.size() == 1);
         tracker.createFails = summary -> null;
@@ -314,7 +314,7 @@ final class ChildrenTests {
         lld("PROJ-245", 1);
         tracker.childrenRead = l -> List.of();
         tracker.createFails = summary -> new Http.ApiException(429, "429 at issue: Too Many Requests");
-        failsRemote(() -> w.tasks.create("PROJ-245"));
+        check("refused: a create Jira answers with 429 stops the run", failsRemote(() -> w.tasks.create("PROJ-245")));
         tracker.createFails = summary -> null;
         check("refused: a 429 keeps the mark, and the rerun asks to check Jira", Json.map(Work.state("PROJ-245").get("creating")).containsKey("T1")
                 && w.tasks.create("PROJ-245") == 1 && tracker.created.isEmpty());
