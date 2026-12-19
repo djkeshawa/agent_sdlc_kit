@@ -445,6 +445,21 @@ final class MultiRepoTests {
         Solution s = Solution.parse(SOLUTION_MD);
         check("epic: the story carries its slice and hash", tracker.descriptions.get(payStory).contains("solutionSlice: " + s.sliceHash("payments-service")));
         check("epic: stories create again adds nothing", w.stories.create("PROJ-50") == 0 && tracker.created.size() == 2);
+        tracker.add("PROJ-49", "PROJ-50", "[orders-service] old attempt", "Done", "Story");
+        said.err.clear();
+        check("epic: a second child tagged [orders-service] keeps the recorded story, creates nothing, and names both", w.stories.create("PROJ-50") == 0
+                && tracker.created.size() == 3 && sdlc.util.Json.obj(sdlc.util.Json.obj(Work.state("PROJ-50").get("stories")).get("orders-service")).get("key").equals(ordersStory)
+                && String.join("\n", said.err).contains("[orders-service] has 2 children of PROJ-50: " + ordersStory + " (To Do), PROJ-49 (Done)"));
+        Map<String, Object> epicState = Work.state("PROJ-50");
+        Object storiesBefore = epicState.remove("stories");
+        Work.save("PROJ-50", epicState);
+        said.err.clear();
+        check("epic: with no story recorded, two children tagged [orders-service] refuse stories create, and nothing is created", w.stories.create("PROJ-50") == 1
+                && tracker.created.size() == 3 && String.join("\n", said.err).contains("Nothing created under PROJ-50"));
+        epicState.put("stories", storiesBefore);
+        Work.save("PROJ-50", epicState);
+        tracker.parent.remove("PROJ-49");
+        tracker.created.remove(2);
 
         check("epic: docs pull writes this repo's slice", w.docs.pull(payStory) == 0 && Files.readString(tmp.resolve(".sdlc/" + payStory + "/sources/solution-slice.md")).contains("solutionSlice: " + s.sliceHash("payments-service")));
         Proc.run(tmp, "git", "switch", "-q", "-c", "feature/" + payStory + "-refunds");

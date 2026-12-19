@@ -247,6 +247,7 @@ final class OptionsTests {
                 new String[] {"check", "--base", "HEAD", "--standalone"}, new String[] {"check", "--stop-hook"}, new String[] {"check", "--since", "30d", "--max", "5", "--no-lines"},
                 new String[] {"check-pr", "--title", "feat(PAY-1): x", "--story", "PAY-1"},
                 new String[] {"docs", "publish", "PAY-1", "lld", "--file", ".sdlc/PAY-1/drafts/lld.md"},
+                new String[] {"tasks", "create", "PAY-1", "--create-anyway"}, new String[] {"stories", "create", "PAY-10", "--create-anyway"},
                 new String[] {"review", "record", "PAY-1/T1", "--file", ".sdlc/PAY-1/inbox/review.md"}, new String[] {"qa", "record", "PAY-1", "--file", "qa.md"},
                 new String[] {"jira", "get", "PAY-1", "--comments", "20"}, new String[] {"jira", "search", "project = PAY", "--max", "5"},
                 new String[] {"jira", "comment", "PAY-1", "--file", "c.md"}, new String[] {"jira", "comment", "PAY-1", "--text", "done"},

@@ -126,7 +126,16 @@ sdlc tasks create PAY-9
 # Created PAY-11 [T2] Refund service
 ```
 
-Running it again finds the existing sub-tasks instead of creating new ones.
+Running it again finds the existing sub-tasks instead of creating new ones. It reads every page
+of the story's children before it creates any, and creates nothing when a read fails. Two
+children whose summaries start with the same `[T1]` stop the whole command, naming both keys
+and their statuses, unless an earlier run of this workspace recorded one of them. Before each
+create it notes the attempt in `.sdlc/<STORY>/state.json`: when Jira gave no answer, the next
+run creates that task only after you checked the story's children in Jira and run
+`sdlc tasks create PAY-9 --create-anyway` (Jira's search can lag behind a create that worked).
+When two workspaces create the same task at once, each reads the children again afterwards and
+keeps the lower issue number; both print a `CONFLICT` line naming the extra issue for a person
+to close. `stories create EPIC` works the same way for the stories of an epic.
 
 **Per task:** `sdlc task start PAY-10` checks the LLD is still the approved version, refuses a
 task whose `dependsOn` is not started yet (not approved yet with `loops.review.each: task`),

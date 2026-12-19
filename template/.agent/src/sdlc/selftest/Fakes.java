@@ -57,7 +57,16 @@ final class Fakes {
         public List<Transition> transitions(String key) { return List.of(); }
         public boolean transition(String key, String to, boolean fromAgent) { return forward(key, to); }
         public boolean forward(String key, String target) { return !target.equals(status.put(key, target)); }
-        public List<Issue> children(String p) { return created.stream().filter(i -> p.equals(parent.get(i.key()))).toList(); }
+        // What a read of the children gives: all of them, unless a test changes it on the way (a search behind, a page that failed).
+        java.util.function.UnaryOperator<List<Issue>> childrenRead = l -> l;
+        int posts;
+        // Runs after each create: a test adds what another workspace makes, or throws for a create whose answer was lost.
+        java.util.function.Consumer<String> afterCreate = key -> { };
+
+        public List<Issue> children(String p) { return childrenRead.apply(created.stream().filter(i -> p.equals(parent.get(i.key()))).toList()); }
+        public Issue find(String key) {
+            return created.stream().filter(i -> i.key().equals(key)).findFirst().map(i -> new Issue(i.key(), i.summary(), i.status(), i.type(), parent.getOrDefault(key, ""))).orElse(null);
+        }
         public List<Issue> search(String query, int max) { return List.of(); }
         public void link(String key, String url, String title) { }
         public String login() { return "as a fake"; }
@@ -67,11 +76,18 @@ final class Fakes {
         }
 
         public String createChild(String p, String type, String summary, String description) {
-            Issue i = new Issue("PROJ-" + (101 + created.size()), summary, "To Do", type);
-            created.add(i);
-            parent.put(i.key(), p);
-            descriptions.put(i.key(), description);
-            return i.key();
+            posts++;
+            String key = add("PROJ-" + (101 + created.size()), p, summary, "To Do", type);
+            descriptions.put(key, description);
+            afterCreate.accept(key);
+            return key;
+        }
+
+        // An issue that is in the tracker already, made by someone else.
+        String add(String key, String p, String summary, String state, String type) {
+            created.add(new Issue(key, summary, state, type, p));
+            parent.put(key, p);
+            return key;
         }
     }
 

@@ -54,6 +54,7 @@ public final class SelfTest {
             WorkflowTests.run(tmp);
             HintCommentTests.run(kitTexts ? savedRoot : null);
             OnePageTests.run(tmp);
+            ChildrenTests.run(tmp);
             if (kitTexts) OnePageTests.texts(savedRoot);
             if (!quick) OnePageTests.proof();
             RoundTests.run();

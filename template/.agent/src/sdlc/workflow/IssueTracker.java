@@ -9,7 +9,8 @@ public interface IssueTracker {
         }
     }
 
-    record Issue(String key, String summary, String status, String type) {}
+    // parent: the issue it is under, blank when the tracker did not say.
+    record Issue(String key, String summary, String status, String type, String parent) {}
 
     record Transition(String id, String name, String to) {}
 
@@ -30,7 +31,11 @@ public interface IssueTracker {
 
     boolean forward(String key, String target);
 
+    // Every child of an issue. A read that cannot get all of them throws: nothing is decided on a part.
     List<Issue> children(String parent);
+
+    // One issue with its parent, read directly rather than through a search; null when the tracker has no such issue.
+    Issue find(String key);
 
     String createSubtask(String parent, String summary, String description);
 

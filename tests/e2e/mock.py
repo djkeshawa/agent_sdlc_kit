@@ -230,7 +230,17 @@ class H(BaseHTTPRequestHandler):
         if path in ("/rest/api/3/search/jql", "/rest/api/2/search"):
             mp_ = re.match(r"^parent\s*=\s*(\S+)$", (data.get("jql") or "").strip())
             keys = [k for k, v in S["issues"].items() if v.get("parent") == mp_.group(1)] if mp_ else list(S["issues"])
-            return self.send({"issues": [issue_json(k) for k in keys]})
+            # Pages as Jira does: Cloud with nextPageToken and isLast, Server and Data Center with startAt and total.
+            size = int(data.get("maxResults") or 50)
+            if path == "/rest/api/2/search":
+                start = int(data.get("startAt") or 0)
+                return self.send({"issues": [issue_json(k) for k in keys[start:start + size]], "startAt": start, "total": len(keys)})
+            start = int(data.get("nextPageToken") or 0)
+            more = start + size < len(keys)
+            page = {"issues": [issue_json(k) for k in keys[start:start + size]], "isLast": not more}
+            if more:
+                page["nextPageToken"] = str(start + size)
+            return self.send(page)
         if path == "/wiki/rest/api/search":
             mt2 = re.search(r'title ~ "\\"([^\\"]+)\\""', q["cql"])
             if not mt2:
