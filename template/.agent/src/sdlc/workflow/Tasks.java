@@ -119,7 +119,14 @@ public final class Tasks {
         return Ctx.cfg.stack().startsWith("node") ? "src/refund/**" : "src/main/java/com/acme/refund/**";
     }
 
+    private static final Pattern TAG = Pattern.compile("^\\[(T[0-9A-Za-z_-]+)\\]");
+
     public int create(String story) {
+        return create(story, false);
+    }
+
+    // anyway: create a task again although an earlier create may have worked (--create-anyway, after a person checked Jira).
+    public int create(String story, boolean anyway) {
         Approvals.Route route = w.approvals.route(story);
         if (!route.note().isEmpty()) w.console.err(route.note());
         if (route.onePage()) w.console.out(story + " is a " + route.type() + ": it takes the one-page route (gates.onePage), so no test design is needed.");
@@ -154,23 +161,28 @@ public final class Tasks {
         state.put("lld", Store.map("key", lld.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
         state.put("route", route.onePage() ? "one-page" : "full");
         state.put("qaScenarios", route.onePage() ? List.of() : qaScenarios(story));
-        Map<String, String> existing = new LinkedHashMap<>();
         boolean subtasks = Ctx.cfg.bool("delivery.createSubtasks", true);
+        Map<String, String> keys = new LinkedHashMap<>();
+        Set<String> created = Set.of();
         if (subtasks) {
-            for (IssueTracker.Issue i : w.issues.children(story)) {
-                Matcher m = Pattern.compile("^\\[(T[0-9A-Za-z_-]+)\\]").matcher(i.summary());
-                if (m.find()) existing.put(m.group(1), i.key());
+            List<Children.Plan> plans = new ArrayList<>();
+            for (Map<String, Object> t : tasks) {
+                String id = Work.str(t.get("id"));
+                plans.add(new Children.Plan(id, "[" + id + "] " + t.get("title"), description(story, t, page), recorded(state, id)));
             }
+            Children.Result r = Children.ensure(w, story, TAG, plans, state, anyway, p -> {
+                String key = w.issues.createSubtask(story, p.summary(), p.description());
+                w.console.out("Created " + key + " " + p.summary());
+                return key;
+            });
+            if (r == null) return 1;
+            keys = r.keys();
+            created = r.created();
         }
         for (Map<String, Object> t : tasks) {
             String id = Work.str(t.get("id"));
-            String key = subtasks ? existing.get(id) : story + "/" + id;
-            if (key == null) {
-                key = w.issues.createSubtask(story, "[" + id + "] " + t.get("title"), description(story, t, page));
-                w.console.out("Created " + key + " [" + id + "] " + t.get("title"));
-            } else {
-                w.console.out("Exists  " + key + " [" + id + "] " + t.get("title"));
-            }
+            String key = subtasks ? keys.get(id) : story + "/" + id;
+            if (!created.contains(id)) w.console.out("Exists  " + key + " [" + id + "] " + t.get("title"));
             Map<String, Object> ts = Work.taskState(state, key);
             ts.put("id", id);
             ts.put("title", t.get("title"));
@@ -184,6 +196,14 @@ public final class Tasks {
         Work.setCurrent(story, "");
         w.console.out("\n" + tasks.size() + " task(s) for " + story + " from LLD v" + page.version() + (lane.isEmpty() ? "" : ", lane " + lane) + ". Start one with: java .agent/Sdlc.java task start <TASK-KEY>");
         return 0;
+    }
+
+    // The Jira key an earlier run kept for this id; a local id (STORY/T1, delivery.createSubtasks: false) is none.
+    private static String recorded(Map<String, Object> state, String id) {
+        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
+            if (Work.isKey(e.getKey()) && id.equals(Json.map(e.getValue()).get("id"))) return e.getKey();
+        }
+        return "";
     }
 
     private static String description(String story, Map<String, Object> t, Wiki.Page lld) {

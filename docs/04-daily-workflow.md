@@ -126,7 +126,26 @@ sdlc tasks create PAY-9
 # Created PAY-11 [T2] Refund service
 ```
 
-Running it again finds the existing sub-tasks instead of creating new ones.
+Running it again finds the existing sub-tasks instead of creating new ones. It reads every page
+of the story's children before it creates any, and creates nothing when a read fails. Two
+children whose summaries start with the same `[T1]` stop the whole command, naming both keys
+and their statuses, unless an earlier run of this workspace recorded one of them. A key this
+workspace recorded is looked up in Jira directly when the search does not list it yet, and is
+used whenever Jira confirms it, also with `--create-anyway`. Before each create it notes the
+attempt in `.sdlc/<STORY>/state.json`, and drops the note when Jira refuses the create with an
+error that says nothing was made (a 4xx other than 408 and 429): the next run then simply creates
+it. When the create got no answer (a timeout, 408, 429 or a 5xx), the next run creates that task
+only after you checked the story's children in Jira and run
+`sdlc tasks create PAY-9 --create-anyway`, since Jira's search can lag behind a create that worked.
+
+Two workspaces can still create the same task at the same moment: no lock covers two machines.
+After creating, each reads the children again. What is guaranteed: every run that sees two
+children with one `[T1]` prints the same `CONFLICT` line, which names the lower issue number to
+keep and the other for a person to close. A run that has just created the task takes the lower
+number at once; on a later run, a workspace that recorded the higher key keeps using it, since
+its task's progress is recorded under it, and says so. When Jira's search lags at the moment of
+that second read, the conflict shows on the next run of `tasks create`, not at once.
+`stories create EPIC` works the same way for the stories of an epic.
 
 **Per task:** `sdlc task start PAY-10` checks the LLD is still the approved version, refuses a
 task whose `dependsOn` is not started yet (not approved yet with `loops.review.each: task`),

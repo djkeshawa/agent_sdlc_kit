@@ -16,10 +16,24 @@ import sdlc.util.Json;
 import sdlc.workflow.IssueTracker;
 
 public final class Jira implements IssueTracker {
+    // A search reads pages of at most PAGE issues, and at most MOST_PAGES of them: a server that never says "last" cannot keep it reading.
+    private static final int PAGE = 200, MOST_PAGES = 50, MOST_CHILDREN = 1000;
+
+    // What a call to Jira answers. The self tests give their own in place of HTTP.
+    public interface Transport {
+        Object call(String method, String path, Object body);
+    }
+
     private final Config cfg;
+    private final Transport transport;
 
     public Jira(Config cfg) {
+        this(cfg, null);
+    }
+
+    public Jira(Config cfg, Transport transport) {
         this.cfg = cfg;
+        this.transport = transport;
     }
 
     private String base() {
@@ -35,7 +49,7 @@ public final class Jira implements IssueTracker {
     }
 
     private Object call(String method, String path, Object body) {
-        return Http.json(method, base() + path, auth(), body);
+        return transport != null ? transport.call(method, path, body) : Http.json(method, base() + path, auth(), body);
     }
 
     private Map<String, Object> issue(String key, String fields) {
@@ -211,19 +225,67 @@ public final class Jira implements IssueTracker {
 
     @Override
     public List<Issue> search(String jql, int max) {
-        Map<String, Object> body = Store.map("jql", jql, "maxResults", max, "fields", List.of("summary", "status", "issuetype", "assignee", "parent"));
-        Object r = cfg.cloud() ? call("POST", "/rest/api/3/search/jql", body) : call("POST", "/rest/api/2/search", body);
-        List<Issue> out = new ArrayList<>();
-        for (Object o : Json.list(Json.at(r, "issues"))) {
-            out.add(new Issue(Json.str(o, "key"), Json.str(o, "fields.summary"), Json.str(o, "fields.status.name"), Json.str(o, "fields.issuetype.name")));
+        return search(jql, max, false);
+    }
+
+    // Page after page: Cloud answers nextPageToken and isLast, Server and Data Center startAt and total. whole: every issue or a throw,
+    // since a part read as the whole makes a second child of what is on a page not read.
+    private List<Issue> search(String jql, int max, boolean whole) {
+        Map<String, Issue> out = new LinkedHashMap<>();
+        String token = "";
+        int read = 0;
+        for (int pages = 0; pages < MOST_PAGES && out.size() < max; pages++) {
+            int asked = Math.min(PAGE, max - out.size());
+            Map<String, Object> body = Store.map("jql", jql, "maxResults", asked, "fields", List.of("summary", "status", "issuetype", "assignee", "parent"));
+            if (cfg.cloud() && !token.isEmpty()) body.put("nextPageToken", token);
+            if (!cfg.cloud()) body.put("startAt", read);
+            Object r = cfg.cloud() ? call("POST", "/rest/api/3/search/jql", body) : call("POST", "/rest/api/2/search", body);
+            List<Object> issues = Json.list(Json.at(r, "issues"));
+            read += issues.size();
+            for (Object o : issues) {
+                out.putIfAbsent(Json.str(o, "key"), new Issue(Json.str(o, "key"), Json.str(o, "fields.summary"), Json.str(o, "fields.status.name"),
+                        Json.str(o, "fields.issuetype.name"), Json.str(o, "fields.parent.key")));
+            }
+            boolean last;
+            if (cfg.cloud()) {
+                token = Json.str(r, "nextPageToken");
+                Object isLast = Json.at(r, "isLast");
+                if (token.isEmpty() && Boolean.FALSE.equals(isLast)) break;
+                last = Boolean.TRUE.equals(isLast) || token.isEmpty();
+            } else {
+                Object total = Json.at(r, "total");
+                // Without total only an empty page is the last: a server may cap a page below what was asked.
+                last = issues.isEmpty() || total instanceof Number n && read >= n.intValue();
+            }
+            if (last) return new ArrayList<>(out.values());
         }
-        return out;
+        if (whole) {
+            throw new Http.ApiException(0, "Jira gave " + out.size() + " issues for '" + jql + "' and did not say it gave them all (the tool reads at most "
+                    + Math.min(max, PAGE * MOST_PAGES) + "). Nothing is decided on a part of them.");
+        }
+        return new ArrayList<>(out.values());
     }
 
     @Override
     public List<Issue> children(String parent) {
         java.util.regex.Matcher cf = java.util.regex.Pattern.compile("customfield_(\\d+)").matcher(cfg.str("jira.epicLinkField"));
-        return search("parent = " + parent + (cf.matches() ? " OR cf[" + cf.group(1) + "] = " + parent : ""), 200);
+        return search("parent = " + parent + (cf.matches() ? " OR cf[" + cf.group(1) + "] = " + parent : ""), MOST_CHILDREN, true);
+    }
+
+    @Override
+    public Issue find(String key) {
+        String epicField = cfg.str("jira.epicLinkField");
+        Map<String, Object> i;
+        try {
+            i = issue(key, "summary,status,issuetype,parent" + (epicField.isBlank() ? "" : "," + epicField));
+        } catch (Http.ApiException e) {
+            if (e.status == 404) return null;
+            throw e;
+        }
+        String parent = Json.str(i, "fields.parent.key");
+        if (parent.isBlank() && !epicField.isBlank()) parent = Json.str(i, "fields." + epicField);
+        return new Issue(Json.str(i, "key").isBlank() ? key : Json.str(i, "key"), Json.str(i, "fields.summary"), Json.str(i, "fields.status.name"),
+                Json.str(i, "fields.issuetype.name"), parent);
     }
 
     @Override

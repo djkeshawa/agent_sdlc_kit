@@ -63,4 +63,12 @@
 # Six isolation checks exercise sampling, missing evidence and separate edits (5518 not as root).
 # Four isolation checks cover aligned, reordered, repeated and commented definitions (5522 not as root).
 # Nine offline example checks and two linked review checks (5533 not as root).
-5530
+# 2026-12-19: 38 of tasks create and stories create making no second Jira child (every page read, an id with two
+# children refused, a recorded key looked up, a create with no answer not sent again, the lowest number after a race): 5571
+# not as root, so the floor is 5568.
+# Then 10 of the second round (a confirmed key kept with --create-anyway, the mark dropped after a 4xx, the same CONFLICT
+# line on a later run, a page short of what was asked with no total, a recorded key whose summary lost its tag): 5581 not as
+# root, so the floor is 5578.
+# Then 3 that the set-up runs of those checks stop as they must (SpotBugs on Java 17 saw their result ignored): 5584 not as
+# root, so the floor is 5581.
+5581

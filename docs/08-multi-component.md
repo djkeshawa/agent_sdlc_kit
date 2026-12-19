@@ -166,7 +166,7 @@ and stops; the architect changes the solution.
 | --- | --- |
 | `docs publish <EPIC> solution --file <draft.md>` | validates the block, publishes, asks for approval on the epic |
 | `approval line\|check <EPIC> solution` | the approval line / whether it is approved |
-| `stories create <EPIC>` | refused until approved; idempotent; comments on stories whose slice changed |
+| `stories create <EPIC> [--create-anyway]` | refused until approved; idempotent; comments on stories whose slice changed; reads every child before it creates, as `tasks create` does ([daily workflow](04-daily-workflow.md#3-developer-deliver-the-story)) |
 | `feature status <EPIC>` | exit 0 only when the solution and every component LLD are approved and current |
 | `classify <KEY>` | lowest lane and why |
 

@@ -1,11 +1,11 @@
 package sdlc.workflow;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
@@ -24,6 +24,11 @@ public final class Stories {
     }
 
     public int create(String epic) {
+        return create(epic, false);
+    }
+
+    // anyway: create a story again although an earlier create may have worked (--create-anyway, after a person checked Jira).
+    public int create(String epic, boolean anyway) {
         if (!w.approvals.gate(epic, "solution")) return 1;
         Docs.Doc d = w.docs.own(epic, "solution");
         if (d == null) throw new UsageException("no solution design found for " + epic);
@@ -35,41 +40,45 @@ public final class Stories {
             w.console.err("The approved solution design has problems; fix the page, get it approved again:\n- " + String.join("\n- ", problems));
             return 1;
         }
-        Map<String, String> existing = new LinkedHashMap<>();
-        for (IssueTracker.Issue i : w.issues.children(epic)) {
-            Matcher m = PREFIX.matcher(i.summary());
-            if (m.find()) existing.put(m.group(1), i.key());
-        }
         Map<String, Object> state = Work.state(epic);
         Map<String, Object> stories = Json.obj(state.computeIfAbsent("stories", k -> new LinkedHashMap<String, Object>()));
         String type = Ctx.cfg.str("jira.issueTypes.story", "Story");
         Set<String> names = new LinkedHashSet<>(s.order);
         names.addAll(s.components.keySet());
-        int created = 0, changed = 0;
+        List<Children.Plan> plans = new ArrayList<>();
+        for (String name : names) {
+            String hash = s.sliceHash(name);
+            plans.add(new Children.Plan(name, summary(s.components.get(name)), description(s, name, hash, page), Work.str(Json.map(stories.get(name)).get("key"))));
+        }
+        Children.Result r = Children.ensure(w, epic, PREFIX, plans, state, anyway, p -> {
+            String key = w.issues.createChild(epic, type, p.summary(), p.description());
+            w.console.out("Created " + key + " [" + p.id() + "] slice " + s.sliceHash(p.id()));
+            return key;
+        });
+        if (r == null) return 1;
+        int changed = 0;
         for (String name : names) {
             Solution.Component c = s.components.get(name);
             String hash = s.sliceHash(name);
-            String key = existing.get(name);
+            String key = r.keys().get(name);
             Map<String, Object> rec = Json.obj(stories.computeIfAbsent(name, k -> new LinkedHashMap<String, Object>()));
-            if (key == null) {
-                key = w.issues.createChild(epic, type, summary(c), description(s, name, hash, page));
-                w.console.out("Created " + key + " [" + name + "] slice " + hash);
-                created++;
-            } else if (!rec.isEmpty() && !hash.equals(rec.get("slice"))) {
+            boolean made = r.created().contains(name);
+            if (!made && !rec.isEmpty() && !hash.equals(rec.get("slice"))) {
                 w.issues.comment(key, Approvals.BOT_MARK + " Solution design v" + page.version() + " changed this story's slice (" + rec.get("slice") + " -> " + hash + "). "
                         + "Its LLD must be updated (solutionSlice: " + hash + ") and approved again before more tasks start.\n{noformat}" + s.slice(name) + "{noformat}", false);
                 w.console.out("Changed " + key + " [" + name + "] slice " + rec.get("slice") + " -> " + hash + " (commented: LLD must be re-approved)");
                 changed++;
-            } else {
+            } else if (!made) {
                 w.console.out("Exists  " + key + " [" + name + "] slice " + hash);
             }
             rec.put("key", key);
             rec.put("slice", hash);
             rec.put("role", c.role());
         }
-        for (Map.Entry<String, String> e : existing.entrySet()) {
+        int created = r.created().size();
+        for (Map.Entry<String, List<IssueTracker.Issue>> e : r.tagged().entrySet()) {
             if (s.components.containsKey(e.getKey())) continue;
-            w.console.err("Note: " + e.getValue() + " [" + e.getKey() + "] is no longer in the solution design. A human decides whether to close it.");
+            for (IssueTracker.Issue i : e.getValue()) w.console.err("Note: " + i.key() + " [" + e.getKey() + "] is no longer in the solution design. A human decides whether to close it.");
         }
         state.put("solution", Store.map("id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
         Work.save(epic, state);

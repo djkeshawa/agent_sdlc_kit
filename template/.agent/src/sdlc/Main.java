@@ -86,6 +86,7 @@ public final class Main {
             approval line|check <KEY> test-design|lld|solution
             mindmap --file <test-design.md> [--out mindmap.png]
             tasks create|list <STORY>            Jira sub-tasks from the approved LLD's work breakdown
+              --create-anyway                   create again after a create that got no answer, once a person checked Jira
             task start <TASK> | task finish      scope edits to the task, move Jira
             verify | trace [<STORY>] | check-pr [--title "..."] [--story KEY]
             review record <TASK|STORY> --file <report> | qa record [<STORY>] --file <report>
@@ -116,6 +117,7 @@ public final class Main {
             catalog cochange <EPIC>... [--min 2] components that changed together per epic (gh); hidden coupling
             catalog import-traces --file <json>  service calls seen by tracing (Jaeger dependencies or [{from,to,calls}])
             stories create <EPIC>                one Jira story per component of the approved solution design
+              --create-anyway                   create again after a create that got no answer, once a person checked Jira
             feature status <EPIC>                solution approval, stories, LLDs and slices of a cross-component feature
             classify <KEY>                       lowest delivery lane the facts allow (lanes.enabled)
             tests lock <STORY> [--paths g1,g2]   QE: lock acceptance tests (drafts/acceptance and/or paths) | tests status [<STORY>]
@@ -274,7 +276,7 @@ public final class Main {
             case "approval" -> w.approvals.cli(c1, need(a, 2, "KEY"), Approvals.fromCli(need(a, 3, "test-design|lld|solution")));
             case "mindmap" -> MindMap.cli(file(opt), Path.of(opt.getOrDefault("out", file(opt).resolveSibling("mindmap.png").toString())));
             case "repos" -> c1.equals("sync") ? Repos.sync() : refuse("repos sync");
-            case "tasks" -> c1.equals("create") ? w.tasks.create(need(a, 2, "STORY")) : w.tasks.list(pos(a, 2));
+            case "tasks" -> c1.equals("create") ? w.tasks.create(need(a, 2, "STORY"), opt.containsKey("create-anyway")) : w.tasks.list(pos(a, 2));
             case "task" -> switch (c1) {
                 case "start" -> w.tasks.start(need(a, 2, "TASK"));
                 case "finish" -> w.tasks.finish();
@@ -300,7 +302,7 @@ public final class Main {
                 case "import-traces" -> CoChange.importTraces(file(opt));
                 default -> usage();
             };
-            case "stories" -> c1.equals("create") ? w.stories.create(need(a, 2, "EPIC")) : usage();
+            case "stories" -> c1.equals("create") ? w.stories.create(need(a, 2, "EPIC"), opt.containsKey("create-anyway")) : usage();
             case "feature" -> c1.equals("status") ? w.feature.status(need(a, 2, "EPIC")) : usage();
             case "classify" -> Lanes.classify(w, need(a, 1, "KEY"));
             case "tests" -> c1.equals("lock") ? TestLocks.lock(need(a, 2, "STORY"), opt.getOrDefault("paths", "")) : TestLocks.status(pos(a, 2));
