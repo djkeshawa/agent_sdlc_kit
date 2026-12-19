@@ -161,6 +161,24 @@ check("one Jira story per component under the epic", code == 0 and set(stories) 
 PAY_STORY = stories.get("payments-service", "PAY-0")
 code, out = sdlc("stories", "create", "PAY-10")
 check("stories create again creates nothing", code == 0 and "0 created" in out, out)
+# --create-anyway from the command line: a create of the orders story that got no answer, while the search does not list it
+epic_file = PROJ / ".sdlc/PAY-10/state.json"
+saved_epic = epic_file.read_text()
+lost = json.loads(saved_epic)
+lost["stories"].pop("orders-service")
+lost["creating"] = {"orders-service": ""}
+epic_file.write_text(json.dumps(lost))
+admin("/__admin/hide", {"keys": [stories.get("orders-service", "PAY-0")]})
+code, out = sdlc("stories", "create", "PAY-10")
+check("stories create after a create that got no answer refuses, and names --create-anyway", code == 1 and "got no answer from Jira" in out and "--create-anyway" in out, out)
+code, out = sdlc("stories", "create", "PAY-10", "--create-anyway")
+extra = [k for k, v in state()["issues"].items() if v.get("parent") == "PAY-10" and v["summary"].startswith("[") and k not in stories.values()]
+check("stories create --create-anyway creates the orders story again, and nothing else", code == 0 and "1 created" in out and len(extra) == 1
+      and state()["issues"][extra[0]]["summary"].startswith("[orders-service]"), out)
+admin("/__admin/hide", {"keys": []})
+for k in extra:
+    admin("/__admin/drop", {"key": k})
+epic_file.write_text(saved_epic)
 code, out = sdlc("docs", "pull", PAY_STORY)
 slice_file = PROJ / (".sdlc/%s/sources/solution-slice.md" % PAY_STORY)
 check("docs pull of the component story writes its solution slice", code == 0 and slice_file.exists() and "solutionSlice:" in slice_file.read_text(), out)

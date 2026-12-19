@@ -66,4 +66,7 @@
 # 2026-12-19: 38 of tasks create and stories create making no second Jira child (every page read, an id with two
 # children refused, a recorded key looked up, a create with no answer not sent again, the lowest number after a race): 5571
 # not as root, so the floor is 5568.
-5568
+# Then 10 of the second round (a confirmed key kept with --create-anyway, the mark dropped after a 4xx, the same CONFLICT
+# line on a later run, a page short of what was asked with no total, a recorded key whose summary lost its tag): 5581 not as
+# root, so the floor is 5578.
+5578

@@ -254,7 +254,8 @@ public final class Jira implements IssueTracker {
                 last = Boolean.TRUE.equals(isLast) || token.isEmpty();
             } else {
                 Object total = Json.at(r, "total");
-                last = issues.isEmpty() || (total instanceof Number n ? read >= n.intValue() : issues.size() < asked);
+                // Without total only an empty page is the last: a server may cap a page below what was asked.
+                last = issues.isEmpty() || total instanceof Number n && read >= n.intValue();
             }
             if (last) return new ArrayList<>(out.values());
         }

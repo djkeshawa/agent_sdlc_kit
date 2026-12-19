@@ -57,7 +57,7 @@ final class ChildrenTests {
         final List<Map<String, Object>> issues = new ArrayList<>();
         final List<Map<String, Object>> searches = new ArrayList<>();
         int posts, pageSize = Integer.MAX_VALUE, failPage = -1;
-        boolean endless, noToken;
+        boolean endless, noToken, noTotal;
         final Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
 
         void add(String key, String parent, String summary, String status) {
@@ -85,6 +85,7 @@ final class ChildrenTests {
                 List<Map<String, Object>> page = endless ? issues.subList(0, Math.min(size, issues.size()))
                         : issues.subList(Math.min(start, issues.size()), Math.min(start + size, issues.size()));
                 boolean more = endless || start + size < issues.size();
+                if (!cloud && noTotal) return Store.map("issues", new ArrayList<>(page), "startAt", start);
                 if (!cloud) return Store.map("issues", new ArrayList<>(page), "startAt", start, "total", endless ? Integer.MAX_VALUE : issues.size());
                 Map<String, Object> r = Store.map("issues", new ArrayList<>(page), "isLast", !more);
                 if (more && !noToken) r.put("nextPageToken", String.valueOf(start + size));
@@ -138,6 +139,13 @@ final class ChildrenTests {
             check("paging, " + deployment + ": an issue that a moved page gives twice is one child", j2.children("PROJ-1").stream().map(IssueTracker.Issue::key).toList()
                     .equals(List.of("PROJ-101", "PROJ-102")));
         }
+        Site capped = new Site();
+        for (int i = 0; i < 201; i++) capped.add("PROJ-" + (500 + i), "PROJ-1", "Other task " + i, "To Do");
+        capped.pageSize = 50;
+        capped.noTotal = true;
+        Jira noTotal = new Jira(Config.parse(RULES.replace("projectKeys: [PROJ]", "projectKeys: [PROJ]\n  deployment: server")), capped);
+        check("paging, server: with no total, a page shorter than asked (a server that caps at 50) is not taken as the last; an empty page is",
+                noTotal.children("PROJ-1").size() == 201 && capped.searches.size() == 6);
         Site broken = new Site();
         for (int i = 0; i < 3; i++) broken.add("PROJ-" + (500 + i), "PROJ-1", "Other task " + i, "To Do");
         broken.pageSize = 2;
@@ -200,7 +208,8 @@ final class ChildrenTests {
         said.err.clear();
         check("ambiguous: with PROJ-90 recorded for T1 by an earlier run, it is kept and only T2 is created", w.tasks.create("PROJ-220") == 0 && tracker.posts == 1
                 && Work.tasks(Work.state("PROJ-220")).keySet().equals(java.util.Set.of("PROJ-90", tracker.created.get(2).key()))
-                && err().contains("Note: [T1] has 2 children of PROJ-220") && err().contains("keeps PROJ-90"));
+                && err().contains("CONFLICT: [T1] has 2 children of PROJ-220: PROJ-90 (To Do), PROJ-95 (Done). Keep PROJ-90, the lowest number")
+                && !err().contains("keeps using"));
         tracker.childrenRead = ChildrenTests::reversed;
         check("ambiguous: with the key recorded, either order keeps it", w.tasks.create("PROJ-220") == 0 && tracker.posts == 1 && Work.tasks(Work.state("PROJ-220")).containsKey("PROJ-90"));
     }
@@ -214,6 +223,11 @@ final class ChildrenTests {
         tracker.childrenRead = l -> List.of();
         check("recorded: a recorded key the search does not list yet, but Jira has under the story with the tag, is used and nothing is created",
                 w.tasks.create("PROJ-230") == 0 && tracker.posts == 0 && Work.tasks(Work.state("PROJ-230")).keySet().equals(java.util.Set.of("PROJ-91")));
+        tracker.created.set(0, new IssueTracker.Issue("PROJ-91", "Part 1 (renamed)", "To Do", "Sub-task", "PROJ-230"));
+        said.err.clear();
+        check("recorded: a recorded key under the story whose summary no longer starts with [T1] is refused, and nothing is created",
+                w.tasks.create("PROJ-230") == 1 && tracker.posts == 0 && err().contains("[T1] was created before as PROJ-91, which no longer starts with [T1]"));
+        tracker.created.set(0, new IssueTracker.Issue("PROJ-91", "[T1] Part 1", "To Do", "Sub-task", "PROJ-230"));
         tracker.parent.put("PROJ-91", "PROJ-999");
         said.err.clear();
         check("recorded: a recorded key now under another parent is refused, and nothing is created", w.tasks.create("PROJ-230") == 1 && tracker.posts == 0
@@ -263,6 +277,67 @@ final class ChildrenTests {
         tracker.childrenRead = l -> List.of();
         check("pending: a key that came back before the run stopped is looked up directly, not created again", w.tasks.create("PROJ-242") == 0 && tracker.posts == 0
                 && Work.tasks(Work.state("PROJ-242")).containsKey("PROJ-77"));
+        anywayKeepsConfirmed();
+        refusedCreate();
+    }
+
+    // T1 is created, T2's create gets a 502 and makes nothing; the search does not list T1 yet. --create-anyway, given for T2, creates
+    // T2 only: the key that came back for T1 is confirmed by Jira, so it is used whatever the flag says.
+    private static void anywayKeepsConfirmed() throws IOException {
+        start();
+        lld("PROJ-243", 2);
+        tracker.childrenRead = l -> List.of();
+        tracker.createFails = summary -> summary.startsWith("[T2]") ? new Http.ApiException(502, "502 at issue: Bad Gateway") : null;
+        failsRemote(() -> w.tasks.create("PROJ-243"));
+        check("anyway: after T1 was created and T2 got a 502, the state keeps T1's key and an open mark for T2",
+                Json.map(Work.state("PROJ-243").get("creating")).equals(Map.of("T1", "PROJ-101", "T2", "")) && tracker.created.size() == 1);
+        tracker.createFails = summary -> null;
+        said.err.clear();
+        check("anyway: the rerun refuses for T2 only, as T1's key is confirmed", w.tasks.create("PROJ-243") == 1 && tracker.created.size() == 1
+                && err().contains("began to create [T2]") && !err().contains("[T1]"));
+        said.out.clear();
+        check("anyway: --create-anyway creates T2 and no second T1", w.tasks.create("PROJ-243", true) == 0 && tracker.created.size() == 2
+                && tracker.created.stream().filter(i -> i.summary().startsWith("[T1]")).count() == 1 && !out().contains("Created PROJ-102 [T1]")
+                && Work.tasks(Work.state("PROJ-243")).keySet().equals(java.util.Set.of("PROJ-101", "PROJ-102")));
+    }
+
+    // Jira refused the create (400, 403): it made nothing, so the rerun creates without --create-anyway. A 429 may still have made it.
+    private static void refusedCreate() throws IOException {
+        start();
+        lld("PROJ-244", 1);
+        tracker.createFails = summary -> new Http.ApiException(400, "400 at issue: summary is too long");
+        check("refused: a create Jira answers with 400 stops the run", failsRemote(() -> w.tasks.create("PROJ-244")) && tracker.created.isEmpty());
+        check("refused: the 400 leaves no mark", !Json.map(Work.state("PROJ-244").get("creating")).containsKey("T1"));
+        tracker.createFails = summary -> null;
+        check("refused: the rerun creates the task, with no --create-anyway", w.tasks.create("PROJ-244") == 0 && tracker.created.size() == 1);
+        start();
+        lld("PROJ-245", 1);
+        tracker.childrenRead = l -> List.of();
+        tracker.createFails = summary -> new Http.ApiException(429, "429 at issue: Too Many Requests");
+        failsRemote(() -> w.tasks.create("PROJ-245"));
+        tracker.createFails = summary -> null;
+        check("refused: a 429 keeps the mark, and the rerun asks to check Jira", Json.map(Work.state("PROJ-245").get("creating")).containsKey("T1")
+                && w.tasks.create("PROJ-245") == 1 && tracker.created.isEmpty());
+    }
+
+    // The search lagged at the read after creating, so two workspaces kept different keys. A later run prints the same conflict in both,
+    // naming the lowest number to keep; neither switches keys, as the task's work is recorded under its own.
+    private static void laterConflict() throws IOException {
+        start();
+        lld("PROJ-252", 1);
+        tracker.add("PROJ-101", "PROJ-252", "[T1] Part 1", "To Do", "Sub-task");
+        tracker.add("PROJ-102", "PROJ-252", "[T1] Part 1", "To Do", "Sub-task");
+        record("PROJ-252", "PROJ-102", "T1");
+        said.err.clear();
+        boolean b = w.tasks.create("PROJ-252") == 0 && Work.tasks(Work.state("PROJ-252")).keySet().equals(java.util.Set.of("PROJ-102"));
+        String inB = said.err.get(0);
+        boolean keeps = err().contains("This workspace keeps using PROJ-102, under which its work on [T1] is recorded.");
+        Work.save("PROJ-252", Store.map("tasks", Store.map("PROJ-101", Store.map("id", "T1"))));
+        said.err.clear();
+        boolean a = w.tasks.create("PROJ-252") == 0 && Work.tasks(Work.state("PROJ-252")).keySet().equals(java.util.Set.of("PROJ-101"));
+        check("later conflict: each workspace keeps its own key, and both print the same CONFLICT line naming PROJ-101 to keep and PROJ-102 to close",
+                a && b && keeps && inB.equals(said.err.get(0)) && inB.startsWith("CONFLICT: [T1] has 2 children of PROJ-252: PROJ-101 (To Do), PROJ-102 (To Do). Keep PROJ-101")
+                        && inB.contains("a person closes PROJ-102 in Jira") && !err().contains("keeps using") && tracker.posts == 0);
     }
 
     // Two workspaces create [T1] in the same moment. Each reads the children again after creating and takes the lowest number.
@@ -273,15 +348,16 @@ final class ChildrenTests {
         said.err.clear();
         check("race: the workspace whose child has the higher number takes the other's, and prints the conflict naming the extra key",
                 w.tasks.create("PROJ-250") == 0 && tracker.posts == 1 && Work.tasks(Work.state("PROJ-250")).keySet().equals(java.util.Set.of("PROJ-50"))
-                        && err().contains("CONFLICT: [T1] has 2 children of PROJ-250 now") && err().contains("uses PROJ-50, the lowest number")
-                        && err().contains("A person closes PROJ-101 in Jira"));
+                        && err().contains("CONFLICT: [T1] has 2 children of PROJ-250: PROJ-101 (To Do), PROJ-50 (To Do). Keep PROJ-50, the lowest number")
+                        && err().contains("a person closes PROJ-101 in Jira"));
         start();
         lld("PROJ-251", 1);
         tracker.afterCreate = key -> tracker.add("PROJ-900", "PROJ-251", "[T1] Part 1", "To Do", "Sub-task");
         said.err.clear();
         check("race: the workspace whose child has the lower number keeps it, and prints the same conflict",
                 w.tasks.create("PROJ-251") == 0 && Work.tasks(Work.state("PROJ-251")).keySet().equals(java.util.Set.of("PROJ-101"))
-                        && err().contains("uses PROJ-101, the lowest number") && err().contains("A person closes PROJ-900 in Jira"));
+                        && err().contains("Keep PROJ-101, the lowest number") && err().contains("a person closes PROJ-900 in Jira"));
+        laterConflict();
     }
 
     // delivery.createSubtasks: false keeps local task ids and reads nothing of Jira's children.

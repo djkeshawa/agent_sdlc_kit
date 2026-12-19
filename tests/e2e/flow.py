@@ -374,6 +374,26 @@ st = state()
 subs = sorted(k for k, v in st["issues"].items() if v["type"] == "Sub-task")
 check("tasks create: Jira sub-tasks from the LLD", code == 0 and subs == ["PAY-101", "PAY-102"], out + str(subs))
 T1, T2 = "PAY-101", "PAY-102"
+# --create-anyway from the command line: a create of T2 that got no answer, while the search does not list it
+state_file = PROJ / ".sdlc/PAY-100/state.json"
+saved_state = state_file.read_text()
+lost = json.loads(saved_state)
+lost["tasks"].pop(T2)
+lost["creating"] = {"T2": ""}
+state_file.write_text(json.dumps(lost))
+admin("/__admin/hide", {"keys": [T2]})
+code, out = sdlc("tasks", "create", "PAY-100")
+extra = [k for k, v in state()["issues"].items() if v.get("parent") == "PAY-100" and k not in (T1, T2)]
+check("tasks create after a create that got no answer refuses, and names --create-anyway", code == 1 and "got no answer from Jira" in out
+      and "--create-anyway" in out and not extra, out)
+code, out = sdlc("tasks", "create", "PAY-100", "--create-anyway")
+extra = [k for k, v in state()["issues"].items() if v.get("parent") == "PAY-100" and k not in (T1, T2)]
+check("tasks create --create-anyway creates T2 again, and no second T1", code == 0 and len(extra) == 1 and state()["issues"][extra[0]]["summary"].startswith("[T2]")
+      and ("Exists  %s [T1]" % T1) in out, out)
+admin("/__admin/hide", {"keys": []})
+for k in extra:
+    admin("/__admin/drop", {"key": k})
+state_file.write_text(saved_state)
 
 code, out = sdlc("task", "start", T2)
 check("task start refused while its dependency is not approved", code != 0, out)

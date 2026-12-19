@@ -75,8 +75,13 @@ final class Fakes {
             return createChild(p, "Sub-task", summary, description);
         }
 
+        // Before each create: a test returns the error of a create that Jira refused or that made nothing; null creates.
+        java.util.function.Function<String, RuntimeException> createFails = summary -> null;
+
         public String createChild(String p, String type, String summary, String description) {
             posts++;
+            RuntimeException refused = createFails.apply(summary);
+            if (refused != null) throw refused;
             String key = add("PROJ-" + (101 + created.size()), p, summary, "To Do", type);
             descriptions.put(key, description);
             afterCreate.accept(key);
