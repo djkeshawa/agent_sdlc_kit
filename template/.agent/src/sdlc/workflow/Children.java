@@ -58,12 +58,12 @@ final class Children {
                     make.add(p);
                 } else {
                     problems.add("[" + p.id() + "] was created before as " + recorded + ", which " + (i == null ? "Jira does not have"
-                            : !parent.equals(i.parent()) ? "is not a child of " + parent : "no longer starts with [" + p.id() + "]") + ". Check the children of " + parent
-                            + " in Jira; to create [" + p.id() + "] again, run again with --create-anyway.");
+                            : !parent.equals(i.parent()) ? "is not a child of " + parent : "no longer starts with [" + p.id() + "]") + ". A person checks the children of " + parent
+                            + " in Jira; if [" + p.id() + "] is not there, the person runs again with --create-anyway.");
                 }
             } else if (creating.containsKey(p.id()) && !anyway) {
                 problems.add("An earlier run began to create [" + p.id() + "] and got no answer from Jira: it may have been created, and Jira's search can lag behind."
-                        + " Check the children of " + parent + " in Jira and run again; if [" + p.id() + "] is not there, run again with --create-anyway.");
+                        + " A person checks the children of " + parent + " in Jira: if [" + p.id() + "] is there, run again later; if not, the person runs again with --create-anyway.");
             } else {
                 make.add(p);
             }
@@ -111,7 +111,7 @@ final class Children {
         List<String> others = all.stream().map(IssueTracker.Issue::key).filter(k -> !k.equals(keep)).toList();
         return "CONFLICT: [" + id + "] has " + all.size() + " children of " + parent + ": " + shown(all) + ". Keep " + keep + ", the lowest number, as every workspace"
                 + " does: a person closes " + String.join(", ", others) + " in Jira and takes [" + id + "] out of " + (others.size() == 1 ? "its summary" : "their summaries")
-                + " (if " + keep + " is not this one, take [" + id + "] out of its summary instead).";
+                + " (if " + keep + " is not the task, for example an old issue, take [" + id + "] out of " + keep + "'s summary instead).";
     }
 
     private static IssueTracker.Issue lowest(List<IssueTracker.Issue> all) {

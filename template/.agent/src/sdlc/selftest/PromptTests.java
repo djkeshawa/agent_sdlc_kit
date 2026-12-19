@@ -106,6 +106,12 @@ final class PromptTests {
                     "(and `test-design`, if it was published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval."),
             List.of(".github/agents/orchestrator.agent.md", "tasks create refuses an unapproved test design while its gate is required",
                     "`java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required,"),
+            List.of(".github/agents/orchestrator.agent.md", "tasks create's refusal or CONFLICT line stops the run, with no --create-anyway and no issue closed",
+                    "Whenever `tasks create` answers `Nothing created under` or prints a line starting `CONFLICT:`, stop and report its answer as it is:"
+                            + " never pass `--create-anyway`, and close or transition no issue."),
+            List.of("AGENTS.md", "tasks create's refusal or CONFLICT line stops the session, with no --create-anyway and no issue closed",
+                    "If `tasks create` answers `Nothing created under` or prints a line starting `CONFLICT:`, stop and report its answer as it is:"
+                            + " never pass `--create-anyway`, and close or transition no issue."),
             List.of(".github/agents/analyst.agent.md", "the analyst makes its own branch on a protected one",
                     "On a protected branch (`git.protectedBranches` in .agent/sdlc.yml) first make a branch from the base (`delivery.baseBranch`): `git fetch origin`,"
                             + " then `git switch -c chore/<KEY>-project-profile origin/<base>`"),

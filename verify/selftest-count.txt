@@ -71,4 +71,6 @@
 # root, so the floor is 5578.
 # Then 3 that the set-up runs of those checks stop as they must (SpotBugs on Java 17 saw their result ignored): 5584 not as
 # root, so the floor is 5581.
-5581
+# Then 2 that the orchestrator and AGENTS.md stop at a refusal or CONFLICT line of tasks create, with no --create-anyway:
+# 5586 not as root, so the floor is 5583.
+5583
