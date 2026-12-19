@@ -1,0 +1,27 @@
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+final class Timing {
+    public static void main(String[] ignored) throws IOException {
+        var reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        String line;
+        while ((line = reader.readLine()) != null) {
+            Object[] a = Behavior.input(line), before = Behavior.input(line);
+            Object initial = @CALL@;
+            Object control = initial instanceof int[] ids ? ids.clone() : ((String[]) initial).clone();
+            System.out.println("::" + Behavior.encode(control));
+            if (!Arrays.deepEquals(a, before)) throw new AssertionError("input changed");
+            long[] times = new long[11];
+            for (int i = -5; i < times.length; i++) {
+                long start = System.nanoTime();
+                Object result = @CALL@;
+                long elapsed = System.nanoTime() - start;
+                if (!Objects.deepEquals(control, result) || !Arrays.deepEquals(a, before))
+                    throw new AssertionError("result or input changed");
+                if (i >= 0) times[i] = elapsed;
+            }
+            System.out.println(Arrays.toString(times));
+        }
+    }
+}

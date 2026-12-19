@@ -1,0 +1,13 @@
+task,language,reviewer,calls,primary,additional
+dispatch,java,owner,3,cardinality forbidden greedy rounded ties unmatched write,saturate backward
+dispatch,js,owner,3,cardinality forbidden greedy rounded ties unmatched write,saturate backward
+dispatch,java,selected,4,cardinality forbidden greedy narrow rounded ties unmatched write,saturate backward
+dispatch,js,selected,4,cardinality forbidden greedy narrow rounded ties unmatched write,saturate backward
+frames,java,owner,3,bom boundary embedded leading precedence replace resync truncated write,segmentUtf8 emptyStop
+frames,js,owner,3,bom boundary embedded leading precedence replace resync truncated write,segmentUtf8 emptyStop
+frames,java,selected,3,bom boundary embedded leading precedence replace resync truncated write,segmentUtf8 emptyStop
+frames,js,selected,3,bom boundary embedded leading precedence replace resync truncated write,segmentUtf8 emptyStop
+leases,java,owner,3,basket conflict late lazy partial purchase retry write,batched order
+leases,js,owner,3,basket conflict late lazy partial purchase retry write,batched order
+leases,java,selected,3,basket conflict late lazy partial purchase retry write,batched order
+leases,js,selected,3,basket conflict late lazy partial purchase retry write,batched order
