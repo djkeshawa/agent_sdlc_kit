@@ -231,7 +231,8 @@ final class ChildrenTests {
         tracker.parent.put("PROJ-91", "PROJ-999");
         said.err.clear();
         check("recorded: a recorded key now under another parent is refused, and nothing is created", w.tasks.create("PROJ-230") == 1 && tracker.posts == 0
-                && err().contains("[T1] was created before as PROJ-91, which is not a child of PROJ-230") && err().contains("--create-anyway"));
+                && err().contains("[T1] was created before as PROJ-91, which is not a child of PROJ-230")
+                && err().contains("A person checks the children of PROJ-230 in Jira; if [T1] is not there, the person runs again with --create-anyway."));
         Work.save("PROJ-230", Store.map("tasks", Store.map("PROJ-404", Store.map("id", "T1"))));
         said.err.clear();
         check("recorded: a recorded key Jira does not have is refused, and nothing is created", w.tasks.create("PROJ-230") == 1 && tracker.posts == 0
@@ -252,9 +253,9 @@ final class ChildrenTests {
         check("pending: the attempt is kept in the state, with no key", creating.equals(Map.of("T1", "")));
         tracker.afterCreate = key -> { };
         said.err.clear();
-        check("pending: the rerun while the search does not show it creates nothing, and says to check Jira and how to create anyway",
+        check("pending: the rerun while the search does not show it creates nothing, and says a person checks Jira and creates anyway",
                 w.tasks.create("PROJ-240") == 1 && tracker.posts == 1 && err().contains("An earlier run began to create [T1] and got no answer from Jira: it may have been created")
-                        && err().contains("Check the children of PROJ-240 in Jira") && err().contains("--create-anyway"));
+                        && err().contains("A person checks the children of PROJ-240 in Jira: if [T1] is there, run again later; if not, the person runs again with --create-anyway."));
         tracker.childrenRead = l -> l;
         said.out.clear();
         check("pending: once the search shows it, the rerun takes it, creates only T2, and forgets the attempt", w.tasks.create("PROJ-240") == 0 && tracker.posts == 2
@@ -349,7 +350,8 @@ final class ChildrenTests {
         check("race: the workspace whose child has the higher number takes the other's, and prints the conflict naming the extra key",
                 w.tasks.create("PROJ-250") == 0 && tracker.posts == 1 && Work.tasks(Work.state("PROJ-250")).keySet().equals(java.util.Set.of("PROJ-50"))
                         && err().contains("CONFLICT: [T1] has 2 children of PROJ-250: PROJ-101 (To Do), PROJ-50 (To Do). Keep PROJ-50, the lowest number")
-                        && err().contains("a person closes PROJ-101 in Jira"));
+                        && err().contains("a person closes PROJ-101 in Jira")
+                        && err().contains("(if PROJ-50 is not the task, for example an old issue, take [T1] out of PROJ-50's summary instead)."));
         start();
         lld("PROJ-251", 1);
         tracker.afterCreate = key -> tracker.add("PROJ-900", "PROJ-251", "[T1] Part 1", "To Do", "Sub-task");

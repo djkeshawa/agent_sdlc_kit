@@ -75,7 +75,7 @@ layer-1 and layer-2 rules (part of the kit's self tests, about 4,500 checks in a
 | Printing the environment (`env`, `printenv`, `set`, `Get-ChildItem env:`, `ps e`, `/proc/<pid>/environ`), `$...TOKEN` variables | deny | - | - | - |
 | Recursive deletes outside build output; deleting outside the project or `.git`. The agent's scratch folder is its own: files and folders below it are written and deleted freely | ask / deny | - | - | - |
 | Encoded PowerShell (`-EncodedCommand`) | deny | - | - | - |
-| Running the hooks, `setup`, `upgrade` or `config apply` by hand; `tests lock` (QE's approval); `mandate approve` (a person's decision); `eval` (its report shows the ground truth) | deny | - | - | - |
+| Running the hooks, `setup`, `upgrade` or `config apply` by hand; `tests lock` (QE's approval); `mandate approve` (a person's decision); `eval` (its report shows the ground truth); `tasks create` or `stories create` with `--create-anyway` (a person checks Jira first) | deny | - | - | - |
 | The same commands of the tool written out behind a program that runs another (`timeout`, `nice`, `stdbuf`, `script`, `expect`, `socat`, `find -exec`, ...) | deny | - | - | - |
 | A shell or pseudo terminal that reads its commands from what is typed or piped in (`... \| sh`, `script` with no command), and an `expect` script | ask | - | - | - |
 | Docker, kubectl, helm, terraform; `pip install` | ask | - | - | - |

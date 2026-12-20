@@ -156,6 +156,13 @@ final class JavaGuardTests {
         expect("approving a mandate by agent", shell("java .agent/Sdlc.java mandate approve fix-search"), Decision.Kind.DENY);
         expect("packaged tool: approving a mandate by agent", shell("sdlc mandate approve fix-search"), Decision.Kind.DENY);
         expect("reading a mandate ok", shell("sdlc mandate show fix-search"), Decision.Kind.ALLOW);
+        expect("creating a story's sub-tasks ok", shell("java .agent/Sdlc.java tasks create PAY-9"), Decision.Kind.ALLOW);
+        expect("creating an epic's stories ok", shell("sdlc stories create E-1"), Decision.Kind.ALLOW);
+        expect("a person creates what Jira cannot confirm: tasks", shell("java .agent/Sdlc.java tasks create PAY-9 --create-anyway"), Decision.Kind.DENY);
+        expect("a person creates what Jira cannot confirm: flag first", shell("java .agent/Sdlc.java tasks create --create-anyway PAY-9"), Decision.Kind.DENY);
+        expect("a person creates what Jira cannot confirm: stories, packaged tool", shell("sdlc stories create E-1 --create-anyway"), Decision.Kind.DENY);
+        expect("a person creates what Jira cannot confirm: through timeout", shell("timeout 60 java .agent/Sdlc.java tasks create PAY-9 --create-anyway"), Decision.Kind.DENY);
+        expect("a person creates what Jira cannot confirm: through script", shell("script -qc 'sh .agent/bin/sdlc stories create E-1 --create-anyway' /dev/null"), Decision.Kind.DENY);
         String approve = "java .agent/Sdlc.java mandate approve fix-search";
         for (String wrapped : List.of("timeout 60 " + approve, "timeout -s KILL 60 " + approve, "stdbuf -o0 " + approve, "unbuffer " + approve, "unbuffer -p " + approve,
                 "faketty " + approve, "setsid -w " + approve, "nice -n 5 " + approve, "strace -f " + approve, "script -q /dev/null " + approve,
@@ -168,6 +175,12 @@ final class JavaGuardTests {
                 "/usr/bin/timeout 60 " + approve, "timeout inf " + approve, "taskset 0x1 " + approve, "find . -maxdepth 0 -exec " + approve + " \\;", "screen -dm " + approve,
                 "watch -n 1 '" + approve + "'", "flock /tmp/l -c '" + approve + "'")) {
             expect("approving a mandate through a wrapper: " + wrapped, shell(wrapped), Decision.Kind.DENY);
+        }
+        String anyway = "java .agent/Sdlc.java tasks create PAY-9 --create-anyway";
+        for (String wrapped : List.of("find . -maxdepth 0 -exec " + anyway + " \\;", "screen -dm " + anyway, "gdb --args " + anyway, "valgrind " + anyway,
+                "parallel java .agent/Sdlc.java tasks create ::: PAY-9 ::: --create-anyway", "tmux new-session -d '" + anyway + "'", "watch -n 1 '" + anyway + "'",
+                "nice -n 5 " + anyway, "flock /tmp/l -c '" + anyway + "'", "script -qc 'cd .agent && java Sdlc.java stories create E-1 --create-anyway'")) {
+            expect("--create-anyway through a wrapper: " + wrapped, shell(wrapped), Decision.Kind.DENY);
         }
         for (String unread : List.of("echo '" + approve + "' | script -q /dev/null", "script -qc 'java .agent/Sdlc.java mandate $(echo approve) fix-search'",
                 "script -qc 'java .agent/Sdlc.java mandate `echo approve` fix-search'")) {
