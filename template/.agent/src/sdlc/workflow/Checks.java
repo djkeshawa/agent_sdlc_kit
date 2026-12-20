@@ -12,6 +12,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 
 import sdlc.check.DiffRules;
+import sdlc.check.Integrity;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Locks;
@@ -85,15 +86,18 @@ public final class Checks {
         String base = Git.base();
         String shown = Trusted.shortName(base);
         String branch = Git.branch();
-        if (!Git.refExists(base)) {
+        Proc tip = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", base);
+        if (!tip.ok()) {
             fails.add("Base " + shown + " is missing locally: run git fetch origin");
             return new Result(passes, fails, warns);
         }
-        if (!Proc.run(Ctx.root, "git", "merge-base", base, "HEAD").ok()) {
+        Proc common = Proc.run(Ctx.root, "git", "merge-base", base, "HEAD");
+        if (!common.ok()) {
             // without a common ancestor every diff below would fail or be empty, and an empty diff passes every rule
             fails.add("This checkout has no commit in common with " + shown + " (a shallow clone?): fetch more history, e.g. git fetch --unshallow");
             return new Result(passes, fails, warns);
         }
+        String from = common.out().isBlank() ? base : common.out().strip();
         boolean ci = Trusted.inCi();
         if (ci) {
             sdlc.core.Config trusted;
@@ -154,18 +158,19 @@ public final class Checks {
         check(!testsMissing(files), "Main code changes come with test changes", "Main code changes come without test changes: add or change a test for the changed code", passes, fails);
         Map<String, List<String>> added = Git.addedLines(Git.patch(base + "...HEAD"));
         Set<String> disabled = new LinkedHashSet<>();
-        for (String hit : disabledTests(added)) if (containsDisabled(sdlc.check.Integrity.withoutBuiltInSwitches(hit.substring(hit.indexOf(": ") + 2)))) disabled.add(hit);
+        for (String hit : disabledTests(added)) if (containsDisabled(Integrity.withoutBuiltInSwitches(hit.substring(hit.indexOf(": ") + 2)))) disabled.add(hit);
+        Predicate<String> tests = Integrity.testFiles();
         for (String f : files) {
-            if (!sdlc.check.Integrity.testFile(f, Ctx.cfg.list("paths.test"))) continue;
-            sdlc.check.Integrity.Lint lint = sdlc.check.Integrity.lint(added.getOrDefault(f, List.of()));
+            if (!tests.test(f)) continue;
+            Integrity.Lint lint = Integrity.lint(added.getOrDefault(f, List.of()));
             for (String hit : lint.sure()) disabled.add(f + ": " + hit);
             if (!lint.notes().isEmpty()) {
                 warns.add(f + ": may switch a test off under a condition or in a test's body, or is no switch at all (a text check; sdlc check shows whether a test"
                         + " stopped running): " + lint.notes());
             }
-            int unread = sdlc.check.Integrity.unlinted(added.getOrDefault(f, List.of()));
+            int unread = Integrity.unlinted(added.getOrDefault(f, List.of()));
             if (unread > 0) {
-                warns.add(f + ": " + unread + " added line(s) longer than " + sdlc.check.Integrity.LONGEST + " characters were not read for switches (sdlc check runs the file)");
+                warns.add(f + ": " + unread + " added line(s) longer than " + Integrity.LONGEST + " characters were not read for switches (sdlc check runs the file)");
             }
         }
         check(disabled.isEmpty(), "No switch that turns a test off or focuses one was found on the added test lines (a text check; a test run is the proof)",
@@ -181,13 +186,14 @@ public final class Checks {
             check(outside.isEmpty(), "Changed code stays inside the allowed paths of " + story + "'s tasks", "Changed code is outside the allowed paths of " + story + "'s tasks: " + outside
                     + ". Change the LLD's task scope and get it re-approved, or move this change to its own story", passes, fails);
         }
-        List<String> broken = Locks.broken(Ctx.root);
-        if (!Locks.locked(Ctx.root).isEmpty() || !broken.isEmpty()) {
+        Locks.Snapshot current = Locks.current(Ctx.root);
+        List<String> broken = current.broken(Ctx.root);
+        if (!current.entries().isEmpty() || !broken.isEmpty()) {
             check(broken.isEmpty(), "Locked acceptance tests unchanged", "Locked acceptance tests were changed: " + broken
                     + ". Restore them: the code must pass them as QE locked them", passes, fails);
         }
-        Locks.Comparison branchPoint = Locks.compare(Ctx.root, Contracts.mergeBase(base));
-        List<String> loosened = branchPoint.loosened();
+        Locks.Snapshot branchPoint = Locks.at(Ctx.root, from);
+        List<String> loosened = current.loosened(branchPoint);
         // Taking a lock away is never the reviewed exception: the test could then be deleted in the same pull request.
         Set<String> removable = Trusted.list(Trusted.LOCKS_REMOVABLE);
         List<String> removed = loosened.stream().filter(l -> l.endsWith(": lock removed") && !removable.contains(storyOf(l))).toList();
@@ -199,18 +205,17 @@ public final class Checks {
         }
         if (!released.isEmpty()) warns.add("acceptance test locks removed, as the pipeline allows (" + Trusted.LOCKS_REMOVABLE + "): " + released + " (QE leads review it, CODEOWNERS)");
         if (!rehashed.isEmpty()) {
-            if (lockOnly(everyChange, branchPoint.before().keySet())) warns.add("acceptance tests of the base branch are locked again with new content in a lock-only pull request: " + rehashed + " (QE leads review it, CODEOWNERS)");
+            if (lockOnly(everyChange, current, branchPoint)) warns.add("acceptance tests of the base branch are locked again with new content in a lock-only pull request: " + rehashed + " (QE leads review it, CODEOWNERS)");
             else fails.add("Locked acceptance tests keep the lock they have on " + shown + ": " + rehashed
                     + " (QE changes a lock in its own pull request that holds only the lock files and their tests)");
         }
         List<String> lockedOnBase = new ArrayList<>(), relocked = new ArrayList<>();
-        List<String> damagedOnBase = new ArrayList<>();
-        Map<String, Locks.Entry> onBase = Locks.lockedAt(Ctx.root, base, damagedOnBase);
-        if (!damagedOnBase.isEmpty()) fails.add("Lock files on " + shown + " cannot be read, so its locked tests cannot be checked: " + damagedOnBase);
+        // Reuse a common base only if every lock was read. Failures name the ref that was checked.
+        Locks.Snapshot onBase = from.equals(tip.out().strip()) && branchPoint.damaged().isEmpty() ? branchPoint : Locks.at(Ctx.root, base);
+        if (!onBase.damaged().isEmpty()) fails.add("Lock files on " + shown + " cannot be read, so its locked tests cannot be checked: " + onBase.damaged());
         Set<String> changed = new LinkedHashSet<>(everyChange);
-        Map<String, Locks.Entry> current = Locks.locked(Ctx.root);
-        for (Locks.Entry e : onBase.values()) {
-            Locks.Entry before = branchPoint.before().get(e.path());
+        for (Locks.Entry e : onBase.entries().values()) {
+            Locks.Entry before = branchPoint.entries().get(e.path());
             if (before != null && before.hash().equals(e.hash())) continue;
             if (!changed.contains(e.path())) continue;
             Path f = Ctx.root.resolve(e.path());
@@ -221,11 +226,11 @@ public final class Checks {
                 content = "";
             }
             if (content.equals(e.hash())) continue;
-            Locks.Entry own = current.get(e.path());
+            Locks.Entry own = current.entries().get(e.path());
             (own != null && own.hash().equals(content) ? relocked : lockedOnBase).add(e.path() + " (" + e.story() + ")");
         }
         if (!relocked.isEmpty()) {
-            if (lockOnly(everyChange, onBase.keySet())) warns.add("tests locked on " + shown + " are locked again in a lock-only pull request: " + relocked + " (QE leads review it, CODEOWNERS)");
+            if (lockOnly(everyChange, current, onBase)) warns.add("tests locked on " + shown + " are locked again in a lock-only pull request: " + relocked + " (QE leads review it, CODEOWNERS)");
             else lockedOnBase.addAll(relocked);
         }
         if (!lockedOnBase.isEmpty()) {
@@ -234,7 +239,7 @@ public final class Checks {
         }
         List<String> lockChanges = everyChange.stream().filter(f -> f.startsWith(Locks.DIR + "/")).toList();
         if (!lockChanges.isEmpty() && loosened.isEmpty()) warns.add("acceptance test locks added: " + lockChanges + " (a QE lead reviews them, CODEOWNERS)");
-        Contracts.Policy contracts = Contracts.prPolicy(story.isEmpty() ? declaredStory(declaredStory, branch, fails, warns) : story, base, files);
+        Contracts.Policy contracts = Contracts.prPolicy(story.isEmpty() ? declaredStory(declaredStory, branch, fails, warns) : story, base, from, files);
         passes.addAll(contracts.passes());
         fails.addAll(contracts.fails());
         warns.addAll(contracts.warns());
@@ -258,13 +263,12 @@ public final class Checks {
     }
 
     public static boolean lockOnly(List<String> changed, String ref) {
-        return lockOnly(changed, Locks.lockedAt(Ctx.root, ref, new ArrayList<>()).keySet());
+        return lockOnly(changed, Locks.current(Ctx.root), Locks.at(Ctx.root, ref));
     }
 
-    private static boolean lockOnly(List<String> changed, Set<String> previous) {
-        Set<String> locked = Locks.locked(Ctx.root).keySet();
+    private static boolean lockOnly(List<String> changed, Locks.Snapshot current, Locks.Snapshot previous) {
         Predicate<String> tests = Glob.matching(Ctx.cfg.list("paths.test"));
-        return changed.stream().allMatch(f -> f.startsWith(Locks.DIR + "/") || (locked.contains(f) || previous.contains(f)) && tests.test(f));
+        return changed.stream().allMatch(f -> f.startsWith(Locks.DIR + "/") || (current.entries().containsKey(f) || previous.entries().containsKey(f)) && tests.test(f));
     }
 
     public static String declaredStory(String declared, String branch, List<String> fails, List<String> warns) {

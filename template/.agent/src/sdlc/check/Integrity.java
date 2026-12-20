@@ -1451,7 +1451,7 @@ public final class Integrity {
         return all;
     }
 
-    private static Predicate<String> testFiles() {
+    public static Predicate<String> testFiles() {
         Predicate<String> configured = Glob.matching(Ctx.cfg.list("paths.test"));
         return path -> isTestFile(path) || configured.test(path);
     }

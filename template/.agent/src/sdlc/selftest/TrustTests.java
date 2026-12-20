@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import sdlc.cli.GitHooks;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Locks;
@@ -37,6 +38,7 @@ final class TrustTests {
             blinding(repo);
             ownCommitPattern(repo);
             declaredStory(repo);
+            stagedLocks(repos.temp("sdlc-staged-locks"));
         });
     }
 
@@ -184,6 +186,49 @@ final class TrustTests {
         write(repo, ".agent/sdlc.yml", WEAK);
         commit(repo, "wip: no org rules");
         env(Map.of());
+    }
+
+    private static void stagedLocks(Path repo) throws IOException {
+        repository(repo);
+        List<String> tests = List.of("test/A", "test/B", "test/C");
+        String text = "caf\u00e9\n", hash = Locks.hashText(text);
+        for (String path : tests) write(repo, path, text);
+        String lock = Locks.DIR + "/PROJ-9.json";
+        write(repo, lock, "{\"story\":\"PROJ-9\",\"files\":{\"test/A\":\"" + hash + "\",\"test/B\":\"" + hash + "\",\"test/C\":\"" + hash + "\"}}");
+        commit(repo, "test(PROJ-9): lock the tests");
+        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+        git(repo, "switch", "-q", "-c", "feature/PROJ-9");
+        env(Map.of("GITHUB_BASE_REF", "main"));
+        Ctx.init(repo);
+        List<List<String>> commands = new ArrayList<>();
+        int limit = Proc.maxOutput;
+        try {
+            Proc.watch(commands::add);
+            Checks.Result policy = Checks.prPolicy(null, false);
+            check("locks: the branch point and an identical base tip share one lock read",
+                    policy.fails().isEmpty() && commands.stream().filter(c -> c.contains("cat-file")).count() == 1
+                    && commands.stream().filter(c -> c.contains("merge-base")).count() == 1);
+            write(repo, "test/A", "changed\n");
+            write(repo, "test/B", "caf\u00e9\r\n");
+            Files.delete(repo.resolve("test/C"));
+            git(repo, "add", "-A");
+            write(repo, "test/A", text);
+            write(repo, "test/B", "only in the checkout\n");
+            commands.clear();
+            List<String> want = List.of("test/A (PROJ-9): changed", "test/C (PROJ-9): deleted");
+            List<String> staged = List.of("test/B", "test/A"), deleted = List.of("test/C");
+            check("locks: one index read keeps UTF-8, normalizes CRLF, ignores unstaged edits and reports in lock order",
+                    GitHooks.stagedLockProblems(staged, deleted).equals(want) && commands.size() == 1 && commands.get(0).contains("--batch"));
+            Proc.watch(null);
+            Proc.maxOutput = 64;
+            check("locks: the same staged changes are refused when the batch exceeds the process output limit",
+                    GitHooks.stagedLockProblems(staged, deleted).equals(want));
+            check("locks: a missing index entry cannot count as an unchanged test",
+                    GitHooks.stagedLockProblems(List.of("test/C"), List.of()).equals(List.of("test/C (PROJ-9): unreadable")));
+        } finally {
+            Proc.maxOutput = limit;
+            Proc.watch(null);
+        }
     }
 
     private static void locksAddedOnTheBase(Path repo) throws IOException {

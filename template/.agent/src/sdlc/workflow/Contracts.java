@@ -280,8 +280,11 @@ public final class Contracts {
     public record Policy(List<String> passes, List<String> fails, List<String> warns) {}
 
     public static Policy prPolicy(String story, String base, List<String> changed) {
+        return prPolicy(story, base, mergeBase(base), changed);
+    }
+
+    static Policy prPolicy(String story, String base, String from, List<String> changed) {
         List<String> passes = new ArrayList<>(), fails = new ArrayList<>(), warns = new ArrayList<>();
-        String from = mergeBase(base);
         Map<String, String> fileToApi = new LinkedHashMap<>();
         String catalogFile = sdlc.core.Ctx.root.relativize(Catalog.file()).toString().replace('\\', '/');
         try {

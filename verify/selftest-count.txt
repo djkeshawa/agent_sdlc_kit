@@ -80,5 +80,6 @@
 # Then 21 for shared Git reads, acceptance locks, UTF-8 rules and names, fingerprints, configuration, globs and JSON.
 # Then 2 for the shared JVM file reads in a pull request report and distinct scenario verdicts.
 # Then 8 for token shapes in lines filtered by their required text, including a mixed-case JDBC URL.
-# 5636 not as root, so the floor is 5633.
-5633
+# Then 4 for the common base and the pre-commit hook reading staged locks together.
+# 5640 not as root, so the floor is 5637.
+5637

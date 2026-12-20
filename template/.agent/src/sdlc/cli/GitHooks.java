@@ -4,12 +4,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 
 import sdlc.core.BranchRule;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
+import sdlc.core.Locks;
 import sdlc.guard.FileRules;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
@@ -61,6 +65,7 @@ public final class GitHooks {
         int maxKb = Ctx.cfg.num("guard.maxFileKb", 1024);
         List<String> guardrails = new ArrayList<>();
         FileRules files = Gates.guard(null).files;
+        Predicate<String> protectedPath = Glob.matching(Ctx.cfg.list("paths.protected"));
         for (String f : staged) {
             String shown = SafeOut.oneLine(f);
             if (SafeOut.breaksLine(f)) errors.add("File name with a line break or a control character (shown as ?): " + shown + " (give it a name of printable characters)");
@@ -68,7 +73,7 @@ public final class GitHooks {
             if (p != null && Files.isRegularFile(p) && Files.size(p) > maxKb * 1024L) errors.add("File too large (> " + maxKb + " KB): " + shown);
             if (files.isCredential(f)) errors.add("Credential file staged: " + shown);
             if (f.startsWith(".sdlc/")) errors.add("Local state staged: " + shown + " (add .sdlc/ to .gitignore)");
-            if (Glob.any(Ctx.cfg.list("paths.protected"), f)) guardrails.add(f);
+            if (protectedPath.test(f)) guardrails.add(f);
         }
         if (!guardrails.isEmpty()) warnings.add(guardrails.size() + " guardrail file(s) changed; a tech lead reviews them (CODEOWNERS)");
         List<String> deleted = staged("D");
@@ -99,15 +104,19 @@ public final class GitHooks {
     }
 
     public static List<String> stagedLockProblems(List<String> staged, List<String> deleted) {
-        List<String> out = new ArrayList<>(sdlc.core.Locks.damaged(Ctx.root));
-        for (sdlc.core.Locks.Entry e : sdlc.core.Locks.locked(Ctx.root).values()) {
+        Locks.Snapshot locks = Locks.current(Ctx.root);
+        List<String> out = new ArrayList<>(locks.damaged());
+        if (locks.entries().isEmpty()) return out;
+        Set<String> added = new HashSet<>(staged), gone = new HashSet<>(deleted);
+        // Read the index, never the working tree. Keep diagnostics in lock order.
+        Git.Blobs blobs = Git.blobs(locks.entries().keySet().stream().filter(p -> added.contains(p) && !gone.contains(p)).map(p -> ":" + p).toList());
+        for (Locks.Entry e : locks.entries().values()) {
             String what = e.path() + " (" + e.story() + ")";
-            if (deleted.contains(e.path())) {
-                out.add(what + ": deleted");
-            } else if (staged.contains(e.path())) {
-                Proc blob = Proc.run(Ctx.root, "git", "show", ":" + e.path());
-                if (blob.code() != 0) out.add(what + ": unreadable");
-                else if (!sdlc.core.Locks.hash(blob.out().getBytes(java.nio.charset.StandardCharsets.UTF_8)).equals(e.hash())) out.add(what + ": changed");
+            if (gone.contains(e.path())) out.add(what + ": deleted");
+            else if (added.contains(e.path())) {
+                String text = blobs.orShow(Ctx.root, ":" + e.path());
+                if (text == null) out.add(what + ": unreadable");
+                else if (!Locks.hashText(text).equals(e.hash())) out.add(what + ": changed");
             }
         }
         return out;

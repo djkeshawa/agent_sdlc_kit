@@ -4,10 +4,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import sdlc.util.Digests;
@@ -21,37 +24,68 @@ public final class Locks {
 
     public record Entry(String path, String hash, String story) {}
 
-    private static final Object LOCK = new Object();
-    private static String signature = "";
-    private static Map<String, Entry> cached = Map.of();
-    private static List<String> cachedDamaged = List.of();
+    // Keep entries and parse errors together. Each check reads a single, consistent view of the lock files.
+    public record Snapshot(Map<String, Entry> entries, List<String> damaged) {
+        public Snapshot {
+            entries = Collections.unmodifiableMap(entries);
+            damaged = List.copyOf(damaged);
+        }
 
-    /** The locks, as a map that cannot be changed: it is kept between calls. */
-    public static Map<String, Entry> locked(Path root) {
+        public List<String> broken(Path root) {
+            List<String> out = new ArrayList<>(damaged);
+            for (Entry e : entries.values()) {
+                Path f = root.resolve(e.path());
+                try {
+                    if (!Files.isRegularFile(f)) out.add(e.path() + " (" + e.story() + "): deleted");
+                    else if (!hash(Files.readAllBytes(f)).equals(e.hash())) out.add(e.path() + " (" + e.story() + "): changed");
+                } catch (IOException ex) {
+                    out.add(e.path() + " (" + e.story() + "): unreadable");
+                }
+            }
+            return out;
+        }
+
+        public List<String> loosened(Snapshot before) {
+            List<String> out = new ArrayList<>(before.damaged());
+            for (Entry e : before.entries().values()) {
+                Entry n = entries.get(e.path());
+                if (n == null) out.add(e.path() + " (" + e.story() + "): lock removed");
+                else if (!n.hash().equals(e.hash())) out.add(e.path() + " (" + e.story() + "): lock changed");
+            }
+            return out;
+        }
+    }
+
+    private record Cache(String signature, Snapshot locks) {}
+    private static final Object LOCK = new Object();
+    private static final Cache EMPTY = new Cache("", new Snapshot(Map.of(), List.of()));
+    private static Cache cached = EMPTY;
+
+    public static Snapshot current(Path root) {
         synchronized (LOCK) {
             return read(root);
         }
     }
 
-    private static Map<String, Entry> read(Path root) {
+    private static Snapshot read(Path root) {
         Path dir = root.resolve(DIR);
         if (!Files.isDirectory(dir)) {
-            signature = "";
-            cachedDamaged = List.of();
-            return Map.of();
+            cached = EMPTY;
+            return EMPTY.locks();
         }
         List<Path> files;
         StringBuilder sig = new StringBuilder(root.toString());
         try (Stream<Path> s = Files.list(dir)) {
             files = s.filter(p -> p.toString().endsWith(".json")).sorted().toList();
-            for (Path f : files) sig.append('|').append(f.getFileName()).append(':').append(Files.getLastModifiedTime(f).toMillis()).append(':').append(Files.size(f));
+            for (Path f : files) {
+                BasicFileAttributes a = Files.readAttributes(f, BasicFileAttributes.class);
+                sig.append('|').append(f.getFileName()).append(':').append(a.lastModifiedTime().to(TimeUnit.NANOSECONDS)).append(':').append(a.size());
+            }
         } catch (IOException e) {
-            signature = "";
-            cached = Map.of();
-            cachedDamaged = List.of(DIR + " (lock folder): cannot be read");
-            return cached;
+            cached = EMPTY;
+            return new Snapshot(Map.of(), List.of(DIR + " (lock folder): cannot be read"));
         }
-        if (sig.toString().equals(signature)) return cached;
+        if (cached.signature().contentEquals(sig)) return cached.locks();
         Map<String, Entry> out = new LinkedHashMap<>();
         List<String> damaged = new ArrayList<>();
         for (Path f : files) {
@@ -62,17 +96,16 @@ public final class Locks {
                 damaged.add(DIR + "/" + f.getFileName() + " (lock file): cannot be read");
             }
         }
-        signature = sig.toString();
-        cached = java.util.Collections.unmodifiableMap(out);
-        cachedDamaged = List.copyOf(damaged);
-        return cached;
+        cached = new Cache(sig.toString(), new Snapshot(out, damaged));
+        return cached.locks();
+    }
+
+    public static Map<String, Entry> locked(Path root) {
+        return current(root).entries();
     }
 
     public static List<String> damaged(Path root) {
-        synchronized (LOCK) {
-            read(root);
-            return cachedDamaged;
-        }
+        return current(root).damaged();
     }
 
     static Map<String, Entry> parse(String json) {
@@ -93,17 +126,7 @@ public final class Locks {
     }
 
     public static List<String> broken(Path root) {
-        List<String> out = new ArrayList<>(damaged(root));
-        for (Entry e : locked(root).values()) {
-            Path f = root.resolve(e.path());
-            try {
-                if (!Files.isRegularFile(f)) out.add(e.path() + " (" + e.story() + "): deleted");
-                else if (!hash(Files.readAllBytes(f)).equals(e.hash())) out.add(e.path() + " (" + e.story() + "): changed");
-            } catch (IOException ex) {
-                out.add(e.path() + " (" + e.story() + "): unreadable");
-            }
-        }
-        return out;
+        return current(root).broken(root);
     }
 
     // Read at the base branch: a pull request cannot loosen a lock by editing or deleting its own copy.
@@ -115,15 +138,11 @@ public final class Locks {
             return out;
         }
         List<String> files = Stream.of(ls.out().split("\0")).filter(f -> f.endsWith(".json")).toList();
-        Map<String, String> blobs = Git.blobs(root, files.stream().map(f -> ref + ":" + f).toList()).texts();
+        Git.Blobs blobs = Git.blobs(root, files.stream().map(f -> ref + ":" + f).toList());
         for (String f : files) {
             try {
-                String object = ref + ":" + f, text = blobs.get(object);
-                if (text == null) {
-                    Proc show = Proc.run(root, "git", "show", object);
-                    if (!show.ok()) throw new IllegalStateException(show.err());
-                    text = show.out();
-                }
+                String text = blobs.orShow(root, ref + ":" + f);
+                if (text == null) throw new IllegalStateException("missing lock file " + f);
                 out.putAll(parse(text));
             } catch (RuntimeException e) {
                 damaged.add(f + " (lock file at " + ref + "): cannot be read");
@@ -132,25 +151,21 @@ public final class Locks {
         return out;
     }
 
-    public static List<String> loosened(Path root, String ref) {
-        return compare(root, ref).loosened();
+    public static Snapshot at(Path root, String ref) {
+        List<String> damaged = new ArrayList<>();
+        Map<String, Entry> entries = lockedAt(root, ref, damaged);
+        return new Snapshot(entries, damaged);
     }
 
-    public record Comparison(Map<String, Entry> before, List<String> loosened) {}
-
-    public static Comparison compare(Path root, String ref) {
-        List<String> out = new ArrayList<>();
-        Map<String, Entry> now = locked(root);
-        Map<String, Entry> before = lockedAt(root, ref, out);
-        for (Entry e : before.values()) {
-            Entry n = now.get(e.path());
-            if (n == null) out.add(e.path() + " (" + e.story() + "): lock removed");
-            else if (!n.hash().equals(e.hash())) out.add(e.path() + " (" + e.story() + "): lock changed");
-        }
-        return new Comparison(before, out);
+    public static List<String> loosened(Path root, String ref) {
+        return current(root).loosened(at(root, ref));
     }
 
     public static String hash(byte[] content) {
-        return Digests.sha256(new String(content, StandardCharsets.UTF_8).replace("\r\n", "\n"));
+        return hashText(new String(content, StandardCharsets.UTF_8));
+    }
+
+    public static String hashText(String content) {
+        return Digests.sha256(content.replace("\r\n", "\n"));
     }
 }

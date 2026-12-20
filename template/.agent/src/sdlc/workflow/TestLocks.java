@@ -83,17 +83,16 @@ public final class TestLocks {
     }
 
     public static int status(String story) {
-        Map<String, Locks.Entry> all = Locks.locked(Ctx.root);
-        List<String> broken = Locks.broken(Ctx.root);
+        Locks.Snapshot locks = Locks.current(Ctx.root);
         int n = 0;
-        for (Locks.Entry e : all.values()) {
+        for (Locks.Entry e : locks.entries().values()) {
             if (!story.isBlank() && !story.equals(e.story())) continue;
             n++;
             System.out.println(e.story() + "  " + e.path());
         }
         if (n == 0) System.out.println("No locked acceptance tests" + (story.isBlank() ? "" : " for " + story) + ".");
         List<String> mine = new ArrayList<>();
-        for (String b : broken) if (story.isBlank() || b.contains("(" + story + ")")) mine.add(b);
+        for (String b : locks.broken(Ctx.root)) if (story.isBlank() || b.contains("(" + story + ")")) mine.add(b);
         mine.forEach(b -> System.out.println("BROKEN " + b));
         return mine.isEmpty() ? 0 : 1;
     }

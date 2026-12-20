@@ -47,7 +47,15 @@ public final class Git {
     }
 
     // Only complete blobs are returned. Callers that expect an object can retry an omitted name individually.
-    public record Blobs(int code, Map<String, String> texts) {}
+    public record Blobs(int code, Map<String, String> texts) {
+        // Retry a missing result individually, including a name with a newline or a batch above the output limit.
+        public String orShow(Path root, String object) {
+            String text = texts.get(object);
+            if (text != null) return text;
+            Proc one = Proc.run(root, "git", "show", object);
+            return one.ok() ? one.out() : null;
+        }
+    }
 
     private static final Pattern OBJECT = Pattern.compile("([0-9a-f]{40}|[0-9a-f]{64}) (blob|tree|commit|tag) ([0-9]{1,9})");
 
