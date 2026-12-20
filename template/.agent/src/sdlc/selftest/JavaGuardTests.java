@@ -219,6 +219,23 @@ final class JavaGuardTests {
                 "Invoke-Expression -Verbose 'git push --force'", "iex -ErrorAction Stop 'git push --force'", "Invoke-Expression -Command 'git push --force'")) {
             expect("a person's command of the tool, run another way: " + runs, shell(runs), Decision.Kind.DENY);
         }
+        // The tool refuses a person's command when an agent runs it (AgentRun): taking its markers away is refused, starting a command
+        // without any variables asks.
+        for (String strip : List.of("unset CLAUDECODE; java .agent/Sdlc.java setup", "env -u CLAUDECODE java .agent/Sdlc.java tasks create PAY-9 --create-anyway",
+                "CLAUDECODE= java .agent/Sdlc.java setup", "export -n AI_AGENT", "unset -v SDLC_AGENT", "Remove-Item Env:CLAUDECODE", "$env:CODEX_THREAD_ID = $null",
+                "[Environment]::SetEnvironmentVariable('AI_AGENT', $null)", "env --unset=COPILOT_AGENT sdlc status", "sh -c 'unset CLAUDECODE; sdlc setup'")) {
+            expect("an agent's marker is not taken away: " + strip, shell(strip), Decision.Kind.DENY);
+        }
+        for (String bare : List.of("env -i PATH=/usr/bin java .agent/Sdlc.java status", "exec -c bash", "systemd-run --user java .agent/Sdlc.java status")) {
+            expect("a command without the environment asks: " + bare, shell(bare), Decision.Kind.ASK);
+        }
+        for (String plain : List.of("echo $CLAUDECODE", "make -C sdlc setup", "pnpm --filter sdlc setup", "yarn workspace sdlc setup", "python -m sdlc setup",
+                "find src -name '*.java' -exec grep -ln sdlc.Main {} \\;", "find src -name '*.md' -exec grep -l Sdlc.java {} +")) {
+            expect("no agent marker touched, and no tool of the kit run: " + plain, shell(plain), Decision.Kind.ALLOW);
+        }
+        for (String runs : List.of("unshare -w cat sdlc setup", "screen -dmS git sdlc setup", "screen -S work -dm sdlc setup")) {
+            expect("the bare tool behind a program that runs it, after an option's value: " + runs, shell(runs), Decision.Kind.DENY);
+        }
         check("java @FILE after the program is a word of the program", !shell("java -cp target/classes com.x.Main @args.txt").reason().contains("reads the program to run"));
         for (String plain : List.of("git ls-files | xargs grep -n Sdlc.java", "find docs -name '*.md' | xargs grep -l Sdlc.java", "grep -n Sdlc.java *.md",
                 "grep -rn Sdlc.java --include=*.md docs", "wc -l .agent/Sdlc.java *.md", "git diff -- .agent/Sdlc.java $FILE", "ls -la .agent/bin/sdlc $DIR",

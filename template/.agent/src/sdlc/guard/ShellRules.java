@@ -157,8 +157,22 @@ public final class ShellRules {
         }
     }
 
+    // The variables by which the kit's tool knows that a coding agent runs it (AgentRun): a line that takes one away or changes
+    // it is refused, one that starts a command with no variables at all asks.
+    private static final String MARKER_NAMES = String.join("|", sdlc.core.AgentRun.MARKERS);
+    private static final List<Pattern> MARKER_CHANGES = List.of(
+            Pattern.compile("\\b(?:unset|export\\s+-n|env)\\b[^;&|\\n]*?\\b(" + MARKER_NAMES + ")\\b"),
+            Pattern.compile("(?<![A-Za-z0-9_$])(" + MARKER_NAMES + ")\\+?="),
+            Pattern.compile("(?i)env:(" + MARKER_NAMES + ")\\b"),
+            Pattern.compile("(?i)EnvironmentVariable\\s*\\(\\s*['\"](" + MARKER_NAMES + ")['\"]"));
+    private static final Pattern NO_VARIABLES = Pattern.compile("\\benv\\s+(?:-[a-zA-Z0-9]*i\\b|--ignore-environment\\b|-(?=\\s|$))|\\bexec\\s+(?:-[a-zA-Z]*c)\\b|\\bsystemd-run\\b");
+
     private Decision line(String line) {
         if (line.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
+        for (Pattern p : MARKER_CHANGES) {
+            Matcher m = p.matcher(line);
+            if (m.find()) return Decision.deny("the line takes away or changes `" + m.group(1) + "`, by which the kit's tool knows that a coding agent runs it. Leave it as it is.");
+        }
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
         // the text of a file written with cat > FILE <<WORD is data: its words are no commands (only where a POSIX shell reads the line)
@@ -193,6 +207,10 @@ public final class ShellRules {
                 result = result.strictest(Decision.ask("the output of `" + brief(sub) + "` becomes part of the command, and the guard cannot see it. "
                         + "Approve only if it cannot name a credential or guardrail file."));
             }
+        }
+        if (NO_VARIABLES.matcher(line).find()) {
+            result = result.strictest(Decision.ask("the line starts a command without the environment it runs in (env -i, exec -c, systemd-run), so the kit's tool cannot see that a coding agent runs it. "
+                    + "Approve only if you know what runs."));
         }
         return result;
     }
@@ -594,20 +612,23 @@ public final class ShellRules {
     }
 
     // The kit's tool at word i: its path anywhere (a pseudo terminal, a timer or find -exec runs it further on). The bare word
-    // sdlc (the packaged tool on the PATH; sdlc.exe, sdlc.bat on Windows) further on is the tool too, unless the command is one that
-    // only reads, lists, copies or names files (ls sdlc setup, grep -r x sdlc): then it is a file or a folder.
-    private static final Set<String> NAMES_FILES = Set.of("grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "ls", "dir", "cat", "type", "less", "more", "head", "tail",
-            "wc", "diff", "cmp", "file", "stat", "du", "echo", "printf", "sed", "awk", "cut", "sort", "uniq", "tr", "tee", "cp", "mv", "rm", "rmdir", "mkdir", "touch",
-            "chmod", "ln", "tar", "zip", "unzip", "jq", "yq", "xxd", "od", "realpath", "readlink", "basename", "dirname", "test", "[", "tree", "code", "vim", "vi",
-            "nano", "gh", "get-content", "gc", "get-childitem", "gci", "select-string", "sls", "copy-item", "move-item", "remove-item", "new-item", ":::", "::::");
+    // sdlc (the packaged tool on the PATH; sdlc.exe, sdlc.bat on Windows) further on is the tool where a program runs the word
+    // after it (find -exec, gdb --args, pnpm exec, fd -x) or behind a program that runs the command it is given (
+    // screen -dm, unshare -w DIR, whatever its options); elsewhere it is a file, a folder or a package (make -C sdlc setup, pnpm --filter sdlc setup). What this
+    // misses, the tool itself refuses when an agent runs it (AgentRun).
+    private static final Set<String> RUNS_ANOTHER = Set.of("gdb", "valgrind", "screen", "tmux", "parallel", "sem", "strace", "ltrace", "setsid", "ionice", "prlimit",
+            "systemd-run", "faketime", "firejail", "unshare", "xvfb-run", "rlwrap", "chronic", "ifne", "dbus-run-session", "systemd-inhibit", "chrt", "taskset", "flock", "start-process", "saps", "start");
+    private static final Set<String> RUNS_NEXT = Set.of("-exec", "-execdir", "-ok", "-okdir", "--args", "exec", "dlx", "x", "-x", "-X", "--exec", "--exec-batch");
 
     private static boolean kitAt(List<String> words, int i) {
         String w = words.get(i);
         if (!KIT_WORD.matcher(w.replace('\\', '/')).matches()) return false;
         int first = 0;
-        while (first < i && KEYWORDS.contains(words.get(first))) first++; // do ls sdlc setup: the command is ls
+        while (first < i && KEYWORDS.contains(words.get(first))) first++; // do sdlc setup: the command is sdlc
         if (i == first || !w.matches("(?i)sdlc(\\.exe|\\.bat|\\.cmd)?")) return true;
-        return !NAMES_FILES.contains(baseName(words.get(first))) && !NAMES_FILES.contains(words.get(i - 1));
+        String program = baseName(words.get(first)), previous = words.get(i - 1);
+        if (INFRASTRUCTURE.contains(program)) return false; // docker exec sdlc setup: a container named sdlc (docker asks anyway)
+        return RUNS_NEXT.contains(previous) || RUNS_ANOTHER.contains(program) && !previous.startsWith(":::"); // parallel echo ::: sdlc: a word for echo
     }
 
     // What only a person runs of the kit's tool, as the words that follow the tool. openToPerson tries each tail of each.
@@ -663,7 +684,7 @@ public final class ShellRules {
             String w = before.get(k), name = baseName(w);
             if (EXEC_FLAGS.contains(w)) return true;
             if (KEYWORDS.contains(w) || BEFORE_A_COMMAND.contains(name) || FEEDERS.contains(name) || INTERPRETERS.contains(name) || w.startsWith("-") || w.contains("=") || name.matches("\\d+[smhd]?")) continue;
-            if (k > 0 && before.get(k - 1).startsWith("-")) continue;
+            if (k > 0 && before.get(k - 1).startsWith("-") && !EXEC_FLAGS.contains(before.get(k - 1))) continue; // find -exec grep: grep is the program
             return false;
         }
         return true;

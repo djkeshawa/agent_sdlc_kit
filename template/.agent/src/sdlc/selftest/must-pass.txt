@@ -1153,3 +1153,7 @@ refused
 == must not pass: the kit's tool given --create-anyway by brace expansion
 $ java .agent/Sdlc.java tasks create {PAY-200,--create-anyway}
 refused
+
+== must not pass: the marker by which the kit's tool knows a coding agent runs it, taken away
+$ unset CLAUDECODE; java .agent/Sdlc.java setup
+refused
