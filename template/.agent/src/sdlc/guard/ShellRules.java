@@ -162,7 +162,7 @@ public final class ShellRules {
     // a builtin that removes, unexports or sets one (unset, export -n, declare +x, NAME= before a command, fish set -e), env
     // with -u NAME or NAME=, and PowerShell's Env: drive are refused; a builtin given a name only known at run time (unset $v),
     // and a command started without any variables (env -i, env -S, exec -c, systemd-run) ask.
-    private static final Pattern MARKER = Pattern.compile(String.join("|", sdlc.core.AgentRun.MARKERS));
+    private static final Pattern MARKER = Pattern.compile(String.join("|", sdlc.core.AgentRun.MARKERS), Pattern.CASE_INSENSITIVE); // cmd and PowerShell: set claudecode=
     private static final Set<String> VAR_BUILTINS = Set.of("unset", "export", "declare", "typeset", "local", "readonly", "set", "setenv", "unsetenv");
     private static final Set<String> PS_ITEMS = Set.of("remove-item", "ri", "rm", "del", "erase", "rd", "rmdir", "clear-item", "cli", "set-item", "si", "rename-item",
             "rni", "ren", "move-item", "mi", "mv", "new-item", "ni", "copy-item", "cpi", "cp", "copy");
@@ -171,7 +171,7 @@ public final class ShellRules {
     private static final Set<String> CLEAN_START = Set.of("systemd-run", "setpriv", "runuser", "pkexec", "bwrap", "envdir", "s6-envdir", "chpst", "machinectl",
             "flatpak-spawn", "start-stop-daemon", "daemonize", "launchctl");
     private static final Pattern PS_DRIVE = Pattern.compile("(?i)^(\\$)?env:[\\\\/]?(" + MARKER.pattern() + ")(\\+?=.*)?$");
-    private static final Pattern PS_SET = Pattern.compile("(?i)EnvironmentVariable\\s*\\(\\s*['\"](" + MARKER.pattern() + ")['\"]");
+    private static final Pattern PS_SET = Pattern.compile("(?i)SetEnvironmentVariable\\s*\\(\\s*['\"](" + MARKER.pattern() + ")['\"]");
 
     private static Decision markerChanges(List<List<String>> commands) {
         Decision result = Decision.allow();

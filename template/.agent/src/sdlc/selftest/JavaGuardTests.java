@@ -226,7 +226,7 @@ final class JavaGuardTests {
                 "[Environment]::SetEnvironmentVariable('AI_AGENT', $null)", "env --unset=COPILOT_AGENT sdlc status", "sh -c 'unset CLAUDECODE; sdlc setup'",
                 "declare +x CLAUDECODE AI_AGENT; sed '1e java .agent/Sdlc.java setup' AGENTS.md", "typeset +x CLAUDECODE", "local -x CLAUDECODE=", "unset \"CLAUDECODE\"",
                 "nohup env -u CLAUDECODE sed '1e sdlc setup' AGENTS.md", "env -uAI_AGENT sdlc status", "export CLAUDECODE=", "set -e CLAUDECODE", "if true; then unset CLAUDECODE; fi",
-                "AI_AGENT+=x sdlc status", "eval 'unset CLAUDECODE'", "env -S'-u CLAUDECODE sdlc status'")) {
+                "AI_AGENT+=x sdlc status", "eval 'unset CLAUDECODE'", "env -S'-u CLAUDECODE sdlc status'", "set claudecode=")) {
             expect("an agent's marker is not taken away: " + strip, shell(strip), Decision.Kind.DENY);
         }
         for (String bare : List.of("env -i PATH=/usr/bin java .agent/Sdlc.java status", "exec -c bash", "systemd-run --user java .agent/Sdlc.java status", "unset $v",
@@ -238,7 +238,7 @@ final class JavaGuardTests {
         for (String plain : List.of("echo $CLAUDECODE", "git commit -m \"unset CLAUDECODE from docs\"", "grep -rn \"unset CLAUDECODE\" docs",
                 "grep -n \"env -u CLAUDECODE\" docs/06-guardrails-reference.md", "echo \"to disable, unset CLAUDECODE in your shell\"", "git log --grep=\"unset CLAUDECODE\"",
                 "rg \"export -n CLAUDECODE\" docs", "grep -rn 'Env:CLAUDECODE' docs", "git commit -m \"CLAUDECODE= note\"", "export PATH=$PATH:/opt/bin", "set -euo pipefail",
-                "local name=$1", "env FOO=1 make test", "grep -rn systemd-run docs", "set -- \"$@\"", "make -C sdlc setup", "pnpm --filter sdlc setup", "yarn workspace sdlc setup", "python -m sdlc setup",
+                "local name=$1", "[Environment]::GetEnvironmentVariable('CLAUDECODE')", "env FOO=1 make test", "grep -rn systemd-run docs", "set -- \"$@\"", "make -C sdlc setup", "pnpm --filter sdlc setup", "yarn workspace sdlc setup", "python -m sdlc setup",
                 "find src -name '*.java' -exec grep -ln sdlc.Main {} \\;", "find src -name '*.md' -exec grep -l Sdlc.java {} +")) {
             expect("no agent marker touched, and no tool of the kit run: " + plain, shell(plain), Decision.Kind.ALLOW);
         }
