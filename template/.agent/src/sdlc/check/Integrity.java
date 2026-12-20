@@ -1840,6 +1840,8 @@ public final class Integrity {
     }
 
     private void skipFlag(String path, String line, boolean readAsXml) {
+        // Every rule here looks for a command-line flag or a setting whose value is true.
+        if (line.indexOf('-') < 0 && !line.contains("true")) return;
         String text = line.trim();
         if (!readAsXml && XML_SKIP.matcher(line).find() || GRADLE_EXCLUDE.matcher(line).find()) problem("tests skipped by the build", path, text);
         if (!readAsXml && XML_IGNORE.matcher(line).find() || GRADLE_IGNORE.matcher(line).find()) problem("test failures ignored by the build", path, text);

@@ -27,34 +27,39 @@ public final class DiffRules {
     private static final Pattern REFERENCE_KEY = Pattern.compile("(?i).*(id|ids|variable|var|name|names|path|paths|file|files|env|ref|url|uri|location|type|length|policy|header|param|field|prefix|suffix|expiry|expires|ttl|timeout|enabled|required|pattern|regex)$");
     private static final Pattern REFERENCE_VALUE = Pattern.compile("^(\\$\\{.*|\\{\\{.*|<.*|%.*|\\$[A-Za-z_].*|env\\..*|process\\.env.*|[A-Z][A-Z0-9_]+|(?i:changeme|dummy|example|placeholder|your[-_]|xxxx|\\*\\*\\*\\*).*|(?i:true|false|null|none|undefined))$");
     private static final Pattern CONFIG_FILE = Pattern.compile("(?i).*\\.(properties|ya?ml|xml|json|conf|cfg|ini|env|sh|ps1|bat|cmd|tf|tfvars|groovy|toml)$|(^|.*/)Jenkinsfile$");
-    private static final List<Pattern> TOKENS = List.of(
-            Pattern.compile("AKIA[0-9A-Z]{16}"),
-            Pattern.compile("\\bASIA[A-Z2-7]{16}\\b"),
-            Pattern.compile("-----BEGIN (RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY"),
-            Pattern.compile("gh[pousr]_[A-Za-z0-9]{36,}"),
-            Pattern.compile("github_pat_[A-Za-z0-9_]{40,}"),
-            Pattern.compile("\\bglpat-[A-Za-z0-9_-]{20,}"),
-            Pattern.compile("xox[abprs]-[A-Za-z0-9-]{10,}"),
-            Pattern.compile("\\bxapp-[0-9]-[A-Z0-9]{6,}-[0-9]{6,}-[a-f0-9]{32,}"),
-            Pattern.compile("hooks\\.slack\\.com/services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{20,}"),
-            Pattern.compile("\\b[rs]k_(?:live|test)_(?=[A-Za-z]*[0-9])[0-9A-Za-z]{24,}"),
-            Pattern.compile("\\bSG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"),
-            Pattern.compile("\\bSK[0-9a-f]{32}\\b"),
-            Pattern.compile("\\bsk-(?:proj|svcacct|admin)-(?=[a-z0-9_-]*[A-Z])[A-Za-z0-9_-]{40,}|\\bsk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}\\b"),
-            Pattern.compile("\\bsk-ant-(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{40,}"),
-            Pattern.compile("ATATT3[A-Za-z0-9_\\-=]{20,}"),
-            Pattern.compile("\\bsq[pua]_[a-f0-9]{40}\\b"),
-            Pattern.compile("AIza[0-9A-Za-z_\\-]{35}"),
-            Pattern.compile("\\bGOCSPX-[A-Za-z0-9_-]{28}(?![A-Za-z0-9_-])"),
-            Pattern.compile("AccountKey=[A-Za-z0-9+/]{86}=="),
-            Pattern.compile("npm_[A-Za-z0-9]{36}"),
-            Pattern.compile("(?i)jdbc:[a-z]+://[^\\s]*password=[^&\\s;$]{4,}"));
+    private static final List<Predicate<String>> TOKENS = List.of(
+            tokenRule("", "AKIA", "[0-9A-Z]{16}"),
+            tokenRule("\\b", "ASIA", "[A-Z2-7]{16}\\b"),
+            tokenRule("", "-----BEGIN ", "(RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY"),
+            tokenRule("", "gh", "[pousr]_[A-Za-z0-9]{36,}"),
+            tokenRule("", "github_pat_", "[A-Za-z0-9_]{40,}"),
+            tokenRule("\\b", "glpat-", "[A-Za-z0-9_-]{20,}"),
+            tokenRule("", "xox", "[abprs]-[A-Za-z0-9-]{10,}"),
+            tokenRule("\\b", "xapp-", "[0-9]-[A-Z0-9]{6,}-[0-9]{6,}-[a-f0-9]{32,}"),
+            tokenRule("", "hooks.slack.com/services/", "T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{20,}"),
+            tokenRule("\\b[rs]", "k_", "(?:live|test)_(?=[A-Za-z]*[0-9])[0-9A-Za-z]{24,}"),
+            tokenRule("\\b", "SG.", "[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])"),
+            tokenRule("\\b", "SK", "[0-9a-f]{32}\\b"),
+            tokenRule("\\b", "sk-", "(?:(?:proj|svcacct|admin)-(?=[a-z0-9_-]*[A-Z])[A-Za-z0-9_-]{40,}|[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}\\b)"),
+            tokenRule("\\b", "sk-ant-", "(?:api|admin)[0-9]{2}-[A-Za-z0-9_-]{40,}"),
+            tokenRule("", "ATATT3", "[A-Za-z0-9_\\-=]{20,}"),
+            tokenRule("\\b", "sq", "[pua]_[a-f0-9]{40}\\b"),
+            tokenRule("", "AIza", "[0-9A-Za-z_\\-]{35}"),
+            tokenRule("\\b", "GOCSPX-", "[A-Za-z0-9_-]{28}(?![A-Za-z0-9_-])"),
+            tokenRule("", "AccountKey=", "[A-Za-z0-9+/]{86}=="),
+            tokenRule("", "npm_", "[A-Za-z0-9]{36}"),
+            tokenRule("(?i)jdbc:[a-z]+", "://", "[^\\s]*password=[^&\\s;$]{4,}"));
+
+    // Search for a required literal first. Each rule includes that same text in its full expression.
+    private static Predicate<String> tokenRule(String before, String literal, String after) {
+        Pattern rule = Pattern.compile(before + Pattern.quote(literal) + after);
+        return line -> line.contains(literal) && rule.matcher(line).find();
+    }
 
     public static List<String> secrets(Config config, Map<String, List<String>> added) {
         List<String> hits = new ArrayList<>();
         Set<String> exts = new LinkedHashSet<>(config.list("tests.codeExtensions"));
         Predicate<String> tests = Glob.matching(config.list("paths.test"));
-        Matcher[] tokens = TOKENS.stream().map(p -> p.matcher("")).toArray(Matcher[]::new);
         Matcher assignment = CONFIG_ASSIGNMENT.matcher(""), literal = CODE_LITERAL.matcher("");
         for (Map.Entry<String, List<String>> e : added.entrySet()) {
             String file = e.getKey();
@@ -62,15 +67,17 @@ public final class DiffRules {
             boolean code = exts.contains(ext(file)) && !tests.test(file);
             for (String line : e.getValue()) {
                 if (line.contains("guard:allow-secret")) continue;
-                boolean hit = token(tokens, line) || configFile && assigns(assignment.reset(line)) || code && assigns(literal.reset(line));
-                if (hit) hits.add(file + ": " + mask(line.trim()));
+                boolean assignmentMark = line.indexOf('=') >= 0 || line.indexOf(':') >= 0;
+                if (token(line) || assignmentMark && (configFile && assigns(assignment.reset(line)) || code && assigns(literal.reset(line)))) {
+                    hits.add(file + ": " + mask(line.trim()));
+                }
             }
         }
         return hits;
     }
 
-    private static boolean token(Matcher[] tokens, String line) {
-        for (Matcher m : tokens) if (m.reset(line).find()) return true;
+    private static boolean token(String line) {
+        for (Predicate<String> rule : TOKENS) if (rule.test(line)) return true;
         return false;
     }
 

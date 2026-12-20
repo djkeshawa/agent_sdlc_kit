@@ -44,6 +44,14 @@ final class SecretShapeTests {
         lines.put("config/azure.conf", "conn=DefaultEndpointsProtocol=https;AccountName=demo;" + "Account" + "Key=" + fill(86) + "==");
         lines.put("README.md", "-----BEGIN " + "PRIVATE KEY-----");
         lines.put("config/old.properties", "github=" + "gh" + "p_" + fill(36));
+        lines.put("docs/github.md", "  github" + "_pat_" + fill(40));
+        lines.put("docs/aws.md", "AK" + "IA" + "0".repeat(16));
+        lines.put("docs/chat.md", "xox" + "b-" + fill(10));
+        lines.put("docs/atlassian.md", "ATAT" + "T3" + fill(20));
+        lines.put("docs/quality.md", "sq" + "u_" + hex(40));
+        lines.put("docs/api.md", "AI" + "za" + fill(35));
+        lines.put("docs/packages.md", "npm" + "_" + fill(36));
+        lines.put("docs/database.md", "JdBc:Test://local?Pass" + "Word=demo");
         for (Map.Entry<String, String> e : lines.entrySet()) {
             check("secret shape: " + e.getKey() + " is caught", !DiffRules.secrets(RULES, Map.of(e.getKey(), List.of(e.getValue()))).isEmpty());
         }
