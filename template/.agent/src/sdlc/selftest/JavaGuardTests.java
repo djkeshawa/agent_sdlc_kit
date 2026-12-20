@@ -182,6 +182,81 @@ final class JavaGuardTests {
                 "nice -n 5 " + anyway, "flock /tmp/l -c '" + anyway + "'", "script -qc 'cd .agent && java Sdlc.java stories create E-1 --create-anyway'")) {
             expect("--create-anyway through a wrapper: " + wrapped, shell(wrapped), Decision.Kind.DENY);
         }
+        // Words the shell makes only when it runs the line: braces it expands are read as the shell reads them; words the guard
+        // cannot know (a variable, a file name from a glob, input xargs adds) ask where they could make a command for a person.
+        String create = "java .agent/Sdlc.java tasks create";
+        expect("braces that give --create-anyway", shell(create + " {PAY-9,--create-anyway}"), Decision.Kind.DENY);
+        expect("braces that give mandate approve", shell("java .agent/Sdlc.java mandate {approve,x} fix-search"), Decision.Kind.DENY);
+        expect("PowerShell Start-Process with the words as a list", shell("Start-Process java -ArgumentList '.agent/Sdlc.java','tasks','create','PAY-9','--create-anyway'"), Decision.Kind.DENY);
+        expect("PowerShell Start-Process with the words as one text", shell("Start-Process -FilePath java -ArgumentList \".agent/Sdlc.java mandate approve fix-search\" -NoNewWindow"), Decision.Kind.DENY);
+        expect("Invoke-Expression reads its text as a command", shell("Invoke-Expression '" + create + " PAY-9 --create-anyway'"), Decision.Kind.DENY);
+        expect("iex as well", shell("iex 'git push --force'"), Decision.Kind.DENY);
+        for (String open : List.of("echo --create-anyway | xargs " + create + " PAY-9", "echo PAY-9 | xargs -I K java .agent/Sdlc.java tasks K",
+                "sh -c '" + create + " \"$@\"' _ PAY-9 --create-anyway", "f() { " + create + " \"$@\"; }; f PAY-9 --create-anyway",
+                "set -- PAY-9 --create-anyway; " + create + " \"$@\"", "read F; " + create + " PAY-9 $F", "printf -v F %s --create-anyway; " + create + " PAY-9 $F",
+                create + " PAY-9 ${F:---create-anyway}", "touch ./--create-anyway; " + create + " PAY-9 *", create + " PAY-9 --create-any*",
+                "find src -name '--*' -exec " + create + " PAY-9 {} \\;", "sdlc mandate $WHAT fix-search", "java .agent/Sdlc.java $CMD",
+                "java @args.txt", "java @args.txt .agent/Sdlc.java status", "echo '" + create + " PAY-9 --create-anyway' | at now",
+                "at now <<< 'git push --force'", "at -f jobs.sh now", "batch < jobs.txt")) {
+            expect("a word the guard cannot know asks: " + open, shell(open), Decision.Kind.ASK);
+        }
+        for (String bare : List.of("find src -maxdepth 0 -exec sdlc mandate approve fix-search \\;", "gdb --args sdlc mandate approve fix-search", "valgrind sdlc mandate approve fix-search",
+                "screen -dm sdlc mandate approve fix-search", "parallel sdlc mandate approve ::: fix-search", "tmux new -d sdlc mandate approve fix-search")) {
+            expect("the packaged tool by its bare name behind a program that runs it: " + bare, shell(bare), Decision.Kind.DENY);
+        }
+        for (String open : List.of("java .agent/Sdlc.java set[u]p", "java .agent/Sdlc.java mandate appr* fix-search", "java .agent/Sdlc.java tests l[o]ck PAY-1",
+                "java .agent/Sdlc.java config ap[p]ly", "for x in appr* b; do java .agent/Sdlc.java mandate $x fix-search; done", "for x in s[e]tup; do java .agent/Sdlc.java $x; done",
+                "read J <<< .agent/Sdlc.java; java $J setup", "set -- .agent/Sdlc.java; java \"$@\" setup", "sh -c 'java \"$0\" setup' .agent/Sdlc.java",
+                "echo .agent/Sdlc.java | xargs -I F java F setup", "find src -name Sdlc.java -exec java {} setup \\;",
+                create + " PAY-9 {x{1..9}{1..9}{1..9},--create-anyway}", "java .agent/Sdlc.java tests $SUB", "java .agent/Sdlc.java config $X",
+                "java .agent/Sdlc.java mandate %X% fix-search", "java .agent/Sdlc.java mandate !X! fix-search", "cmd /c java .agent/Sdlc.java mandate ap^prove fix-search",
+                "while read k; do " + create + " $k; done < keys.txt", "echo 'java .agent/Sdlc.java setup' | iex", "iex (gc cmd.txt -Raw)", "at -f -l now", "batch -f -l")) {
+            expect("a word the guard cannot know asks, round 2: " + open, shell(open), Decision.Kind.ASK);
+        }
+        for (String runs : List.of("pnpm exec sdlc setup", "xvfb-run sdlc setup", "fdfind -g x -x sdlc mandate approve", "sdlc.exe setup", "sdlc.bat setup",
+                "Start-Process sdlc -ArgumentList 'setup'", "saps java -ArgumentList '.agent/Sdlc.java','setup'", "find src -execdir sdlc setup \\;", "find src -ok sdlc setup \\;",
+                "unshare sdlc setup", "systemd-run sdlc setup", "if true; then sdlc setup; fi", "iex -C 'git push --force'", "Invoke-Expression -Command:'git push --force'",
+                "Invoke-Expression -Verbose 'git push --force'", "iex -ErrorAction Stop 'git push --force'", "Invoke-Expression -Command 'git push --force'")) {
+            expect("a person's command of the tool, run another way: " + runs, shell(runs), Decision.Kind.DENY);
+        }
+        // The tool refuses a person's command when an agent runs it (AgentRun): taking its markers away is refused, starting a command
+        // without any variables asks.
+        for (String strip : List.of("unset CLAUDECODE; java .agent/Sdlc.java setup", "env -u CLAUDECODE java .agent/Sdlc.java tasks create PAY-9 --create-anyway",
+                "CLAUDECODE= java .agent/Sdlc.java setup", "export -n AI_AGENT", "unset -v SDLC_AGENT", "Remove-Item Env:CLAUDECODE", "$env:CODEX_THREAD_ID = $null",
+                "[Environment]::SetEnvironmentVariable('AI_AGENT', $null)", "env --unset=COPILOT_AGENT sdlc status", "sh -c 'unset CLAUDECODE; sdlc setup'",
+                "declare +x CLAUDECODE AI_AGENT; sed '1e java .agent/Sdlc.java setup' AGENTS.md", "typeset +x CLAUDECODE", "local -x CLAUDECODE=", "unset \"CLAUDECODE\"",
+                "nohup env -u CLAUDECODE sed '1e sdlc setup' AGENTS.md", "env -uAI_AGENT sdlc status", "export CLAUDECODE=", "set -e CLAUDECODE", "if true; then unset CLAUDECODE; fi",
+                "AI_AGENT+=x sdlc status", "eval 'unset CLAUDECODE'", "env -S'-u CLAUDECODE sdlc status'", "set claudecode=")) {
+            expect("an agent's marker is not taken away: " + strip, shell(strip), Decision.Kind.DENY);
+        }
+        for (String bare : List.of("env -i PATH=/usr/bin java .agent/Sdlc.java status", "exec -c bash", "systemd-run --user java .agent/Sdlc.java status", "unset $v",
+                "for v in $(compgen -e); do unset \"$v\"; done", "env -u \"$V\" sdlc status",
+                "setpriv --reset-env sed '1e java .agent/Sdlc.java setup' AGENTS.md", "nohup setpriv --reset-env sed x AGENTS.md", "runuser -u me -- sed x", "pkexec sed x",
+                "bwrap --clearenv --bind / / sed x", "envdir /e sed x", "chpst -e /e sed x", "flatpak-spawn --host sed x")) {
+            expect("a command without the environment asks: " + bare, shell(bare), Decision.Kind.ASK);
+        }
+        for (String plain : List.of("echo $CLAUDECODE", "git commit -m \"unset CLAUDECODE from docs\"", "grep -rn \"unset CLAUDECODE\" docs",
+                "grep -n \"env -u CLAUDECODE\" docs/06-guardrails-reference.md", "echo \"to disable, unset CLAUDECODE in your shell\"", "git log --grep=\"unset CLAUDECODE\"",
+                "rg \"export -n CLAUDECODE\" docs", "grep -rn 'Env:CLAUDECODE' docs", "git commit -m \"CLAUDECODE= note\"", "export PATH=$PATH:/opt/bin", "set -euo pipefail",
+                "local name=$1", "[Environment]::GetEnvironmentVariable('CLAUDECODE')", "env FOO=1 make test", "grep -rn systemd-run docs", "set -- \"$@\"", "make -C sdlc setup", "pnpm --filter sdlc setup", "yarn workspace sdlc setup", "python -m sdlc setup",
+                "find src -name '*.java' -exec grep -ln sdlc.Main {} \\;", "find src -name '*.md' -exec grep -l Sdlc.java {} +")) {
+            expect("no agent marker touched, and no tool of the kit run: " + plain, shell(plain), Decision.Kind.ALLOW);
+        }
+        for (String runs : List.of("unshare -w cat sdlc setup", "screen -dmS git sdlc setup", "screen -S work -dm sdlc setup")) {
+            expect("the bare tool behind a program that runs it, after an option's value: " + runs, shell(runs), Decision.Kind.DENY);
+        }
+        check("java @FILE after the program is a word of the program", !shell("java -cp target/classes com.x.Main @args.txt").reason().contains("reads the program to run"));
+        for (String plain : List.of("git ls-files | xargs grep -n Sdlc.java", "find docs -name '*.md' | xargs grep -l Sdlc.java", "grep -n Sdlc.java *.md",
+                "grep -rn Sdlc.java --include=*.md docs", "wc -l .agent/Sdlc.java *.md", "git diff -- .agent/Sdlc.java $FILE", "ls -la .agent/bin/sdlc $DIR",
+                "parallel echo ::: sdlc setup", "if true; then ls sdlc setup; fi", create + " PAY-9 2>&1 | tail -5", "java $J status",
+                "while read k; do java .agent/Sdlc.java task start $k; done < keys.txt")) {
+            expect("only names the tool, or runs no command for a person: " + plain, shell(plain), Decision.Kind.ALLOW);
+        }
+        for (String plain : List.of("ls sdlc", "cat sdlc/README.md", "rm -r build/sdlc", "java .agent/Sdlc.java task start $KEY", "java .agent/Sdlc.java trace $KEY", "java .agent/Sdlc.java jira get $KEY --comments 4",
+                "for s in PAY-9 PAY-10; do " + create + " $s; done", "K=PAY-9; " + create + " $K", "atq", "at -l",
+                "git commit -m 'A person runs " + create + " PAY-9 --create-anyway'", "grep -rn 'sdlc mandate approve' docs")) {
+            expect("still allowed: " + plain, shell(plain), Decision.Kind.ALLOW);
+        }
         for (String unread : List.of("echo '" + approve + "' | script -q /dev/null", "script -qc 'java .agent/Sdlc.java mandate $(echo approve) fix-search'",
                 "script -qc 'java .agent/Sdlc.java mandate `echo approve` fix-search'")) {
             check("a command the guard cannot read to the end is not waved through: " + unread, shell(unread).kind() != Decision.Kind.ALLOW);

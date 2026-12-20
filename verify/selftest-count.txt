@@ -77,4 +77,12 @@
 # 5595 not as root, so the floor is 5592.
 # Then 10 that --create-anyway is refused behind programs that run another (find -exec, screen, gdb, parallel, ...):
 # 5605 not as root, so the floor is 5602.
-5602
+# Then 46 that words the shell makes at run time (braces, variables, globs, xargs input), Start-Process, Invoke-Expression,
+# java @file, at/batch and the bare sdlc behind runners are refused or asked, with what still runs freely, and 3 must-pass entries:
+# 5651 not as root, so the floor is 5648.
+# Then 52 from QE's second look: globs anywhere in a word, the tool's own path filled in at run time, braces too many to read,
+# cmd and PowerShell run-time words, iex parameters and input, at -f values, the bare sdlc behind any program that does not only
+# name files, and what only names the tool: 5703 not as root, so the floor is 5700.
+# The tool refuses its commands for a person under a coding agent (AgentRun), the guard refuses taking the agent's variables
+# away, and the bare sdlc counts only where a program runs it: 5941 not as root, so the floor is 5938 (the marker rules read in the words of each command, launchers with fresh variables ask).
+5938

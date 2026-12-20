@@ -9,6 +9,7 @@ replays the conformance cases of spec/conformance (conformance.py) against the s
 Options: --keep leaves the test project in place and prints where it is; --template DIR tests
 another copy of the template. Needs a JDK 17+, git and Python 3. Exit code 0 = every check passed."""
 import argparse
+import os
 import shutil
 import socket
 import subprocess
@@ -18,6 +19,10 @@ import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+# The kit's tool refuses a person's commands when a coding agent runs it (AgentRun.MARKERS); the flow runs them as a person.
+for _marker in "SDLC_AGENT CLAUDECODE CLAUDE_CODE_ENTRYPOINT CODEX_THREAD_ID CODEX_SANDBOX CODEX_CLI AI_AGENT COPILOT_AGENT COPILOT_CLI GITHUB_COPILOT_CLI_MODE GEMINI_CLI CURSOR_AGENT AGENT_CLI".split():
+    os.environ.pop(_marker, None)
 
 HERE = Path(__file__).resolve().parent
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))

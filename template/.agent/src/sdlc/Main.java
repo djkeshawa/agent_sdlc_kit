@@ -241,6 +241,7 @@ public final class Main {
         String c1 = a.length > 1 ? a[1] : "";
         Map<String, String> opt = Checks.options(a, 1);
         Options.check(a);
+        sdlc.core.AgentRun.check(a);
         if (c0.equals("check")) {
             var seen = new java.util.HashSet<String>();
             for (int i = 1; i < a.length; i++) {
