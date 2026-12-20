@@ -82,5 +82,6 @@
 # Then 8 for token shapes in lines filtered by their required text, including a mixed-case JDBC URL.
 # Then 4 for the common base and the pre-commit hook reading staged locks together.
 # Then 2 for the limit of a single Git read and the hook retrying a group of large staged tests.
-# 5642 not as root, so the floor is 5639.
-5639
+# Then 3 for names ending in CR, names unsuitable for a line-based Git batch, and mixed file sizes.
+# 5645 not as root, so the floor is 5642.
+5642

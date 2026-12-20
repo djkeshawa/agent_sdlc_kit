@@ -39,7 +39,9 @@ final class GitNameTests {
     static void run() throws IOException {
         split();
         TestRepo.run(repos -> {
-            fingerprint(repos.temp("sdlc-fingerprint-order"));
+            Path repo = repos.temp("sdlc-fingerprint-order");
+            fingerprint(repo);
+            batches(repo);
         });
         try {
             Path.of(TEST);
@@ -93,6 +95,37 @@ final class GitNameTests {
         Proc hashes = Proc.run(repo, "git", "hash-object", "a.java", "z.java");
         check("verify: fingerprints keep the sorted names together followed by their hashes",
                 hashes.ok() && Verify.fingerprint().equals(Digests.sha256("a.java\nz.java\n" + hashes.out())));
+    }
+
+    private static void batches(Path repo) throws IOException {
+        check("git names: a batch omits names a line of input cannot represent exactly",
+                Git.prefetch(List.of(":a.java", ":a.java\r", ":z.java\n", ":z.java\0")).equals(Map.of(":a.java", "first")));
+        if (!Ctx.WINDOWS) {
+            write(repo, "a.java\r", "different");
+            git(repo, "add", "-f", "--", "a.java\r");
+            Map<String, String> staged = new LinkedHashMap<>();
+            Git.readFiles(repo, "", List.of("a.java", "a.java\r"), staged::put);
+            check("git names: staged files that differ only by a trailing CR are read separately",
+                    staged.equals(Map.of("a.java", "first", "a.java\r", "different")));
+        }
+        Map<String, String> want = new LinkedHashMap<>();
+        want.put("big", "x".repeat(1000));
+        for (int i = 0; i < 8; i++) want.put("small" + i, "x");
+        for (var file : want.entrySet()) write(repo, file.getKey(), file.getValue());
+        git(repo, "add", "-f", "--", "big", "small*");
+        int limit = Proc.maxOutput;
+        List<List<String>> commands = new ArrayList<>();
+        Map<String, String> read = new LinkedHashMap<>();
+        try {
+            Proc.maxOutput = 1024;
+            Proc.watch(commands::add);
+            Git.readFiles(repo, "", List.copyOf(want.keySet()), read::put);
+        } finally {
+            Proc.maxOutput = limit;
+            Proc.watch(null);
+        }
+        check("git names: one large staged file leaves the smaller files in a single batch",
+                read.equals(want) && commands.size() <= 4);
     }
 
     private static void preCommit(Path repo) throws IOException {

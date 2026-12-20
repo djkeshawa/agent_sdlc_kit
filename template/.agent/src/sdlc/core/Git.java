@@ -3,6 +3,7 @@ package sdlc.core;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -74,23 +75,53 @@ public final class Git {
 
     // Consume each group before reading the next. An empty ref selects the index.
     public static void readFiles(Path root, String ref, List<String> files, BiConsumer<String, String> accept) {
-        int width = 1024;
-        for (int from = 0; from < files.size();) {
-            int size = Math.min(width, files.size() - from);
-            List<String> objects = files.subList(from, from + size).stream().map(f -> ref + ":" + f).toList();
-            Blobs part = blobs(root, objects, PREFETCH);
-            if (part.code() == Proc.TOO_MUCH_OUTPUT && size > 1) {
-                width = size / 2;
-                continue;
+        int limit = Math.min(PREFETCH, Proc.maxOutput);
+        for (int start = 0; start < files.size(); start += 1024) {
+            List<String> objects = files.subList(start, Math.min(start + 1024, files.size())).stream().map(f -> ref + ":" + f).toList();
+            Blobs all = blobs(root, objects, limit);
+            boolean split = all.code() == Proc.TOO_MUCH_OUTPUT && objects.size() > 1;
+            int[] sizes = split ? responseSizes(root, objects, limit) : null;
+            for (int i = 0; i < objects.size();) {
+                Blobs part = all;
+                int end = objects.size();
+                if (sizes != null) {
+                    end = i + 1;
+                    int room = limit - sizes[i];
+                    while (end < sizes.length && sizes[end] <= room) room -= sizes[end++];
+                    if (sizes[i] <= limit) part = blobs(root, objects.subList(i, end), limit);
+                }
+                for (; i < end; i++) accept.accept(files.get(start + i), part.orShow(root, objects.get(i)));
             }
-            for (int i = 0; i < size; i++) accept.accept(files.get(from + i), part.orShow(root, objects.get(i)));
-            from += size;
         }
+    }
+
+    // After an overflow, size the next groups from Git's headers. A large file can then be read on its own
+    // without splitting up later small files. A pair always splits in two, so skip its size query.
+    private static int[] responseSizes(Path root, List<String> objects, int limit) {
+        int[] sizes = new int[objects.size()];
+        Arrays.fill(sizes, sizes.length == 2 ? limit : limit + 1);
+        if (sizes.length == 2) return sizes;
+        StringBuilder input = new StringBuilder();
+        for (String name : objects) input.append(batchName(name) ? name : "").append('\n');
+        Proc info = Proc.runWithInput(root, input.toString(), 120, "git", "cat-file", "--batch-check");
+        if (!info.ok()) return sizes;
+        String[] lines = info.out().split("\n");
+        if (lines.length != sizes.length) return sizes;
+        for (int i = 0; i < lines.length; i++) {
+            Matcher m = OBJECT.matcher(lines[i]);
+            if (m.matches()) sizes[i] = lines[i].length() + 2 + Integer.parseInt(m.group(3));
+        }
+        return sizes;
+    }
+
+    // cat-file reads lines, strips a trailing CR and treats NUL as the end of a name.
+    private static boolean batchName(String name) {
+        return !name.endsWith("\r") && name.indexOf('\n') < 0 && name.indexOf('\0') < 0;
     }
 
     private static Blobs blobs(Path root, Collection<String> objects, int limit) {
         Set<String> names = new LinkedHashSet<>();
-        for (String name : objects) if (name.indexOf('\n') < 0) names.add(name);
+        for (String name : objects) if (batchName(name)) names.add(name);
         if (names.isEmpty()) return new Blobs(0, Map.of());
         byte[] input = (String.join("\n", names) + "\n").getBytes(StandardCharsets.UTF_8);
         Proc.Raw batch = Proc.raw(root, input, 120, limit, "git", "cat-file", "--batch");
