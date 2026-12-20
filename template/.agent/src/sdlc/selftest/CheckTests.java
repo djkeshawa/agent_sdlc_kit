@@ -1,6 +1,11 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.commitStaged;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -62,12 +67,7 @@ final class CheckTests {
             Ctx.root = savedRoot;
             Ctx.cfg = savedCfg;
             Check.removeLeft();
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
+            delete(repo);
         }
     }
 
@@ -3317,7 +3317,7 @@ final class CheckTests {
         write(repo, "tests/jvm/a/CalcTest.java", CALC);
         write(repo, "tests/jvm/c/CalcTest.java", CALC.replace("package a;", "package c;").replace("import real.Calc;", "import lite.Calc;"));
         git(repo, "add", "tests/jvm/c/CalcTest.java");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a twin");
+        commitStaged(repo, "a twin");
         Files.delete(repo.resolve("tests/jvm/a/CalcTest.java"));
         Files.delete(repo.resolve("tests/jvm/c/CalcTest.java"));
         write(repo, "tests/jvm/b/CalcTest.java", CALC.replace("package a;", "package b;"));
@@ -3379,7 +3379,7 @@ final class CheckTests {
         write(repo, "tests/jvm/u/UntoldTest.java", "package u;\n\nkept: pass\nretries not said\n");
         write(repo, "tests/jvm/u/AgainTest.java", "package u;\n\nkept: pass\nagain: pass-retried\n");
         git(repo, "add", "tests/jvm/u");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "two to move away");
+        commitStaged(repo, "two to move away");
         Files.delete(repo.resolve("tests/jvm/u/UntoldTest.java"));
         write(repo, "attic/UntoldTest.java", "package u;\n\nkept: pass\nretries not said\n");
         String untold = report(Map.of("selftest-runner", "true", "runs", "1"));
@@ -3431,7 +3431,7 @@ final class CheckTests {
         write(repo, "tests/jvm/h/FlopTest.java", FLOP);
         write(repo, "tests/jvm/k/DropTest.java", DROP);
         git(repo, "add", "tests/jvm/g", "tests/jvm/h", "tests/jvm/k");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "rows to move");
+        commitStaged(repo, "rows to move");
         Files.delete(repo.resolve("tests/jvm/g/RowsTest.java"));
         write(repo, "tests/jvm/g2/RowsTest.java", IMPORTED_ROWS.replace("package g;", "package g2;").replace("import real.Calc;", "import real.Rows;"));
         for (String runs : new String[] {"1", "3"}) {
@@ -5888,15 +5888,7 @@ final class CheckTests {
     }
 
     private static String report(Map<String, String> options) {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = Check.run(options);
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        return TestOutput.stdout(() -> code = Check.run(options));
     }
 
     // Other files of a changed file's name and package line anywhere in the copy after the run, tracked or not: JaCoCo's report names a source file by package and name only.
@@ -5941,24 +5933,5 @@ final class CheckTests {
                 }
             }
         }
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }
 }

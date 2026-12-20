@@ -1,22 +1,21 @@
 package sdlc.selftest;
 
-import java.io.ByteArrayOutputStream;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
+
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
-import java.util.stream.Stream;
 
 import sdlc.check.Check;
 import sdlc.check.VitestStart;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.util.Json;
@@ -40,31 +39,27 @@ final class VitestStartTests {
     private static int code;
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
         try {
-            windowsPaths();
-            Trusted.env = name -> null;
-            VitestStart.inherited = name -> null;
-            base(repo);
-            raises(repo);
-            doubts(repo);
-            hook(repo);
-            view(repo);
-            wholeAccount(repo);
-            onlyRaises(repo);
-            notStarted(repo);
-            noProcess(repo);
+            TestRepo.run(repos -> {
+                Path repo = repos.temp("sdlc-vitest-start");
+                windowsPaths();
+                Trusted.env = name -> null;
+                VitestStart.inherited = name -> null;
+                base(repo);
+                raises(repo);
+                doubts(repo);
+                hook(repo);
+                view(repo);
+                wholeAccount(repo);
+                onlyRaises(repo);
+                notStarted(repo);
+                noProcess(repo);
+            });
         } finally {
             VitestStart.starter = defaultStarter;
             VitestStart.inherited = System::getenv;
             VitestStart.workingFolder = () -> Ctx.root;
-            Trusted.env = System::getenv;
             Proc.watch(null);
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
         }
     }
 
@@ -147,17 +142,12 @@ final class VitestStartTests {
         write(repo, "src/calc.js", "export const half = (n) => Math.floor(n / 2);\n");
         write(repo, "src/half.test.js", "import { test } from 'vitest';\ntest('halves', () => {});\n");
         step.on(repo);
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
+        String all;
         try {
-            code = Check.run(opt);
+            all = TestOutput.stdout(() -> code = Check.run(opt));
         } finally {
-            System.setOut(out);
-            git(repo, "reset", "-q", "--hard");
-            git(repo, "clean", "-fdq");
+            TestRepo.reset(repo);
         }
-        String all = sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
         heard(all);
         return all;
     }
@@ -1553,34 +1543,6 @@ final class VitestStartTests {
             return Files.readString(p);
         } catch (IOException e) {
             return "";
-        }
-    }
-
-    static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
         }
     }
 }

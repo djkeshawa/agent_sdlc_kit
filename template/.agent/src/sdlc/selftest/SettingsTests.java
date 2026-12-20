@@ -2,19 +2,12 @@ package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
-import java.util.function.Function;
-import java.util.stream.Stream;
 
 import sdlc.Main;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
@@ -31,11 +24,8 @@ final class SettingsTests {
     private static String err = "";
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Function<String, String> savedEnv = Trusted.env;
-        Path repo = Files.createTempDirectory("sdlc-settingstest").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-settingstest");
             Files.createDirectories(repo.resolve(".agent"));
             Proc.run(repo, "git", "init", "-q", "-b", "develop");
             Trusted.env = name -> null;
@@ -45,17 +35,7 @@ final class SettingsTests {
             otherFaults(repo);
             printable(repo);
             sessionStart(repo);
-        } finally {
-            Trusted.env = savedEnv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
+        });
     }
 
     // What a rules file that is not valid does to each kind of command, apart from the words: nothing runs, and the guard refuses.
@@ -275,17 +255,9 @@ final class SettingsTests {
     }
 
     private static void main(Path repo, String stdin, String... args) {
-        PrintStream so = System.out, se = System.err;
-        ByteArrayOutputStream o = new ByteArrayOutputStream(), e = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(o, true, StandardCharsets.UTF_8));
-        System.setErr(new PrintStream(e, true, StandardCharsets.UTF_8));
-        try {
-            code = Main.run(args, stdin, repo);
-        } finally {
-            System.setOut(so);
-            System.setErr(se);
-        }
-        out = o.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-        err = e.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        TestOutput result = TestOutput.both(() -> Main.run(args, stdin, repo));
+        code = result.code();
+        out = result.out();
+        err = result.err();
     }
 }

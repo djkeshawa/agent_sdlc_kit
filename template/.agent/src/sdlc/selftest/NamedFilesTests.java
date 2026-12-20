@@ -1,19 +1,24 @@
 package sdlc.selftest;
 
-import java.io.ByteArrayOutputStream;
+import static sdlc.selftest.BuildVerdicts.MANDATE;
+import static sdlc.selftest.BuildVerdicts.Step;
+import static sdlc.selftest.BuildVerdicts.check;
+import static sdlc.selftest.BuildVerdicts.code;
+import static sdlc.selftest.BuildVerdicts.said;
+import static sdlc.selftest.BuildVerdicts.verdict;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.link;
+import static sdlc.selftest.TestRepo.reset;
+import static sdlc.selftest.TestRepo.write;
+
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
-import sdlc.check.Check;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
@@ -23,9 +28,6 @@ import sdlc.util.Proc;
 final class NamedFilesTests {
     private NamedFilesTests() {}
 
-    private static final String MANDATE = "{\"mandate\":\"v0\",\"id\":\"m\",\"intent\":\"Change one thing\",\"scope\":{\"paths\":[\"**\"]},"
-            + "\"oracle\":{\"scenarios\":[\"test/KeepTest.java\"]}}\n";
-
     // Windows: its temporary folder is a path such as C:\Users\...\Temp, which is no Unix path, and git reads a link's target back with / for \.
     private static final boolean WINDOWS = Proc.WINDOWS;
 
@@ -33,38 +35,16 @@ final class NamedFilesTests {
     private static final String OF_WINDOWS = "a target written as a path of Windows, with a drive letter or a \\, which the test runs read on their machine, "
             + "not in the commit";
 
-    interface Step {
-        void on(Path repo) throws IOException;
-    }
-
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path vitest = Files.createTempDirectory("sdlc-setupfiles").toRealPath();
-        Path maven = Files.createTempDirectory("sdlc-parentpoms").toRealPath();
-        Path deep = Files.createTempDirectory("sdlc-deeppoms").toRealPath();
-        Path reach = Files.createTempDirectory("sdlc-vitestreach").toRealPath();
-        Path gate = Files.createTempDirectory("sdlc-vitestgate").toRealPath();
-        Path config = Files.createTempDirectory("sdlc-mavenconfig").toRealPath();
-        try {
+        TestRepo.run(repos -> {
             Trusted.env = name -> null;
-            vitest(vitest);
-            maven(maven);
-            mavenConfig(config);
-            deep(deep);
-            reach(reach);
-            gate(gate);
-        } finally {
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(vitest);
-            delete(maven);
-            delete(deep);
-            delete(reach);
-            delete(gate);
-            delete(config);
-        }
+            vitest(repos.temp("sdlc-setupfiles"));
+            maven(repos.temp("sdlc-parentpoms"));
+            mavenConfig(repos.temp("sdlc-mavenconfig"));
+            deep(repos.temp("sdlc-deeppoms"));
+            reach(repos.temp("sdlc-vitestreach"));
+            gate(repos.temp("sdlc-vitestgate"));
+        });
     }
 
     private static void base(Path repo) throws IOException {
@@ -120,7 +100,16 @@ final class NamedFilesTests {
         commit(repo, "base");
         Ctx.init(repo);
 
-        String setup = said(repo, r -> write(r, "src/setup.js", "vi.mock('./db.js');\n"));
+        List<List<String>> reads = new ArrayList<>();
+        Proc.watch(reads::add);
+        String setup;
+        try {
+            setup = said(repo, r -> write(r, "src/setup.js", "vi.mock('./db.js');\n"));
+        } finally {
+            Proc.watch(null);
+        }
+        check("setup files: build and link checks share one recursive listing per tree",
+                reads.stream().filter(cmd -> cmd.contains("ls-tree") && cmd.contains("-r")).count() == 2);
         check("setup files: a change to a file the Vitest configuration names with setupFiles violates obligation 2, with the file and the configuration",
                 setup.startsWith("violated") && setup.contains("src/setup.js (a setup file that vitest.config.js names with setupFiles)"));
         check("setup files: and one it names with globalSetup", said(repo, r -> write(r, "env/global.js", "x\n")).contains("env/global.js (a setup file that vitest.config.js names with globalSetup)"));
@@ -196,7 +185,7 @@ final class NamedFilesTests {
         }).startsWith("satisfied"));
         check("setup files: nor does the main of package.json", said(repo, r -> write(r, "src/index.js", "x\n")).startsWith("satisfied"));
 
-        if (!linksMade(repo)) return;
+        if (!TestRepo.linksMade(repo, "named files through links")) return;
         write(repo, "real/setup.js", "export {};\n");
         link(repo, "lnk", "real");
         write(repo, "linked/vitest.config.js", "export default { test: { setupFiles: ['../lnk/setup.js'] } };\n");
@@ -296,7 +285,7 @@ final class NamedFilesTests {
             write(r, "away/added.xml", pom(""));
         }).contains("away/added.xml (a module POM that away/pom.xml names with module)"));
 
-        if (!linksMade(repo)) return;
+        if (!TestRepo.linksMade(repo, "named files through links")) return;
         write(repo, "buildreal/p.xml", pom(""));
         link(repo, "bl", "buildreal");
         write(repo, "linked/pom.xml", pom("  <parent><relativePath>../bl/p.xml</relativePath></parent>\n"));
@@ -370,7 +359,7 @@ final class NamedFilesTests {
         String folder = alone(repo, "q/.mvn/maven.config", "-Dmaven.repo.local=repo\n", r -> write(r, "q/repo/lib.jar", "x\n"));
         check("maven.config: a folder it names makes obligation 2 unknown", folder.startsWith("unknown") && folder.contains("q/.mvn/maven.config names the folder q/repo"));
 
-        if (!linksMade(repo)) return;
+        if (!TestRepo.linksMade(repo, "named files through links")) return;
         write(repo, "real/maven.config", "-f\nlinked.xml\n");
         link(repo, "l/.mvn", "../real");
         write(repo, "l/linked.xml", pom(""));
@@ -589,7 +578,7 @@ final class NamedFilesTests {
         Map<String, Step> stops = new java.util.LinkedHashMap<>();
         stops.put("a setup file whose folder is not certain", r -> write(r, "r/s.js", "{}\n"));
         stops.put("a changed build file", r -> write(r, "package.json", "{}\n"));
-        boolean links = linksMade(repo);
+        boolean links = TestRepo.linksMade(repo, "named files through links");
         if (links) stops.put("a link the change adds", r -> link(r, "docs/prod.txt", "../prod.txt"));
         for (Map.Entry<String, Step> stop : stops.entrySet()) gateStops(repo, run, stop.getKey(), stop.getValue());
         if (!links) return;
@@ -616,117 +605,5 @@ final class NamedFilesTests {
         Files.delete(repo.resolve(config));
         commit(repo, "without it");
         return out;
-    }
-
-    private static boolean linksMade(Path repo) {
-        try {
-            link(repo, "probe", "x");
-            Files.delete(repo.resolve("probe"));
-            return true;
-        } catch (UnsupportedOperationException | IOException e) {
-            System.out.println("(the self tests of named files through links were not run: this file system makes no link: " + e.getMessage() + ")");
-            return false;
-        }
-    }
-
-    private static int code;
-
-    // The line of obligation 2 and its details, for a change made over the base; the change is then taken back.
-    private static String said(Path repo, Step step) throws IOException {
-        step.on(repo);
-        String verdict = verdict();
-        reset(repo);
-        StringBuilder out = new StringBuilder();
-        boolean in = false;
-        for (String line : verdict.split("\n")) {
-            if (line.endsWith("build files and test configuration are unchanged   [read from git]")) {
-                in = true;
-                out.append(line.strip()).append('\n');
-            } else if (in && line.startsWith("              ")) out.append(line.strip()).append('\n');
-            else if (in) break;
-        }
-        String said = out.length() == 0 ? "(no line)" : out.toString();
-        said = said.startsWith("violated") == (code == 1) ? said : "(exit " + code + ") " + said;
-        heard(out.length() == 0 ? said + "\n" + verdict : said);
-        return said;
-    }
-
-    // What obligation 2 said since the checks before (its line, or all the check printed where a check reads all of it), printed under a check
-    // that fails, so that a run on another system shows it.
-    private static final List<String> HEARD = new ArrayList<>();
-    private static boolean checked;
-
-    private static void heard(String said) {
-        if (checked) HEARD.clear();
-        checked = false;
-        HEARD.add(said);
-    }
-
-    private static void check(String name, boolean ok) {
-        int failed = Asserts.failed;
-        Asserts.check(name, ok);
-        if (Asserts.failed > failed) for (String s : HEARD) System.out.println("     said: " + s.strip().replace("\n", "\n           "));
-        checked = true;
-    }
-
-    private static String verdict() {
-        return printed(Map.of("mandate", "m", "no-run", "true"));
-    }
-
-    private static String verdict(Map<String, String> opt) {
-        String all = printed(opt);
-        heard(all);
-        return all;
-    }
-
-    private static String printed(Map<String, String> opt) {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = Check.run(opt);
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-    }
-
-    private static void link(Path repo, String rel, String target) throws IOException {
-        Path at = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(at);
-        Files.createSymbolicLink(at, Path.of(target));
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void reset(Path repo) {
-        git(repo, "reset", "-q", "--hard");
-        git(repo, "clean", "-fdq");
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

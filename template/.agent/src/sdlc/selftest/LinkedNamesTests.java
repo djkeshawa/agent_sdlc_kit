@@ -1,19 +1,22 @@
 package sdlc.selftest;
 
-import java.io.ByteArrayOutputStream;
+import static sdlc.selftest.BuildVerdicts.MANDATE;
+import static sdlc.selftest.BuildVerdicts.check;
+import static sdlc.selftest.BuildVerdicts.code;
+import static sdlc.selftest.BuildVerdicts.said;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.commitStaged;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.link;
+import static sdlc.selftest.TestRepo.reset;
+import static sdlc.selftest.TestRepo.write;
+
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Stream;
 
-import sdlc.check.Check;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
@@ -22,9 +25,6 @@ import sdlc.util.Proc;
 // the mocks a runner takes from a __mocks__ folder by their place.
 final class LinkedNamesTests {
     private LinkedNamesTests() {}
-
-    private static final String MANDATE = "{\"mandate\":\"v0\",\"id\":\"m\",\"intent\":\"Change one thing\",\"scope\":{\"paths\":[\"**\"]},"
-            + "\"oracle\":{\"scenarios\":[\"test/KeepTest.java\"]}}\n";
 
     private static final String EXTENSION = "org.junit.jupiter.api.extension.Extension";
 
@@ -36,55 +36,26 @@ final class LinkedNamesTests {
     private static final String OF_WINDOWS = "a target written as a path of Windows, with a drive letter or a \\, which the test runs read on their machine, "
             + "not in the commit";
 
-    interface Step {
-        void on(Path repo) throws IOException;
-    }
-
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-linkednames").toRealPath();
-        Path mocks = Files.createTempDirectory("sdlc-mocks").toRealPath(), folders = Files.createTempDirectory("sdlc-asfolders").toRealPath();
-        List<Path> more = List.of(Files.createTempDirectory("sdlc-targets").toRealPath(), Files.createTempDirectory("sdlc-rootlink").toRealPath(),
-                Files.createTempDirectory("sdlc-rounds").toRealPath(), Files.createTempDirectory("sdlc-fan").toRealPath(), Files.createTempDirectory("sdlc-entries").toRealPath(),
-                Files.createTempDirectory("sdlc-unheld").toRealPath(), Files.createTempDirectory("sdlc-moved").toRealPath(),
-                Files.createTempDirectory("sdlc-notutf8").toRealPath(), Files.createTempDirectory("sdlc-turns").toRealPath());
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-linkednames");
             Trusted.env = name -> null;
             links(repo);
-            mocks(mocks);
-            asFolders(folders);
-            if (linksMade(more.get(0))) {
-                targets(more.get(0));
-                rootLink(more.get(1));
-                rounds(more.get(2));
-                fan(more.get(3));
-                entries(more.get(4));
-                unheld(more.get(5));
-                moved(more.get(6));
-                notUtf8(more.get(7));
-                turns(more.get(8));
+            mocks(repos.temp("sdlc-mocks"));
+            asFolders(repos.temp("sdlc-asfolders"));
+            Path targets = repos.temp("sdlc-targets");
+            if (TestRepo.linksMade(targets, "link targets")) {
+                targets(targets);
+                rootLink(repos.temp("sdlc-rootlink"));
+                rounds(repos.temp("sdlc-rounds"));
+                fan(repos.temp("sdlc-fan"));
+                entries(repos.temp("sdlc-entries"));
+                unheld(repos.temp("sdlc-unheld"));
+                moved(repos.temp("sdlc-moved"));
+                notUtf8(repos.temp("sdlc-notutf8"));
+                turns(repos.temp("sdlc-turns"));
             }
-        } finally {
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-            delete(mocks);
-            delete(folders);
-            for (Path p : more) delete(p);
-        }
-    }
-
-    private static boolean linksMade(Path repo) {
-        try {
-            link(repo, "probe", "x");
-            Files.delete(repo.resolve("probe"));
-            return true;
-        } catch (UnsupportedOperationException | IOException e) {
-            System.out.println("(the self tests of link targets were not run: this file system makes no link: " + e.getMessage() + ")");
-            return false;
-        }
+        });
     }
 
     // Where a link leads, read as the system reads it: .. after a part that is a link (A), a changed link whose target the commit does not hold for
@@ -323,7 +294,7 @@ final class LinkedNamesTests {
             System.out.println("(the self tests of names that are not UTF-8 were not run on this file system: git update-index: " + alone.err().strip() + ")");
             return;
         }
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "lonely");
+        commitStaged(repo, "lonely");
         if (!Proc.run(repo, "git", "reset", "-q", "--hard").ok()) {
             System.out.println("(the self tests of names that are not UTF-8 were not run: this file system takes no such name)");
             return;
@@ -345,7 +316,7 @@ final class LinkedNamesTests {
             System.out.println("(the self tests of names that are not UTF-8 beside other links were not run on this file system: git update-index: " + in.err().strip() + ")");
             return;
         }
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "odd");
+        commitStaged(repo, "odd");
         if (!Proc.run(repo, "git", "reset", "-q", "--hard").ok()) {
             System.out.println("(the self tests of names that are not UTF-8 were not run: this file system takes no such name)");
             return;
@@ -716,95 +687,5 @@ final class LinkedNamesTests {
                 said(repo, r -> write(r, "src/test/fixtures/services/org.slf4j.spi.SLF4JServiceProvider", "x\n")).startsWith("satisfied"));
         check("linked names: a link named like META-INF in another case is unknown, not violated",
                 said(repo, r -> link(r, "misc/meta-inf", "../fixtures2")).startsWith("unknown"));
-    }
-
-    private static int code;
-
-    // The line of obligation 2 and its details, for a change made over the base; the change is then taken back.
-    private static String said(Path repo, Step step) throws IOException {
-        step.on(repo);
-        String verdict = verdict();
-        reset(repo);
-        StringBuilder out = new StringBuilder();
-        boolean in = false;
-        for (String line : verdict.split("\n")) {
-            if (line.endsWith("build files and test configuration are unchanged   [read from git]")) {
-                in = true;
-                out.append(line.strip()).append('\n');
-            } else if (in && line.startsWith("              ")) out.append(line.strip()).append('\n');
-            else if (in) break;
-        }
-        String said = out.length() == 0 ? "(no line)" : out.toString();
-        said = said.startsWith("violated") == (code == 1) ? said : "(exit " + code + ") " + said;
-        heard(out.length() == 0 ? said + "\n" + verdict : said);
-        return said;
-    }
-
-    // What obligation 2 said since the checks before, printed under a check that fails, so that a run on another system shows it.
-    private static final List<String> HEARD = new ArrayList<>();
-    private static boolean checked;
-
-    private static void heard(String said) {
-        if (checked) HEARD.clear();
-        checked = false;
-        HEARD.add(said);
-    }
-
-    private static void check(String name, boolean ok) {
-        int failed = Asserts.failed;
-        Asserts.check(name, ok);
-        if (Asserts.failed > failed) for (String s : HEARD) System.out.println("     said: " + s.strip().replace("\n", "\n           "));
-        checked = true;
-    }
-
-    private static String verdict() {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = Check.run(Map.of("mandate", "m", "no-run", "true"));
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-    }
-
-    private static void link(Path repo, String rel, String target) throws IOException {
-        Path at = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(at);
-        Files.createSymbolicLink(at, Path.of(target));
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void reset(Path repo) {
-        git(repo, "reset", "-q", "--hard");
-        git(repo, "clean", "-fdq");
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

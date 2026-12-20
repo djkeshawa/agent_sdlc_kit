@@ -1,6 +1,9 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -9,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
@@ -16,7 +20,6 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import sdlc.check.Check;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.mandate.Mandate;
@@ -28,23 +31,11 @@ final class MandateFlowTests {
     private MandateFlowTests() {}
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-mandateflow").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-mandateflow");
             Trusted.env = name -> null;
             flow(repo);
-        } finally {
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
+        });
     }
 
     private static void flow(Path repo) throws IOException {
@@ -309,6 +300,16 @@ final class MandateFlowTests {
                   "oracle": { "scenarios": ["tests/fix.t#fixed"], "locked": { "tests/keep.t": "%s"%s } }
                 }
                 """.formatted(many, keep, lockedMany));
+        List<List<String>> commands = new ArrayList<>();
+        Proc.watch(commands::add);
+        try {
+            String locks = report(Map.of("mandate", "pair", "no-run", "true"));
+            check("mandate: a single listing of the head tree supplies every locked file",
+                    locks.contains("satisfied locked tests are the files the mandate names (10)")
+                    && commands.stream().noneMatch(c -> c.contains("ls-tree") && c.get(c.size() - 1).startsWith("tests/")));
+        } finally {
+            Proc.watch(null);
+        }
         String manyOut = verdictOf("pair");
         check("mandate: more than eight of them that do not compile together are not run alone, and are unknown with the reason",
                 manyOut.contains("unknown   what must stay true passes before and after: 0 of 9") && manyOut.contains("\"m9 holds\": tests/many9.t does not compile or load beside the "
@@ -847,47 +848,10 @@ final class MandateFlowTests {
     }
 
     private static String draft(String id) {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = MandateCli.run(new String[] {"mandate", "draft", id}, Map.of());
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException(e);
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        return TestOutput.stdout(() -> code = MandateCli.run(new String[] {"mandate", "draft", id}, Map.of()));
     }
 
     private static String report(Map<String, String> options) {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = Check.run(options);
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
+        return TestOutput.stdout(() -> code = Check.run(options));
     }
 }

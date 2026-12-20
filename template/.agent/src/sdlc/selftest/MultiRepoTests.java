@@ -9,6 +9,7 @@ import static sdlc.selftest.Asserts.tool;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +48,7 @@ final class MultiRepoTests {
             scan(tmp);
             solution();
             epicFlow(tmp);
+            lockFiles(tmp);
             locks(tmp);
             contractPolicy(tmp);
             phase3(tmp);
@@ -503,6 +505,34 @@ final class MultiRepoTests {
         check("lanes: a patch whose task edits a contract file is refused", w.tasks.create("PROJ-60") == 1 && String.join("\n", said.err).contains("may edit contract file api/openapi.yaml"));
         said.out.clear();
         check("lanes: classify names the floor and why", Lanes.classify(w, "PROJ-60") == 0 && String.join("\n", said.out).contains("Lowest lane for PROJ-60: component"));
+    }
+
+    private static void lockFiles(Path tmp) throws IOException {
+        Path repo = Files.createTempDirectory(tmp, "locks");
+        int limit = Proc.maxOutput;
+        try {
+            TestRepo.git(repo, "init", "-q", "-b", "main");
+            for (int i = 0; i < 10; i++) TestRepo.write(repo, Locks.DIR + "/T-" + i + ".json",
+                    "{\"story\":\"T-" + i + "\",\"files\":{\"test/" + i + "\":\"" + "0".repeat(64) + "\"}}");
+            TestRepo.write(repo, Locks.DIR + "/broken.json", "{");
+            TestRepo.commit(repo, "locks");
+            List<String> damaged = new ArrayList<>();
+            List<List<String>> commands = new ArrayList<>();
+            Proc.watch(commands::add);
+            Map<String, Locks.Entry> locks = Locks.lockedAt(repo, "HEAD", damaged);
+            Proc.watch(null);
+            check("locks: the given repository's locks are read together, reporting the damaged one",
+                    locks.size() == 10 && locks.get("test/8").story().equals("T-8") && damaged.size() == 1 && damaged.get(0).contains("broken.json")
+                    && commands.stream().filter(c -> c.contains("show") || c.contains("cat-file")).count() == 1);
+            Proc.maxOutput = 512;
+            List<String> retry = new ArrayList<>();
+            check("locks: when the batch is too large, reading each file preserves all locks and errors",
+                    Locks.lockedAt(repo, "HEAD", retry).equals(locks) && retry.equals(damaged));
+        } finally {
+            Proc.watch(null);
+            Proc.maxOutput = limit;
+            TestRepo.delete(repo);
+        }
     }
 
     private static void locks(Path tmp) throws IOException {

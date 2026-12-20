@@ -1,15 +1,17 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import sdlc.core.Config;
 import sdlc.core.Ctx;
@@ -26,10 +28,8 @@ final class TrustTests {
     private static final String WEAK = STRICT + "git:\n  branchPattern: \".*\"\n  commitPattern: \".*\"\ntests:\n  requireTestsForMainChanges: false\n";
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-trust").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-trust");
             eventBase();
             repository(repo);
             rulesFromTheBase(repo);
@@ -37,21 +37,7 @@ final class TrustTests {
             blinding(repo);
             ownCommitPattern(repo);
             declaredStory(repo);
-        } finally {
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-        }
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
+        });
     }
 
     // The sentence of each rule's passing case. A failed rule must say what is wrong, so it never starts with one of these.
@@ -108,8 +94,15 @@ final class TrustTests {
         Ctx.init(repo);
         Config own = Ctx.cfg;
         check("trust: the checkout's rules are the weakened ones", own.str("git.branchPattern").equals(".*"));
-        check("trust: the base branch's rules are read from git, not from the checkout",
-                !Trusted.config("origin/main").str("git.branchPattern").equals(".*") && Trusted.config("origin/bare") == null);
+        List<List<String>> reads = new ArrayList<>();
+        Proc.watch(reads::add);
+        try {
+            check("trust: the base branch's rules are read from git, not from the checkout",
+                    !Trusted.config("origin/main").str("git.branchPattern").equals(".*") && Trusted.config("origin/bare") == null);
+        } finally {
+            Proc.watch(null);
+        }
+        check("trust: ordinary UTF-8 rules are read once", reads.stream().filter(c -> c.contains("show")).count() == 1);
 
         env(Map.of());
         Checks.Result local = Checks.prPolicy(null, false);
@@ -185,6 +178,9 @@ final class TrustTests {
         String latin = rules("refs/remotes/origin/latin");
         check("trust: rules at the base branch that are not UTF-8 are not valid, as in the checkout (said " + latin + ")",
                 latin.equals(".agent/sdlc.yml at the tip of the base branch origin/latin is not valid: it is not UTF-8 text"));
+        write(repo, ".agent/sdlc.yml", STRICT + "git:\n  branchPattern: \"\uFFFD\"\n");
+        commit(repo, "rules with a literal replacement character");
+        check("trust: an actual U+FFFD is valid UTF-8", Trusted.rules("HEAD").str("git.branchPattern").equals("\uFFFD"));
         write(repo, ".agent/sdlc.yml", WEAK);
         commit(repo, "wip: no org rules");
         env(Map.of());
@@ -545,12 +541,6 @@ final class TrustTests {
         check("trust: on a developer's machine it is not", Checks.declaredStory("", "feature/PROJ-7-x", fails, warns).equals("PROJ-7") && warns.isEmpty() && fails.isEmpty());
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
     private static String rules(String ref) {
         try {
             Trusted.rules(ref);
@@ -558,18 +548,5 @@ final class TrustTests {
         } catch (RuntimeException e) {
             return e.getMessage();
         }
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }
 }

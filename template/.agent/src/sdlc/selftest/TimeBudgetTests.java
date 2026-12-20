@@ -13,10 +13,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import sdlc.cli.Status;
 import sdlc.core.Config;
@@ -51,19 +49,13 @@ final class TimeBudgetTests {
 
     static void run() throws IOException {
         views();
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path tmp = Files.createTempDirectory("sdlc-time").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path tmp = repos.temp("sdlc-time");
             Files.createDirectories(tmp.resolve(".agent"));
             Proc.run(tmp, "git", "init", "-q", "-b", "feature/PROJ-9-time");
             Ctx.root = tmp;
             flow();
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(tmp);
-        }
+        });
     }
 
     private static Config budget(String minutes) {
@@ -258,11 +250,5 @@ final class TimeBudgetTests {
             System.setOut(out);
         }
         return sink.toString(StandardCharsets.UTF_8);
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
-        }
     }
 }

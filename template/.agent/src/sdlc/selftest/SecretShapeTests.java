@@ -49,6 +49,13 @@ final class SecretShapeTests {
         }
         check("secret shape: the caught line is masked", DiffRules.secrets(RULES, Map.of("docs/payments.md", List.of(lines.get("docs/payments.md")))).stream()
                 .noneMatch(h -> h.contains(stripe)));
+        String key = "customer." + "a".repeat(900) + "-Api_Key.backup";
+        String value = "FakeValueForFixture";
+        List<String> assignments = List.of(key + "=" + value, "tokenName=reference, " + key + ": '" + value + "'",
+                "token=" + value, key + ".path=" + value, "notAKey=" + value, key + "=${ENV_VAR}");
+        List<String> hits = DiffRules.secrets(RULES, Map.of("demo.properties", assignments));
+        check("secret shape: long dotted and hyphenated keys, references and a second assignment on the same line",
+                hits.size() == 3 && hits.stream().noneMatch(line -> line.contains(value)));
     }
 
     private static void clean() {

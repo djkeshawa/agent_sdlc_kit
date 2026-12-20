@@ -1,58 +1,42 @@
 package sdlc.selftest;
 
-import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.BuildVerdicts.MANDATE;
+import static sdlc.selftest.BuildVerdicts.check;
+import static sdlc.selftest.BuildVerdicts.code;
+import static sdlc.selftest.BuildVerdicts.said;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.link;
+import static sdlc.selftest.TestRepo.write;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
-import java.util.stream.Stream;
 
-import sdlc.check.Check;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
-import sdlc.util.Proc;
 
 // Obligation 2 for a changed path that is a build file only when letter case is ignored: unknown, as a file system that ignores letter case reads it
 // as the build file and the check cannot tell which machine runs the tests.
 final class OtherCaseTests {
     private OtherCaseTests() {}
 
-    private static final String MANDATE = "{\"mandate\":\"v0\",\"id\":\"m\",\"intent\":\"Change one thing\",\"scope\":{\"paths\":[\"**\"]},"
-            + "\"oracle\":{\"scenarios\":[\"test/KeepTest.java\"]}}\n";
     private static final String OTHER = "a name of the list of build files in another letter case: a machine whose file system ignores letter case reads it as "
             + "the build file, and this check cannot tell which machine runs the tests";
     private static final String EXTENSION = "org.junit.jupiter.api.extension.Extension";
 
-    interface Step {
-        void on(Path repo) throws IOException;
-    }
-
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-othercase").toRealPath(), probe = Files.createTempDirectory("sdlc-casefs").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-othercase"), probe = repos.temp("sdlc-casefs");
             Trusted.env = name -> null;
             names(repo, probe);
-        } finally {
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-            delete(probe);
-        }
+        });
     }
 
     private static void names(Path repo, Path probe) throws IOException {
-        boolean unix = File.separatorChar == '/', links = unix && linksMade(repo);
+        boolean unix = File.separatorChar == '/', links = unix && TestRepo.linksMade(repo, null);
         write(repo, "test/KeepTest.java", "class KeepTest {}\n");
         write(repo, "docs/mandates/m.json", MANDATE);
         write(repo, "src/app.txt", "app\n");
@@ -138,83 +122,6 @@ final class OtherCaseTests {
             return true;
         } catch (java.nio.file.InvalidPathException e) {
             return false;
-        }
-    }
-
-    private static boolean linksMade(Path repo) {
-        try {
-            link(repo, "probe", "x");
-            Files.delete(repo.resolve("probe"));
-            return true;
-        } catch (UnsupportedOperationException | IOException e) {
-            return false;
-        }
-    }
-
-    private static int code;
-
-    // The line of obligation 2 and its details, for a change made over the base; the change is then taken back.
-    private static String said(Path repo, Step step) throws IOException {
-        step.on(repo);
-        String verdict = verdict();
-        git(repo, "reset", "-q", "--hard");
-        git(repo, "clean", "-fdq");
-        StringBuilder out = new StringBuilder();
-        boolean in = false;
-        for (String line : verdict.split("\n")) {
-            if (line.endsWith("build files and test configuration are unchanged   [read from git]")) {
-                in = true;
-                out.append(line.strip()).append('\n');
-            } else if (in && line.startsWith("              ")) out.append(line.strip()).append('\n');
-            else if (in) break;
-        }
-        String said = out.length() == 0 ? "(no line)" : out.toString();
-        return said.startsWith("violated") == (code == 1) ? said : "(exit " + code + ") " + said;
-    }
-
-    private static String verdict() {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = Check.run(Map.of("mandate", "m", "no-run", "true"));
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-    }
-
-    private static void link(Path repo, String rel, String target) throws IOException {
-        Path at = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(at);
-        Files.createSymbolicLink(at, Path.of(target));
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
         }
     }
 }

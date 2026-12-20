@@ -1,6 +1,7 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -559,12 +560,6 @@ final class OnePageTests {
             System.setErr(err);
         }
         return said.toString(java.nio.charset.StandardCharsets.UTF_8);
-    }
-
-    private static void write(Path r, String rel, String text) throws IOException {
-        Path p = r.resolve(rel);
-        sdlc.util.Fs.makeParent(p);
-        Files.writeString(p, text);
     }
 
     private static void git(Path r, String... args) {

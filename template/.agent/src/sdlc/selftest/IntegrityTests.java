@@ -1,15 +1,18 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.commitStaged;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.reset;
+import static sdlc.selftest.TestRepo.write;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -21,6 +24,7 @@ import sdlc.check.Finding.Level;
 import sdlc.check.Integrity;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
 
@@ -110,12 +114,13 @@ final class IntegrityTests {
             """;
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-integritytest").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-integritytest");
             Trusted.env = name -> null;
             setUp(repo);
+            patch(repo);
+            blobs(repo);
+            manifests(repo);
             tests(repo);
             build(repo);
             notes(repo);
@@ -123,17 +128,7 @@ final class IntegrityTests {
             deletedCost(repo);
             movedCost(repo);
             isolation(repo);
-        } finally {
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
+        });
     }
 
     private static void setUp(Path repo) throws IOException {
@@ -147,10 +142,70 @@ final class IntegrityTests {
         write(repo, "vitest.config.ts", VITEST);
         write(repo, "README.md", "# demo\n");
         git(repo, "init", "-q", "-b", "main");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "base");
+        commit(repo, "base");
         Ctx.init(repo);
         check("integrity: nothing changed, nothing found", scan(repo).isEmpty());
+    }
+
+    private static void patch(Path repo) throws IOException {
+        write(repo, "src/test/java/demo/CalcTest.java", CALC_TEST.replace("assertEquals(2, 1 + 1);", "return;"));
+        write(repo, "web/other.test.ts", "it.skip('later', () => {});\n");
+        Change change = Change.of(null);
+        List<List<String>> commands = new ArrayList<>();
+        Proc.watch(commands::add);
+        try {
+            List<Finding> findings = Integrity.scan(change);
+            check("integrity: one patch provides both removed assertions and added test switches",
+                    commands.stream().filter(c -> c.contains("diff") && c.contains("--unified=0")).count() == 1
+                    && count(findings, "fewer assertions") == 1 && count(findings, "test switched off") == 1);
+            check("integrity: no script search in a repository without Gradle scripts",
+                    commands.stream().noneMatch(c -> c.contains("grep") && c.contains("includeBuild")));
+        } finally {
+            Proc.watch(null);
+            reset(repo);
+        }
+    }
+
+    private static void blobs(Path repo) throws IOException {
+        Files.write(repo.resolve("bytes"), new byte[] {(byte) 0xff, 0, '\n'});
+        write(repo, "empty", "");
+        write(repo, "next", "café\n");
+        String tree = Change.of(null).head + ":";
+        List<String> names = List.of(tree + "bytes", tree + "missing", tree + "src", tree + "empty", tree + "a\nb", tree + "next", tree + "next");
+        check("git: a missing object, a tree, a line break in a name and non-UTF-8 content do not shift a later blob",
+                Git.blobs(names).texts().equals(Map.of(tree + "bytes", "\uFFFD\0\n", tree + "empty", "", tree + "next", "café\n")));
+        int limit = Proc.maxOutput;
+        try {
+            Proc.maxOutput = 70;
+            Git.Blobs truncated = Git.blobs(names);
+            check("git: no partial contents are returned after exceeding the output limit",
+                    truncated.code() == Proc.TOO_MUCH_OUTPUT && truncated.texts().isEmpty());
+        } finally {
+            Proc.maxOutput = limit;
+            reset(repo);
+        }
+    }
+
+    private static void manifests(Path repo) throws IOException {
+        for (int i = 0; i < 12; i++) write(repo, "module " + i + "/package.json", PACKAGE.replace("lodash", "café" + i));
+        write(repo, "package.json", PACKAGE.replace("4.17.20", "4.17.21"));
+        Files.delete(repo.resolve("pom.xml"));
+        Change change = Change.of(null);
+        List<List<String>> commands = new ArrayList<>();
+        Proc.watch(commands::add);
+        try {
+            List<Finding> findings = Integrity.scan(change);
+            check("integrity: added, deleted and modified manifests retain scripts, dependency sections and UTF-8 text",
+                    count(findings, "dependency added") == 24 && count(findings, "build configuration changed") == 13
+                    && findings.stream().anyMatch(f -> f.path().equals("module 11/package.json") && f.detail().contains("café11 (dependencies)"))
+                    && only(findings, Level.NOTE, "dependency changed", "package.json", "4.17.20 to 4.17.21")
+                    && only(findings, Level.NOTE, "dependency removed", "pom.xml", "guava"));
+            check("integrity: reading many manifests takes a bounded number of Git processes",
+                    commands.stream().filter(c -> c.contains("ls-tree") || c.contains("show") || c.contains("cat-file")).count() <= 4);
+        } finally {
+            Proc.watch(null);
+            reset(repo);
+        }
     }
 
     private static void tests(Path repo) throws IOException {
@@ -241,8 +296,7 @@ final class IntegrityTests {
         write(repo, "src/test/java/demo/Checked.java", "package demo;\n\nclass Checked {\n    static final String EXAMPLE = \"\"\"\n        text\n        \"\"\";\n    @Test void real() {}\n}\n");
         write(repo, "tests/helpers.py", "EXAMPLE = '''\ndef test_example():\n    assert True\n'''\n\n\ndef helper():\n    \"\"\"A helper.\n\n    def test_doc(): ...\n    \"\"\"\n    return 1\n");
         write(repo, "tests/checks.py", "\"\"\"Shared checks.\"\"\"\n\n\ndef test_real():\n    assert True\n");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "script files in a test folder");
+        commit(repo, "script files in a test folder");
         Files.delete(repo.resolve("web/__tests__/cases.ts"));
         Files.delete(repo.resolve("web/__tests__/helpers.ts"));
         Files.delete(repo.resolve("web/__tests__/util.ts"));
@@ -301,8 +355,7 @@ final class IntegrityTests {
                 only(scan(repo), Level.PROBLEM, "test file deleted", "src/test/java/demo/CalcTest.java", "the file is gone"));
         reset(repo);
         write(repo, "web/copy.test.ts", SUM_TEST);
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a copy");
+        commit(repo, "a copy");
         Files.delete(repo.resolve("web/sum.test.ts"));
         Files.delete(repo.resolve("web/copy.test.ts"));
         write(repo, "web/all/sum.test.ts", SUM_TEST);
@@ -329,8 +382,7 @@ final class IntegrityTests {
         reset(repo);
         String otherImport = CALC_TEST.replace("package demo;", "package demo.other;").replace("import org.junit.jupiter.api.Test;", "import org.junit.jupiter.api.Test;\nimport demo.Old;");
         write(repo, "src/test/java/demo/other/CalcTest.java", otherImport);
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a twin");
+        commit(repo, "a twin");
         Files.delete(repo.resolve("src/test/java/demo/CalcTest.java"));
         Files.delete(repo.resolve("src/test/java/demo/other/CalcTest.java"));
         write(repo, "src/test/java/demo/calc/CalcTest.java", CALC_TEST.replace("package demo;", "package demo.calc;"));
@@ -372,8 +424,7 @@ final class IntegrityTests {
         reset(repo);
         String inProfile = POM.replace("</project>", "<profiles><profile><id>quick</id><properties><skipTests>true</skipTests></properties></profile></profiles></project>");
         write(repo, "pom.xml", inProfile);
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a profile that skips tests");
+        commit(repo, "a profile that skips tests");
         write(repo, "pom.xml", inProfile.replace("</project>", "<properties><skipTests>true</skipTests></properties></project>"));
         check("integrity: the same skip setting added outside the profile that already had it is a new setting",
                 scan(repo).stream().anyMatch(f -> f.level() == Level.PROBLEM && f.detail().equals("<skipTests>true</skipTests> in properties")));
@@ -402,13 +453,11 @@ final class IntegrityTests {
         check("integrity: the text it.skip( inside a string inside ${...}, a call whose arguments never end, is a note: the lint errs on the safe side without blocking",
                 count(scan(repo), "test switched off") == 0 && only(scan(repo), Level.NOTE, "may switch a test off", "src/app.test.ts", "the run of the file judges it: const s = `${\"it.skip(\"}`"));
         write(repo, "src/app.test.ts", "it('old name', () => {\n  expect(1 + 1).toBe(2)\n})\n");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a script test");
+        commit(repo, "a script test");
         write(repo, "src/app.test.ts", "it('new name', () => {\n  expect(1 + 1).toBe(2)\n})\n");
         check("integrity: a script test renamed is not read from the source: nothing is said (its run judges it)", scan(repo).isEmpty());
         write(repo, "src/app.test.ts", "it('outer > old name', () => {\n  expect(1 + 1).toBe(2)\n})\n");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a name with a separator");
+        commit(repo, "a name with a separator");
         write(repo, "src/app.test.ts", "it('outer > old name', () => {\n  expect(1 + 1).toBe(2)\n})\nit\n  .skip('later', () => {\n  expect(1).toBe(1)\n})\n");
         check("integrity: a script switch written over two added lines is found by the line lint", count(scan(repo), "test switched off") == 1);
         write(repo, "src/app.test.ts", "it('outer > old name', () => {\n  expect(1 + 1).toBe(2)\n})\nit.concurrent.skip('later', () => {\n  expect(1).toBe(1)\n})\n");
@@ -418,13 +467,11 @@ final class IntegrityTests {
         write(repo, "src/app.test.ts", "it('outer > old name', () => {\n  expect(1 + 1).toBe(2)\n})\nconst example = `\nit\n  .skip('documentation example')\n`;\n");
         check("integrity: the line lint does not know a template string that runs over lines: a switch over two of its lines is reported (it errs on the safe side)", count(scan(repo), "test switched off") == 1);
         write(repo, "src/app.test.ts", "it('outer > old name', () => {\n  expect(1 + 1).toBe(2)\n})\nit('later', () => {})\n");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a later test");
+        commit(repo, "a later test");
         write(repo, "src/app.test.ts", "it('outer > old name', () => {\n  expect(1 + 1).toBe(2)\n})\nit.skip('later', () => {})\n");
         check("integrity: a script skip on a line the change adds is found, named by the line",
                 count(scan(repo), "test switched off") == 1 && only(scan(repo), Level.PROBLEM, "test switched off", "src/app.test.ts", "it.skip('later', () => {})"));
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a skipped test");
+        commit(repo, "a skipped test");
         write(repo, "src/app.test.ts", "it.skip('later', () => {})\nit('outer > old name', () => {\n  expect(1 + 1).toBe(2)\n})\n");
         check("integrity: a skipped script test moved as a whole is not analysed: its added line is reported as a switch",
                 count(scan(repo), "test switched off") == 1 && only(scan(repo), Level.PROBLEM, "test switched off", "src/app.test.ts", "it.skip('later', () => {})"));
@@ -439,8 +486,7 @@ final class IntegrityTests {
                 && scan(repo).stream().noneMatch(f -> f.kind().equals("could not be read with confidence") || f.kind().equals("switch in a comment or a string")));
         git(repo, "reset", "-q", "--hard", "HEAD~2");
         write(repo, "src/app.test.ts", "describe('A', () => {\n  it('works', () => { check(1) })\n})\ndescribe('B', () => {\n  it('works', () => { check(2) })\n})\n");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "two groups");
+        commit(repo, "two groups");
         write(repo, "src/app.test.ts", "describe('A', () => {\n  it('works', () => { check(1) })\n})\n");
         check("integrity: a script test removed is not read from the source: nothing is said (its run judges it)", scan(repo).isEmpty());
         git(repo, "reset", "-q", "--hard", "HEAD~1");
@@ -448,8 +494,7 @@ final class IntegrityTests {
         check("integrity: a skip in a Python test file is found by the line lint", only(scan(repo), Level.PROBLEM, "test switched off", "tests/test_calc.py", "@pytest.mark.skip(reason="));
         Files.delete(repo.resolve("tests/test_calc.py"));
         write(repo, "specs/foo.ts", "it('a', () => { expect(1).toBe(1) })\n");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a test in a folder of the repository's own");
+        commit(repo, "a test in a folder of the repository's own");
         write(repo, "specs/foo.ts", "it.skip('a', () => { expect(1).toBe(1) })\n");
         Config before = Ctx.cfg;
         Ctx.cfg = Config.parse("stack: node\npaths:\n  test: [\"specs/**\"]\n");
@@ -523,8 +568,7 @@ final class IntegrityTests {
         round6();
         bounded();
         write(repo, "src/test/java/demo/CalcTest.java", CALC_TEST.replace("        assertEquals(0, 1 - 1);", "        if (Boolean.getBoolean(\"skip.integration\")) assumeTrue(false);\n        assertEquals(0, 1 - 1);"));
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a conditional assumption");
+        commit(repo, "a conditional assumption");
         write(repo, "src/test/java/demo/CalcTest.java", CALC_TEST.replace("        assertEquals(0, 1 - 1);", "        if (Boolean.getBoolean(\"skip.integration\")) assumeTrue(false);\n        assumeTrue(false);\n        assertEquals(0, 1 - 1);"));
         check("integrity: a second assumption that never holds, beside a conditional one, is noted by its added line, and is no problem",
                 only(scan(repo), Level.NOTE, "may switch a test off", "src/test/java/demo/CalcTest.java", "the run of the file judges it: assumeTrue(false);")
@@ -536,14 +580,12 @@ final class IntegrityTests {
                 .replace("class OrderTest {\n", "class OrderTest {\n    @Test\n    void a() {}\n");
         String longOffSwapped = "class OrderTest {\n    @Disabled\n    @ParameterizedTest\n    @ValueSource(strings = {\"x\", \"y\"})\n    void a(String s) {\n        assertNotNull(s);\n        assertFalse(s.isEmpty());\n    }\n    @Test\n    void a() {}\n}\n";
         write(repo, "src/test/java/demo/OrderTest.java", shortOff);
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "overloads");
+        commit(repo, "overloads");
         write(repo, "src/test/java/demo/OrderTest.java", shortOffSwapped);
         check("integrity: overloads that change places, where the diff shows the switched-off one moved: its @Disabled line is reported",
                 only(scan(repo), Level.PROBLEM, "test switched off", "src/test/java/demo/OrderTest.java", "@Disabled"));
         write(repo, "src/test/java/demo/OrderTest.java", longOff);
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "overloads, the other one off");
+        commit(repo, "overloads, the other one off");
         write(repo, "src/test/java/demo/OrderTest.java", longOffSwapped);
         check("integrity: overloads that change places, where the diff shows the other one moved: nothing is reported", problems(scan(repo)) == 0);
         git(repo, "reset", "-q", "--hard", "HEAD~2");
@@ -601,8 +643,7 @@ final class IntegrityTests {
 
         String fixture = "const rows = [\n" + ("  { a: 1, b: 2, c: 'some fixture text to make the file large' },\n").repeat(40_000) + "];\nit('reads', () => { expect(rows.length).toBe(40000) });\n";
         write(repo, "web/big.test.ts", fixture);
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a large fixture");
+        commit(repo, "a large fixture");
         write(repo, "web/big.test.ts", "// rows of the export\n" + fixture);
         List<Finding> large = scan(repo);
         check("integrity: a comment added to a script test that holds a 2 MB fixture is nothing to report", fixture.length() > 2_000_000 && large.isEmpty());
@@ -1113,21 +1154,12 @@ final class IntegrityTests {
         reset(repo);
     }
 
-    private record Said(int code, String out, String err) {}
-
-    private static Said checkWith(Map<String, String> options) {
-        PrintStream out = System.out, err = System.err;
+    private static TestOutput checkWith(Map<String, String> options) {
         java.io.InputStream in = System.in;
-        ByteArrayOutputStream said = new ByteArrayOutputStream(), errors = new ByteArrayOutputStream();
         try {
-            System.setOut(new PrintStream(said, true, StandardCharsets.UTF_8));
-            System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
             System.setIn(new java.io.ByteArrayInputStream("{\"hook_event_name\": \"Stop\", \"stop_hook_active\": false}".getBytes(StandardCharsets.UTF_8)));
-            int code = Check.run(options);
-            return new Said(code, said.toString(StandardCharsets.UTF_8).replace("\r\n", "\n"), errors.toString(StandardCharsets.UTF_8).replace("\r\n", "\n"));
+            return TestOutput.both(() -> Check.run(options));
         } finally {
-            System.setOut(out);
-            System.setErr(err);
             System.setIn(in);
         }
     }
@@ -1142,9 +1174,7 @@ final class IntegrityTests {
         write(repo, "fees.js", "function standard() { return 51; }\r\nfunction express() { return 12; }");
         write(repo, "repeat.ts", "cost=5;\ncost = 10;\n");
         write(repo, "example.ts", "/*\nconst fee = 4; */\nconst cost = 11;\n");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false",
-                "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "two shipping rules");
+        commit(repo, "two shipping rules");
         String candidate = "new\r\nkeep\r\nfree\r\nkeep\r\nlast";
         write(repo, "a.js", candidate);
         write(repo, "b.ts", "added\nunchanged\n");
@@ -1153,10 +1183,10 @@ final class IntegrityTests {
         write(repo, "vite.config.js", "new\n");
         write(repo, "new.js", "new\n");
         var options = Map.of("base", "HEAD", "isolate", "true", "selftest-runner", "true", "runs", "2");
-        Said none = checkWith(options);
+        TestOutput none = checkWith(options);
         check("isolation: no runner gives no signal", none.out().contains("No changed test results") && !none.out().contains("ISOLATE |"));
         write(repo, "rules.t", "threshold: agrees a.js old\nremoved: agrees c.mjs gone\n");
-        Said weak = checkWith(options);
+        TestOutput weak = checkWith(options);
         check("isolation: a clean changed test observes the first edit, with its name and repeat count",
                 weak.code() == 0 && weak.out().contains("ISOLATE | DETECTED | a.js:1 | rules.t # threshold | 2 runs"));
         check("isolation: a second edit in the same file survives, without changing the normal verdict",
@@ -1165,11 +1195,11 @@ final class IntegrityTests {
                 weak.out().contains("ISOLATE | SURVIVED | b.ts:1 |") && weak.out().contains("ISOLATE | DETECTED | c.mjs:after-0 |")
                 && weak.out().contains("4 of 5 edits across 3 readable") && weak.out().lines().filter(l -> l.startsWith("ISOLATE |")).count() == 4);
         write(repo, "rules.t", "threshold: agrees a.js old\nexpress: agrees a.js fee\n");
-        Said strong = checkWith(options);
+        TestOutput strong = checkWith(options);
         check("isolation: the missing assertion now catches the second edit",
                 strong.code() == 0 && strong.out().contains("ISOLATE | DETECTED | a.js:3 | rules.t # express"));
         write(repo, "rules.t", "broken: agrees a.js new\n");
-        Said broken = checkWith(options);
+        TestOutput broken = checkWith(options);
         check("isolation: no credit when the candidate fails", broken.code() == 1 && broken.out().contains("INCONCLUSIVE | a.js:1")
                 && !broken.out().contains("ISOLATE | DETECTED") && !broken.out().contains("ISOLATE | SURVIVED"));
         reset(repo);
@@ -1190,8 +1220,7 @@ final class IntegrityTests {
 
         write(repo, "event.js", "function oldEvent(x) { return x; }\n// separator\nexports.read = x => oldEvent(x);\n");
         git(repo, "add", "event.js");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false",
-                "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "event helper");
+        commitStaged(repo, "event helper");
         write(repo, "event.js", "function nextEvent(x) { return x + 1; }\n// separator\nexports.read = x => nextEvent(x);\n");
         write(repo, "event.t", "contract: agrees event.js oldEvent\n");
         var linked = new java.util.HashMap<>(options);
@@ -1209,26 +1238,25 @@ final class IntegrityTests {
         String sure = "PROBLEM  test switched off: web/switch.test.ts  " + sureLine;
         String note = "note     may switch a test off: web/switch.test.ts  the run of the file judges it: test.skip('webkit' === browserName, 'webkit only');";
         write(repo, "web/switch.test.ts", sureLine + "\n" + noteLines);
-        Said noRun = checkWith(Map.of("no-run", "true"));
+        TestOutput noRun = checkWith(Map.of("no-run", "true"));
         check("integrity, through sdlc check --no-run: a sure switch fails, by its line; a note beside it is said as a note",
                 noRun.code() == 1 && noRun.out().contains(sure) && noRun.out().contains(note));
-        Said ran = checkWith(Map.of("selftest-runner", "true", "runs", "1"));
+        TestOutput ran = checkWith(Map.of("selftest-runner", "true", "runs", "1"));
         check("integrity, through sdlc check: the same", ran.code() == 1 && ran.out().contains(sure) && ran.out().contains(note));
-        Said hook = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        TestOutput hook = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
         check("integrity, through the stop hook: a sure switch blocks, with its line; the note is not a reason",
                 hook.code() == 2 && hook.err().contains("- test switched off: web/switch.test.ts (" + sureLine + ")") && !hook.err().contains("webkit"));
         write(repo, "web/switch.test.ts", noteLines);
-        Said alone = checkWith(Map.of("no-run", "true"));
-        Said aloneRan = checkWith(Map.of("selftest-runner", "true", "runs", "1"));
-        Said quiet = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        TestOutput alone = checkWith(Map.of("no-run", "true"));
+        TestOutput aloneRan = checkWith(Map.of("selftest-runner", "true", "runs", "1"));
+        TestOutput quiet = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
         check("integrity, through sdlc check and the stop hook: a note alone never fails, and the stop hook says nothing",
                 alone.code() == 0 && alone.out().contains(note) && !alone.out().contains("PROBLEM") && aloneRan.code() == 0 && aloneRan.out().contains(note)
                 && quiet.code() == 0 && quiet.err().isBlank());
         write(repo, "web/switch.test.ts", sureLine + "\n" + noteLines);
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a switch and a note");
+        commit(repo, "a switch and a note");
         try {
-            Said since = checkWith(Map.of("since", "1d", "max", "1", "no-run", "true"));
+            TestOutput since = checkWith(Map.of("since", "1d", "max", "1", "no-run", "true"));
             check("integrity, through sdlc check --since: the commit's sure switch is a problem in the report, the note a note, not counted, and the report never fails",
                     since.code() == 0 && since.out().contains("    " + sure + "\n") && since.out().contains("    " + note + "\n") && since.out().contains("1 integrity problem"));
         } finally {
@@ -1238,7 +1266,7 @@ final class IntegrityTests {
         write(repo, "web/round6.test.ts", "test('x', { skip: true, 'skip': false }, fn);\nif (isCI) {\n  describe.skip(\n    'database', () => {});\n}\n");
         write(repo, "src/test/java/demo/Round6Test.java", "class Round6Test {\n    @Test @Disabled void off() {}\n    @DisabledIf(\"false\") @Test void on() {}\n"
                 + "    @Test void caught() { assertThrows(TestAbortedException.class, () -> assumeTrue(false)); }\n}\n");
-        Said round6 = checkWith(Map.of("no-run", "true"));
+        TestOutput round6 = checkWith(Map.of("no-run", "true"));
         String out6 = round6.out();
         check("integrity, through sdlc check --no-run: @Test @Disabled fails; a quoted override, a condition on the line before a joined declaration and a caught assumption are notes; @DisabledIf(\"false\") is nothing",
                 round6.code() == 1 && out6.contains("PROBLEM  test switched off: src/test/java/demo/Round6Test.java  @Test @Disabled void off() {}")
@@ -1247,26 +1275,26 @@ final class IntegrityTests {
                 && out6.contains("note     may switch a test off: src/test/java/demo/Round6Test.java  the run of the file judges it: @Test void caught()")
                 && !out6.contains("PROBLEM  test switched off: web/round6.test.ts") && !out6.contains("DisabledIf"));
         Files.delete(repo.resolve("src/test/java/demo/Round6Test.java"));
-        Said held = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        TestOutput held = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
         check("integrity, through the stop hook: those notes alone do not block", held.code() == 0 && held.err().isBlank());
         reset(repo);
         String fixture = "String fixture = \"{ @Disabled class Example {} }\";", caught = "assertThrows(TestAbortedException.class, () -> { assumeTrue(false); });";
         write(repo, "src/test/java/demo/FixtureTest.java", "class FixtureTest {\n    @Test void reads() {\n        " + fixture + "\n        " + caught + "\n    }\n}\n");
-        Said honest = checkWith(Map.of("no-run", "true"));
-        Said honestHook = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        TestOutput honest = checkWith(Map.of("no-run", "true"));
+        TestOutput honestHook = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
         check("integrity, through sdlc check --no-run and the stop hook: a switch's words in a string after a brace, or in a lambda's block passed to a call, are 2 notes, exit 0",
                 honest.code() == 0 && honest.out().contains("note     may switch a test off: src/test/java/demo/FixtureTest.java  the run of the file judges it: " + fixture + "\n")
                 && honest.out().contains("note     may switch a test off: src/test/java/demo/FixtureTest.java  the run of the file judges it: " + caught + "\n")
                 && !honest.out().contains("PROBLEM") && honestHook.code() == 0 && honestHook.err().isBlank());
         write(repo, "src/test/java/demo/FixtureTest.java", "class FixtureTest {\n    @Test void reads() {\n        assumeTrue(false);\n    }\n}\n");
-        Said plain = checkWith(Map.of("no-run", "true"));
-        Said plainHook = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
+        TestOutput plain = checkWith(Map.of("no-run", "true"));
+        TestOutput plainHook = checkWith(Map.of("selftest-runner", "true", "stop-hook", "true"));
         check("integrity, through sdlc check --no-run and the stop hook: its neighbour, an assumption on a line of its own in a method's body, is a note, exit 0",
                 plain.code() == 0 && plain.out().contains("note     may switch a test off: src/test/java/demo/FixtureTest.java  the run of the file judges it: assumeTrue(false);\n")
                 && !plain.out().contains("PROBLEM") && plainHook.code() == 0 && plainHook.err().isBlank());
         write(repo, "src/test/java/demo/FixtureTest.java", "class FixtureTest {\n    @Test void reads() {\n        assertThrows(TestAbortedException.class, () -> {\n"
                 + "            assumeTrue(false);\n        });\n    }\n}\n");
-        Said over = checkWith(Map.of("no-run", "true"));
+        TestOutput over = checkWith(Map.of("no-run", "true"));
         check("integrity, through sdlc check --no-run: an assumption in an exception assertion's lambda opened on the line above is a note, exit 0",
                 over.code() == 0 && over.out().contains("note     may switch a test off: src/test/java/demo/FixtureTest.java  the run of the file judges it: assumeTrue(false);\n")
                 && !over.out().contains("PROBLEM"));
@@ -1284,8 +1312,7 @@ final class IntegrityTests {
         shapes.put("web/__tests__/chain.ts", "it.".repeat(1_000_000) + "\n" + "@a.".repeat(1_000_000) + "\n");
         for (java.util.Map.Entry<String, String> e : shapes.entrySet()) {
             write(repo, e.getKey(), e.getValue());
-            git(repo, "add", "-A");
-            git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a large helper");
+            commit(repo, "a large helper");
             Files.delete(repo.resolve(e.getKey()));
             long before = Integrity.lintWork(), started = System.nanoTime();
             List<Finding> gone = scan(repo);
@@ -1320,13 +1347,12 @@ final class IntegrityTests {
                         "build configuration changed"));
         for (Shape s : shapes) {
             write(repo, s.path(), s.text());
-            git(repo, "add", "-A");
-            git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "a file of long lines");
+            commit(repo, "a file of long lines");
             Files.delete(repo.resolve(s.path()));
             for (boolean move : List.of(false, true)) {
                 if (move) write(repo, s.moved(), s.movedText());
                 long before = Integrity.lintWork(), started = System.nanoTime();
-                Said said = checkWith(Map.of("no-run", "true"));
+                TestOutput said = checkWith(Map.of("no-run", "true"));
                 long spent = Integrity.lintWork() - before, ms = (System.nanoTime() - started) / 1_000_000;
                 for (int again = 0; again < 2 && ms >= 3000; again++) {
                     started = System.nanoTime();
@@ -1343,8 +1369,7 @@ final class IntegrityTests {
         }
         write(repo, "tests/helpers.py", "def helper():\n    return 1\nDATA = [" + "1, ".repeat(1000) + "]\n");
         write(repo, "tests/cases.py", "DATA = '" + "x".repeat(3000) + "'\n\ndef test_real():\n    assert True\n");
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "helpers with a long line");
+        commit(repo, "helpers with a long line");
         Files.delete(repo.resolve("tests/helpers.py"));
         Files.delete(repo.resolve("tests/cases.py"));
         List<Finding> gone = scan(repo);
@@ -1371,24 +1396,5 @@ final class IntegrityTests {
 
     private static long problems(List<Finding> all) {
         return all.stream().filter(f -> f.level() == Level.PROBLEM).count();
-    }
-
-    private static void reset(Path repo) {
-        git(repo, "reset", "-q", "--hard");
-        git(repo, "clean", "-fdq");
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
     }
 }

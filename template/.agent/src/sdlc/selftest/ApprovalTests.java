@@ -7,16 +7,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import sdlc.check.Approval;
 import sdlc.check.Approval.Ground;
 import sdlc.check.Approval.Outcome;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
 import sdlc.util.Proc;
@@ -45,11 +42,9 @@ final class ApprovalTests {
     private static Ground ground;
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        repo = Files.createTempDirectory("sdlc-approval").toRealPath();
-        files = Files.createTempDirectory("sdlc-approval-files").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            repo = repos.temp("sdlc-approval");
+            files = repos.temp("sdlc-approval-files");
             build();
             Ctx.root = repo;
             notGiven();
@@ -67,11 +62,7 @@ final class ApprovalTests {
             riding();
             names();
             cap();
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            for (Path p : List.of(repo, files)) delete(p);
-        }
+        });
     }
 
     private static void build() throws IOException {
@@ -961,16 +952,6 @@ final class ApprovalTests {
         Proc p = Proc.runWithEnv(repo, env, stdin, 60, cmd);
         if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
         return p.out().strip();
-    }
-
-    private static void delete(Path dir) throws IOException {
-        if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 
     // The encoding in which Java hands a name to git on the command line. Where it is ASCII (a locale of C, as where the bundle is run with

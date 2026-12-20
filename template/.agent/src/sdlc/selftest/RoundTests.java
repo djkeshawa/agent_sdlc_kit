@@ -1,18 +1,15 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commitStaged;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Callable;
-import java.util.stream.Stream;
 
 import sdlc.core.Config;
 import sdlc.core.Ctx;
@@ -33,10 +30,8 @@ final class RoundTests {
     private static int reports;
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-rounds").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-rounds");
             write(repo, ".agent/sdlc.yml", "stack: java-maven\njira:\n  projectKeys: [PROJ]\nloops:\n  review: {min: 2}\n");
             write(repo, "src/A.java", "class A {}\n");
             git(repo, "init", "-q", "-b", "develop");
@@ -52,16 +47,7 @@ final class RoundTests {
             qa(repo);
             ci(repo);
             storyReviews(repo);
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
+        });
     }
 
     private static void reviews(Path repo) throws IOException {
@@ -317,45 +303,18 @@ final class RoundTests {
         return rounds.stream().filter(r -> value.equals(Json.obj(r).get(field))).count();
     }
 
-    private static String capture(Callable<Integer> call) throws IOException {
-        PrintStream out = System.out, err = System.err;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        PrintStream both = new PrintStream(sink, true, StandardCharsets.UTF_8);
-        System.setOut(both);
-        System.setErr(both);
-        try {
-            code = call.call();
-        } catch (IOException | RuntimeException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        } finally {
-            System.setOut(out);
-            System.setErr(err);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+    private static String capture(TestOutput.Command call) {
+        TestOutput result = TestOutput.merged(call);
+        code = result.code();
+        return result.out();
     }
 
     private static String head(Path repo) {
         return Proc.run(repo, "git", "rev-parse", "HEAD").out().strip();
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
     private static void commit(Path repo, String subject) {
         git(repo, "add", "-A", "--", ".", ":!.sdlc");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
+        commitStaged(repo, subject);
     }
 }

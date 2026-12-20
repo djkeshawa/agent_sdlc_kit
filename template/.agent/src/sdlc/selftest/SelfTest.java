@@ -1,10 +1,10 @@
 package sdlc.selftest;
 
+import static sdlc.selftest.TestRepo.delete;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
-import java.util.stream.Stream;
 
 import sdlc.core.Config;
 import sdlc.core.Ctx;
@@ -97,14 +97,5 @@ public final class SelfTest {
         System.out.println((failed == 0 ? "SELFTEST PASSED" : "SELFTEST FAILED") + "  (" + Asserts.passed + " passed, " + failed + " failed"
                 + (quick ? "; the quick ones: `java .agent/Sdlc.java selftest` runs all, in some minutes" : "") + ")");
         return failed == 0 ? 0 : 1;
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

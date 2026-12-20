@@ -1,6 +1,7 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -8,14 +9,12 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
 import sdlc.cli.AgentTools;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.mandate.Mandate;
 import sdlc.mandate.MandateCli;
@@ -138,21 +137,14 @@ final class PromptTests {
     // (the packaged sdlc) carries no prompts; the kit's run counts these checks (verify/selftest-count.txt).
     static void run(Path kit) throws IOException {
         if (!Files.isRegularFile(kit.resolve(".github/prompts/mandate.prompt.md"))) return;
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-prompts").toRealPath();
-        Path drafted = Files.createTempDirectory("sdlc-prompt-example").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-prompts");
+            Path drafted = repos.temp("sdlc-prompt-example");
             texts(kit);
             String body = generated(kit, repo);
             rules(body);
             example(body, drafted);
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-            delete(drafted);
-        }
+        });
     }
 
     private static String generated(Path kit, Path repo) throws IOException {
@@ -306,22 +298,7 @@ final class PromptTests {
         Files.copy(from, to);
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
     private static String read(Path f) throws IOException {
         return Files.isRegularFile(f) ? Files.readString(f) : "";
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

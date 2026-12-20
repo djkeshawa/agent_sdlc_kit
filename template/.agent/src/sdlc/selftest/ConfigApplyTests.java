@@ -1,6 +1,8 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -10,7 +12,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -46,12 +47,9 @@ final class ConfigApplyTests {
     private static final String TOKEN ="JIRA_API_TOKEN=selftest-made-up-not-a-token-7f3a"; // guard:allow-secret (a made-up value)
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-config-apply").toRealPath();
-        PrintStream out = System.out;
-        System.setOut(new PrintStream(PRINTED, true, StandardCharsets.UTF_8));
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-config-apply");
+            System.setOut(new PrintStream(PRINTED, true, StandardCharsets.UTF_8));
             write(repo, ".agent/sdlc.yml", YML);
             write(repo, AGENT_FILE, agent("helper", "'Helps.'"));
             write(repo, PROMPT_FILE, prompt("notes", "'Notes.'", "helper", "'ID'"));
@@ -67,12 +65,7 @@ final class ConfigApplyTests {
             applied(repo);
             chats();
             lessons(repo);
-        } finally {
-            System.setOut(out);
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-        }
+        });
     }
 
     private static String agent(String name, String description) {
@@ -498,23 +491,8 @@ final class ConfigApplyTests {
         return out;
     }
 
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
     private static String read(Path repo, String rel) throws IOException {
         Path f = repo.resolve(rel);
         return Files.isRegularFile(f) ? Files.readString(f) : "";
-    }
-
-    private static void delete(Path dir) throws IOException {
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

@@ -2,14 +2,10 @@ package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntSupplier;
@@ -18,7 +14,6 @@ import java.util.stream.Stream;
 import sdlc.Main;
 import sdlc.cli.HookFormat;
 import sdlc.cli.Hooks;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.util.Json;
 import sdlc.util.Proc;
@@ -34,10 +29,8 @@ final class HookTests {
     private static String out = "";
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-hooktest").toRealPath();
-        try {
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-hooktest");
             Proc.run(repo, "git", "init", "-q", "-b", "develop");
             Files.createDirectories(repo.resolve(".agent"));
             Files.writeString(repo.resolve(".agent/sdlc.yml"), "stack: java-maven\n");
@@ -49,16 +42,7 @@ final class HookTests {
             prNotes(repo);
             registered(repo);
             gitHooks(repo);
-        } finally {
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            try (Stream<Path> s = Files.walk(repo)) {
-                for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                    p.toFile().setWritable(true);
-                    Files.deleteIfExists(p);
-                }
-            }
-        }
+        });
     }
 
     // A tool that only read a file changed nothing: no note says it did.
@@ -178,16 +162,8 @@ final class HookTests {
     }
 
     private static void capture(IntSupplier run) {
-        PrintStream so = System.out, se = System.err;
-        ByteArrayOutputStream o = new ByteArrayOutputStream(), e = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(o, true, StandardCharsets.UTF_8));
-        System.setErr(new PrintStream(e, true, StandardCharsets.UTF_8));
-        try {
-            code = run.getAsInt();
-        } finally {
-            System.setOut(so);
-            System.setErr(se);
-        }
-        out = o.toString(StandardCharsets.UTF_8).replace("\r\n", "\n") + e.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
+        TestOutput result = TestOutput.both(run::getAsInt);
+        code = result.code();
+        out = result.out() + result.err();
     }
 }

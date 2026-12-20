@@ -1,6 +1,11 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.commitStaged;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -10,7 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,7 +23,6 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import sdlc.check.Check;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
@@ -48,39 +51,35 @@ final class PrReportTests {
     private static String error = "";
 
     static void run() throws IOException {
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-prreport").toRealPath();
-        Path reports = Files.createTempDirectory("sdlc-prreport-reports").toRealPath();
-        Path away = Files.createTempDirectory("sdlc-prreport-away").toRealPath();
         try {
-            Trusted.env = name -> null;
-            build(repo, away);
-            options(repo);
-            bases(repo);
-            declared(repo);
-            mandates(repo);
-            evidence(repo, reports, away);
-            entries(repo, reports);
-            runsNothing(repo, reports, away);
-            labels(repo);
-            forged(repo, reports);
-            approval(repo);
-            host(repo, away);
-            paths(repo, reports, away);
-            stale(repo);
-            vitest(repo, reports);
-            modules(repo, reports);
-            kotlin(repo, reports);
-            brokenRules(repo);
+            TestRepo.run(repos -> {
+                Path repo = repos.temp("sdlc-prreport");
+                Path reports = repos.temp("sdlc-prreport-reports");
+                Path away = repos.temp("sdlc-prreport-away");
+                Trusted.env = name -> null;
+                build(repo, away);
+                options(repo);
+                bases(repo);
+                declared(repo);
+                mandates(repo);
+                evidence(repo, reports, away);
+                entries(repo, reports);
+                runsNothing(repo, reports, away);
+                labels(repo);
+                forged(repo, reports);
+                approval(repo);
+                host(repo, away);
+                paths(repo, reports, away);
+                stale(repo);
+                vitest(repo, reports);
+                modules(repo, reports);
+                kotlin(repo, reports);
+                brokenRules(repo);
+            });
         } finally {
-            Trusted.env = System::getenv;
             Proc.watch(null);
             Check.reportBounds(0, 0, 0);
             Check.reportSizeHints(true);
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            for (Path p : List.of(repo, reports, away)) delete(p);
         }
     }
 
@@ -441,6 +440,9 @@ final class PrReportTests {
         Set<String> reads = Set.of("rev-parse", "merge-base", "ls-tree", "show", "cat-file", "diff", "grep", "hash-object");
         List<List<String>> others = started.stream().filter(c -> !reads.contains(subcommand(c))).toList();
         check("pr report: it starts no program but git, and git only to read", code == 0 && r.contains("- **violated** scenarios") && !started.isEmpty() && others.isEmpty());
+        check("pr report: match both JVM files from the shared tree listing and one batch of sources",
+                started.stream().noneMatch(c -> c.contains(FIX) || c.contains(KEEP))
+                        && started.stream().filter(c -> c.contains("cat-file") && c.contains("--batch")).count() == 1);
         if (!others.isEmpty()) System.out.println("    started: " + others);
         check("pr report: no script of the checkout ran", !Files.exists(away.resolve("mvnw-ran")));
     }
@@ -592,7 +594,7 @@ final class PrReportTests {
         write(repo, ".gitmodules", modules.toString());
         git(repo, "add", "--", ".gitmodules");
         for (String p : paths) git(repo, "update-index", "--add", "--cacheinfo", "160000," + id + "," + p);
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "vendor");
+        commitStaged(repo, "vendor");
     }
 
     // A pull request that changes more files of the first reason than the label shows, and one of the tool: each list stops at 50 lines and says
@@ -935,6 +937,12 @@ final class PrReportTests {
         String r = withReports(Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: kt"), reports, files);
         check("pr report: a Kotlin or Groovy test named with its parameters or its brackets is found, as a Java one is",
                 code == 0 && r.contains("- **satisfied** scenarios found, ran and passed: 3 of 3") && r.contains("`src/test/kotlin/a/KTest.kt#plain` passed"));
+        files.compute("TEST-a.KTest.xml", (name, xml) -> xml.replace("name=\"plain()\" classname=\"a.KTest\"/>",
+                "name=\"plain()\" classname=\"a.KTest\">" + FAIL + "</testcase>"));
+        String mixed = withReports(Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: kt"), reports, files);
+        check("pr report: sharing a file keeps the verdict of each named scenario",
+                code == 0 && mixed.contains("- **violated** scenarios found, ran and passed: 2 of 3")
+                        && mixed.contains("`src/test/kotlin/a/KTest.kt#refunds` passed") && mixed.contains("`src/test/kotlin/a/KTest.kt#plain` failed"));
         git(repo, "switch", "-q", "fix");
     }
 
@@ -1418,49 +1426,12 @@ final class PrReportTests {
     }
 
     private static String capture(java.util.function.IntSupplier run) {
-        PrintStream out = System.out;
-        ByteArrayOutputStream sink = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(sink, true, StandardCharsets.UTF_8));
-        try {
-            code = run.getAsInt();
-        } finally {
-            System.setOut(out);
-        }
-        return sink.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
-    }
-
-    private static void commit(Path repo, String subject) {
-        git(repo, "add", "-A");
-        git(repo, "-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", subject);
+        return TestOutput.stdout(() -> code = run.getAsInt());
     }
 
     // A changed file, staged though an ignore file of the machine names it.
     private static void add(Path repo, String rel) throws IOException {
         write(repo, rel, "changed: true\n");
         git(repo, "add", "-f", "--", rel);
-    }
-
-    private static void write(Path repo, String rel, String text) throws IOException {
-        Path f = repo.resolve(rel);
-        sdlc.util.Fs.makeParent(f);
-        Files.writeString(f, text);
-    }
-
-    private static void git(Path repo, String... args) {
-        String[] cmd = new String[args.length + 1];
-        cmd[0] = "git";
-        System.arraycopy(args, 0, cmd, 1, args.length);
-        Proc p = Proc.run(repo, cmd);
-        if (!p.ok()) throw new IllegalStateException("git " + String.join(" ", args) + ": " + p.err());
-    }
-
-    private static void delete(Path dir) throws IOException {
-        if (!Files.exists(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
-        try (Stream<Path> s = Files.walk(dir)) {
-            for (Path p : s.sorted(Comparator.reverseOrder()).toList()) {
-                p.toFile().setWritable(true);
-                Files.deleteIfExists(p);
-            }
-        }
     }
 }

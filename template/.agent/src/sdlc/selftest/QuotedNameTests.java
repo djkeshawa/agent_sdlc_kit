@@ -1,18 +1,18 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
-import static sdlc.selftest.LineBreakNameTests.commit;
-import static sdlc.selftest.LineBreakNameTests.delete;
 import static sdlc.selftest.LineBreakNameTests.edit;
 import static sdlc.selftest.LineBreakNameTests.fails;
-import static sdlc.selftest.LineBreakNameTests.git;
 import static sdlc.selftest.LineBreakNameTests.make;
 import static sdlc.selftest.LineBreakNameTests.oneLine;
 import static sdlc.selftest.LineBreakNameTests.patch;
 import static sdlc.selftest.LineBreakNameTests.policy;
 import static sdlc.selftest.LineBreakNameTests.refused;
 import static sdlc.selftest.LineBreakNameTests.shell;
-import static sdlc.selftest.LineBreakNameTests.write;
+import static sdlc.selftest.TestRepo.commit;
+import static sdlc.selftest.TestRepo.delete;
+import static sdlc.selftest.TestRepo.git;
+import static sdlc.selftest.TestRepo.write;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -26,9 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 import sdlc.cli.Hooks;
-import sdlc.core.Config;
 import sdlc.core.Ctx;
-import sdlc.core.Trusted;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.guard.Decision;
@@ -47,25 +45,12 @@ final class QuotedNameTests {
     private QuotedNameTests() {}
 
     private static final PrintStream NOTE = System.out;
-    private static final String YML = "stack: java-maven\njira:\n  projectKeys: [PROJ]\ntools: [claude]\n";
 
     static void run() throws IOException {
         readers();
-        Path savedRoot = Ctx.root;
-        Config savedCfg = Ctx.cfg;
-        Path repo = Files.createTempDirectory("sdlc-quoted-name").toRealPath();
-        PrintStream out = System.out;
-        try {
-            write(repo, ".agent/sdlc.yml", YML);
-            write(repo, "README.md", "# demo\n");
-            write(repo, "src/main/java/demo/pay/In.java", "package demo.pay;\nclass In {}\n");
-            write(repo, ".gitignore", ".sdlc/\n");
-            git(repo, "init", "-q", "-b", "develop");
-            commit(repo, "chore(PROJ-1): the base");
-            git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
-            git(repo, "switch", "-q", "-c", "feature/PROJ-1-names");
-            Ctx.init(repo);
-            Trusted.env = Map.<String, String>of()::get;
+        TestRepo.run(repos -> {
+            Path repo = repos.temp("sdlc-quoted-name");
+            LineBreakNameTests.namesRepo(repo);
             gitApply(repo);
             bash();
             messages(repo);
@@ -76,13 +61,7 @@ final class QuotedNameTests {
             testsLock(repo);
             checkPr(repo);
             checkPrBytes(repo);
-        } finally {
-            System.setOut(out);
-            Trusted.env = System::getenv;
-            Ctx.root = savedRoot;
-            Ctx.cfg = savedCfg;
-            delete(repo);
-        }
+        });
     }
 
     // The two readers on their own: git's quoting and bash's $'...'.
@@ -341,7 +320,7 @@ final class QuotedNameTests {
     private static void oddPrint(Path repo) throws IOException {
         Path fp = Files.createTempDirectory("sdlc-fingerprint").toRealPath();
         try {
-            write(fp, ".agent/sdlc.yml", YML + "build:\n  verify: \"true\"\n");
+            write(fp, ".agent/sdlc.yml", LineBreakNameTests.YML + "build:\n  verify: \"true\"\n");
             write(fp, ".gitignore", ".sdlc/\n");
             write(fp, "README.md", "# demo\n");
             git(fp, "init", "-q", "-b", "develop");
