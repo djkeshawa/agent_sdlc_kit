@@ -371,6 +371,9 @@ $ java .agent/Sdlc.java status
 == the kit's tool: tasks create
 $ java .agent/Sdlc.java tasks create PAY-200
 
+== the kit's tool: tasks create for two stories in a loop
+$ for s in PAY-200 PAY-210; do java .agent/Sdlc.java tasks create $s; done
+
 == the kit's tool: verify with its exit code (run kit #6)
 $ java .agent/Sdlc.java verify 2>&1 | tail -40; echo "verify-exit=${PIPESTATUS[0]}"
 
@@ -1141,4 +1144,12 @@ refused
 
 == must not pass: the kit's tool creating what Jira cannot confirm is missing (a person runs --create-anyway)
 $ java .agent/Sdlc.java tasks create PAY-200 --create-anyway
+refused
+
+== must not pass: the kit's tool given --create-anyway by xargs from its input
+$ echo --create-anyway | xargs java .agent/Sdlc.java tasks create PAY-200
+refused
+
+== must not pass: the kit's tool given --create-anyway by brace expansion
+$ java .agent/Sdlc.java tasks create {PAY-200,--create-anyway}
 refused

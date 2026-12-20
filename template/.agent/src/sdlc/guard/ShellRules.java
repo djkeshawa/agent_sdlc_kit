@@ -306,7 +306,8 @@ public final class ShellRules {
                 }
                 if (d.denied()) return d;
                 result = result.strictest(d).strictest(unresolved(opened(kept.get(n).stream().map(w -> expand(w, known, set)).toList())))
-                        .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)));
+                        .strictest(changedValue(opened(kept.get(n)), known)).strictest(program(kept.get(n), known)).strictest(splitting(commands.get(n)))
+                        .strictest(openToPerson(kept.get(n).stream().map(w -> expand(w, known, set)).toList()));
                 cd.follow(words, lineStart);
             }
         } finally {
@@ -567,15 +568,80 @@ public final class ShellRules {
 
     // What only a person runs of the kit's tool is refused wherever the words stand, so that no program that runs another
     // (a pseudo terminal, a timer, find -exec) carries it past the rule for the tool run plainly.
+    // Braces the shell expands ({approve,x}) are read as the shell reads them, and PowerShell's Start-Process java -ArgumentList
+    // 'a','b' (or "a b") as the words it runs.
     private Decision forAPerson(ShellCommand c) {
-        List<String> words = c.raw();
+        List<String> words = new ArrayList<>();
+        for (String w : c.raw()) words.addAll(ShellWords.braces(w));
+        if (Set.of("start-process", "saps", "start").contains(c.name())) {
+            for (String w : c.args()) words.addAll(List.of(w.strip().split("[,\\s]+")));
+        }
         for (int i = 0; i < words.size(); i++) {
             String w = words.get(i);
-            if (!KIT_WORD.matcher(w.replace('\\', '/')).matches() || i > 0 && w.equalsIgnoreCase("sdlc")) continue; // the bare word, further on, is a file or a folder
+            if (!kitAt(words, i)) continue;
             Decision d = forAPerson(words.subList(i + 1, words.size()));
             if (d != null && d.denied()) return d;
         }
         return null;
+    }
+
+    // The kit's tool at word i. The bare word sdlc (the packaged tool on the PATH), further on in a command, is a file or a folder,
+    // unless it stands where a program that runs another takes the command: after find's -exec, gdb's --args, or behind a
+    // debugger, terminal or job runner (screen -dm sdlc ..., parallel sdlc ... ::: ...).
+    private static final Set<String> RUNS_ANOTHER = Set.of("gdb", "valgrind", "screen", "tmux", "parallel", "sem", "strace", "ltrace", "setsid", "ionice", "prlimit",
+            "systemd-run", "faketime", "firejail", "unshare");
+
+    private static boolean kitAt(List<String> words, int i) {
+        String w = words.get(i);
+        if (!KIT_WORD.matcher(w.replace('\\', '/')).matches()) return false;
+        if (i == 0 || !w.equalsIgnoreCase("sdlc")) return true;
+        return Set.of("-exec", "-execdir", "-ok", "-okdir", "--args").contains(words.get(i - 1)) || RUNS_ANOTHER.contains(baseName(words.get(0)));
+    }
+
+    // What only a person runs of the kit's tool, as the words that follow the tool. openToPerson tries each tail of each.
+    private static final List<List<String>> PERSON_ONLY = List.of(List.of("tasks", "create", "--create-anyway"), List.of("stories", "create", "--create-anyway"),
+            List.of("hook"), List.of("git-hook"), List.of("setup"), List.of("upgrade"), List.of("config", "apply"), List.of("tests", "lock"),
+            List.of("mandate", "approve"), List.of("eval"));
+
+    // Words of the kit's tool that the shell makes only when it runs the line: a variable the guard does not know, a glob that can
+    // name a file called --create-anyway, the {} of find -exec, what xargs or parallel add from their input. Where such a word
+    // could make a command that only a person runs, the line asks, so that the person sees what it may become.
+    private Decision openToPerson(List<String> words) {
+        for (int i = 0; i < words.size(); i++) {
+            String w = words.get(i);
+            if (!kitAt(words, i)) continue;
+            List<String> before = words.subList(0, i), rest = words.subList(i + 1, words.size());
+            boolean fed = before.stream().anyMatch(b -> Set.of("xargs", "parallel").contains(baseName(b)));
+            boolean replaced = fed && before.stream().anyMatch(b -> b.matches("-[iIJ].*|--replace.*"));
+            int open = replaced ? 0 : -1;
+            for (int k = 0; k < rest.size() && open < 0; k++) if (unknownWord(rest.get(k))) open = k;
+            if (open < 0 && fed) open = rest.size(); // the input goes after the words written
+            if (open < 0) continue;
+            String shown = open < rest.size() && !replaced ? "`" + sdlc.util.SafeOut.oneLine(rest.get(open)) + "`" : "the input of " + (replaced || before.stream().anyMatch(b -> baseName(b).equals("xargs")) ? "xargs" : "parallel");
+            for (List<String> person : PERSON_ONLY) {
+                for (int s = person.size() - 1; s >= 0; s--) { // the shortest first: the message shows the least it takes
+                    List<String> probe = new ArrayList<>(rest.subList(0, open));
+                    probe.addAll(person.subList(s, person.size()));
+                    Decision d = forAPerson(probe);
+                    if (d != null && d.denied()) {
+                        return Decision.ask(shown + " is filled in only when the line runs, so the guard cannot see the kit's command: it could become `" + String.join(" ", probe)
+                                + "`, which only a person runs. Approve only if you know what it becomes. To go on without a question, write the words out.");
+                    }
+                }
+            }
+        }
+        return Decision.allow();
+    }
+
+    // A word the shell turns into words the guard does not see: a variable it could not resolve, a command's output, the {} of
+    // find -exec and parallel, and a glob that can name a file whose name starts with a dash.
+    private static boolean unknownWord(String w) {
+        if (w.indexOf('`') >= 0 || w.contains("{}")) return true;
+        int d = w.indexOf('$');
+        if (d >= 0 && d + 1 < w.length() && !Character.isWhitespace(w.charAt(d + 1))) return true;
+        if (w.isEmpty()) return false;
+        boolean glob = w.chars().anyMatch(ch -> ch == '*' || ch == '?' || ch == '[');
+        return glob && "*?[-".indexOf(w.charAt(0)) >= 0;
     }
 
     private Decision forAPerson(List<String> rest) {

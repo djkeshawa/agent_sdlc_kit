@@ -182,6 +182,33 @@ final class JavaGuardTests {
                 "nice -n 5 " + anyway, "flock /tmp/l -c '" + anyway + "'", "script -qc 'cd .agent && java Sdlc.java stories create E-1 --create-anyway'")) {
             expect("--create-anyway through a wrapper: " + wrapped, shell(wrapped), Decision.Kind.DENY);
         }
+        // Words the shell makes only when it runs the line: braces it expands are read as the shell reads them; words the guard
+        // cannot know (a variable, a file name from a glob, input xargs adds) ask where they could make a command for a person.
+        String create = "java .agent/Sdlc.java tasks create";
+        expect("braces that give --create-anyway", shell(create + " {PAY-9,--create-anyway}"), Decision.Kind.DENY);
+        expect("braces that give mandate approve", shell("java .agent/Sdlc.java mandate {approve,x} fix-search"), Decision.Kind.DENY);
+        expect("PowerShell Start-Process with the words as a list", shell("Start-Process java -ArgumentList '.agent/Sdlc.java','tasks','create','PAY-9','--create-anyway'"), Decision.Kind.DENY);
+        expect("PowerShell Start-Process with the words as one text", shell("Start-Process -FilePath java -ArgumentList \".agent/Sdlc.java mandate approve fix-search\" -NoNewWindow"), Decision.Kind.DENY);
+        expect("Invoke-Expression reads its text as a command", shell("Invoke-Expression '" + create + " PAY-9 --create-anyway'"), Decision.Kind.DENY);
+        expect("iex as well", shell("iex 'git push --force'"), Decision.Kind.DENY);
+        for (String open : List.of("echo --create-anyway | xargs " + create + " PAY-9", "echo PAY-9 | xargs -I K java .agent/Sdlc.java tasks K",
+                "sh -c '" + create + " \"$@\"' _ PAY-9 --create-anyway", "f() { " + create + " \"$@\"; }; f PAY-9 --create-anyway",
+                "set -- PAY-9 --create-anyway; " + create + " \"$@\"", "read F; " + create + " PAY-9 $F", "printf -v F %s --create-anyway; " + create + " PAY-9 $F",
+                create + " PAY-9 ${F:---create-anyway}", "touch ./--create-anyway; " + create + " PAY-9 *", create + " PAY-9 --create-any*",
+                "find src -name '--*' -exec " + create + " PAY-9 {} \\;", "sdlc mandate $WHAT fix-search", "java .agent/Sdlc.java $CMD",
+                "java @args.txt", "java @args.txt .agent/Sdlc.java status", "echo '" + create + " PAY-9 --create-anyway' | at now",
+                "at now <<< 'git push --force'", "at -f jobs.sh now", "batch < jobs.txt")) {
+            expect("a word the guard cannot know asks: " + open, shell(open), Decision.Kind.ASK);
+        }
+        for (String bare : List.of("find src -maxdepth 0 -exec sdlc mandate approve fix-search \\;", "gdb --args sdlc mandate approve fix-search", "valgrind sdlc mandate approve fix-search",
+                "screen -dm sdlc mandate approve fix-search", "parallel sdlc mandate approve ::: fix-search", "tmux new -d sdlc mandate approve fix-search")) {
+            expect("the packaged tool by its bare name behind a program that runs it: " + bare, shell(bare), Decision.Kind.DENY);
+        }
+        for (String plain : List.of("ls sdlc", "cat sdlc/README.md", "rm -r build/sdlc", "java .agent/Sdlc.java task start $KEY", "java .agent/Sdlc.java trace $KEY", "java .agent/Sdlc.java jira get $KEY --comments 4",
+                "for s in PAY-9 PAY-10; do " + create + " $s; done", "K=PAY-9; " + create + " $K", "atq", "at -l",
+                "git commit -m 'A person runs " + create + " PAY-9 --create-anyway'", "grep -rn 'sdlc mandate approve' docs")) {
+            expect("still allowed: " + plain, shell(plain), Decision.Kind.ALLOW);
+        }
         for (String unread : List.of("echo '" + approve + "' | script -q /dev/null", "script -qc 'java .agent/Sdlc.java mandate $(echo approve) fix-search'",
                 "script -qc 'java .agent/Sdlc.java mandate `echo approve` fix-search'")) {
             check("a command the guard cannot read to the end is not waved through: " + unread, shell(unread).kind() != Decision.Kind.ALLOW);

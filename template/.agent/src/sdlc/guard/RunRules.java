@@ -64,6 +64,24 @@ final class RunRules {
             return Decision.allow();
         }
         if (name.equals("eval")) return shell.check(String.join(" ", args));
+        // PowerShell's Invoke-Expression (iex) runs its text as a command line, as eval does
+        if (name.equals("invoke-expression") || name.equals("iex")) {
+            List<String> text = !args.isEmpty() && args.get(0).equalsIgnoreCase("-command") ? args.subList(1, args.size()) : args;
+            return shell.check(String.join(" ", text));
+        }
+        // at and batch run, later, the commands piped or typed into them or written in the file after -f; -l, -r, -d, -c and -V only list,
+        // remove or print jobs
+        if ((name.equals("at") || name.equals("batch")) && args.stream().noneMatch(a -> a.matches("-[lrdcV]"))) {
+            return Decision.ask("`" + name + "` runs, later, the commands piped or typed into it (or written in the file after -f); the guard cannot see them. Approve only if you know what they are.");
+        }
+        // java @FILE reads options, the program and its words from FILE (up to the program: after it @x is a word of the program)
+        if (name.equals("java")) {
+            for (String a : args) {
+                if (a.endsWith(".java") || a.endsWith(".jar")) break;
+                if (a.startsWith("@")) return Decision.ask("`java " + sdlc.util.SafeOut.oneLine(a) + "` reads the program to run and its words from a file; the guard cannot see them. "
+                        + "Approve only if you know what the file holds. To go on without a question, write them out.");
+            }
+        }
         // busybox cp a b, toybox sh -c '...': one program with many commands, the first word names which
         if (name.equals("busybox") || name.equals("toybox")) {
             int k = 0;

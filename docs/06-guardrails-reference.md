@@ -76,12 +76,13 @@ layer-1 and layer-2 rules (part of the kit's self tests, about 4,500 checks in a
 | Recursive deletes outside build output; deleting outside the project or `.git`. The agent's scratch folder is its own: files and folders below it are written and deleted freely | ask / deny | - | - | - |
 | Encoded PowerShell (`-EncodedCommand`) | deny | - | - | - |
 | Running the hooks, `setup`, `upgrade` or `config apply` by hand; `tests lock` (QE's approval); `mandate approve` (a person's decision); `eval` (its report shows the ground truth); `tasks create` or `stories create` with `--create-anyway` (a person checks Jira first) | deny | - | - | - |
-| The same commands of the tool written out behind a program that runs another (`timeout`, `nice`, `stdbuf`, `script`, `expect`, `socat`, `find -exec`, ...) | deny | - | - | - |
+| The same commands of the tool written out behind a program that runs another (`timeout`, `nice`, `stdbuf`, `script`, `expect`, `socat`, `find -exec`, `gdb --args`, `screen`, `tmux`, `parallel`, ...), as `java .agent/Sdlc.java`, `.agent/bin/sdlc` or the bare `sdlc` on the PATH; in PowerShell's `Start-Process java -ArgumentList ...` and `Invoke-Expression`; and where `{a,b}` braces make them | deny | - | - | - |
+| Words of the tool that the shell fills in only when it runs the line, where they could make one of those commands: a variable the guard cannot resolve (`tasks create PAY-1 $F`, `"$@"` in a function or `sh -c`), a glob that can name a file called `--create-anyway` (`*`), the `{}` of `find -exec`, what `xargs` or `parallel` add from their input; also `java @FILE` (the program and its words come from a file) and `at`/`batch` (they run what is piped in, later). `task start $KEY` and other commands no variable can turn into one of those run freely | ask | - | - | - |
 | A shell or pseudo terminal that reads its commands from what is typed or piped in (`... \| sh`, `script` with no command), and an `expect` script | ask | - | - | - |
 | Docker, kubectl, helm, terraform; `pip install` | ask | - | - | - |
 
 Shell commands are split and checked part by part, through `bash -c`, `sh -c` (also `ksh`, `mksh`, `yash`, `csh`, `tcsh`, `fish` and the like), `busybox`/`toybox`, `trap`, `cmd /c`,
-`powershell -Command`, `eval`, `xargs`, `env` (also the text of `env -S`), `timeout`, `nice`, `stdbuf`, `script -c`, `expect -c`,
+`powershell -Command`, `eval`, `Invoke-Expression` (`iex`), `xargs`, `env` (also the text of `env -S`), `timeout`, `nice`, `stdbuf`, `script -c`, `expect -c`,
 `socat EXEC:`, `watch`, `flock`, `tmux`, `$( )` and backticks. A program of that kind takes options of its
 own, so each word the command behind it can start at is checked. A line with backslashes is read
 both ways, as sh/bash (`\n` is `n`) and as cmd/PowerShell (a path separator), and the stricter answer wins.
