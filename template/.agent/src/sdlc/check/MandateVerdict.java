@@ -128,10 +128,22 @@ final class MandateVerdict {
     static final String RESTS = "this result rests on a Vitest configuration that this check cannot read (see the line of build files and test configuration)";
 
     static FromGit fromGit(Mandate m, Change change) {
+        return inspect(m, change, Set.of()).verdict();
+    }
+
+    // A report can also use the head listing to match test cases. Other checks release it before running builds.
+    record Inspection(FromGit verdict, BuildTrees.Tree head) {}
+
+    static Inspection inspect(Mandate m, Change change, Set<String> tests) {
         List<Line> lines = new ArrayList<>();
+        Set<String> folders = folders(change);
+        Set<String> inspect = new LinkedHashSet<>(m.locked().keySet());
+        inspect.addAll(folders);
+        inspect.addAll(tests);
+        BuildTrees trees = new BuildTrees(change, inspect);
         List<String> broken = new ArrayList<>();
         for (Map.Entry<String, String> e : m.locked().entrySet()) {
-            Entry now = entryAt(change.head, e.getKey());
+            Entry now = trees.head.inspected(e.getKey());
             if (now == null) broken.add(e.getKey() + " is gone");
             else if (!now.file()) broken.add(e.getKey() + " is " + now.kind() + ", not a file");
             else if (!now.id().equals(e.getValue())) broken.add(e.getKey() + " is not the file the mandate names");
@@ -139,13 +151,13 @@ final class MandateVerdict {
         if (m.locked().isEmpty()) lines.add(new Line(State.SATISFIED, "the mandate locks no tests", true, List.of()));
         else lines.add(new Line(broken.isEmpty() ? State.SATISFIED : State.VIOLATED, "locked tests are the files the mandate names (" + m.locked().size() + ")", true, broken));
 
-        GradleBuilds.Logic gradle = GradleBuilds.of(change);
-        LinkedNames.Found linked = LinkedNames.of(change, n -> BUILD.matcher(n).matches() || SHADOW.matcher(n).matches(), n -> {
+        GradleBuilds.Logic gradle = GradleBuilds.of(trees);
+        LinkedNames.Found linked = LinkedNames.of(trees, n -> BUILD.matcher(n).matches() || SHADOW.matcher(n).matches(), n -> {
             java.util.regex.Matcher at = FOLDER.matcher(n);
             return at.matches() ? at.group(1) : null;
         });
-        LinkedNames.Found folded = LinkedNames.of(change, MandateVerdict::anyCase, n -> null);
-        LinkedNames.Found named = NamedFiles.of(change);
+        LinkedNames.Found folded = LinkedNames.of(trees, MandateVerdict::anyCase, n -> null);
+        LinkedNames.Found named = NamedFiles.of(trees);
         List<String> build = new ArrayList<>(), maybe = new ArrayList<>();
         for (Change.File f : change.files) {
             String p = f.path();
@@ -164,12 +176,21 @@ final class MandateVerdict {
             else if (linked.maybe().containsKey(p)) maybe.add(linked.maybe().get(p));
             else if (named.maybe().containsKey(p)) maybe.add(named.maybe().get(p));
         }
-        for (Map.Entry<String, String> e : folders(change, false).entrySet()) {
-            int at = build.indexOf(e.getKey());
-            if (at >= 0) build.set(at, e.getKey() + " (" + e.getValue() + ")");
-            else build.add(e.getKey() + " (" + e.getValue() + ")");
+        for (String path : folders) {
+            Entry before = trees.base.inspected(path), after = trees.head.inspected(path);
+            boolean was = before != null && before.type().equals("tree"), is = after != null && after.type().equals("tree");
+            if (was == is) continue;
+            String what = before == null ? "the change adds a folder of this name" : after == null ? "the change removes a folder of this name"
+                    : is ? "the change puts a folder of this name where " + before.kind() + " was"
+                    : "the change puts " + after.kind() + " of this name where a folder was";
+            String detail = path + " (" + what + ", " + LOOKED_FOR;
+            if (!AS_FOLDER.matcher(path).matches()) maybe.add(detail + IGNORES_CASE + ")");
+            else {
+                int at = build.indexOf(path);
+                if (at >= 0) build.set(at, detail + ")");
+                else build.add(detail + ")");
+            }
         }
-        for (Map.Entry<String, String> e : folders(change, true).entrySet()) maybe.add(e.getKey() + " (" + e.getValue() + IGNORES_CASE + ")");
         build.addAll(linked.others(true));
         maybe.addAll(linked.others(false));
         build.addAll(named.others(true));
@@ -178,7 +199,8 @@ final class MandateVerdict {
                 + "): a changed file may be in one of them");
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
         lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
-        return new FromGit(lines, buildState, !build.isEmpty(), build.isEmpty() && !maybe.isEmpty() && named.unknown().containsAll(maybe));
+        boolean unreadOnly = build.isEmpty() && !maybe.isEmpty() && named.unknown().containsAll(maybe);
+        return new Inspection(new FromGit(lines, buildState, !build.isEmpty(), unreadOnly), trees.head);
     }
 
     // What LinkedNames says of a path that links give a name of the list in another letter case, with why that is not certain.
@@ -186,24 +208,14 @@ final class MandateVerdict {
         return said.substring(0, said.length() - 1) + ", " + OTHER_CASE + ")";
     }
 
-    // Each folder above a changed file whose name is one of AS_FOLDER and that is a folder in one commit and not in the other, with what the change
-    // made of it. otherCase: the folders whose name is one of AS_FOLDER only when letter case is ignored, in place of those.
-    private static Map<String, String> folders(Change change, boolean otherCase) {
-        Map<String, String> out = new java.util.LinkedHashMap<>();
-        Set<String> seen = new java.util.HashSet<>();
+    // A file may have been replaced by a folder (or vice versa). Collect each relevant ancestor once, in change order.
+    private static Set<String> folders(Change change) {
+        Set<String> out = new LinkedHashSet<>();
         for (Change.File f : change.files) {
             String p = f.path();
             for (int slash = p.indexOf('/'); slash > 0; slash = p.indexOf('/', slash + 1)) {
                 String folder = p.substring(0, slash);
-                boolean exact = AS_FOLDER.matcher(folder).matches();
-                if ((otherCase ? exact || !AS_FOLDER_ANY.matcher(folder).matches() : !exact) || !seen.add(folder)) continue;
-                Entry before = entryAt(change.base, folder), after = entryAt(change.head, folder);
-                boolean was = before != null && before.type().equals("tree"), is = after != null && after.type().equals("tree");
-                if (was == is) continue;
-                String what = before == null ? "the change adds a folder of this name" : after == null ? "the change removes a folder of this name"
-                        : is ? "the change puts a folder of this name where " + before.kind() + " was"
-                        : "the change puts " + after.kind() + " of this name where a folder was";
-                out.put(folder, what + ", " + LOOKED_FOR);
+                if (AS_FOLDER_ANY.matcher(folder).matches()) out.add(folder);
             }
         }
         return out;
@@ -337,10 +349,13 @@ final class MandateVerdict {
                             : "fails after the change") + inRuns(now, a, t.test(), ""));
                     else if (b == State.VIOLATED) bad.add(said + failed(before.get(t.test())) + " " + (same(change, t.test()) ? "before the change" : "on the code before the change, as the change has it")
                             + (alone.contains(t.test()) ? " (run alone, as the tests that must stay true did not compile or load together there)" : "") + ", so it does not describe what was true");
-                    else if (entryAt(change.head, t.test()) == null) unknown.add(said + "was deleted by the change, so it does not run after it");
-                    else if (!entryAt(change.head, t.test()).file()) unknown.add(said + "is " + entryAt(change.head, t.test()).kind() + " after the change, not a file, so it does not run after it");
-                    else if (a != State.SATISFIED) unknown.add(said + why(now, a, t.test(), ""));
-                    else unknown.add(said + why(then, b, t.test(), "") + " before the change");
+                    else {
+                        Entry at = entryAt(change.head, t.test());
+                        if (at == null) unknown.add(said + "was deleted by the change, so it does not run after it");
+                        else if (!at.file()) unknown.add(said + "is " + at.kind() + " after the change, not a file, so it does not run after it");
+                        else if (a != State.SATISFIED) unknown.add(said + why(now, a, t.test(), ""));
+                        else unknown.add(said + why(then, b, t.test(), "") + " before the change");
+                    }
                 }
                 detail = new ArrayList<>(bad);
                 detail.addAll(unknown);
@@ -418,18 +433,24 @@ final class MandateVerdict {
             if (type.equals("tree")) return "a folder";
             return file() ? "a file" : "an entry of mode " + mode;
         }
+
+        static Entry parse(String line, int tab) {
+            String[] fields = line.substring(0, tab).split(" ");
+            return fields.length == 3 ? new Entry(fields[0], fields[1], fields[2]) : null;
+        }
+
+        static Entry find(Proc listing, String path) {
+            if (!listing.ok()) return null;
+            for (String line : listing.out().split("\0")) {
+                int tab = line.indexOf('\t');
+                if (tab >= 0 && line.substring(tab + 1).equals(path)) return parse(line, tab);
+            }
+            return null;
+        }
     }
 
     static Entry entryAt(String tree, String path) {
-        Proc p = Proc.run(Ctx.root, "git", "ls-tree", "-z", "--full-tree", tree, "--", path);
-        if (!p.ok()) return null;
-        for (String line : p.out().split("\0")) {
-            int tab = line.indexOf('\t');
-            if (tab < 0 || !line.substring(tab + 1).equals(path)) continue;
-            String[] f = line.substring(0, tab).split(" ");
-            if (f.length == 3) return new Entry(f[0], f[1], f[2]);
-        }
-        return null;
+        return Entry.find(Proc.run(Ctx.root, "git", "ls-tree", "-z", "--full-tree", tree, "--", path), path);
     }
 
     static String blobAt(String tree, String path) {

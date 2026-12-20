@@ -20,6 +20,7 @@ import sdlc.check.MandateVerdict.State;
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
+import sdlc.util.Fs;
 import sdlc.util.Proc;
 
 // Whether a review on the code host approved the mandate a pull request brings (plan 6.2 to 6.4): an approval counts when the commit it was given on
@@ -219,16 +220,8 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         } catch (IOException e) {
             return new Proc(2, "", "no folder for the redo among the temporary files: " + e.getMessage());
         } finally {
-            if (tmp != null) {
-                try (java.util.stream.Stream<Path> all = Files.walk(tmp)) {
-                    for (Path p : all.sorted(Comparator.reverseOrder()).toList()) {
-                        p.toFile().setWritable(true);
-                        Files.deleteIfExists(p);
-                    }
-                } catch (IOException ignored) {
-                    // a folder of the system's temporary files, left to the system
-                }
-            }
+            // Git may leave read-only files. Remove only the scratch tree, never following a link.
+            if (tmp != null) Fs.removeTree(tmp);
         }
     }
 
@@ -497,15 +490,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     }
 
     private static Entry entry(String tree, String path) {
-        Proc p = git("ls-tree", "-z", "--full-tree", tree, "--", path);
-        if (!p.ok()) return null;
-        for (String line : p.out().split("\0")) {
-            int tab = line.indexOf('\t');
-            if (tab < 0 || !line.substring(tab + 1).equals(path)) continue;
-            String[] f = line.substring(0, tab).split(" ");
-            if (f.length == 3) return new Entry(f[0], f[1], f[2]);
-        }
-        return null;
+        return Entry.find(git("ls-tree", "-z", "--full-tree", tree, "--", path), path);
     }
 
     private static String brief(String sha) {

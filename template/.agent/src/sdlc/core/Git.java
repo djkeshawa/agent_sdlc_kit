@@ -1,11 +1,17 @@
 package sdlc.core;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import sdlc.util.Proc;
 
@@ -38,6 +44,43 @@ public final class Git {
 
     public static boolean refExists(String ref) {
         return Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref).ok();
+    }
+
+    // Only complete blobs are returned. Callers that expect an object can retry an omitted name individually.
+    public record Blobs(int code, Map<String, String> texts) {}
+
+    private static final Pattern OBJECT = Pattern.compile("([0-9a-f]{40}|[0-9a-f]{64}) (blob|tree|commit|tag) ([0-9]{1,9})");
+
+    public static Blobs blobs(Collection<String> objects) {
+        return blobs(Ctx.root, objects);
+    }
+
+    static Blobs blobs(Path root, Collection<String> objects) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String name : objects) if (name.indexOf('\n') < 0) names.add(name);
+        if (names.isEmpty()) return new Blobs(0, Map.of());
+        byte[] input = (String.join("\n", names) + "\n").getBytes(StandardCharsets.UTF_8);
+        Proc.Raw batch = Proc.raw(root, input, 120, "git", "cat-file", "--batch");
+        if (batch.code() != 0) return new Blobs(batch.code(), Map.of());
+        byte[] bytes = batch.out();
+        Map<String, String> texts = new HashMap<>();
+        int at = 0;
+        for (String name : names) {
+            int end = at;
+            while (end < bytes.length && bytes[end] != '\n') end++;
+            if (end == bytes.length) break;
+            String header = new String(bytes, at, end - at, StandardCharsets.UTF_8);
+            at = end + 1;
+            if (header.equals(name + " missing")) continue;
+            Matcher m = OBJECT.matcher(header);
+            if (!m.matches() || !name.contains(":") && !name.equals(m.group(1))) break;
+            // Git counts bytes. Decode each payload separately, including when it is not valid UTF-8.
+            int size = Integer.parseInt(m.group(3));
+            if (size >= bytes.length - at || bytes[at + size] != '\n') break;
+            if (m.group(2).equals("blob")) texts.put(name, new String(bytes, at, size, StandardCharsets.UTF_8));
+            at += size + 1;
+        }
+        return new Blobs(0, texts);
     }
 
     public static String base() {
@@ -96,36 +139,45 @@ public final class Git {
         return out;
     }
 
-    // Inside a hunk an added line whose text starts with "++ " also begins with "+++ ": file headers are read only before the first hunk.
+    public record Patch(Map<String, List<String>> added, Map<String, List<String>> removed) {}
+
+    public static Patch changedLines(String diff) {
+        return changedLines(diff, new LinkedHashMap<>(), new LinkedHashMap<>());
+    }
+
+    // Hooks that need only additions should not retain deleted file contents.
     public static Map<String, List<String>> addedLines(String diff) {
-        return changedLines(diff, '+');
+        return changedLines(diff, new LinkedHashMap<>(), null).added();
     }
 
     public static Map<String, List<String>> removedLines(String diff) {
-        return changedLines(diff, '-');
+        return changedLines(diff, null, new LinkedHashMap<>()).removed();
     }
 
-    private static Map<String, List<String>> changedLines(String diff, char sign) {
-        Map<String, List<String>> out = new LinkedHashMap<>();
-        String header = sign == '+' ? "+++ " : "--- ";
-        String file = null;
+    // Inside a hunk, "+++ " and "--- " are content. Read headers only before the first hunk.
+    private static Patch changedLines(String diff, Map<String, List<String>> added, Map<String, List<String>> removed) {
+        List<String> plus = null, minus = null;
         boolean inHunk = false;
         for (String line : diff.split("\n", -1)) {
             if (line.startsWith("diff --git ")) {
                 inHunk = false;
-                file = null;
+                plus = minus = null;
             } else if (line.startsWith("@@ ")) {
                 inHunk = true;
             } else if (!inHunk) {
-                if (!line.startsWith(header)) continue;
-                String f = unquote(line.substring(4).trim());
-                file = f.equals("/dev/null") ? null : f.replaceFirst("^[ab]/", "");
-                if (file != null) out.putIfAbsent(file, new ArrayList<>());
-            } else if (file != null && !line.isEmpty() && line.charAt(0) == sign) {
-                out.get(file).add(line.substring(1));
-            }
+                if (added != null && line.startsWith("+++ ")) plus = fileLines(added, line);
+                if (removed != null && line.startsWith("--- ")) minus = fileLines(removed, line);
+            } else if (plus != null && line.startsWith("+")) plus.add(line.substring(1));
+            else if (minus != null && line.startsWith("-")) minus.add(line.substring(1));
         }
-        return out;
+        return new Patch(added, removed);
+    }
+
+    private static List<String> fileLines(Map<String, List<String>> lines, String header) {
+        String name = unquote(header.substring(4).trim());
+        if (name.equals("/dev/null")) return null;
+        if (name.startsWith("a/") || name.startsWith("b/")) name = name.substring(2);
+        return lines.computeIfAbsent(name, k -> new ArrayList<>());
     }
 
     private static String unquote(String name) {
@@ -147,9 +199,5 @@ public final class Git {
             });
         }
         return out.toString();
-    }
-
-    static String remoteUrl() {
-        return Proc.run(Ctx.root, "git", "remote", "get-url", "origin").out().trim();
     }
 }

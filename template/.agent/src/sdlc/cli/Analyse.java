@@ -1,5 +1,7 @@
 package sdlc.cli;
 
+import static java.util.Map.entry;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,66 +22,28 @@ import sdlc.util.SafeOut;
 import sdlc.workflow.Checks;
 
 public final class Analyse {
-    private static final Map<String, String> MARKERS = new LinkedHashMap<>();
+    // In report order. Match Node packages by their whole quoted names.
+    private static final List<Map.Entry<String, String>> MARKERS = List.of(
+            entry("spring-boot", "Spring Boot"), entry("spring-webflux", "Spring WebFlux (reactive)"), entry("quarkus", "Quarkus"), entry("micronaut", "Micronaut"),
+            entry("lombok", "Lombok"), entry("mapstruct", "MapStruct"), entry("hibernate", "Hibernate/JPA"), entry("spring-boot-starter-data-jpa", "Spring Data JPA"),
+            entry("mybatis", "MyBatis"), entry("flyway", "Flyway migrations"), entry("liquibase", "Liquibase migrations"),
+            entry("kafka", "Kafka"), entry("rabbit", "RabbitMQ"),
+            entry("junit-jupiter", "JUnit 5"), entry("junit:junit", "JUnit 4"), entry("mockito", "Mockito"), entry("assertj", "AssertJ"),
+            entry("testcontainers", "Testcontainers"), entry("wiremock", "WireMock"), entry("archunit", "ArchUnit"),
+            entry("resilience4j", "Resilience4j"), entry("springdoc", "springdoc OpenAPI"), entry("openapi-generator", "OpenAPI generator (contract first)"),
+            node("react", "React"), node("next", "Next.js"), node("@angular/core", "Angular"), node("vue", "Vue"), node("express", "Express"),
+            node("@nestjs/core", "NestJS"), node("typescript", "TypeScript"),
+            node("jest", "Jest"), node("vitest", "Vitest"), node("mocha", "Mocha"), node("@playwright/test", "Playwright"),
+            node("cypress", "Cypress"), node("@testing-library/react", "Testing Library"), node("eslint", "ESLint"), node("prettier", "Prettier"),
+            node("zod", "zod validation"), node("redux", "Redux"), node("@reduxjs/toolkit", "Redux Toolkit"), node("axios", "axios"),
+            node("fastify", "Fastify"), node("koa", "Koa"), node("@prisma/client", "Prisma"), node("typeorm", "TypeORM"), node("sequelize", "Sequelize"),
+            node("mongoose", "Mongoose"), node("knex", "Knex"), node("drizzle-orm", "Drizzle ORM"), node("pino", "pino logging"),
+            node("winston", "winston logging"), node("supertest", "Supertest"), node("msw", "MSW (mocked HTTP)"),
+            node("@tanstack/react-query", "TanStack Query"), node("svelte", "Svelte"),
+            entry("\"type\": \"module\"", "ES modules (\"type\": \"module\")"));
 
-    static {
-        MARKERS.put("spring-boot", "Spring Boot");
-        MARKERS.put("spring-webflux", "Spring WebFlux (reactive)");
-        MARKERS.put("quarkus", "Quarkus");
-        MARKERS.put("micronaut", "Micronaut");
-        MARKERS.put("lombok", "Lombok");
-        MARKERS.put("mapstruct", "MapStruct");
-        MARKERS.put("hibernate", "Hibernate/JPA");
-        MARKERS.put("spring-boot-starter-data-jpa", "Spring Data JPA");
-        MARKERS.put("mybatis", "MyBatis");
-        MARKERS.put("flyway", "Flyway migrations");
-        MARKERS.put("liquibase", "Liquibase migrations");
-        MARKERS.put("kafka", "Kafka");
-        MARKERS.put("rabbit", "RabbitMQ");
-        MARKERS.put("junit-jupiter", "JUnit 5");
-        MARKERS.put("junit:junit", "JUnit 4");
-        MARKERS.put("mockito", "Mockito");
-        MARKERS.put("assertj", "AssertJ");
-        MARKERS.put("testcontainers", "Testcontainers");
-        MARKERS.put("wiremock", "WireMock");
-        MARKERS.put("archunit", "ArchUnit");
-        MARKERS.put("resilience4j", "Resilience4j");
-        MARKERS.put("springdoc", "springdoc OpenAPI");
-        MARKERS.put("openapi-generator", "OpenAPI generator (contract first)");
-        MARKERS.put("\"react\"", "React");
-        MARKERS.put("\"next\"", "Next.js");
-        MARKERS.put("\"@angular/core\"", "Angular");
-        MARKERS.put("\"vue\"", "Vue");
-        MARKERS.put("\"express\"", "Express");
-        MARKERS.put("\"@nestjs/core\"", "NestJS");
-        MARKERS.put("\"typescript\"", "TypeScript");
-        MARKERS.put("\"jest\"", "Jest");
-        MARKERS.put("\"vitest\"", "Vitest");
-        MARKERS.put("\"mocha\"", "Mocha");
-        MARKERS.put("\"@playwright/test\"", "Playwright");
-        MARKERS.put("\"cypress\"", "Cypress");
-        MARKERS.put("\"@testing-library/react\"", "Testing Library");
-        MARKERS.put("\"eslint\"", "ESLint");
-        MARKERS.put("\"prettier\"", "Prettier");
-        MARKERS.put("\"zod\"", "zod validation");
-        MARKERS.put("\"redux\"", "Redux");
-        MARKERS.put("\"@reduxjs/toolkit\"", "Redux Toolkit");
-        MARKERS.put("\"axios\"", "axios");
-        MARKERS.put("\"fastify\"", "Fastify");
-        MARKERS.put("\"koa\"", "Koa");
-        MARKERS.put("\"@prisma/client\"", "Prisma");
-        MARKERS.put("\"typeorm\"", "TypeORM");
-        MARKERS.put("\"sequelize\"", "Sequelize");
-        MARKERS.put("\"mongoose\"", "Mongoose");
-        MARKERS.put("\"knex\"", "Knex");
-        MARKERS.put("\"drizzle-orm\"", "Drizzle ORM");
-        MARKERS.put("\"pino\"", "pino logging");
-        MARKERS.put("\"winston\"", "winston logging");
-        MARKERS.put("\"supertest\"", "Supertest");
-        MARKERS.put("\"msw\"", "MSW (mocked HTTP)");
-        MARKERS.put("\"@tanstack/react-query\"", "TanStack Query");
-        MARKERS.put("\"svelte\"", "Svelte");
-        MARKERS.put("\"type\": \"module\"", "ES modules (\"type\": \"module\")");
+    private static Map.Entry<String, String> node(String name, String label) {
+        return entry("\"" + name + "\"", label);
     }
 
     private static final Map<String, Pattern> IDIOMS = new LinkedHashMap<>();
@@ -120,68 +84,62 @@ public final class Analyse {
 
     public static int facts() throws IOException {
         // A name that would break a line of the facts file is left out of them.
-        List<String> files = Git.names("ls-files", "-z").stream().filter(f -> !SafeOut.breaksLine(f) && !Glob.any(Ctx.cfg.list("paths.protected"), f)).toList();
+        var protectedPaths = Glob.matching(Ctx.cfg.list("paths.protected"));
+        List<String> files = Git.names("ls-files", "-z").stream().filter(f -> !SafeOut.breaksLine(f) && !protectedPaths.test(f)).toList();
+        List<String> main = files.stream().filter(Checks.mainCode()).toList();
+        List<String> tests = files.stream().filter(Glob.matching(Ctx.cfg.list("paths.test"))).toList();
         StringBuilder sb = new StringBuilder("# Repository facts\n\nGenerated by `java .agent/Sdlc.java analyse` at commit " + Git.shortHead() + ". Facts only; the analyst agent turns them into docs/agent/project-profile.md.\n\n");
         sb.append("## Stack\n\n- Configured stack: ").append(Ctx.cfg.stack()).append('\n');
         for (String marker : List.of("pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "package.json", "tsconfig.json", "angular.json", "nx.json", "lerna.json", "pnpm-workspace.yaml", "Jenkinsfile", "Dockerfile", "docker-compose.yml", "sonar-project.properties", ".editorconfig"))
             if (files.contains(marker)) sb.append("- Has `").append(marker).append("`\n");
         sb.append("\n## Size\n\n- Tracked files: ").append(files.size()).append('\n');
-        Map<String, Long> byExt = files.stream().collect(Collectors.groupingBy(f -> Checks.ext(f).isEmpty() ? "(none)" : Checks.ext(f), TreeMap::new, Collectors.counting()));
+        Map<String, Long> byExt = files.stream().map(Checks::ext).collect(Collectors.groupingBy(ext -> ext.isEmpty() ? "(none)" : ext, TreeMap::new, Collectors.counting()));
         sb.append("- By extension: ").append(top(byExt, 15)).append('\n');
         Map<String, Long> byTop = files.stream().collect(Collectors.groupingBy(f -> f.contains("/") ? f.substring(0, f.indexOf('/')) : "(root)", TreeMap::new, Collectors.counting()));
         sb.append("- By top-level folder: ").append(top(byTop, 15)).append('\n');
-        long tests = files.stream().filter(f -> Glob.any(Ctx.cfg.list("paths.test"), f)).count();
-        long main = files.stream().filter(Checks::isMainCode).count();
-        sb.append("- Main code files: ").append(main).append(", test files: ").append(tests).append('\n');
+        sb.append("- Main code files: ").append(main.size()).append(", test files: ").append(tests.size()).append('\n');
 
         sb.append("\n## Modules\n\n");
-        for (String f : files) {
-            String name = f.substring(f.lastIndexOf('/') + 1);
-            if (name.equals("pom.xml") || name.equals("build.gradle") || name.equals("build.gradle.kts") || name.equals("package.json") && !f.contains("node_modules")) sb.append("- `").append(f).append("`\n");
-        }
-        sb.append("\n## Frameworks and libraries detected\n\n");
         StringBuilder build = new StringBuilder();
         for (String f : files) {
             String name = f.substring(f.lastIndexOf('/') + 1);
+            if (name.equals("pom.xml") || name.equals("build.gradle") || name.equals("build.gradle.kts") || name.equals("package.json") && !f.contains("node_modules")) sb.append("- `").append(f).append("`\n");
             if (name.equals("pom.xml") || name.startsWith("build.gradle") || name.equals("package.json")) build.append(read(f));
         }
-        String b = build.toString();
-        for (Map.Entry<String, String> m : MARKERS.entrySet()) if (b.contains(m.getKey())) sb.append("- ").append(m.getValue()).append('\n');
-        Matcher jv = Pattern.compile("<(java\\.version|maven\\.compiler\\.release|maven\\.compiler\\.source)>([^<]+)<").matcher(b);
+        sb.append("\n## Frameworks and libraries detected\n\n");
+        for (Map.Entry<String, String> m : MARKERS) if (build.indexOf(m.getKey()) >= 0) sb.append("- ").append(m.getValue()).append('\n');
+        Matcher jv = Pattern.compile("<(java\\.version|maven\\.compiler\\.release|maven\\.compiler\\.source)>([^<]+)<").matcher(build);
         if (jv.find()) sb.append("- Java version: ").append(jv.group(2)).append('\n');
-        Matcher sbv = Pattern.compile("spring-boot-starter-parent</artifactId>\\s*<version>([^<]+)<").matcher(b);
+        Matcher sbv = Pattern.compile("spring-boot-starter-parent</artifactId>\\s*<version>([^<]+)<").matcher(build);
         if (sbv.find()) sb.append("- Spring Boot version: ").append(sbv.group(1)).append('\n');
 
         sb.append("\n## Naming (class / file name suffixes)\n\n");
         Map<String, Long> suffix = new TreeMap<>();
-        Pattern sfx = Pattern.compile("([A-Z][a-z]+)\\.(java|kt|ts|tsx)$");
-        for (String f : files) {
-            Matcher m = sfx.matcher(f);
-            if (m.find() && Checks.isMainCode(f)) suffix.merge(m.group(1), 1L, Long::sum);
-        }
-        Pattern jsSfx = Pattern.compile("[.-]([a-z]+)\\.(ts|tsx|js|jsx|mjs|cjs)$");
-        for (String f : files) {
-            Matcher m = jsSfx.matcher(f);
-            if (m.find() && Checks.isMainCode(f) && !f.matches(".*\\.(test|spec)\\.[^/]+$")) suffix.merge("*" + f.charAt(m.start()) + m.group(1), 1L, Long::sum);
+        Matcher sfx = Pattern.compile("([A-Z][a-z]+)\\.(java|kt|ts|tsx)$").matcher("");
+        Matcher js = Pattern.compile("[.-]([a-z]+)\\.(ts|tsx|js|jsx|mjs|cjs)$").matcher("");
+        Matcher testName = Pattern.compile(".*\\.(test|spec)\\.[^/]+$").matcher("");
+        for (String f : main) {
+            if (sfx.reset(f).find()) suffix.merge(sfx.group(1), 1L, Long::sum);
+            if (js.reset(f).find() && !testName.reset(f).matches()) suffix.merge("*" + f.charAt(js.start()) + js.group(1), 1L, Long::sum);
         }
         sb.append("- Main code: ").append(top(suffix, 20)).append('\n');
         Map<String, Long> testSuffix = new TreeMap<>();
-        for (String f : files) {
-            if (!Glob.any(Ctx.cfg.list("paths.test"), f)) continue;
-            String n = f.substring(f.lastIndexOf('/') + 1);
-            String kind = n.matches(".*IT\\.(java|kt)$") ? "*IT" : n.matches(".*Test\\.(java|kt)$") ? "*Test" : n.matches(".*Tests\\.(java|kt)$") ? "*Tests" : n.matches(".*\\.test\\.[jt]sx?$") ? "*.test.*" : n.matches(".*\\.spec\\.[jt]sx?$") ? "*.spec.*" : "other";
+        Matcher test = Pattern.compile("(IT|Tests?)\\.(?:java|kt)$|\\.(test|spec)\\.[jt]sx?$").matcher("");
+        for (String f : tests) {
+            String kind = !test.reset(f).find() ? "other" : test.group(1) != null ? "*" + test.group(1) : "*." + test.group(2) + ".*";
             testSuffix.merge(kind, 1L, Long::sum);
         }
         sb.append("- Test files: ").append(testSuffix).append('\n');
 
         sb.append("\n## Code idioms (occurrences in main code, sample of up to 400 files)\n\n");
-        List<String> sample = files.stream().filter(Checks::isMainCode).limit(400).toList();
         Map<String, Integer> counts = new LinkedHashMap<>();
         Map<String, String> example = new LinkedHashMap<>();
-        for (String f : sample) {
+        Map<String, Matcher> idioms = new LinkedHashMap<>();
+        IDIOMS.forEach((name, pattern) -> idioms.put(name, pattern.matcher("")));
+        for (String f : main.subList(0, Math.min(400, main.size()))) {
             String text = read(f);
-            for (Map.Entry<String, Pattern> e : IDIOMS.entrySet()) {
-                Matcher m = e.getValue().matcher(text);
+            for (Map.Entry<String, Matcher> e : idioms.entrySet()) {
+                Matcher m = e.getValue().reset(text);
                 int n = 0;
                 while (m.find()) n++;
                 if (n > 0) {
@@ -193,15 +151,16 @@ public final class Analyse {
         for (Map.Entry<String, Integer> e : counts.entrySet()) sb.append("- ").append(e.getKey()).append(": ").append(e.getValue()).append(" (e.g. `").append(example.get(e.getKey())).append("`)\n");
 
         sb.append("\n## Largest packages / folders of main code\n\n");
-        Map<String, Long> pkg = files.stream().filter(Checks::isMainCode).collect(Collectors.groupingBy(f -> f.contains("/") ? f.substring(0, f.lastIndexOf('/')) : "", TreeMap::new, Collectors.counting()));
+        Map<String, Long> pkg = main.stream().collect(Collectors.groupingBy(f -> f.contains("/") ? f.substring(0, f.lastIndexOf('/')) : "", TreeMap::new, Collectors.counting()));
         pkg.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue(), x.getValue())).limit(15).forEach(e -> sb.append("- `").append(e.getKey()).append("`: ").append(e.getValue()).append(" files\n"));
 
         sb.append("\n## Quality tooling\n\n");
+        Pattern tooling = Pattern.compile("(checkstyle.*\\.xml|spotbugs.*\\.xml|pmd.*\\.xml|\\.eslintrc.*|eslint\\.config\\..*|\\.prettierrc.*|tsconfig.*\\.json|jest\\.config\\..*|vitest\\.config\\..*|\\.editorconfig|sonar-project\\.properties|lombok\\.config)");
         for (String f : files) {
             String n = f.substring(f.lastIndexOf('/') + 1).toLowerCase();
-            if (n.matches("(checkstyle.*\\.xml|spotbugs.*\\.xml|pmd.*\\.xml|\\.eslintrc.*|eslint\\.config\\..*|\\.prettierrc.*|tsconfig.*\\.json|jest\\.config\\..*|vitest\\.config\\..*|\\.editorconfig|sonar-project\\.properties|lombok\\.config)")) sb.append("- `").append(f).append("`\n");
+            if (tooling.matcher(n).matches()) sb.append("- `").append(f).append("`\n");
         }
-        for (String t : List.of("spotless", "jacoco", "checkstyle", "spotbugs", "pmd", "enforcer", "failsafe")) if (b.contains(t)) sb.append("- build uses ").append(t).append('\n');
+        for (String t : List.of("spotless", "jacoco", "checkstyle", "spotbugs", "pmd", "enforcer", "failsafe")) if (build.indexOf(t) >= 0) sb.append("- build uses ").append(t).append('\n');
         if (files.contains("Jenkinsfile")) {
             Matcher st = Pattern.compile("stage\\s*\\(\\s*['\"]([^'\"]+)['\"]").matcher(read("Jenkinsfile"));
             List<String> stages = new ArrayList<>();

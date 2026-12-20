@@ -1,6 +1,9 @@
 package sdlc.check;
 
-import java.nio.charset.StandardCharsets;
+import static sdlc.check.BuildTrees.lineEnd;
+import static sdlc.check.BuildTrees.normal;
+import static sdlc.check.BuildTrees.stringEnd;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -14,10 +17,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import sdlc.check.GradleBuilds.Link;
-import sdlc.core.Ctx;
-import sdlc.core.UsageException;
-import sdlc.util.Proc;
+import sdlc.check.BuildTrees.Link;
+import sdlc.check.BuildTrees.Tree;
 
 // Files that a file of the list names, which the test run reads with it: the files a Vitest or Vite configuration reads (what it imports, what
 // it extends, the configurations it names as projects, in turn) and the setup files these name with setupFiles or globalSetup, and the parent
@@ -64,10 +65,9 @@ final class NamedFiles {
     // file somewhere else, as LinkedNames says them; unknown: the values of Vitest configurations this check cannot read, each said once, as any
     // changed file may be one they name. What LinkedNames doubts of links (a changed link, a link whose target the commit does not hold for sure,
     // more names than it follows) does not hang on the names, so the call of LinkedNames for the names of the list says it, once.
-    static LinkedNames.Found of(Change change) {
+    static LinkedNames.Found of(BuildTrees trees) {
         Found found = new Found();
-        for (String tree : List.of(change.base, change.head)) {
-            Tree t = new Tree(tree);
+        for (Tree t : List.of(trees.base, trees.head)) {
             vitest(t, found);
             maven(t, found);
         }
@@ -75,9 +75,9 @@ final class NamedFiles {
         List<String> violated = new ArrayList<>();
         if (found.named.isEmpty() && found.hidden.isEmpty() && found.unread.isEmpty() && found.deep == null && found.doubt == null) return new LinkedNames.Found(hits, maybe, violated, List.of());
         LinkedNames.Found linked = found.named.isEmpty() ? new LinkedNames.Found(Map.of(), Map.of(), List.of(), List.of())
-                : LinkedNames.of(change, found.named::containsKey, n -> null);
+                : LinkedNames.of(trees, found.named::containsKey, n -> null);
         for (String m : linked.violated()) violated.add(why(m, found.named));
-        for (Change.File f : change.files) {
+        for (Change.File f : trees.change.files) {
             String p = f.path();
             if (found.named.containsKey(p)) hits.put(p, p + " (" + found.named.get(p) + ")");
             else if (linked.listed().containsKey(p)) hits.put(p, why(linked.listed().get(p), found.named));
@@ -103,114 +103,6 @@ final class NamedFiles {
                 return said + ": " + n + " is " + e.getValue();
         }
         return said;
-    }
-
-    // A tree: its links, and its entries with their modes, read once and only where needed.
-    private static final class Tree {
-        final String id;
-        final List<Link> links;
-        private Map<String, String> modes;
-        private List<String> files;
-
-        Tree(String id) {
-            this.id = id;
-            links = GradleBuilds.links(id);
-        }
-
-        // The mode of what a path leads to through the links of the tree, or null where it leaves the repository or names nothing.
-        String mode(String path) {
-            String real = GradleBuilds.resolve(path, links);
-            if (real == null) return null;
-            if (real.isEmpty()) return "040000";
-            return modes().get(real);
-        }
-
-        private Map<String, String> modes() {
-            if (modes == null) {
-                Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-r", "-t", "-z", "--full-tree", id);
-                if (!ls.ok()) throw new UsageException("git ls-tree failed: " + ls.err().strip());
-                modes = new LinkedHashMap<>();
-                for (String entry : ls.out().split("\0")) {
-                    int tab = entry.indexOf('\t'), space = entry.indexOf(' ');
-                    if (tab > 0 && space > 0) modes.put(entry.substring(tab + 1), entry.substring(0, space));
-                }
-            }
-            return modes;
-        }
-
-        // The paths of the tree that are not folders: its files and its links.
-        List<String> files() {
-            if (files == null) {
-                files = new ArrayList<>();
-                for (Map.Entry<String, String> e : modes().entrySet()) if (!e.getValue().equals("040000") && !e.getValue().equals("160000")) files.add(e.getKey());
-            }
-            return files;
-        }
-
-        boolean file(String path) {
-            String m = mode(path);
-            return m != null && (m.equals("100644") || m.equals("100755"));
-        }
-
-        boolean folder(String path) {
-            return "040000".equals(mode(path));
-        }
-
-        // The text of the file a path leads to, or null.
-        String text(String path) {
-            if (!file(path)) return null;
-            Proc p = Proc.run(Ctx.root, "git", "cat-file", "-p", id + ":" + GradleBuilds.resolve(path, links));
-            return p.ok() ? p.out() : null;
-        }
-
-        // The texts of the files paths lead to, read with one git cat-file --batch by its byte counts; a path past a place where that reading does
-        // not hold is read alone.
-        Map<String, String> texts(List<String> paths) {
-            Map<String, String> out = new HashMap<>();
-            List<String> real = new ArrayList<>(), asked = new ArrayList<>();
-            for (String p : paths) {
-                if (!file(p)) continue;
-                String r = GradleBuilds.resolve(p, links);
-                if (r.indexOf('\n') >= 0) out.put(p, text(p));
-                else {
-                    asked.add(p);
-                    real.add(id + ":" + r);
-                }
-            }
-            if (asked.isEmpty()) return out;
-            Proc batch = Proc.runWithInput(Ctx.root, String.join("\n", real) + "\n", 120, "git", "cat-file", "--batch");
-            byte[] all = batch.ok() && batch.out().indexOf('�') < 0 ? batch.out().getBytes(StandardCharsets.UTF_8) : new byte[0];
-            int at = 0;
-            for (String p : asked) {
-                int end = at;
-                while (end < all.length && all[end] != '\n') end++;
-                String[] head = end < all.length ? new String(all, at, end - at, StandardCharsets.UTF_8).split(" ") : new String[0];
-                int size = head.length == 3 && head[1].equals("blob") && head[2].matches("[0-9]{1,9}") ? Integer.parseInt(head[2]) : -1;
-                if (size >= 0 && end + 1 + size < all.length) {
-                    out.put(p, new String(all, end + 1, size, StandardCharsets.UTF_8));
-                    at = end + 2 + size;
-                } else {
-                    at = all.length;
-                    out.put(p, text(p));
-                }
-            }
-            return out;
-        }
-
-        // The files of the tree that hold a word, among the paths of a pattern, and the links of the tree with such a name.
-        List<String> holding(Pattern name, List<String> words, String... pathspecs) {
-            List<String> cmd = new ArrayList<>(List.of("git", "grep", "-l", "-z", "-F"));
-            for (String w : words) cmd.addAll(List.of("-e", w));
-            cmd.add(id);
-            cmd.add("--");
-            cmd.addAll(List.of(pathspecs));
-            Proc grep = Proc.run(Ctx.root, cmd.toArray(new String[0]));
-            if (!grep.ok() && grep.code() != 1) throw new UsageException("git grep failed: " + grep.err().strip());
-            Set<String> out = new LinkedHashSet<>();
-            for (String hit : grep.out().split("\0")) if (hit.startsWith(id + ":") && name.matcher(hit.substring(id.length() + 1)).matches()) out.add(hit.substring(id.length() + 1));
-            for (Link l : links) if (name.matcher(l.path()).matches()) out.add(l.path());
-            return List.copyOf(out);
-        }
     }
 
     // A file Vitest reads as configuration: one of the list, or one that a configuration names as a project (each read from its own folder), or a
@@ -315,7 +207,7 @@ final class NamedFiles {
     private static Bases bases(Node n, List<Unread> unread) {
         Js js = n.js;
         Set<String> own = new LinkedHashSet<>();
-        if (n.config || !n.path.endsWith(".json") || n.from.isEmpty()) own.add(GradleBuilds.folder(n.path));
+        if (n.config || !n.path.endsWith(".json") || n.from.isEmpty()) own.add(BuildTrees.folder(n.path));
         if (!n.config) own.addAll(n.from);
         boolean set = KEYS.stream().anyMatch(k -> !js.keys(key(k), true).isEmpty()) || !js.keys(PROJECTS, true).isEmpty() || !js.keys(EXTENDS, false).isEmpty();
         Set<String> roots = new LinkedHashSet<>(), all = new LinkedHashSet<>(own);
@@ -363,7 +255,7 @@ final class NamedFiles {
     private static List<Edge> edges(Tree t, Node n, Bases b, List<Unread> unread) {
         List<Edge> out = new ArrayList<>();
         Js js = n.js;
-        String home = GradleBuilds.folder(n.path);
+        String home = BuildTrees.folder(n.path);
         for (String spec : js.imports()) {
             if (spec == null) unread.add(new Unread(n.path, "import"));
             else if (spec.equals(".") || spec.equals("..") || spec.startsWith("./") || spec.startsWith("../")) {
@@ -524,7 +416,7 @@ final class NamedFiles {
         }
         while (!todo.isEmpty()) {
             String[] at = todo.poll();
-            String pom = at[0], root = at[1], text = read.containsKey(pom) ? read.get(pom) : t.text(pom), home = GradleBuilds.folder(pom);
+            String pom = at[0], root = at[1], text = read.containsKey(pom) ? read.get(pom) : t.text(pom), home = BuildTrees.folder(pom);
             if (text == null) continue;
             int d = depth.get(pom);
             for (String[] ref : Pom.refs(text)) {
@@ -553,7 +445,7 @@ final class NamedFiles {
         Map<String, String> texts = t.texts(configs);
         List<String> poms = new ArrayList<>();
         for (String config : configs) {
-            String text = texts.containsKey(config) ? texts.get(config) : t.text(config), home = GradleBuilds.folder(GradleBuilds.folder(config));
+            String text = texts.containsKey(config) ? texts.get(config) : t.text(config), home = BuildTrees.folder(BuildTrees.folder(config));
             if (text == null) continue;
             List<String> args = new ArrayList<>();
             for (String line : text.split("\n")) {
@@ -610,18 +502,6 @@ final class NamedFiles {
 
     private static String join(String folder, String path) {
         return folder.isEmpty() ? path : folder + "/" + path;
-    }
-
-    // A path of the repository with . and .. taken out as text, as Node's path.resolve and Java's URI.normalize do; null where it leaves the repository.
-    static String normal(String path) {
-        List<String> parts = new ArrayList<>();
-        for (String p : path.split("/")) {
-            if (p.isEmpty() || p.equals(".")) continue;
-            if (!p.equals("..")) parts.add(p);
-            else if (parts.isEmpty()) return null;
-            else parts.remove(parts.size() - 1);
-        }
-        return String.join("/", parts);
     }
 
     // The elements of a POM that name other POMs, outside comments: [element, text] for project/parent/relativePath and for each module and
@@ -738,7 +618,7 @@ final class NamedFiles {
                 if (t.startsWith("//", i)) js.mark(i, end = lineEnd(t, i), COMMENT);
                 else if (t.startsWith("/*", i)) js.mark(i, end = Pom.after(t, i + 2, "*/"), COMMENT);
                 else if (c == '\'' || c == '"') {
-                    end = quoted(t, i);
+                    end = stringEnd(t, i);
                     js.mark(i, end, STRING);
                     String v = t.substring(i + 1, end > i + 1 && t.charAt(end - 1) == c ? end - 1 : end);
                     js.strings.put(i, new Str(i, end, v.contains("\\") ? null : v, false));
@@ -1014,17 +894,6 @@ final class NamedFiles {
             return -1;
         }
 
-        private static int quoted(String t, int i) {
-            char q = t.charAt(i);
-            for (int j = i + 1; j < t.length(); j++) {
-                char c = t.charAt(j);
-                if (c == '\\') j++;
-                else if (c == q) return j + 1;
-                else if (c == '\n') return j;
-            }
-            return t.length();
-        }
-
         // The end of a template that starts at i; computed: whether it holds a ${ }.
         private static int template(String t, int i, boolean[] computed) {
             for (int j = i + 1; j < t.length(); j++) {
@@ -1038,18 +907,13 @@ final class NamedFiles {
                         char d = t.charAt(j);
                         if (d == '{') depth++;
                         else if (d == '}') depth--;
-                        else if (d == '\'' || d == '"') j = quoted(t, j) - 1;
+                        else if (d == '\'' || d == '"') j = stringEnd(t, j) - 1;
                         else if (d == '`') j = template(t, j, computed) - 1;
                     }
                     j--;
                 }
             }
             return t.length();
-        }
-
-        private static int lineEnd(String t, int i) {
-            int end = t.indexOf('\n', i);
-            return end < 0 ? t.length() : end;
         }
     }
 }

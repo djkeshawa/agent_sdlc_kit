@@ -203,10 +203,9 @@ final class Witness {
         List<String> unsupported = new ArrayList<>();
         Scratch head = sides.head();
         Map<Runner, List<String>> owned = owned(change, runners, head.dir, unsupported);
-        verdicts.addAll(movedAway(change, runners, owned, sides, timeoutSeconds));
+        Map<String, Integrity.Move> moved = moves(change, runners, owned, sides, timeoutSeconds, verdicts);
         if (owned.isEmpty()) return new Result(verdicts, unsupported, verdicts.isEmpty() ? 0 : 1);
         Set<String> edited = new LinkedHashSet<>(change.paths("M"));
-        Map<String, Integrity.Move> moved = moved(change, owned, sides);
         Map<String, List<FileRun>> after = new LinkedHashMap<>();
         for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
             verdicts.addAll(judge(change, e.getKey(), e.getValue(), edited, moved, sides, Math.max(1, runs), timeoutSeconds, budget, after, true));
@@ -273,26 +272,17 @@ final class Witness {
     // The least time a process of pass B is started with, where the check must end by a time: less, and it is not started.
     static final int MIN_CALL_SECONDS = 10;
 
-    private static Map<String, Integrity.Move> moved(Change change, Map<Runner, List<String>> owned, Sides sides) {
-        Map<String, Integrity.Move> out = new LinkedHashMap<>();
-        Map<String, Integrity.Move> moves = Integrity.moves(change);
-        if (moves.isEmpty()) return out;
-        for (Integrity.Move m : moves.values()) {
-            Runner owner = owned.entrySet().stream().filter(e -> e.getValue().contains(m.to())).map(Map.Entry::getKey).findFirst().orElse(null);
-            if (owner != null && owner.runs(sides.old().dir, m.from())) out.put(m.to(), m);
-        }
-        return out;
-    }
-
-    private static List<Verdict> movedAway(Change change, List<Runner> runners, Map<Runner, List<String>> owned, Sides sides, int timeout) {
-        List<Verdict> out = new ArrayList<>();
+    // Match moves once. A deleted file with no runner at its destination still needs a verdict on its original tests.
+    private static Map<String, Integrity.Move> moves(Change change, List<Runner> runners, Map<Runner, List<String>> owned, Sides sides, int timeout, List<Verdict> out) {
         List<String> deleted = change.paths("D");
-        if (deleted.isEmpty()) return out;
+        if (deleted.isEmpty()) return Map.of();
         Map<String, Integrity.Move> moves = Integrity.moves(change);
+        Map<String, Runner> owners = new LinkedHashMap<>();
+        if (!moves.isEmpty()) owned.forEach((runner, files) -> files.forEach(path -> owners.putIfAbsent(path, runner)));
         Map<Runner, List<String>> gone = new LinkedHashMap<>();
         for (String path : deleted) {
             Integrity.Move m = moves.get(path);
-            if (m != null && owned.values().stream().anyMatch(files -> files.contains(m.to()))) continue;
+            if (m != null && owners.containsKey(m.to())) continue;
             Runner was = runners.stream().filter(r -> r.runs(sides.old().dir, path)).findFirst().orElse(null);
             if (was != null) gone.computeIfAbsent(was, k -> new ArrayList<>()).add(path);
         }
@@ -316,7 +306,12 @@ final class Witness {
                         + (old == null ? "gave no result" : old.problem() != null ? old.problem() : "passed no test") + ", so whether tests that ran before the change do not run now is not known", was.name(), Cover.NONE));
             }
         }
-        return out;
+        Map<String, Integrity.Move> byDestination = new LinkedHashMap<>();
+        for (Integrity.Move m : moves.values()) {
+            Runner owner = owners.get(m.to());
+            if (owner != null && owner.runs(sides.old().dir, m.from())) byDestination.put(m.to(), m);
+        }
+        return byDestination;
     }
 
     // Pass B, after every run of the files of the change has ended. Surefire does not run an abstract class: its tests run in the classes that

@@ -16,8 +16,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -354,7 +354,13 @@ final class PrReport {
     }
 
     private static Evidence lines(Mandate m, Change change, Reports r) {
-        MandateVerdict.FromGit git = MandateVerdict.fromGit(m, change);
+        Set<String> tests = new LinkedHashSet<>();
+        if (r != null) {
+            for (Mandate.Scenario s : m.scenarios()) tests.add(s.path());
+            for (Mandate.Truth t : m.mustStayTrue()) tests.add(t.test());
+        }
+        MandateVerdict.Inspection inspection = MandateVerdict.inspect(m, change, tests);
+        MandateVerdict.FromGit git = inspection.verdict();
         List<Line> lines = new ArrayList<>();
         for (Line l : git.lines()) lines.add(new Line(l.state(), l.what(), l.independent(), l.details().stream().map(PrReport::code).toList()));
         if (r == null || git.build() != State.SATISFIED) {
@@ -363,21 +369,21 @@ final class PrReport {
             lines.add(new Line(s, MandateVerdict.SCENARIOS, false, why));
             if (!m.mustStayTrue().isEmpty()) lines.add(new Line(s, MandateVerdict.TRUTHS, false, why));
         } else {
-            Set<String> tree = files(change.head);
-            lines.add(scenarios(m, change, r, tree));
-            if (!m.mustStayTrue().isEmpty()) lines.add(truths(m, change, r, tree));
+            Map<String, FileRun> runs = runs(tests, r, inspection.head());
+            lines.add(scenarios(m, r, runs));
+            if (!m.mustStayTrue().isEmpty()) lines.add(truths(m, r, runs, inspection.head()));
         }
         lines.add(new Line(State.NOT_RUN, MandateVerdict.WITNESS, false,
                 List.of("it needs runs of the change's own tests before the change and after it, and this report runs nothing")));
         return new Evidence(lines, git.build());
     }
 
-    private static Line scenarios(Mandate m, Change change, Reports r, Set<String> tree) {
+    private static Line scenarios(Mandate m, Reports r, Map<String, FileRun> runs) {
         List<String> detail = new ArrayList<>();
         boolean bad = false, unknown = false;
         int passed = 0;
         for (Mandate.Scenario s : m.scenarios()) {
-            FileRun run = runOf(r, change, s.path(), tree);
+            FileRun run = runs.get(s.path());
             String path = named(s.path());
             State st = MandateVerdict.outcome(run, path, s.name());
             if (st == State.SATISFIED) passed++;
@@ -390,13 +396,13 @@ final class PrReport {
                 MandateVerdict.SCENARIOS + ": " + passed + " of " + m.scenarios().size() + ", in the one run after the change that the reports hold", false, detail);
     }
 
-    private static Line truths(Mandate m, Change change, Reports r, Set<String> tree) {
+    private static Line truths(Mandate m, Reports r, Map<String, FileRun> runs, BuildTrees.Tree head) {
         List<String> detail = new ArrayList<>();
         boolean bad = false;
         int after = 0;
         for (Mandate.Truth t : m.mustStayTrue()) {
             String said = code(t.is()) + ", " + code(t.test()) + ": ";
-            MandateVerdict.Entry at = MandateVerdict.entryAt(change.head, t.test());
+            MandateVerdict.Entry at = head.inspected(t.test());
             if (at == null) {
                 detail.add(said + "was deleted by the change, so it does not run after it");
                 continue;
@@ -405,7 +411,7 @@ final class PrReport {
                 detail.add(said + "is " + at.kind() + " in the pull request, not a file, so it does not run after the change");
                 continue;
             }
-            FileRun run = runOf(r, change, t.test(), tree);
+            FileRun run = runs.get(t.test());
             String path = named(t.test());
             State a = MandateVerdict.outcome(run, path, "");
             bad |= a == State.VIOLATED;
@@ -450,34 +456,55 @@ final class PrReport {
         return "passed";
     }
 
+    // Several scenarios may name one file. Read each JVM source once, without following links, then
+    // select the individual cases from its run. A report may use a suffix shared by other projects.
+    private static Map<String, FileRun> runs(Set<String> tests, Reports reports, BuildTrees.Tree head) {
+        Map<String, List<String>> owners = new HashMap<>();
+        for (String path : tests) if (JVM.matcher(path).matches()) owners.computeIfAbsent(simple(path), k -> new ArrayList<>());
+        List<String> objects = new ArrayList<>();
+        if (!owners.isEmpty()) head.modes.forEach((path, mode) -> {
+            if (mode.equals("040000") || !JVM.matcher(path).matches()) return;
+            List<String> group = owners.get(simple(path));
+            if (group == null) return;
+            group.add(path);
+            if (BuildTrees.regular(mode) && !path.startsWith(":") && path.indexOf(BuildTrees.NOT_UTF8) < 0) objects.add(head.id + ":" + path);
+        });
+        Map<String, String> sources = Git.blobs(objects).texts();
+        Map<String, FileRun> runs = new HashMap<>();
+        for (String path : tests) runs.put(path, runOf(reports, path, head, owners, sources));
+        return runs;
+    }
+
     // The reported cases of one test file. A JVM file's are those of its class, named by its package line and its file name, and of the classes nested
     // in it; they count only where no other file of the pull request may declare that class, as a report does not say which module a class is of.
     // Any other file's are those whose suite is its path, or else the end of its path that names it inside its own project, as Vitest reports
     // a file from the folder of its project; such an end counts only where no other file of the pull request ends so, as the reports of two projects
     // cannot be told apart.
-    static FileRun runOf(Reports r, Change change, String path, Set<String> tree) {
+    private static FileRun runOf(Reports r, String path, BuildTrees.Tree head, Map<String, List<String>> owners, Map<String, String> sources) {
         List<JUnitXml.Case> mine;
         String retries = null;
-        MandateVerdict.Entry at = MandateVerdict.entryAt(change.head, path);
+        MandateVerdict.Entry at = head.inspected(path);
         if (at != null && !at.file()) return FileRun.failed("is " + at.kind() + " in the pull request, not a file, so no report is its");
         if (JVM.matcher(path).matches()) {
-            String cls = jvmClass(change.head, path);
+            String text = sources.get(head.id + ":" + path);
+            String cls = jvmClass(text == null ? Trusted.read(head.id, path) : text, simple(path), false);
             if (cls == null) return FileRun.failed("is not in the pull request, so no report is its");
             mine = r.cases().stream().filter(c -> c.suite().equals(cls) || c.suite().startsWith(cls + "$")).toList();
-            String shared = mine.isEmpty() ? null : sharedClass(change.head, path, cls, tree);
+            String shared = mine.isEmpty() ? null : sharedClass(head.id, path, cls, owners.get(simple(path)), sources);
             if (shared != null) return FileRun.failed("is reported as " + code(cls) + ", a class name that " + shared + ": whose result it is cannot be told");
         } else {
             retries = "a JUnit report does not say whether a test passed only when it was run again";
-            if (!tree.contains(path)) return FileRun.failed("is not in the pull request, so no report is its");
-            mine =r.cases().stream().filter(c -> path.equals(slashes(c.suite()))).toList();
+            if (!head.modes.containsKey(path)) return FileRun.failed("is not in the pull request, so no report is its");
+            mine = r.cases().stream().filter(c -> path.equals(slashes(c.suite()))).toList();
             if (mine.isEmpty()) {
                 List<JUnitXml.Case> ends = r.cases().stream().filter(c -> !c.suite().isEmpty() && path.endsWith("/" + slashes(c.suite()))).toList();
                 Set<String> suites = new java.util.TreeSet<>();
                 for (JUnitXml.Case c : ends) suites.add(slashes(c.suite()));
                 for (String suite : suites) {
-                    long owners = tree.stream().filter(f -> f.equals(suite) || f.endsWith("/" + suite)).count();
-                    if (owners > 1) {
-                        return FileRun.failed("is reported as " + code(suite) + " only, a name that " + owners
+                    long count = head.modes.entrySet().stream().filter(e -> !e.getValue().equals("040000"))
+                            .filter(e -> e.getKey().equals(suite) || e.getKey().endsWith("/" + suite)).count();
+                    if (count > 1) {
+                        return FileRun.failed("is reported as " + code(suite) + " only, a name that " + count
                                 + " files of the pull request end with: whose result it is cannot be told");
                     }
                 }
@@ -492,21 +519,13 @@ final class PrReport {
         return suite.replace('\\', '/');
     }
 
-    private static Set<String> files(String head) {
-        Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-r", "-z", "--name-only", head);
-        if (!ls.ok()) throw new UsageException("cannot list the files of the pull request (git ls-tree: " + ls.err().strip() + ")");
-        Set<String> out = new HashSet<>();
-        for (String f : ls.out().split("\0")) if (!f.isEmpty()) out.add(f);
-        return out;
-    }
-
-    private static String jvmClass(String head, String path) {
-        String text = Trusted.read(head, path);
+    // For another possible owner, an unfamiliar package declaration cannot rule it out.
+    private static String jvmClass(String text, String simple, boolean other) {
         if (text == null) return null;
-        String simple = simple(path);
         for (String line : text.split("\\R")) {
             Matcher m = PACKAGE.matcher(line);
             if (m.matches()) return m.group(1) + "." + simple;
+            if (other && PACKAGE_WORD.matcher(line).matches()) return null;
         }
         return simple;
     }
@@ -518,12 +537,13 @@ final class PrReport {
 
     // How many files of the pull request have the class name of a JVM test file, it among them, said for the report; null where it alone has it.
     // Only other JVM files of its file name are read. One whose package line cannot be read may have it, and is counted so.
-    private static String sharedClass(String head, String path, String cls, Set<String> tree) {
+    private static String sharedClass(String head, String path, String cls, List<String> owners, Map<String, String> sources) {
         String simple = simple(path);
         int same = 1, unread = 0;
-        for (String f : tree) {
-            if (f.equals(path) || !f.contains(simple) || !JVM.matcher(f).matches() || !simple(f).equals(simple)) continue;
-            String other = declaredClass(head, f, simple);
+        for (String f : owners) {
+            if (f.equals(path)) continue;
+            String text = sources.get(head + ":" + f);
+            String other = text == null ? declaredClass(head, f, simple) : jvmClass(text, simple, true);
             if (other == null) unread++;
             else if (other.equals(cls)) same++;
         }
@@ -534,18 +554,10 @@ final class PrReport {
     // The class another file declares; null where its package line cannot be read: it is not a plain file (a link builds from another file), or a
     // line starts with the word package in a form the pattern does not read.
     private static String declaredClass(String head, String path, String simple) {
-        Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-z", head, "--", path);
-        int tab = ls.ok() ? ls.out().indexOf('\t') : -1;
-        String[] entry = tab < 0 ? new String[0] : ls.out().substring(0, tab).split(" ");
-        if (entry.length != 3 || !entry[1].equals("blob") || !entry[0].equals("100644") && !entry[0].equals("100755")) return null;
-        Proc text = Proc.run(Ctx.root, "git", "cat-file", "blob", entry[2]);
-        if (!text.ok()) return null;
-        for (String line : text.out().split("\\R")) {
-            Matcher m = PACKAGE.matcher(line);
-            if (m.matches()) return m.group(1) + "." + simple;
-            if (PACKAGE_WORD.matcher(line).matches()) return null;
-        }
-        return simple;
+        MandateVerdict.Entry entry = MandateVerdict.entryAt(head, path);
+        if (entry == null || !entry.file()) return null;
+        Proc text = Proc.run(Ctx.root, "git", "cat-file", "blob", entry.id());
+        return text.ok() ? jvmClass(text.out(), simple, true) : null;
     }
 
     // A path inside the checkout may not pass through a link below its root, nor go up with "..": the pull request made those folders. Outside

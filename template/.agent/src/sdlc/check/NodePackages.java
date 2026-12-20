@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
+import sdlc.util.Json;
 
 /** Link the project's installed dependencies in a scratch checkout and account for changes to them. */
 final class NodePackages {
@@ -17,7 +18,8 @@ final class NodePackages {
 
     private static final Pattern PACKAGES = Pattern.compile("(^|.*/)(package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc(\\.yml)?|\\.pnpmfile\\.cjs)$");
 
-    private static final List<String> INSTALLS = List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "bundledDependencies",
+    static final List<String> DEPENDENCIES = List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies");
+    private static final List<String> OTHER_INSTALLS = List.of("bundledDependencies",
             "bundleDependencies", "overrides", "resolutions", "workspaces", "pnpm", "packageManager");
 
     static String shared(Change change, Path checkout, String project) {
@@ -47,18 +49,19 @@ final class NodePackages {
     private static Map<String, Object> installs(String text) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (text == null) return out;
-        Map<String, Object> json = sdlc.util.Json.map(sdlc.util.Json.parse(text));
-        for (String key : INSTALLS) if (json.containsKey(key)) out.put(key, json.get(key));
+        Map<String, Object> json = Json.map(Json.parse(text));
+        for (String key : json.keySet()) if (DEPENDENCIES.contains(key) || OTHER_INSTALLS.contains(key)) out.put(key, json.get(key));
         return out;
     }
 
     private static boolean namedBy(Path checkout, String project, Change change, String path) {
         try {
-            String text = change.after(path) != null ? change.after(path) : change.before(path);
-            String name = text == null ? "" : sdlc.util.Json.str(sdlc.util.Json.parse(text), "name");
+            String text = change.after(path);
+            if (text == null) text = change.before(path);
+            String name = text == null ? "" : Json.str(Json.parse(text), "name");
             if (name == null || name.isBlank()) return false;
-            Map<String, Object> mine = sdlc.util.Json.map(sdlc.util.Json.parse(Files.readString(checkout.resolve(project).resolve("package.json"))));
-            for (String list : List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")) {
+            Map<String, Object> mine = Json.map(Json.parse(Files.readString(checkout.resolve(project).resolve("package.json"))));
+            for (String list : DEPENDENCIES) {
                 if (mine.get(list) instanceof Map<?, ?> packages && packages.containsKey(name)) return true;
             }
             for (String list : List.of("bundledDependencies", "bundleDependencies")) {

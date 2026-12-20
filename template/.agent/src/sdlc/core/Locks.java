@@ -4,15 +4,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import sdlc.util.Digests;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 
@@ -116,12 +114,17 @@ public final class Locks {
             damaged.add(DIR + " (lock folder at " + ref + "): cannot be read");
             return out;
         }
-        for (String f : ls.out().split("\0")) {
-            if (!f.endsWith(".json")) continue;
-            Proc show = Proc.run(root, "git", "show", ref + ":" + f);
+        List<String> files = Stream.of(ls.out().split("\0")).filter(f -> f.endsWith(".json")).toList();
+        Map<String, String> blobs = Git.blobs(root, files.stream().map(f -> ref + ":" + f).toList()).texts();
+        for (String f : files) {
             try {
-                if (show.code() != 0) throw new IllegalStateException(show.err());
-                out.putAll(parse(show.out()));
+                String object = ref + ":" + f, text = blobs.get(object);
+                if (text == null) {
+                    Proc show = Proc.run(root, "git", "show", object);
+                    if (!show.ok()) throw new IllegalStateException(show.err());
+                    text = show.out();
+                }
+                out.putAll(parse(text));
             } catch (RuntimeException e) {
                 damaged.add(f + " (lock file at " + ref + "): cannot be read");
             }
@@ -130,22 +133,24 @@ public final class Locks {
     }
 
     public static List<String> loosened(Path root, String ref) {
+        return compare(root, ref).loosened();
+    }
+
+    public record Comparison(Map<String, Entry> before, List<String> loosened) {}
+
+    public static Comparison compare(Path root, String ref) {
         List<String> out = new ArrayList<>();
         Map<String, Entry> now = locked(root);
-        for (Entry e : lockedAt(root, ref, out).values()) {
+        Map<String, Entry> before = lockedAt(root, ref, out);
+        for (Entry e : before.values()) {
             Entry n = now.get(e.path());
             if (n == null) out.add(e.path() + " (" + e.story() + "): lock removed");
             else if (!n.hash().equals(e.hash())) out.add(e.path() + " (" + e.story() + "): lock changed");
         }
-        return out;
+        return new Comparison(before, out);
     }
 
     public static String hash(byte[] content) {
-        try {
-            String text = new String(content, StandardCharsets.UTF_8).replace("\r\n", "\n");
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return Digests.sha256(new String(content, StandardCharsets.UTF_8).replace("\r\n", "\n"));
     }
 }

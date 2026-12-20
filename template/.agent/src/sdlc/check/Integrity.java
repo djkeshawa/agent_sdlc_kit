@@ -17,6 +17,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
+import sdlc.core.Git;
+import sdlc.util.Glob;
 import sdlc.util.Json;
 
 public final class Integrity {
@@ -36,16 +38,15 @@ public final class Integrity {
     }
 
     public static boolean testFile(String path, List<String> testPaths) {
-        return isTestFile(path) || sdlc.util.Glob.any(testPaths, path);
+        return isTestFile(path) || Glob.any(testPaths, path);
     }
 
     private static boolean isJava(String path) {
         return path.endsWith(".java");
     }
 
-    private static boolean isScript(String path) {
-        return path.matches(".*\\.[cm]?[jt]sx?");
-    }
+    private static final Pattern SCRIPT = Pattern.compile(".*\\.[cm]?[jt]sx?");
+    private static final Pattern COVERAGE_CONFIG = Pattern.compile("(?:vitest|vite|jest)\\.config\\.[^/]+|package\\.json");
 
     private static final Pattern PIPELINE = Pattern.compile(
             "\\.github/workflows/.*|(?:.*/)?Jenkinsfile[^/]*|\\.gitlab-ci\\.yml|(?:.*/)?azure-pipelines[^/]*\\.ya?ml|\\.circleci/.*|bitbucket-pipelines\\.yml|\\.buildkite/.*");
@@ -75,6 +76,10 @@ public final class Integrity {
         return path.equals("package.json") || path.endsWith("/package.json");
     }
 
+    private static boolean isPom(String path) {
+        return path.equals("pom.xml") || path.endsWith("/pom.xml");
+    }
+
     private static boolean build(String path) {
         return BUILD.matcher(path).matches() || GradleBuilds.NAMED.matcher(path).matches();
     }
@@ -86,7 +91,7 @@ public final class Integrity {
     private GradleBuilds.Logic gradle;
 
     private GradleBuilds.Logic gradle() {
-        if (gradle == null) gradle = GradleBuilds.of(change);
+        if (gradle == null) gradle = GradleBuilds.of(new BuildTrees(change, Set.of()));
         return gradle;
     }
 
@@ -1372,12 +1377,11 @@ public final class Integrity {
     private static final Pattern SCRIPT_THRESHOLD = Pattern.compile("[\"']?\\b(lines|branches|functions|statements)[\"']?\\s*:\\s*(\\d+(?:\\.\\d+)?)");
 
     private final Change change;
-    private final Map<String, List<String>> whole;
-    private final Map<String, List<String>> wholeRemoved;
+    private final Git.Patch patch;
+    private final Predicate<String> testFile = testFiles();
     private final Map<String, List<String>> added;
     private final Map<String, List<String>> removed;
-    private final Map<String, String> beforeText = new HashMap<>();
-    private final Map<String, String> afterText = new HashMap<>();
+    private final Map<String, String> contents = new HashMap<>();
     private final Set<Finding> out = new LinkedHashSet<>();
     private static final int MAX_LINE = 2000;
     private static final int OVERLAP = 300;
@@ -1385,15 +1389,36 @@ public final class Integrity {
 
     private Integrity(Change change) {
         this.change = change;
-        this.whole = change.addedLines();
-        this.added = capped(whole);
-        this.wholeRemoved = change.removedLines();
-        this.removed = capped(wholeRemoved);
+        patch = change.patch();
+        added = capped(patch.added());
+        removed = capped(patch.removed());
+        readManifests();
+    }
+
+    // Only manifests need both versions in full. Keep special Git pathspecs on the ordinary read path.
+    private void readManifests() {
+        List<String> objects = new ArrayList<>();
+        for (Change.File file : change.files) {
+            String path = file.path();
+            if (!(isPom(path) || isPackageJson(path)) || path.startsWith(":") || path.indexOf('\uFFFD') >= 0 || change.submodules.contains(path)) continue;
+            Change.wholeRead.accept(path);
+            String before = change.base + ":" + path, after = change.head + ":" + path;
+            // Only the raw diff can establish absence. A failed batch read still goes through Trusted.read.
+            if (file.status().equals("A")) contents.put(before, null);
+            else objects.add(before);
+            if (file.status().equals("D")) contents.put(after, null);
+            else objects.add(after);
+        }
+        contents.putAll(Git.blobs(objects).texts());
     }
 
     private static Map<String, List<String>> capped(Map<String, List<String>> lines) {
         Map<String, List<String>> out = new LinkedHashMap<>();
         lines.forEach((path, list) -> {
+            if (list.stream().noneMatch(l -> l.length() > MAX_LINE)) {
+                out.put(path, list);
+                return;
+            }
             List<String> pieces = new ArrayList<>();
             for (String l : list) {
                 if (l.length() <= MAX_LINE) {
@@ -1426,14 +1451,15 @@ public final class Integrity {
         return all;
     }
 
-    private static boolean anyTestFile(String path) {
-        return testFile(path, sdlc.core.Ctx.cfg.list("paths.test"));
+    private static Predicate<String> testFiles() {
+        Predicate<String> configured = Glob.matching(Ctx.cfg.list("paths.test"));
+        return path -> isTestFile(path) || configured.test(path);
     }
 
     private void switchedOff() {
         for (String path : change.paths("AM")) {
-            if (!anyTestFile(path)) continue;
-            List<String> lines = whole.getOrDefault(path, List.of());
+            if (!testFile.test(path)) continue;
+            List<String> lines = patch.added().getOrDefault(path, List.of());
             Lint lint = lint(lines);
             for (String hit : lint.sure()) switchedOff(path, hit);
             for (String hit : lint.notes()) note(FOCUSED.matcher(hit).find() ? "may focus a test" : "may switch a test off", path, "the run of the file judges it: " + hit);
@@ -1662,25 +1688,27 @@ public final class Integrity {
     record Move(String from, String to, How how) {}
 
     static Map<String, Move> moves(Change change) {
-        boolean any = false;
-        for (String path : change.paths("D")) any |= anyTestFile(path);
-        return any ? moves(change, change.addedLines(), change.removedLines()) : Map.of();
+        return moves(change, null, testFiles());
     }
 
-    private static Map<String, Move> moves(Change change, Map<String, List<String>> added, Map<String, List<String>> removed) {
+    private static Map<String, Move> moves(Change change, Git.Patch patch, Predicate<String> testFile) {
         Map<String, Move> out = new LinkedHashMap<>();
-        List<String> gone = change.paths("D").stream().filter(Integrity::anyTestFile).toList();
+        List<String> gone = change.paths("D").stream().filter(testFile).toList();
         if (gone.isEmpty()) return out;
+        List<String> added = change.paths("A").stream().filter(testFile).toList();
+        if (added.isEmpty()) return out;
+        if (patch == null) patch = change.patch();
         Set<String> taken = new HashSet<>();
         for (How how : How.values()) {
+            if (out.size() == gone.size()) break;
             Map<List<Object>, java.util.ArrayDeque<String>> by = new HashMap<>();
-            for (String a : change.paths("A")) {
-                if (taken.contains(a) || !anyTestFile(a) || how != How.SAME && !JVM.matcher(a).matches()) continue;
-                by.computeIfAbsent(List.of(extension(a), compared(added.getOrDefault(a, List.of()), how)), k -> new java.util.ArrayDeque<>()).add(a);
+            for (String a : added) {
+                if (taken.contains(a) || how != How.SAME && !JVM.matcher(a).matches()) continue;
+                by.computeIfAbsent(List.of(extension(a), compared(patch.added().getOrDefault(a, List.of()), how)), k -> new java.util.ArrayDeque<>()).add(a);
             }
             for (String d : gone) {
                 if (out.containsKey(d) || how != How.SAME && !JVM.matcher(d).matches()) continue;
-                java.util.ArrayDeque<String> twins = by.get(List.of(extension(d), compared(removed.getOrDefault(d, List.of()), how)));
+                java.util.ArrayDeque<String> twins = by.get(List.of(extension(d), compared(patch.removed().getOrDefault(d, List.of()), how)));
                 if (twins == null || twins.isEmpty()) continue;
                 String a = twins.poll();
                 taken.add(a);
@@ -1705,18 +1733,15 @@ public final class Integrity {
         // helper that declared no test is a note, as when it is deleted
         for (String path : change.paths("T")) {
             MandateVerdict.Entry now = MandateVerdict.entryAt(change.head, path);
-            if (now == null || now.file() || !anyTestFile(path)) continue;
+            if (now == null || now.file() || !testFile.test(path)) continue;
             String was = before(path), declared = was == null ? "code" : declaresTests(path, List.of(was.split("\n", -1)));
             if (testNamed(path) || "code".equals(declared)) problem("test file deleted", path, "it is now " + now.kind() + ", not a file, so it does not run");
             else note("test support file deleted", path, "it is now " + now.kind() + ", not a file; " + support(declared));
         }
-        boolean any = false;
-        for (String path : change.paths("D")) any |= anyTestFile(path);
-        if (!any) return;
-        Map<String, Move> moves = moves(change, whole, wholeRemoved);
+        Map<String, Move> moves = moves(change, patch, testFile);
         for (String path : change.paths("D")) {
-            if (!anyTestFile(path)) continue;
-            List<String> was = wholeRemoved.getOrDefault(path, List.of());
+            if (!testFile.test(path)) continue;
+            List<String> was = patch.removed().getOrDefault(path, List.of());
             Move m = moves.get(path);
             String declared = m != null ? null : declaresTests(path, was);
             if (m != null && m.how() == How.SAME) note("test file moved", path, "the same file is now at " + m.to());
@@ -1736,13 +1761,13 @@ public final class Integrity {
 
     private void skipFlags() {
         Set<String> readAsXml = new LinkedHashSet<>();
-        for (String path : change.paths("AM")) if ((path.equals("pom.xml") || path.endsWith("/pom.xml")) && pomFlags(path)) readAsXml.add(path);
+        for (String path : change.paths("AM")) if (isPom(path) && pomFlags(path)) readAsXml.add(path);
         for (Map.Entry<String, List<String>> e : added.entrySet()) {
             if (!buildOrScript(e.getKey())) continue;
             for (String line : e.getValue()) skipFlag(e.getKey(), line, readAsXml.contains(e.getKey()));
-            for (String line : whole.getOrDefault(e.getKey(), List.of())) madeToPass(e.getKey(), line);
+            for (String line : patch.added().getOrDefault(e.getKey(), List.of())) madeToPass(e.getKey(), line);
         }
-        for (String path : change.paths("AM")) if ((path.equals("pom.xml") || path.endsWith("/pom.xml")) && !readAsXml.contains(path)) pluginSkips(path);
+        for (String path : change.paths("AM")) if (isPom(path) && !readAsXml.contains(path)) pluginSkips(path);
     }
 
     private boolean pomFlags(String path) {
@@ -1761,7 +1786,8 @@ public final class Integrity {
             for (int i = 0; i < all.getLength(); i++) {
                 org.w3c.dom.Element e = (org.w3c.dom.Element) all.item(i);
                 String name = e.getTagName();
-                boolean skip = name.matches("skipTests|skipITs|maven\\.test\\.skip"), ignore = name.matches("testFailureIgnore|maven\\.test\\.failure\\.ignore");
+                boolean skip = name.equals("skipTests") || name.equals("skipITs") || name.equals("maven.test.skip");
+                boolean ignore = name.equals("testFailureIgnore") || name.equals("maven.test.failure.ignore");
                 if (!(skip || ignore || name.equals("skip")) || hasChildElement(e) || !e.getTextContent().trim().equalsIgnoreCase("true")) continue;
                 String shown = "<" + name + ">true</" + name + "> in " + where(e);
                 if (skip) out.put(shown, "tests skipped by the build");
@@ -1876,9 +1902,9 @@ public final class Integrity {
 
     private void fewerAssertions() {
         for (String path : change.paths("M")) {
-            if (!isTestFile(path) || !(isJava(path) || isScript(path))) continue;
-            int was = count(assertion(path), wholeRemoved.getOrDefault(path, List.of()));
-            int now = count(assertion(path), whole.getOrDefault(path, List.of()));
+            if (!isTestFile(path) || !(isJava(path) || SCRIPT.matcher(path).matches())) continue;
+            int was = count(assertion(path), patch.removed().getOrDefault(path, List.of()));
+            int now = count(assertion(path), patch.added().getOrDefault(path, List.of()));
             if (now < was) note("fewer assertions", path, "the lines the change removes hold " + was + (was == 1 ? " assertion" : " assertions") + ", the lines it adds " + now);
         }
     }
@@ -1889,12 +1915,14 @@ public final class Integrity {
 
     private void buildConfiguration() {
         for (Change.File f : change.files) {
-            GradleBuilds.Included in = build(f.path()) ? null : gradle().including(f.path());
-            GradleBuilds.Included perhaps = build(f.path()) || in != null ? null : gradle().perhaps(f.path());
-            GradleBuilds.Unread unread = build(f.path()) || in != null || perhaps != null ? null : gradle().mayHold(f.path());
             if (build(f.path())) {
                 note("build configuration changed", f.path(), word(f.status()));
-            } else if (in != null) {
+                continue;
+            }
+            GradleBuilds.Included in = gradle().including(f.path());
+            GradleBuilds.Included perhaps = in == null ? gradle().perhaps(f.path()) : null;
+            GradleBuilds.Unread unread = in == null && perhaps == null ? gradle().mayHold(f.path()) : null;
+            if (in != null) {
                 note("build configuration changed", f.path(), word(f.status()) + ", " + in.why());
             } else if (perhaps != null) {
                 note("build configuration may have changed", f.path(), word(f.status()) + ", " + perhaps.why());
@@ -1902,7 +1930,7 @@ public final class Integrity {
                 note("build configuration may have changed", f.path(), word(f.status()) + ", in a folder with a build of its own, which may be the build that " + unread.settings()
                         + " includes with " + unread.call());
             } else if (isPackageJson(f.path())) {
-                Set<String> scripts = changedKeys(section(before(f.path()), "scripts"), section(after(f.path()), "scripts"));
+                Set<String> scripts = changedKeys(Json.map(manifest(before(f.path())).get("scripts")), Json.map(manifest(after(f.path())).get("scripts")));
                 if (!scripts.isEmpty()) note("build configuration changed", f.path(), "scripts changed: " + String.join(", ", scripts));
             }
         }
@@ -1911,16 +1939,17 @@ public final class Integrity {
     private void dependencies() {
         for (Change.File f : change.files) {
             String path = f.path();
-            if (path.equals("pom.xml") || path.endsWith("/pom.xml")) compare(path, pomDependencies(before(path)), pomDependencies(after(path)));
+            if (isPom(path)) compare(path, pomDependencies(before(path)), pomDependencies(after(path)));
             if (!isPackageJson(path)) continue;
-            for (String s : List.of("dependencies", "devDependencies", "peerDependencies", "optionalDependencies")) {
-                Map<String, String> was = new TreeMap<>();
-                Map<String, String> now = new TreeMap<>();
-                section(before(path), s).forEach((k, v) -> was.put(k + " (" + s + ")", String.valueOf(v)));
-                section(after(path), s).forEach((k, v) -> now.put(k + " (" + s + ")", String.valueOf(v)));
-                compare(path, was, now);
-            }
+            Map<String, Object> was = manifest(before(path)), now = manifest(after(path));
+            for (String section : NodePackages.DEPENDENCIES) compare(path, versions(was, section), versions(now, section));
         }
+    }
+
+    private static Map<String, String> versions(Map<String, Object> manifest, String section) {
+        Map<String, String> versions = new TreeMap<>();
+        Json.map(manifest.get(section)).forEach((k, v) -> versions.put(k + " (" + section + ")", String.valueOf(v)));
+        return versions;
     }
 
     private void compare(String path, Map<String, String> was, Map<String, String> now) {
@@ -1948,7 +1977,7 @@ public final class Integrity {
             String path = f.path();
             String name = path.substring(path.lastIndexOf('/') + 1);
             if (name.equals("pom.xml") || name.startsWith("build.gradle")) minimums(path);
-            else if (name.matches("(?:vitest|vite|jest)\\.config\\.[^/]+|package\\.json")) scriptThresholds(path);
+            else if (COVERAGE_CONFIG.matcher(name).matches()) scriptThresholds(path);
         }
     }
 
@@ -1971,15 +2000,19 @@ public final class Integrity {
     }
 
     private String before(String path) {
-        return beforeText.computeIfAbsent(path, p -> text(p, change.before(p)));
+        return text(change.base, path);
     }
 
     private String after(String path) {
-        return afterText.computeIfAbsent(path, p -> text(p, change.after(p)));
+        return text(change.head, path);
     }
 
-    private String text(String path, String content) {
+    private String text(String tree, String path) {
+        String object = tree + ":" + path;
+        if (!contents.containsKey(object)) contents.put(object, tree.equals(change.base) ? change.before(path) : change.after(path));
+        String content = contents.get(object);
         if (content == null || content.length() <= MAX_FILE) return content;
+        contents.put(object, null);
         String detail = "larger than " + MAX_FILE / 1_000_000 + " MB, so the scan did not read it";
         if (buildOrScript(path)) problem("too large to scan", path, detail);
         else note("too large to scan", path, detail);
@@ -2002,10 +2035,10 @@ public final class Integrity {
         return n;
     }
 
-    private static Map<String, Object> section(String packageJson, String key) {
+    private static Map<String, Object> manifest(String packageJson) {
         if (packageJson == null) return Map.of();
         try {
-            return Json.map(Json.at(Json.parse(packageJson), key));
+            return Json.map(Json.parse(packageJson));
         } catch (RuntimeException e) {
             return Map.of();
         }
@@ -2031,6 +2064,10 @@ public final class Integrity {
         }
     }
 
+    private static final Pattern ARTIFACT = Pattern.compile("<artifactId>([^<]*)</artifactId>");
+    private static final Pattern GROUP = Pattern.compile("<groupId>([^<]*)</groupId>");
+    private static final Pattern VERSION = Pattern.compile("<version>([^<]*)</version>");
+
     private static Map<String, String> pomDependencies(String pom) {
         Map<String, String> out = new TreeMap<>();
         if (pom == null) return out;
@@ -2042,16 +2079,17 @@ public final class Integrity {
             if (close < 0) return out;
             String block = text.substring(open + "<dependency>".length(), close);
             at = close + "</dependency>".length();
-            String artifact = tag(block, "artifactId");
+            String artifact = tag(block, ARTIFACT);
             if (artifact.isEmpty()) continue;
-            String key = out.containsKey(artifact) && !out.get(artifact).equals(tag(block, "version")) ? tag(block, "groupId") + ":" + artifact : artifact;
-            out.put(key, tag(block, "version"));
+            String version = tag(block, VERSION);
+            String key = out.containsKey(artifact) && !out.get(artifact).equals(version) ? tag(block, GROUP) + ":" + artifact : artifact;
+            out.put(key, version);
         }
     }
 
-    private static String tag(String xml, String name) {
+    private static String tag(String xml, Pattern tag) {
         // [^<]* then trim, not \s*([^<]*?)\s*: the two would share a run of white space and try every way of splitting it
-        Matcher m = Pattern.compile("<" + name + ">([^<]*)</" + name + ">").matcher(xml);
+        Matcher m = tag.matcher(xml);
         return m.find() ? m.group(1).trim() : "";
     }
 

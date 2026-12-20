@@ -67,9 +67,10 @@ public final class Change {
     }
 
     private static Change of(String baseOption, String event) {
-        if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException("sdlc check needs a git repository: " + Ctx.root + " is not one");
+        Proc where = Proc.run(Ctx.root, "git", "rev-parse", "--git-path", "index");
+        if (!where.ok()) throw new UsageException("sdlc check needs a git repository: " + Ctx.root + " is not one");
         String[] base = base(baseOption, event);
-        String head = snapshot();
+        String head = snapshot(Ctx.root.resolve(where.out().strip()));
         return new Change(base[0], base[1], head, diff(base[0], head));
     }
 
@@ -106,17 +107,18 @@ public final class Change {
     }
 
     private static String[] base(String option, String event) {
-        boolean hasHead = Git.refExists("HEAD");
         if (option != null && !option.isBlank()) {
-            if (option.startsWith("-") || !Git.refExists(option + "^{commit}")) throw new UsageException("--base " + option + " is not a commit of this repository");
-            return new String[] {hasHead ? mergeBase(option) : rev(option), "--base " + option};
+            String commit = option.startsWith("-") ? "" : rev(option);
+            if (commit.isEmpty()) throw new UsageException("--base " + option + " is not a commit of this repository");
+            return new String[] {option.equals("HEAD") || !Git.refExists("HEAD") ? commit : mergeBase(option), "--base " + option};
         }
-        if (!hasHead) return new String[] {emptyTree(), "an empty repository (no commit yet)"};
+        if (!Git.refExists("HEAD")) return new String[] {emptyTree(), "an empty repository (no commit yet)"};
         if (!event.isEmpty()) {
             String ref = "refs/remotes/origin/" + event;
             if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + Trusted.shortName(ref) + " is not in this checkout: fetch it first (git fetch origin)");
-            if (!Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD").ok()) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
-            return new String[] {mergeBase(ref), Trusted.shortName(ref)};
+            Proc common = Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD");
+            if (!common.ok()) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
+            return new String[] {common.out().isBlank() ? rev(ref) : common.out().strip(), Trusted.shortName(ref)};
         }
         // Full names: a short origin/main resolves first to a local branch of that name.
         List<String> candidates = new ArrayList<>();
@@ -139,7 +141,8 @@ public final class Change {
     }
 
     private static String rev(String ref) {
-        return Proc.run(Ctx.root, "git", "rev-parse", ref + "^{commit}").out().strip();
+        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref + "^{commit}");
+        return p.ok() ? p.out().strip() : "";
     }
 
     private static Path objects;
@@ -170,14 +173,12 @@ public final class Change {
         }
     }
 
-    private static String snapshot() {
+    private static String snapshot(Path index) {
         Path tmp = null;
         try {
             tmp = Files.createTempFile("sdlc-index", "");
-            Proc where = Proc.run(Ctx.root, "git", "rev-parse", "--git-path", "index");
-            Path index = where.ok() ? Ctx.root.resolve(where.out().strip()) : null;
             // the copy keeps the index's timestamp: git trusts a file's size and time unless the index is not newer than it
-            if (index != null && Files.isRegularFile(index)) Files.copy(index, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+            if (Files.isRegularFile(index)) Files.copy(index, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
             else Files.delete(tmp);
             Proc od = Proc.run(Ctx.root, "git", "rev-parse", "--git-path", "objects");
             if (!od.ok()) throw new UsageException("cannot find the repository's objects: " + od.err().strip());
@@ -261,6 +262,10 @@ public final class Change {
     public String after(String path) {
         wholeRead.accept(path);
         return Trusted.read(head, path);
+    }
+
+    Git.Patch patch() {
+        return Git.changedLines(Git.patch(base, head));
     }
 
     public Map<String, List<String>> addedLines() {

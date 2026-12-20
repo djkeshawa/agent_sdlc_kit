@@ -8,11 +8,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 
 import sdlc.check.DiffRules;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
+import sdlc.core.Locks;
 import sdlc.core.Trusted;
 import sdlc.core.Work;
 import sdlc.util.Glob;
@@ -40,14 +42,18 @@ public final class Checks {
     }
 
     public static boolean isMainCode(String f) {
-        return Ctx.cfg.list("tests.codeExtensions").contains(ext(f)) && Glob.any(Ctx.cfg.list("paths.main"), f) && !Glob.any(Ctx.cfg.list("paths.test"), f);
+        return mainCode().test(f);
+    }
+
+    public static Predicate<String> mainCode() {
+        List<String> extensions = Ctx.cfg.list("tests.codeExtensions");
+        Predicate<String> main = Glob.matching(Ctx.cfg.list("paths.main")), tests = Glob.matching(Ctx.cfg.list("paths.test"));
+        return f -> extensions.contains(ext(f)) && main.test(f) && !tests.test(f);
     }
 
     public static boolean testsMissing(List<String> files) {
         if (!Ctx.cfg.bool("tests.requireTestsForMainChanges", true)) return false;
-        boolean main = files.stream().anyMatch(Checks::isMainCode);
-        boolean tests = files.stream().anyMatch(f -> Glob.any(Ctx.cfg.list("paths.test"), f));
-        return main && !tests;
+        return files.stream().anyMatch(mainCode()) && files.stream().noneMatch(Glob.matching(Ctx.cfg.list("paths.test")));
     }
 
     public record Result(List<String> passes, List<String> fails, List<String> warns) {
@@ -175,12 +181,13 @@ public final class Checks {
             check(outside.isEmpty(), "Changed code stays inside the allowed paths of " + story + "'s tasks", "Changed code is outside the allowed paths of " + story + "'s tasks: " + outside
                     + ". Change the LLD's task scope and get it re-approved, or move this change to its own story", passes, fails);
         }
-        List<String> broken = sdlc.core.Locks.broken(Ctx.root);
-        if (!sdlc.core.Locks.locked(Ctx.root).isEmpty() || !broken.isEmpty()) {
+        List<String> broken = Locks.broken(Ctx.root);
+        if (!Locks.locked(Ctx.root).isEmpty() || !broken.isEmpty()) {
             check(broken.isEmpty(), "Locked acceptance tests unchanged", "Locked acceptance tests were changed: " + broken
                     + ". Restore them: the code must pass them as QE locked them", passes, fails);
         }
-        List<String> loosened = sdlc.core.Locks.loosened(Ctx.root, Contracts.mergeBase(base));
+        Locks.Comparison branchPoint = Locks.compare(Ctx.root, Contracts.mergeBase(base));
+        List<String> loosened = branchPoint.loosened();
         // Taking a lock away is never the reviewed exception: the test could then be deleted in the same pull request.
         Set<String> removable = Trusted.list(Trusted.LOCKS_REMOVABLE);
         List<String> removed = loosened.stream().filter(l -> l.endsWith(": lock removed") && !removable.contains(storyOf(l))).toList();
@@ -192,46 +199,46 @@ public final class Checks {
         }
         if (!released.isEmpty()) warns.add("acceptance test locks removed, as the pipeline allows (" + Trusted.LOCKS_REMOVABLE + "): " + released + " (QE leads review it, CODEOWNERS)");
         if (!rehashed.isEmpty()) {
-            if (lockOnly(everyChange, Contracts.mergeBase(base))) warns.add("acceptance tests of the base branch are locked again with new content in a lock-only pull request: " + rehashed + " (QE leads review it, CODEOWNERS)");
+            if (lockOnly(everyChange, branchPoint.before().keySet())) warns.add("acceptance tests of the base branch are locked again with new content in a lock-only pull request: " + rehashed + " (QE leads review it, CODEOWNERS)");
             else fails.add("Locked acceptance tests keep the lock they have on " + shown + ": " + rehashed
                     + " (QE changes a lock in its own pull request that holds only the lock files and their tests)");
         }
-        String mergeBase = Contracts.mergeBase(base);
-        Map<String, sdlc.core.Locks.Entry> atBranchPoint = sdlc.core.Locks.lockedAt(Ctx.root, mergeBase, new ArrayList<>());
         List<String> lockedOnBase = new ArrayList<>(), relocked = new ArrayList<>();
         List<String> damagedOnBase = new ArrayList<>();
-        Map<String, sdlc.core.Locks.Entry> onBase = sdlc.core.Locks.lockedAt(Ctx.root, base, damagedOnBase);
+        Map<String, Locks.Entry> onBase = Locks.lockedAt(Ctx.root, base, damagedOnBase);
         if (!damagedOnBase.isEmpty()) fails.add("Lock files on " + shown + " cannot be read, so its locked tests cannot be checked: " + damagedOnBase);
-        for (sdlc.core.Locks.Entry e : onBase.values()) {
-            sdlc.core.Locks.Entry before = atBranchPoint.get(e.path());
+        Set<String> changed = new LinkedHashSet<>(everyChange);
+        Map<String, Locks.Entry> current = Locks.locked(Ctx.root);
+        for (Locks.Entry e : onBase.values()) {
+            Locks.Entry before = branchPoint.before().get(e.path());
             if (before != null && before.hash().equals(e.hash())) continue;
-            if (!everyChange.contains(e.path())) continue;
-            java.nio.file.Path f = Ctx.root.resolve(e.path());
+            if (!changed.contains(e.path())) continue;
+            Path f = Ctx.root.resolve(e.path());
             String content;
             try {
-                content = java.nio.file.Files.isRegularFile(f) ? sdlc.core.Locks.hash(java.nio.file.Files.readAllBytes(f)) : "";
+                content = Files.isRegularFile(f) ? Locks.hash(Files.readAllBytes(f)) : "";
             } catch (java.io.IOException ex) {
                 content = "";
             }
             if (content.equals(e.hash())) continue;
-            sdlc.core.Locks.Entry own = sdlc.core.Locks.locked(Ctx.root).get(e.path());
+            Locks.Entry own = current.get(e.path());
             (own != null && own.hash().equals(content) ? relocked : lockedOnBase).add(e.path() + " (" + e.story() + ")");
         }
         if (!relocked.isEmpty()) {
-            if (lockOnly(everyChange, base)) warns.add("tests locked on " + shown + " are locked again in a lock-only pull request: " + relocked + " (QE leads review it, CODEOWNERS)");
+            if (lockOnly(everyChange, onBase.keySet())) warns.add("tests locked on " + shown + " are locked again in a lock-only pull request: " + relocked + " (QE leads review it, CODEOWNERS)");
             else lockedOnBase.addAll(relocked);
         }
         if (!lockedOnBase.isEmpty()) {
             fails.add("This pull request changes tests that " + shown + " has locked since the branch was made: " + lockedOnBase
                     + " (the code must pass them as QE locked them; update the branch from " + shown + ")");
         }
-        List<String> lockChanges = everyChange.stream().filter(f -> f.startsWith(sdlc.core.Locks.DIR + "/")).toList();
+        List<String> lockChanges = everyChange.stream().filter(f -> f.startsWith(Locks.DIR + "/")).toList();
         if (!lockChanges.isEmpty() && loosened.isEmpty()) warns.add("acceptance test locks added: " + lockChanges + " (a QE lead reviews them, CODEOWNERS)");
         Contracts.Policy contracts = Contracts.prPolicy(story.isEmpty() ? declaredStory(declaredStory, branch, fails, warns) : story, base, files);
         passes.addAll(contracts.passes());
         fails.addAll(contracts.fails());
         warns.addAll(contracts.warns());
-        List<String> guardrails = files.stream().filter(f -> Glob.any(Ctx.cfg.list("paths.protected"), f)).toList();
+        List<String> guardrails = files.stream().filter(Glob.matching(Ctx.cfg.list("paths.protected"))).toList();
         if (!guardrails.isEmpty()) warns.add(guardrails.size() + " guardrail file(s) changed (CODEOWNERS review required)");
         String unproved = story.isEmpty() ? null : Verify.proof(story).warning();
         if (unproved != null) warns.add(unproved);
@@ -251,10 +258,13 @@ public final class Checks {
     }
 
     public static boolean lockOnly(List<String> changed, String ref) {
-        Set<String> locked = new LinkedHashSet<>(sdlc.core.Locks.locked(Ctx.root).keySet());
-        locked.addAll(sdlc.core.Locks.lockedAt(Ctx.root, ref, new ArrayList<>()).keySet());
-        List<String> tests = Ctx.cfg.list("paths.test");
-        return changed.stream().allMatch(f -> f.startsWith(sdlc.core.Locks.DIR + "/") || locked.contains(f) && Glob.any(tests, f));
+        return lockOnly(changed, Locks.lockedAt(Ctx.root, ref, new ArrayList<>()).keySet());
+    }
+
+    private static boolean lockOnly(List<String> changed, Set<String> previous) {
+        Set<String> locked = Locks.locked(Ctx.root).keySet();
+        Predicate<String> tests = Glob.matching(Ctx.cfg.list("paths.test"));
+        return changed.stream().allMatch(f -> f.startsWith(Locks.DIR + "/") || (locked.contains(f) || previous.contains(f)) && tests.test(f));
     }
 
     public static String declaredStory(String declared, String branch, List<String> fails, List<String> warns) {
@@ -283,9 +293,10 @@ public final class Checks {
         List<String> scopes = new ArrayList<>();
         for (Object t : Work.tasks(Work.state(story)).values()) scopes.addAll(Work.strings(Json.obj(t).get("scope")));
         if (scopes.isEmpty()) return null;
-        Map<String, sdlc.core.Locks.Entry> locked = sdlc.core.Locks.locked(Ctx.root);
-        return changed.stream().filter(f -> Glob.any(Ctx.cfg.list("paths.code"), f) && !Glob.any(scopes, f) && !locked.containsKey(f) && !Glob.any(Ctx.cfg.list("paths.ask"), f)
-                && !Glob.any(Ctx.cfg.list("paths.protected"), f) && !Glob.any(Ctx.cfg.list("paths.doc"), f)).toList();
+        Map<String, Locks.Entry> locked = Locks.locked(Ctx.root);
+        Predicate<String> code = Glob.matching(Ctx.cfg.list("paths.code")), scope = Glob.matching(scopes), ask = Glob.matching(Ctx.cfg.list("paths.ask"));
+        Predicate<String> protectedPaths = Glob.matching(Ctx.cfg.list("paths.protected")), doc = Glob.matching(Ctx.cfg.list("paths.doc"));
+        return changed.stream().filter(f -> code.test(f) && !scope.test(f) && !locked.containsKey(f) && !ask.test(f) && !protectedPaths.test(f) && !doc.test(f)).toList();
     }
 
     private static boolean seenOnRemote() {
@@ -328,13 +339,5 @@ public final class Checks {
             }
         }
         return m;
-    }
-
-    static boolean exists(String rel) {
-        return Files.exists(Ctx.root.resolve(rel));
-    }
-
-    static Path path(String rel) {
-        return Ctx.root.resolve(rel);
     }
 }
