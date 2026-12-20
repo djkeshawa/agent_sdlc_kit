@@ -64,24 +64,9 @@ final class RunRules {
             return Decision.allow();
         }
         if (name.equals("eval")) return shell.check(String.join(" ", args));
-        // PowerShell's Invoke-Expression (iex) runs its text as a command line, as eval does
-        if (name.equals("invoke-expression") || name.equals("iex")) {
-            List<String> text = !args.isEmpty() && args.get(0).equalsIgnoreCase("-command") ? args.subList(1, args.size()) : args;
-            return shell.check(String.join(" ", text));
-        }
-        // at and batch run, later, the commands piped or typed into them or written in the file after -f; -l, -r, -d, -c and -V only list,
-        // remove or print jobs
-        if ((name.equals("at") || name.equals("batch")) && args.stream().noneMatch(a -> a.matches("-[lrdcV]"))) {
-            return Decision.ask("`" + name + "` runs, later, the commands piped or typed into it (or written in the file after -f); the guard cannot see them. Approve only if you know what they are.");
-        }
-        // java @FILE reads options, the program and its words from FILE (up to the program: after it @x is a word of the program)
-        if (name.equals("java")) {
-            for (String a : args) {
-                if (a.endsWith(".java") || a.endsWith(".jar")) break;
-                if (a.startsWith("@")) return Decision.ask("`java " + sdlc.util.SafeOut.oneLine(a) + "` reads the program to run and its words from a file; the guard cannot see them. "
-                        + "Approve only if you know what the file holds. To go on without a question, write them out.");
-            }
-        }
+        if (name.equals("invoke-expression") || name.equals("iex")) return invokeExpression(args);
+        Decision later = name.equals("at") || name.equals("batch") ? at(name, args) : name.equals("java") ? javaArgFile(args) : null;
+        if (later != null) return later;
         // busybox cp a b, toybox sh -c '...': one program with many commands, the first word names which
         if (name.equals("busybox") || name.equals("toybox")) {
             int k = 0;
@@ -154,6 +139,52 @@ final class RunRules {
             if (!a.chars().anyMatch(Character::isWhitespace) && !(k > 0 && args.get(k - 1).startsWith("-"))) break;
         }
         return result;
+    }
+
+    // PowerShell's Invoke-Expression (iex) runs its text as a command line, as eval does. Its parameters may be shortened
+    // (-C, -Comm) and given with a colon (-Command:'...'), and the common ones (-Verbose, -ErrorAction Stop) may stand beside it.
+    // With no text it runs what is piped into it; text in brackets or in a variable is the output of an expression.
+    private static final Set<String> PS_COMMON_WITH_VALUE = Set.of("-erroraction", "-ea", "-warningaction", "-wa", "-informationaction", "-infa", "-errorvariable",
+            "-ev", "-warningvariable", "-wv", "-informationvariable", "-iv", "-outvariable", "-ov", "-outbuffer", "-ob", "-pipelinevariable", "-pv", "-progressaction", "-proga");
+
+    private Decision invokeExpression(List<String> args) {
+        List<String> text = new ArrayList<>();
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k), lower = a.toLowerCase(Locale.ROOT);
+            java.util.regex.Matcher m = Pattern.compile("(?i)-c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?:(.*)", Pattern.DOTALL).matcher(a);
+            if (m.matches()) text.add(m.group(1));
+            else if (PS_COMMON_WITH_VALUE.contains(lower.split(":", 2)[0])) k += lower.contains(":") ? 0 : 1;
+            else if (lower.matches("-[a-z]+(:.*)?")) continue;
+            else text.add(a);
+        }
+        String line = String.join(" ", text).strip();
+        if (line.isEmpty()) return Decision.ask("`Invoke-Expression` runs the text piped into it; the guard cannot see it. Give the command itself, or approve only if you know what is piped in.");
+        if (line.startsWith("(") || line.startsWith("$")) return Decision.ask("`Invoke-Expression` runs text that an expression makes (`" + sdlc.util.SafeOut.oneLine(line) + "`); the guard cannot see it. Give the command itself.");
+        return shell.check(line);
+    }
+
+    // at and batch run, later, the commands piped or typed into them or written in the file after -f. -l, -r, -d, -c and -V on
+    // their own only list, remove or print jobs; -f, -q and -t take a value, which is no such option.
+    private static Decision at(String name, List<String> args) {
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (Set.of("-f", "-q", "-t").contains(a)) k++;
+            else if (a.matches("-[lrdcV]+")) return null;
+        }
+        return Decision.ask("`" + name + "` runs, later, the commands piped or typed into it (or written in the file after -f); the guard cannot see them. Approve only if you know what they are.");
+    }
+
+    // java @FILE reads options, the program and its words from FILE, up to the program: after the program (a .java or .jar file,
+    // the main class, the module after -m) @x is a word of the program.
+    private static Decision javaArgFile(List<String> args) {
+        for (int k = 0; k < args.size(); k++) {
+            String a = args.get(k);
+            if (a.startsWith("@")) return Decision.ask("`java " + sdlc.util.SafeOut.oneLine(a) + "` reads the program to run and its words from a file; the guard cannot see them. "
+                    + "Approve only if you know what the file holds. To go on without a question, write them out.");
+            if (Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path", "--upgrade-module-path", "--add-modules", "--source", "--enable-native-access").contains(a)) k++;
+            else if (a.equals("-jar") || a.equals("-m") || a.equals("--module") || !a.startsWith("-")) return null;
+        }
+        return null;
     }
 
     // tmux new-session '<command>', parallel ::: '<command>', sg group -c '<command>': a word with a blank in it is a command line

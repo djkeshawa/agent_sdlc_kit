@@ -22,7 +22,7 @@ public final class ShellRules {
             "timeout", "stdbuf", "unbuffer", "faketty", "setsid", "ionice", "chrt", "taskset", "strace", "ltrace");
     // timeout <duration>, taskset <mask>, chrt <priority>: one word of their own stands before the command
     private static final Set<String> WITH_A_VALUE = Set.of("timeout", "taskset", "chrt");
-    private static final Pattern KIT_WORD = Pattern.compile("(?i)((^|.*/)(sdlc\\.java|\\.agent/bin/sdlc|\\.agent/bin/sdlc\\.cmd)|sdlc\\.main|sdlc)$");
+    private static final Pattern KIT_WORD = Pattern.compile("(?i)((^|.*/)(sdlc\\.java|\\.agent/bin/sdlc|\\.agent/bin/sdlc\\.cmd)|sdlc\\.main|sdlc(\\.exe|\\.bat|\\.cmd)?)$");
     private static final Set<String> NETWORK = Set.of("curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "nc", "ncat", "netcat", "scp", "sftp", "ftp", "ssh", "rsync", "telnet");
     private static final Set<String> SYSTEM = Set.of("sudo", "su", "doas", "runas", "shutdown", "reboot", "mkfs", "dd", "format", "diskpart", "chown", "setx", "reg");
     private static final Set<String> INFRASTRUCTURE = Set.of("docker", "podman", "kubectl", "helm", "terraform");
@@ -572,10 +572,7 @@ public final class ShellRules {
     // 'a','b' (or "a b") as the words it runs.
     private Decision forAPerson(ShellCommand c) {
         List<String> words = new ArrayList<>();
-        for (String w : c.raw()) words.addAll(ShellWords.braces(w));
-        if (Set.of("start-process", "saps", "start").contains(c.name())) {
-            for (String w : c.args()) words.addAll(List.of(w.strip().split("[,\\s]+")));
-        }
+        for (String w : started(c.raw())) words.addAll(ShellWords.braces(w));
         for (int i = 0; i < words.size(); i++) {
             String w = words.get(i);
             if (!kitAt(words, i)) continue;
@@ -585,63 +582,126 @@ public final class ShellRules {
         return null;
     }
 
-    // The kit's tool at word i. The bare word sdlc (the packaged tool on the PATH), further on in a command, is a file or a folder,
-    // unless it stands where a program that runs another takes the command: after find's -exec, gdb's --args, or behind a
-    // debugger, terminal or job runner (screen -dm sdlc ..., parallel sdlc ... ::: ...).
-    private static final Set<String> RUNS_ANOTHER = Set.of("gdb", "valgrind", "screen", "tmux", "parallel", "sem", "strace", "ltrace", "setsid", "ionice", "prlimit",
-            "systemd-run", "faketime", "firejail", "unshare");
+    // Start-Process java -ArgumentList 'a','b' runs java a b: its words, with the list cut at its commas and blanks and without
+    // the parameter names (-FilePath, -ArgumentList, -NoNewWindow, ...). The tool's own options start with two dashes.
+    private static List<String> started(List<String> words) {
+        if (words.isEmpty() || !Set.of("start-process", "saps", "start").contains(baseName(words.get(0)))) return words;
+        List<String> out = new ArrayList<>(List.of(words.get(0)));
+        for (String w : words.subList(1, words.size())) {
+            for (String part : w.strip().split("[,\\s]+")) if (!part.matches("-[A-Za-z]+(:.*)?")) out.add(part);
+        }
+        return out;
+    }
+
+    // The kit's tool at word i: its path anywhere (a pseudo terminal, a timer or find -exec runs it further on). The bare word
+    // sdlc (the packaged tool on the PATH; sdlc.exe, sdlc.bat on Windows) further on is the tool too, unless the command is one that
+    // only reads, lists, copies or names files (ls sdlc setup, grep -r x sdlc): then it is a file or a folder.
+    private static final Set<String> NAMES_FILES = Set.of("grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "ls", "dir", "cat", "type", "less", "more", "head", "tail",
+            "wc", "diff", "cmp", "file", "stat", "du", "echo", "printf", "sed", "awk", "cut", "sort", "uniq", "tr", "tee", "cp", "mv", "rm", "rmdir", "mkdir", "touch",
+            "chmod", "ln", "tar", "zip", "unzip", "jq", "yq", "xxd", "od", "realpath", "readlink", "basename", "dirname", "test", "[", "tree", "code", "vim", "vi",
+            "nano", "gh", "get-content", "gc", "get-childitem", "gci", "select-string", "sls", "copy-item", "move-item", "remove-item", "new-item", ":::", "::::");
 
     private static boolean kitAt(List<String> words, int i) {
         String w = words.get(i);
         if (!KIT_WORD.matcher(w.replace('\\', '/')).matches()) return false;
-        if (i == 0 || !w.equalsIgnoreCase("sdlc")) return true;
-        return Set.of("-exec", "-execdir", "-ok", "-okdir", "--args").contains(words.get(i - 1)) || RUNS_ANOTHER.contains(baseName(words.get(0)));
+        int first = 0;
+        while (first < i && KEYWORDS.contains(words.get(first))) first++; // do ls sdlc setup: the command is ls
+        if (i == first || !w.matches("(?i)sdlc(\\.exe|\\.bat|\\.cmd)?")) return true;
+        return !NAMES_FILES.contains(baseName(words.get(first))) && !NAMES_FILES.contains(words.get(i - 1));
     }
 
     // What only a person runs of the kit's tool, as the words that follow the tool. openToPerson tries each tail of each.
     private static final List<List<String>> PERSON_ONLY = List.of(List.of("tasks", "create", "--create-anyway"), List.of("stories", "create", "--create-anyway"),
             List.of("hook"), List.of("git-hook"), List.of("setup"), List.of("upgrade"), List.of("config", "apply"), List.of("tests", "lock"),
             List.of("mandate", "approve"), List.of("eval"));
+    private static final Set<String> EXEC_FLAGS = Set.of("-exec", "-execdir", "-ok", "-okdir", "--args");
+    private static final Set<String> FEEDERS = Set.of("xargs", "parallel");
 
-    // Words of the kit's tool that the shell makes only when it runs the line: a variable the guard does not know, a glob that can
-    // name a file called --create-anyway, the {} of find -exec, what xargs or parallel add from their input. Where such a word
-    // could make a command that only a person runs, the line asks, so that the person sees what it may become.
+    // Words of the kit's tool that the shell makes only when it runs the line: a variable the guard does not know, a glob, the {}
+    // of find -exec, what xargs or parallel add from their input, also the tool's own path given that way (java $J setup). Where
+    // such a word could make a command that only a person runs, the line asks, so that the person sees what it may become. Only
+    // where the tool runs: behind programs that run another and interpreters, not where grep or ls name its file.
     private Decision openToPerson(List<String> words) {
+        String token = replaced(words);
         for (int i = 0; i < words.size(); i++) {
             String w = words.get(i);
-            if (!kitAt(words, i)) continue;
             List<String> before = words.subList(0, i), rest = words.subList(i + 1, words.size());
-            boolean fed = before.stream().anyMatch(b -> Set.of("xargs", "parallel").contains(baseName(b)));
-            boolean replaced = fed && before.stream().anyMatch(b -> b.matches("-[iIJ].*|--replace.*"));
-            int open = replaced ? 0 : -1;
-            for (int k = 0; k < rest.size() && open < 0; k++) if (unknownWord(rest.get(k))) open = k;
+            boolean tool = kitAt(words, i) && runs(before);
+            boolean hidden = i > 0 && (unknownWord(w) || w.equals(token)) && INTERPRETERS.contains(baseName(lastProgram(before)));
+            if (!tool && !hidden) continue;
+            if (hidden) {
+                Decision d = forAPerson(rest);
+                if (d != null && d.denied()) return openAsk("`" + sdlc.util.SafeOut.oneLine(w) + "`", rest);
+            }
+            boolean fed = before.stream().anyMatch(b -> FEEDERS.contains(baseName(b)));
+            int open = -1;
+            for (int k = 0; k < rest.size() && open < 0; k++) if (unknownWord(rest.get(k)) || rest.get(k).equals(token)) open = k;
             if (open < 0 && fed) open = rest.size(); // the input goes after the words written
             if (open < 0) continue;
-            String shown = open < rest.size() && !replaced ? "`" + sdlc.util.SafeOut.oneLine(rest.get(open)) + "`" : "the input of " + (replaced || before.stream().anyMatch(b -> baseName(b).equals("xargs")) ? "xargs" : "parallel");
+            String shown = open < rest.size() ? "`" + sdlc.util.SafeOut.oneLine(rest.get(open)) + "`" : "the input of " + (before.stream().anyMatch(b -> baseName(b).equals("xargs")) ? "xargs" : "parallel");
             for (List<String> person : PERSON_ONLY) {
                 for (int s = person.size() - 1; s >= 0; s--) { // the shortest first: the message shows the least it takes
                     List<String> probe = new ArrayList<>(rest.subList(0, open));
                     probe.addAll(person.subList(s, person.size()));
                     Decision d = forAPerson(probe);
-                    if (d != null && d.denied()) {
-                        return Decision.ask(shown + " is filled in only when the line runs, so the guard cannot see the kit's command: it could become `" + String.join(" ", probe)
-                                + "`, which only a person runs. Approve only if you know what it becomes. To go on without a question, write the words out.");
-                    }
+                    if (d != null && d.denied()) return openAsk(shown, probe);
                 }
             }
         }
         return Decision.allow();
     }
 
-    // A word the shell turns into words the guard does not see: a variable it could not resolve, a command's output, the {} of
-    // find -exec and parallel, and a glob that can name a file whose name starts with a dash.
+    private static Decision openAsk(String shown, List<String> becomes) {
+        return Decision.ask(shown + " is filled in only when the line runs, so the guard cannot see the kit's command: it could become `" + sdlc.util.SafeOut.oneLine(String.join(" ", becomes))
+                + "`, which only a person runs. Approve only if you know what it becomes. To go on without a question, write the words out.");
+    }
+
+    // The tool runs at the word after these: nothing, or, read back from it, only programs that run another, interpreters, their
+    // options and the values of those (timeout 60 java, xargs -I K java -Dx=1), up to the start or to find's -exec or gdb's --args.
+    private static boolean runs(List<String> before) {
+        for (int k = before.size() - 1; k >= 0; k--) {
+            String w = before.get(k), name = baseName(w);
+            if (EXEC_FLAGS.contains(w)) return true;
+            if (KEYWORDS.contains(w) || BEFORE_A_COMMAND.contains(name) || FEEDERS.contains(name) || INTERPRETERS.contains(name) || w.startsWith("-") || w.contains("=") || name.matches("\\d+[smhd]?")) continue;
+            if (k > 0 && before.get(k - 1).startsWith("-")) continue;
+            return false;
+        }
+        return true;
+    }
+
+    // The last word before the end that is no option: the program the next word is given to (java -cp x $J: java).
+    private static String lastProgram(List<String> before) {
+        for (int k = before.size() - 1; k >= 0; k--) {
+            String w = before.get(k);
+            if (w.startsWith("-") || k > 0 && Set.of("-cp", "-classpath", "--class-path", "-p", "--module-path").contains(before.get(k - 1))) continue;
+            return w;
+        }
+        return "";
+    }
+
+    // The word xargs -I K (or -i, -J, --replace) or parallel replaces with each input: {} unless named.
+    private static String replaced(List<String> words) {
+        if (words.stream().noneMatch(w -> FEEDERS.contains(baseName(w)))) return null;
+        for (int k = 0; k < words.size(); k++) {
+            String w = words.get(k);
+            if ((w.equals("-I") || w.equals("-J")) && k + 1 < words.size()) return words.get(k + 1);
+            if (w.matches("-[IJ].+")) return w.substring(2);
+            if (w.startsWith("--replace=")) return w.substring("--replace=".length());
+        }
+        return "{}";
+    }
+
+    // A word the shell (or cmd, or PowerShell) turns into words the guard does not see: a variable it could not resolve, a
+    // command's output, the {} of find -exec and parallel, a glob, braces too many to read, cmd's %X%, !X! and ^, and a
+    // PowerShell expression in brackets.
     private static boolean unknownWord(String w) {
-        if (w.indexOf('`') >= 0 || w.contains("{}")) return true;
+        if (w.isEmpty()) return false;
+        if (w.indexOf('`') >= 0 || w.contains("{}") || w.indexOf('^') >= 0 || w.charAt(0) == '(') return true;
         int d = w.indexOf('$');
         if (d >= 0 && d + 1 < w.length() && !Character.isWhitespace(w.charAt(d + 1))) return true;
-        if (w.isEmpty()) return false;
-        boolean glob = w.chars().anyMatch(ch -> ch == '*' || ch == '?' || ch == '[');
-        return glob && "*?[-".indexOf(w.charAt(0)) >= 0;
+        if (w.chars().anyMatch(ch -> ch == '*' || ch == '?' || ch == '[')) return true;
+        if (w.matches("(?s).*%[^%\\s]+%.*|.*![^!\\s]+!.*")) return true;
+        return w.indexOf('{') >= 0 && ShellWords.braces(w).size() > 256;
     }
 
     private Decision forAPerson(List<String> rest) {

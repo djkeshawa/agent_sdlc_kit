@@ -80,4 +80,7 @@
 # Then 46 that words the shell makes at run time (braces, variables, globs, xargs input), Start-Process, Invoke-Expression,
 # java @file, at/batch and the bare sdlc behind runners are refused or asked, with what still runs freely, and 3 must-pass entries:
 # 5651 not as root, so the floor is 5648.
-5648
+# Then 52 from QE's second look: globs anywhere in a word, the tool's own path filled in at run time, braces too many to read,
+# cmd and PowerShell run-time words, iex parameters and input, at -f values, the bare sdlc behind any program that does not only
+# name files, and what only names the tool: 5703 not as root, so the floor is 5700.
+5700

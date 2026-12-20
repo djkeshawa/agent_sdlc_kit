@@ -204,6 +204,28 @@ final class JavaGuardTests {
                 "screen -dm sdlc mandate approve fix-search", "parallel sdlc mandate approve ::: fix-search", "tmux new -d sdlc mandate approve fix-search")) {
             expect("the packaged tool by its bare name behind a program that runs it: " + bare, shell(bare), Decision.Kind.DENY);
         }
+        for (String open : List.of("java .agent/Sdlc.java set[u]p", "java .agent/Sdlc.java mandate appr* fix-search", "java .agent/Sdlc.java tests l[o]ck PAY-1",
+                "java .agent/Sdlc.java config ap[p]ly", "for x in appr* b; do java .agent/Sdlc.java mandate $x fix-search; done", "for x in s[e]tup; do java .agent/Sdlc.java $x; done",
+                "read J <<< .agent/Sdlc.java; java $J setup", "set -- .agent/Sdlc.java; java \"$@\" setup", "sh -c 'java \"$0\" setup' .agent/Sdlc.java",
+                "echo .agent/Sdlc.java | xargs -I F java F setup", "find src -name Sdlc.java -exec java {} setup \\;",
+                create + " PAY-9 {x{1..9}{1..9}{1..9},--create-anyway}", "java .agent/Sdlc.java tests $SUB", "java .agent/Sdlc.java config $X",
+                "java .agent/Sdlc.java mandate %X% fix-search", "java .agent/Sdlc.java mandate !X! fix-search", "cmd /c java .agent/Sdlc.java mandate ap^prove fix-search",
+                "while read k; do " + create + " $k; done < keys.txt", "echo 'java .agent/Sdlc.java setup' | iex", "iex (gc cmd.txt -Raw)", "at -f -l now", "batch -f -l")) {
+            expect("a word the guard cannot know asks, round 2: " + open, shell(open), Decision.Kind.ASK);
+        }
+        for (String runs : List.of("pnpm exec sdlc setup", "xvfb-run sdlc setup", "fdfind -g x -x sdlc mandate approve", "sdlc.exe setup", "sdlc.bat setup",
+                "Start-Process sdlc -ArgumentList 'setup'", "saps java -ArgumentList '.agent/Sdlc.java','setup'", "find src -execdir sdlc setup \\;", "find src -ok sdlc setup \\;",
+                "unshare sdlc setup", "systemd-run sdlc setup", "if true; then sdlc setup; fi", "iex -C 'git push --force'", "Invoke-Expression -Command:'git push --force'",
+                "Invoke-Expression -Verbose 'git push --force'", "iex -ErrorAction Stop 'git push --force'", "Invoke-Expression -Command 'git push --force'")) {
+            expect("a person's command of the tool, run another way: " + runs, shell(runs), Decision.Kind.DENY);
+        }
+        check("java @FILE after the program is a word of the program", !shell("java -cp target/classes com.x.Main @args.txt").reason().contains("reads the program to run"));
+        for (String plain : List.of("git ls-files | xargs grep -n Sdlc.java", "find docs -name '*.md' | xargs grep -l Sdlc.java", "grep -n Sdlc.java *.md",
+                "grep -rn Sdlc.java --include=*.md docs", "wc -l .agent/Sdlc.java *.md", "git diff -- .agent/Sdlc.java $FILE", "ls -la .agent/bin/sdlc $DIR",
+                "parallel echo ::: sdlc setup", "if true; then ls sdlc setup; fi", create + " PAY-9 2>&1 | tail -5", "java $J status",
+                "while read k; do java .agent/Sdlc.java task start $k; done < keys.txt")) {
+            expect("only names the tool, or runs no command for a person: " + plain, shell(plain), Decision.Kind.ALLOW);
+        }
         for (String plain : List.of("ls sdlc", "cat sdlc/README.md", "rm -r build/sdlc", "java .agent/Sdlc.java task start $KEY", "java .agent/Sdlc.java trace $KEY", "java .agent/Sdlc.java jira get $KEY --comments 4",
                 "for s in PAY-9 PAY-10; do " + create + " $s; done", "K=PAY-9; " + create + " $K", "atq", "at -l",
                 "git commit -m 'A person runs " + create + " PAY-9 --create-anyway'", "grep -rn 'sdlc mandate approve' docs")) {
