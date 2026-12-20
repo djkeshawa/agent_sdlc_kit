@@ -157,30 +157,123 @@ public final class ShellRules {
         }
     }
 
-    // The variables by which the kit's tool knows that a coding agent runs it (AgentRun): a line that takes one away or changes
-    // it is refused, one that starts a command with no variables at all asks.
-    private static final String MARKER_NAMES = String.join("|", sdlc.core.AgentRun.MARKERS);
-    private static final List<Pattern> MARKER_CHANGES = List.of(
-            Pattern.compile("\\b(?:unset|export\\s+-n|env)\\b[^;&|\\n]*?\\b(" + MARKER_NAMES + ")\\b"),
-            Pattern.compile("(?<![A-Za-z0-9_$])(" + MARKER_NAMES + ")\\+?="),
-            Pattern.compile("(?i)env:(" + MARKER_NAMES + ")\\b"),
-            Pattern.compile("(?i)EnvironmentVariable\\s*\\(\\s*['\"](" + MARKER_NAMES + ")['\"]"));
-    private static final Pattern NO_VARIABLES = Pattern.compile("\\benv\\s+(?:-[a-zA-Z0-9]*i\\b|--ignore-environment\\b|-(?=\\s|$))|\\bexec\\s+(?:-[a-zA-Z]*c)\\b|\\bsystemd-run\\b");
+    // The variables by which the kit's tool knows that a coding agent runs it (AgentRun). Read in the words of each command, as
+    // the shell runs them, so that the names written in a commit message or a search (grep "unset CLAUDECODE") are only text:
+    // a builtin that removes, unexports or sets one (unset, export -n, declare +x, NAME= before a command, fish set -e), env
+    // with -u NAME or NAME=, and PowerShell's Env: drive are refused; a builtin given a name only known at run time (unset $v),
+    // and a command started without any variables (env -i, env -S, exec -c, systemd-run) ask.
+    private static final Pattern MARKER = Pattern.compile(String.join("|", sdlc.core.AgentRun.MARKERS));
+    private static final Set<String> VAR_BUILTINS = Set.of("unset", "export", "declare", "typeset", "local", "readonly", "set", "setenv", "unsetenv");
+    private static final Set<String> PS_ITEMS = Set.of("remove-item", "ri", "rm", "del", "erase", "rd", "rmdir", "clear-item", "cli", "set-item", "si", "rename-item",
+            "rni", "ren", "move-item", "mi", "mv", "new-item", "ni", "copy-item", "cpi", "cp", "copy");
+    private static final Pattern PS_DRIVE = Pattern.compile("(?i)^(\\$)?env:[\\\\/]?(" + MARKER.pattern() + ")(\\+?=.*)?$");
+    private static final Pattern PS_SET = Pattern.compile("(?i)EnvironmentVariable\\s*\\(\\s*['\"](" + MARKER.pattern() + ")['\"]");
+
+    private static Decision markerChanges(List<List<String>> commands) {
+        Decision result = Decision.allow();
+        for (List<String> marked : commands) {
+            List<String> w = marked.stream().map(x -> x.replace(String.valueOf(ShellWords.INPUT_FILE), "").replace(ShellWords.LITERAL_DOLLAR, '$')).toList();
+            int start = 0;
+            while (start < w.size() && (KEYWORDS.contains(w.get(start)) || w.get(start).equals("builtin") || w.get(start).equals("command"))) start++;
+            for (int i = start; i < w.size(); i++) { // the assignments before the program: CLAUDECODE= java ...
+                Matcher m = ASSIGNMENT.matcher(w.get(i).replaceFirst("^([A-Za-z_][A-Za-z0-9_]*)\\+=", "$1="));
+                if (!m.matches()) {
+                    start = i;
+                    break;
+                }
+                if (isMarker(m.group(1))) return markerDeny(m.group(1));
+                start = i + 1;
+            }
+            if (start >= w.size()) continue;
+            String program = baseName(w.get(start)).toLowerCase(Locale.ROOT);
+            if (VAR_BUILTINS.contains(program)) {
+                for (String word : w.subList(start + 1, w.size())) {
+                    String name = word.split("=", 2)[0];
+                    if (isMarker(name)) return markerDeny(name);
+                    if (!program.equals("set") && !word.contains("=") && !word.startsWith("-") && !word.startsWith("+") && unknownName(word)) {
+                        result = result.strictest(Decision.ask("`" + program + " " + brief(word) + "` acts on a variable whose name the guard cannot see; it could take away a variable by which the kit's tool knows that a coding agent runs it. Write the names out."));
+                    }
+                }
+            }
+            if (program.equals("exec") && w.size() > start + 1 && w.get(start + 1).matches("-[a-zA-Z]*c[a-zA-Z]*")) result = result.strictest(noVariables("exec -c"));
+            for (int i = start; i < w.size(); i++) {
+                String word = w.get(i), base = baseName(word).toLowerCase(Locale.ROOT);
+                if (base.equals("systemd-run") && (i == start || i == start + 1 && (program.equals("sudo") || program.equals("doas")))) result = result.strictest(noVariables("systemd-run"));
+                if (base.equals("env") && (i == start || !w.get(i - 1).startsWith("-"))) {
+                    Decision d = env(w.subList(i + 1, w.size()));
+                    if (d.denied()) return d;
+                    result = result.strictest(d);
+                }
+                Matcher ps = PS_DRIVE.matcher(word);
+                if (ps.matches()) {
+                    boolean assigned = ps.group(1) != null && i == start && (ps.group(3) != null || i + 1 < w.size() && w.get(i + 1).matches("\\+?=.*"));
+                    if (assigned || ps.group(1) == null && PS_ITEMS.contains(program)) return markerDeny(ps.group(2));
+                }
+            }
+        }
+        return result;
+    }
+
+    // env's options and assignments, up to the program it runs
+    private static Decision env(List<String> args) {
+        for (int i = 0; i < args.size(); i++) {
+            String a = args.get(i);
+            if (a.equals("--")) continue;
+            Matcher m = ASSIGNMENT.matcher(a);
+            if (m.matches()) {
+                if (isMarker(m.group(1))) return markerDeny(m.group(1));
+                continue;
+            }
+            if (!a.startsWith("-")) return Decision.allow();
+            if (a.equals("-") || a.equals("--ignore-environment") || a.matches("-[a-zA-Z0-9]*i[a-zA-Z0-9]*")) return noVariables("env -i");
+            if (a.equals("-S") || a.startsWith("--split-string") || a.matches("-[a-zA-Z0-9]*S.*")) { // env -S'-u CLAUDECODE sdlc setup': the text is more words of env
+                String text = a.equals("-S") || a.equals("--split-string") ? i + 1 < args.size() ? args.get(++i) : "" : a.startsWith("--") ? a.substring(a.indexOf('=') + 1) : a.substring(a.indexOf('S') + 1);
+                List<List<String>> split = ShellWords.commands(text);
+                List<String> more = new ArrayList<>(split.isEmpty() ? List.of() : split.get(0));
+                more.addAll(args.subList(i + 1, args.size()));
+                return env(more);
+            }
+            String unset = a.startsWith("--unset=") ? a.substring(8) : a.matches("-[a-zA-Z0-9]*u.+") ? a.substring(a.indexOf('u') + 1) : null;
+            if (unset == null && (a.equals("--unset") || a.matches("-[a-zA-Z0-9]*u"))) unset = i + 1 < args.size() ? args.get(++i) : "";
+            if (unset != null) {
+                if (isMarker(unset)) return markerDeny(unset);
+                if (unknownName(unset)) return Decision.ask("`env -u " + brief(unset) + "` takes away a variable whose name the guard cannot see; it could be one by which the kit's tool knows that a coding agent runs it. Write the name out.");
+            }
+            if (a.equals("-C") || a.equals("--chdir") || a.equals("-a") || a.equals("--argv0")) i++;
+        }
+        return Decision.allow();
+    }
+
+    private static boolean isMarker(String name) {
+        return MARKER.matcher(name).matches();
+    }
+
+    private static boolean unknownName(String word) {
+        return word.indexOf('$') >= 0 || word.indexOf('`') >= 0 || word.matches(".*[*?\\[].*");
+    }
+
+    private static Decision markerDeny(String name) {
+        return Decision.deny("the line takes away or changes `" + name + "`, by which the kit's tool knows that a coding agent runs it. Leave it as it is.");
+    }
+
+    private static Decision noVariables(String how) {
+        return Decision.ask("`" + how + "` starts a command without the variables of this terminal, so the kit's tool cannot see that a coding agent runs it. Approve only if you know what runs.");
+    }
 
     private Decision line(String line) {
         if (line.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
-        for (Pattern p : MARKER_CHANGES) {
-            Matcher m = p.matcher(line);
-            if (m.find()) return Decision.deny("the line takes away or changes `" + m.group(1) + "`, by which the kit's tool knows that a coding agent runs it. Leave it as it is.");
-        }
+        Matcher setVariable = PS_SET.matcher(line);
+        if (setVariable.find()) return markerDeny(setVariable.group(1));
         if (SECRET_VAR.matcher(line).find()) return Decision.deny("the command reads a secret from an environment variable.");
         if (PIPE_TO_SHELL.matcher(line).find()) return Decision.deny("downloaded code is piped straight into an interpreter; it cannot be checked.");
         // the text of a file written with cat > FILE <<WORD is data: its words are no commands (only where a POSIX shell reads the line)
         String run = glued(scriptShell ? ShellWords.withoutFileText(line, false) : line);
         String expanded = scriptShell ? ShellWords.withoutFileText(line, true) : line;
         List<List<String>> commands = ShellWords.commands(run, false, true);
+        Decision markers = markerChanges(commands);
+        if (markers.denied()) return markers;
         lineOutputs = outputs(run);
-        Decision result = commands(commands);
+        Decision result = commands(commands).strictest(markers);
         if (result.denied()) return result;
         if (run.indexOf('\\') >= 0) { // sh/bash read local.e\nv as local.env; cmd and PowerShell keep the backslash: check both
             List<List<String>> posix = ShellWords.commands(run, true, true);
@@ -207,10 +300,6 @@ public final class ShellRules {
                 result = result.strictest(Decision.ask("the output of `" + brief(sub) + "` becomes part of the command, and the guard cannot see it. "
                         + "Approve only if it cannot name a credential or guardrail file."));
             }
-        }
-        if (NO_VARIABLES.matcher(line).find()) {
-            result = result.strictest(Decision.ask("the line starts a command without the environment it runs in (env -i, exec -c, systemd-run), so the kit's tool cannot see that a coding agent runs it. "
-                    + "Approve only if you know what runs."));
         }
         return result;
     }
