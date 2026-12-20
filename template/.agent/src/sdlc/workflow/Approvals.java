@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 import sdlc.core.Ctx;
 import sdlc.core.Markers;
 import sdlc.core.UsageException;
+import sdlc.util.Digests;
 
 public final class Approvals {
     public static final String BOT_MARK = "[sdlc-bot]";
@@ -38,7 +39,7 @@ public final class Approvals {
     }
 
     public static String hash(String storage) {
-        return Verify.sha256(storage.replaceAll(">\\s+<", "><").replaceAll("\\s+", " ").trim());
+        return Digests.sha256(storage.replaceAll(">\\s+<", "><").replaceAll("\\s+", " ").trim());
     }
 
     public Result check(String key, String type) {

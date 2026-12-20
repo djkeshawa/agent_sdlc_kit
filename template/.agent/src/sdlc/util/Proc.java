@@ -177,20 +177,19 @@ public record Proc(int code, String out, String err) {
                 else pb.environment().put(k, v);
             });
             Process p = pb.start();
-            Thread writer = new Thread(() -> {
+            Runnable input = () -> {
                 try (OutputStream o = p.getOutputStream()) {
                     if (stdin != null) o.write(stdin);
                 } catch (IOException ignored) {
                 }
-            });
+            };
+            // Only a write can fill the pipe. Most Git commands just need EOF.
+            Thread writer = stdin == null || stdin.length == 0 ? null : background(input);
+            if (writer == null) input.run();
             Kept out = new Kept(head, tail, outLines);
             Kept err = new Kept(head, tail, errLines);
-            Thread readErr = new Thread(() -> copy(p.getErrorStream(), err));
-            Thread readOut = new Thread(() -> copy(p.getInputStream(), out));
-            for (Thread t : List.of(writer, readErr, readOut)) t.setDaemon(true);
-            writer.start();
-            readErr.start();
-            readOut.start();
+            Thread readErr = background(() -> copy(p.getErrorStream(), err));
+            Thread readOut = background(() -> copy(p.getInputStream(), out));
             if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 p.descendants().forEach(ProcessHandle::destroyForcibly);
                 p.destroyForcibly();
@@ -199,7 +198,7 @@ public record Proc(int code, String out, String err) {
             }
             readOut.join(5000);
             readErr.join(5000);
-            writer.join(5000);
+            if (writer != null) writer.join(5000);
             return new Ran(p.exitValue(), out, err, null);
         } catch (IOException e) {
             return new Ran(127, null, null, e.toString());
@@ -207,6 +206,13 @@ public record Proc(int code, String out, String err) {
             Thread.currentThread().interrupt();
             return new Ran(130, null, null, "interrupted");
         }
+    }
+
+    private static Thread background(Runnable task) {
+        Thread thread = new Thread(task);
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
     }
 
     // Reads past what is kept: a child must never block on a full pipe.
@@ -234,19 +240,21 @@ public record Proc(int code, String out, String err) {
         }
 
         private void lines(byte[] buf, int n) {
-            for (int i = 0; i < n; i++) {
-                if (buf[i] != '\n') {
-                    line.write(buf[i]);
-                    if (line.size() >= 16384) {
-                        byte[] piece = line.toByteArray();
-                        listener.accept(new String(piece, StandardCharsets.UTF_8), false);
-                        line.reset();
-                        line.write(piece, piece.length - 512, 512);
-                    }
-                    continue;
+            int at = 0;
+            while (at < n) {
+                int start = at, end = Math.min(n, at + 16384 - line.size());
+                while (at < end && buf[at] != '\n') at++;
+                line.write(buf, start, at - start);
+                if (line.size() == 16384) {
+                    byte[] piece = line.toByteArray();
+                    listener.accept(new String(piece, StandardCharsets.UTF_8), false);
+                    line.reset();
+                    line.write(piece, piece.length - 512, 512);
+                } else if (at < n) {
+                    listener.accept(line.toString(StandardCharsets.UTF_8), true);
+                    line.reset();
+                    at++;
                 }
-                listener.accept(line.toString(StandardCharsets.UTF_8), true);
-                line.reset();
             }
         }
 
@@ -263,7 +271,14 @@ public record Proc(int code, String out, String err) {
                 at = (int) Math.min(n, head - total);
                 first.write(buf, 0, at);
             }
-            for (int i = at; i < n && ring.length > 0; i++) ring[(int) ((total + i - head) % ring.length)] = buf[i];
+            // Only the last ring.length bytes of a chunk can survive. Copy up to the wrap, then from the start.
+            int keep = Math.min(n - at, ring.length);
+            if (keep > 0) {
+                int pos = (int) ((total + n - head - keep) % ring.length);
+                int firstPart = Math.min(keep, ring.length - pos);
+                System.arraycopy(buf, n - keep, ring, pos, firstPart);
+                System.arraycopy(buf, n - keep + firstPart, ring, 0, keep - firstPart);
+            }
             if (listener != null) lines(buf, n);
             total += n;
         }
@@ -281,7 +296,12 @@ public record Proc(int code, String out, String err) {
             long past = total - head;
             int kept = (int) Math.min(past, ring.length);
             byte[] last = new byte[kept];
-            for (int i = 0; i < kept; i++) last[i] = ring[(int) ((past - kept + i) % ring.length)];
+            if (kept > 0) {
+                int pos = (int) ((past - kept) % ring.length);
+                int firstPart = Math.min(kept, ring.length - pos);
+                System.arraycopy(ring, pos, last, 0, firstPart);
+                System.arraycopy(ring, 0, last, firstPart, kept - firstPart);
+            }
             String gap = dropped() == 0 ? "" : "\n... " + dropped() + " bytes of output left out here ...\n";
             return first.toString(StandardCharsets.UTF_8) + gap + new String(last, StandardCharsets.UTF_8);
         }

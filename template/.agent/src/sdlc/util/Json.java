@@ -4,9 +4,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public final class Json {
     private static final int MAX_DEPTH = 200;
+    private static final Pattern NUMBER = Pattern.compile("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?");
+    private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{4}");
     private final String s;
     private final boolean strict;
     private int i;
@@ -18,22 +21,21 @@ public final class Json {
     }
 
     public static Object parse(String text) {
-        Json j = new Json(text, false);
-        j.ws();
-        Object v = j.value();
-        j.ws();
-        if (j.i != j.s.length()) throw new IllegalArgumentException("trailing characters in JSON at " + j.i);
-        return v;
+        return new Json(text, false).document();
+    }
+
+    private Object document() {
+        ws();
+        Object result = value();
+        ws();
+        if (i != s.length()) throw new IllegalArgumentException(strict ? "there is more text after the end of the JSON value" : "trailing characters in JSON at " + i);
+        return result;
     }
 
     public static Object parseStrict(String text) {
         Json j = new Json(text, true);
         try {
-            j.ws();
-            Object v = j.value();
-            j.ws();
-            if (j.i != j.s.length()) throw new IllegalArgumentException("there is more text after the end of the JSON value");
-            return v;
+            return j.document();
         } catch (IndexOutOfBoundsException e) {
             throw new IllegalArgumentException("the JSON ends too early (" + j.where(j.s.length()) + ")");
         } catch (IllegalArgumentException e) {
@@ -89,8 +91,13 @@ public final class Json {
     private Object value() {
         if (i >= s.length()) throw new IllegalArgumentException("unexpected end of JSON");
         char c = s.charAt(i);
-        if (c == '{') return object();
-        if (c == '[') return array();
+        if (c == '{' || c == '[') {
+            i++;
+            if (++depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nested deeper than " + MAX_DEPTH + " levels");
+            Object result = c == '{' ? object() : array();
+            depth--;
+            return result;
+        }
         if (c == '"') return string();
         if (s.startsWith("true", i)) { i += 4; return Boolean.TRUE; }
         if (s.startsWith("false", i)) { i += 5; return Boolean.FALSE; }
@@ -99,7 +106,7 @@ public final class Json {
         while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) i++;
         if (start == i) throw new IllegalArgumentException("bad JSON at " + i);
         String number = s.substring(start, i);
-        if (strict && !number.matches("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")) {
+        if (strict && !NUMBER.matcher(number).matches()) {
             i = start;
             throw new IllegalArgumentException("\"" + number + "\" is not a JSON number");
         }
@@ -108,16 +115,6 @@ public final class Json {
 
     private Map<String, Object> object() {
         Map<String, Object> m = new LinkedHashMap<>();
-        i++;
-        if (++depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nested deeper than " + MAX_DEPTH + " levels");
-        try {
-            return members(m);
-        } finally {
-            depth--;
-        }
-    }
-
-    private Map<String, Object> members(Map<String, Object> m) {
         ws();
         if (s.charAt(i) == '}') { i++; return m; }
         while (true) {
@@ -141,16 +138,6 @@ public final class Json {
 
     private List<Object> array() {
         List<Object> l = new ArrayList<>();
-        i++;
-        if (++depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nested deeper than " + MAX_DEPTH + " levels");
-        try {
-            return items(l);
-        } finally {
-            depth--;
-        }
-    }
-
-    private List<Object> items(List<Object> l) {
         ws();
         if (s.charAt(i) == ']') { i++; return l; }
         while (true) {
@@ -165,20 +152,23 @@ public final class Json {
 
     private String string() {
         expect('"');
-        StringBuilder sb = new StringBuilder();
+        int start = i;
+        StringBuilder sb = null;
         while (s.charAt(i) != '"') {
             char c = s.charAt(i++);
             if (strict && c < 0x20) {
                 i--;
                 throw new IllegalArgumentException("a line break or control character inside a string; write it as an escape such as \\n");
             }
-            if (c != '\\') { sb.append(c); continue; }
+            if (c != '\\') continue;
+            if (sb == null) sb = new StringBuilder();
+            sb.append(s, start, i - 1);
             char e = s.charAt(i++);
             if (strict && "\"\\/bfnrtu".indexOf(e) < 0) {
                 i -= 2;
                 throw new IllegalArgumentException("\"\\" + e + "\" is not a JSON escape");
             }
-            if (strict && e == 'u' && !s.substring(i, i + 4).matches("[0-9a-fA-F]{4}")) {
+            if (strict && e == 'u' && !HEX.matcher(s.substring(i, i + 4)).matches()) {
                 i -= 2;
                 throw new IllegalArgumentException("\\u must be followed by four hexadecimal digits");
             }
@@ -191,9 +181,10 @@ public final class Json {
                 case 'u' -> { sb.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; }
                 default -> sb.append(e);
             }
+            start = i;
         }
-        i++;
-        return sb.toString();
+        int end = i++;
+        return sb == null ? s.substring(start, end) : sb.append(s, start, end).toString();
     }
 
     private void expect(char c) {
@@ -206,55 +197,47 @@ public final class Json {
     }
 
     public static String write(Object o) {
-        if (o == null) return "null";
-        if (o instanceof String str) return quote(str);
-        if (o instanceof Integer || o instanceof Long || o instanceof Boolean) return o.toString();
-        if (o instanceof Number n) return n.doubleValue() == Math.rint(n.doubleValue()) ? String.valueOf(n.longValue()) : n.toString();
-        if (o instanceof Map<?, ?> m) {
-            StringBuilder sb = new StringBuilder("{");
-            for (Map.Entry<?, ?> e : m.entrySet()) {
-                if (sb.length() > 1) sb.append(',');
-                sb.append(quote(String.valueOf(e.getKey()))).append(':').append(write(e.getValue()));
-            }
-            return sb.append('}').toString();
-        }
-        if (o instanceof List<?> l) {
-            StringBuilder sb = new StringBuilder("[");
-            for (Object v : l) {
-                if (sb.length() > 1) sb.append(',');
-                sb.append(write(v));
-            }
-            return sb.append(']').toString();
-        }
-        return quote(o.toString());
+        return append(new StringBuilder(), o, null).toString();
     }
 
     public static String pretty(Object o) {
-        return pretty(o, "");
+        return append(new StringBuilder(), o, "").toString();
     }
 
-    private static String pretty(Object o, String indent) {
-        String next = indent + "  ";
-        if (o instanceof Map<?, ?> m && !m.isEmpty()) {
-            StringBuilder sb = new StringBuilder("{\n");
-            int n = 0;
-            for (Map.Entry<?, ?> e : m.entrySet()) {
-                sb.append(next).append(quote(String.valueOf(e.getKey()))).append(": ").append(pretty(e.getValue(), next));
-                sb.append(++n < m.size() ? ",\n" : "\n");
+    // Write directly into the result. A null indent means compact JSON, an empty indent is the pretty-printed root.
+    private static StringBuilder append(StringBuilder out, Object o, String indent) {
+        if (o == null || o instanceof Integer || o instanceof Long || o instanceof Boolean) return out.append(o);
+        if (o instanceof Number n) return n.doubleValue() == Math.rint(n.doubleValue()) ? out.append(n.longValue()) : out.append(n);
+        if (!(o instanceof Map<?, ?>) && !(o instanceof List<?>)) return quote(out, o.toString());
+
+        boolean object = o instanceof Map<?, ?>;
+        Iterable<?> items = o instanceof Map<?, ?> m ? m.entrySet() : (List<?>) o;
+        String next = indent == null ? null : indent + "  ";
+        out.append(object ? '{' : '[');
+        boolean first = true;
+        for (Object item : items) {
+            if (!first) out.append(',');
+            first = false;
+            if (next != null) out.append('\n').append(next);
+            if (object) {
+                Map.Entry<?, ?> entry = (Map.Entry<?, ?>) item;
+                quote(out, String.valueOf(entry.getKey())).append(next == null ? ":" : ": ");
+                item = entry.getValue();
             }
-            return sb.append(indent).append('}').toString();
+            append(out, item, next);
         }
-        if (o instanceof List<?> l && !l.isEmpty()) {
-            StringBuilder sb = new StringBuilder("[\n");
-            for (int k = 0; k < l.size(); k++) sb.append(next).append(pretty(l.get(k), next)).append(k + 1 < l.size() ? ",\n" : "\n");
-            return sb.append(indent).append(']').toString();
-        }
-        return write(o);
+        if (!first && indent != null) out.append('\n').append(indent);
+        return out.append(object ? '}' : ']');
     }
 
     public static String quote(String str) {
-        StringBuilder sb = new StringBuilder("\"");
-        for (char c : str.toCharArray()) {
+        return quote(new StringBuilder(), str).toString();
+    }
+
+    private static StringBuilder quote(StringBuilder sb, String str) {
+        sb.append('"');
+        for (int k = 0; k < str.length(); k++) {
+            char c = str.charAt(k);
             switch (c) {
                 case '"' -> sb.append("\\\"");
                 case '\\' -> sb.append("\\\\");
@@ -262,11 +245,11 @@ public final class Json {
                 case '\r' -> sb.append("\\r");
                 case '\t' -> sb.append("\\t");
                 default -> {
-                    if (c < 0x20) sb.append(String.format("\\u%04x", (int) c));
+                    if (c < 0x20) sb.append("\\u00").append(Character.forDigit(c >> 4, 16)).append(Character.forDigit(c & 15, 16));
                     else sb.append(c);
                 }
             }
         }
-        return sb.append('"').toString();
+        return sb.append('"');
     }
 }

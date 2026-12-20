@@ -8,7 +8,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 public class Sdlc {
@@ -63,36 +65,36 @@ public class Sdlc {
             System.err.println("This Java has no compiler. Install a JDK (not a JRE), version 17 or newer.");
             return false;
         }
-        List<String> files = new ArrayList<>();
-        try (Stream<Path> s = Files.walk(src)) {
-            s.filter(p -> p.toString().endsWith(".java")).forEach(p -> files.add(p.toString()));
-        }
         Path home = build.toAbsolutePath().getParent();
         if (home == null) throw new IOException("no folder to build in: " + build);
         Path tmp = Files.createTempDirectory(home, ".build-tmp");
-        List<String> argv = new ArrayList<>(List.of("-nowarn", "-encoding", "UTF-8", "-d", tmp.toString()));
-        argv.addAll(files);
-        int rc = compiler.run(null, OutputStream.nullOutputStream(), System.err, argv.toArray(new String[0]));
-        if (rc != 0) {
-            System.err.println("Compiling .agent/src failed (see above).");
-            delete(tmp);
-            return false;
-        }
-        Files.createDirectories(build);
-        List<Path> fresh = new ArrayList<>();
-        try (Stream<Path> s = Files.walk(tmp)) {
-            for (Path p : s.filter(Files::isRegularFile).toList()) {
-                Path dest = build.resolve(tmp.relativize(p).toString());
-                Path into = dest.getParent();
-                if (into != null) Files.createDirectories(into);
-                Files.move(p, dest, StandardCopyOption.REPLACE_EXISTING);
-                fresh.add(dest);
+        try {
+            List<String> argv = new ArrayList<>(List.of("-nowarn", "-encoding", "UTF-8", "-d", tmp.toString()));
+            try (Stream<Path> s = Files.walk(src)) {
+                s.map(Path::toString).filter(p -> p.endsWith(".java")).forEach(argv::add);
             }
+            int rc = compiler.run(null, OutputStream.nullOutputStream(), System.err, argv.toArray(new String[0]));
+            if (rc != 0) {
+                System.err.println("Compiling .agent/src failed (see above).");
+                return false;
+            }
+            Files.createDirectories(build);
+            Set<Path> fresh = new HashSet<>();
+            try (Stream<Path> s = Files.walk(tmp)) {
+                for (Path p : s.filter(Files::isRegularFile).toList()) {
+                    Path dest = build.resolve(tmp.relativize(p).toString());
+                    Path into = dest.getParent();
+                    if (into != null) Files.createDirectories(into);
+                    Files.move(p, dest, StandardCopyOption.REPLACE_EXISTING);
+                    fresh.add(dest);
+                }
+            }
+            try (Stream<Path> s = Files.walk(build)) { // classes of sources that were deleted or moved must not stay loadable
+                for (Path old : s.filter(p -> p.toString().endsWith(".class") && !fresh.contains(p)).toList()) Files.deleteIfExists(old);
+            }
+        } finally {
+            delete(tmp);
         }
-        try (Stream<Path> s = Files.walk(build)) { // classes of sources that were deleted or moved must not stay loadable
-            for (Path old : s.filter(p -> p.toString().endsWith(".class") && !fresh.contains(p)).toList()) Files.deleteIfExists(old);
-        }
-        delete(tmp);
         Files.writeString(build.resolve(".stamp"), fingerprint(src));
         return true;
     }

@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import javax.xml.parsers.DocumentBuilder;
-import javax.xml.parsers.DocumentBuilderFactory;
 
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -41,25 +40,13 @@ public final class JUnitXml {
         return "";
     }
 
-    private static DocumentBuilder builder() throws javax.xml.parsers.ParserConfigurationException {
-        DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
-        f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-        f.setFeature("http://xml.org/sax/features/external-general-entities", false);
-        f.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-        f.setXIncludeAware(false);
-        f.setExpandEntityReferences(false);
-        DocumentBuilder builder = f.newDocumentBuilder();
-        builder.setErrorHandler(null);
-        return builder;
-    }
-
     // XML 1.0 attribute-value normalization: character references are read, CR LF and a lone CR become LF, then tab and LF become a space.
     public static final class Attributes {
         private final DocumentBuilder builder;
 
         public Attributes() {
             try {
-                builder = builder();
+                builder = SafeXml.builder();
             } catch (javax.xml.parsers.ParserConfigurationException e) {
                 throw new IllegalStateException(e);
             }
@@ -90,7 +77,7 @@ public final class JUnitXml {
 
     private static List<Case> read(InputStream in, String name) throws IOException {
         try {
-            NodeList cases = builder().parse(in).getElementsByTagName("testcase");
+            NodeList cases = SafeXml.builder().parse(in).getElementsByTagName("testcase");
             List<Case> out = new ArrayList<>();
             for (int i = 0; i < cases.getLength(); i++) {
                 Element c = (Element) cases.item(i);

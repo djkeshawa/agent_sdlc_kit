@@ -69,12 +69,6 @@ record TreeRecord(String tree, String head, String base, String baseTip, String 
         rules = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(rules));
     }
 
-    // The tool's version as the packaged jar names it; null where the tool runs from its sources, which carry none.
-    static String toolVersion() {
-        Package p = TreeRecord.class.getPackage();
-        return p == null ? null : p.getImplementationVersion();
-    }
-
     // The record as the file holds it: one JSON object, the keys always in this order, every key present.
     String json() {
         Map<String, Object> m = new LinkedHashMap<>();

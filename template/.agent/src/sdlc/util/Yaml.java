@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 // The kit's reader of YAML: block maps and lists, a value in quotes, a [list] or a {map} on one line, and the blocks |, |-, |+, >, >- and >+.
 // It reads every value as a YAML 1.2 reader does, as text (a number or a boolean as written), or it refuses the file with the line: it never reads a
@@ -395,6 +396,9 @@ public final class Yaml {
         return v.equals("~") || v.equals("null") || v.equals("Null") || v.equals("NULL") ? null : v;
     }
 
+    private static final Pattern RADIX = Pattern.compile("0o[0-7]+|0x[0-9a-fA-F]+");
+    private static final Pattern DECIMAL = Pattern.compile("[-+]?(\\.[0-9]+|[0-9]+(\\.[0-9]*)?)([eE][-+]?[0-9]+)?");
+
     // What YAML 1.2 takes a key for: a number or a boolean by its value, other text as it is. A key that YAML takes for null, the key << and a
     // key over 1024 signs are refused.
     private static String key(String k, boolean plain, Line l) {
@@ -403,15 +407,24 @@ public final class Yaml {
         if (!plain) return "s" + k;
         if (resolve(k) == null) throw error(l, "a key that YAML reads as null");
         if (k.equals("<<")) throw error(l, "the key <<, which some YAML readers take to merge a map in and others as a key");
-        if (k.matches("true|True|TRUE|false|False|FALSE")) return "b" + k.toLowerCase(java.util.Locale.ROOT);
+        return switch (k) {
+            case "true", "True", "TRUE" -> "btrue";
+            case "false", "False", "FALSE" -> "bfalse";
+            case ".nan", ".NaN", ".NAN" -> "nnan";
+            case ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF" -> number(Double.POSITIVE_INFINITY);
+            case "-.inf", "-.Inf", "-.INF" -> number(Double.NEGATIVE_INFINITY);
+            default -> numberOrText(k);
+        };
+    }
+
+    private static String numberOrText(String k) {
+        if ("0123456789.+-".indexOf(k.charAt(0)) < 0) return "s" + k;
         try {
-            if (k.matches("0o[0-7]+|0x[0-9a-fA-F]+")) return number(new BigInteger(k.substring(2), k.charAt(1) == 'o' ? 8 : 16).doubleValue());
-            if (k.matches("[-+]?(\\.[0-9]+|[0-9]+(\\.[0-9]*)?)([eE][-+]?[0-9]+)?")) return number(new BigDecimal(k).doubleValue());
+            if (RADIX.matcher(k).matches()) return number(new BigInteger(k.substring(2), k.charAt(1) == 'o' ? 8 : 16).doubleValue());
+            if (DECIMAL.matcher(k).matches()) return number(new BigDecimal(k).doubleValue());
         } catch (NumberFormatException e) {
             return "s" + k;
         }
-        if (k.matches("[-+]?\\.(inf|Inf|INF)")) return number(k.startsWith("-") ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY);
-        if (k.matches("\\.(nan|NaN|NAN)")) return "nnan";
         return "s" + k;
     }
 

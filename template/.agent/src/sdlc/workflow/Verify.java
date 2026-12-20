@@ -1,11 +1,16 @@
 package sdlc.workflow;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
+import java.util.function.Consumer;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -13,6 +18,7 @@ import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.guard.EnvRules;
+import sdlc.util.Digests;
 import sdlc.util.GitQuote;
 import sdlc.util.Glob;
 import sdlc.util.Proc;
@@ -189,88 +195,62 @@ public final class Verify {
     public static String fingerprint() {
         List<String> ignore = new ArrayList<>(IGNORE);
         ignore.addAll(Ctx.cfg.list("verify.ignore"));
-        java.util.TreeSet<byte[]> names = new java.util.TreeSet<>(java.util.Arrays::compareUnsigned);
-        for (byte[] entry : listed("-s")) {
+        TreeSet<byte[]> names = new TreeSet<>(Arrays::compareUnsigned);
+        listed(entry -> {
             int tab = indexOf(entry, (byte) '\t');
-            if (tab > 0 && !startsWith(entry, "160000 ")) names.add(java.util.Arrays.copyOfRange(entry, tab + 1, entry.length));
-        }
-        for (byte[] name : listed("-o", "--exclude-standard")) {
+            if (tab > 0 && !startsWith(entry, "160000 ")) names.add(Arrays.copyOfRange(entry, tab + 1, entry.length));
+        }, "-s");
+        listed(name -> {
             if (name[name.length - 1] != '/') names.add(name);
-        }
-        for (byte[] name : listed("-d")) names.remove(name);
-        names.removeIf(name -> Glob.any(ignore, GitQuote.name(name)));
-        List<byte[]> files = new ArrayList<>(names);
-        java.io.ByteArrayOutputStream text = new java.io.ByteArrayOutputStream();
-        for (byte[] name : files) {
-            if (text.size() > 0) text.write('\n');
-            text.writeBytes(GitQuote.line(name));
-        }
-        text.write('\n');
-        for (String hash : hashes(files)) text.writeBytes((hash + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        }, "-o", "--exclude-standard");
+        listed(names::remove, "-d");
+        var ignored = Glob.matching(ignore);
+        names.removeIf(name -> ignored.test(GitQuote.name(name)));
+        MessageDigest digest = Digests.sha256();
+        if (names.isEmpty()) digest.update((byte) '\n');
+        else hashes(digest, new ArrayList<>(names));
+        return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static List<byte[]> listed(String... args) {
+    private static void listed(Consumer<byte[]> action, String... args) {
         List<String> cmd = new ArrayList<>(List.of("git", "ls-files", "-z"));
         cmd.addAll(List.of(args));
-        byte[] out = Proc.raw(Ctx.root, null, 120, cmd.toArray(new String[0])).out();
-        List<byte[]> names = new ArrayList<>();
-        for (int from = 0, end; from < out.length; from = end + 1) {
-            end = indexOf(out, (byte) 0, from);
-            if (end < 0) end = out.length;
-            if (end > from) names.add(java.util.Arrays.copyOfRange(out, from, end));
-        }
-        return names;
+        GitQuote.each(Proc.raw(Ctx.root, null, 120, cmd.toArray(new String[0])).out(), action);
     }
 
-    // git hash-object stops at the first name it cannot hash (a folder, a link to nothing, a file that went or cannot be read):
-    // that name gets a fixed mark and git goes on after it. Any other failure marks every name left.
-    private static List<String> hashes(List<byte[]> files) {
-        List<String> out = new ArrayList<>();
-        while (out.size() < files.size()) {
-            java.io.ByteArrayOutputStream in = new java.io.ByteArrayOutputStream();
-            for (byte[] name : files.subList(out.size(), files.size())) {
+    // The fingerprint is all quoted names followed by all hashes, one per line. The first request already contains
+    // the exact name bytes. If git stops at an unreadable file, mark it and retry only the names after it.
+    private static void hashes(MessageDigest digest, List<byte[]> files) {
+        int done = 0;
+        while (done < files.size()) {
+            ByteArrayOutputStream in = new ByteArrayOutputStream();
+            for (byte[] name : files.subList(done, files.size())) {
                 in.writeBytes(GitQuote.line(name));
                 in.write('\n');
             }
-            Proc.Raw r = Proc.raw(Ctx.root, in.toByteArray(), 120, "git", "hash-object", "--stdin-paths");
-            for (String line : new String(r.out(), java.nio.charset.StandardCharsets.US_ASCII).split("\n")) {
-                if (!line.isEmpty() && out.size() < files.size()) out.add(line);
+            byte[] paths = in.toByteArray();
+            if (done == 0) digest.update(paths);
+            Proc.Raw r = Proc.raw(Ctx.root, paths, 120, "git", "hash-object", "--stdin-paths");
+            for (String line : new String(r.out(), StandardCharsets.US_ASCII).split("\n")) {
+                if (line.isEmpty() || done == files.size()) continue;
+                digest.update((line + "\n").getBytes(StandardCharsets.US_ASCII));
+                done++;
             }
-            if (out.size() == files.size()) break;
-            if (r.code() == 128) {
-                out.add("unreadable");
-            } else {
-                while (out.size() < files.size()) out.add("no hash (exit " + r.code() + ")");
-            }
+            if (done == files.size()) break;
+            int end = r.code() == 128 ? done + 1 : files.size();
+            byte[] marker = (r.code() == 128 ? "unreadable\n" : "no hash (exit " + r.code() + ")\n").getBytes(StandardCharsets.US_ASCII);
+            for (; done < end; done++) digest.update(marker);
         }
-        return out;
     }
 
     private static int indexOf(byte[] bytes, byte b) {
-        return indexOf(bytes, b, 0);
-    }
-
-    private static int indexOf(byte[] bytes, byte b, int from) {
-        for (int i = from; i < bytes.length; i++) if (bytes[i] == b) return i;
+        for (int i = 0; i < bytes.length; i++) if (bytes[i] == b) return i;
         return -1;
     }
 
     private static boolean startsWith(byte[] bytes, String prefix) {
-        byte[] p = prefix.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-        return bytes.length >= p.length && java.util.Arrays.equals(bytes, 0, p.length, p, 0, p.length);
-    }
-
-    static String sha256(String text) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException(e);
-        }
+        byte[] p = prefix.getBytes(StandardCharsets.US_ASCII);
+        return bytes.length >= p.length && Arrays.equals(bytes, 0, p.length, p, 0, p.length);
     }
 
     public static Map<String, Object> last() {

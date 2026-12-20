@@ -3,6 +3,8 @@ package sdlc.util;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class Glob {
@@ -16,8 +18,22 @@ public final class Glob {
         return false;
     }
 
+    /** For a single sequential scan. Reuse matchers across paths, keeping the same short-circuit order as any(). */
+    public static Predicate<String> matching(List<String> globs) {
+        Matcher[] matchers = new Matcher[globs.size()];
+        return path -> {
+            String p = normalize(path);
+            for (int i = 0; i < matchers.length; i++) {
+                if (matchers[i] == null) matchers[i] = compile(globs.get(i)).matcher("");
+                if (matchers[i].reset(p).matches()) return true;
+            }
+            return false;
+        };
+    }
+
     public static String normalize(String path) {
-        return path.replace('\\', '/').replaceFirst("^\\./", "");
+        String p = path.replace('\\', '/');
+        return p.startsWith("./") ? p.substring(2) : p;
     }
 
     static Pattern compile(String glob) {

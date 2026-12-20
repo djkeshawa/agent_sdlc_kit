@@ -98,10 +98,4 @@ public final class Stories {
                 + "The LLD of this story carries {{solutionSlice: " + hash + "}} and {{lane: cross-component}} in its sdlc-tasks block. "
                 + "Contracts: add or remove only what the slice provides; anything else is a solution change request.";
     }
-
-    static Map<String, String> storyKeys(String epic) {
-        Map<String, String> out = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> e : Json.obj(Work.state(epic).get("stories")).entrySet()) out.put(e.getKey(), Work.str(Json.obj(e.getValue()).get("key")));
-        return out;
-    }
 }

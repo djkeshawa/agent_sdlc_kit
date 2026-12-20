@@ -1,11 +1,13 @@
 package sdlc.check;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -18,7 +20,9 @@ public final class DiffRules {
 
     static final int MAX_TEST_LINE = 2000;
 
-    private static final Pattern CONFIG_ASSIGNMENT = Pattern.compile("(?i)([\\w.-]*(?:password|passwd|pwd|secret|api[_-]?key|token|credentials?)[\\w.-]*)\\s*[:=]\\s*[\"']?([^\\s\"'#,)]{8,})");
+    // Check for a keyword once at the start of each key, then consume the whole key even if the keyword repeats.
+    private static final Pattern CONFIG_ASSIGNMENT = Pattern.compile("(?i)(?<![\\w.-])(?=[\\w.-]*(?:password|passwd|pwd|secret|api[_-]?key|token|credentials?))"
+            + "([\\w.-]++)\\s*[:=]\\s*[\"']?([^\\s\"'#,)]{8,})");
     private static final Pattern CODE_LITERAL = Pattern.compile("(?i)((?:password|passwd|secret|api_?key|token)\\w*)\\s*[:=]\\s*[\"'`]([^\"'`\\s]{8,})[\"'`]");
     private static final Pattern REFERENCE_KEY = Pattern.compile("(?i).*(id|ids|variable|var|name|names|path|paths|file|files|env|ref|url|uri|location|type|length|policy|header|param|field|prefix|suffix|expiry|expires|ttl|timeout|enabled|required|pattern|regex)$");
     private static final Pattern REFERENCE_VALUE = Pattern.compile("^(\\$\\{.*|\\{\\{.*|<.*|%.*|\\$[A-Za-z_].*|env\\..*|process\\.env.*|[A-Z][A-Z0-9_]+|(?i:changeme|dummy|example|placeholder|your[-_]|xxxx|\\*\\*\\*\\*).*|(?i:true|false|null|none|undefined))$");
@@ -49,19 +53,25 @@ public final class DiffRules {
     public static List<String> secrets(Config config, Map<String, List<String>> added) {
         List<String> hits = new ArrayList<>();
         Set<String> exts = new LinkedHashSet<>(config.list("tests.codeExtensions"));
+        Predicate<String> tests = Glob.matching(config.list("paths.test"));
+        Matcher[] tokens = TOKENS.stream().map(p -> p.matcher("")).toArray(Matcher[]::new);
+        Matcher assignment = CONFIG_ASSIGNMENT.matcher(""), literal = CODE_LITERAL.matcher("");
         for (Map.Entry<String, List<String>> e : added.entrySet()) {
             String file = e.getKey();
             boolean configFile = CONFIG_FILE.matcher(file).matches();
-            boolean code = exts.contains(ext(file)) && !Glob.any(config.list("paths.test"), file);
+            boolean code = exts.contains(ext(file)) && !tests.test(file);
             for (String line : e.getValue()) {
                 if (line.contains("guard:allow-secret")) continue;
-                boolean hit = TOKENS.stream().anyMatch(p -> p.matcher(line).find())
-                        || configFile && assigns(CONFIG_ASSIGNMENT.matcher(line))
-                        || code && assigns(CODE_LITERAL.matcher(line));
+                boolean hit = token(tokens, line) || configFile && assigns(assignment.reset(line)) || code && assigns(literal.reset(line));
                 if (hit) hits.add(file + ": " + mask(line.trim()));
             }
         }
         return hits;
+    }
+
+    private static boolean token(Matcher[] tokens, String line) {
+        for (Matcher m : tokens) if (m.reset(line).find()) return true;
+        return false;
     }
 
     private static boolean assigns(Matcher m) {
@@ -80,21 +90,30 @@ public final class DiffRules {
     }
 
     public static boolean containsDisabled(Config config, String text) {
-        for (String re : config.list("tests.disabledPatterns")) {
+        return disabled(config).test(text);
+    }
+
+    // Compile once per scan, on first use. A rule after a match need not be valid or even reached.
+    private static Predicate<String> disabled(Config config) {
+        List<String> rules = config.list("tests.disabledPatterns");
+        Map<String, Matcher> matchers = new HashMap<>();
+        return text -> {
             try {
-                if (Pattern.compile(re).matcher(text).find()) return true;
+                for (String re : rules) if (matchers.computeIfAbsent(re, r -> Pattern.compile(r).matcher("")).reset(text).find()) return true;
             } catch (StackOverflowError e) {
                 return true;
             }
-        }
-        return false;
+            return false;
+        };
     }
 
     public static List<String> disabledTests(Config config, Map<String, List<String>> added) {
         List<String> hits = new ArrayList<>();
+        Predicate<String> tests = Glob.matching(config.list("paths.test"));
+        Predicate<String> disabled = disabled(config);
         for (Map.Entry<String, List<String>> e : added.entrySet()) {
-            if (!Glob.any(config.list("paths.test"), e.getKey())) continue;
-            for (String line : e.getValue()) if (line.length() <= MAX_TEST_LINE && containsDisabled(config, line)) hits.add(e.getKey() + ": " + line.trim());
+            if (!tests.test(e.getKey())) continue;
+            for (String line : e.getValue()) if (line.length() <= MAX_TEST_LINE && disabled.test(line)) hits.add(e.getKey() + ": " + line.trim());
         }
         return hits;
     }

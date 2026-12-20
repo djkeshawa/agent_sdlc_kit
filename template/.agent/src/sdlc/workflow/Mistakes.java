@@ -9,6 +9,7 @@ import java.util.TreeMap;
 import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.Work;
+import sdlc.util.Digests;
 import sdlc.util.Http;
 import sdlc.util.Json;
 
@@ -16,7 +17,7 @@ public final class Mistakes {
     private Mistakes() {}
 
     static void found(String story, String task, String source, int round, String category, String location, String summary) {
-        String id = source + ":" + Verify.sha256(story + task + source + summary.trim().toLowerCase()).substring(0, 10);
+        String id = source + ":" + Digests.sha256(story + task + source + summary.trim().toLowerCase()).substring(0, 10);
         Store.log("mistakes", Store.map("event", "found", "id", id, "story", story, "task", task, "source", source, "round", round,
                 "category", category, "location", location, "summary", summary, "commit", Git.shortHead()));
     }

@@ -16,6 +16,7 @@ import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Digests;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 
@@ -76,7 +77,7 @@ public final class Loops {
             return refuse("a finding blocks only when it was reproduced, and these BLOCKING findings name no reproduction: " + String.join("; ", unproven)
                     + ". Add `repro: <command> -> <what it printed>` to each, or mark it ADVISORY.");
         }
-        String sha = Verify.sha256(text);
+        String sha = Digests.sha256(text);
         for (String task : covered) {
             List<Object> reviews = reviews(state, task);
             if (!reviews.isEmpty() && sha.equals(Json.obj(reviews.get(reviews.size() - 1)).get("sha256"))) {

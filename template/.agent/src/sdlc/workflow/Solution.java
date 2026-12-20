@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Digests;
 import sdlc.util.Json;
 import sdlc.util.Markdown;
 import sdlc.util.Yaml;
@@ -154,7 +155,7 @@ public final class Solution {
     }
 
     public String sliceHash(String component) {
-        return Verify.sha256(slice(component)).substring(0, 12);
+        return Digests.sha256(slice(component)).substring(0, 12);
     }
 
     public Set<String> allowedAdds(String api) {

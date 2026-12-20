@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 
 // A file name as git writes it in a patch or in output without -z: "..." with C escapes, and octal for each byte that is not printable ASCII.
 public final class GitQuote {
@@ -42,6 +43,9 @@ public final class GitQuote {
     // The bytes of a name read as UTF-8; a byte that is no part of UTF-8 becomes a control character (0x80 to 0x9F, so 0x85 stays NEL),
     // and a name with such a byte is refused as a name with a control character.
     public static String name(byte[] bytes) {
+        String decoded = new String(bytes, StandardCharsets.UTF_8);
+        if (decoded.indexOf('\uFFFD') < 0) return decoded;
+        // A literal U+FFFD is valid. Use the decoder to locate only the invalid bytes.
         StringBuilder out = new StringBuilder();
         java.nio.charset.CharsetDecoder utf8 = StandardCharsets.UTF_8.newDecoder();
         java.nio.ByteBuffer in = java.nio.ByteBuffer.wrap(bytes);
@@ -60,13 +64,18 @@ public final class GitQuote {
     // The names of git output with -z, each read as name() reads it: git ends each with NUL and quotes none.
     public static List<String> names(byte[] out) {
         List<String> names = new ArrayList<>();
+        each(out, bytes -> names.add(name(bytes)));
+        return names;
+    }
+
+    // Some callers need the original bytes, including names the local file system cannot spell.
+    public static void each(byte[] out, Consumer<byte[]> use) {
         int from = 0;
         for (int i = 0; i <= out.length; i++) {
             if (i < out.length && out[i] != 0) continue;
-            if (i > from) names.add(name(Arrays.copyOfRange(out, from, i)));
+            if (i > from) use.accept(Arrays.copyOfRange(out, from, i));
             from = i + 1;
         }
-        return names;
     }
 
     // A name as one line that git reads back byte for byte (git hash-object --stdin-paths): quoted only where a plain line would
@@ -80,8 +89,12 @@ public final class GitQuote {
         for (byte b : name) {
             int c = b & 0xff;
             if (c == '"' || c == '\\') out.write('\\');
-            if (c < 0x20 || c == 0x7f) out.writeBytes(String.format(java.util.Locale.ROOT, "\\%03o", c).getBytes(StandardCharsets.US_ASCII));
-            else out.write(c);
+            if (c < 0x20 || c == 0x7f) {
+                out.write('\\');
+                out.write('0' + (c >> 6));
+                out.write('0' + ((c >> 3) & 7));
+                out.write('0' + (c & 7));
+            } else out.write(c);
         }
         out.write('"');
         return out.toByteArray();

@@ -3,7 +3,6 @@ package sdlc.check;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -12,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import sdlc.util.Digests;
 
 // One part of a change, picked by a rule that reads none of the verdict. Every added or removed line gets a ticket, SHA-256 of its path, its sign,
 // its text and how many lines of the same path, sign and text came before it in that file; the line with the smallest ticket is picked, and the
@@ -91,7 +92,7 @@ public final class ChangeHunk {
 
     // The smallest ticket of the lines of every file but those of skip (the mandate's own file); null where no line has one.
     public static Pick pick(Patch patch, Collection<String> skip) {
-        MessageDigest sha = sha256();
+        MessageDigest sha = Digests.sha256();
         Map<String, Integer> seen = new HashMap<>();
         Hunk best = null;
         String low = null;
@@ -254,13 +255,5 @@ public final class ChangeHunk {
         if (at + 3 > s.length()) return false;
         for (int i = at; i < at + 3; i++) if (s.charAt(i) < '0' || s.charAt(i) > '7') return false;
         return true;
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import sdlc.util.Glob;
 import sdlc.util.Json;
@@ -45,14 +46,7 @@ public final class Config {
 
     static Config load(Path file) throws IOException {
         Map<String, Object> user = layer(file);
-        Map<String, Object> org = layer(file.resolveSibling("org.yml"));
-        try {
-            return fromLayers(org, user);
-        } catch (Invalid e) {
-            throw e;
-        } catch (IllegalArgumentException e) {
-            throw new Invalid(stackFile(user), 0, e.getMessage(), e.getMessage());
-        }
+        return checked(layer(file.resolveSibling("org.yml")), user);
     }
 
     // The rules file that names the stack: sdlc.yml when it does, else org.yml.
@@ -84,13 +78,35 @@ public final class Config {
         return fromLayers(new LinkedHashMap<>(), user);
     }
 
+    // Only the three built-in presets are shared. Never merge a project's rules into shared maps or lists.
+    private static final Map<String, Map<String, Object>> PRESETS = new ConcurrentHashMap<>();
+
+    private static Object copy(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> out = new LinkedHashMap<>();
+            map.forEach((key, item) -> out.put(key, copy(item)));
+            return out;
+        }
+        if (value instanceof List<?> list) {
+            List<Object> out = new ArrayList<>(list.size());
+            for (Object item : list) out.add(copy(item));
+            return out;
+        }
+        return value;
+    }
+
     static Config fromLayers(Map<String, Object> org, Map<String, Object> user) {
-        Map<String, Object> merged = asMap(Yaml.parse(Defaults.COMMON), "defaults");
         oneStack(user, ".agent/sdlc.yml");
         oneStack(org, ".agent/org.yml");
         Object st = named(user.get("stack")) ? user.get("stack") : org.get("stack");
         String stack = named(st) ? (String) st : "java-maven";
-        merge(merged, asMap(Yaml.parse(Defaults.preset(stack, stackFile(user))), "preset"));
+        String preset = Defaults.preset(stack, stackFile(user));
+        Map<String, Object> defaults = PRESETS.computeIfAbsent(preset, yaml -> {
+            Map<String, Object> base = asMap(Yaml.parse(Defaults.COMMON), "defaults");
+            merge(base, asMap(Yaml.parse(yaml), "preset"));
+            return base;
+        });
+        Map<String, Object> merged = asMap(copy(defaults), "defaults");
         merge(merged, org);
         merge(merged, user);
         // the stack shown and used is the one whose preset applies, not an empty stack: of sdlc.yml that left org.yml's
@@ -119,6 +135,10 @@ public final class Config {
     public static Config fromText(String orgYaml, String repoYaml) {
         Map<String, Object> user = layer(repoYaml, ".agent/sdlc.yml");
         Map<String, Object> org = orgYaml == null ? new LinkedHashMap<>() : layer(orgYaml, ".agent/org.yml");
+        return checked(org, user);
+    }
+
+    private static Config checked(Map<String, Object> org, Map<String, Object> user) {
         try {
             return fromLayers(org, user);
         } catch (Invalid e) {
@@ -159,12 +179,7 @@ public final class Config {
     }
 
     Object get(String path) {
-        Object cur = root;
-        for (String part : path.split("\\.")) {
-            if (!(cur instanceof Map<?, ?> m)) return null;
-            cur = m.get(part);
-        }
-        return cur;
+        return Json.at(root, path);
     }
 
     public String str(String path) {
