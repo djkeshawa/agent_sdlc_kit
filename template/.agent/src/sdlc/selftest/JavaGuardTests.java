@@ -230,7 +230,9 @@ final class JavaGuardTests {
             expect("an agent's marker is not taken away: " + strip, shell(strip), Decision.Kind.DENY);
         }
         for (String bare : List.of("env -i PATH=/usr/bin java .agent/Sdlc.java status", "exec -c bash", "systemd-run --user java .agent/Sdlc.java status", "unset $v",
-                "for v in $(compgen -e); do unset \"$v\"; done", "env -u \"$V\" sdlc status")) {
+                "for v in $(compgen -e); do unset \"$v\"; done", "env -u \"$V\" sdlc status",
+                "setpriv --reset-env sed '1e java .agent/Sdlc.java setup' AGENTS.md", "nohup setpriv --reset-env sed x AGENTS.md", "runuser -u me -- sed x", "pkexec sed x",
+                "bwrap --clearenv --bind / / sed x", "envdir /e sed x", "chpst -e /e sed x", "flatpak-spawn --host sed x")) {
             expect("a command without the environment asks: " + bare, shell(bare), Decision.Kind.ASK);
         }
         for (String plain : List.of("echo $CLAUDECODE", "git commit -m \"unset CLAUDECODE from docs\"", "grep -rn \"unset CLAUDECODE\" docs",

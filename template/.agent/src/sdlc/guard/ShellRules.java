@@ -166,6 +166,10 @@ public final class ShellRules {
     private static final Set<String> VAR_BUILTINS = Set.of("unset", "export", "declare", "typeset", "local", "readonly", "set", "setenv", "unsetenv");
     private static final Set<String> PS_ITEMS = Set.of("remove-item", "ri", "rm", "del", "erase", "rd", "rmdir", "clear-item", "cli", "set-item", "si", "rename-item",
             "rni", "ren", "move-item", "mi", "mv", "new-item", "ni", "copy-item", "cpi", "cp", "copy");
+    // programs that start a command with fresh variables (setpriv --reset-env, bwrap --clearenv, a service manager, another
+    // user's login), and the wrappers in front of which they still run
+    private static final Set<String> CLEAN_START = Set.of("systemd-run", "setpriv", "runuser", "pkexec", "bwrap", "envdir", "s6-envdir", "chpst", "machinectl",
+            "flatpak-spawn", "start-stop-daemon", "daemonize", "launchctl");
     private static final Pattern PS_DRIVE = Pattern.compile("(?i)^(\\$)?env:[\\\\/]?(" + MARKER.pattern() + ")(\\+?=.*)?$");
     private static final Pattern PS_SET = Pattern.compile("(?i)EnvironmentVariable\\s*\\(\\s*['\"](" + MARKER.pattern() + ")['\"]");
 
@@ -198,7 +202,7 @@ public final class ShellRules {
             if (program.equals("exec") && w.size() > start + 1 && w.get(start + 1).matches("-[a-zA-Z]*c[a-zA-Z]*")) result = result.strictest(noVariables("exec -c"));
             for (int i = start; i < w.size(); i++) {
                 String word = w.get(i), base = baseName(word).toLowerCase(Locale.ROOT);
-                if (base.equals("systemd-run") && (i == start || i == start + 1 && (program.equals("sudo") || program.equals("doas")))) result = result.strictest(noVariables("systemd-run"));
+                if (CLEAN_START.contains(base) && (i == start || WRAPPERS.contains(program) || program.equals("sudo") || program.equals("doas"))) result = result.strictest(noVariables(base));
                 if (base.equals("env") && (i == start || !w.get(i - 1).startsWith("-"))) {
                     Decision d = env(w.subList(i + 1, w.size()));
                     if (d.denied()) return d;

@@ -84,5 +84,5 @@
 # cmd and PowerShell run-time words, iex parameters and input, at -f values, the bare sdlc behind any program that does not only
 # name files, and what only names the tool: 5703 not as root, so the floor is 5700.
 # The tool refuses its commands for a person under a coding agent (AgentRun), the guard refuses taking the agent's variables
-# away, and the bare sdlc counts only where a program runs it: 5931 not as root, so the floor is 5928 (the marker rules read in the words of each command).
-5928
+# away, and the bare sdlc counts only where a program runs it: 5939 not as root, so the floor is 5936 (the marker rules read in the words of each command, launchers with fresh variables ask).
+5936
