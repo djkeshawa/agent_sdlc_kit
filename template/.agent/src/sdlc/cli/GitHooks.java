@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -109,14 +110,18 @@ public final class GitHooks {
         if (locks.entries().isEmpty()) return out;
         Set<String> added = new HashSet<>(staged), gone = new HashSet<>(deleted);
         // Read the index, never the working tree. Keep diagnostics in lock order.
-        Git.Blobs blobs = Git.blobs(locks.entries().keySet().stream().filter(p -> added.contains(p) && !gone.contains(p)).map(p -> ":" + p).toList());
+        List<String> tests = locks.entries().keySet().stream().filter(p -> added.contains(p) && !gone.contains(p)).toList();
+        Map<String, String> hashes = new HashMap<>();
+        Git.readFiles(Ctx.root, "", tests, (path, text) -> {
+            if (text != null) hashes.put(path, Locks.hashText(text));
+        });
         for (Locks.Entry e : locks.entries().values()) {
             String what = e.path() + " (" + e.story() + ")";
             if (gone.contains(e.path())) out.add(what + ": deleted");
             else if (added.contains(e.path())) {
-                String text = blobs.orShow(Ctx.root, ":" + e.path());
-                if (text == null) out.add(what + ": unreadable");
-                else if (!Locks.hashText(text).equals(e.hash())) out.add(what + ": changed");
+                String hash = hashes.get(e.path());
+                if (hash == null) out.add(what + ": unreadable");
+                else if (!hash.equals(e.hash())) out.add(what + ": changed");
             }
         }
         return out;

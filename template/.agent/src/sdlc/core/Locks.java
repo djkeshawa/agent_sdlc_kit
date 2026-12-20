@@ -138,16 +138,14 @@ public final class Locks {
             return out;
         }
         List<String> files = Stream.of(ls.out().split("\0")).filter(f -> f.endsWith(".json")).toList();
-        Git.Blobs blobs = Git.blobs(root, files.stream().map(f -> ref + ":" + f).toList());
-        for (String f : files) {
+        Git.readFiles(root, ref, files, (f, text) -> {
             try {
-                String text = blobs.orShow(root, ref + ":" + f);
                 if (text == null) throw new IllegalStateException("missing lock file " + f);
                 out.putAll(parse(text));
             } catch (RuntimeException e) {
                 damaged.add(f + " (lock file at " + ref + "): cannot be read");
             }
-        }
+        });
         return out;
     }
 

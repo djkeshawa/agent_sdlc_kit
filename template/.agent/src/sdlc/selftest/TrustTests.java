@@ -219,9 +219,15 @@ final class TrustTests {
             List<String> staged = List.of("test/B", "test/A"), deleted = List.of("test/C");
             check("locks: one index read keeps UTF-8, normalizes CRLF, ignores unstaged edits and reports in lock order",
                     GitHooks.stagedLockProblems(staged, deleted).equals(want) && commands.size() == 1 && commands.get(0).contains("--batch"));
+            // Each reply fits on its own, but both headers and bodies together exceed this limit.
+            commands.clear();
+            Proc.maxOutput = 96;
+            check("locks: an oversized read retries with smaller batches and keeps the same verdict",
+                    GitHooks.stagedLockProblems(staged, deleted).equals(want)
+                    && commands.size() == 3 && commands.stream().allMatch(c -> c.contains("--batch")));
             Proc.watch(null);
-            Proc.maxOutput = 64;
-            check("locks: the same staged changes are refused when the batch exceeds the process output limit",
+            Proc.maxOutput = 48;
+            check("locks: the same staged changes are refused when even one batch header and its file exceed the output limit",
                     GitHooks.stagedLockProblems(staged, deleted).equals(want));
             check("locks: a missing index entry cannot count as an unchanged test",
                     GitHooks.stagedLockProblems(List.of("test/C"), List.of()).equals(List.of("test/C (PROJ-9): unreadable")));

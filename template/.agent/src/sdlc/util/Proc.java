@@ -156,7 +156,12 @@ public record Proc(int code, String out, String err) {
     }
 
     public static Raw raw(Path dir, byte[] stdin, int timeoutSeconds, String... cmd) {
-        Ran r = launch(dir, java.util.Map.of(), stdin, timeoutSeconds, maxOutput, 0, null, null, cmd);
+        return raw(dir, stdin, timeoutSeconds, maxOutput, cmd);
+    }
+
+    // Bound a speculative read without changing the limit of any other command.
+    public static Raw raw(Path dir, byte[] stdin, int timeoutSeconds, int limit, String... cmd) {
+        Ran r = launch(dir, java.util.Map.of(), stdin, timeoutSeconds, Math.min(limit, maxOutput), 0, null, null, cmd);
         if (r.out() == null || r.error() != null) return new Raw(r.code(), new byte[0]);
         if (r.out().dropped() > 0) return new Raw(TOO_MUCH_OUTPUT, new byte[0]);
         return new Raw(r.code(), r.out().bytes());

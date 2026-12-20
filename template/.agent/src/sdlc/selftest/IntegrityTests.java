@@ -174,6 +174,10 @@ final class IntegrityTests {
         List<String> names = List.of(tree + "bytes", tree + "missing", tree + "src", tree + "empty", tree + "a\nb", tree + "next", tree + "next");
         check("git: a missing object, a tree, a line break in a name and non-UTF-8 content do not shift a later blob",
                 Git.blobs(names).texts().equals(Map.of(tree + "bytes", "\uFFFD\0\n", tree + "empty", "", tree + "next", "café\n")));
+        Proc.Raw small = Proc.raw(repo, null, 120, 5, "git", "show", tree + "next");
+        check("git: a limit on a single read counts bytes, drops the partial result and leaves other reads alone",
+                small.code() == Proc.TOO_MUCH_OUTPUT && small.out().length == 0
+                && Proc.raw(repo, null, 120, "git", "show", tree + "next").out().length == 6);
         int limit = Proc.maxOutput;
         try {
             Proc.maxOutput = 70;

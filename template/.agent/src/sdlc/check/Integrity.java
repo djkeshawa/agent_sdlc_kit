@@ -1409,7 +1409,7 @@ public final class Integrity {
             if (file.status().equals("D")) contents.put(after, null);
             else objects.add(after);
         }
-        contents.putAll(Git.blobs(objects).texts());
+        contents.putAll(Git.prefetch(objects));
     }
 
     private static Map<String, List<String>> capped(Map<String, List<String>> lines) {

@@ -469,7 +469,7 @@ final class PrReport {
             group.add(path);
             if (BuildTrees.regular(mode) && !path.startsWith(":") && path.indexOf(BuildTrees.NOT_UTF8) < 0) objects.add(head.id + ":" + path);
         });
-        Map<String, String> sources = Git.blobs(objects).texts();
+        Map<String, String> sources = Git.prefetch(objects);
         Map<String, FileRun> runs = new HashMap<>();
         for (String path : tests) runs.put(path, runOf(reports, path, head, owners, sources));
         return runs;

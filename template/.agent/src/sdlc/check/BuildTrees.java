@@ -119,7 +119,7 @@ final class BuildTrees {
                 String object = object(path);
                 if (object != null) objects.put(path, object);
             }
-            Map<String, String> blobs = Git.blobs(objects.values()).texts();
+            Map<String, String> blobs = Git.prefetch(objects.values());
             // A path can contain a newline, or the combined contents can exceed the output limit.
             objects.replaceAll((path, object) -> blobs.containsKey(object) ? blobs.get(object) : blob(object));
             return objects;
@@ -185,7 +185,7 @@ final class BuildTrees {
                 paths.add(path);
                 ids.add(entry.substring(entry.lastIndexOf(' ', tab) + 1, tab));
             }
-            Map<String, String> blobs = Git.blobs(ids).texts();
+            Map<String, String> blobs = Git.prefetch(ids);
             List<String> texts = new ArrayList<>(ids.size());
             for (String object : ids) {
                 String text = blobs.get(object);

@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,7 +50,7 @@ public final class Git {
     // Only complete blobs are returned. Callers that expect an object can retry an omitted name individually.
     public record Blobs(int code, Map<String, String> texts) {
         // Retry a missing result individually, including a name with a newline or a batch above the output limit.
-        public String orShow(Path root, String object) {
+        private String orShow(Path root, String object) {
             String text = texts.get(object);
             if (text != null) return text;
             Proc one = Proc.run(root, "git", "show", object);
@@ -59,16 +60,40 @@ public final class Git {
 
     private static final Pattern OBJECT = Pattern.compile("([0-9a-f]{40}|[0-9a-f]{64}) (blob|tree|commit|tag) ([0-9]{1,9})");
 
-    public static Blobs blobs(Collection<String> objects) {
-        return blobs(Ctx.root, objects);
+    // Optional reads need room for both the process buffers and the decoded strings. Upgrade requires a
+    // complete response and keeps the original process limit.
+    private static final int PREFETCH = (int) Math.min(8L << 20, Runtime.getRuntime().maxMemory() / 16);
+
+    public static Map<String, String> prefetch(Collection<String> objects) {
+        return blobs(Ctx.root, objects, PREFETCH).texts();
     }
 
-    static Blobs blobs(Path root, Collection<String> objects) {
+    public static Blobs blobs(Collection<String> objects) {
+        return blobs(Ctx.root, objects, Proc.maxOutput);
+    }
+
+    // Consume each group before reading the next. An empty ref selects the index.
+    public static void readFiles(Path root, String ref, List<String> files, BiConsumer<String, String> accept) {
+        int width = 1024;
+        for (int from = 0; from < files.size();) {
+            int size = Math.min(width, files.size() - from);
+            List<String> objects = files.subList(from, from + size).stream().map(f -> ref + ":" + f).toList();
+            Blobs part = blobs(root, objects, PREFETCH);
+            if (part.code() == Proc.TOO_MUCH_OUTPUT && size > 1) {
+                width = size / 2;
+                continue;
+            }
+            for (int i = 0; i < size; i++) accept.accept(files.get(from + i), part.orShow(root, objects.get(i)));
+            from += size;
+        }
+    }
+
+    private static Blobs blobs(Path root, Collection<String> objects, int limit) {
         Set<String> names = new LinkedHashSet<>();
         for (String name : objects) if (name.indexOf('\n') < 0) names.add(name);
         if (names.isEmpty()) return new Blobs(0, Map.of());
         byte[] input = (String.join("\n", names) + "\n").getBytes(StandardCharsets.UTF_8);
-        Proc.Raw batch = Proc.raw(root, input, 120, "git", "cat-file", "--batch");
+        Proc.Raw batch = Proc.raw(root, input, 120, limit, "git", "cat-file", "--batch");
         if (batch.code() != 0) return new Blobs(batch.code(), Map.of());
         byte[] bytes = batch.out();
         Map<String, String> texts = new HashMap<>();
