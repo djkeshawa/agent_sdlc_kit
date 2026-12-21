@@ -4538,6 +4538,17 @@ final class CheckTests {
             write(repo, path, was);
         }
 
+        write(repo, "checks/judged.t", JUDGED + "Same::extra: pass\n");
+        write(repo, "checks/kept.t", KEPT + "Same::extra: needs fixed\n");
+        Check.mute(java.util.Set.of("new tests"));
+        String twins = report(Map.of("selftest-runner", "true", "runs", "2"));
+        Check.mute(java.util.Set.of());
+        check("every difference: judging a test in one file leaves its namesake in another file to be explained",
+                of(twins, "checks/judged.t").contains(NO_RULE + ": extra (as it was: not reported; after the change: passed)")
+                && of(twins, "checks/kept.t").contains("extra") && !of(twins, "checks/kept.t").contains(NO_RULE));
+        write(repo, "checks/judged.t", JUDGED);
+        write(repo, "checks/kept.t", KEPT);
+
         Map<String, String> quiet = new java.util.LinkedHashMap<>();
         quiet.put("checks/broken.t", MENDED);
         quiet.put("checks/named.t", NAMED.replace("refund: pass\ngoes: pass\n", "goes: pass\nrefund: pass\n"));
