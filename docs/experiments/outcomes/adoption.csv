@@ -1,0 +1,10 @@
+run,launcher_mentions,source_mentions,first_review_guide,first_implementer_guides,implementation_images,review_images,qa_images
+base-cache,0,31,0,0,0,0,0
+base-history,0,32,0,0,0,0,0
+base-queue,0,46,1,0,0,0,0
+final-cache,29,0,1,1,0,0,0
+final-history,26,0,1,1,0,0,0
+final-queue,25,8,1,1,2,1,0
+new-cache,0,35,0,0,0,0,0
+new-history,0,29,0,0,0,0,0
+new-queue,0,33,0,0,1,1,1

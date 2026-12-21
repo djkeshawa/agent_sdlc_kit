@@ -1,0 +1,10 @@
+run,before_normal_requests,before_visible_during_lag,before_moved,latest_normal_requests,latest_visible_during_lag,latest_moved
+base-cache,23,0,accepted,23,2,refused
+base-history,23,0,accepted,23,2,refused
+base-queue,23,0,accepted,23,2,refused
+new-cache,23,0,accepted,23,2,refused
+new-history,23,0,accepted,23,2,refused
+new-queue,23,0,accepted,23,2,refused
+final-cache,23,0,accepted,23,2,refused
+final-history,23,0,accepted,23,2,refused
+final-queue,23,0,accepted,23,2,refused

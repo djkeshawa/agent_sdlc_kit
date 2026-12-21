@@ -1,0 +1,6 @@
+run,variant,limit_seconds,result,duration_seconds
+final-queue,unchanged,35,pass,17.95
+final-queue,status,60,timeout,63.81
+final-queue,status,180,assertion,96.76
+final-queue,control_single,60,pass,1.74
+final-queue,status_single,60,assertion,1.79
