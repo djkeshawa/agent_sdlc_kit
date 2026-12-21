@@ -101,7 +101,7 @@ public final class DiffRules {
     }
 
     // Compile once per scan, on first use. A rule after a match need not be valid or even reached.
-    private static Predicate<String> disabled(Config config) {
+    static Predicate<String> disabled(Config config) {
         List<String> rules = config.list("tests.disabledPatterns");
         Map<String, Matcher> matchers = new HashMap<>();
         return text -> {

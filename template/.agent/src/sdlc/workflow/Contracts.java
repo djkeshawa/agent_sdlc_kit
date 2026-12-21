@@ -280,10 +280,10 @@ public final class Contracts {
     public record Policy(List<String> passes, List<String> fails, List<String> warns) {}
 
     public static Policy prPolicy(String story, String base, List<String> changed) {
-        return prPolicy(story, base, mergeBase(base), changed);
+        return prPolicy(story, base, mergeBase(base), changed, null);
     }
 
-    static Policy prPolicy(String story, String base, String from, List<String> changed) {
+    static Policy prPolicy(String story, String base, String from, List<String> changed, List<String> deleted) {
         List<String> passes = new ArrayList<>(), fails = new ArrayList<>(), warns = new ArrayList<>();
         Map<String, String> fileToApi = new LinkedHashMap<>();
         String catalogFile = sdlc.core.Ctx.root.relativize(Catalog.file()).toString().replace('\\', '/');
@@ -296,9 +296,8 @@ public final class Contracts {
         }
         apiFiles(Catalog.load(), fileToApi);
         if (fileToApi.isEmpty()) return new Policy(passes, fails, warns);
-        List<String> touched = changed.stream().filter(fileToApi::containsKey).toList();
-        List<String> deleted = sdlc.core.Git.changed("--diff-filter=D", base + "...HEAD");
-        List<String> all = new ArrayList<>(touched);
+        if (deleted == null) deleted = sdlc.core.Git.changed("--diff-filter=D", base + "...HEAD");
+        List<String> all = new ArrayList<>(changed.stream().filter(fileToApi::containsKey).toList());
         for (String d : deleted) if (fileToApi.containsKey(d) && !all.contains(d)) all.add(d);
         if (all.isEmpty()) return new Policy(passes, fails, warns);
         String allowanceRel = "docs/agent/contracts/" + story + ".json";

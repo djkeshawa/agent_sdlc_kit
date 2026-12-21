@@ -16,6 +16,7 @@ import java.util.Map;
 import sdlc.cli.GitHooks;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Locks;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
@@ -208,6 +209,8 @@ final class TrustTests {
             check("locks: the branch point and an identical base tip share one lock read",
                     policy.fails().isEmpty() && commands.stream().filter(c -> c.contains("cat-file")).count() == 1
                     && commands.stream().filter(c -> c.contains("merge-base")).count() == 1);
+            check("trust: one diff for the paths and a separate patch for the lines",
+                    commands.stream().filter(c -> c.contains("diff")).count() == 2);
             write(repo, "test/A", "changed\n");
             write(repo, "test/B", "caf\u00e9\r\n");
             Files.delete(repo.resolve("test/C"));
@@ -226,6 +229,12 @@ final class TrustTests {
                     GitHooks.stagedLockProblems(staged, deleted).equals(want)
                     && commands.size() == 3 && commands.stream().allMatch(c -> c.contains("--batch")));
             Proc.watch(null);
+            Proc.maxOutput = limit;
+            Git.Changes paths = Git.changes("--cached");
+            Proc.maxOutput = 7 * paths.all().size(); // Each test/X and its NUL, without room for the statuses.
+            check("trust: if only the paths fit, the separate Git filters give the same changes",
+                    paths.deleted().equals(deleted) && paths.edited().contains("test/A") && paths.remaining().equals(paths.edited())
+                    && paths.equals(Git.changes("--cached")));
             Proc.maxOutput = 48;
             check("locks: the same staged changes are refused when even one batch header and its file exceed the output limit",
                     GitHooks.stagedLockProblems(staged, deleted).equals(want));

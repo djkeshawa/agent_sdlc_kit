@@ -22,7 +22,17 @@ public final class Locks {
 
     public static final String DIR = "docs/test-locks";
 
-    public record Entry(String path, String hash, String story) {}
+    public record Entry(String path, String hash, String story) {
+        // An absent file and one we could not read need different diagnostics.
+        public String workingHash(Path root) {
+            Path file = root.resolve(path);
+            try {
+                return Files.isRegularFile(file) ? Locks.hash(Files.readAllBytes(file)) : "";
+            } catch (IOException e) {
+                return null;
+            }
+        }
+    }
 
     // Keep entries and parse errors together. Each check reads a single, consistent view of the lock files.
     public record Snapshot(Map<String, Entry> entries, List<String> damaged) {
@@ -34,13 +44,9 @@ public final class Locks {
         public List<String> broken(Path root) {
             List<String> out = new ArrayList<>(damaged);
             for (Entry e : entries.values()) {
-                Path f = root.resolve(e.path());
-                try {
-                    if (!Files.isRegularFile(f)) out.add(e.path() + " (" + e.story() + "): deleted");
-                    else if (!hash(Files.readAllBytes(f)).equals(e.hash())) out.add(e.path() + " (" + e.story() + "): changed");
-                } catch (IOException ex) {
-                    out.add(e.path() + " (" + e.story() + "): unreadable");
-                }
+                String content = e.workingHash(root);
+                if (content == null || content.isEmpty() || !content.equals(e.hash())) out.add(e.path() + " (" + e.story() + "): "
+                        + (content == null ? "unreadable" : content.isEmpty() ? "deleted" : "changed"));
             }
             return out;
         }

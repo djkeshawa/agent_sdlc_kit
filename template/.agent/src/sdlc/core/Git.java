@@ -221,20 +221,41 @@ public final class Git {
         return sdlc.util.GitQuote.names(Proc.raw(Ctx.root, null, 120, cmd).out());
     }
 
+    // Keep the order of each diff. A type change is neither a normal edit nor a deletion.
+    public record Changes(List<String> edited, List<String> all, List<String> remaining, List<String> deleted) {}
+
+    public static Changes changes(String range) {
+        Proc p = Proc.run(Ctx.root, "git", "diff", "--name-status", "-z", "--no-renames", range);
+        // The names alone may fit under the output limit even where the statuses did not.
+        if (!p.ok()) return new Changes(changed("--diff-filter=ACMR", range), changed(range),
+                changed("--diff-filter=d", range), changed("--diff-filter=D", range));
+        List<String> all = new ArrayList<>(), edited = new ArrayList<>(), remaining = new ArrayList<>(), deleted = new ArrayList<>();
+        String[] fields = p.out().split("\0");
+        for (int i = 0; i + 1 < fields.length; i += 2) {
+            String path = fields[i + 1];
+            char status = fields[i].charAt(0);
+            all.add(path);
+            (status == 'D' ? deleted : remaining).add(path);
+            if ("ACMR".indexOf(status) >= 0) edited.add(path);
+        }
+        return new Changes(edited, all, remaining, deleted);
+    }
+
     public static List<String> changed(String... diffArgs) {
-        List<String> cmd = new ArrayList<>(List.of("git", "diff", "--name-only", "-z", "--no-renames"));
-        cmd.addAll(List.of(diffArgs));
-        Proc p = Proc.run(Ctx.root, cmd.toArray(new String[0]));
-        if (!p.ok()) throw new UsageException("git diff failed (" + p.err().strip() + ")");
+        String names = diff(List.of("git", "diff", "--name-only", "-z", "--no-renames"), diffArgs);
         List<String> out = new ArrayList<>();
-        for (String s : p.out().split("\0")) if (!s.isEmpty()) out.add(s);
+        for (String s : names.split("\0")) if (!s.isEmpty()) out.add(s);
         return out;
     }
 
     // --text, --no-ext-diff, --no-textconv: a pull request's .gitattributes must not hide its lines.
     public static String patch(String... diffArgs) {
-        List<String> cmd = new ArrayList<>(List.of("git", "-c", "core.quotePath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames"));
-        cmd.addAll(List.of(diffArgs));
+        return diff(List.of("git", "-c", "core.quotePath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames"), diffArgs);
+    }
+
+    private static String diff(List<String> prefix, String[] args) {
+        List<String> cmd = new ArrayList<>(prefix);
+        cmd.addAll(List.of(args));
         Proc p = Proc.run(Ctx.root, cmd.toArray(new String[0]));
         if (!p.ok()) throw new UsageException("git diff failed (" + p.err().strip() + ")");
         return p.out();

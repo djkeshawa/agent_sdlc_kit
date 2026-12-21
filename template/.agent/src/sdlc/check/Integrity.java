@@ -1435,6 +1435,11 @@ public final class Integrity {
         return path -> isTestFile(path) || configured.test(path);
     }
 
+    public static Predicate<String> configuredSwitch() {
+        Predicate<String> matches = DiffRules.disabled(Ctx.cfg);
+        return line -> matches.test(withoutBuiltInSwitches(line));
+    }
+
     private void switchedOff() {
         for (String path : change.paths("AM")) {
             if (!testFile.test(path)) continue;
@@ -1448,9 +1453,10 @@ public final class Integrity {
                         + " characters and " + (unread == 1 ? "was" : "were") + " not read for switches; the run of the file judges its tests");
             }
         }
+        Predicate<String> configured = configuredSwitch();
         for (String hit : DiffRules.disabledTests(Ctx.cfg, added)) {
-            if (!seen(hitLine(hit), l -> DiffRules.containsDisabled(Ctx.cfg, withoutBuiltInSwitches(l)))) continue;
-            switchedOff(hitPath(hit), hitLine(hit));
+            String line = hitLine(hit);
+            if (seen(line, configured)) switchedOff(hitPath(hit), line);
         }
     }
 
