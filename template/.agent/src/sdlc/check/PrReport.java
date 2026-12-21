@@ -426,106 +426,136 @@ final class PrReport {
     // Several scenarios may name one file. Read each JVM source once, without following links, then
     // select the individual cases from its run. A report may use a suffix shared by other projects.
     private static Map<String, TestRun> runs(Set<String> tests, Reports reports, BuildTrees.Tree head) {
-        Map<String, List<String>> owners = new HashMap<>();
-        for (String path : tests) if (JVM.matcher(path).matches()) owners.computeIfAbsent(simple(path), k -> new ArrayList<>());
-        List<String> objects = new ArrayList<>();
-        if (!owners.isEmpty()) head.modes.forEach((path, mode) -> {
-            if (mode.equals("040000") || !JVM.matcher(path).matches()) return;
-            List<String> group = owners.get(simple(path));
-            if (group == null) return;
-            group.add(path);
-            if (BuildTrees.regular(mode) && !path.startsWith(":") && path.indexOf(BuildTrees.NOT_UTF8) < 0) objects.add(head.id + ":" + path);
-        });
-        Map<String, String> sources = Git.prefetch(objects);
+        ReportIndex index = new ReportIndex(tests, reports, head);
         Map<String, TestRun> runs = new HashMap<>();
-        var suites = new JUnitXml.Suites(reports.cases(), !owners.isEmpty() && tests.size() > 1);
-        for (String path : tests) runs.put(path, new TestRun(named(path), runOf(suites, path, head, owners, sources)));
+        for (String path : tests) runs.put(path, new TestRun(named(path), index.runOf(path)));
         return runs;
     }
 
-    // The reported cases of one test file. A JVM file's are those of its class, named by its package line and its file name, and of the classes nested
-    // in it; they count only where no other file of the pull request may declare that class, as a report does not say which module a class is of.
-    // Any other file's are those whose suite is its path, or else the end of its path that names it inside its own project, as Vitest reports
-    // a file from the folder of its project; such an end counts only where no other file of the pull request ends so, as the reports of two projects
-    // cannot be told apart.
-    private static FileRun runOf(JUnitXml.Suites reported, String path, BuildTrees.Tree head, Map<String, List<String>> owners, Map<String, String> sources) {
-        List<JUnitXml.Case> mine;
-        String retries = null;
-        MandateVerdict.Entry at = head.inspected(path);
-        if (at != null && !at.file()) return FileRun.failed("is " + at.kind() + " in the pull request, not a file, so no report is its");
-        if (JVM.matcher(path).matches()) {
-            String text = sources.get(head.id + ":" + path);
-            String cls = jvmClass(text == null ? Trusted.read(head.id, path) : text, simple(path), false);
-            if (cls == null) return FileRun.failed("is not in the pull request, so no report is its");
-            mine = reported.ofClass(cls, false).toList();
-            String shared = mine.isEmpty() ? null : sharedClass(head.id, path, cls, owners.get(simple(path)), sources);
-            if (shared != null) return FileRun.failed("is reported as " + code(cls) + ", a class name that " + shared + ": whose result it is cannot be told");
-        } else {
-            retries = "a JUnit report does not say whether a test passed only when it was run again";
-            if (!head.modes.containsKey(path)) return FileRun.failed("is not in the pull request, so no report is its");
-            mine = reported.cases.stream().filter(c -> path.equals(slashes(c.suite()))).toList();
-            if (mine.isEmpty()) {
-                List<JUnitXml.Case> ends = reported.cases.stream().filter(c -> !c.suite().isEmpty() && path.endsWith("/" + slashes(c.suite()))).toList();
-                Set<String> suites = new java.util.TreeSet<>();
-                for (JUnitXml.Case c : ends) suites.add(slashes(c.suite()));
-                for (String suite : suites) {
-                    long count = head.modes.entrySet().stream().filter(e -> !e.getValue().equals("040000"))
-                            .filter(e -> e.getKey().equals(suite) || e.getKey().endsWith("/" + suite)).count();
-                    if (count > 1) {
-                        return FileRun.failed("is reported as " + code(suite) + " only, a name that " + count
+    private static final class ReportIndex {
+        private final BuildTrees.Tree head;
+        private final JUnitXml.Suites reported;
+        private final Map<String, List<String>> owners = new HashMap<>();
+        private final Map<String, String> sources;
+        private final Map<String, String> classes = new HashMap<>();
+        private final Map<String, List<JUnitXml.Case>> paths = new HashMap<>();
+        private final Map<String, List<String>> files = new HashMap<>();
+
+        ReportIndex(Set<String> tests, Reports reports, BuildTrees.Tree head) {
+            this.head = head;
+            Set<String> scripts = new java.util.HashSet<>();
+            for (String path : tests) {
+                if (JVM.matcher(path).matches()) owners.computeIfAbsent(simple(path), k -> new ArrayList<>());
+                else if (head.modes.containsKey(path)) scripts.add(fileName(path));
+            }
+            if (!scripts.isEmpty()) for (JUnitXml.Case c : reports.cases()) {
+                String suite = c.suite().replace('\\', '/');
+                if (scripts.contains(fileName(suite))) paths.computeIfAbsent(suite, k -> new ArrayList<>()).add(c);
+            }
+            // Only project-relative matches need a tree scan. A single test can count its matches directly.
+            if (tests.size() > 1 && !paths.isEmpty()) for (String path : tests) {
+                if (scripts.contains(fileName(path)) && head.modes.containsKey(path) && !paths.containsKey(path) && !suffixes(path).isEmpty())
+                    files.computeIfAbsent(fileName(path), k -> new ArrayList<>());
+            }
+            List<String> objects = new ArrayList<>();
+            if (!owners.isEmpty() || !files.isEmpty()) head.modes.forEach((path, mode) -> {
+                if (mode.equals("040000")) return;
+                List<String> candidates = files.isEmpty() ? null : files.get(fileName(path));
+                if (candidates != null) candidates.add(path);
+                if (owners.isEmpty() || !JVM.matcher(path).matches()) return;
+                List<String> group = owners.get(simple(path));
+                if (group == null) return;
+                group.add(path);
+                if (BuildTrees.regular(mode) && !path.startsWith(":") && path.indexOf(BuildTrees.NOT_UTF8) < 0) objects.add(head.id + ":" + path);
+            });
+            sources = Git.prefetch(objects);
+            reported = new JUnitXml.Suites(reports.cases(), !owners.isEmpty() && tests.size() > 1);
+        }
+
+        // A JVM class requires an unambiguous owner. A script can be reported by its full path or by a unique suffix.
+        FileRun runOf(String path) {
+            List<JUnitXml.Case> mine;
+            String retries = null;
+            MandateVerdict.Entry at = head.inspected(path);
+            if (at != null && !at.file()) return FileRun.failed("is " + at.kind() + " in the pull request, not a file, so no report is its");
+            if (JVM.matcher(path).matches()) {
+                String cls = jvmClass(path, false);
+                if (cls == null) return FileRun.failed("is not in the pull request, so no report is its");
+                mine = reported.ofClass(cls, false).toList();
+                String shared = mine.isEmpty() ? null : sharedClass(path, cls);
+                if (shared != null) return FileRun.failed("is reported as " + code(cls) + ", a class name that " + shared + ": whose result it is cannot be told");
+            } else {
+                retries = "a JUnit report does not say whether a test passed only when it was run again";
+                if (!head.modes.containsKey(path)) return FileRun.failed("is not in the pull request, so no report is its");
+                mine = paths.get(path);
+                if (mine == null) {
+                    Set<String> suites = suffixes(path);
+                    for (String suite : suites) {
+                        String suffix = "/" + suite;
+                        var candidates = files.isEmpty() ? head.modes.keySet() : files.get(fileName(path));
+                        long count = candidates.stream().filter(f -> f.equals(suite) || f.endsWith(suffix)).filter(f -> !head.modes.get(f).equals("040000")).count();
+                        if (count > 1) return FileRun.failed("is reported as " + code(suite) + " only, a name that " + count
                                 + " files of the pull request end with: whose result it is cannot be told");
                     }
+                    // A file may be named under several roots. Keep interleaved cases in report order.
+                    mine = suites.isEmpty() ? List.of() : suites.size() == 1 ? paths.get(suites.iterator().next())
+                            : reported.cases.stream().filter(c -> suites.contains(c.suite().replace('\\', '/'))).toList();
                 }
-                mine = ends;
             }
+            if (mine.isEmpty()) return FileRun.failed("is not in the test reports");
+            return FileRun.reported(mine, retries);
         }
-        if (mine.isEmpty()) return FileRun.failed("is not in the test reports");
-        return FileRun.reported(mine, retries);
+
+        private Set<String> suffixes(String path) {
+            Set<String> out = new java.util.TreeSet<>();
+            for (int i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+                String suite = path.substring(i + 1);
+                if (!suite.isEmpty() && paths.containsKey(suite)) out.add(suite);
+            }
+            return out;
+        }
+
+        // A file with the same name and an unreadable package line might own the reported class.
+        private String sharedClass(String path, String cls) {
+            int same = 1, unread = 0;
+            for (String f : owners.get(simple(path))) {
+                if (f.equals(path)) continue;
+                if (!classes.containsKey(f)) classes.put(f, jvmClass(f, true));
+                String other = classes.get(f);
+                if (other == null) unread++;
+                else if (other.equals(cls)) same++;
+            }
+            if (same + unread == 1) return null;
+            return (same + unread) + " files of the pull request " + (unread == 0 ? "have" : "may have, as the package line of " + unread + " of them cannot be read");
+        }
+
+        // A competing file need not be a test. An unfamiliar package declaration cannot rule it out.
+        private String jvmClass(String path, boolean other) {
+            String text = sources.get(head.id + ":" + path);
+            if (text == null && other) {
+                MandateVerdict.Entry entry = MandateVerdict.entryAt(head.id, path);
+                if (entry == null || !entry.file()) return null;
+                Proc blob = Proc.run(Ctx.root, "git", "cat-file", "blob", entry.id());
+                if (!blob.ok()) return null;
+                text = blob.out();
+            } else if (text == null) text = Trusted.read(head.id, path);
+            if (text == null) return null;
+            for (String line : text.split("\\R")) {
+                Matcher m = PACKAGE.matcher(line);
+                if (m.matches()) return m.group(1) + "." + simple(path);
+                if (other && PACKAGE_WORD.matcher(line).matches()) return null;
+            }
+            return simple(path);
+        }
     }
 
-    private static String slashes(String suite) {
-        return suite.replace('\\', '/');
-    }
-
-    // For another possible owner, an unfamiliar package declaration cannot rule it out.
-    private static String jvmClass(String text, String simple, boolean other) {
-        if (text == null) return null;
-        for (String line : text.split("\\R")) {
-            Matcher m = PACKAGE.matcher(line);
-            if (m.matches()) return m.group(1) + "." + simple;
-            if (other && PACKAGE_WORD.matcher(line).matches()) return null;
-        }
-        return simple;
+    private static String fileName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
     }
 
     private static String simple(String path) {
-        String file = path.substring(path.lastIndexOf('/') + 1);
+        String file = fileName(path);
         return file.substring(0, file.lastIndexOf('.'));
-    }
-
-    // How many files of the pull request have the class name of a JVM test file, it among them, said for the report; null where it alone has it.
-    // Only other JVM files of its file name are read. One whose package line cannot be read may have it, and is counted so.
-    private static String sharedClass(String head, String path, String cls, List<String> owners, Map<String, String> sources) {
-        String simple = simple(path);
-        int same = 1, unread = 0;
-        for (String f : owners) {
-            if (f.equals(path)) continue;
-            String text = sources.get(head + ":" + f);
-            String other = text == null ? declaredClass(head, f, simple) : jvmClass(text, simple, true);
-            if (other == null) unread++;
-            else if (other.equals(cls)) same++;
-        }
-        if (same + unread == 1) return null;
-        return (same + unread) + " files of the pull request " + (unread == 0 ? "have" : "may have, as the package line of " + unread + " of them cannot be read");
-    }
-
-    // The class another file declares; null where its package line cannot be read: it is not a plain file (a link builds from another file), or a
-    // line starts with the word package in a form the pattern does not read.
-    private static String declaredClass(String head, String path, String simple) {
-        MandateVerdict.Entry entry = MandateVerdict.entryAt(head, path);
-        if (entry == null || !entry.file()) return null;
-        Proc text = Proc.run(Ctx.root, "git", "cat-file", "blob", entry.id());
-        return text.ok() ? jvmClass(text.out(), simple, true) : null;
     }
 
     // A path inside the checkout may not pass through a link below its root, nor go up with "..": the pull request made those folders. Outside

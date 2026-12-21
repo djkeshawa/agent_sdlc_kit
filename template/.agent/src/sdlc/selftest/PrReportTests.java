@@ -878,12 +878,20 @@ final class PrReportTests {
                 + "</testcase></testsuite></testsuites>";
         String b = "<testsuites><testsuite name=\"src/index.test.ts\"><testcase classname=\"src/index.test.ts\" name=\"keeps\"/></testsuite>"
                 + "<testsuite name=\"src/sum.test.ts\"><testcase classname=\"src/sum.test.ts\" name=\"sum\"/></testsuite></testsuites>";
-        String r = withReports(Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: vi"), reports, Map.of("a.xml", a, "b.xml", b));
+        Map<String, String> env = Map.of("GITHUB_BASE_REF", "main", "SDLC_PR_BODY", "Mandate: vi");
+        String r = withReports(env, reports, Map.of("a.xml", a, "b.xml", b));
         check("pr report: a Vitest file whose reported name two files of the pull request end with gets no result, neither of them",
                 code == 0 && r.contains("- **unknown** what must stay true passes before and after: 0 of 1") && r.contains("is reported as `src/index.test.ts` only, a name that 2 files")
                         && !r.contains("expected 1 to be 2"));
         check("pr report: a reported name only one file ends with is that file's",
                 r.contains("`packages/b/src/sum.test.ts#sum` passed, but a JUnit report does not say whether a test passed only when it was run again"));
+        String mixed = withReports(env, reports, Map.of("a.xml", a, "b.xml", b,
+                "full.xml", xml("packages\\b\\src\\index.test.ts", "keeps", ""),
+                "other-root.xml", xml("sum.test.ts", "sum", "<failure message=\"another root\"/>")));
+        check("pr report: the full Windows path takes precedence over a shared project-relative name",
+                code == 0 && mixed.contains("`packages/b/src/index.test.ts`: passed, but a JUnit report") && !mixed.contains("expected 1 to be 2"));
+        check("pr report: two matching project roots still leave a duplicate script case ambiguous",
+                mixed.contains("`packages/b/src/sum.test.ts#sum`") && mixed.contains("or more than one test has that name") && !mixed.contains("another root"));
         git(repo, "switch", "-q", "fix");
     }
 
