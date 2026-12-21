@@ -118,19 +118,15 @@ public final class Lanes {
         Catalog c = Catalog.load();
         Map<String, Object> apis = new java.util.LinkedHashMap<>();
         Catalog.Component self = c.self();
-        if (self != null && !lane.equals("patch")) {
-            for (String api : self.providesApis()) {
-                Catalog.Api a = c.apis.get(api);
-                if (a == null || a.definition().isBlank()) continue;
-                if (lane.equals("component")) {
-                    apis.put(api, Store.map("file", a.definition(), "add", List.of("*"), "remove", List.of(), "breaking", false));
-                } else if (f.solution() != null) {
-                    if (f.solution().allowedAdds(api).isEmpty() && f.solution().allowedRemoves(api).isEmpty()) continue;
-                    apis.put(api, Store.map("file", a.definition(), "add", new ArrayList<>(f.solution().allowedAdds(api)),
-                            "remove", new ArrayList<>(f.solution().allowedRemoves(api)), "breaking", f.solution().breakingAllowed(api)));
-                }
+        if (!lane.equals("patch")) c.contracts((file, api) -> {
+            if (lane.equals("component")) apis.put(api, Store.map("file", file, "add", List.of("*"), "remove", List.of(), "breaking", false));
+            else if (f.solution() != null) {
+                var add = f.solution().allowedAdds(api);
+                var remove = f.solution().allowedRemoves(api);
+                if (!add.isEmpty() || !remove.isEmpty()) apis.put(api, Store.map("file", file, "add", new ArrayList<>(add),
+                        "remove", new ArrayList<>(remove), "breaking", f.solution().breakingAllowed(api)));
             }
-        }
+        });
         Map<String, Object> out = Store.map("story", story, "lane", lane, "operations", Contracts.EXACT, "apis", apis);
         if (f.solution() != null && self != null && f.solution().components.containsKey(self.name())) out.put("solutionSlice", f.solution().sliceHash(self.name()));
         return out;

@@ -4,9 +4,13 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,18 +25,32 @@ import sdlc.core.Ctx;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Fs;
 import sdlc.util.Glob;
 import sdlc.util.Json;
 import sdlc.util.Yaml;
 
 public final class CatalogScan {
-    private CatalogScan() {}
+    // A scan owns its parsed operation names. The next command rereads the files, including failed reads.
+    private final Catalog catalog;
+    private final Map<Path, List<String>> operations = new HashMap<>();
+    private final Map<String, String[]> paths = new HashMap<>();
+
+    CatalogScan(Catalog catalog) {
+        this.catalog = catalog;
+    }
+
+    List<String> operations(Catalog.Api api) {
+        return operations.computeIfAbsent(api.localCopy(), Contracts::operations);
+    }
 
     public record Edge(String component, String kind, String target, String file, int line) {}
 
     private static final Set<String> SKIP = Set.of(".git", "node_modules", "target", "build", "dist", ".sdlc", ".agent", ".gradle", ".idea", "coverage", ".next", "out");
     private static final Set<String> CODE = Set.of("java", "kt", "groovy", "scala", "js", "jsx", "ts", "tsx", "mjs", "cjs");
 
+    private static final Pattern CONFIG = Pattern.compile("application[^/]*\\.(ya?ml|properties)");
+    private static final Pattern CONFIG_PATH = Pattern.compile("(.*/)?" + CONFIG);
     private static final Pattern FEIGN = Pattern.compile("@FeignClient\\s*\\(([^)]*)\\)");
     private static final Pattern ATTR = Pattern.compile("(\\w+)\\s*=\\s*\"([^\"]*)\"");
     private static final Pattern MAPPING = Pattern.compile("@(Get|Post|Put|Delete|Patch|Request)Mapping\\s*\\(([^)]*)\\)");
@@ -49,40 +67,45 @@ public final class CatalogScan {
     private static final Pattern RABBIT_LISTENER = Pattern.compile("@RabbitListener\\s*\\([^)]*queues\\s*=\\s*\\{?\\s*\"([^\"]+)\"");
     private static final Pattern JS_SUBSCRIBE = Pattern.compile("subscribe\\s*\\(\\s*\\{[^}]*?topics?\\s*:\\s*\\[?\\s*['\"`]([^'\"`]+)['\"`]");
     private static final Pattern JS_SEND = Pattern.compile("\\.send\\s*\\(\\s*\\{[^}]*?topic\\s*:\\s*['\"`]([^'\"`]+)['\"`]");
+    private static final Pattern JS_BASE = Pattern.compile("^\\$\\{[^}]+\\}"), JS_VARIABLE = Pattern.compile("\\$\\{[^}]+\\}");
     private static final Pattern JS_HTTP = Pattern.compile("\\b(axios|http|client|api)\\s*\\.\\s*(get|post|put|delete|patch)\\s*\\(\\s*['\"`]([^'\"`]+)['\"`]");
     private static final Pattern JS_FETCH = Pattern.compile("\\bfetch\\s*\\(\\s*['\"`]([^'\"`]+)['\"`]\\s*(,\\s*\\{[^}]*method\\s*:\\s*['\"`](\\w+)['\"`])?");
     private static final Pattern URL_VALUE = Pattern.compile("https?://([A-Za-z0-9._-]+)");
 
     public static int run(boolean write) throws IOException {
         Catalog c = Catalog.load();
-        String self = Catalog.selfName();
+        String self = c.name();
+        CatalogScan scan = new CatalogScan(c);
         if (self.isBlank()) throw new UsageException("no component name: add catalog-info.yaml (or project.name in .agent/sdlc.yml)");
         List<String> problems = new ArrayList<>();
-        List<Edge> edges = scan(Ctx.root, self, c, problems);
+        List<Edge> edges = scan.scan(Ctx.root, self, problems);
         Map<String, Object> doc = Store.map("component", self, "edges", edges.stream().map(e -> Store.map("kind", e.kind(), "target", e.target(), "file", e.file(), "line", e.line())).toList());
         Store.write(Catalog.dir().resolve("edges").resolve(self + ".json"), doc);
         if (write) Store.write(Ctx.root.resolve(Catalog.EDGES_FILE), doc);
         for (Edge e : edges) {
-            String by = e.kind().equals("provides") ? self : provider(c, e.target());
+            String by = e.kind().equals("provides") ? self : scan.provider(e.target());
             System.out.printf("%-9s %-50s %-18s %s:%d%n", e.kind(), e.target(), by == null ? "?" : by, e.file(), e.line());
         }
-        List<String> undeclared = undeclared(c, edges);
-        undeclared.forEach(u -> System.out.println("WARN  " + u));
+        scan.undeclared(edges).forEach(u -> System.out.println("WARN  " + u));
         problems.forEach(p -> System.out.println("WARN  " + sdlc.util.SafeOut.clean(p)));
         System.out.println(edges.size() + " edge(s) for " + self + (write ? "; saved to " + Catalog.EDGES_FILE + " (commit it, so other repositories' catalog sync sees them)" : ""));
         return 0;
     }
 
     public static List<String> undeclared(Catalog c, List<Edge> edges) {
+        return new CatalogScan(c).undeclared(edges);
+    }
+
+    private List<String> undeclared(List<Edge> edges) {
         List<String> out = new ArrayList<>();
-        Catalog.Component self = c.self();
+        Catalog.Component self = catalog.self();
         if (self == null) return out;
         Set<String> seen = new LinkedHashSet<>();
         for (Edge e : edges) {
             if (e.kind().equals("provides") || e.kind().equals("produces")) continue;
-            String by = provider(c, e.target());
+            String by = provider(e.target());
             if (by == null || by.equals(self.name()) || !seen.add(by)) continue;
-            Catalog.Component p = c.components.get(by);
+            Catalog.Component p = catalog.components.get(by);
             boolean declared = self.dependsOn().contains(by) || p != null && p.providesApis().stream().anyMatch(self.consumesApis()::contains);
             if (!declared) out.add(self.name() + " uses " + by + " (" + e.target() + " at " + e.file() + ":" + e.line() + ") but catalog-info.yaml declares neither consumesApis of it nor dependsOn: " + by);
         }
@@ -90,26 +113,32 @@ public final class CatalogScan {
     }
 
     public static String provider(Catalog c, String target) {
+        return new CatalogScan(c).provider(target);
+    }
+
+    String provider(String target) {
         if (target.startsWith("host ")) {
             String host = target.substring(5).toLowerCase(Locale.ROOT);
-            for (String name : c.components.keySet()) if (host.contains(name)) return name;
+            for (String name : catalog.components.keySet()) if (host.contains(name)) return name;
             return null;
         }
         int sp = target.indexOf(' ');
         if (sp < 0) return null;
         String kind = target.substring(0, sp), rest = target.substring(sp + 1);
-        for (Catalog.Api a : c.apis.values()) {
-            Contracts.Spec spec = Contracts.read(a);
-            if (spec == null) continue;
-            for (String op : spec.operations().keySet()) {
-                if (kind.equals("topic") || kind.equals("queue")) {
-                    if (op.startsWith("message ") && op.endsWith(" on " + rest)) return a.component().isBlank() ? null : a.component();
+        boolean message = kind.equals("topic") || kind.equals("queue");
+        String[] path = message ? null : Contracts.callPath(rest);
+        String suffix = message ? " on " + rest : "";
+        for (Catalog.Api a : catalog.apis.values()) {
+            for (String op : operations(a)) {
+                if (op.startsWith("message ")) {
+                    if (!message || !op.endsWith(suffix)) continue;
                 } else {
                     int s = op.indexOf(' ');
-                    if (s < 0 || op.startsWith("message ")) continue;
-                    boolean method = kind.equals("*") || op.substring(0, s).equalsIgnoreCase(kind);
-                    if (method && Contracts.pathMatches(op.substring(s + 1), rest)) return a.component().isBlank() ? null : a.component();
+                    if (message || s < 0) continue;
+                    if (!kind.equals("*") && (s != kind.length() || !op.regionMatches(true, 0, kind, 0, s))) continue;
+                    if (!Contracts.pathMatches(paths.computeIfAbsent(op, k -> Contracts.parts(k.substring(s + 1))), path)) continue;
                 }
+                return a.component().isBlank() ? null : a.component();
             }
         }
         return null;
@@ -139,53 +168,78 @@ public final class CatalogScan {
 
     // problems: each application*.yml document the reader refuses, with its file and line; its values resolve no ${...}.
     public static List<Edge> scan(Path root, String self, Catalog c, List<String> problems) throws IOException {
+        return new CatalogScan(c).scan(root, self, problems);
+    }
+
+    private List<Edge> scan(Path root, String self, List<String> problems) throws IOException {
         List<Edge> out = new ArrayList<>();
-        Catalog.Component me = c.self();
-        if (me != null) {
-            for (String api : me.providesApis()) {
-                Catalog.Api a = c.apis.get(api);
-                Contracts.Spec spec = a == null ? null : Contracts.read(a);
-                if (spec != null) for (String op : spec.operations().keySet()) out.add(new Edge(self, "provides", op, a.definition(), 0));
-            }
+        Catalog.Component me = catalog.self();
+        if (me != null) for (String api : me.providesApis()) {
+            Catalog.Api a = catalog.apis.get(api);
+            if (a != null) for (String op : operations(a)) out.add(new Edge(self, "provides", op, a.definition(), 0));
         }
-        Map<String, String> props = properties(root, problems);
-        List<String> tests = Ctx.cfg.list("paths.test");
-        try (Stream<Path> s = Files.walk(root)) {
-            for (Path f : s.filter(Files::isRegularFile).filter(p -> !skipped(root, p)).sorted().toList()) {
-                String rel = root.relativize(f).toString().replace('\\', '/');
-                String ext = Checks.ext(rel);
-                if (f.toFile().length() > 512 * 1024) continue;
-                if (CODE.contains(ext) && !Glob.any(tests, rel)) scanCode(self, rel, new String(Files.readAllBytes(f), StandardCharsets.UTF_8), props, out);
-                else if (rel.matches("(.*/)?application[^/]*\\.(ya?ml|properties)")) {
-                    String text = config(f);
-                    if (text != null) scanConfig(self, rel, text, out);
-                }
+        // Configuration may be listed after a caller. Resolve it first, in the same sorted order as the scan.
+        List<Path> files = new ArrayList<>();
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                return !dir.equals(root) && SKIP.contains(Fs.name(dir)) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult visitFile(Path f, BasicFileAttributes attrs) {
+                if (attrs.isRegularFile() || attrs.isSymbolicLink() && Files.isRegularFile(f)) files.add(f);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        files.sort(null);
+        Map<String, String> props = properties(root, files, problems);
+        var tests = Glob.matching(Ctx.cfg.list("paths.test"));
+        for (Path f : files) {
+            String rel = root.relativize(f).toString().replace('\\', '/');
+            if (f.toFile().length() > 512 * 1024) continue;
+            if (CODE.contains(Checks.ext(rel)) && !tests.test(rel)) scanCode(self, rel, new String(Files.readAllBytes(f), StandardCharsets.UTF_8), props, out);
+            else if (CONFIG_PATH.matcher(rel).matches()) {
+                String text = config(f);
+                if (text != null) scanConfig(self, rel, text, out);
             }
         }
         return dedupe(out);
     }
 
-    private static boolean skipped(Path root, Path p) {
-        for (Path part : root.relativize(p)) if (SKIP.contains(part.toString())) return true;
-        return false;
-    }
-
     public static void scanCode(String self, String rel, String text, Map<String, String> props, List<Edge> out) {
+        // Each matcher advances through the file. Reset the line counter only when another matcher moves back.
+        class Matches {
+            int at, line = 1;
+
+            void add(Matcher match, String kind, String target) {
+                int start = match.start();
+                if (start < at) {
+                    at = 0;
+                    line = 1;
+                }
+                while (at < start) if (text.charAt(at++) == '\n') line++;
+                out.add(new Edge(self, kind, target, rel, line));
+            }
+
+            void messages(Pattern pattern, int group, String kind, String prefix) {
+                Matcher m = pattern.matcher(text);
+                while (m.find()) add(m, kind, prefix + resolve(m.group(group), props));
+            }
+        }
+        Matches matches = new Matches();
         Matcher feign = FEIGN.matcher(text);
         if (feign.find()) {
             Map<String, String> attrs = attrs(feign.group(1));
             String base = resolve(attrs.getOrDefault("path", ""), props);
             String url = resolve(attrs.getOrDefault("url", ""), props);
             Matcher host = URL_VALUE.matcher(url);
-            if (host.find()) out.add(new Edge(self, "calls", "host " + host.group(1), rel, line(text, feign.start())));
-            else if (!attrs.getOrDefault("name", attrs.getOrDefault("value", "")).isBlank()) out.add(new Edge(self, "calls", "host " + attrs.getOrDefault("name", attrs.get("value")), rel, line(text, feign.start())));
+            String name = host.find() ? host.group(1) : attrs.getOrDefault("name", attrs.getOrDefault("value", ""));
+            if (!name.isBlank()) matches.add(feign, "calls", "host " + name);
             Matcher m = MAPPING.matcher(text);
             while (m.find()) {
                 if (m.start() < feign.end()) continue;
                 String verb = m.group(1).equals("Request") ? requestMethod(m.group(2)) : m.group(1).toUpperCase(Locale.ROOT);
                 Matcher p = FIRST_STRING.matcher(m.group(2));
-                String path = p.find() ? p.group(1) : "";
-                out.add(new Edge(self, "calls", verb + " " + join(base, resolve(path, props)), rel, line(text, m.start())));
+                matches.add(m, "calls", verb + " " + join(base, resolve(p.find() ? p.group(1) : "", props)));
             }
             return;
         }
@@ -203,31 +257,28 @@ public final class CatalogScan {
                 case "patchForObject" -> "PATCH";
                 default -> verbBefore(text, u.start());
             };
-            out.add(new Edge(self, "calls", verb + " " + path.replaceAll("[?#].*$", ""), rel, line(text, u.start())));
+            matches.add(u, "calls", verb + " " + path.replaceAll("[?#].*$", ""));
         }
         Matcher kl = KAFKA_LISTENER.matcher(text);
         while (kl.find()) {
-            for (String topic : topics(kl.group(1))) out.add(new Edge(self, "consumes", "topic " + resolve(topic, props), rel, line(text, kl.start())));
+            for (String topic : topics(kl.group(1))) matches.add(kl, "consumes", "topic " + resolve(topic, props));
         }
-        add(text, KAFKA_SEND, 2, "produces", "topic ", self, rel, props, out);
-        add(text, JMS_LISTENER, 1, "consumes", "queue ", self, rel, props, out);
-        add(text, JMS_SEND, 1, "produces", "queue ", self, rel, props, out);
-        add(text, RABBIT_LISTENER, 1, "consumes", "queue ", self, rel, props, out);
-        add(text, JS_SUBSCRIBE, 1, "consumes", "topic ", self, rel, props, out);
-        add(text, JS_SEND, 1, "produces", "topic ", self, rel, props, out);
-        Matcher h = JS_HTTP.matcher(text);
-        while (h.find()) {
-            String path = h.group(3).replaceAll("^\\$\\{[^}]+\\}", "");
-            Matcher host = URL_VALUE.matcher(path);
-            if (host.find()) path = path.substring(host.end());
-            if (path.startsWith("/")) out.add(new Edge(self, "calls", h.group(2).toUpperCase(Locale.ROOT) + " " + path.replaceAll("\\$\\{[^}]+\\}", "{}"), rel, line(text, h.start())));
-        }
-        Matcher f = JS_FETCH.matcher(text);
-        while (f.find()) {
-            String path = f.group(1).replaceAll("^\\$\\{[^}]+\\}", "");
-            Matcher host = URL_VALUE.matcher(path);
-            if (host.find()) path = path.substring(host.end());
-            if (path.startsWith("/")) out.add(new Edge(self, "calls", (f.group(3) == null ? "GET" : f.group(3).toUpperCase(Locale.ROOT)) + " " + path.replaceAll("\\$\\{[^}]+\\}", "{}"), rel, line(text, f.start())));
+        matches.messages(KAFKA_SEND, 2, "produces", "topic ");
+        matches.messages(JMS_LISTENER, 1, "consumes", "queue ");
+        matches.messages(JMS_SEND, 1, "produces", "queue ");
+        matches.messages(RABBIT_LISTENER, 1, "consumes", "queue ");
+        matches.messages(JS_SUBSCRIBE, 1, "consumes", "topic ");
+        matches.messages(JS_SEND, 1, "produces", "topic ");
+        for (Pattern call : List.of(JS_HTTP, JS_FETCH)) {
+            Matcher m = call.matcher(text);
+            while (m.find()) {
+                boolean fetch = call == JS_FETCH;
+                String path = JS_BASE.matcher(m.group(fetch ? 1 : 3)).replaceFirst("");
+                Matcher host = URL_VALUE.matcher(path);
+                if (host.find()) path = path.substring(host.end());
+                String verb = m.group(fetch ? 3 : 2);
+                if (path.startsWith("/")) matches.add(m, "calls", (verb == null ? "GET" : verb.toUpperCase(Locale.ROOT)) + " " + JS_VARIABLE.matcher(path).replaceAll("{}"));
+            }
         }
     }
 
@@ -242,11 +293,6 @@ public final class CatalogScan {
                 out.add(new Edge(self, "config", "host " + host, rel, i + 1));
             }
         }
-    }
-
-    private static void add(String text, Pattern p, int group, String kind, String prefix, String self, String rel, Map<String, String> props, List<Edge> out) {
-        Matcher m = p.matcher(text);
-        while (m.find()) out.add(new Edge(self, kind, prefix + resolve(m.group(group), props), rel, line(text, m.start())));
     }
 
     static List<String> topics(String args) {
@@ -299,24 +345,14 @@ public final class CatalogScan {
         return b + (path.startsWith("/") || path.isEmpty() ? path : "/" + path);
     }
 
-    private static int line(String text, int offset) {
-        int n = 1;
-        for (int i = 0; i < offset && i < text.length(); i++) if (text.charAt(i) == '\n') n++;
-        return n;
-    }
-
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}:]+)(:([^}]*))?\\}");
 
     static String resolve(String value, Map<String, String> props) {
-        Matcher m = PLACEHOLDER.matcher(value);
-        StringBuilder sb = new StringBuilder();
-        while (m.find()) {
+        if (!value.contains("${")) return value;
+        return PLACEHOLDER.matcher(value).replaceAll(m -> {
             String v = props.get(m.group(1));
-            if (v == null) v = m.group(3) != null ? m.group(3) : m.group();
-            m.appendReplacement(sb, Matcher.quoteReplacement(v));
-        }
-        m.appendTail(sb);
-        return sb.toString();
+            return Matcher.quoteReplacement(v != null ? v : m.group(3) != null ? m.group(3) : m.group());
+        });
     }
 
     // The text of an application*.yml or .properties file. A .properties file that is not UTF-8 is read as ISO-8859-1, as
@@ -330,38 +366,36 @@ public final class CatalogScan {
         }
     }
 
-    static Map<String, String> properties(Path root, List<String> problems) {
+    private static Map<String, String> properties(Path root, List<Path> files, List<String> problems) {
         Map<String, String> out = new LinkedHashMap<>();
-        try (Stream<Path> s = Files.walk(root)) {
-            for (Path f : s.filter(Files::isRegularFile).filter(p -> !skipped(root, p)).filter(p -> sdlc.util.Fs.name(p).matches("application[^/]*\\.(ya?ml|properties)")).sorted().toList()) {
-                String rel = root.relativize(f).toString().replace('\\', '/');
-                String text;
-                try {
-                    text = config(f);
-                } catch (IOException e) {
-                    problems.add(rel + ": cannot be read (its values resolve no ${...})");
-                    continue;
+        for (Path f : files) {
+            if (!CONFIG.matcher(Fs.name(f)).matches()) continue;
+            String rel = root.relativize(f).toString().replace('\\', '/');
+            String text;
+            try {
+                text = config(f);
+            } catch (IOException e) {
+                problems.add(rel + ": cannot be read (its values resolve no ${...})");
+                continue;
+            }
+            if (text == null) {
+                problems.add(rel + ": it is not UTF-8 text (its values resolve no ${...})");
+                continue;
+            }
+            if (f.toString().endsWith(".properties")) {
+                for (String l : text.split("\n")) {
+                    int eq = l.indexOf('=');
+                    if (eq > 0 && !l.stripLeading().startsWith("#")) out.putIfAbsent(l.substring(0, eq).strip(), l.substring(eq + 1).strip());
                 }
-                if (text == null) {
-                    problems.add(rel + ": it is not UTF-8 text (its values resolve no ${...})");
-                    continue;
-                }
-                if (f.toString().endsWith(".properties")) {
-                    for (String l : text.split("\n")) {
-                        int eq = l.indexOf('=');
-                        if (eq > 0 && !l.stripLeading().startsWith("#")) out.putIfAbsent(l.substring(0, eq).strip(), l.substring(eq + 1).strip());
-                    }
-                } else {
-                    for (Yaml.Document doc : Yaml.documents(text)) {
-                        try {
-                            flatten("", Yaml.parse(doc), out);
-                        } catch (RuntimeException e) {
-                            problems.add(rel + ": " + e.getMessage() + " (its values resolve no ${...})");
-                        }
+            } else {
+                for (Yaml.Document doc : Yaml.documents(text)) {
+                    try {
+                        flatten("", Yaml.parse(doc), out);
+                    } catch (RuntimeException e) {
+                        problems.add(rel + ": " + e.getMessage() + " (its values resolve no ${...})");
                     }
                 }
             }
-        } catch (IOException e) {
         }
         return out;
     }

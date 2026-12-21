@@ -41,29 +41,26 @@ public final class Tasks {
     }
 
     public static List<Map<String, Object>> parseStorage(String storage) {
-        return fromYaml(blockText(storage));
-    }
-
-    private static String blockText(String storage) {
-        for (String[] b : Markdown.codeBlocks(storage)) if (b[1].stripLeading().startsWith("# sdlc-tasks")) return b[1];
-        throw new UsageException("the approved LLD page has no '# sdlc-tasks' code block");
+        return tasks(blockStorage(storage));
     }
 
     static Map<String, Object> blockStorage(String storage) {
-        Object root = Yaml.parse(blockText(storage));
-        return root instanceof Map<?, ?> ? Json.obj(root) : new LinkedHashMap<>();
+        for (String[] b : Markdown.codeBlocks(storage)) if (b[1].stripLeading().startsWith("# sdlc-tasks")) return Json.map(Yaml.parse(b[1]));
+        throw new UsageException("the approved LLD page has no '# sdlc-tasks' code block");
     }
 
-    @SuppressWarnings("unchecked")
     public static List<Map<String, Object>> fromYaml(String yaml) {
-        Object root = Yaml.parse(yaml);
-        Object list = root instanceof Map<?, ?> r ? r.get("tasks") : null;
+        return tasks(Json.map(Yaml.parse(yaml)));
+    }
+
+    private static List<Map<String, Object>> tasks(Map<String, Object> block) {
+        Object list = block.get("tasks");
         if (!(list instanceof List<?> l) || l.isEmpty()) throw new UsageException("'# sdlc-tasks' block needs a non-empty 'tasks:' list");
         List<Map<String, Object>> out = new ArrayList<>();
         Set<String> ids = new LinkedHashSet<>();
         for (Object o : l) {
-            if (!(o instanceof Map<?, ?> t)) throw new UsageException("each task must be a mapping with id, title, scope");
-            Map<String, Object> task = (Map<String, Object>) t;
+            if (!(o instanceof Map<?, ?>)) throw new UsageException("each task must be a mapping with id, title, scope");
+            Map<String, Object> task = Json.obj(o);
             String id = Work.str(task.get("id"));
             if (id.isBlank() || !ids.add(id)) throw new UsageException("every task needs a unique id (T1, T2 ...): " + task);
             if (Work.str(task.get("title")).isBlank()) throw new UsageException(id + ": title is missing");
@@ -136,16 +133,15 @@ public final class Tasks {
         Docs.Doc lld = w.docs.own(story, "lld", !route.listed());
         if (lld == null) throw new UsageException("no LLD found for " + story);
         Wiki.Page page = w.wiki.page(lld.id());
-        List<Map<String, Object>> tasks = parseStorage(page.storage());
+        Map<String, Object> block = blockStorage(page.storage());
+        List<Map<String, Object>> tasks = tasks(block);
         if (route.onePage() && tasks.size() != 1) {
             w.console.err("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
             return 1;
         }
         String lane = "";
         if (Lanes.enabled()) {
-            Map<String, Object> block = blockStorage(page.storage());
-            List<List<String>> scopes = new ArrayList<>();
-            for (Map<String, Object> t : tasks) scopes.add(Work.strings(t.get("scope")));
+            List<List<String>> scopes = tasks.stream().map(t -> Work.strings(t.get("scope"))).toList();
             List<String> problems = Lanes.problems(w, story, block, scopes);
             if (!problems.isEmpty()) {
                 w.console.err("Tasks NOT created: the LLD does not fit its lane:\n- " + String.join("\n- ", problems));

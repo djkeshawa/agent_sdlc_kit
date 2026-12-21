@@ -244,6 +244,13 @@ final class MultiRepoTests {
         String graph = c.graphText();
         check("catalog: graph lists components, owns and operations", graph.contains("| orders-service | acme/orders-service |") && graph.contains("POST /orders/{orderId}/refunds")
                 && graph.contains("message RefundRequested on refund-events") && graph.contains("GET /orders/{id}"));
+        Path orders = c.apis.get("orders-api").localCopy();
+        String original = Files.readString(orders);
+        Store.writeText(orders, "openapi: 3.0.3\npaths:\n  /status:\n    get: {}\n");
+        String updated = c.graphText();
+        Store.writeText(orders, original);
+        check("catalog: a new graph rereads changed API files even when the catalog instance is reused",
+                updated.contains("GET /status") && !updated.contains("GET /orders/{id}") && c.graphText().equals(graph));
     }
 
     private static byte[] latin1(String a, byte[] mid, String b) {
@@ -368,6 +375,8 @@ final class MultiRepoTests {
         List<CatalogScan.Edge> out = new java.util.ArrayList<>();
         CatalogScan.scanCode("web", "src/api.ts", "await fetch(`${BASE}/orders/${id}`, { method: 'POST' });\nconst r = await axios.get('/refunds');\n"
                 + "await consumer.subscribe({ topics: ['order-events'] });\nawait producer.send({ topic: 'refund-events', messages });\n", Map.of(), out);
+        check("scan: evidence stays on its original line when later matchers return to the start of the file",
+                out.stream().map(CatalogScan.Edge::line).toList().equals(List.of(3, 4, 2, 1)));
         return out.stream().map(e -> e.kind() + " " + e.target()).toList();
     }
 

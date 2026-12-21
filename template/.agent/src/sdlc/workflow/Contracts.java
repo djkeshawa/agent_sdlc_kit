@@ -2,6 +2,7 @@ package sdlc.workflow;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -11,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 import sdlc.core.Work;
 import sdlc.util.Json;
@@ -32,12 +34,12 @@ public final class Contracts {
 
     private static final List<String> METHODS = List.of("get", "put", "post", "delete", "patch", "head", "options");
 
-    static Spec read(Catalog.Api a) {
-        if (a.localCopy() == null || !Files.isRegularFile(a.localCopy())) return null;
+    static List<String> operations(Path file) {
+        if (file == null || !Files.isRegularFile(file)) return List.of();
         try {
-            return parse(Files.readString(a.localCopy()));
+            return List.copyOf(parse(Files.readString(file)).operations().keySet());
         } catch (IOException | RuntimeException e) {
-            return null;
+            return List.of();
         }
     }
 
@@ -53,42 +55,33 @@ public final class Contracts {
         Map<String, Op> ops = new TreeMap<>();
         for (Map.Entry<String, Object> p : Json.map(r.get("paths")).entrySet()) {
             Map<String, Object> item = Json.map(p.getValue());
-            List<Object> shared = Json.list(item.get("parameters"));
+            List<?> shared = Json.list(item.get("parameters"));
             for (String m : METHODS) {
                 if (!(item.get(m) instanceof Map<?, ?>)) continue;
                 Map<String, Object> op = Json.map(item.get(m));
                 Set<String> required = new TreeSet<>();
-                Map<String, String> reqTypes = new TreeMap<>();
-                Map<String, Set<String>> reqEnums = new TreeMap<>();
-                List<Object> params = new ArrayList<>(shared);
-                params.addAll(Json.list(op.get("parameters")));
-                for (Object po : params) {
+                Fields request = new Fields(), response = new Fields();
+                for (List<?> params : List.of(shared, Json.list(op.get("parameters")))) for (Object po : params) {
                     Map<String, Object> pm = Json.map(resolve(r, po));
                     String name = Work.str(pm.get("in")) + ":" + Work.str(pm.get("name"));
-                    if (truthy(pm.get("required"))) required.add(name);
+                    if (Work.str(pm.get("required")).strip().equalsIgnoreCase("true")) required.add(name);
                     Map<String, Object> schema = Json.map(resolve(r, pm.get("schema")));
-                    if (!schema.isEmpty()) {
-                        reqTypes.put(name, type(r, schema));
-                        Set<String> en = enums(r, schema);
-                        if (!en.isEmpty()) reqEnums.put(name, en);
-                    }
+                    if (!schema.isEmpty()) request.add(r, name, schema);
                 }
-                for (Object media : Json.map(Json.at(resolve(r, op.get("requestBody")), "content")).values()) {
+                if (op.containsKey("requestBody")) for (Object media : Json.map(Json.at(resolve(r, op.get("requestBody")), "content")).values()) {
                     Map<String, Object> schema = Json.map(resolve(r, Json.map(media).get("schema")));
                     for (String req : Work.strings(schema.get("required"))) required.add("body:" + req);
-                    props(r, schema, "body:", reqTypes, reqEnums);
+                    request.properties(r, schema, "body:");
                 }
                 Set<String> responses = new TreeSet<>();
-                Map<String, String> respTypes = new TreeMap<>();
-                Map<String, Set<String>> respEnums = new TreeMap<>();
-                for (Map.Entry<String, Object> resp : Json.map(op.get("responses")).entrySet()) {
+                if (op.containsKey("responses")) for (Map.Entry<String, Object> resp : Json.map(op.get("responses")).entrySet()) {
                     responses.add(resp.getKey());
                     if (!resp.getKey().startsWith("2")) continue;
                     for (Object media : Json.map(Json.at(resolve(r, resp.getValue()), "content")).values()) {
-                        props(r, Json.map(resolve(r, Json.map(media).get("schema"))), resp.getKey() + ":", respTypes, respEnums);
+                        response.properties(r, Json.map(resolve(r, Json.map(media).get("schema"))), resp.getKey() + ":");
                     }
                 }
-                ops.put(m.toUpperCase(Locale.ROOT) + " " + p.getKey(), new Op(responses, required, reqTypes, reqEnums, respTypes, respEnums));
+                ops.put(m.toUpperCase(Locale.ROOT) + " " + p.getKey(), new Op(responses, required, request.types, request.enums, response.types, response.enums));
             }
         }
         return ops;
@@ -104,22 +97,17 @@ public final class Contracts {
                 Object msg = Json.at(c, dir + ".message");
                 if (msg == null) continue;
                 List<Object> list = Json.map(msg).containsKey("oneOf") ? Json.list(Json.map(msg).get("oneOf")) : List.of(msg);
-                for (Object m : list) messages.put(messageName(r, m), resolve(r, m));
+                for (Object m : list) messages.put(messageName(r, m, ""), resolve(r, m));
             }
             for (Map.Entry<String, Object> m : Json.map(c.get("messages")).entrySet()) messages.put(messageName(r, m.getValue(), m.getKey()), resolve(r, m.getValue()));
             for (Map.Entry<String, Object> m : messages.entrySet()) {
                 Map<String, Object> payload = Json.map(resolve(r, Json.map(m.getValue()).get("payload")));
-                Map<String, String> types = new TreeMap<>();
-                Map<String, Set<String>> en = new TreeMap<>();
-                props(r, payload, "payload:", types, en);
-                ops.put("message " + m.getKey() + " on " + channel, new Op(Set.of(), new TreeSet<>(Work.strings(payload.get("required"))), Map.of(), Map.of(), types, en));
+                Fields fields = new Fields();
+                fields.properties(r, payload, "payload:");
+                ops.put("message " + m.getKey() + " on " + channel, new Op(Set.of(), new TreeSet<>(Work.strings(payload.get("required"))), Map.of(), Map.of(), fields.types, fields.enums));
             }
         }
         return ops;
-    }
-
-    private static String messageName(Map<String, Object> r, Object m) {
-        return messageName(r, m, "");
     }
 
     private static String messageName(Map<String, Object> r, Object m, String fallback) {
@@ -142,14 +130,19 @@ public final class Contracts {
         return cur;
     }
 
-    private static void props(Map<String, Object> root, Map<String, Object> schema, String prefix, Map<String, String> types, Map<String, Set<String>> enums) {
-        Map<String, Object> s = schema;
-        if (s.get("items") != null && "array".equals(Work.str(s.get("type")))) s = Json.map(resolve(root, s.get("items")));
-        for (Map.Entry<String, Object> p : Json.map(s.get("properties")).entrySet()) {
-            Map<String, Object> ps = Json.map(resolve(root, p.getValue()));
-            types.put(prefix + p.getKey(), type(root, ps));
-            Set<String> en = enums(root, ps);
-            if (!en.isEmpty()) enums.put(prefix + p.getKey(), en);
+    private static final class Fields {
+        final Map<String, String> types = new TreeMap<>();
+        final Map<String, Set<String>> enums = new TreeMap<>();
+
+        void add(Map<String, Object> root, String key, Map<String, Object> schema) {
+            types.put(key, type(root, schema));
+            List<String> values = Work.strings(schema.get("enum"));
+            if (!values.isEmpty()) enums.put(key, new TreeSet<>(values));
+        }
+
+        void properties(Map<String, Object> root, Map<String, Object> schema, String prefix) {
+            Map<String, Object> s = schema.get("items") != null && "array".equals(Work.str(schema.get("type"))) ? Json.map(resolve(root, schema.get("items"))) : schema;
+            Json.map(s.get("properties")).forEach((name, value) -> add(root, prefix + name, Json.map(resolve(root, value))));
         }
     }
 
@@ -159,35 +152,26 @@ public final class Contracts {
         return t.isBlank() ? (s.containsKey("properties") ? "object" : "any") : t;
     }
 
-    private static Set<String> enums(Map<String, Object> root, Map<String, Object> s) {
-        return new TreeSet<>(Work.strings(s.get("enum")));
-    }
-
-    private static boolean truthy(Object o) {
-        return o != null && o.toString().strip().equalsIgnoreCase("true");
-    }
-
     private static Map<String, String> canonical(Set<String> keys) {
         Map<String, String> out = new LinkedHashMap<>();
         Set<String> twice = new LinkedHashSet<>();
-        for (String key : keys) if (out.put(identity(key), key) != null) twice.add(identity(key));
-        for (String t : twice) out.remove(t);
-        for (String key : keys) if (twice.contains(identity(key))) out.put(key, key);
+        for (String key : keys) {
+            String id = normalize(key);
+            if (out.put(id, key) != null) twice.add(id);
+        }
+        if (!twice.isEmpty()) {
+            out.keySet().removeAll(twice);
+            for (String key : keys) if (twice.contains(normalize(key))) out.put(key, key);
+        }
         return out;
     }
 
-    static String identity(String key) {
-        return normalize(key);
-    }
-
-    private static final java.util.regex.Pattern PLACEHOLDER = java.util.regex.Pattern.compile("\\{([^}/]*)\\}");
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{([^}/]*)\\}");
 
     private static Op renamed(Op a, String wasKey, String nowKey) {
-        List<String> was = new ArrayList<>(), now = new ArrayList<>();
-        java.util.regex.Matcher m = PLACEHOLDER.matcher(wasKey);
-        while (m.find()) was.add(m.group(1));
-        m = PLACEHOLDER.matcher(nowKey);
-        while (m.find()) now.add(m.group(1));
+        if (wasKey.equals(nowKey)) return a;
+        List<String> was = PLACEHOLDER.matcher(wasKey).results().map(m -> m.group(1)).toList();
+        List<String> now = PLACEHOLDER.matcher(nowKey).results().map(m -> m.group(1)).toList();
         if (was.size() != now.size() || was.equals(now)) return a;
         Map<String, String> names = new LinkedHashMap<>();
         for (int i = 0; i < was.size(); i++) names.put("path:" + was.get(i), "path:" + now.get(i));
@@ -258,17 +242,30 @@ public final class Contracts {
         String s = op.strip();
         java.util.regex.Matcher m = HTTP_OPERATION.matcher(s);
         if (m.matches() && METHODS.contains(m.group(1).toLowerCase(Locale.ROOT))) {
-            return m.group(1).toUpperCase(Locale.ROOT) + " " + m.group(2).replaceAll("\\{[^}/]*\\}", "{}");
+            return m.group(1).toUpperCase(Locale.ROOT) + " " + PLACEHOLDER.matcher(m.group(2)).replaceAll("{}");
         }
         return op;
     }
 
-    private static final java.util.regex.Pattern HTTP_OPERATION = java.util.regex.Pattern.compile("(\\S+)\\s+(\\S.*)");
+    private static final Pattern HTTP_OPERATION = Pattern.compile("(\\S+)\\s+(\\S.*)");
 
     public static final String EXACT = "exact";
 
+    private static final Pattern SLASHES = Pattern.compile("/+$"), QUERY = Pattern.compile("[?#].*$");
+
+    static String[] parts(String path) {
+        return SLASHES.matcher(path).replaceAll("").split("/");
+    }
+
+    static String[] callPath(String url) {
+        return parts(url.indexOf('?') < 0 && url.indexOf('#') < 0 ? url : QUERY.matcher(url).replaceAll(""));
+    }
+
     public static boolean pathMatches(String template, String called) {
-        String[] t = template.replaceAll("/+$", "").split("/"), c = called.replaceAll("[?#].*$", "").replaceAll("/+$", "").split("/");
+        return pathMatches(parts(template), callPath(called));
+    }
+
+    static boolean pathMatches(String[] t, String[] c) {
         if (t.length != c.length) return false;
         for (int i = 0; i < t.length; i++) {
             boolean param = t[i].startsWith("{") || c[i].startsWith("{") || c[i].startsWith("$") || c[i].startsWith(":");
@@ -288,13 +285,13 @@ public final class Contracts {
         Map<String, String> fileToApi = new LinkedHashMap<>();
         String catalogFile = sdlc.core.Ctx.root.relativize(Catalog.file()).toString().replace('\\', '/');
         try {
-            apiFiles(Catalog.parse(show(from, catalogFile)), fileToApi);
-            if (!base.equals(from)) apiFiles(Catalog.parse(show(base, catalogFile)), fileToApi);
+            Catalog.parse(show(from, catalogFile)).contracts(fileToApi::putIfAbsent);
+            if (!base.equals(from)) Catalog.parse(show(base, catalogFile)).contracts(fileToApi::putIfAbsent);
         } catch (RuntimeException e) {
             fails.add("The catalog " + catalogFile + " on " + sdlc.core.Trusted.shortName(base) + " cannot be read, so contract changes cannot be checked: " + e.getMessage());
             return new Policy(passes, fails, warns);
         }
-        apiFiles(Catalog.load(), fileToApi);
+        Catalog.load().contracts(fileToApi::putIfAbsent);
         if (fileToApi.isEmpty()) return new Policy(passes, fails, warns);
         if (deleted == null) deleted = sdlc.core.Git.changed("--diff-filter=D", base + "...HEAD");
         List<String> all = new ArrayList<>(changed.stream().filter(fileToApi::containsKey).toList());
@@ -372,15 +369,6 @@ public final class Contracts {
             else fails.add("Contract " + api + " (" + file + "): " + String.join("; ", problems) + ". Change the code, or ask the architect for a solution change.");
         }
         return new Policy(passes, fails, warns);
-    }
-
-    private static void apiFiles(Catalog c, Map<String, String> fileToApi) {
-        Catalog.Component self = c.self();
-        if (self == null) return;
-        for (String api : self.providesApis()) {
-            Catalog.Api a = c.apis.get(api);
-            if (a != null && !a.definition().isBlank()) fileToApi.putIfAbsent(a.definition(), api);
-        }
     }
 
     public static String mergeBase(String base) {

@@ -44,16 +44,20 @@ public final class Eval {
     public int collect(List<String> epics) throws IOException {
         if (epics.isEmpty()) throw new UsageException("usage: sdlc eval collect <EPIC> [<EPIC> ...]");
         int written = 0;
+        Catalog catalog = null;
+        List<String> known = null;
         for (String epic : epics) {
             if (!Work.isKey(epic)) throw new UsageException("'" + epic + "' is not a Jira key");
             List<String> keys = keysOf(w, epic);
-            Map<String, Integer> repos = GitHub.reposFor(keys, Catalog.knownRepos());
+            if (known == null) known = Catalog.knownRepos();
+            Map<String, Integer> repos = GitHub.reposFor(keys, known);
             if (repos.isEmpty()) {
-                w.console.err(epic + ": no commits found for " + keys + " (commit search with github.org = '" + Ctx.cfg.str("github.org") + "', and every branch of " + Catalog.knownRepos() + "); skipped");
+                w.console.err(epic + ": no commits found for " + keys + " (commit search with github.org = '" + Ctx.cfg.str("github.org") + "', and every branch of " + known + "); skipped");
                 continue;
             }
+            if (catalog == null) catalog = Catalog.load();
             Set<String> components = new TreeSet<>();
-            for (String repo : repos.keySet()) components.add(Catalog.componentOfRepo(repo));
+            for (String repo : repos.keySet()) components.add(catalog.componentFor(repo));
             StringBuilder truth = new StringBuilder("# Ground truth for " + epic + ", collected by `sdlc eval collect`. Review it: remove a repository\n"
                     + "# whose commit only mentioned the key in passing. Hidden from agents; keep a copy outside this repository.\n");
             truth.append("components: [").append(String.join(", ", components)).append("]\nrepos:\n");
@@ -69,13 +73,12 @@ public final class Eval {
     }
 
     static List<String> keysOf(Workflow w, String epic) {
-        List<String> keys = new ArrayList<>(List.of(epic));
+        Set<String> keys = new LinkedHashSet<>(List.of(epic));
         for (IssueTracker.Issue story : w.issues.children(epic)) {
-            if (keys.contains(story.key())) continue;
-            keys.add(story.key());
-            for (IssueTracker.Issue task : w.issues.children(story.key())) if (!keys.contains(task.key())) keys.add(task.key());
+            if (!keys.add(story.key())) continue;
+            for (IssueTracker.Issue task : w.issues.children(story.key())) keys.add(task.key());
         }
-        return keys;
+        return new ArrayList<>(keys);
     }
 
     private String caseText(String epic) {
