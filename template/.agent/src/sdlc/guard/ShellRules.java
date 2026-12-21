@@ -891,16 +891,12 @@ public final class ShellRules {
             int i = Integer.parseInt(r.group(2));
             return Matcher.quoteReplacement(in.apply(i < each.length ? each[i] : ""));
         });
-        Matcher m = VAR_REF.matcher(word);
-        StringBuilder sb = new StringBuilder();
-        while (m.find()) {
+        return VAR_REF.matcher(word).replaceAll(m -> {
             String name = m.group(1);
             String value = vars.containsKey(name) ? vars.get(name) : SAFE_ENV.contains(name) ? System.getenv(name) : null;
             if (("${" + name + "}").equals(value)) value = null; // a name the guard does not follow stays as typed
-            m.appendReplacement(sb, Matcher.quoteReplacement(value == null ? m.group() : in.apply(value)));
-        }
-        m.appendTail(sb);
-        return sb.toString();
+            return Matcher.quoteReplacement(value == null ? m.group() : in.apply(value));
+        });
     }
 
     // echo and printf open no file: of their words only a file their output goes to can be a path

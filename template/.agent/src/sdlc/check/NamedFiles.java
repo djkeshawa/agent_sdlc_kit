@@ -525,9 +525,7 @@ final class NamedFiles {
         }
 
         private static String entities(String s) {
-            Matcher m = ENTITY.matcher(s);
-            StringBuilder out = new StringBuilder();
-            while (m.find()) {
+            return ENTITY.matcher(s).replaceAll(m -> {
                 String e = m.group(1);
                 String r = switch (e) {
                     case "amp" -> "&";
@@ -540,10 +538,8 @@ final class NamedFiles {
                         yield Character.isValidCodePoint(cp) ? new String(Character.toChars(cp)) : "";
                     }
                 };
-                m.appendReplacement(out, Matcher.quoteReplacement(r));
-            }
-            m.appendTail(out);
-            return out.toString();
+                return Matcher.quoteReplacement(r);
+            });
         }
     }
 

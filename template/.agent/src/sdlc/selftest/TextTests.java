@@ -39,6 +39,13 @@ final class TextTests {
         check("md image attachment", h.contains("ri:filename=\"mindmap.png\"") && c.images().equals(List.of("mindmap.png")));
         String back = Markdown.toMarkdown(h);
         check("storage back to md", back.contains("# Title") && back.contains("- item") && back.contains("```java") && back.contains("int a = 1; // ]]>"));
+        String spans = "`$2\\a *literal*` / ".repeat(12) + "`end`";
+        check("markdown: numbered spans keep their own text", Markdown.toStorage(spans).storage().equals(
+                "<p>" + "<code>$2\\a *literal*</code> / ".repeat(12) + "<code>end</code></p>"));
+        String blocks = "```java\n$2\\a\n```\n\n".repeat(12) + "end\n";
+        check("markdown: blocks restore literal dollar signs and backslashes", Markdown.toMarkdown(Markdown.toStorage(blocks).storage()).equals(blocks));
+        check("markdown: a list ends before a table and a new paragraph", Markdown.toStorage("- text\n  more\n|cell|\na\nb").storage().equals(
+                "<ul><li>text more</li></ul><table><tbody><tr><td>cell</td></tr></tbody></table><p>a b</p>"));
         check("sonar path with colon key", Ci.componentPath("com.acme:payments:src/A.java", "com.acme:payments").equals("src/A.java")
                 && Ci.componentPath("other:src/B.java", "com.acme:payments").equals("src/B.java"));
         check("approval line in code block", Approvals.plain("{noformat}SDLC-APPROVED A-1 lld 1v2 abc{noformat}").equals("SDLC-APPROVED A-1 lld 1v2 abc")
