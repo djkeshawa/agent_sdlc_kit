@@ -40,7 +40,7 @@ public final class Loops {
         int max = Ctx.cfg.num("loops.review.max", 5);
         for (String task : covered) {
             List<Object> reviews = reviews(state, task);
-            if (reviews.size() >= max && !lastApproved(reviews)) {
+            if (reviews.size() >= max && !Gates.lastApproved(reviews)) {
                 System.err.println("REFUSED: " + task + " already used all " + max + " review rounds. Hand over to the human (java .agent/Sdlc.java retro " + story + ").");
                 return 1;
             }
@@ -129,10 +129,6 @@ public final class Loops {
 
     private static List<Object> reviews(Map<String, Object> state, String task) {
         return Work.list(Work.taskState(state, task), "reviews");
-    }
-
-    private static boolean lastApproved(List<Object> reviews) {
-        return !reviews.isEmpty() && "APPROVE".equals(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
     }
 
     public static int recordQa(String story, Path report) throws IOException {

@@ -13,36 +13,17 @@ import sdlc.guard.GitCli;
 import sdlc.guard.Guard;
 import sdlc.util.Json;
 
-public final class Gates {
+public final class Gates implements Gate {
+    private static final Gate FOR_GUARD = new Gates();
+
     private Gates() {}
-
-    static final Gate FOR_GUARD = new Gate() {
-        @Override
-        public Decision push() {
-            return Gates.push();
-        }
-
-        @Override
-        public Decision openPullRequest() {
-            return prCreate();
-        }
-
-        @Override
-        public Decision anotherFixRound() {
-            return moreFixRounds();
-        }
-
-        @Override
-        public Decision recordReview() {
-            return reviewRecordAllowed();
-        }
-    };
 
     public static Guard guard(java.nio.file.Path shellFolder) {
         return new Guard(Ctx.root, Ctx.cfg, shellFolder, new GitCli(Ctx.root), Work::currentTask, FOR_GUARD);
     }
 
-    static Decision prCreate() {
+    @Override
+    public Decision openPullRequest() {
         String story = Work.currentStory();
         if (story.isEmpty()) return Decision.deny("no story in progress. Pull requests are opened by /feature after the task loops: java .agent/Sdlc.java status");
         List<String> missing = prProblems(story, null);
@@ -60,7 +41,7 @@ public final class Gates {
             Map<String, Object> t = Json.obj(e.getValue());
             List<Object> reviews = Work.list(t, "reviews");
             if (reviews.size() < min) out.add(e.getKey() + ": " + reviews.size() + " review round(s), at least " + min + " needed");
-            if (reviews.isEmpty() || !"APPROVE".equals(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"))) out.add(e.getKey() + ": the last review did not approve");
+            if (!lastApproved(reviews)) out.add(e.getKey() + ": the last review did not approve");
         }
         Map<String, Object> lastReview = lastReview(state);
         if (lastReview != null && !head.startsWith(String.valueOf(lastReview.get("commit")))) {
@@ -80,6 +61,14 @@ public final class Gates {
         Checks.Result policy = Checks.prPolicy(title, true);
         out.addAll(policy.fails());
         return out;
+    }
+
+    static boolean lastApproved(List<Object> reviews) {
+        return !reviews.isEmpty() && "APPROVE".equals(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
+    }
+
+    static long failedCi(List<Object> rounds) {
+        return rounds.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count();
     }
 
     static Map<String, Object> lastReview(Map<String, Object> state) {
@@ -105,14 +94,13 @@ public final class Gates {
         return !Work.strings(state.get("qaScenarios")).isEmpty();
     }
 
-    static Decision push() {
+    @Override
+    public Decision push() {
         String story = Work.currentStory();
         if (story.isEmpty()) return Decision.allow();
         Map<String, Object> state = Work.state(story);
-        List<Object> ci = Work.list(state, "ci");
         int max = Ctx.cfg.num("loops.ci.max", 3);
-        long failed = ci.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count();
-        if (failed >= max) return Decision.deny("the CI fix loop reached its limit (" + max + " failed rounds). Stop and hand over to the human with: java .agent/Sdlc.java retro " + story);
+        if (failedCi(Work.list(state, "ci")) >= max) return Decision.deny("the CI fix loop reached its limit (" + max + " failed rounds). Stop and hand over to the human with: java .agent/Sdlc.java retro " + story);
         if (state.get("pr") instanceof Map<?, ?>) {
             Map<String, Object> last = lastReview(state);
             if (last == null || !"APPROVE".equals(last.get("verdict")) || !Git.head().startsWith(String.valueOf(last.get("commit")))) {
@@ -123,7 +111,8 @@ public final class Gates {
         return Decision.allow();
     }
 
-    static Decision moreFixRounds() {
+    @Override
+    public Decision anotherFixRound() {
         String story = Work.currentStory();
         if (story.isEmpty()) return Decision.allow();
         Map<String, Object> state = Work.state(story);
@@ -131,15 +120,14 @@ public final class Gates {
         int max = Ctx.cfg.num("loops.review.max", 5);
         if (!task.isEmpty()) {
             List<Object> reviews = Work.list(Work.taskState(state, task), "reviews");
-            boolean approved = !reviews.isEmpty() && "APPROVE".equals(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
-            if (reviews.size() >= max && !approved) return Decision.deny("task " + task + " used all " + max + " review rounds. Stop and hand over to the human.");
+            if (reviews.size() >= max && !lastApproved(reviews)) return Decision.deny("task " + task + " used all " + max + " review rounds. Stop and hand over to the human.");
         }
-        long failed = Work.list(state, "ci").stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count();
-        if (failed >= Ctx.cfg.num("loops.ci.max", 3) && state.get("pr") instanceof Map<?, ?>) return Decision.deny("the CI fix loop reached its limit. Stop and hand over to the human.");
+        if (failedCi(Work.list(state, "ci")) >= Ctx.cfg.num("loops.ci.max", 3) && state.get("pr") instanceof Map<?, ?>) return Decision.deny("the CI fix loop reached its limit. Stop and hand over to the human.");
         return Decision.allow();
     }
 
-    static Decision reviewRecordAllowed() {
+    @Override
+    public Decision recordReview() {
         return Decision.allow();
     }
 

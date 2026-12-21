@@ -107,7 +107,7 @@ public final class Ci {
             if (!green && !rounds.isEmpty() && Loops.sameCommit(Json.obj(rounds.get(rounds.size() - 1)), head)) {
                 sb.append("\n(Not recorded: CI round ").append(rounds.size()).append(" was already recorded for this commit (").append(Git.shortHead())
                         .append("). A failed round is for a new commit: fix the causes, get the fix reviewed and pushed, then wait for CI again. This did not use up a round; failed rounds used: ")
-                        .append(rounds.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count()).append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
+                        .append(Gates.failedCi(rounds)).append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
                 System.out.println(sb);
                 return 1;
             }
@@ -118,7 +118,7 @@ public final class Ci {
             Work.save(story, state);
             for (String[] m : mistakes) Mistakes.found(story, "", m[0].startsWith("sonar") ? "sonar" : "ci", round, m[1], m[2], m[3]);
             if (green) Mistakes.fixAll(story, null, List.of("ci", "sonar"));
-            sb.append("\n(Saved as ").append(Ctx.rel(file)).append("; CI round ").append(round).append(", failed rounds used: ").append(rounds.stream().filter(r -> "failed".equals(Json.obj(r).get("result"))).count())
+            sb.append("\n(Saved as ").append(Ctx.rel(file)).append("; CI round ").append(round).append(", failed rounds used: ").append(Gates.failedCi(rounds))
                     .append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
             try {
                 issues.comment(story, Approvals.BOT_MARK + " CI round " + round + " for PR #" + pr + ": " + (green ? "GREEN" : "FAILED (" + failed.size() + " check(s), " + mistakes.size() + " finding(s)); the agent is fixing it."), false);
