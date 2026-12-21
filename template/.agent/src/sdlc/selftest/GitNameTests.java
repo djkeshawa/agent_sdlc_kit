@@ -42,6 +42,7 @@ final class GitNameTests {
             Path repo = repos.temp("sdlc-fingerprint-order");
             fingerprint(repo);
             batches(repo);
+            sparse(repos.temp("sdlc-fingerprint-sparse"));
         });
         try {
             Path.of(TEST);
@@ -95,6 +96,33 @@ final class GitNameTests {
         Proc hashes = Proc.run(repo, "git", "hash-object", "a.java", "z.java");
         check("verify: fingerprints keep the sorted names together followed by their hashes",
                 hashes.ok() && Verify.fingerprint().equals(Digests.sha256("a.java\nz.java\n" + hashes.out())));
+    }
+
+    private static void sparse(Path repo) throws IOException {
+        git(repo, "init", "-q", "-b", "main");
+        Ctx.init(repo);
+        for (String file : List.of("a", "b", "c", "d", "gone", "new")) write(repo, file, file);
+        git(repo, "add", "-f", "--", "a", "b", "c", "d", "gone");
+        git(repo, "update-index", "--skip-worktree", "a", "b", "c", "d");
+        for (String file : List.of("a", "b", "c", "gone")) Files.delete(repo.resolve(file));
+        // d is still on disk despite skip-worktree. gone was deleted normally. new is untracked.
+        String hashes = Proc.run(repo, "git", "hash-object", "d", "new").out();
+        String expected = Digests.sha256("a\nb\nc\nd\nnew\n" + "unreadable\n".repeat(3) + hashes);
+        List<List<String>> commands = new ArrayList<>();
+        int limit = Proc.maxOutput;
+        try {
+            Proc.watch(commands::add);
+            check("verify: missing sparse files keep their marks and a present file still gets its hash",
+                    expected.equals(Verify.fingerprint()));
+            check("verify: consecutive sparse omissions share a failed hash request",
+                    commands.stream().filter(c -> c.contains("hash-object")).count() == 2);
+            Proc.maxOutput = Proc.raw(repo, null, 120, "git", "ls-files", "-z", "-s").out().length;
+            check("verify: a combined listing over the output limit still gives the same fingerprint",
+                    expected.equals(Verify.fingerprint()));
+        } finally {
+            Proc.maxOutput = limit;
+            Proc.watch(null);
+        }
     }
 
     private static void batches(Path repo) throws IOException {

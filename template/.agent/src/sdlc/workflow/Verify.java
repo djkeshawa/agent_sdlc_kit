@@ -2,6 +2,8 @@ package sdlc.workflow;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -10,7 +12,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
-import java.util.function.Consumer;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -165,7 +166,7 @@ public final class Verify {
         for (Map.Entry<?, ?> e : files.entrySet()) {
             String path = String.valueOf(e.getKey());
             String where = route + path + ", the test file that failed before the change and passed after it, ";
-            if (!java.nio.file.Files.exists(Ctx.root.resolve(path), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return where + "was deleted after verify ran it" + again;
+            if (!Files.exists(Ctx.root.resolve(path), LinkOption.NOFOLLOW_LINKS)) return where + "was deleted after verify ran it" + again;
             Proc now = Proc.run(Ctx.root, "git", "hash-object", "--", path);
             if (!now.ok() || !now.out().strip().equals(String.valueOf(e.getValue()))) return where + "changed after verify ran it" + again;
         }
@@ -187,40 +188,49 @@ public final class Verify {
     }
 
     public static boolean current() {
-        return fingerprint().equals(String.valueOf(Store.read(Ctx.work("verify.json")).get("fingerprint")));
+        return fingerprint().equals(String.valueOf(last().get("fingerprint")));
     }
 
-    // Every name is kept as the bytes git holds, never opened by Java: a name that is no UTF-8, or that this locale cannot spell
+    // Keep the raw bytes Git holds. A name that is no UTF-8, or that this locale cannot spell
     // (LANG=C), is hashed by git like any other. A name git cannot hash gets a fixed mark, so unchanged files give the same print.
     public static String fingerprint() {
         List<String> ignore = new ArrayList<>(IGNORE);
         ignore.addAll(Ctx.cfg.list("verify.ignore"));
         TreeSet<byte[]> names = new TreeSet<>(Arrays::compareUnsigned);
-        listed(entry -> {
-            int tab = indexOf(entry, (byte) '\t');
-            if (tab > 0 && !startsWith(entry, "160000 ")) names.add(Arrays.copyOfRange(entry, tab + 1, entry.length));
-        }, "-s");
-        listed(name -> {
-            if (name[name.length - 1] != '/') names.add(name);
-        }, "-o", "--exclude-standard");
-        listed(names::remove, "-d");
+        Proc.Raw files = Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-t", "-s", "-d", "-o", "--exclude-standard");
+        if (files.code() == 0) {
+            GitQuote.each(files.out(), entry -> listed(names, entry, entry[0], 2));
+        } else {
+            // The combined reply may exceed the output limit even when each individual list fits.
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-s").out(), entry -> listed(names, entry, 'H', 0));
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-o", "--exclude-standard").out(), name -> listed(names, name, '?', 0));
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-d").out(), names::remove);
+        }
         var ignored = Glob.matching(ignore);
         names.removeIf(name -> ignored.test(GitQuote.name(name)));
-        MessageDigest digest = Digests.sha256();
-        if (names.isEmpty()) digest.update((byte) '\n');
-        else hashes(digest, new ArrayList<>(names));
-        return HexFormat.of().formatHex(digest.digest());
+        return names.isEmpty() ? Digests.sha256("\n") : hashes(new ArrayList<>(names));
     }
 
-    private static void listed(Consumer<byte[]> action, String... args) {
-        List<String> cmd = new ArrayList<>(List.of("git", "ls-files", "-z"));
-        cmd.addAll(List.of(args));
-        GitQuote.each(Proc.raw(Ctx.root, null, 120, cmd.toArray(new String[0])).out(), action);
+    private static final byte[] SUBMODULE = "160000 ".getBytes(StandardCharsets.US_ASCII);
+
+    // -t adds a two-byte tag. Untracked names have no stage header. A deletion follows its index entry.
+    private static void listed(TreeSet<byte[]> names, byte[] entry, int tag, int start) {
+        if (tag == '?') {
+            if (entry[entry.length - 1] != '/') names.add(Arrays.copyOfRange(entry, start, entry.length));
+            return;
+        }
+        int tab = start;
+        while (tab < entry.length && entry[tab] != '\t') tab++;
+        if (tab < start + SUBMODULE.length || tab == entry.length) return;
+        byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
+        if (tag == 'R') names.remove(name);
+        else if (!Arrays.equals(entry, start, start + SUBMODULE.length, SUBMODULE, 0, SUBMODULE.length)) names.add(name);
     }
 
     // The fingerprint is all quoted names followed by all hashes, one per line. The first request already contains
     // the exact name bytes. If git stops at an unreadable file, mark it and retry only the names after it.
-    private static void hashes(MessageDigest digest, List<byte[]> files) {
+    private static String hashes(List<byte[]> files) {
+        MessageDigest digest = Digests.sha256();
         int done = 0;
         while (done < files.size()) {
             ByteArrayOutputStream in = new ByteArrayOutputStream();
@@ -238,19 +248,22 @@ public final class Verify {
             }
             if (done == files.size()) break;
             int end = r.code() == 128 ? done + 1 : files.size();
+            while (end < files.size() && absent(files.get(end))) end++;
             byte[] marker = (r.code() == 128 ? "unreadable\n" : "no hash (exit " + r.code() + ")\n").getBytes(StandardCharsets.US_ASCII);
             for (; done < end; done++) digest.update(marker);
         }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static int indexOf(byte[] bytes, byte b) {
-        for (int i = 0; i < bytes.length; i++) if (bytes[i] == b) return i;
-        return -1;
-    }
-
-    private static boolean startsWith(byte[] bytes, String prefix) {
-        byte[] p = prefix.getBytes(StandardCharsets.US_ASCII);
-        return bytes.length >= p.length && Arrays.equals(bytes, 0, p.length, p, 0, p.length);
+    // After a failed hash, a sparse checkout can have thousands more absent files in a row.
+    // Skip a retry only for a definite absence. Leave links, non-ASCII names and any uncertainty to Git.
+    private static boolean absent(byte[] name) {
+        for (byte b : name) if (b < 0) return false;
+        try {
+            return Files.notExists(Ctx.root.resolve(new String(name, StandardCharsets.US_ASCII)), LinkOption.NOFOLLOW_LINKS);
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
     }
 
     public static Map<String, Object> last() {
