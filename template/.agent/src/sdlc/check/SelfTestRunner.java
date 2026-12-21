@@ -559,7 +559,7 @@ final class SelfTestRunner implements Runner {
                 FileRun ran = new FileRun(cases, null, false, untold ? "the stand-in runner does not say whether a test passed only when it ran it again" : null);
                 // as Vitest's: one failed case named after its file is a file that did not load, unless the file says it is a test of that title
                 JUnitXml.Case only = cases.size() == 1 ? cases.get(0) : null;
-                boolean entry = only != null && only.name().equals(only.suite()) && (only.status() == Status.FAILED || only.status() == Status.ERRORED)
+                boolean entry = only != null && only.name().equals(only.suite()) && only.failed()
                         && !only.message().startsWith("No test suite found") && !Files.readAllLines(checkout.resolve(f)).contains("a test titled like its file");
                 out.put(f, entry && !untold ? ran.unloaded(only.message()) : ran);
             } catch (IOException e) {

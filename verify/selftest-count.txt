@@ -85,4 +85,5 @@
 # Then 3 for names ending in CR, names unsuitable for a line-based Git batch, and mixed file sizes.
 # 5645 not as root, so the floor is 5642.
 # Then 2 for modified UTF-8 in the constant pool, including an unused malformed text.
-5644
+# Then 1 for interleaved JVM suites and 2 for Vitest titles shared across files or states.
+5647

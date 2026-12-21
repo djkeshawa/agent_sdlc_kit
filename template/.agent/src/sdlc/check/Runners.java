@@ -1,5 +1,8 @@
 package sdlc.check;
 
+import static java.lang.Character.isHighSurrogate;
+import static java.lang.Character.isLowSurrogate;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,6 +14,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import sdlc.check.JUnitXml.Case;
+import sdlc.check.JUnitXml.Status;
 import sdlc.check.Runner.FileRun;
 import sdlc.util.Proc;
 
@@ -105,17 +110,21 @@ public final class Runners {
         }
     }
 
+    private static FileRun vitestRun(Path report, Path retries, String file) throws IOException {
+        return Vitest.result(Vitest.reports(report), file, null, 1, false, "", Vitest.Retries.read(retries));
+    }
+
     public static String vitestReport(Path report, Path retries, String file) throws IOException {
-        return said(Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries)));
+        return said(vitestRun(report, retries, file));
     }
 
     public static String vitestThrown(Path report, Path retries, String file) throws IOException {
-        FileRun run = Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries));
-        return String.join("; ", run.cases().stream().filter(c -> c.status() != JUnitXml.Status.PASSED).map(c -> c.name() + ": " + c.type() + " at " + c.frame()).toList());
+        FileRun run = vitestRun(report, retries, file);
+        return String.join("; ", run.cases().stream().filter(c -> c.status() != Status.PASSED).map(c -> c.name() + ": " + c.type() + " at " + c.frame()).toList());
     }
 
     public static String vitestUnloaded(Path report, Path retries, String file) throws IOException {
-        FileRun run = Vitest.result(JUnitXml.read(report), file, null, 1, false, "", Vitest.Retries.read(retries));
+        FileRun run = vitestRun(report, retries, file);
         return run.unloaded() == null ? "loaded" : "did not load: " + run.unloaded();
     }
 
@@ -146,7 +155,7 @@ public final class Runners {
     }
 
     public static String gradleAlone(String file, String suite, String name) {
-        Runner.Alone a = new Gradle().alone(file, new JUnitXml.Case(suite, name, JUnitXml.Status.PASSED, "", ""));
+        Runner.Alone a = new Gradle().alone(file, new Case(suite, name, Status.PASSED, "", ""));
         return a.filter() != null ? a.filter() : "not alone: " + a.why();
     }
 
@@ -228,12 +237,12 @@ public final class Runners {
 
     private static final Pattern JAVA_CLASS = Pattern.compile("[\\p{L}\\p{N}_$]+(\\.[\\p{L}\\p{N}_$]+)*"), JAVA_METHOD = Pattern.compile("[\\p{L}\\p{N}_$]+");
 
-    static Runner.Alone javaAlone(String cls, JUnitXml.Case c) {
+    static Runner.Alone javaAlone(String cls, Case c) {
         return javaAlone(cls, c, "Maven", "#");
     }
 
     // Surefire and Gradle report a method by its name, then its parameters or its run in brackets; a nested class is a class of its own.
-    static Runner.Alone javaAlone(String cls, JUnitXml.Case c, String tool, String between) {
+    static Runner.Alone javaAlone(String cls, Case c, String tool, String between) {
         String suite = c.suite(), name = c.name();
         if (!suite.equals(cls) && !suite.startsWith(cls + "$")) return new Runner.Alone(null, "it is reported under the class " + suite + ", which is not the file's class or one nested in it");
         String method = method(name);
@@ -291,7 +300,7 @@ public final class Runners {
     }
 
     // The cases of a JUnit report folder: only its regular TEST-*.xml files are read. Adds them to cases and returns how many reports it read.
-    private static int readReports(Path reports, List<JUnitXml.Case> cases) throws IOException {
+    private static int readReports(Path reports, List<Case> cases) throws IOException {
         if (!Files.isDirectory(reports)) return 0;
         int n = 0;
         try (Stream<Path> s = Files.list(reports)) {
@@ -306,11 +315,11 @@ public final class Runners {
     private static final Pattern PLAIN = Pattern.compile("[\\p{L}\\p{N}_$.][\\p{L}\\p{N}_$./-]*");
 
     // Vitest's junit reporter writes every thrown error as a failure element: only an assertion error is a failure.
-    private static JUnitXml.Case assertionOrError(JUnitXml.Case c) {
-        if (c.status() != JUnitXml.Status.FAILED) return c;
+    private static Case assertionOrError(Case c) {
+        if (c.status() != Status.FAILED) return c;
         String type = c.type().toLowerCase(java.util.Locale.ROOT);
         if (type.contains("assert") || type.contains("comparisonfailure") || type.contains("multiplefailures")) return c;
-        return new JUnitXml.Case(c.suite(), c.name(), JUnitXml.Status.ERRORED, c.type(), c.message(), c.retried(), c.frame());
+        return new Case(c.suite(), c.name(), Status.ERRORED, c.type(), c.message(), c.retried(), c.frame());
     }
 
     static boolean inside(Path checkout, Path dir) {
@@ -364,7 +373,7 @@ public final class Runners {
             return true;
         }
 
-        @Override public Alone alone(String file, JUnitXml.Case c) {
+        @Override public Alone alone(String file, Case c) {
             return javaAlone(jvmClass(file), c, tool, gradle ? "." : "#");
         }
 
@@ -432,7 +441,7 @@ public final class Runners {
             };
             Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeout, seen, seen, cmd.toArray(new String[0]));
             if (p.code() == 124) return FileRun.timedOut(timeout);
-            List<JUnitXml.Case> cases = new ArrayList<>();
+            List<Case> cases = new ArrayList<>();
             String unreadable = null;
             int read = 0;
             try {
@@ -447,7 +456,7 @@ public final class Runners {
             JUnitXml.Suites suites = new JUnitXml.Suites(cases, files.size() + beside.size() > 1);
             for (String file : files) {
                 String cls = jvmClass(file);
-                List<JUnitXml.Case> mine = suites.ofClass(cls, false).map(Runners::assertionOrError).toList();
+                List<Case> mine = suites.ofClass(cls, false).map(Runners::assertionOrError).toList();
                 if (!mine.isEmpty()) {
                     out.put(file, gradle ? Gradle.setUpStopped(checkout, file, account.named(cls, mine)) : new FileRun(mine, null));
                     continue;
@@ -464,7 +473,7 @@ public final class Runners {
             }
             if (!gradle) for (String b : beside) {
                 if (!module.equals(nearest(checkout, b, Runners::mavenBuild)) || !b.contains(JVM_ROOT)) continue;
-                List<JUnitXml.Case> nested = suites.ofClass(jvmClass(b), true).map(Runners::assertionOrError).toList();
+                List<Case> nested = suites.ofClass(jvmClass(b), true).map(Runners::assertionOrError).toList();
                 if (!nested.isEmpty()) out.put(b, new FileRun(nested, null));
             }
             return null;
@@ -1564,19 +1573,15 @@ public final class Runners {
         // class is a failed "classMethod" and the test file declares no method of that name; a test method of that name it inherits is not told apart.
         static FileRun setUpStopped(Path checkout, String file, FileRun run) {
             if (run.problem() != null || run.cases().stream().noneMatch(c -> c.name().equals(CLASS_METHOD))) return run;
-            Map<String, List<JUnitXml.Case>> bySuite = new LinkedHashMap<>();
-            for (JUnitXml.Case c : run.cases()) bySuite.computeIfAbsent(c.suite(), k -> new ArrayList<>()).add(c);
-            Set<String> stopped = new java.util.HashSet<>();
-            for (Map.Entry<String, List<JUnitXml.Case>> e : bySuite.entrySet()) {
-                if (e.getValue().stream().allMatch(c -> c.name().equals(CLASS_METHOD) && (c.status() == JUnitXml.Status.FAILED || c.status() == JUnitXml.Status.ERRORED))) {
-                    stopped.add(e.getKey());
-                }
-            }
+            Map<String, Boolean> setup = new LinkedHashMap<>();
+            for (Case c : run.cases()) setup.merge(c.suite(), c.name().equals(CLASS_METHOD) && c.failed(), Boolean::logicalAnd);
+            setup.values().removeIf(stopped -> !stopped);
+            Set<String> stopped = setup.keySet();
             if (stopped.isEmpty() || declaresClassMethod(checkout, file)) return run;
-            List<JUnitXml.Case> cases = new ArrayList<>();
-            for (JUnitXml.Case c : run.cases()) {
+            List<Case> cases = new ArrayList<>();
+            for (Case c : run.cases()) {
                 boolean first = stopped.remove(c.suite());
-                cases.add(first ? new JUnitXml.Case(c.suite(), INITIALIZATION_ERROR, c.status(), c.type(), c.message(), c.retried(), c.frame()) : c);
+                cases.add(first ? c.named(INITIALIZATION_ERROR) : c);
             }
             return new FileRun(cases, run.problem(), run.broken(), run.retriesUnknown(), run.timedOut(), run.alone(), run.unloaded(), run.isolationHint());
         }
@@ -1635,9 +1640,9 @@ public final class Runners {
             // The cases of a file's class, each named as its test is in the account, by its method, as Surefire names it ("even(int)[1]", "halves").
             // A case is matched by its class, its reported (display) name and how it ended; where tests of more than one method share all three, their
             // cases must be alike, so that which is which changes nothing. Where a case cannot be named so for certain, the file has no result.
-            FileRun named(String cls, List<JUnitXml.Case> cases) {
+            FileRun named(String cls, List<Case> cases) {
                 String no = why;
-                JUnitXml.Case[] out = new JUnitXml.Case[cases.size()];
+                Case[] out = new Case[cases.size()];
                 if (no == null) {
                     Map<String, List<Ran>> ran = new LinkedHashMap<>();
                     int listed = 0;
@@ -1649,14 +1654,14 @@ public final class Runners {
                     }
                     Map<String, List<Integer>> reported = new LinkedHashMap<>();
                     for (int i = 0; i < cases.size(); i++) {
-                        JUnitXml.Case c = cases.get(i);
+                        Case c = cases.get(i);
                         reported.computeIfAbsent(c.suite() + "\n" + c.name() + "\n" + ended(c), k -> new ArrayList<>()).add(i);
                     }
                     if (listed != cases.size()) no = "Gradle's report lists " + cases.size() + " tests of the class and the check's account of the tests it ran " + listed;
                     for (Map.Entry<String, List<Integer>> g : reported.entrySet()) {
                         if (no != null) break;
                         List<Integer> at = g.getValue();
-                        JUnitXml.Case first = cases.get(at.get(0));
+                        Case first = cases.get(at.get(0));
                         List<Ran> rs = ran.getOrDefault(g.getKey(), List.of());
                         if (rs.size() != at.size()) {
                             no = "the check's account of the tests Gradle ran does not list as often as its report the test reported as " + first.name();
@@ -1669,8 +1674,8 @@ public final class Runners {
                             break;
                         }
                         for (int i = 0; i < at.size(); i++) {
-                            JUnitXml.Case c = cases.get(at.get(i));
-                            out[at.get(i)] = new JUnitXml.Case(c.suite(), surefire(names.get(i)), c.status(), c.type(), c.message(), c.retried(), c.frame());
+                            Case c = cases.get(at.get(i));
+                            out[at.get(i)] = c.named(surefire(names.get(i)));
                         }
                     }
                 }
@@ -1678,7 +1683,7 @@ public final class Runners {
                 return new FileRun(List.of(out), null);
             }
 
-            private static String ended(JUnitXml.Case c) {
+            private static String ended(Case c) {
                 return switch (c.status()) {
                     case PASSED -> "SUCCESS";
                     case SKIPPED -> "SKIPPED";
@@ -1719,9 +1724,14 @@ public final class Runners {
             }
         }
 
+        static Map<String, List<Case>> reports(Path report) throws IOException {
+            return JUnitXml.read(report).stream().map(Runners::assertionOrError)
+                    .collect(java.util.stream.Collectors.groupingBy(c -> slashes(c.suite())));
+        }
+
         // Vitest writes a file or group without tests as a failed case, exactly as it writes a test's own failure.
-        static FileRun result(List<JUnitXml.Case> cases, String name, String unreadable, int exit, boolean didNotLoad, String said, Retries retries) {
-            List<JUnitXml.Case> mine = cases.stream().filter(c -> slashes(c.suite()).equals(name)).map(Runners::assertionOrError).toList();
+        static FileRun result(Map<String, List<Case>> cases, String name, String unreadable, int exit, boolean didNotLoad, String said, Retries retries) {
+            List<Case> mine = cases.getOrDefault(name, List.of());
             if (!mine.isEmpty()) {
                 FileRun r = retries.apply(mine, name);
                 String unloaded = retries.unloaded(mine, name);
@@ -1776,8 +1786,21 @@ public final class Runners {
 
         private static final long MAX_RETRIES_BYTES = 50L * 1024 * 1024;
 
-        record Retries(Map<String, Map<String, List<Ran>>> files, String why) {
-            record Ran(String state, Long retryCount, Long retry) {}
+        record Retries(Map<String, Map<String, Runs>> files, String why) {
+            // Vitest can write several titles alike. Keep the evidence shared by all cases with that name.
+            static final class Runs {
+                int count;
+                boolean passed, other, again, unknown;
+
+                void add(String state, Long retries, Long retry) {
+                    count++;
+                    if ("pass".equals(state)) {
+                        passed = true;
+                        if (retries == null && retry != null && retry > 0) unknown = true;
+                    } else if (state != null && !state.equals("skip") && !state.equals("todo")) other = true;
+                    if (retries != null && retries > 0) again = true;
+                }
+            }
 
             static Retries unknown(String why) {
                 return new Retries(Map.of(), why);
@@ -1789,7 +1812,7 @@ public final class Runners {
                     if (Files.size(json) > MAX_RETRIES_BYTES) return unknown("vitest's account of its tests is larger than " + (MAX_RETRIES_BYTES >> 20) + " MB");
                     Object root = sdlc.util.Json.parseStrict(Files.readString(json));
                     if (!(root instanceof Map<?, ?> top) || !(top.get("tests") instanceof List<?> tests)) throw new IllegalArgumentException("no list of tests");
-                    Map<String, Map<String, List<Ran>>> files = new LinkedHashMap<>();
+                    Map<String, Map<String, Runs>> files = new LinkedHashMap<>();
                     JUnitXml.Attributes xml = new JUnitXml.Attributes();
                     for (Object t : tests) {
                         if (!(t instanceof Map<?, ?> m) || !(m.get("file") instanceof String file) || !(m.get("name") instanceof String name)) throw new IllegalArgumentException("a test without its file or name");
@@ -1798,8 +1821,8 @@ public final class Runners {
                         if (name.length() > MAX_NAME) return unknown("vitest's account of its tests names a test longer than " + MAX_NAME + " characters");
                         String reported = asReported(name, xml);
                         if (reported == null) return unknown("vitest's account of its tests names a test that its JUnit report cannot write as XML");
-                        files.computeIfAbsent(slashes(file), k -> new LinkedHashMap<>()).computeIfAbsent(reported, k -> new ArrayList<>())
-                                .add(new Ran((String) state, count(m.get("retryCount")), count(m.get("retry"))));
+                        files.computeIfAbsent(slashes(file), k -> new LinkedHashMap<>()).computeIfAbsent(reported, k -> new Runs())
+                                .add((String) state, count(m.get("retryCount")), count(m.get("retry")));
                     }
                     return new Retries(files, null);
                 } catch (IOException | RuntimeException e) {
@@ -1809,101 +1832,75 @@ public final class Runners {
 
             static final int MAX_NAME = 1_000_000;
 
-            // vitest 3 escapeXML: &, ", ', < and > as references, then XML-forbidden characters removed by UTF-16 code unit (a reference may
-            // lose its ';'); Node writes a lone surrogate as U+FFFD; an XML parser then normalises the attribute value.
             static String asReported(String name, JUnitXml.Attributes xml) {
-                StringBuilder escaped = new StringBuilder(name.length() + 16);
-                for (int i = 0; i < name.length(); i++) {
-                    char c = name.charAt(i);
-                    switch (c) {
-                        case '&' -> escaped.append("&amp;");
-                        case '"' -> escaped.append("&quot;");
-                        case '\'' -> escaped.append("&apos;");
-                        case '<' -> escaped.append("&lt;");
-                        case '>' -> escaped.append("&gt;");
-                        default -> escaped.append(c);
-                    }
+                // Only a stray low surrogate or the last two code points of plane 16 can remove
+                // part of an escaped reference. In that case reproduce Vitest 3's exact order.
+                if (name.codePoints().anyMatch(c -> (c >= 0xDC00 && c <= 0xDFFF) || c >= 0x10FFFE)) {
+                    String escaped = name.replace("&", "&amp;").replace("\"", "&quot;").replace("'", "&apos;")
+                            .replace("<", "&lt;").replace(">", "&gt;");
+                    return xml.read(discouragedOut(invalidOut(escaped)));
                 }
-                String written = wellFormed(discouragedOut(invalidOut(escaped)));
-                return xml.read(written);
+                // Otherwise markup round-trips and only the attribute whitespace changes.
+                if (name.codePoints().anyMatch(c -> invalid(c) || discouraged(c) || (c >= 0xD800 && c <= 0xDBFF) || (c & 0xFFFF) >= 0xFFFE)) {
+                    name = discouragedOut(invalidOut(name));
+                }
+                return name.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ').replace('\t', ' ');
             }
 
-            private static boolean high(char c) {
-                return c >= 0xD800 && c <= 0xDBFF;
+            private static boolean invalid(int c) {
+                return c <= 0x08 || c == 0x0B || c == 0x0C || (c >= 0x0E && c <= 0x1F) || (c >= 0xFFFD && c <= 0xFFFF);
             }
 
-            private static boolean low(char c) {
-                return c >= 0xDC00 && c <= 0xDFFF;
+            private static boolean discouraged(int c) {
+                return (c >= 0x7F && c <= 0x84) || (c >= 0x86 && c <= 0x9F) || (c >= 0xFDD0 && c <= 0xFDEF);
             }
 
-            private static String invalidOut(CharSequence s) {
+            private static StringBuilder invalidOut(String s) {
                 StringBuilder out = new StringBuilder(s.length());
-                int n = s.length();
-                for (int i = 0; i < n; ) {
-                    char c = s.charAt(i);
-                    boolean lowNext = i + 1 < n && low(s.charAt(i + 1));
-                    if (c <= 0x08 || c == 0x0B || c == 0x0C || (c >= 0x0E && c <= 0x1F) || c >= 0xFFFD) i++;
-                    else if (high(c) && !lowNext) i++;
-                    else if (!high(c) && lowNext) i += 2;
-                    else if (i == 0 && low(c)) i++;
-                    else {
-                        out.append(c);
-                        i++;
-                    }
-                }
-                return out.toString();
-            }
-
-            private static String discouragedOut(String s) {
-                StringBuilder out = new StringBuilder(s.length());
-                int n = s.length();
-                for (int i = 0; i < n; ) {
-                    char c = s.charAt(i);
-                    if ((c >= 0x7F && c <= 0x84) || (c >= 0x86 && c <= 0x9F) || (c >= 0xFDD0 && c <= 0xFDEF)) {
-                        i++;
-                        continue;
-                    }
-                    if (high(c) && (c & 0x3F) == 0x3F && i + 1 < n && (s.charAt(i + 1) == 0xDFFE || s.charAt(i + 1) == 0xDFFF)) {
-                        if (c != 0xDBFF) {
-                            i += 2;
-                            continue;
-                        }
-                        int after = plane16Tail(s, i + 2);
-                        if (after >= 0) {
-                            i += 2 + after;
-                            continue;
-                        }
-                    }
-                    out.append(c);
-                    i++;
-                }
-                return out.toString();
-            }
-
-            private static int plane16Tail(String s, int j) {
-                if (j >= s.length()) return -1;
-                char d = s.charAt(j);
-                boolean lowNext = j + 1 < s.length() && low(s.charAt(j + 1));
-                if (d != '\n' && d != '\r' && d != 0x2028 && d != 0x2029 && !high(d) && !low(d)) return 1;
-                if (high(d)) return lowNext ? 2 : 1;
-                return lowNext ? 2 : -1;
-            }
-
-            private static String wellFormed(String s) {
-                StringBuilder out = null;
                 for (int i = 0; i < s.length(); i++) {
                     char c = s.charAt(i);
-                    boolean pair = high(c) && i + 1 < s.length() && low(s.charAt(i + 1));
-                    if (pair) {
-                        if (out != null) out.append(c).append(s.charAt(i + 1));
-                        i++;
-                        continue;
-                    }
-                    boolean lone = high(c) || low(c);
-                    if (lone && out == null) out = new StringBuilder(s.length()).append(s, 0, i);
-                    if (out != null) out.append(lone ? '\uFFFD' : c);
+                    if (invalid(c)) continue;
+                    boolean lowNext = i + 1 < s.length() && isLowSurrogate(s.charAt(i + 1));
+                    if (isHighSurrogate(c) && !lowNext) continue;
+                    if (!isHighSurrogate(c) && lowNext) i++; // Vitest drops the preceding unit too.
+                    else if (i != 0 || !isLowSurrogate(c)) out.append(c);
                 }
-                return out == null ? s : out.toString();
+                return out;
+            }
+
+            private static String discouragedOut(StringBuilder s) {
+                StringBuilder out = new StringBuilder(s.length());
+                for (int i = 0; i < s.length(); ) {
+                    int c = s.codePointAt(i);
+                    i += Character.charCount(c);
+                    if (discouraged(c)) continue;
+                    if (c >= 0x10000 && (c & 0xFFFF) >= 0xFFFE) {
+                        if (c < 0x10FFFE) continue;
+                        // On plane 16 the reporter's pattern also needs to consume a following character.
+                        int tail = plane16Tail(s, i);
+                        if (tail >= 0) {
+                            i += tail;
+                            continue;
+                        }
+                    }
+                    out.appendCodePoint(c);
+                }
+                // Node writes each lone surrogate left by the two filters as U+FFFD.
+                for (int i = 0; i < out.length(); i++) {
+                    char c = out.charAt(i);
+                    if (isHighSurrogate(c) && i + 1 < out.length() && isLowSurrogate(out.charAt(i + 1))) i++;
+                    else if (Character.isSurrogate(c)) out.setCharAt(i, '\uFFFD');
+                }
+                return out.toString();
+            }
+
+            private static int plane16Tail(CharSequence s, int i) {
+                if (i == s.length()) return -1;
+                char c = s.charAt(i);
+                boolean lowNext = i + 1 < s.length() && isLowSurrogate(s.charAt(i + 1));
+                if (isHighSurrogate(c)) return lowNext ? 2 : 1;
+                if (c != '\n' && c != '\r' && c != 0x2028 && c != 0x2029 && !isLowSurrogate(c)) return 1;
+                return lowNext ? 2 : -1;
             }
 
             private static Long count(Object o) {
@@ -1916,61 +1913,45 @@ public final class Runners {
 
             // Vitest reports a file that does not load as one failed case named after the file, and so it would a failed test titled like the file:
             // only the check's account of the tests vitest ran tells them apart (it lists the test, not the file). Without the account, neither is said.
-            String unloaded(List<JUnitXml.Case> mine, String file) {
+            String unloaded(List<Case> mine, String file) {
                 if (why != null || mine.size() != 1) return null;
-                JUnitXml.Case c = mine.get(0);
-                boolean failed = c.status() == JUnitXml.Status.FAILED || c.status() == JUnitXml.Status.ERRORED;
-                if (!failed || !c.name().equals(c.suite()) || NO_TEST.matcher(c.message().strip()).matches()) return null;
+                Case c = mine.get(0);
+                if (!c.failed() || !c.name().equals(c.suite()) || NO_TEST.matcher(c.message().strip()).matches()) return null;
                 return files.getOrDefault(file, Map.of()).containsKey(c.name()) ? null : c.message();
             }
 
-            FileRun apply(List<JUnitXml.Case> mine, String file) {
-                String unknown = null;
-                Map<String, List<Ran>> ran = why == null ? files.getOrDefault(file, Map.of()) : null;
+            FileRun apply(List<Case> mine, String file) {
+                if (why != null) return new FileRun(mine, null, false, mine.stream().anyMatch(c -> c.status() == Status.PASSED) ? why : null);
+                Map<String, Runs> ran = files.getOrDefault(file, Map.of());
                 Map<String, Integer> listed = new java.util.HashMap<>();
-                for (JUnitXml.Case c : mine) listed.merge(c.name(), 1, Integer::sum);
-                List<JUnitXml.Case> out = new ArrayList<>();
-                for (JUnitXml.Case c : mine) {
-                    if (c.status() == JUnitXml.Status.SKIPPED) {
-                        out.add(c);
-                        continue;
-                    }
-                    if (ran == null) {
-                        if (c.status() == JUnitXml.Status.PASSED && unknown == null) unknown = why;
-                        out.add(c);
-                        continue;
-                    }
-                    List<Ran> same = ran.getOrDefault(c.name(), List.of());
-                    boolean again = same.stream().anyMatch(r -> r.retryCount() != null && r.retryCount() > 0);
-                    if (c.status() != JUnitXml.Status.PASSED) {
-                        out.add(again ? with(c, c.status(), true) : c);
-                        continue;
-                    }
-                    if (same.isEmpty()) {
-                        if (unknown == null) unknown = "vitest's account of its tests does not name a test its JUnit report lists as passed (" + c.name() + ")";
-                        out.add(c);
-                    } else if (same.size() > listed.get(c.name())) {
-                        if (unknown == null) unknown = "vitest's account of its tests names more tests " + c.name() + " than its JUnit report lists";
-                        out.add(c);
-                    } else if (same.stream().noneMatch(r -> "pass".equals(r.state()))) {
-                        if (same.stream().allMatch(r -> r.state() == null || r.state().equals("skip") || r.state().equals("todo"))) out.add(with(c, JUnitXml.Status.SKIPPED, again));
-                        else {
-                            if (unknown == null) unknown = "vitest's account of its tests and its JUnit report disagree about " + c.name();
+                for (Case c : mine) listed.merge(c.name(), 1, Integer::sum);
+                String unknown = null;
+                List<Case> out = new ArrayList<>(mine.size());
+                for (Case c : mine) {
+                    Runs same = ran.get(c.name());
+                    if (c.status() == Status.PASSED) {
+                        String problem = same == null ? "vitest's account of its tests does not name a test its JUnit report lists as passed (" + c.name() + ")"
+                                : same.count > listed.get(c.name()) ? "vitest's account of its tests names more tests " + c.name() + " than its JUnit report lists"
+                                : !same.passed && same.other ? "vitest's account of its tests and its JUnit report disagree about " + c.name() : null;
+                        if (problem != null) {
+                            if (unknown == null) unknown = problem;
                             out.add(c);
+                            continue;
                         }
-                    } else {
-                        if (unknown == null && same.stream().anyMatch(r -> "pass".equals(r.state()) && r.retryCount() == null && r.retry() != null && r.retry() > 0)) {
-                            unknown = "this version of vitest does not say whether a test passed only when it ran it again";
+                        if (!same.passed) {
+                            out.add(with(c, Status.SKIPPED, same.again));
+                            continue;
                         }
-                        out.add(again ? with(c, c.status(), true) : c);
+                        if (same.unknown && unknown == null) unknown = "this version of vitest does not say whether a test passed only when it ran it again";
                     }
+                    out.add(c.status() != Status.SKIPPED && same != null && same.again ? with(c, c.status(), true) : c);
                 }
                 return new FileRun(out, null, false, unknown);
             }
 
-            private static JUnitXml.Case with(JUnitXml.Case c, JUnitXml.Status status, boolean retried) {
-                boolean skipped = status == JUnitXml.Status.SKIPPED;
-                return new JUnitXml.Case(c.suite(), c.name(), status, skipped ? "" : c.type(), skipped ? "" : c.message(), retried, skipped ? "" : c.frame());
+            private static Case with(Case c, Status status, boolean retried) {
+                boolean skipped = status == Status.SKIPPED;
+                return new Case(c.suite(), c.name(), status, skipped ? "" : c.type(), skipped ? "" : c.message(), retried, skipped ? "" : c.frame());
             }
         }
 
@@ -2026,17 +2007,11 @@ public final class Runners {
                     for (String f : e.getValue()) out.put(f, FileRun.failed("vitest is not installed in the repository (run npm install there first)"));
                     continue;
                 }
-                Path tmp, report, retries;
+                Path tmp = null;
                 try {
                     tmp = Files.createTempDirectory("sdlc-vitest");
-                    report = tmp.resolve("report.xml");
-                    retries = tmp.resolve("retries.json");
+                    Path report = tmp.resolve("report.xml"), retries = tmp.resolve("retries.json");
                     Files.writeString(tmp.resolve("retries.mjs"), REPORTER);
-                } catch (IOException ex) {
-                    for (String f : e.getValue()) out.put(f, FileRun.failed("no temporary file: " + ex.getMessage()));
-                    continue;
-                }
-                try {
                     List<String> cmd = new ArrayList<>(List.of("node", entry.toString(), "run", "--reporter=junit", "--reporter=" + tmp.resolve("retries.mjs"),
                             "--outputFile=" + report));
                     List<String> rel = e.getValue().stream().map(f -> e.getKey().isEmpty() ? f : f.substring(e.getKey().length() + 1)).toList();
@@ -2048,14 +2023,14 @@ public final class Runners {
                     Set<String> didNotLoad = java.util.concurrent.ConcurrentHashMap.newKeySet();
                     LoadFailures reader = new LoadFailures(rel, didNotLoad);
                     Proc p = Proc.runBuild(project, Map.of("CI", "1", RETRIES_TO, retries.toString()), timeoutSeconds, reader, reader, cmd.toArray(new String[0]));
-                    List<JUnitXml.Case> cases = new ArrayList<>();
-                    String unreadable = null;
                     if (p.code() == 124) {
                         for (String f : e.getValue()) out.put(f, FileRun.timedOut(timeoutSeconds));
                         continue;
                     }
+                    Map<String, List<Case>> cases = Map.of();
+                    String unreadable = null;
                     try {
-                        if (Files.exists(report) && Files.size(report) > 0) cases.addAll(JUnitXml.read(report));
+                        if (Files.exists(report) && Files.size(report) > 0) cases = reports(report);
                     } catch (IOException ex) {
                         unreadable = ex.getMessage();
                     }
@@ -2064,8 +2039,10 @@ public final class Runners {
                     for (int i = 0; i < rel.size(); i++) {
                         out.put(e.getValue().get(i), result(cases, rel.get(i), unreadable, p.code(), didNotLoad.contains(rel.get(i)), said, again));
                     }
+                } catch (IOException ex) {
+                    for (String f : e.getValue()) out.put(f, FileRun.failed("no temporary file: " + ex.getMessage()));
                 } finally {
-                    deleteTree(tmp);
+                    if (tmp != null) deleteTree(tmp);
                 }
             }
             return out;

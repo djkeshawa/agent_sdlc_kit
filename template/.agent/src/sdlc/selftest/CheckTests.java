@@ -385,6 +385,8 @@ final class CheckTests {
                 {"tab a\tb", "tab a b"},
                 {"cr a\rb", "cr a b"},
                 {"crlf a\r\nb", "crlf a b"},
+                {"filtered\r\u0000\n\t<&>", "filtered  <&>"},
+                {"p16 \uDBFF\uDFFE&amp;", "p16 amp;amp;"},
                 {"spaces a   b", "spaces a   b"},
                 {"  lead and trail  ", "  lead and trail  "},
                 {"lt <x>", "lt <x>"},
@@ -445,6 +447,13 @@ final class CheckTests {
         check("vitest names: two titles the report writes alike are both of the name, and a retry of either marks both",
                 said.apply(dup, "{\"tests\":[" + row.formatted("dup x\\ny", "0") + "," + row.formatted("dup x y", "0") + "]}").equals("PASSED dup x y; PASSED dup x y")
                 && said.apply(dup, "{\"tests\":[" + row.formatted("dup x\\ny", "1") + "," + row.formatted("dup x y", "0") + "]}").equals("PASSED dup x y (run again); PASSED dup x y (run again)"));
+        String skipped = row.formatted("dup x\\ty", "0").replace("\"pass\"", "\"skip\"");
+        String otherFile = row.formatted("dup x y", "1").replace("app.test.js", "other.test.js");
+        check("vitest names: identical titles share pass and retry evidence only inside the same file",
+                said.apply(dup + dup.replace("app.test.js", "other.test.js"), "{\"tests\":[" + skipped + "," + otherFile + "," + row.formatted("dup x y", "0") + "]}")
+                        .equals("PASSED dup x y; PASSED dup x y"));
+        check("vitest names: two reported passes with only skipped or pending entries were skipped",
+                said.apply(dup, "{\"tests\":[" + skipped + "," + skipped.replace("\"skip\"", "\"todo\"") + "]}").equals("SKIPPED dup x y; SKIPPED dup x y"));
         String one = "<testcase classname=\"app.test.js\" name=\"dup x y\"></testcase>\n";
         check("vitest names: an account with more tests of a name than the report has cases of it does not say which it is",
                 said.apply(one, "{\"tests\":[" + row.formatted("dup x\\ny", "0") + "," + row.formatted("dup x y", "0") + "]}")

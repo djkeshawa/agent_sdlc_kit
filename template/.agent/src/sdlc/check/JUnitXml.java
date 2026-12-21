@@ -31,6 +31,14 @@ public final class JUnitXml {
         public Case(String suite, String name, Status status, String type, String message, boolean retried) {
             this(suite, name, status, type, message, retried, "");
         }
+
+        boolean failed() {
+            return status == Status.FAILED || status == Status.ERRORED;
+        }
+
+        Case named(String name) {
+            return new Case(suite, name, status, type, message, retried, frame);
+        }
     }
 
     // Index once per report, retaining the order of interleaved nested classes. A '$' can also be part of a class name.

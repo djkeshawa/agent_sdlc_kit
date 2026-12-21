@@ -547,7 +547,7 @@ final class MandateVerdict {
     // a class skipped whole has its tests skipped instead.
     static String setUp(FileRun run) {
         for (JUnitXml.Case c : run.cases()) {
-            boolean failed = c.status() == Status.FAILED || c.status() == Status.ERRORED;
+            boolean failed = c.failed();
             if (failed && (c.name().isEmpty() || c.name().equals("initializationError"))) {
                 String type = c.type().isBlank() ? "an error" : c.type().substring(c.type().lastIndexOf('.') + 1);
                 return type + (c.message().isBlank() ? "" : ": " + brief(c.message()));
@@ -571,7 +571,7 @@ final class MandateVerdict {
         if (run.unloaded() != null) return State.VIOLATED;
         List<JUnitXml.Case> cases = cases(run, path, name);
         if (cases.isEmpty()) return java(path) && setUp(run) != null ? State.VIOLATED : State.UNKNOWN;
-        if (cases.stream().anyMatch(c -> c.status() == Status.FAILED || c.status() == Status.ERRORED)) return State.VIOLATED;
+        if (cases.stream().anyMatch(JUnitXml.Case::failed)) return State.VIOLATED;
         if (run.retriesUnknown() != null) return State.UNKNOWN;
         return cases.stream().allMatch(c -> c.status() == Status.PASSED && !c.retried()) ? State.SATISFIED : State.UNKNOWN;
     }

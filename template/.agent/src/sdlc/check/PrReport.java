@@ -444,7 +444,7 @@ final class PrReport {
         if (run.problem() != null) return run.problem();
         List<JUnitXml.Case> cases = MandateVerdict.cases(run, path, name);
         if (cases.isEmpty()) return code(MandateVerdict.why(run, path, name));
-        List<JUnitXml.Case> failed = cases.stream().filter(c -> c.status() == Status.FAILED || c.status() == Status.ERRORED).toList();
+        List<JUnitXml.Case> failed = cases.stream().filter(JUnitXml.Case::failed).toList();
         if (!failed.isEmpty()) {
             String which = name.isEmpty() ? " (" + String.join(", ", failed.stream().limit(MAX_NAMES).map(c -> code(c.name())).toList())
                     + (failed.size() > MAX_NAMES ? " and " + (failed.size() - MAX_NAMES) + " more" : "") + ")" : "";

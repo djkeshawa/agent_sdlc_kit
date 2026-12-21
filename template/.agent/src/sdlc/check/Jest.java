@@ -121,7 +121,7 @@ final class Jest implements Runner {
             for (Object test : Json.list(Json.at(suite, "assertionResults"))) {
                 Case c = result(file, test);
                 cases.add(c);
-                if (c.status() == Status.FAILED || c.status() == Status.ERRORED) failed++;
+                if (c.failed()) failed++;
             }
             if (cases.isEmpty() || !(failed > 0 ? "failed" : "passed").equals(Json.str(suite, "status"))) {
                 throw new IOException("Check loading and suite hooks for " + file);
