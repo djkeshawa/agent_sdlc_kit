@@ -1142,38 +1142,14 @@ public final class VitestStart {
             }
             boolean preload = key.endsWith("execArgv") || key.endsWith("env.NODE_OPTIONS");
             String what = preload ? "Vitest's workers load it first, by " + key : "Vitest loads it with " + key;
-            if (e.get("folder") instanceof String folder) whole(folder, sdlc.util.SafeOut.clean((String) e.get("name")), key);
-            else if (e.get("file") instanceof String file) place(file, what);
+            if (e.get("folder") instanceof String folder) {
+                String name = sdlc.util.SafeOut.clean((String) e.get("name"));
+                place(folder, "the folder of the package " + name + ", which Vitest's workers load first, by " + key,
+                        name + " (Vitest's workers load it first, by " + key + ", from " + folder + ", which is outside the repository and "
+                                + "outside any node_modules folder: this check cannot place it)");
+            } else if (e.get("file") instanceof String file) place(file, what);
             else unknown.add(shown((String) e.get("name")) + " (" + what + (preload ? "" : " when it runs a test") + ", and the check could not resolve it to a path: "
                     + "this check cannot place it)");
-        }
-
-        // The folder of a package that Vitest's workers load first by its name, as the start found it: Node takes the file that the package's exports
-        // give for the conditions it resolves with, so each changed file in the folder counts. The folder of an installed package is not counted.
-        private void whole(String reported, String name, String key) {
-            String what = "in the folder of the package " + name + ", which Vitest's workers load first, by " + key + ": which of its files Node takes depends on "
-                    + "the conditions it resolves with, so each counts, " + BY;
-            Path root = real(Ctx.root.toString());
-            for (Path p : new LinkedHashSet<>(List.of(Path.of(reported).normalize(), real(reported)))) {
-                boolean copy = p.startsWith(pure);
-                if (!copy && !p.startsWith(root)) {
-                    if (!installed(p)) unknown.add(name + " (Vitest's workers load it first, by " + key + ", from " + reported + ", which is outside the repository and "
-                            + "outside any node_modules folder: this check cannot place it)");
-                    continue;
-                }
-                Path relative = (copy ? pure : root).relativize(p);
-                if (installed(relative)) continue;
-                String rel = relative.toString().replace('\\', '/');
-                boolean touched = false;
-                for (String c : changed) {
-                    if (rel.isEmpty() || c.startsWith(rel + "/")) {
-                        violated.add(c + " (" + what + ")");
-                        touched = true;
-                    }
-                }
-                if (!copy && !touched) unknown.add(rel + " (the folder of the package " + name + ", which Vitest's workers load first, by " + key + ", " + BY
-                        + ", is a folder of the working folder, outside the copy of the code before the change)");
-            }
         }
 
         // The first line of the error that ended Vitest, as the start wrote it, with the copy's paths as the repository's; null where it wrote none.
@@ -1248,30 +1224,47 @@ public final class VitestStart {
         // A reported path as the repository has it: in the copy, its relative path; in the working folder (a package of the repository that
         // node_modules links to), its path there, which the start should not have reached. A path in an installed package is not counted.
         private void place(String reported, String what) {
-            Path given = Path.of(reported).normalize();
-            Set<Path> ways = new LinkedHashSet<>(List.of(given, real(reported)));
-            Path root = real(Ctx.root.toString());
-            for (Path p : ways) {
+            place(reported, what, null);
+        }
+
+        // A named package can export a different file under each set of Node conditions, so every change
+        // in its folder counts. For other folders the start did not say which files Vitest loads.
+        private void place(String reported, String what, String packageOutside) {
+            Path given = Path.of(reported).normalize(), target = real(reported), root = real(Ctx.root.toString());
+            boolean whole = packageOutside != null;
+            for (Path p : given.equals(target) ? List.of(given) : List.of(given, target)) {
                 boolean copy = p.startsWith(pure);
                 if (!copy && !p.startsWith(root)) {
-                    if (!installed(p)) unknown.add(reported + " (" + what + ", " + BY + ", and it is outside the repository and outside any node_modules "
-                            + "folder: this check cannot place it)");
+                    if (!installed(p)) unknown.add(whole ? packageOutside : reported + " (" + what + ", " + BY + ", and it is outside the repository and "
+                            + "outside any node_modules folder: this check cannot place it)");
                     continue;
                 }
                 Path relative = (copy ? pure : root).relativize(p);
                 if (installed(relative)) continue;
                 String rel = relative.toString().replace('\\', '/');
-                if (Files.isDirectory(p)) {
-                    if (changed.stream().anyMatch(c -> rel.isEmpty() || c.startsWith(rel + "/"))) unknown.add((rel.isEmpty() ? "the top folder" : rel) + " (" + what + ", " + BY
-                            + ", and it is a folder in which the change touches files: this check does not know which of them Vitest loads)");
-                    else if (!copy) unknown.add(rel + " (" + what + ", " + BY + ", and it is a folder of the working folder, outside the copy of the code before the change)");
-                    continue;
-                }
-                if (changed.contains(rel)) violated.add(rel + " (" + what + ", " + BY + ")");
+                if (whole || Files.isDirectory(p)) folder(rel, what, whole, copy);
+                else if (changed.contains(rel)) violated.add(rel + " (" + what + ", " + BY + ")");
                 else if (!copy && !tracked(rel)) unknown.add(rel + " (" + what + ", " + BY + ", from the working folder, where git does not track it)");
                 else if (!copy) unknown.add(rel + " (" + what + ", " + BY + ", from the working folder and not from the copy of the code before the change: this check "
                         + "does not know what else Vitest read there)");
             }
+        }
+
+        private void folder(String rel, String what, boolean whole, boolean copy) {
+            String prefix = rel.isEmpty() ? "" : rel + "/";
+            boolean touched = false;
+            for (String file : changed) {
+                if (!file.startsWith(prefix)) continue;
+                touched = true;
+                if (!whole) {
+                    unknown.add((rel.isEmpty() ? "the top folder" : rel) + " (" + what + ", " + BY
+                            + ", and it is a folder in which the change touches files: this check does not know which of them Vitest loads)");
+                    return;
+                }
+                violated.add(file + " (in " + what + ": which of its files Node takes depends on the conditions it resolves with, so each counts, " + BY + ")");
+            }
+            if (!copy && !touched) unknown.add(rel + " (" + what + ", " + BY + (whole ? ", is" : ", and it is")
+                    + " a folder of the working folder, outside the copy of the code before the change)");
         }
 
         static Path real(String path) {
