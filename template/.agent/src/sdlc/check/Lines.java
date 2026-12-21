@@ -52,7 +52,7 @@ public final class Lines {
         return b;
     };
     private static final String MAIN = "src/main/java/";
-    private static final Pattern HUNK = Pattern.compile("^@@ -(\\d{1,9})(?:,(\\d{1,9}))? \\+(\\d{1,9})(?:,(\\d{1,9}))? @@");
+    private static final Pattern HUNK = Pattern.compile("^" + ChangeHunk.RANGE);
     private static final Pattern BINARY = Pattern.compile("^Binary files .+ and (\"b/.*\"|b/.*) differ$");
     private static final Pattern CODE = Pattern.compile(".*\\.(java|kt|kts|groovy|scala|clj|[cm]?[jt]sx?|py|rb|go|rs|cs|php|swift|c|h|cc|cpp|hpp)");
     private static final Pattern JACOCO_DOCTYPE = Pattern.compile("<!DOCTYPE\\s+report\\s+PUBLIC\\s+\"-//JACOCO//DTD Report [0-9.]{1,10}//EN\"\\s+\"report\\.dtd\"\\s*>");
@@ -496,8 +496,9 @@ public final class Lines {
         Map<String, List<int[]>> out = new LinkedHashMap<>();
         Set<String> binary = new LinkedHashSet<>();
         String file = null;
-        for (int at = 0, end; at < diff.length(); at = end + 1) {
-            end = Fs.lineEnd(diff, at);
+        for (int at = 0, next; at < diff.length(); at = next) {
+            int end = Fs.lineEnd(diff, at);
+            next = end + 1;
             String line = diff.substring(at, end);
             if (line.startsWith("diff --git ")) {
                 file = null;
@@ -513,28 +514,13 @@ public final class Lines {
             } else if (line.startsWith("@@ ")) {
                 Matcher m = HUNK.matcher(line);
                 if (!m.find()) throw new IllegalStateException("a hunk header of git's diff that cannot be read: " + (line.length() > 80 ? line.substring(0, 80) : line));
-                long old = m.group(2) == null ? 1 : Long.parseLong(m.group(2)), added = m.group(4) == null ? 1 : Long.parseLong(m.group(4));
-                long nr = Long.parseLong(m.group(3));
-                while (old > 0 || added > 0) {
-                    at = end + 1;
-                    if (at >= diff.length()) throw new IllegalStateException("a hunk of git's diff is cut short: " + line);
-                    end = Fs.lineEnd(diff, at);
-                    char c = at == end ? ' ' : diff.charAt(at);
-                    if (c == '\\') continue;
-                    if (c == ' ' && old > 0 && added > 0) {
-                        old--;
-                        added--;
-                        nr++;
-                    } else if (c == '+' && added > 0) {
-                        added--;
-                        if (file != null) changed(out.get(file), nr);
-                        nr++;
-                    } else if (c == '-' && old > 0) {
-                        old--;
-                    } else {
-                        throw new IllegalStateException("a hunk of git's diff whose body does not fit its header: " + line);
-                    }
-                }
+                List<int[]> ranges = file == null ? null : out.get(file);
+                var body = ChangeHunk.readBody(diff, next, m, (sign, start, stop, nr) -> {
+                    if (sign == '+' && ranges != null) addLine(ranges, nr);
+                });
+                next = body.next();
+                if (!body.complete()) throw new IllegalStateException(next >= diff.length() ? "a hunk of git's diff is cut short: " + line
+                        : "a hunk of git's diff whose body does not fit its header: " + line);
             }
         }
         // a path can have more than one patch (a type change is a removal and an addition): its ranges are put in order for the binary search
@@ -542,7 +528,7 @@ public final class Lines {
         return new Diff(out, binary);
     }
 
-    private static void changed(List<int[]> ranges, long nr) {
+    private static void addLine(List<int[]> ranges, long nr) {
         if (nr > Integer.MAX_VALUE) throw new IllegalStateException("a line number of git's diff that is too large");
         int[] last = ranges.isEmpty() ? null : ranges.get(ranges.size() - 1);
         if (last != null && last[1] == nr - 1) last[1] = (int) nr;
@@ -609,14 +595,8 @@ public final class Lines {
             List<int[]> missed = new ArrayList<>();
             int ran = 0;
             for (Map.Entry<Integer, Boolean> e : code.entrySet()) {
-                if (e.getValue()) {
-                    ran++;
-                    continue;
-                }
-                int nr = e.getKey();
-                int[] last = missed.isEmpty() ? null : missed.get(missed.size() - 1);
-                if (last != null && last[1] == nr - 1) last[1] = nr;
-                else missed.add(new int[] {nr, nr});
+                if (e.getValue()) ran++;
+                else addLine(missed, e.getKey());
             }
             return new File(path, code.size(), ran, missed);
         }

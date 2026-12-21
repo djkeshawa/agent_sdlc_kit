@@ -13,6 +13,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.util.Digests;
+import sdlc.util.Fs;
 import sdlc.util.GitQuote;
 
 // One part of a change, picked by a rule that reads none of the verdict. Every added or removed line gets a ticket, SHA-256 of its path, its sign,
@@ -29,7 +30,8 @@ public final class ChangeHunk {
     public static final int MAX_LINES = 40;
     public static final int MAX_CHARS = 300;
     public static final int MAX_BINARY = 50;
-    private static final Pattern HEADER = Pattern.compile("@@ -(\\d{1,9})(?:,(\\d{1,9}))? \\+(\\d{1,9})(?:,(\\d{1,9}))? @@.*");
+    static final String RANGE = "@@ -(\\d{1,9})(?:,(\\d{1,9}))? \\+(\\d{1,9})(?:,(\\d{1,9}))? @@";
+    private static final Pattern HEADER = Pattern.compile(RANGE + ".*");
 
     // lines: each with its sign (' ', '-' or '+') first; the "\ No newline at end of file" lines are left out.
     public record Hunk(String path, int oldStart, int oldCount, int newStart, int newCount, List<String> lines) {}
@@ -49,11 +51,10 @@ public final class ChangeHunk {
         List<Hunk> hunks = new ArrayList<>();
         var binary = new LinkedHashSet<String>();
         String problem = null, path = null;
-        // an empty line is a context line (diff.suppressBlankEmpty writes it so), but not the end after the last line break
-        String[] all = text.split("\n", -1);
-        int end = text.endsWith("\n") ? all.length - 1 : all.length;
-        for (int i = 0; i < end; i++) {
-            String l = all[i];
+        for (int at = 0, next; at < text.length(); at = next) {
+            int end = Fs.lineEnd(text, at);
+            next = end + 1;
+            String l = text.substring(at, end);
             if (l.startsWith("diff --git ")) path = header(l.substring("diff --git ".length()));
             else if (l.startsWith("--- ") && !l.equals("--- /dev/null") || l.startsWith("+++ ") && !l.equals("+++ /dev/null")) path = side(l.substring(4));
             else if (l.startsWith("Binary files ") && l.endsWith(" differ") || l.equals("GIT binary patch")) {
@@ -61,34 +62,46 @@ public final class ChangeHunk {
             } else if (l.startsWith("@@ ")) {
                 Matcher m = HEADER.matcher(l);
                 if (!m.matches() || path == null) {
-                    problem = problem != null ? problem : "a hunk header that cannot be read: " + PrReport.code(l);
+                    if (problem == null) problem = "a hunk header that cannot be read: " + PrReport.code(l);
                     continue;
                 }
-                int oldStart = Integer.parseInt(m.group(1)), oldCount = m.group(2) == null ? 1 : Integer.parseInt(m.group(2));
-                int newStart = Integer.parseInt(m.group(3)), newCount = m.group(4) == null ? 1 : Integer.parseInt(m.group(4));
-                int oldLeft = oldCount, newLeft = newCount;
                 List<String> lines = new ArrayList<>();
-                while ((oldLeft > 0 || newLeft > 0) && i + 1 < end) {
-                    String h = all[i + 1];
-                    char sign = h.isEmpty() ? ' ' : h.charAt(0);
-                    if (sign == '\\') {
-                        i++;
-                        continue;
-                    }
-                    if (sign == ' ' && oldLeft > 0 && newLeft > 0) {
-                        oldLeft--;
-                        newLeft--;
-                    } else if (sign == '-' && oldLeft > 0) oldLeft--;
-                    else if (sign == '+' && newLeft > 0) newLeft--;
-                    else break;
-                    lines.add(h.isEmpty() ? " " : h);
-                    i++;
-                }
-                if (oldLeft > 0 || newLeft > 0) problem = problem != null ? problem : "a hunk of " + PrReport.code(path) + " ends before the lines its header counts";
-                if (!lines.isEmpty()) hunks.add(new Hunk(path, oldStart, oldCount, newStart, newCount, List.copyOf(lines)));
+                Body body = readBody(text, next, m, (sign, start, stop, nr) -> lines.add(start == stop ? " " : text.substring(start, stop)));
+                next = body.next;
+                if (!body.complete && problem == null) problem = "a hunk of " + PrReport.code(path) + " ends before the lines its header counts";
+                if (!lines.isEmpty()) hunks.add(new Hunk(path, Integer.parseInt(m.group(1)), body.oldCount, body.newStart, body.newCount, List.copyOf(lines)));
             }
         }
         return new Patch(List.copyOf(hunks), List.copyOf(binary), problem);
+    }
+
+    interface Edit {
+        void line(char sign, int start, int end, long newLine);
+    }
+
+    record Body(int next, boolean complete, int oldCount, int newStart, int newCount) {}
+
+    // Coverage needs only the new line numbers. The spot check needs the text, and resumes at the first line outside a broken hunk.
+    static Body readBody(String text, int at, Matcher m, Edit visit) {
+        int oldCount = m.group(2) == null ? 1 : Integer.parseInt(m.group(2)), newCount = m.group(4) == null ? 1 : Integer.parseInt(m.group(4));
+        int first = Integer.parseInt(m.group(3)), old = oldCount, added = newCount;
+        long nr = first;
+        while (at < text.length() && (old > 0 || added > 0)) {
+            int end = Fs.lineEnd(text, at);
+            char sign = at == end ? ' ' : text.charAt(at); // diff.suppressBlankEmpty
+            if (sign != '\\') {
+                if (sign == ' ' && old > 0 && added > 0) {
+                    old--;
+                    added--;
+                } else if (sign == '-' && old > 0) old--;
+                else if (sign == '+' && added > 0) added--;
+                else break;
+                visit.line(sign, at, end, nr);
+                if (sign != '-') nr++;
+            }
+            at = end + 1;
+        }
+        return new Body(at, old == 0 && added == 0, oldCount, first, newCount);
     }
 
     // The smallest ticket of the lines of every file but those of skip (the mandate's own file); null where no line has one.
