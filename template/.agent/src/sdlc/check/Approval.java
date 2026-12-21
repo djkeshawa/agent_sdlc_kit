@@ -37,7 +37,6 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     static final String ON_BASE = "the mandate is on the base branch unchanged; who approved it there this report cannot tell";
     static final String CLASH = "the review list shows it as an approval that stands, and the events file says it was dismissed: the two were not read at one moment";
     private static final String PROBE = "-sdlc-any-";
-    static final int MAX_SHOWN = 5;
     public static final int MAX_COMMITS = 1_000;
     private static final Map<String, String> NO_REPLACE = Map.of("GIT_NO_REPLACE_OBJECTS", "1");
     private static final Set<String> COPILOT = Set.of("copilot", "copilot-pull-request-reviewer", "copilot-swe-agent", "github-copilot");
@@ -328,23 +327,23 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
                         && Glob.any(g.tests(), path)) (!plain(path) ? odd : kept(path) ? kept : claimed(path) ? claimed : tests).add(path);
                 else others.add(path);
             }
-            if (!others.isEmpty()) return no("that commit holds work, files that are not the mandate nor a locked test of paths.test with its locked blob: " + shown(others));
+            if (!others.isEmpty()) return no("that commit holds work, files that are not the mandate nor a locked test of paths.test with its locked blob: " + PrReport.codes(others));
             if (!odd.isEmpty()) {
-                return no("that commit holds work: " + shown(odd) + ", locked as a test, has a name that is not plain ASCII (a character beyond U+007E, one that is not "
+                return no("that commit holds work: " + PrReport.codes(odd) + ", locked as a test, has a name that is not plain ASCII (a character beyond U+007E, one that is not "
                         + "shown, or a \\), which a file system or a glob may read as another name, so it is never a test beside the mandate; approve a commit of the "
                         + "mandate alone, or of the mandate and tests with plain names");
             }
             if (!kept.isEmpty()) {
-                return no("that commit holds work: " + shown(kept) + ", locked as a test, lies under a path of the protected files or of the files to ask about, which is "
+                return no("that commit holds work: " + PrReport.codes(kept) + ", locked as a test, lies under a path of the protected files or of the files to ask about, which is "
                         + "never a test beside the mandate; approve a commit of the mandate alone, or of the mandate and tests that lie nowhere else");
             }
             if (!claimed.isEmpty()) {
-                return no("that commit holds work: " + shown(claimed) + ", locked as a test, lies under a path of the code, where the base branch keeps no test among them; "
+                return no("that commit holds work: " + PrReport.codes(claimed) + ", locked as a test, lies under a path of the code, where the base branch keeps no test among them; "
                         + "approve a commit of the mandate alone, or of the mandate and tests that lie nowhere else");
             }
             if (!mandate) return no("that commit does not bring the mandate: it holds it as its merge base with the base branch does");
             return new Why(State.SATISFIED, "that commit differs from its merge base only in the mandate and " + tests.size() + " locked test" + (tests.size() == 1 ? "" : "s")
-                    + (tests.isEmpty() ? "" : " (" + shown(tests) + ")") + "; its mandate is blob " + Git.shortId(blob) + ", as here");
+                    + (tests.isEmpty() ? "" : " (" + PrReport.codes(tests) + ")") + "; its mandate is blob " + Git.shortId(blob) + ", as here");
         }
 
         // Regular files on the base branch, listed once if needed. None when the tree cannot be read.
@@ -402,10 +401,6 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             }
             return false;
         }
-    }
-
-    private static String shown(List<String> paths) {
-        return String.join(", ", paths.stream().limit(MAX_SHOWN).map(PrReport::code).toList()) + (paths.size() > MAX_SHOWN ? " and " + (paths.size() - MAX_SHOWN) + " more" : "");
     }
 
     // A name that a glob or a file system may read as another name is no test for this rule. A glob reads \ as /, and a line break in a name

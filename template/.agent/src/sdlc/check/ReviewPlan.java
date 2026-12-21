@@ -2,7 +2,6 @@ package sdlc.check;
 
 import java.io.IOException;
 import java.io.PrintStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -22,6 +21,7 @@ import sdlc.check.MandateVerdict.TestRun;
 import sdlc.check.Runner.FileRun;
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
+import sdlc.util.Fs;
 import sdlc.util.Json;
 import sdlc.util.SafeOut;
 
@@ -210,11 +210,9 @@ record ReviewPlan(List<Requirement> requirements) {
     }
 
     static String read(Path path, int limit) throws IOException {
-        try (var in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] bytes = in.readNBytes(limit + 1);
-            if (bytes.length > limit) throw invalid(path.getFileName() + " exceeds " + limit + " bytes");
-            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-        }
+        String text = Fs.utf8(path, limit);
+        if (text == null) throw invalid(path.getFileName() + " exceeds " + limit + " bytes");
+        return text;
     }
 
     static UsageException invalid(String message) {

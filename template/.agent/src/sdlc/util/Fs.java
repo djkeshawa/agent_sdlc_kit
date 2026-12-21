@@ -1,6 +1,8 @@
 package sdlc.util;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -25,6 +27,14 @@ public final class Fs {
     }
 
     private static final java.nio.file.LinkOption NOFOLLOW = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+
+    /** Read strict UTF-8 without following a link at the file. Null if it exceeds the byte limit. */
+    public static String utf8(Path file, int limit) throws IOException {
+        try (var in = Files.newInputStream(file, NOFOLLOW)) {
+            byte[] bytes = in.readNBytes(limit + 1);
+            return bytes.length > limit ? null : StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }
+    }
 
     // Removes the tree at root and says whether nothing of it is left. It does not throw, and it ends: it walks the tree once, depth first, with a
     // stack of its own. Each entry is read once; a folder is given rights at most twice and listed at most twice, and is never gone down again;

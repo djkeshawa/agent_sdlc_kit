@@ -74,7 +74,7 @@ final class PrReport {
     private static final int MAX_DEPTH = 16;
     static final int MAX_SHOWN = 50;
     private static final int MAX_TEXT = 300;
-    private static final int MAX_NAMES = 5;
+    static final int MAX_NAMES = 5;
 
     // problem: the id the pull request's text declares is not an id, and why.
     record Declared(String id, String where, String problem) {}
@@ -182,9 +182,7 @@ final class PrReport {
             md.add(NOT_TRUSTWORTHY);
             for (Map.Entry<String, List<String>> why : j.steering().entrySet()) {
                 md.add("> - " + why.getKey());
-                List<String> files = why.getValue();
-                for (String f : files.subList(0, Math.min(files.size(), MAX_SHOWN))) md.add(">   - " + code(f));
-                if (files.size() > MAX_SHOWN) md.add(">   - and " + (files.size() - MAX_SHOWN) + " more");
+                for (String name : names(why.getValue(), MAX_SHOWN)) md.add(">   - " + name);
             }
             if (j.source() != null && j.source().untrusted() != null) md.add("> - " + j.source().untrusted());
         }
@@ -414,10 +412,9 @@ final class PrReport {
         if (run.problem() != null) return run.problem();
         List<JUnitXml.Case> cases = match.cases();
         if (cases.isEmpty()) return code(match.why());
-        List<JUnitXml.Case> failed = cases.stream().filter(JUnitXml.Case::failed).toList();
+        List<String> failed = cases.stream().filter(JUnitXml.Case::failed).map(JUnitXml.Case::name).toList();
         if (!failed.isEmpty()) {
-            String which = match.whole() ? " (" + String.join(", ", failed.stream().limit(MAX_NAMES).map(c -> code(c.name())).toList())
-                    + (failed.size() > MAX_NAMES ? " and " + (failed.size() - MAX_NAMES) + " more" : "") + ")" : "";
+            String which = match.whole() ? " (" + codes(failed) + ")" : "";
             return "failed" + which + ": " + code(match.why());
         }
         if (cases.stream().anyMatch(c -> c.status() == Status.SKIPPED)) return "skipped";
@@ -785,6 +782,18 @@ final class PrReport {
         }
         if (i < text.length()) out.append("...");
         return new Literal(out.toString(), fence);
+    }
+
+    static List<String> names(List<String> files, int limit) {
+        List<String> out = new ArrayList<>();
+        for (String f : files.subList(0, Math.min(files.size(), limit))) out.add(code(f));
+        if (files.size() > limit) out.add("and " + (files.size() - limit) + " more");
+        return List.copyOf(out);
+    }
+
+    static String codes(List<String> names) {
+        return String.join(", ", names.stream().limit(MAX_NAMES).map(PrReport::code).toList())
+                + (names.size() > MAX_NAMES ? " and " + (names.size() - MAX_NAMES) + " more" : "");
     }
 
     static String code(String text) {

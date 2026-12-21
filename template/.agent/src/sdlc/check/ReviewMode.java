@@ -21,7 +21,6 @@ public final class ReviewMode {
     public static final String SAMPLED = "Sampled review is not worked out: it needs a level that a team earns from its record of reviews, and no such record exists yet.";
     public static final String NOT_AS_SAFE = "Exception review is not claimed to be as safe as reading the change.";
     public static final String APPROVAL_ONLY = "Apart from the approval, every condition of Exception review holds.";
-    private static final int MAX_NAMES = 5;
 
     public enum Mode { FULL, EXCEPTION }
 
@@ -75,12 +74,12 @@ public final class ReviewMode {
         if (read) mandate(in, approval, review || onBase, id, full);
         for (Map.Entry<String, List<String>> label : in.labels().entrySet()) {
             String said = line(label.getKey());
-            full.add(new Why(Reason.LABEL, "the report is labelled NOT TRUSTWORTHY: " + (said.endsWith(":") ? said.substring(0, said.length() - 1) : said), names(label.getValue())));
+            full.add(new Why(Reason.LABEL, "the report is labelled NOT TRUSTWORTHY: " + (said.endsWith(":") ? said.substring(0, said.length() - 1) : said), PrReport.names(label.getValue(), PrReport.MAX_NAMES)));
         }
         List<String> floor = in.changed().stream().filter(under(in.protectedPaths()).or(under(in.askPaths()))).toList();
         if (!floor.isEmpty()) {
             full.add(new Why(Reason.PROTECTED, files(floor.size()) + " under paths.protected or paths.ask of the rules at the tip of the base branch, which always get a full review",
-                    names(floor)));
+                    PrReport.names(floor, PrReport.MAX_NAMES)));
         }
         if (in.reportsRead() < 0) full.add(why(Reason.NO_REPORTS, "no folder of test reports was given, so nothing is known of the tests"));
         else if (in.reportsRead() == 0) full.add(why(Reason.NO_REPORTS, "no test report was read, so nothing is known of the tests"));
@@ -103,7 +102,7 @@ public final class ReviewMode {
             full.add(why(Reason.USED, "the mandate " + id + " came to the base branch in a commit that also brought other files, so a change has used it already: a mandate is "
                     + "single use"));
         }
-        if (!in.outside().isEmpty()) full.add(new Why(Reason.OUTSIDE, files(in.outside().size()) + " outside the mandate's scope.paths", names(in.outside())));
+        if (!in.outside().isEmpty()) full.add(new Why(Reason.OUTSIDE, files(in.outside().size()) + " outside the mandate's scope.paths", PrReport.names(in.outside(), PrReport.MAX_NAMES)));
         if (in.apis()) full.add(why(Reason.APIS, "the mandate limits APIs (scope.apis), and this version does not check that"));
         for (Obligation o : in.obligations()) if (o.mark() == Mark.VIOLATED) full.add(why(Reason.VIOLATED, "an obligation is `violated`: " + line(o.what())));
         if (in.build() == Mark.VIOLATED) full.add(why(Reason.BUILD, "the build files or the test configuration changed"));
@@ -158,13 +157,6 @@ public final class ReviewMode {
 
     private static String files(int n) {
         return n + (n == 1 ? " changed file is" : " changed files are");
-    }
-
-    private static List<String> names(List<String> files) {
-        List<String> out = new ArrayList<>();
-        for (String f : files.subList(0, Math.min(files.size(), MAX_NAMES))) out.add(PrReport.code(f));
-        if (files.size() > MAX_NAMES) out.add("and " + (files.size() - MAX_NAMES) + " more");
-        return List.copyOf(out);
     }
 
     // Text the caller built, kept on one line so that it cannot start a line of the report.

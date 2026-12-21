@@ -1,11 +1,7 @@
 package sdlc.check;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -17,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import sdlc.util.Fs;
 import sdlc.util.Json;
 
 // The files the CI fetched from the code host and passes as paths, read as data: a regular file of at most 5 MB, not reached through a link
@@ -32,7 +29,7 @@ import sdlc.util.Json;
 final class HostFiles {
     private HostFiles() {}
 
-    static final long MAX_BYTES = 5L << 20;
+    static final int MAX_BYTES = 5 << 20;
     static final int PAGE = 100, MAX_REVIEWS = 1_000;
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final Set<String> STATES = Set.of("APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING");
@@ -166,18 +163,13 @@ final class HostFiles {
         if (link != null) throw new IllegalArgumentException("it " + link);
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("there is no such file");
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("it is not a regular file");
-        byte[] bytes;
-        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-            bytes = in.readNBytes((int) MAX_BYTES + 1);
-        }
-        if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("it is larger than " + (MAX_BYTES >> 20) + " MB");
         String text;
         try {
-            text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes)).toString();
+            text = Fs.utf8(file, MAX_BYTES);
         } catch (CharacterCodingException e) {
             throw new IllegalArgumentException("it is not UTF-8 text");
         }
+        if (text == null) throw new IllegalArgumentException("it is larger than " + (MAX_BYTES >> 20) + " MB");
         try {
             return Json.parseStrict(text);
         } catch (IllegalArgumentException e) {

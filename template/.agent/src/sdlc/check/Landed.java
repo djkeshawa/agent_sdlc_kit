@@ -1,10 +1,7 @@
 package sdlc.check;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -21,6 +18,7 @@ import sdlc.core.Git;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
+import sdlc.util.Fs;
 import sdlc.util.Proc;
 
 // sdlc check --landed, the reconciler of the base branch: each commit that landed on it, first parent only, is mapped to the record of a verdict on
@@ -31,9 +29,8 @@ final class Landed {
     private Landed() {}
 
     private static final Set<String> OPTIONS = Set.of("landed", "records", "since", "max", "out");
-    static final long MAX_RECORD_BYTES = 5L << 20;
+    static final int MAX_RECORD_BYTES = 5 << 20;
     static final int MAX_COMMITS = 200;
-    private static final int MAX_NAMES = 5;
 
     // One landed commit: whether a record file of its tree is there; why it is not covered; and what the record says, where it covers it.
     private record Walked(String commit, String tree, String subject, boolean hasRecord, List<String> exceptions, String covered) {}
@@ -175,8 +172,8 @@ final class Landed {
             record = null;
         }
 
-        if (!edited.isEmpty()) why.add("the commit edits a mandate that was there before it (" + codes(edited) + "): an amendment needs a verdict with the change in view");
-        if (brought.size() > 1) why.add("the commit brings " + brought.size() + " mandates (" + codes(brought) + "): one change has one mandate");
+        if (!edited.isEmpty()) why.add("the commit edits a mandate that was there before it (" + PrReport.codes(edited) + "): an amendment needs a verdict with the change in view");
+        if (brought.size() > 1) why.add("the commit brings " + brought.size() + " mandates (" + PrReport.codes(brought) + "): one change has one mandate");
         String id = brought.size() == 1 ? brought.get(0) : brought.isEmpty() && record != null ? record.mandate() : null;
         if (brought.isEmpty() && id == null) why.add("the commit brings no mandate");
 
@@ -196,10 +193,10 @@ final class Landed {
             outside = MandateVerdict.outside(m, change);
             if (!outside.isEmpty()) {
                 why.add("git shows " + outside.size() + (outside.size() == 1 ? " changed file" : " changed files") + " outside the scope of the mandate " + PrReport.code(id) + ": "
-                        + codes(outside));
+                        + PrReport.codes(outside));
             }
             for (Line l : MandateVerdict.fromGit(m, change).lines()) {
-                if (l.state() == State.VIOLATED) why.add("git shows that this obligation is violated: " + l.what() + (l.details().isEmpty() ? "" : " (" + codes(l.details()) + ")"));
+                if (l.state() == State.VIOLATED) why.add("git shows that this obligation is violated: " + l.what() + (l.details().isEmpty() ? "" : " (" + PrReport.codes(l.details()) + ")"));
             }
         }
 
@@ -238,20 +235,15 @@ final class Landed {
     static TreeRecord read(Path file) {
         if (Files.isSymbolicLink(file)) throw new IllegalArgumentException("it is a link, so it was not read");
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IllegalArgumentException("it is not a file");
-        byte[] bytes;
-        try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-            bytes = in.readNBytes((int) MAX_RECORD_BYTES + 1);
+        try {
+            String text = Fs.utf8(file, MAX_RECORD_BYTES);
+            if (text == null) throw new IllegalArgumentException("it is larger than " + (MAX_RECORD_BYTES >> 20) + " MB, so it was not read");
+            return TreeRecord.read(text);
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException("it is not UTF-8 text");
         } catch (IOException e) {
             throw new IllegalArgumentException("it could not be read (" + e.getMessage() + ")");
         }
-        if (bytes.length > MAX_RECORD_BYTES) throw new IllegalArgumentException("it is larger than " + (MAX_RECORD_BYTES >> 20) + " MB, so it was not read");
-        String text;
-        try {
-            text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-        } catch (CharacterCodingException e) {
-            throw new IllegalArgumentException("it is not UTF-8 text");
-        }
-        return TreeRecord.read(text);
     }
 
     // The first line of the commit's message, as git keeps it.
@@ -263,12 +255,6 @@ final class Landed {
         String message = p.out().substring(body + 2);
         int end = message.indexOf('\n');
         return end < 0 ? message : message.substring(0, end);
-    }
-
-    private static String codes(List<String> names) {
-        List<String> shown = new ArrayList<>();
-        for (String n : names.subList(0, Math.min(names.size(), MAX_NAMES))) shown.add(PrReport.code(n));
-        return String.join(", ", shown) + (names.size() > MAX_NAMES ? " and " + (names.size() - MAX_NAMES) + " more" : "");
     }
 
     private static int max(Map<String, String> opt) {
