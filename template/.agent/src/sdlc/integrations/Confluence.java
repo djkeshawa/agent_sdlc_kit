@@ -19,12 +19,6 @@ public final class Confluence implements Wiki {
         this.cfg = cfg;
     }
 
-    private String base() {
-        String b = Ctx.secret("CONFLUENCE_BASE_URL", cfg.str("confluence.url"));
-        if (b.isBlank()) throw new UsageException("confluence.url is not set in .agent/sdlc.yml");
-        return b.replaceAll("/+$", "");
-    }
-
     private String auth() {
         String token = Ctx.secret("CONFLUENCE_TOKEN", Ctx.secret("JIRA_TOKEN", ""));
         if (token.isBlank()) throw new UsageException("CONFLUENCE_TOKEN (or JIRA_TOKEN on Cloud) is not set in .agent/local.env");
@@ -33,7 +27,7 @@ public final class Confluence implements Wiki {
     }
 
     private Object call(String method, String path, Object body) {
-        return Http.json(method, base() + path, auth(), body);
+        return Http.json(method, cfg.serviceUrl("confluence") + path, auth(), body);
     }
 
     @Override
@@ -42,11 +36,11 @@ public final class Confluence implements Wiki {
             Object p = call("GET", "/api/v2/pages/" + Http.enc(id) + "?body-format=storage", null);
             String spaceId = Json.str(p, "spaceId");
             String spaceKey = spaceId.isBlank() ? "" : Json.str(call("GET", "/api/v2/spaces/" + Http.enc(spaceId), null), "key");
-            return new Page(id, Json.str(p, "title"), spaceKey, version(p), Json.str(p, "body.storage.value"), base() + Json.str(p, "_links.webui"), Json.str(p, "version.authorId"));
+            return new Page(id, Json.str(p, "title"), spaceKey, version(p), Json.str(p, "body.storage.value"), cfg.serviceUrl("confluence") + Json.str(p, "_links.webui"), Json.str(p, "version.authorId"));
         }
         Object p = call("GET", "/rest/api/content/" + Http.enc(id) + "?expand=body.storage,version,space", null);
         String by = Json.str(p, "version.by.username").isBlank() ? Json.str(p, "version.by.accountId") : Json.str(p, "version.by.username");
-        return new Page(id, Json.str(p, "title"), Json.str(p, "space.key"), version(p), Json.str(p, "body.storage.value"), base() + Json.str(p, "_links.webui"), by);
+        return new Page(id, Json.str(p, "title"), Json.str(p, "space.key"), version(p), Json.str(p, "body.storage.value"), cfg.serviceUrl("confluence") + Json.str(p, "_links.webui"), by);
     }
 
     @Override
@@ -65,7 +59,7 @@ public final class Confluence implements Wiki {
     }
 
     private Ref ref(Object page, String spaceKey) {
-        return new Ref(Json.str(page, "id"), Json.str(page, "title"), spaceKey, Json.str(page, "version.number"), base() + Json.str(page, "_links.webui"));
+        return new Ref(Json.str(page, "id"), Json.str(page, "title"), spaceKey, Json.str(page, "version.number"), cfg.serviceUrl("confluence") + Json.str(page, "_links.webui"));
     }
 
     private List<Ref> search(String cql, int limit) {
@@ -120,7 +114,7 @@ public final class Confluence implements Wiki {
             page.put("version", version);
         }
         Object r = create ? call("POST", path, page) : call("PUT", path + "/" + id, page);
-        Page result = new Page(Json.str(r, "id"), title, spaceKey, version(r), storage, base() + Json.str(r, "_links.webui"), "");
+        Page result = new Page(Json.str(r, "id"), title, spaceKey, version(r), storage, cfg.serviceUrl("confluence") + Json.str(r, "_links.webui"), "");
         Store.log("atlassian", Store.map("action", "confluence-publish", "title", title, "id", result.id(), "version", result.version()));
         return result;
     }
@@ -137,12 +131,12 @@ public final class Confluence implements Wiki {
             List<Object> existing = results(path + "?filename=" + Http.enc(fileName));
             if (!existing.isEmpty()) path += "/" + Json.str(existing.get(0), "id") + "/data";
         }
-        Http.upload(cloud ? "PUT" : "POST", base() + path, auth(), fileName, data, mime);
+        Http.upload(cloud ? "PUT" : "POST", cfg.serviceUrl("confluence") + path, auth(), fileName, data, mime);
         Store.log("atlassian", Store.map("action", "confluence-attach", "page", pageId, "file", fileName));
     }
 
     @Override
     public String compare(Page page, int from) {
-        return base() + "/pages/diffpagesbyversion.action?pageId=" + page.id() + "&selectedPageVersions=" + from + "&selectedPageVersions=" + page.version();
+        return cfg.serviceUrl("confluence") + "/pages/diffpagesbyversion.action?pageId=" + page.id() + "&selectedPageVersions=" + from + "&selectedPageVersions=" + page.version();
     }
 }

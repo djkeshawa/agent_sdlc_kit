@@ -44,6 +44,9 @@ final class WorkflowTests {
             check("paths: a path of one name has a parent, a root has an empty name, and a file has its own",
                     sdlc.util.Fs.parent(Path.of("picture.png")).equals(Path.of("").toAbsolutePath()) && sdlc.util.Fs.name(top).isEmpty()
                     && sdlc.util.Fs.name(Path.of("a").resolve("b.txt")).equals("b.txt") && sdlc.util.Fs.parent(top).equals(top));
+            check("trailing slashes: preserve internal separators and the final line break",
+                    java.util.List.of("", "/", "///a", "a//b///", "////\r\n", "a/\n\n", "a//\u2028", "a/\u0085", "a\\b\\").stream()
+                            .allMatch(path -> sdlc.util.Fs.stripTrailingSlashes(path).equals(path.replaceAll("/+$", ""))));
             Files.writeString(draft, "# PROJ-7 - LLD - pay\n\n## Work breakdown\n\n```yaml\n# sdlc-tasks\ntasks:\n  - id: T1\n    title: Refund policy\n"
                     + "    scope: [src/main/java/com/acme/refund/**, src/test/java/com/acme/refund/**]\n    acceptance:\n      - Given day 31, then refused\n"
                     + "      - Given the policy source, then it has no node: import (TS-25)\n"

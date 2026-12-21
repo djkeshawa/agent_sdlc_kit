@@ -39,7 +39,7 @@ public final class Holdout {
     public int status(String story, String build) {
         if (story.isBlank()) story = Work.currentStory();
         if (story.isBlank()) throw new UsageException("usage: sdlc holdout status <STORY> [--build N]");
-        String job = Ctx.cfg.str("holdout.jenkinsJob").replaceAll("/+$", "");
+        String job = sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("holdout.jenkinsJob"));
         if (job.isBlank()) throw new UsageException("holdout.jenkinsJob is not set in .agent/sdlc.yml (QE's job that runs the hold-out tests)");
         if (!Ci.trustedJenkins(job)) throw new UsageException("holdout.jenkinsJob must be on ci.jenkins.url, so the Jenkins token goes nowhere else");
         String auth = Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", ""));

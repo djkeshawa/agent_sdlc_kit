@@ -206,6 +206,13 @@ public final class Config {
         return out;
     }
 
+    public String serviceUrl(String service) {
+        String key = service + ".url";
+        String url = Ctx.secret(service.toUpperCase(java.util.Locale.ROOT) + "_BASE_URL", str(key));
+        if (url.isBlank()) throw new UsageException(key + " is not set in .agent/sdlc.yml");
+        return sdlc.util.Fs.stripTrailingSlashes(url);
+    }
+
     public String stack() { return str("stack", "java-maven"); }
     public boolean cloud() { return !str("jira.deployment", "cloud").toLowerCase().matches("datacenter|data-center|server|dc"); }
     public String baseBranch() { return str("delivery.baseBranch", "develop"); }

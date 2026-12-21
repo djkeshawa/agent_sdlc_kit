@@ -36,12 +36,6 @@ public final class Jira implements IssueTracker {
         this.transport = transport;
     }
 
-    private String base() {
-        String b = Ctx.secret("JIRA_BASE_URL", cfg.str("jira.url"));
-        if (b.isBlank()) throw new UsageException("jira.url is not set in .agent/sdlc.yml");
-        return b.replaceAll("/+$", "");
-    }
-
     private String auth() {
         String token = Ctx.need("JIRA_TOKEN", "Jira API token or personal access token");
         if (cfg.cloud()) return Http.basic(Ctx.need("JIRA_USER", "your Atlassian e-mail"), token);
@@ -49,7 +43,7 @@ public final class Jira implements IssueTracker {
     }
 
     private Object call(String method, String path, Object body) {
-        return transport != null ? transport.call(method, path, body) : Http.json(method, base() + path, auth(), body);
+        return transport != null ? transport.call(method, path, body) : Http.json(method, cfg.serviceUrl("jira") + path, auth(), body);
     }
 
     private Map<String, Object> issue(String key, String fields) {

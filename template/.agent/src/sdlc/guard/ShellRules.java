@@ -867,8 +867,7 @@ public final class ShellRules {
 
     // What basename prints for a path, also for a pattern: then a pattern that every printed name fits.
     private static String printedName(String path, String end) {
-        String name = path.replaceAll("/+$", "");
-        name = Fs.fileName(name);
+        String name = Fs.fileName(Fs.stripTrailingSlashes(path));
         if (name.isEmpty() || name.equals(".") || name.equals("..")) return null;
         if (end == null || name.equals(end)) return name;
         if (name.endsWith(end)) return name.substring(0, name.length() - end.length());

@@ -15,6 +15,7 @@ import sdlc.core.Git;
 import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Fs;
 import sdlc.util.Http;
 import sdlc.util.Json;
 import sdlc.util.Proc;
@@ -132,7 +133,7 @@ public final class Ci {
 
     private static boolean isJenkins(String link) {
         String j = Ctx.cfg.str("ci.jenkins.url");
-        return !link.isBlank() && (!j.isBlank() && link.startsWith(j.replaceAll("/+$", "")) || link.contains("/job/"));
+        return !link.isBlank() && (!j.isBlank() && link.startsWith(Fs.stripTrailingSlashes(j)) || link.contains("/job/"));
     }
 
     public static String buildUrl(String link) {
@@ -143,14 +144,14 @@ public final class Ci {
 
     // Check links are set by whoever reports a status: the Jenkins token goes only to the configured Jenkins.
     public static boolean trustedJenkins(String link) {
-        String j = Ctx.cfg.str("ci.jenkins.url").replaceAll("/+$", "");
+        String j = Fs.stripTrailingSlashes(Ctx.cfg.str("ci.jenkins.url"));
         if (j.isBlank() || link.isBlank()) return false;
         try {
             URI a = URI.create(link);
             URI b = URI.create(j);
             if (a.getScheme() == null || b.getScheme() == null || a.getHost() == null || b.getHost() == null || a.getUserInfo() != null) return false;
             String pa = a.getPath() == null ? "" : a.getPath();
-            String pb = b.getPath() == null ? "" : b.getPath().replaceAll("/+$", "");
+            String pb = b.getPath() == null ? "" : Fs.stripTrailingSlashes(b.getPath());
             return a.getScheme().equalsIgnoreCase(b.getScheme()) && a.getHost().equalsIgnoreCase(b.getHost()) && port(a) == port(b)
                     && (pb.isEmpty() || pa.equals(pb) || pa.startsWith(pb + "/"));
         } catch (IllegalArgumentException e) {
@@ -240,7 +241,7 @@ public final class Ci {
     }
 
     private static void sonar(String pr, StringBuilder sb, List<String[]> mistakes) {
-        String url = Ctx.cfg.str("ci.sonar.url").replaceAll("/+$", "");
+        String url = Fs.stripTrailingSlashes(Ctx.cfg.str("ci.sonar.url"));
         String key = Ctx.cfg.str("ci.sonar.projectKey");
         String token = Ctx.secret("SONAR_TOKEN", "");
         if (url.isBlank() || key.isBlank()) return;

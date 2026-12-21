@@ -291,14 +291,14 @@ public final class Setup {
         if (!Ctx.cfg.str("ci.jenkins.url").isBlank()) {
             if (Ctx.secret("JENKINS_TOKEN", "").isBlank()) line("Jenkins API token", false, "set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read failed builds");
             else bad += check("Jenkins", () -> {
-                Http.json("GET", Ctx.cfg.str("ci.jenkins.url").replaceAll("/+$", "") + "/api/json?tree=mode", Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", "")), null);
+                Http.json("GET", sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("ci.jenkins.url")) + "/api/json?tree=mode", Http.basic(Ctx.secret("JENKINS_USER", ""), Ctx.secret("JENKINS_TOKEN", "")), null);
                 return "reachable";
             });
         }
         if (!Ctx.cfg.str("ci.sonar.url").isBlank()) {
             if (Ctx.secret("SONAR_TOKEN", "").isBlank()) line("SonarQube token (none: only public projects can be read)", true, "");
             else bad += check("SonarQube", () -> {
-                Object r = Http.json("GET", Ctx.cfg.str("ci.sonar.url").replaceAll("/+$", "") + "/api/authentication/validate", Http.basic(Ctx.secret("SONAR_TOKEN", ""), ""), null);
+                Object r = Http.json("GET", sdlc.util.Fs.stripTrailingSlashes(Ctx.cfg.str("ci.sonar.url")) + "/api/authentication/validate", Http.basic(Ctx.secret("SONAR_TOKEN", ""), ""), null);
                 if (!"true".equals(Json.str(r, "valid"))) throw new IllegalStateException("token not valid");
                 return "token valid";
             });

@@ -11,6 +11,16 @@ import java.util.List;
 public final class Fs {
     private Fs() {}
 
+    // Like /+$, including its match just before a final line break. Scan the suffix only once.
+    public static String stripTrailingSlashes(String path) {
+        int end = path.length();
+        if (path.endsWith("\r\n")) end -= 2;
+        else if (end > 0 && "\n\r\u0085\u2028\u2029".indexOf(path.charAt(end - 1)) >= 0) end--;
+        int at = end;
+        while (at > 0 && path.charAt(at - 1) == '/') at--;
+        return at == end ? path : path.substring(0, at).concat(path.substring(end));
+    }
+
     /** The last component of a slash-delimited string. Backslashes here are part of the name. */
     public static String fileName(String path) {
         return path.substring(path.lastIndexOf('/') + 1);

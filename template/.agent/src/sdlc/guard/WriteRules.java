@@ -11,6 +11,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Locks;
+import sdlc.util.Fs;
 import sdlc.util.Glob;
 import sdlc.util.SafeOut;
 import sdlc.util.ShellWords;
@@ -53,7 +54,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         if (!word.contains("$(") && !word.contains("`pwd`")) return word;
         String here = g.folders.base().toString();
         String path = word.replace("$(pwd)", here).replace("`pwd`", here).replace("$(git rev-parse --show-toplevel)", g.root.toString());
-        return BASENAME.matcher(path).replaceAll(m -> Matcher.quoteReplacement(m.group(1).replaceAll("/+$", "").replaceAll(".*/", "")));
+        return BASENAME.matcher(path).replaceAll(m -> Matcher.quoteReplacement(Fs.fileName(Fs.stripTrailingSlashes(m.group(1)))));
     }
 
     private static boolean copies(String name) {
@@ -89,6 +90,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             // cp /tmp/x/AGENTS.md . writes ./AGENTS.md: a copy into a folder makes a file there with the name of each source
             for (String folder : to) {
                 if (!isFolder(folder)) continue;
+                String prefix = folder.replaceAll("(?<![/\\\\])[/\\\\]++$", "") + "/";
                 for (String from : operands) {
                     if (from.equals(folder)) continue;
                     // cp -r x/. folder copies what x holds: read as x/*
@@ -99,16 +101,15 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                     // x/* and x/. bring any name; x/*.html brings names the pattern shows, checked below like any target
                     if ((hits == null || hits.isEmpty()) && source.replace('\\', '/').matches("(.*/)?\\.?\\*+")) blind.add(folder);
                     for (String n : names) {
-                        String last = n.replace('\\', '/').replaceAll("/+$", "");
-                        last = sdlc.util.Fs.fileName(last);
-                        if (!last.isEmpty() && !last.equals(".") && !last.equals("..")) inFolder.add(new String[] {folder, folder.replaceAll("[/\\\\]+$", "") + "/" + last});
+                        String last = Fs.fileName(Fs.stripTrailingSlashes(n.replace('\\', '/')));
+                        if (!last.isEmpty() && !last.equals(".") && !last.equals("..")) inFolder.add(new String[] {folder, prefix + last});
                     }
                 }
             }
             // ln -s /tmp/x/AGENTS.md makes ./AGENTS.md
             if (name.equals("ln") && operands.size() == 1 && to.isEmpty()) {
-                String last = operands.get(0).replace('\\', '/').replaceAll("/+$", "");
-                inFolder.add(new String[] {".", "./" + sdlc.util.Fs.fileName(last)});
+                String last = Fs.fileName(Fs.stripTrailingSlashes(operands.get(0).replace('\\', '/')));
+                inFolder.add(new String[] {".", "./" + last});
             }
             // cp -l a b, cp -s a b make b a link to a, so a write to b changes a: a is checked like the file ln names
             if (ShellRules.COPIERS.contains(name) && args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "ls") || a.equals("--link") || a.equals("--symbolic-link"))) targets.addAll(operands);
@@ -256,7 +257,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         Locks.Snapshot locks = Locks.current(g.root);
         for (String rel : g.files.writeTargets(ShellRules.expandHome(folder))) {
             if (rel.startsWith("..")) continue;
-            String r = rel.equals(".") ? "" : rel.replaceAll("/+$", "");
+            String r = rel.equals(".") ? "" : Fs.stripTrailingSlashes(rel);
             if (r.isEmpty() || g.files.isProtected(r, locks) || direct && g.files.isProtected(r + "/x", locks)) return true;
             String prefix = r + "/";
             for (String glob : g.cfg.list("paths.protected")) {
@@ -434,7 +435,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         }
         String what = name.equals("git") ? "git " + args.get(0) : name;
         if (targets.isEmpty()) return Decision.ask("`" + what + "` applies a patch the guard cannot read. Approve only if every file it changes is inside the task scope.");
-        String prefix = dir.isEmpty() ? "" : dir.replaceAll("/+$", "") + "/";
+        String prefix = dir.isEmpty() ? "" : Fs.stripTrailingSlashes(dir) + "/";
         return g.files.checkEdit(targets.stream().map(t -> prefix + t).toList());
     }
 
