@@ -12,7 +12,7 @@
 
 ## Scope
 
-Name the requested outcome and constraints. Check deterministic work limits here.
+Keep the user's goal and constraints intact. State how to observe success, including deterministic work limits.
 List load and latency budgets under "Out of scope" with the performance test location.
 
 ## Requirements

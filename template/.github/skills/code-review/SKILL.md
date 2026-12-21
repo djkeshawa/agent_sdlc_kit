@@ -18,7 +18,7 @@ description: 'How to review a change in this repository against its approved LLD
 - **RV-03 Advisory is advisory.** Naming, style and ideas never block. Keep the list short.
 - **RV-04 Tests prove behaviour.** For each criterion, ask: would this test fail if the code
   were wrong? A test that only executes code is a finding.
-- **RV-05 Scope.** Work no criterion asked for is reported as *Unrequested*, even if it is good.
+- **RV-05 Scope.** Report unrelated work as *Unrequested*. Choices the user delegated to deliver a criterion are in scope.
 
 ## Checklist (Java)
 

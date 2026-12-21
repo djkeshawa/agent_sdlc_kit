@@ -111,7 +111,7 @@ Testcontainers / contract / e2e), test data, and which scenarios are covered els
 
 ## 7. Alternatives considered
 
-At most three, with why they were not chosen.
+Where a real choice exists, compare up to three viable approaches by their effects on users and the cost of change. Explain the choice. Omit alternatives the brief rules out.
 
 ## 8. Risks
 

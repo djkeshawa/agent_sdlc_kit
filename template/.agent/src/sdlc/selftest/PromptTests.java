@@ -107,6 +107,10 @@ final class PromptTests {
                     "`java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required,"),
             List.of(".github/agents/orchestrator.agent.md", "the approved pages are pulled before implementation",
                     "0. Run `java .agent/Sdlc.java docs pull <STORY>`."),
+            List.of(".github/agents/qe-designer.agent.md", "creative choices stay open in the test design",
+                    "Describe what the audience should experience. Leave the means open."),
+            List.of(".github/agents/implementer.agent.md", "refine the actual result before handing it off",
+                    "Inspect the result in its intended medium. Find the weakest part, improve it within scope and check again."),
             List.of(".github/agents/reviewer.agent.md", "the blind check starts from the request",
                     "Before the diff, derive an independent check of the requested outcome."),
             List.of(".github/agents/qa-verifier.agent.md", "a complete pass needs evidence",
@@ -193,10 +197,13 @@ final class PromptTests {
         boolean everyAgent = !agents.isEmpty();
         for (Path f : agents) {
             String name = sdlc.util.Fs.name(f).replace(".agent.md", "");
-            everyAgent &= read(repo.resolve(".claude/agents/" + name + ".md")).startsWith("---\nname: " + name + "\n")
-                    && read(repo.resolve(".codex/agents/" + name + ".toml")).contains("\nname = \"" + name + "\"\n");
+            String instructions = AgentTools.frontMatter(read(f))[1].strip() + "\n";
+            String md = read(repo.resolve(".claude/agents/" + name + ".md"));
+            String toml = read(repo.resolve(".codex/agents/" + name + ".toml"));
+            everyAgent &= md.startsWith("---\nname: " + name + "\n") && md.endsWith(instructions)
+                    && toml.contains("\nname = \"" + name + "\"\n") && toml.endsWith(Json.write(instructions).substring(1) + "\n");
         }
-        check("prompts: every agent of the kit keeps a name config apply takes, and becomes a Claude Code and a Codex agent of that name", everyAgent);
+        check("prompts: both clients receive every agent's name and complete instructions", everyAgent);
         check("prompts: both reviewers can find the guide even when a client does not list it",
                 Files.mismatch(repo.resolve(guide), repo.resolve(".agents/skills/code-review/SKILL.md")) == -1
                         && Files.mismatch(repo.resolve(guide), repo.resolve(".claude/skills/code-review/SKILL.md")) == -1
