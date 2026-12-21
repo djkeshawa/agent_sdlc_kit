@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -46,7 +47,7 @@ public final class ChangeHunk {
 
     public static Patch parse(String text) {
         List<Hunk> hunks = new ArrayList<>();
-        List<String> binary = new ArrayList<>();
+        var binary = new LinkedHashSet<String>();
         String problem = null, path = null;
         // an empty line is a context line (diff.suppressBlankEmpty writes it so), but not the end after the last line break
         String[] all = text.split("\n", -1);
@@ -56,7 +57,7 @@ public final class ChangeHunk {
             if (l.startsWith("diff --git ")) path = header(l.substring("diff --git ".length()));
             else if (l.startsWith("--- ") && !l.equals("--- /dev/null") || l.startsWith("+++ ") && !l.equals("+++ /dev/null")) path = side(l.substring(4));
             else if (l.startsWith("Binary files ") && l.endsWith(" differ") || l.equals("GIT binary patch")) {
-                if (path != null && !binary.contains(path)) binary.add(path);
+                if (path != null) binary.add(path);
             } else if (l.startsWith("@@ ")) {
                 Matcher m = HEADER.matcher(l);
                 if (!m.matches() || path == null) {
@@ -95,7 +96,7 @@ public final class ChangeHunk {
         MessageDigest sha = Digests.sha256();
         Map<String, Integer> seen = new HashMap<>();
         Hunk best = null;
-        String low = null;
+        byte[] low = null;
         int line = -1, part = 0, bestPart = 0, changed = 0;
         for (Hunk h : patch.hunks()) {
             if (skip.contains(h.path())) continue;
@@ -109,8 +110,8 @@ public final class ChangeHunk {
                 changed++;
                 String key = h.path() + "\0" + sign + "\0" + l.substring(1) + "\0";
                 int k = seen.merge(key, 1, Integer::sum) - 1;
-                String t = HexFormat.of().formatHex(sha.digest((key + k).getBytes(StandardCharsets.UTF_8)));
-                if (low == null || t.compareTo(low) < 0) {
+                byte[] t = sha.digest((key + k).getBytes(StandardCharsets.UTF_8));
+                if (low == null || java.util.Arrays.compareUnsigned(t, low) < 0) {
                     low = t;
                     best = h;
                     line = i;
@@ -118,7 +119,7 @@ public final class ChangeHunk {
                 }
             }
         }
-        return best == null ? null : new Pick(best, bestPart, part, changed, line, low);
+        return best == null ? null : new Pick(best, bestPart, part, changed, line, HexFormat.of().formatHex(low));
     }
 
     // The picked part as Markdown: its file and place, then at most MAX_LINES lines around the picked line in a fence that no line can close; and
@@ -134,16 +135,13 @@ public final class ChangeHunk {
             if (to - from < size) md.add("- shown: lines " + (from + 1) + " to " + to + " of the part's " + size + ", around the line the rule picked");
             md.add("");
             List<String> shown = new ArrayList<>();
-            for (String l : h.lines().subList(from, to)) shown.add(clean(l));
-            int longest = 2;
-            for (String l : shown) {
-                int run = 0;
-                for (int i = 0; i < l.length(); i++) {
-                    run = l.charAt(i) == '`' ? run + 1 : 0;
-                    longest = Math.max(longest, run);
-                }
+            int width = 3;
+            for (String line : h.lines().subList(from, to)) {
+                var value = PrReport.literal(line, MAX_CHARS, true);
+                shown.add(value.text());
+                width = Math.max(width, value.fence());
             }
-            String fence = "`".repeat(longest + 1);
+            String fence = "`".repeat(width);
             md.add(fence + "diff");
             md.add(window(h, from, to));
             md.addAll(shown);
@@ -163,34 +161,22 @@ public final class ChangeHunk {
     private static String window(Hunk h, int from, int to) {
         int oldBefore = 0, newBefore = 0, oldIn = 0, newIn = 0;
         for (int i = 0; i < to; i++) {
-            char sign = h.lines().get(i).charAt(0);
-            boolean old = sign != '+', now = sign != '-';
-            if (i < from) {
-                oldBefore += old ? 1 : 0;
-                newBefore += now ? 1 : 0;
-            } else {
-                oldIn += old ? 1 : 0;
-                newIn += now ? 1 : 0;
+            if (i == from) {
+                oldBefore = oldIn;
+                newBefore = newIn;
+                oldIn = newIn = 0;
             }
+            char sign = h.lines().get(i).charAt(0);
+            if (sign != '+') oldIn++;
+            if (sign != '-') newIn++;
         }
-        return "@@ -" + start(h.oldStart(), h.oldCount(), oldBefore, oldIn) + "," + oldIn + " +" + start(h.newStart(), h.newCount(), newBefore, newIn) + "," + newIn + " @@";
+        return "@@ -" + range(h.oldStart(), h.oldCount(), oldBefore, oldIn) + " +" + range(h.newStart(), h.newCount(), newBefore, newIn) + " @@";
     }
 
     // As git counts: a side with no line in the window starts at the line before it.
-    private static int start(int start, int count, int before, int in) {
-        if (count == 0) return start;
-        return in > 0 ? start + before : start + before - 1;
-    }
-
-    // At most MAX_CHARS characters, and every character that is not printed as an escape: none of the change's text can act on the page.
-    private static String clean(String line) {
-        String t = line.codePointCount(0, line.length()) > MAX_CHARS ? line.substring(0, line.offsetByCodePoints(0, MAX_CHARS)) + "..." : line;
-        StringBuilder out = new StringBuilder(t.length());
-        t.codePoints().forEach(c -> {
-            if (c != '\t' && sdlc.util.SafeOut.unprintable(c)) out.append("\\u{").append(Integer.toHexString(c).toUpperCase(java.util.Locale.ROOT)).append('}');
-            else out.appendCodePoint(c);
-        });
-        return out.toString();
+    private static String range(int start, int count, int before, int in) {
+        int first = count == 0 ? start : start + before - (in > 0 ? 0 : 1);
+        return first + "," + in;
     }
 
     // The path of "diff --git a/P b/P": with --no-renames both sides name one path, so a path with spaces splits at its middle.

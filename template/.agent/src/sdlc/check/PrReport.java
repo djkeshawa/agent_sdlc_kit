@@ -763,20 +763,31 @@ final class PrReport {
         return new Mandate.Loaded(Mandate.parse(id, text.out()), text.out(), blob);
     }
 
-    // Text of the pull request, its build or its reports, put where Markdown reads nothing in it: no line break, no character that is not printed,
-    // in a code span whose fence is longer than any run of backticks in the text.
-    static String code(String text) {
-        String t = text.codePointCount(0, text.length()) > MAX_TEXT ? text.substring(0, text.offsetByCodePoints(0, MAX_TEXT)) + "..." : text;
-        StringBuilder clean = new StringBuilder(t.length());
-        t.codePoints().forEach(c -> clean.appendCodePoint(c == '\n' || c == '\r' || c == '\t' || SafeOut.unprintable(c) ? '?' : c));
-        int longest = 0, run = 0;
-        for (int i = 0; i < clean.length(); i++) {
-            run = clean.charAt(i) == '`' ? run + 1 : 0;
-            longest = Math.max(longest, run);
+    // Keep report text inside its Markdown fence. Count the backticks while reading only the visible
+    // code points. Diff lines preserve tabs and escape hidden characters; inline text replaces them.
+    record Literal(String text, int fence) {}
+
+    static Literal literal(String text, int limit, boolean diff) {
+        StringBuilder out = new StringBuilder(Math.min(text.length(), limit));
+        int fence = 1, run = 0, i = 0;
+        while (i < text.length() && limit-- > 0) {
+            int c = text.codePointAt(i);
+            i += Character.charCount(c);
+            run = c == '`' ? run + 1 : 0;
+            fence = Math.max(fence, run + 1);
+            if (diff && c == '\t' || !SafeOut.unprintable(c)) out.appendCodePoint(c);
+            else if (diff) out.append("\\u{").append(Integer.toHexString(c).toUpperCase(java.util.Locale.ROOT)).append('}');
+            else out.append('?');
         }
-        String fence = "`".repeat(longest + 1);
-        boolean pad = clean.length() == 0 || clean.charAt(0) == '`' || clean.charAt(clean.length() - 1) == '`' || clean.charAt(0) == ' ' && clean.charAt(clean.length() - 1) == ' ';
-        return fence + (pad ? " " : "") + clean + (pad ? " " : "") + fence;
+        if (i < text.length()) out.append("...");
+        return new Literal(out.toString(), fence);
+    }
+
+    static String code(String text) {
+        Literal value = literal(text, MAX_TEXT, false);
+        String clean = value.text, fence = "`".repeat(value.fence);
+        boolean pad = clean.isEmpty() || clean.startsWith("`") || clean.endsWith("`") || clean.startsWith(" ") && clean.endsWith(" ");
+        return fence + (pad ? " " + clean + " " : clean) + fence;
     }
 
     static String value(Map<String, String> opt, String key, String what) {
