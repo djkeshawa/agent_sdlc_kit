@@ -1,7 +1,7 @@
 package sdlc.check;
 
-import static sdlc.check.BuildTrees.lineEnd;
 import static sdlc.check.BuildTrees.normal;
+import static sdlc.util.Fs.lineEnd;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;

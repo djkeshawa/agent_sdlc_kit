@@ -461,7 +461,7 @@ public final class Lines {
         while (i < n) {
             char c = java.charAt(i);
             if (c == '/' && i + 1 < n && java.charAt(i + 1) == '/') {
-                i = BuildTrees.lineEnd(java, i);
+                i = Fs.lineEnd(java, i);
             } else if (c == '/' && i + 1 < n && java.charAt(i + 1) == '*') {
                 int end = java.indexOf("*/", i + 2);
                 i = end < 0 ? n : end + 2;
@@ -500,7 +500,7 @@ public final class Lines {
         Set<String> binary = new LinkedHashSet<>();
         String file = null;
         for (int at = 0, end; at < diff.length(); at = end + 1) {
-            end = BuildTrees.lineEnd(diff, at);
+            end = Fs.lineEnd(diff, at);
             String line = diff.substring(at, end);
             if (line.startsWith("diff --git ")) {
                 file = null;
@@ -521,7 +521,7 @@ public final class Lines {
                 while (old > 0 || added > 0) {
                     at = end + 1;
                     if (at >= diff.length()) throw new IllegalStateException("a hunk of git's diff is cut short: " + line);
-                    end = BuildTrees.lineEnd(diff, at);
+                    end = Fs.lineEnd(diff, at);
                     char c = at == end ? ' ' : diff.charAt(at);
                     if (c == '\\') continue;
                     if (c == ' ' && old > 0 && added > 0) {

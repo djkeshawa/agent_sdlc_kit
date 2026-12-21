@@ -135,6 +135,9 @@ final class YamlTests {
         refuses("1 and 01", "1: a\n01: b\n", "YAML line 2: the key '01' " + twice);
         refuses("0x1 and 1", "0x1: a\n1: b\n", "YAML line 2: the key '1' " + twice);
         refuses("1 and 1.0 in brackets", "a: {1: x, 1.0: y}\n", "YAML line 1: the key '1.0' " + twice);
+        refuses("an inline mapping starts with a zero that underflows from below", "- -1e-1000: x\n  0: y\n", "YAML line 2: the key '0' " + twice);
+        reads("quoted numbers in inline mappings retain their distinct spelling", "- '1': a\n  01: b\n- '2': c\n  02: d\n",
+                List.of(map("1", "a", "01", "b"), map("2", "c", "02", "d")));
         refuses("a null key", "~: 1\n", "YAML line 1: a key that YAML reads as null");
         refuses("an empty key", ": x\n", "YAML line 1: a key that is empty");
         refuses("the key <<", "<<: {a: 1}\n", "YAML line 1: the key <<");

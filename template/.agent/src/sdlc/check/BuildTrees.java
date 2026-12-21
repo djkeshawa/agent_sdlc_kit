@@ -297,11 +297,6 @@ final class BuildTrees {
         return out;
     }
 
-    static int lineEnd(String text, int i) {
-        int end = text.indexOf('\n', i);
-        return end < 0 ? text.length() : end;
-    }
-
     static String folder(String path) {
         int at = path.lastIndexOf('/');
         return at < 0 ? "" : path.substring(0, at);

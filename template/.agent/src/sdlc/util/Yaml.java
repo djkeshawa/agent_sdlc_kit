@@ -17,13 +17,13 @@ import java.util.regex.Pattern;
 // and a | or > block that keeps its last line break and ends the file on a line of blanks with no line break, where readers keep a break or do not.
 public final class Yaml {
     private record Line(int indent, String text, String raw, int number, String fault) {
-        Line with(int indent, String text) {
-            return new Line(indent, text, raw, number, null);
+        Line item(String rest) {
+            return new Line(indent + text.length() - rest.length(), rest, raw, number, null);
         }
     }
 
     // A key as text, what YAML takes it for (a key that YAML takes for the same number or boolean is the same key), and the rest of the line.
-    private record Entry(String key, String id, String value) {}
+    private record Entry(String key, Object typed, String value) {}
 
     // Where a comment starts on a line (-1 for none), whether a value in quotes stays open at its end, whether a tab stands outside quotes with
     // more of the line after it: a tab at the end of the line or before its comment is a blank there, as in YAML.
@@ -35,38 +35,38 @@ public final class Yaml {
     private final List<Line> lines = new ArrayList<>();
     private int pos;
     // The index of the file's last line when no line break ends it, or -1.
-    private int unbroken;
+    private final int unbroken;
     private static final int DEPTH = 1000;
 
     // A document of a file and the file's line it starts on, so that a message names the file's own line.
     public record Document(String text, int line) {}
 
     private Yaml(String text, int first) {
-        String t = text.startsWith("﻿") ? text.substring(1) : text;
-        String[] raw = t.replace("\r\n", "\n").split("\n", -1);
-        int count = raw.length - (raw[raw.length - 1].isEmpty() ? 1 : 0);
-        unbroken = raw[raw.length - 1].isEmpty() ? -1 : count - 1;
-        boolean started = false, content = false, ended = false;
-        for (int n = 0; n < count; n++) {
-            String r = raw[n];
+        String t = text.replace("\r\n", "\n");
+        boolean started = false, ended = false;
+        for (int at = t.startsWith("\uFEFF") ? 1 : 0, end; at < t.length(); at = end + 1) {
+            end = Fs.lineEnd(t, at);
+            String r = t.substring(at, end);
+            int number = first + lines.size();
             String bad = badChar(r);
-            if (bad != null) throw error(n + first, bad, r);
-            if (r.startsWith("%") && !started && !content) throw error(n + first, "a directive (%YAML, %TAG), which the kit does not read", r);
-            if (marker(r)) {
+            if (bad != null) throw error(number, bad, r);
+            if (r.startsWith("%") && !started) throw error(number, "a directive (%YAML, %TAG), which the kit does not read", r);
+            if (marker(r, 0)) {
                 String rest = trim(r.substring(3));
                 boolean start = r.startsWith("---");
-                if (!rest.isEmpty() && !rest.startsWith("#")) throw error(n + first, "a document marker with a value on its line", r);
-                if (start ? started || content || ended : ended) throw error(n + first, "a second document, which the kit does not read", r);
+                if (!rest.isEmpty() && !rest.startsWith("#")) throw error(number, "a document marker with a value on its line", r);
+                if (ended || start && started) throw error(number, "a second document, which the kit does not read", r);
                 if (start) started = true;
                 else ended = true;
-                lines.add(new Line(-1, "", r, n + first, null));
+                lines.add(new Line(-1, "", r, number, null));
                 continue;
             }
-            Line l = line(r, n + first);
-            if (l.indent >= 0 && ended) throw error(n + first, "text after the end of the document (...)", r);
-            if (l.indent >= 0) content = true;
+            Line l = line(r, number);
+            if (l.indent >= 0 && ended) throw error(number, "text after the end of the document (...)", r);
+            if (l.indent >= 0) started = true;
             lines.add(l);
         }
+        unbroken = t.endsWith("\n") ? -1 : lines.size() - 1;
     }
 
     // The documents of a file that holds more than one, each to parse alone: one starts at a line --- (alone, or a blank and a comment after it)
@@ -74,32 +74,28 @@ public final class Yaml {
     // and so does a directive (%YAML) before its ---, so that the document it heads is refused whole, not read without it.
     public static List<Document> documents(String text) {
         List<Document> out = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        String[] lines = text.replace("\r\n", "\n").split("\n", -1);
-        int first = 1;
+        String s = text.replace("\r\n", "\n");
+        int start = 0, first = 1;
         boolean directive = false, body = false;
-        for (int n = 0; n < lines.length; n++) {
-            String line = lines[n];
-            if (line.startsWith("---") && marker(line) && !cur.isEmpty() && !(directive && !body)) {
-                out.add(new Document(cur.toString(), first));
-                cur.setLength(0);
-                first = n + 1;
-                directive = body = false;
-            }
-            String t = trim(line);
-            if (line.startsWith("%")) directive = true;
-            else if (!t.isEmpty() && !t.startsWith("#")) body = true;
-            // the file's last line keeps its end as it is: with no line break after it, none is added
-            cur.append(line);
-            if (n < lines.length - 1) cur.append('\n');
-            if (line.startsWith("...") && marker(line)) {
-                out.add(new Document(cur.toString(), first));
-                cur.setLength(0);
-                first = n + 2;
-                directive = body = false;
+        for (int at = 0, line = 1, end; at < s.length(); at = end + 1, line++) {
+            end = Fs.lineEnd(s, at);
+            if (marker(s, at)) {
+                boolean close = s.startsWith("...", at);
+                if (close || at > start && (!directive || body)) {
+                    int cut = close ? Math.min(end + 1, s.length()) : at;
+                    out.add(new Document(s.substring(start, cut), first));
+                    start = cut;
+                    first = close ? line + 1 : line;
+                }
+                directive = false;
+                body = !close;
+            } else if (s.charAt(at) == '%') directive = true;
+            else if (!body) {
+                int content = skipBlanks(s, at);
+                body = content < end && s.charAt(content) != '#';
             }
         }
-        out.add(new Document(cur.toString(), first));
+        out.add(new Document(s.substring(start), first));
         return out;
     }
 
@@ -116,7 +112,7 @@ public final class Yaml {
         Yaml y = new Yaml(text, first);
         y.skipBlank();
         if (y.pos >= y.lines.size()) return new LinkedHashMap<String, Object>();
-        Object v = y.node(1);
+        Object v = y.node(y.lines.get(y.pos), 1, null);
         y.skipBlank();
         if (y.pos < y.lines.size()) {
             Line l = y.lines.get(y.pos);
@@ -128,10 +124,7 @@ public final class Yaml {
     // Where a comment starts on the line as YAML reads it: at a # after a blank or at the start, outside a value in quotes, which opens only where
     // a value or a key starts. Or -1: also when a value in quotes does not close on the line.
     public static int commentStart(String line) {
-        int indent = 0;
-        while (indent < line.length() && line.charAt(indent) == ' ') indent++;
-        Scan s = scan(line.substring(indent));
-        return s.open || s.comment < 0 ? -1 : indent + s.comment;
+        return scan(line).comment;
     }
 
     private static String badChar(String r) {
@@ -150,16 +143,18 @@ public final class Yaml {
         return null;
     }
 
-    private static boolean marker(String r) {
-        return (r.startsWith("---") || r.startsWith("...")) && (r.length() == 3 || r.charAt(3) == ' ' || r.charAt(3) == '\t');
+    private static boolean marker(String s, int at) {
+        int end = at + 3;
+        return (s.startsWith("---", at) || s.startsWith("...", at)) && (end == s.length() || s.charAt(end) == '\n' || blank(s.charAt(end)));
     }
 
     private static Line line(String r, int number) {
         int indent = 0;
         while (indent < r.length() && r.charAt(indent) == ' ') indent++;
-        String rest = r.substring(indent), s = trim(rest);
-        if (s.isEmpty() || s.startsWith("#")) return new Line(-1, "", r, number, null);
-        if (rest.charAt(0) == '\t') return new Line(indent, null, r, number, "a tab in the indentation");
+        int start = skipBlanks(r, indent);
+        if (start == r.length() || r.charAt(start) == '#') return new Line(-1, "", r, number, null);
+        if (start > indent) return new Line(indent, null, r, number, "a tab in the indentation");
+        String rest = r.substring(indent);
         Scan sc = scan(rest);
         if (sc.open) return new Line(indent, null, r, number, "a value in quotes that does not close on its line");
         if (sc.tab) return new Line(indent, null, r, number, "a tab outside a value in quotes or a | or > block");
@@ -218,9 +213,12 @@ public final class Yaml {
     }
 
     public static String trimLeading(String s) {
-        int i = 0;
+        return s.substring(skipBlanks(s, 0));
+    }
+
+    private static int skipBlanks(String s, int i) {
         while (i < s.length() && blank(s.charAt(i))) i++;
-        return s.substring(i);
+        return i;
     }
 
     public static String trimTrailing(String s) {
@@ -230,8 +228,7 @@ public final class Yaml {
     }
 
     public static boolean isBlank(String s) {
-        for (int i = 0; i < s.length(); i++) if (!blank(s.charAt(i))) return false;
-        return true;
+        return skipBlanks(s, 0) == s.length();
     }
 
     // The index of the quote that closes the value in quotes opening at i, or -1.
@@ -260,12 +257,6 @@ public final class Yaml {
         if (depth > DEPTH) throw error(line, "lists and maps nested deeper than " + DEPTH + ", which the kit does not read");
     }
 
-    private Object node(int depth) {
-        Line l = lines.get(pos);
-        checkDepth(depth, l);
-        return isSeqItem(text(l)) ? sequence(l.indent, depth) : mapping(l.indent, depth);
-    }
-
     private static boolean isSeqItem(String t) {
         return t.equals("-") || t.startsWith("- ");
     }
@@ -280,27 +271,27 @@ public final class Yaml {
         return isSeqItem(t) == list ? l : null;
     }
 
-    private List<Object> sequence(int indent, int depth) {
-        List<Object> out = new ArrayList<>();
-        for (Line l; (l = next(indent, true)) != null;) {
-            String rest = trimLeading(l.text.substring(1));
-            if (!rest.isEmpty() && (isSeqItem(rest) || entry(rest, l) != null)) {
-                lines.set(pos, l.with(indent + l.text.length() - rest.length(), rest));
-                out.add(node(depth + 1));
-            } else {
-                out.add(value(rest, l, depth, false));
+    // An inline map in a list ("- key: value") starts at the key's indentation.
+    // The entry that identified the map is already parsed. Keep the source lines intact.
+    private Object node(Line first, int depth, Entry initial) {
+        checkDepth(depth, first);
+        if (isSeqItem(text(first))) {
+            List<Object> out = new ArrayList<>();
+            for (Line l = first; l != null; l = next(first.indent, true)) {
+                String rest = l.text.substring(skipBlanks(l.text, 1));
+                boolean list = isSeqItem(rest);
+                Entry e = list || rest.isEmpty() ? null : entry(rest, l);
+                if (list || e != null) out.add(node(l.item(rest), depth + 1, e));
+                else out.add(value(rest, l, depth, false));
             }
+            return out;
         }
-        return out;
-    }
-
-    private Map<String, Object> mapping(int indent, int depth) {
         Map<String, Object> out = new LinkedHashMap<>();
-        Set<String> ids = new HashSet<>();
-        for (Line l; (l = next(indent, false)) != null;) {
-            Entry e = entry(l.text, l);
+        Set<Object> implicitKeys = new HashSet<>();
+        for (Line l = first; l != null; l = next(first.indent, false)) {
+            Entry e = l == first && initial != null ? initial : entry(l.text, l);
             if (e == null) throw error(l, "expected 'key: value'" + wideBlank(l.text));
-            if (out.containsKey(e.key) || !ids.add(e.id)) throw error(l, "the key '" + e.key + "' a second time in the same map");
+            if (out.containsKey(e.key) || e.typed != null && !implicitKeys.add(e.typed)) throw error(l, "the key '" + e.key + "' a second time in the same map");
             out.put(e.key, value(e.value, l, depth, true));
         }
         return out;
@@ -317,14 +308,14 @@ public final class Yaml {
             if (k >= t.length() || t.charAt(k) != ':' || k + 1 < t.length() && t.charAt(k + 1) != ' ') return null;
             if (k > 1024) throw error(l, "a key longer than 1024 signs, which YAML does not read");
             String key = quoted(t.substring(0, j + 1), l);
-            return new Entry(key, key(key, false, l), trim(t.substring(k + 1)));
+            return new Entry(key, implicitKey(key, false, l), trim(t.substring(k + 1)));
         }
         for (int i = 0; i < t.length(); i++) {
             if (t.charAt(i) != ':' || i + 1 < t.length() && t.charAt(i + 1) != ' ') continue;
             String key = trimTrailing(t.substring(0, i));
             if (key.isEmpty()) throw error(l, "a key that is empty");
             if (i > 1024) throw error(l, "a key longer than 1024 signs, which YAML does not read");
-            return new Entry(plain(key, l), key(key, true, l), trim(t.substring(i + 1)));
+            return new Entry(plain(key, l), implicitKey(key, true, l), trim(t.substring(i + 1)));
         }
         return null;
     }
@@ -337,7 +328,7 @@ public final class Yaml {
             Line next = lines.get(pos);
             // A map key can introduce a list at its own indentation.
             if (next.indent > l.indent || allowIndentlessList && next.indent == l.indent && next.fault == null && isSeqItem(next.text)) {
-                return node(depth + 1);
+                return node(next, depth + 1, null);
             }
             return null;
         }
@@ -376,39 +367,35 @@ public final class Yaml {
     private static final Pattern RADIX = Pattern.compile("0o[0-7]+|0x[0-9a-fA-F]+");
     private static final Pattern DECIMAL = Pattern.compile("[-+]?(\\.[0-9]+|[0-9]+(\\.[0-9]*)?)([eE][-+]?[0-9]+)?");
 
-    // What YAML 1.2 takes a key for: a number or a boolean by its value, other text as it is. A key that YAML takes for null, the key << and a
-    // key over 1024 signs are refused.
-    private static String key(String k, boolean plain, Line l) {
+    // The output map already catches exact duplicates. Only implicit booleans and numbers
+    // can have a second spelling, such as True and TRUE or 1 and 1.0.
+    private static Object implicitKey(String k, boolean plain, Line l) {
         if (k.isEmpty()) throw error(l, "a key that is empty");
         if (k.length() > 1024) throw error(l, "a key longer than 1024 signs, which YAML does not read");
-        if (!plain) return "s" + k;
+        if (!plain) return null;
         if (resolve(k) == null) throw error(l, "a key that YAML reads as null");
         if (k.equals("<<")) throw error(l, "the key <<, which some YAML readers take to merge a map in and others as a key");
         return switch (k) {
-            case "true", "True", "TRUE" -> "btrue";
-            case "false", "False", "FALSE" -> "bfalse";
-            case ".nan", ".NaN", ".NAN" -> "nnan";
-            case ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF" -> number(Double.POSITIVE_INFINITY);
-            case "-.inf", "-.Inf", "-.INF" -> number(Double.NEGATIVE_INFINITY);
-            default -> numberOrText(k);
+            case "true", "True", "TRUE" -> true;
+            case "false", "False", "FALSE" -> false;
+            case ".nan", ".NaN", ".NAN" -> Double.NaN;
+            case ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF" -> Double.POSITIVE_INFINITY;
+            case "-.inf", "-.Inf", "-.INF" -> Double.NEGATIVE_INFINITY;
+            default -> number(k);
         };
     }
 
-    private static String numberOrText(String k) {
-        if ("0123456789.+-".indexOf(k.charAt(0)) < 0) return "s" + k;
+    // Readers that hold numbers as doubles see e.g. 9007199254740993 and 9007199254740992 as one key.
+    private static Double number(String k) {
+        if ("0123456789.+-".indexOf(k.charAt(0)) < 0) return null;
         try {
-            if (RADIX.matcher(k).matches()) return number(new BigInteger(k.substring(2), k.charAt(1) == 'o' ? 8 : 16).doubleValue());
-            if (DECIMAL.matcher(k).matches()) return number(new BigDecimal(k).doubleValue());
+            if (RADIX.matcher(k).matches()) return new BigInteger(k.substring(2), k.charAt(1) == 'o' ? 8 : 16).doubleValue();
+            if (!DECIMAL.matcher(k).matches()) return null;
+            double d = new BigDecimal(k).doubleValue();
+            return d == 0 ? 0.0 : d; // include underflow to negative zero
         } catch (NumberFormatException e) {
-            return "s" + k;
+            return null;
         }
-        return "s" + k;
-    }
-
-    // A number key as a reader that holds numbers as doubles takes it: 9007199254740993 and 9007199254740992 are one key there, so the second is
-    // refused. A reader that holds them exactly sees two, and reads no other value.
-    private static String number(double d) {
-        return "n" + (d == 0 ? "0.0" : Double.toString(d));
     }
 
     private String block(String header, Line l, int indent) {
@@ -577,7 +564,7 @@ public final class Yaml {
 
         Map<String, Object> map(int depth) {
             Map<String, Object> out = new LinkedHashMap<>();
-            Set<String> ids = new HashSet<>();
+            Set<Object> implicitKeys = new HashSet<>();
             i++;
             ws();
             while (!peek('}')) {
@@ -587,7 +574,7 @@ public final class Yaml {
                 if (c == '[' || c == '{') throw error(line, "a key that is a [list] or {map}");
                 boolean plain = c != '"' && c != '\'';
                 String key = plain ? plain() : quote();
-                String id = key(key, plain, line);
+                Object typed = implicitKey(key, plain, line);
                 ws();
                 Object v = null;
                 if (peek(',') || peek('}')) {
@@ -603,7 +590,7 @@ public final class Yaml {
                     ws();
                     v = peek(',') || peek('}') ? null : value(depth);
                 }
-                if (out.containsKey(key) || !ids.add(id)) throw error(line, "the key '" + key + "' a second time in the same map");
+                if (out.containsKey(key) || typed != null && !implicitKeys.add(typed)) throw error(line, "the key '" + key + "' a second time in the same map");
                 out.put(key, v);
                 ws();
                 separator('}', "map");

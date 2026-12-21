@@ -16,6 +16,7 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.util.Fs;
 import sdlc.util.Proc;
 
 public final class Git {
@@ -308,8 +309,7 @@ public final class Git {
         List<String> plus = null, minus = null;
         boolean inHunk = false;
         for (int at = 0, end; at < diff.length(); at = end + 1) {
-            end = diff.indexOf('\n', at);
-            if (end < 0) end = diff.length();
+            end = Fs.lineEnd(diff, at);
             if (diff.startsWith("diff --git ", at)) {
                 inHunk = false;
                 plus = minus = null;

@@ -11,6 +11,12 @@ import java.util.List;
 public final class Fs {
     private Fs() {}
 
+    // The next LF or the end of the file. A bare CR stays in the line.
+    public static int lineEnd(String text, int i) {
+        int end = text.indexOf('\n', i);
+        return end < 0 ? text.length() : end;
+    }
+
     // Like /+$, including its match just before a final line break. Scan the suffix only once.
     public static String stripTrailingSlashes(String path) {
         int end = path.length();

@@ -1,8 +1,8 @@
 package sdlc.check;
 
 import static sdlc.check.BuildTrees.folder;
-import static sdlc.check.BuildTrees.lineEnd;
 import static sdlc.check.BuildTrees.normal;
+import static sdlc.util.Fs.lineEnd;
 
 import java.util.ArrayList;
 import java.util.HashSet;
