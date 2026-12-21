@@ -313,13 +313,9 @@ public final class Setup {
         return bad == 0 ? 0 : 1;
     }
 
-    private interface Probe {
-        String run() throws Exception;
-    }
-
-    private static int check(String what, Probe p) {
+    private static int check(String what, java.util.concurrent.Callable<String> p) {
         try {
-            return line(what + ": " + p.run(), true, "");
+            return line(what + ": " + p.call(), true, "");
         } catch (Exception e) {
             return line(what, false, e.getMessage());
         }
