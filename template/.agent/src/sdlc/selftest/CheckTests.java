@@ -1730,6 +1730,7 @@ final class CheckTests {
               if [ -f profiled ] && [ -n "$tests" ]; then props='<properties><x>1</x></properties>'; fi
               here=$(pwd)
               printf '<project>%%s<build><testSourceDirectory>%%s/src/test/java</testSourceDirectory><directory>%%s/target</directory><testOutputDirectory>%%s/target/test-classes</testOutputDirectory><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version>%%s<executions><execution><id>default-test</id><phase>test</phase><goals><goal>test</goal></goals></execution></executions></plugin></plugins></build></project>\n' "$props" "$here" "$here" "$here" "$inc" > "$out"
+              if [ -f rewrite-output ]; then : > target/test-classes/demo/MidCalcTest.class; fi
               echo effective-pom >> "$fix/effective.log"
               exit 0
             fi
@@ -1748,6 +1749,9 @@ final class CheckTests {
             if [ -f relocated ]; then to=out; fi
             git --git-dir="$fix/.git" --work-tree=. checkout -q -f main -- target/surefire-reports || exit 1
             git --git-dir="$fix/.git" --work-tree="$to" checkout -q -f "$ref" -- target/test-classes || exit 1
+            if [ -f rewrite-output ]; then
+              git --git-dir="$fix/.git" --work-tree=. checkout -q -f forged -- target/test-classes/demo/MidCalcTest.class || exit 1
+            fi
             [ "$goal" = test ] || exit 0
             status=0
             IFS=,
@@ -2047,6 +2051,14 @@ final class CheckTests {
                 + "learn that its class is abstract on both sides; then the classes that extend it run in calls that name only them, on each side and in the fourth run, "
                 + "and a class file in the tree without a source, or that is not a class file, is not run",
                 Files.readString(log).equals("test demo.AbstractCalcTest\n".repeat(3) + "process-test-resources \ntest-compile \n".repeat(2) + "test demo.ACalcTest,demo.BCalcTest\n".repeat(4)));
+        Files.delete(log);
+        write(g, "rewrite-output", "");
+        write(g, "src/test/java/demo/MidCalcTest.java", "package demo;\n\nabstract class MidCalcTest {}\n");
+        String rewritten = report(Map.of("runs", "1"));
+        Files.delete(g.resolve("rewrite-output"));
+        Files.delete(g.resolve("src/test/java/demo/MidCalcTest.java"));
+        check("abstract, Maven: a second file sees class bytes rewritten during the settings probe",
+                rewritten.contains("its class file cannot be read (demo/MidCalcTest.class: it ends early)"));
         Files.delete(log);
         write(g, "src/test/java/demo/CCalcTest.java", "package demo;\n\nclass CCalcTest extends AbstractCalcTest {}\n");
         git(g, "add", "src/test/java/demo/CCalcTest.java");
