@@ -128,7 +128,7 @@ final class Jest implements Runner {
             }
             total += cases.size();
             failures += failed;
-            results.put(file, new FileRun(cases, null));
+            results.put(file, FileRun.reported(cases, null));
         }
         if (!requested.isEmpty() || !String.valueOf(total).equals(Json.str(root, "numTotalTests"))
                 || !String.valueOf(failures).equals(Json.str(root, "numFailedTests"))

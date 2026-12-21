@@ -32,6 +32,10 @@ public final class JUnitXml {
             this(suite, name, status, type, message, retried, "");
         }
 
+        String key() {
+            return suite + "#" + name;
+        }
+
         boolean failed() {
             return status == Status.FAILED || status == Status.ERRORED;
         }

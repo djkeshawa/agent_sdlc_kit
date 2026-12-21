@@ -463,7 +463,7 @@ public final class Runners {
                 String cls = jvmClass(file);
                 List<Case> mine = suites.ofClass(cls, false).map(Runners::assertionOrError).toList();
                 if (!mine.isEmpty()) {
-                    out.put(file, gradle ? Gradle.setUpStopped(checkout, file, account.named(cls, mine)) : new FileRun(mine, null));
+                    out.put(file, gradle ? Gradle.setUpStopped(checkout, file, account.named(cls, mine)) : FileRun.reported(mine, null));
                     continue;
                 }
                 if (missing == null) {
@@ -471,7 +471,7 @@ public final class Runners {
                     else if (broken.get()) missing = FileRun.broken(Witness.DOES_NOT_COMPILE).withHint(IsolationFeedback.compiler(text));
                     else if (p.code() == 127) missing = FileRun.failed((gradle ? "Gradle" : "Maven") + " could not be started (" + tail(text, 1) + ")");
                     else if (gradle) missing = Gradle.missing(module, p.code(), text, read);
-                    else if (p.ok()) missing = new FileRun(List.of(), null);
+                    else if (p.ok()) missing = FileRun.reported(List.of(), null);
                     else missing = FileRun.failed("did not run (Maven exit " + p.code() + ": " + firstError(text) + ")");
                 }
                 out.put(file, missing);
@@ -479,7 +479,7 @@ public final class Runners {
             if (!gradle) for (String b : beside) {
                 if (!module.equals(nearest(checkout, b, Runners::mavenBuild)) || !b.contains(JVM_ROOT)) continue;
                 List<Case> nested = suites.ofClass(jvmClass(b), true).map(Runners::assertionOrError).toList();
-                if (!nested.isEmpty()) out.put(b, new FileRun(nested, null));
+                if (!nested.isEmpty()) out.put(b, FileRun.reported(nested, null));
             }
             return null;
         }
@@ -1561,7 +1561,7 @@ public final class Runners {
             List<String> wrong = wentWrong(text);
             boolean none = wrong.size() == 1 && wrong.get(0).contains("No tests found for given includes");
             boolean ran = code == 0 || wrong.size() == 1 && wrong.get(0).contains("There were failing tests");
-            if (none || ran && read > 0) return new FileRun(List.of(), null);
+            if (none || ran && read > 0) return FileRun.reported(List.of(), null);
             if (ran) return FileRun.failed("gave no result: Gradle " + (code == 0 ? "ended without an error" : "says tests failed") + " but wrote no test report in "
                     + (module.isEmpty() ? "" : module + "/") + RESULTS + ", where the check reads it (a build that writes its test reports elsewhere, or not as JUnit XML, is not read)");
             return FileRun.failed("did not run (Gradle exit " + code + ": " + bounded(wrong.isEmpty() ? tail(text, 2).replaceAll("\\s+", " ") : wrong.get(0)) + ")");
@@ -1588,7 +1588,7 @@ public final class Runners {
                 boolean first = stopped.remove(c.suite());
                 cases.add(first ? c.named(INITIALIZATION_ERROR) : c);
             }
-            return new FileRun(cases, run.problem(), run.broken(), run.retriesUnknown(), run.timedOut(), run.alone(), run.unloaded(), run.isolationHint());
+            return run.withCases(cases);
         }
 
         // true also where the file cannot be read: then a "classMethod" is not known not to be a test method
@@ -1685,7 +1685,7 @@ public final class Runners {
                     }
                 }
                 if (no != null) return FileRun.failed("gave no result: the method of each test Gradle reported is not known (" + no + "), and Gradle names a test by its display name");
-                return new FileRun(List.of(out), null);
+                return FileRun.reported(List.of(out), null);
             }
 
             private static String ended(Case c) {
@@ -1926,7 +1926,7 @@ public final class Runners {
             }
 
             FileRun apply(List<Case> mine, String file) {
-                if (why != null) return new FileRun(mine, null, false, mine.stream().anyMatch(c -> c.status() == Status.PASSED) ? why : null);
+                if (why != null) return FileRun.reported(mine, mine.stream().anyMatch(c -> c.status() == Status.PASSED) ? why : null);
                 Map<String, Runs> ran = files.getOrDefault(file, Map.of());
                 Map<String, Integer> listed = new java.util.HashMap<>();
                 for (Case c : mine) listed.merge(c.name(), 1, Integer::sum);
@@ -1951,7 +1951,7 @@ public final class Runners {
                     }
                     out.add(c.status() != Status.SKIPPED && same != null && same.again ? with(c, c.status(), true) : c);
                 }
-                return new FileRun(out, null, false, unknown);
+                return FileRun.reported(out, unknown);
             }
 
             private static Case with(Case c, Status status, boolean retried) {

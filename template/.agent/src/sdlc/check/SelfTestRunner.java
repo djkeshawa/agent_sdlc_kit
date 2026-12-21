@@ -380,7 +380,7 @@ final class SelfTestRunner implements Runner {
                     if (to == null) own.add(c);
                     else if (files.contains(to) || beside.contains(to)) given.computeIfAbsent(to, k -> new ArrayList<>()).add(c);
                 }
-                out.put(f, new FileRun(own, null, false, r.retriesUnknown()));
+                out.put(f, FileRun.reported(own, r.retriesUnknown()));
             } catch (IOException e) {
                 out.put(f, FileRun.failed("cannot be read"));
             }
@@ -389,7 +389,7 @@ final class SelfTestRunner implements Runner {
             FileRun r = out.get(e.getKey());
             List<JUnitXml.Case> all = new ArrayList<>(r == null ? List.of() : r.cases());
             all.addAll(e.getValue());
-            if (r == null || r.problem() == null) out.put(e.getKey(), new FileRun(all, null, false, r == null ? null : r.retriesUnknown()));
+            if (r == null || r.problem() == null) out.put(e.getKey(), FileRun.reported(all, r == null ? null : r.retriesUnknown()));
         }
         return out;
     }
@@ -450,7 +450,7 @@ final class SelfTestRunner implements Runner {
                     continue;
                 }
                 if (Files.readAllLines(checkout.resolve(f)).contains("abstract")) {
-                    out.put(f, new FileRun(List.of(), null));
+                    out.put(f, FileRun.reported(List.of(), null));
                     continue;
                 }
                 String sees = words(prod, all), fileSuite = suite(f, all);
@@ -556,7 +556,7 @@ final class SelfTestRunner implements Runner {
                 }
                 if (order == 1 && call % 2 == 0 || order == 2 && call % 2 != 0) java.util.Collections.reverse(cases);
                 boolean untold = Files.readAllLines(checkout.resolve(f)).contains("retries not said");
-                FileRun ran = new FileRun(cases, null, false, untold ? "the stand-in runner does not say whether a test passed only when it ran it again" : null);
+                FileRun ran = FileRun.reported(cases, untold ? "the stand-in runner does not say whether a test passed only when it ran it again" : null);
                 // as Vitest's: one failed case named after its file is a file that did not load, unless the file says it is a test of that title
                 JUnitXml.Case only = cases.size() == 1 ? cases.get(0) : null;
                 boolean entry = only != null && only.name().equals(only.suite()) && only.failed()

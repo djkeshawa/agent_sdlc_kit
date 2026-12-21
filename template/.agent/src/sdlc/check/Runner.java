@@ -1,6 +1,7 @@
 package sdlc.check;
 
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -112,46 +113,63 @@ interface Runner {
     // timedOut: the seconds of the bound the run reached, 0 when it ended. alone: in a run before the change made of single runs, the seconds of the
     // bound the run of the file reached; 0 otherwise.
     // unloaded: where the runner reported the file that did not load as a case of its own, what it said; null otherwise.
-    record FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded, String isolationHint) {
-        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded) {
-            this(cases, problem, broken, retriesUnknown, timedOut, alone, unloaded, null);
+    record FileRun(Cases report, String problem, boolean broken, String retriesUnknown, int timedOut, int alone, String unloaded, String isolationHint) {
+        static FileRun reported(List<JUnitXml.Case> cases, String retriesUnknown) {
+            return new FileRun(new Cases(cases), null, false, retriesUnknown, 0, 0, null, null);
+        }
+
+        static FileRun singles(List<JUnitXml.Case> cases, int seconds) {
+            return new FileRun(new Cases(cases), null, false, null, 0, seconds, null, null);
+        }
+
+        List<JUnitXml.Case> cases() {
+            return report.all;
+        }
+
+        FileRun withCases(List<JUnitXml.Case> cases) {
+            return new FileRun(new Cases(cases), problem, broken, retriesUnknown, timedOut, alone, unloaded, isolationHint);
         }
 
         // Keep the established build verdict intact. Only the advisory replay reads this hint.
         FileRun withHint(String hint) {
-            return new FileRun(cases, problem, broken, retriesUnknown, timedOut, alone, unloaded, hint);
-        }
-
-        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown, int timedOut, int alone) {
-            this(cases, problem, broken, retriesUnknown, timedOut, alone, null);
+            return new FileRun(report, problem, broken, retriesUnknown, timedOut, alone, unloaded, hint);
         }
 
         FileRun unloaded(String said) {
-            return new FileRun(cases, problem, broken, retriesUnknown, timedOut, alone, said, isolationHint);
-        }
-
-        FileRun(List<JUnitXml.Case> cases, String problem) {
-            this(cases, problem, false, null, 0, 0);
-        }
-
-        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken) {
-            this(cases, problem, broken, null, 0, 0);
-        }
-
-        FileRun(List<JUnitXml.Case> cases, String problem, boolean broken, String retriesUnknown) {
-            this(cases, problem, broken, retriesUnknown, 0, 0);
+            return new FileRun(report, problem, broken, retriesUnknown, timedOut, alone, said, isolationHint);
         }
 
         static FileRun failed(String problem) {
-            return new FileRun(List.of(), problem, false, null);
+            return new FileRun(Cases.EMPTY, problem, false, null, 0, 0, null, null);
         }
 
         static FileRun broken(String problem) {
-            return new FileRun(List.of(), problem, true, null);
+            return new FileRun(Cases.EMPTY, problem, true, null, 0, 0, null, null);
         }
 
         static FileRun timedOut(int seconds) {
-            return new FileRun(List.of(), "timed out after " + seconds + " s", false, null, seconds, 0);
+            return new FileRun(Cases.EMPTY, "timed out after " + seconds + " s", false, null, seconds, 0, null, null);
+        }
+    }
+
+    // Only a comparison needs the index. Keep all occurrences of a name in report order.
+    final class Cases {
+        static final Cases EMPTY = new Cases(List.of());
+        final List<JUnitXml.Case> all;
+        private volatile Map<String, List<JUnitXml.Case>> index;
+
+        Cases(List<JUnitXml.Case> all) {
+            this.all = List.copyOf(all);
+        }
+
+        Map<String, List<JUnitXml.Case>> byKey() {
+            if (index == null) index = all.stream().collect(java.util.stream.Collectors.groupingBy(
+                    JUnitXml.Case::key, LinkedHashMap::new, java.util.stream.Collectors.toList()));
+            return index;
+        }
+
+        List<JUnitXml.Case> named(String key) {
+            return byKey().getOrDefault(key, List.of());
         }
     }
 }

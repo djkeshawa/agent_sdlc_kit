@@ -509,7 +509,7 @@ final class PrReport {
             }
         }
         if (mine.isEmpty()) return FileRun.failed("is not in the test reports");
-        return new FileRun(mine, null, false, retries);
+        return FileRun.reported(mine, retries);
     }
 
     private static String slashes(String suite) {

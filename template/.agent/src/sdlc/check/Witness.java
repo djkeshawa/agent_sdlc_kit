@@ -34,7 +34,7 @@ final class Witness {
 
     // alone: judged from single runs on both sides, as its file did not end before the change within these seconds (0: not); the detail says so and
     // is always printed. bare: the detail without that note.
-    record Verdict(String file, String name, Kind kind, String detail, String runner, int tests, boolean newCode, Cover cover, int alone, String bare) {
+    record Verdict(String file, String name, Kind kind, String detail, String runner, int tests, boolean newCode, Cover cover, int alone, String bare) implements Reading {
         Verdict(String file, String name, Kind kind, String detail, String runner, int tests, boolean newCode, Cover cover, int alone) {
             this(file, name, kind, detail, runner, tests, newCode, cover, alone, detail);
         }
@@ -93,11 +93,15 @@ final class Witness {
         }
 
         Cover and(Cover o) {
-            Set<String> c = new LinkedHashSet<>(change);
-            c.addAll(o.change);
+            return union(List.of(this, o));
+        }
+
+        static Cover union(List<Cover> covers) {
+            Set<String> c = new LinkedHashSet<>();
             Map<Side, Set<String>> r = new EnumMap<>(Side.class);
-            for (Map<Side, Set<String>> m : List.of(repeat, o.repeat)) {
-                for (Map.Entry<Side, Set<String>> e : m.entrySet()) r.computeIfAbsent(e.getKey(), k -> new LinkedHashSet<>()).addAll(e.getValue());
+            for (Cover cover : covers) {
+                c.addAll(cover.change);
+                cover.repeat.forEach((side, keys) -> r.computeIfAbsent(side, k -> new LinkedHashSet<>()).addAll(keys));
             }
             return new Cover(c, r);
         }
@@ -444,7 +448,7 @@ final class Witness {
     private static String keyOf(Seen seen, Verdict v) {
         Map<String, String> sh = shownAll(seen, v.file(), true);
         Set<String> keys = new java.util.TreeSet<>();
-        for (FileRun r : seen.of(Side.AFTER, v.file())) if (gave(r)) for (JUnitXml.Case c : r.cases()) if (shown(sh, key(c)).equals(v.name())) keys.add(key(c));
+        for (FileRun r : seen.of(Side.AFTER, v.file())) if (gave(r)) for (JUnitXml.Case c : r.cases()) if (shown(sh, c.key()).equals(v.name())) keys.add(c.key());
         return keys.size() == 1 ? keys.iterator().next() : null;
     }
 
@@ -642,11 +646,7 @@ final class Witness {
 
     private static boolean newIn(Seen seen, String f, String k) {
         List<FileRun> olds = seen.of(Side.OLD, f);
-        return !olds.isEmpty() && olds.stream().allMatch(r -> gave(r) && r.cases().stream().noneMatch(c -> key(c).equals(k)));
-    }
-
-    private static String key(JUnitXml.Case c) {
-        return c.suite() + "#" + c.name();
+        return !olds.isEmpty() && olds.stream().allMatch(r -> gave(r) && r.report().named(k).isEmpty());
     }
 
     // Surefire and Gradle write cases in the order they finish, which differs from run to run where tests run concurrently: a report's order is never read.
@@ -657,7 +657,7 @@ final class Witness {
         Map<String, FileRun> out = new LinkedHashMap<>();
         for (Map.Entry<String, FileRun> e : runner.run(dir, files, timeout).entrySet()) {
             FileRun r = e.getValue();
-            out.put(e.getKey(), r == null ? null : new FileRun(r.cases().stream().sorted(ORDER).toList(), r.problem(), r.broken(), r.retriesUnknown(), r.timedOut(), r.alone(), r.unloaded(), r.isolationHint()));
+            out.put(e.getKey(), r == null ? null : r.withCases(r.cases().stream().sorted(ORDER).toList()));
         }
         return out;
     }
@@ -771,7 +771,7 @@ final class Witness {
             if (!gave(a)) continue;
             FileRun solo = runAlone(sides, runner, files, f, head, timeout);
             for (JUnitXml.Case c : a.cases()) {
-                if (out(c) == Out.PASSED && (status(solo, key(c)) != Out.PASSED || solo.retriesUnknown() != null)) lonely.computeIfAbsent(f, k -> new LinkedHashSet<>()).add(key(c));
+                if (out(c) == Out.PASSED && (status(solo, c.key()) != Out.PASSED || solo.retriesUnknown() != null)) lonely.computeIfAbsent(f, k -> new LinkedHashSet<>()).add(c.key());
             }
         }
         if (!alone.isEmpty()) {
@@ -781,12 +781,12 @@ final class Witness {
         seen.saw(Side.AFTER, files, after);
         seen.saw(Side.BEFORE, files, before);
         Map<String, Verdict> ended = new LinkedHashMap<>();
-        Map<String, Set<String>> candidates = new LinkedHashMap<>();
+        Set<String> sensitive = new LinkedHashSet<>();
         Map<String, Names> named = new LinkedHashMap<>();
         Map<String, Skips> skipsIn = new LinkedHashMap<>();
         Map<String, String> sharedIn = new LinkedHashMap<>();
         Set<String> short1 = new LinkedHashSet<>();
-        Set<String> counted = new LinkedHashSet<>();
+        Set<String> counted = new LinkedHashSet<>(), switched = new LinkedHashSet<>();
         List<String> movedShort = new ArrayList<>();
         List<String> movedGrew = new ArrayList<>();
         for (String f : files) {
@@ -803,32 +803,31 @@ final class Witness {
             FileRun o = edited.contains(f) || mv ? seen.of(Side.OLD, f).get(0) : null;
             if (blind(seen, f) != null) continue;
             Map<String, String> sh = shown(gave(o) && !mv ? o.cases() : List.of(), a.cases());
-            Map<String, Object> r = read(f, edited.contains(f), mv, o, b, a, shared, sh, lonely.getOrDefault(f, Set.of()), by);
-            for (Map.Entry<String, Object> x : r.entrySet()) if (x.getValue() instanceof Verdict v && sensitive(v.kind())) candidates.computeIfAbsent(f, k -> new LinkedHashSet<>()).add(x.getKey());
-            if (mv && gave(o) && passes(o.cases()) > ran(a.cases())) movedShort.add(f);
-            if (mv && gave(o) && count(f, movedNames(o.cases(), a.cases(), sh), r, a, b, by).least() > 0) movedGrew.add(f);
-            if (edited.contains(f) && gave(o)) {
-                Names n = names(o.cases(), a.cases());
+            Map<String, Reading> r = read(f, edited.contains(f), mv, o, b, a, shared, sh, lonely.getOrDefault(f, Set.of()), by);
+            if (r.values().stream().anyMatch(x -> x instanceof Verdict v && sensitive(v.kind()))) sensitive.add(f);
+            if (!gave(o)) continue;
+            boolean fewer = passes(o.cases()) > ran(a.cases());
+            if (mv) {
+                if (fewer) movedShort.add(f);
+                if (count(f, comparison(o, a, sh), r, a, b, by).least() > 0) movedGrew.add(f);
+            }
+            if (edited.contains(f)) {
+                Names n = comparison(o, a, null);
+                Skips skips = skips(f, n, by);
                 named.put(f, n);
-                skipsIn.put(f, skips(f, n, by));
-                if (count(f, n, r, a, b, by).least() > 0) counted.add(f);
-                if (passes(o.cases()) > ran(a.cases())) short1.add(f);
+                skipsIn.put(f, skips);
+                if (fewer) short1.add(f);
+                if (!skips.answer().isEmpty() || skips.fewer()) switched.add(f);
+                if (fewer || n.gone().size() > n.fresh().size() || count(f, n, r, a, b, by).least() > 0) counted.add(f);
             }
         }
-        List<String> sensitive = new ArrayList<>(candidates.keySet());
-        List<String> switched = new ArrayList<>();
-        for (Map.Entry<String, Skips> e : skipsIn.entrySet()) if (!e.getValue().answer().isEmpty() || e.getValue().fewer()) switched.add(e.getKey());
-        for (Map.Entry<String, Names> e : named.entrySet()) {
-            boolean counts = short1.contains(e.getKey()) || e.getValue().gone().size() > e.getValue().fresh().size() || counted.contains(e.getKey());
-            if (counts && !switched.contains(e.getKey())) switched.add(e.getKey());
-        }
+        switched.addAll(counted);
+        Set<String> repeat = new LinkedHashSet<>(switched);
+        repeat.addAll(movedShort);
+        repeat.addAll(movedGrew);
+        List<String> rerunOld = new ArrayList<>(repeat);
         Set<String> again = new LinkedHashSet<>(sensitive);
-        again.addAll(switched);
-        again.addAll(movedShort);
-        again.addAll(movedGrew);
-        List<String> rerunOld = new ArrayList<>(switched);
-        for (String f : movedShort) if (!rerunOld.contains(f)) rerunOld.add(f);
-        for (String f : movedGrew) if (!rerunOld.contains(f)) rerunOld.add(f);
+        again.addAll(repeat);
         List<String> together = sensitive.stream().filter(f -> !alone.contains(f) && !timedOut.containsKey(f)).toList();
         for (int i = 1; i < runs && !again.isEmpty(); i++) {
             Pair next = pair(parallel, runner, head, new ArrayList<>(again), base, alone.isEmpty() ? together : List.of(), timeout);
@@ -851,7 +850,7 @@ final class Witness {
         for (Map.Entry<String, Names> e : named.entrySet()) {
             if (!e.getValue().changed() && !short1.contains(e.getKey())) continue;
             Set<String> keys = new LinkedHashSet<>();
-            for (JUnitXml.Case c : seen.of(Side.OLD, e.getKey()).get(0).cases()) if (out(c) == Out.PASSED) keys.add(key(c));
+            for (JUnitXml.Case c : seen.of(Side.OLD, e.getKey()).get(0).cases()) if (out(c) == Out.PASSED) keys.add(c.key());
             if (!keys.isEmpty()) wanted.put(e.getKey(), keys);
         }
         Fourth fourth = fourth(change, runner, wanted, short1, sides, runs, timeout, seen, lone);
@@ -862,7 +861,7 @@ final class Witness {
         named.keySet().removeAll(blinded);
         skipsIn.keySet().removeAll(blinded);
         switched.removeAll(blinded);
-        return decide(files, edited, moved, ended, candidates, lonely, blinded, named, skipsIn, sharedIn, switched, fourth, seen, by);
+        return decide(files, edited, moved, ended, lonely, blinded, named, skipsIn, sharedIn, switched, fourth, seen, by);
     }
 
     private static String blind(Seen seen, String f) {
@@ -873,7 +872,7 @@ final class Witness {
     private static List<Verdict> blindly(String f, String why, List<FileRun> afters, Map<String, String> sh, String by) {
         List<Verdict> out = new ArrayList<>();
         Set<String> keys = new java.util.TreeSet<>();
-        for (FileRun a : afters) if (gave(a)) for (JUnitXml.Case c : a.cases()) keys.add(key(c));
+        for (FileRun a : afters) if (gave(a)) keys.addAll(a.report().byKey().keySet());
         for (String k : keys) {
             Verdict fails = failsAfter(f, k, afters, sh, by);
             if (fails != null) out.add(fails.with(Cover.of(List.of(k), Side.BEFORE, Side.AFTER)));
@@ -909,54 +908,9 @@ final class Witness {
 
     private static Set<String> onlyIn(List<FileRun> these, List<FileRun> others) {
         Set<String> out = new java.util.TreeSet<>(), there = new LinkedHashSet<>();
-        for (FileRun r : others) for (JUnitXml.Case c : r.cases()) there.add(key(c));
-        for (FileRun r : these) for (JUnitXml.Case c : r.cases()) if (!there.contains(key(c))) out.add(key(c));
+        for (FileRun r : others) for (JUnitXml.Case c : r.cases()) there.add(c.key());
+        for (FileRun r : these) for (JUnitXml.Case c : r.cases()) if (!there.contains(c.key())) out.add(c.key());
         return out;
-    }
-
-    private static Names movedNames(List<JUnitXml.Case> old, List<JUnitXml.Case> now, Map<String, String> shown) {
-        return new Names(old, now, List.of(), 0, List.of(), ran(old), old.size() - ran(old), ran(now), now.size() - ran(now), shown, listing(byKey(old), byKey(now), shown));
-    }
-
-    private static List<Verdict> grown(String f, List<Count> counts, String by) {
-        if (counts.stream().allMatch(c -> c == null || c.passBoth().isEmpty() || growth(c) <= 0)) return List.of();
-        Set<String> fresh = new java.util.TreeSet<>();
-        for (Count c : counts) if (c != null) for (JUnitXml.Case x : c.n().fresh()) fresh.add(key(x));
-        Cover cover = Cover.change(fresh);
-        long min = counts.stream().mapToLong(c -> c == null ? 0 : c.least()).min().orElse(0), max = counts.stream().mapToLong(c -> c == null ? 0 : c.least()).max().orElse(0);
-        if (min > 0) {
-            Count at = counts.stream().filter(c -> c.least() == min).findFirst().orElseThrow();
-            return List.of(new Verdict(f, "", Kind.PASSES_ON_BOTH, movedCounts(at) + (max > min ? " (of every run, the one that gives the fewest)" : "") + ": at least " + min
-                    + (min == 1 ? " new test passes" : " new tests pass") + " before and after" + passing(at, min == 1), by, (int) min, cover));
-        }
-        if (max > 0) {
-            Count at = counts.stream().filter(c -> c != null && c.least() > 0).findFirst().orElseThrow();
-            return List.of(new Verdict(f, "", Kind.UNSTABLE, movedCounts(at) + ": at least " + at.least() + (at.least() == 1 ? " new test passes" : " new tests pass")
-                    + " before and after, but what the file reports, after the change or as it was, is not the same in every run", by, (int) at.least(),
-                    Cover.of(fresh, Side.OLD, Side.BEFORE, Side.AFTER)));
-        }
-        Count at = counts.stream().filter(c -> c != null && growth(c) > 0 && !c.passBoth().isEmpty()).findFirst().orElseThrow();
-        long more = growth(at), other = at.other();
-        String why = at.n().listing().old() != null ? "a test the file had that its report as it was did not list may be among them: " + at.n().listing().old()
-                : "the new " + (more == 1 ? "test" : "tests") + " may be among the " + other + " that do not pass on both sides";
-        return List.of(new Verdict(f, "", Kind.UNKNOWN, movedCounts(at) + ". So it has " + more + (more == 1 ? " test" : " tests") + " more than it had, and whether a new test "
-                + "passes before and after is not known: " + why + passing(at, more == 1), by, (int) more, cover));
-    }
-
-    private static long growth(Count c) {
-        return c.n().fresh().size() - c.n().gone().size();
-    }
-
-    private static String movedCounts(Count c) {
-        long other = c.other();
-        return "the file reports " + tests(c.n().fresh().size()) + " where it reported " + c.n().gone().size() + " as it was, at the path it had"
-                + (other > 0 ? ", and " + other + " of its tests " + (other == 1 ? "does" : "do") + " not pass on both sides" : "");
-    }
-
-    private static String passing(Count c, boolean one) {
-        long p = c.passBoth().size();
-        return ". " + p + (p == 1 ? " passes" : " pass") + " before and after (" + shortList(shown(c.n().shown(), c.passBoth())) + "); its names changed with the move, so they "
-                + "do not say which " + (one ? "test is" : "tests are") + " new";
     }
 
     private static List<Verdict> shrunk(String f, Seen seen, String by) {
@@ -973,8 +927,8 @@ final class Witness {
         return List.of();
     }
 
-    private static List<Verdict> decide(List<String> files, Set<String> edited, Map<String, Integrity.Move> moved, Map<String, Verdict> ended, Map<String, Set<String>> candidates,
-            Map<String, Set<String>> lonely, Set<String> blinded, Map<String, Names> named, Map<String, Skips> skipsIn, Map<String, String> sharedIn, List<String> switched, Fourth fourth,
+    private static List<Verdict> decide(List<String> files, Set<String> edited, Map<String, Integrity.Move> moved, Map<String, Verdict> ended,
+            Map<String, Set<String>> lonely, Set<String> blinded, Map<String, Names> named, Map<String, Skips> skipsIn, Map<String, String> sharedIn, Collection<String> switched, Fourth fourth,
             Seen seen, String by) {
         List<Verdict> out = new ArrayList<>();
         Map<String, Map<String, String>> shownIn = new LinkedHashMap<>();
@@ -1004,45 +958,48 @@ final class Witness {
             Set<String> lone = lonely.getOrDefault(f, Set.of());
             int single = befores.stream().filter(r -> r != null).mapToInt(FileRun::alone).max().orElse(0);
             aloneIn.put(f, single);
-            List<Map<String, Object>> reads = new ArrayList<>();
+            List<Map<String, Reading>> reads = new ArrayList<>();
             List<Count> counts = new ArrayList<>();
             for (FileRun o : olds) {
+                List<Names> changes = afters.stream().map(a -> comparison(o, a, ed ? null : sh)).toList();
                 for (FileRun b : befores) {
-                    for (FileRun a : afters) {
-                        Map<String, Object> r = gave(a) ? read(f, ed, mv, o, b, a, sharedIn.get(f), sh, lone, by) : Map.of();
+                    for (int i = 0; i < afters.size(); i++) {
+                        FileRun a = afters.get(i);
+                        Map<String, Reading> r = gave(a) ? read(f, ed, mv, o, b, a, sharedIn.get(f), sh, lone, by) : Map.of();
                         reads.add(r);
-                        if (ed) counts.add(gave(o) && gave(a) ? count(f, names(o.cases(), a.cases()), r, a, b, by) : null);
-                        else if (mv) counts.add(gave(o) && gave(a) ? count(f, movedNames(o.cases(), a.cases(), sh), r, a, b, by) : null);
+                        if (ed || mv) counts.add(changes.get(i) == null ? null : count(f, changes.get(i), r, a, b, by));
                     }
                 }
             }
             Set<String> keys = new java.util.TreeSet<>();
-            for (Map<String, Object> r : reads) keys.addAll(r.keySet());
+            for (Map<String, Reading> r : reads) keys.addAll(r.keySet());
             Set<String> passing = new LinkedHashSet<>(), freshEvery = new LinkedHashSet<>();
             List<Verdict> mine = new ArrayList<>();
             for (String k : keys) {
                 Cover c = Cover.of(List.of(k), Side.BEFORE, Side.AFTER);
-                Object first = reads.get(0).get(k);
-                List<Object> all = reads.stream().map(r -> r.get(k)).toList();
+                List<Reading> all = reads.stream().map(r -> r.get(k)).toList();
+                Reading first = all.get(0);
+                boolean same = all.stream().allMatch(x -> java.util.Objects.equals(x, first));
                 boolean candidate = first instanceof Verdict v && sensitive(v.kind());
                 Verdict fails = failsAfter(f, k, afters, sh, by);
-                List<String> unended = befores.stream().filter(r -> status(r, k) == Out.NO_RESULT).map(r -> message(r, k)).distinct().toList();
+                List<String> unended = befores.stream().filter(r -> status(r, k) == Out.NO_RESULT).map(r -> r.report().named(k).get(0).message()).distinct().toList();
                 if (fails != null) {
                     (candidate ? last : mine).add(fails.with(c));
-                } else if (!unended.isEmpty() && !all.stream().allMatch(x -> java.util.Objects.equals(x, first))) {
+                } else if (!unended.isEmpty() && !same) {
                     boolean judged = befores.stream().map(r -> status(r, k)).anyMatch(s -> s != null && s != Out.NO_RESULT);
                     (candidate ? last : mine).add(new Verdict(f, shown(sh, k), Kind.UNKNOWN, (judged ? "in one run it ran alone on both sides; in another, " : "") + String.join("; in another run, ", unended), by, c));
                 } else if (candidate) {
                     boolean oneType = ((Verdict) first).kind() != Kind.SENSITIVE_BY_ERROR || befores.stream().map(r -> type(r, k)).distinct().count() == 1;
-                    if (oneType && all.stream().allMatch(x -> java.util.Objects.equals(x, first))) last.add(((Verdict) first).with(c));
+                    if (oneType && same) last.add(((Verdict) first).with(c));
                     else if (afters.stream().anyMatch(r -> status(r, k) != Out.PASSED)) last.add(new Verdict(f, shown(sh, k), Kind.UNSTABLE, "passed after the change in one run and not in another", by, c));
-                    else if (befores.stream().allMatch(r -> status(r, k) == Out.ERRORED)) last.add(new Verdict(f, shown(sh, k), Kind.UNKNOWN, String.join("; in another run, ",
-                            befores.stream().map(r -> threw(r, k)).distinct().count() > 1 ? befores.stream().map(r -> threw(r, k)).distinct().toList()
-                                    : befores.stream().map(r -> "before the change it threw " + type(r, k) + ", not an assertion").distinct().toList()), by, 1, all.stream().anyMatch(x -> x instanceof Verdict v && v.newCode()), c)
-                            .aloneBecause(single));
-                    else if (befores.stream().anyMatch(r -> status(r, k) == Out.ERRORED)) last.add(new Verdict(f, shown(sh, k), Kind.UNSTABLE, "threw before the change in one run and not in another", by, c).aloneBecause(single));
+                    else if (befores.stream().allMatch(r -> status(r, k) == Out.ERRORED)) {
+                        List<String> errors = befores.stream().map(r -> thrown(r.report().named(k).get(0))).distinct().toList();
+                        if (errors.size() == 1) errors = befores.stream().map(r -> "before the change it threw " + type(r, k) + ", not an assertion").distinct().toList();
+                        last.add(new Verdict(f, shown(sh, k), Kind.UNKNOWN, String.join("; in another run, ", errors), by, 1,
+                                all.stream().anyMatch(x -> x instanceof Verdict v && v.newCode()), c).aloneBecause(single));
+                    } else if (befores.stream().anyMatch(r -> status(r, k) == Out.ERRORED)) last.add(new Verdict(f, shown(sh, k), Kind.UNSTABLE, "threw before the change in one run and not in another", by, c).aloneBecause(single));
                     else last.add(new Verdict(f, shown(sh, k), Kind.UNSTABLE, "failed before the change in one run and not in another", by, c).aloneBecause(single));
-                } else if (all.stream().allMatch(x -> java.util.Objects.equals(x, first))) {
+                } else if (same) {
                     if (first == Mark.FRESH) freshEvery.add(k);
                     if (first == Mark.FRESH || first instanceof Verdict v && (v.kind() == Kind.EXISTING_PASSES_ON_BOTH || v.kind() == Kind.PASSES_ON_BOTH)) passing.add(k);
                     if (first instanceof Verdict v) mine.add(v.with(c));
@@ -1052,15 +1009,15 @@ final class Witness {
                 }
             }
             passingIn.put(f, passing);
-            List<Verdict> grew = mv ? grown(f, counts, by) : List.of();
+            List<Verdict> grew = mv ? newTests(f, counts, freshEvery, true, by) : List.of();
             if (mv && !muted("new tests")) newIn.put(f, grew);
             if (mv && grew.isEmpty()) for (String k : freshEvery) mine.add(new Verdict(f, shown(sh, k), Kind.EXISTING_PASSES_ON_BOTH, "", by, Cover.of(List.of(k), Side.BEFORE, Side.AFTER)));
             if (!muted("per test")) out.addAll(mine);
             Verdict unbuilt = brokenAfter(f, afters, by);
             if (unbuilt != null) out.add(unbuilt);
             Skips s = skipsIn.get(f);
-            if (s != null && !muted("skips")) for (Verdict v : s.listed()) if (v.cover().change().stream().noneMatch(ledger.unsteady()::contains)) out.add(v);
-            if (named.containsKey(f) && !muted("new tests")) newIn.put(f, newTests(f, counts, freshEvery, by).stream()
+            if (s != null && !muted("skips")) for (Verdict v : s.listed()) if (v.cover().change().stream().allMatch(ledger::steady)) out.add(v);
+            if (named.containsKey(f) && !muted("new tests")) newIn.put(f, newTests(f, counts, freshEvery, false, by).stream()
                     .map(v -> single == 0 ? v : v.aloneBecause(single, "the tests counted as passing before and after ")).toList());
             FileRun o = ed || mv ? seen.of(Side.OLD, f).get(0) : null, a = afters.get(0);
             if (mv && gave(o)) counting.add(f);
@@ -1114,7 +1071,7 @@ final class Witness {
         }
         for (List<Verdict> v : newIn.values()) out.addAll(v);
         out.addAll(lostRows);
-        if (!muted("gone")) out.addAll(gone(named, spoke, rowed, said, judged, recounted, seen, by));
+        if (!muted("gone")) out.addAll(gone(named, spoke, rowed, judged, recounted, seen, by));
         for (String f : unsteady) {
             if (muted("skips")) break;
             Skips s = skipsIn.get(f);
@@ -1140,26 +1097,21 @@ final class Witness {
         return out;
     }
 
-    private enum Mark { SKIP, FRESH }
+    private sealed interface Reading permits Mark, Verdict {}
+    private enum Mark implements Reading { SKIP, FRESH }
 
-    private static Map<String, Object> read(String f, boolean edited, boolean moved, FileRun o, FileRun b, FileRun a, String shared, Map<String, String> sh, Set<String> lone, String by) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        Names n = edited && gave(o) ? names(o.cases(), a.cases()) : null;
-        Set<String> fresh = new LinkedHashSet<>();
-        if (n != null) for (JUnitXml.Case c : n.fresh()) fresh.add(key(c));
-        Map<String, JUnitXml.Case> was = new LinkedHashMap<>();
-        Set<String> twice = new LinkedHashSet<>();
-        if (gave(b)) for (JUnitXml.Case c : b.cases()) if (was.put(key(c), c) != null) twice.add(key(c));
-        for (Map.Entry<String, List<JUnitXml.Case>> e : byKey(a.cases()).entrySet()) {
+    private static Map<String, Reading> read(String f, boolean edited, boolean moved, FileRun o, FileRun b, FileRun a, String shared, Map<String, String> sh, Set<String> lone, String by) {
+        Map<String, Reading> out = new LinkedHashMap<>();
+        boolean compared = edited && gave(o);
+        for (Map.Entry<String, List<JUnitXml.Case>> e : a.report().byKey().entrySet()) {
             String k = e.getKey();
             List<JUnitXml.Case> cs = e.getValue();
             String name = shown(sh, k);
-            if (cs.size() > 1) twice.add(k);
             if (cs.stream().allMatch(c -> out(c) == Out.SKIPPED)) {
-                out.put(k, n == null ? new Verdict(f, name, Kind.SKIPPED, "skipped after the change", by, cs.size(), Cover.NONE) : Mark.SKIP);
+                out.put(k, !compared ? new Verdict(f, name, Kind.SKIPPED, "skipped after the change", by, cs.size(), Cover.NONE) : Mark.SKIP);
                 continue;
             }
-            List<JUnitXml.Case> bad = cs.stream().filter(c -> failed(out(c))).toList();
+            List<JUnitXml.Case> bad = cs.stream().filter(JUnitXml.Case::failed).toList();
             if (!bad.isEmpty()) {
                 out.put(k, new Verdict(f, name, Kind.FAILS_AFTER, describe(bad.get(0)), by, bad.size(), Cover.NONE));
                 continue;
@@ -1168,12 +1120,13 @@ final class Witness {
                 out.put(k, new Verdict(f, name, Kind.UNSTABLE, "the build ran it again and got another result", by, Cover.NONE));
                 continue;
             }
-            if (twice.contains(k)) {
+            List<JUnitXml.Case> was = gave(b) ? b.report().named(k) : List.of();
+            if (cs.size() > 1 || was.size() > 1) {
                 out.put(k, new Verdict(f, name, Kind.UNKNOWN, "more than one test reports this name, so they cannot be told apart", by, Cover.NONE));
                 continue;
             }
-            JUnitXml.Case p = was.get(k);
-            Object v;
+            JUnitXml.Case p = was.isEmpty() ? null : was.get(0);
+            Reading v;
             if (!gave(b)) v = b != null && (b.broken() || Standalone.sourceCompilationFailed(b.problem()))
                     ? Verdict.beforeFailed(f, name, BEFORE_FILE + b.problem(), by)
                     : new Verdict(f, name, Kind.UNKNOWN, "before the change the file " + (b == null ? "gave no result" : b.problem()), by, Cover.NONE);
@@ -1187,8 +1140,8 @@ final class Witness {
             else if (out(p) == Out.PASSED && (edited || moved) && !gave(o)) v = new Verdict(f, name, Kind.UNKNOWN, "passes before and after, but run as it was before the change, the file "
                     + (o == null ? "gave no result" : o.problem()) + ", so it cannot be told whether this test is new", by, Cover.NONE);
             else if (out(p) == Out.PASSED && moved) v = Mark.FRESH;
-            else if (out(p) == Out.PASSED) v = n == null ? new Verdict(f, name, Kind.PASSES_ON_BOTH, "", by, Cover.NONE)
-                    : fresh.contains(k) ? Mark.FRESH : new Verdict(f, name, Kind.EXISTING_PASSES_ON_BOTH, "", by, Cover.NONE);
+            else if (out(p) == Out.PASSED) v = !compared ? new Verdict(f, name, Kind.PASSES_ON_BOTH, "", by, Cover.NONE)
+                    : o.report().named(k).size() != cs.size() ? Mark.FRESH : new Verdict(f, name, Kind.EXISTING_PASSES_ON_BOTH, "", by, Cover.NONE);
             else if (out(p) == Out.SKIPPED) v = new Verdict(f, name, Kind.UNKNOWN, "was skipped before the change", by, Cover.NONE);
             else if (out(p) == Out.RETRIED) v = new Verdict(f, name, Kind.UNKNOWN, "before the change the build ran it again and got another result", by, Cover.NONE);
             else if (out(p) == Out.ERRORED) v = threw(f, name, p, by);
@@ -1204,7 +1157,7 @@ final class Witness {
         JUnitXml.Case first = null;
         for (FileRun a : afters) {
             if (!gave(a)) continue;
-            List<JUnitXml.Case> bad = a.cases().stream().filter(c -> key(c).equals(k) && failed(out(c))).toList();
+            List<JUnitXml.Case> bad = a.report().named(k).stream().filter(JUnitXml.Case::failed).toList();
             if (bad.isEmpty()) continue;
             failedIn++;
             if (first == null) {
@@ -1232,7 +1185,7 @@ final class Witness {
         String said(String file, Collection<String> keys, Map<String, String> shown) {
             List<String> which = keys.stream().filter(broke.getOrDefault(file, Set.of())::contains).toList();
             FileRun run = first.get(file);
-            JUnitXml.Case one = run.cases().stream().filter(c -> key(c).equals(which.get(0))).findFirst().orElseThrow();
+            JUnitXml.Case one = run.report().named(which.get(0)).get(0);
             String names = which.size() == 1 ? shown(shown, which.get(0)) + " " + describe(one) : shortList(which.stream().map(k -> shown(shown, k)).toList()) + " fail or throw";
             return "passed before the change; as the test was, on the code after the change " + names;
         }
@@ -1388,20 +1341,20 @@ final class Witness {
             Map<String, List<JUnitXml.Case>> groups = new LinkedHashMap<>();
             for (JUnitXml.Case c : keys) {
                 if (!gave(with)) {
-                    why.put(key(c), "in this run its file gave no result after the change, so it was not run alone");
+                    why.put(c.key(), "in this run its file gave no result after the change, so it was not run alone");
                     continue;
                 }
                 Runner.Alone a = runner.alone(f, c);
-                if (a.filter() == null) why.put(key(c), "it was not run alone: " + a.why());
+                if (a.filter() == null) why.put(c.key(), "it was not run alone: " + a.why());
                 else groups.computeIfAbsent(a.filter(), x -> new ArrayList<>()).add(c);
             }
             for (Map.Entry<String, List<JUnitXml.Case>> g : groups.entrySet()) single(runner, f, g.getKey(), g.getValue(), with, head, base, timeout, budget, why, got);
             List<JUnitXml.Case> cases = new ArrayList<>();
             for (JUnitXml.Case c : keys) {
-                JUnitXml.Case b = got.get(key(c));
-                cases.add(b != null ? b : new JUnitXml.Case(c.suite(), c.name(), JUnitXml.Status.NO_RESULT, "", was + "; " + why.get(key(c))));
+                JUnitXml.Case b = got.get(c.key());
+                cases.add(b != null ? b : new JUnitXml.Case(c.suite(), c.name(), JUnitXml.Status.NO_RESULT, "", was + "; " + why.get(c.key())));
             }
-            return new FileRun(cases.stream().sorted(ORDER).toList(), null, false, null, 0, timedOut.timedOut());
+            return FileRun.singles(cases.stream().sorted(ORDER).toList(), timedOut.timedOut());
         } catch (RuntimeException e) {
             return timedOut;
         }
@@ -1410,7 +1363,7 @@ final class Witness {
     private static void single(Runner runner, String f, String filter, List<JUnitXml.Case> group, FileRun with, Scratch head, Scratch base, int timeout, Budget budget,
             Map<String, String> why, Map<String, JUnitXml.Case> got) {
         if (budget.seconds() < 1) {
-            for (JUnitXml.Case c : group) why.put(key(c), USED_UP);
+            for (JUnitXml.Case c : group) why.put(c.key(), USED_UP);
             return;
         }
         int bound = Math.min(timeout, budget.seconds());
@@ -1421,7 +1374,7 @@ final class Witness {
         budget.spend(took, gave(after));
         List<JUnitXml.Case> left = new ArrayList<>();
         for (JUnitXml.Case c : group) {
-            String k = key(c), no = all != null ? all : reported(after, k, "after");
+            String k = c.key(), no = all != null ? all : reported(after, k, "after");
             Out alone = no == null ? status(after, k) : null, together = status(with, k);
             if (no == null && alone != together) no = "run alone after the change it " + alone.word + ", and with its file it " + (together == null ? "gave no single result" : together.word);
             if (no != null) why.put(k, no);
@@ -1429,7 +1382,7 @@ final class Witness {
         }
         if (left.isEmpty()) return;
         if (budget.seconds() < 1) {
-            for (JUnitXml.Case c : left) why.put(key(c), "it was run alone after the change, and not before it, as the time for single runs was used up");
+            for (JUnitXml.Case c : left) why.put(c.key(), "it was run alone after the change, and not before it, as the time for single runs was used up");
             return;
         }
         bound = beforeBound(timeout, took, budget.seconds());
@@ -1438,9 +1391,9 @@ final class Witness {
         budget.spend(clock.getAsLong() - start, gave(before));
         all = unended(before, filter, "before", bound, took);
         for (JUnitXml.Case c : left) {
-            String k = key(c), no = all != null ? all : reported(before, k, "before");
+            String k = c.key(), no = all != null ? all : reported(before, k, "before");
             if (no != null) why.put(k, no);
-            else got.put(k, before.cases().stream().filter(x -> key(x).equals(k)).findFirst().orElseThrow());
+            else got.put(k, before.report().named(k).get(0));
         }
     }
 
@@ -1457,7 +1410,7 @@ final class Witness {
     }
 
     private static String reported(FileRun run, String key, String side) {
-        long n = run.cases().stream().filter(c -> key(c).equals(key)).count();
+        long n = run.report().named(key).size();
         if (n == 0) return "run alone " + side + " the change, it reported no test of this name";
         if (n > 1) return "run alone " + side + " the change, it reported more than one test of this name";
         return null;
@@ -1486,17 +1439,22 @@ final class Witness {
 
         Set<String> moved() {
             Set<String> out = new LinkedHashSet<>();
-            for (JUnitXml.Case c : gone) out.add(key(c));
-            for (JUnitXml.Case c : fresh) out.add(key(c));
+            for (JUnitXml.Case c : gone) out.add(c.key());
+            for (JUnitXml.Case c : fresh) out.add(c.key());
             return out;
         }
     }
 
     private record Flip(String key, String name, long tests) {}
 
-    private static Names names(List<JUnitXml.Case> old, List<JUnitXml.Case> now) {
+    // A move can change all suite names. Compare counts without inferring identity from those names.
+    private static Names comparison(FileRun before, FileRun after, Map<String, String> movedNames) {
+        if (!gave(before) || !gave(after)) return null;
+        List<JUnitXml.Case> old = before.cases(), now = after.cases();
+        Map<String, List<JUnitXml.Case>> was = before.report().byKey(), is = after.report().byKey();
+        long r0 = ran(old), r1 = ran(now);
+        if (movedNames != null) return new Names(old, now, List.of(), 0, List.of(), r0, old.size() - r0, r1, now.size() - r1, movedNames, listing(was, is, movedNames));
         Map<String, String> shown = shown(old, now);
-        Map<String, List<JUnitXml.Case>> was = byKey(old), is = byKey(now);
         Set<String> keys = new java.util.TreeSet<>(was.keySet());
         keys.addAll(is.keySet());
         List<JUnitXml.Case> gone = new ArrayList<>(), fresh = new ArrayList<>();
@@ -1515,13 +1473,7 @@ final class Witness {
             else on += ranN - ranO;
             if (both > 0) asBefore.add(new Flip(k, name, both));
         }
-        return new Names(gone, fresh, off, on, asBefore, ran(old), old.size() - ran(old), ran(now), now.size() - ran(now), shown, listing(was, is, shown));
-    }
-
-    private static Map<String, List<JUnitXml.Case>> byKey(List<JUnitXml.Case> cases) {
-        Map<String, List<JUnitXml.Case>> out = new LinkedHashMap<>();
-        for (JUnitXml.Case c : cases) out.computeIfAbsent(key(c), k -> new ArrayList<>()).add(c);
-        return out;
+        return new Names(gone, fresh, off, on, asBefore, r0, old.size() - r0, r1, now.size() - r1, shown, listing(was, is, shown));
     }
 
     private static long ran(List<JUnitXml.Case> cases) {
@@ -1535,13 +1487,13 @@ final class Witness {
         for (Flip s : n.asBefore()) listed.add(new Verdict(f, s.name(), Kind.EXISTING_SKIPPED, "skipped before the change too", by, (int) s.tests(), Cover.of(List.of(s.key()), Side.OLD, Side.AFTER)));
         List<JUnitXml.Case> freshOff = n.freshSkipped();
         if (n.off().isEmpty() && (freshOff.isEmpty() || n.r0() == 0)) {
-            for (JUnitXml.Case c : freshOff) listed.add(new Verdict(f, shown(n.shown(), key(c)), Kind.SKIPPED, "skipped after the change; no test of the file ran before it", by,
-                    Cover.of(List.of(key(c)), Side.OLD, Side.AFTER)));
+            for (JUnitXml.Case c : freshOff) listed.add(new Verdict(f, shown(n.shown(), c.key()), Kind.SKIPPED, "skipped after the change; no test of the file ran before it", by,
+                    Cover.of(List.of(c.key()), Side.OLD, Side.AFTER)));
             return new Skips(answer, listed, false, List.of());
         }
         Set<String> shows = new LinkedHashSet<>();
         for (Flip s : n.off()) shows.add(s.key());
-        for (JUnitXml.Case c : freshOff) shows.add(key(c));
+        for (JUnitXml.Case c : freshOff) shows.add(c.key());
         Cover cover = Cover.change(shows);
         String counts = counts(n);
         if (n.r1() < n.r0() && n.s1() > n.s0()) {
@@ -1593,7 +1545,7 @@ final class Witness {
 
     private static List<String> said(FileRun old, FileRun after, String f, String by) {
         if (!gave(old) || !gave(after)) return null;
-        Names n = names(old.cases(), after.cases());
+        Names n = comparison(old, after, null);
         Skips s = skips(f, n, by);
         return signature(s, n);
     }
@@ -1602,18 +1554,20 @@ final class Witness {
         List<String> out = new ArrayList<>(s.said());
         if (s.fewer()) out.add("fewer run, more skipped: " + tally(n));
         for (Flip f : n.off().stream().sorted(java.util.Comparator.comparing(Flip::key)).toList()) out.add("off " + f.key() + " " + f.tests());
-        for (String k : n.freshSkipped().stream().map(Witness::key).sorted().toList()) out.add("skipped under a new name " + k);
+        for (String k : n.freshSkipped().stream().map(JUnitXml.Case::key).sorted().toList()) out.add("skipped under a new name " + k);
         out.add(n.gone().size() + " gone, " + n.fresh().size() + " fresh");
         return out;
     }
 
     private static Map<String, String> shown(List<JUnitXml.Case> old, List<JUnitXml.Case> now) {
-        List<JUnitXml.Case> all = new ArrayList<>(old);
-        all.addAll(now);
-        Map<String, Set<String>> suites = new LinkedHashMap<>();
-        for (JUnitXml.Case c : all) suites.computeIfAbsent(c.name(), k -> new LinkedHashSet<>()).add(c.suite());
-        Map<String, String> out = new LinkedHashMap<>();
-        for (JUnitXml.Case c : all) out.putIfAbsent(key(c), suites.get(c.name()).size() > 1 ? c.suite() + "." + c.name() : c.name());
+        Map<String, String> suites = new LinkedHashMap<>(), out = new LinkedHashMap<>();
+        Set<String> ambiguous = new LinkedHashSet<>();
+        List<List<JUnitXml.Case>> parts = List.of(old, now);
+        for (List<JUnitXml.Case> part : parts) for (JUnitXml.Case c : part) {
+            String suite = suites.putIfAbsent(c.name(), c.suite());
+            if (suite != null && !suite.equals(c.suite())) ambiguous.add(c.name());
+        }
+        for (List<JUnitXml.Case> part : parts) for (JUnitXml.Case c : part) out.putIfAbsent(c.key(), ambiguous.contains(c.name()) ? c.suite() + "." + c.name() : c.name());
         return out;
     }
 
@@ -1630,17 +1584,21 @@ final class Witness {
     }
 
     private static List<String> shown(Map<String, String> shown, List<JUnitXml.Case> cases) {
-        return cases.stream().map(c -> shown(shown, key(c))).toList();
+        return cases.stream().map(c -> shown(shown, c.key())).toList();
     }
 
     // unended: of the other tests, those with no result before the change (they are counted with the others, as nothing is known of them)
-    private record Count(Names n, List<JUnitXml.Case> passBoth, long other, long least, long unended) {}
+    private record Count(Names n, List<JUnitXml.Case> passBoth, long other, long least, long unended) {
+        long growth() {
+            return n.fresh().size() - n.gone().size();
+        }
+    }
 
-    private static Count count(String f, Names n, Map<String, Object> read, FileRun a, FileRun b, String by) {
+    private static Count count(String f, Names n, Map<String, Reading> read, FileRun a, FileRun b, String by) {
         List<JUnitXml.Case> passBoth = new ArrayList<>();
         long clean = 0;
         for (JUnitXml.Case c : a.cases()) {
-            Object x = read.get(key(c));
+            Reading x = read.get(c.key());
             if (x == Mark.FRESH) {
                 clean++;
                 passBoth.add(c);
@@ -1650,55 +1608,68 @@ final class Witness {
         long asBefore = n.asBefore().stream().mapToLong(Flip::tests).sum();
         long other = a.cases().size() - clean - (s.answer().isEmpty() && !s.fewer() ? asBefore : 0);
         long least = n.listing().old() != null ? 0 : Math.max(0, n.fresh().size() - n.gone().size() - other);
-        long unended = a.cases().stream().filter(c -> status(b, key(c)) == Out.NO_RESULT).count();
+        long unended = a.cases().stream().filter(c -> status(b, c.key()) == Out.NO_RESULT).count();
         return new Count(n, passBoth, other, least, Math.min(other, unended));
     }
 
-    private static List<Verdict> newTests(String f, List<Count> counts, Set<String> freshEvery, String by) {
-        if (counts.stream().allMatch(c -> c == null || c.passBoth().isEmpty())) return List.of();
-        Set<String> fresh = new LinkedHashSet<>();
-        for (Count c : counts) if (c != null) for (JUnitXml.Case x : c.n().fresh()) fresh.add(key(x));
-        Cover cover = Cover.change(fresh);
-        long min = counts.stream().mapToLong(c -> c == null ? 0 : c.least()).min().orElse(0), max = counts.stream().mapToLong(c -> c == null ? 0 : c.least()).max().orElse(0);
-        if (min > 0) {
-            Count at = counts.stream().filter(c -> c.least() == min).findFirst().orElseThrow();
-            return List.of(say(f, at, max > min ? " (of every run, the one that gives the fewest)" : "", cover, by).get(0));
-        }
-        if (max > 0) {
-            Count at = counts.stream().filter(c -> c != null && c.least() > 0).findFirst().orElseThrow();
-            Verdict v = say(f, at, "", cover, by).get(0);
-            return List.of(new Verdict(f, "", Kind.UNSTABLE, v.detail().substring(0, v.detail().indexOf(". Under names"))
-                    + ", but what the file reports, after the change or as it was, is not the same in every run", by, v.tests(), Cover.of(fresh, Side.OLD, Side.BEFORE, Side.AFTER)));
-        }
-        Count at = counts.stream().filter(c -> c != null && !c.passBoth().isEmpty()).findFirst().orElseThrow();
-        return say(f, at, "", cover, by).stream().filter(v -> freshEvery.stream().anyMatch(k -> v.cover().change().contains(k))).toList();
+    // Both edited and moved files use the least number of new passing tests guaranteed across all runs.
+    private static List<Verdict> newTests(String f, List<Count> counts, Set<String> freshEvery, boolean moved, String by) {
+        Count first = counts.stream().filter(c -> c != null && !c.passBoth().isEmpty() && (!moved || c.growth() > 0)).findFirst().orElse(null);
+        if (first == null) return List.of();
+        long min = counts.stream().mapToLong(c -> c == null ? 0 : c.least()).min().orElseThrow();
+        Count at = counts.stream().filter(c -> c != null && c.least() > 0 && (min == 0 || c.least() == min)).findFirst().orElse(null);
+        if (at == null && !moved) return uncertain(f, first, described(first, false), freshEvery, by);
+        Set<String> fresh = moved ? new java.util.TreeSet<>() : new LinkedHashSet<>();
+        for (Count c : counts) if (c != null) for (JUnitXml.Case x : c.n().fresh()) fresh.add(x.key());
+        if (at == null) return uncertainMove(f, first, described(first, true), Cover.change(fresh), by);
+
+        long least = at.least();
+        String which = min > 0 && counts.stream().anyMatch(c -> c.least() > min) ? " (of every run, the one that gives the fewest)" : "";
+        String intro = described(at, moved) + which + ": at least " + least + (least == 1 ? " new test passes" : " new tests pass") + " before and after";
+        if (min == 0) return List.of(new Verdict(f, "", Kind.UNSTABLE, intro + ", but what the file reports, after the change or as it was, is not the same in every run", by,
+                (int) least, Cover.of(fresh, Side.OLD, Side.BEFORE, Side.AFTER)));
+        return List.of(new Verdict(f, "", Kind.PASSES_ON_BOTH, intro + passing(at, moved, least == 1), by, (int) least, Cover.change(fresh)));
     }
 
-    private static List<Verdict> say(String f, Count c, String which, Cover cover, String by) {
-        Names n = c.n();
-        List<JUnitXml.Case> passBoth = c.passBoth();
-        long other = c.other(), p = passBoth.size(), g = n.gone().size(), fr = n.fresh().size(), least = c.least(), u = c.unended(), seen = other - u;
-        List<Verdict> out = new ArrayList<>();
-        String counts = "the file reports " + tests(fr) + " it did not have" + (g > 0 ? " and no longer reports " + g + " it had" : "")
+    private static String described(Count c, boolean moved) {
+        long fr = c.n().fresh().size(), g = c.n().gone().size(), other = c.other(), u = c.unended(), seen = other - u;
+        if (moved) return "the file reports " + tests(fr) + " where it reported " + g + " as it was, at the path it had"
+                + (other > 0 ? ", and " + other + " of its tests " + (other == 1 ? "does" : "do") + " not pass on both sides" : "");
+        return "the file reports " + tests(fr) + " it did not have" + (g > 0 ? " and no longer reports " + g + " it had" : "")
                 + (seen > 0 ? ", and " + seen + " of its tests " + (seen == 1 ? "does" : "do") + " not pass on both sides" : "")
                 + (u > 0 ? ", and " + u + " of its tests " + (u == 1 ? "has" : "have") + " no result before the change" : "");
-        if (least > 0) {
-            out.add(new Verdict(f, "", Kind.PASSES_ON_BOTH, counts + which + ": at least " + least + (least == 1 ? " new test passes" : " new tests pass") + " before and after. Under names "
-                    + "the file did not have, " + p + (p == 1 ? " passes" : " pass") + " before and after (" + shortList(shown(n.shown(), passBoth)) + "); the names do not say which "
-                    + (least == 1 ? "test is" : "tests are") + " new, as where tests are named by their place a row put in before the others moves an old one to a name the file did not have",
-                    by, (int) least, cover));
-            return out;
-        }
+    }
+
+    private static String passing(Count c, boolean moved, boolean one) {
+        long p = c.passBoth().size();
+        String passes = p + (p == 1 ? " passes" : " pass") + " before and after (" + shortList(shown(c.n().shown(), c.passBoth())) + ")";
+        String tests = one ? "test is" : "tests are";
+        if (moved) return ". " + passes + "; its names changed with the move, so they do not say which " + tests + " new";
+        return ". Under names the file did not have, " + passes + "; the names do not say which " + tests + " new, as where tests are named by their place a row put in before the others "
+                + "moves an old one to a name the file did not have";
+    }
+
+    private static List<Verdict> uncertainMove(String f, Count at, String counts, Cover cover, String by) {
+        long more = at.growth(), other = at.other();
+        String why = at.n().listing().old() != null ? "a test the file had that its report as it was did not list may be among them: " + at.n().listing().old()
+                : "the new " + (more == 1 ? "test" : "tests") + " may be among the " + other + " that do not pass on both sides";
+        return List.of(new Verdict(f, "", Kind.UNKNOWN, counts + ". So it has " + more + (more == 1 ? " test" : " tests") + " more than it had, and whether a new test "
+                + "passes before and after is not known: " + why + passing(at, true, more == 1), by, (int) more, cover));
+    }
+
+    private static List<Verdict> uncertain(String f, Count c, String counts, Set<String> freshEvery, String by) {
+        Names n = c.n();
+        long g = n.gone().size(), fr = n.fresh().size(), other = c.other(), u = c.unended();
         List<String> why = new ArrayList<>();
         if (g > 0) why.add(g == 1 ? "the test it no longer reports, under a new name" : "one of the " + g + " tests it no longer reports, under a new name");
         if (other > 0) why.add("a test moved to this name by one put in before it, where cases are named by their place (the new "
                 + (fr - g == 1 ? "test" : "tests") + " then being among the " + other + " that do not pass on both sides" + (u > 0 ? " or have no result before the change" : "") + ")");
         if (n.listing().old() != null) why.add("a test the file had that its report as it was did not list: " + n.listing().old());
-        List<String> names = shown(n.shown(), passBoth);
-        for (int i = 0; i < passBoth.size(); i++) {
-            out.add(new Verdict(f, names.get(i), Kind.UNKNOWN, "passes before and after, but it cannot be told whether it is a new test: " + counts
-                    + ". It may be a new test that does not test the change, or a test the file had: " + String.join(", or ", why), by,
-                    Cover.of(List.of(key(passBoth.get(i))), Side.BEFORE, Side.AFTER)));
+        List<Verdict> out = new ArrayList<>();
+        String detail = "passes before and after, but it cannot be told whether it is a new test: " + counts
+                + ". It may be a new test that does not test the change, or a test the file had: " + String.join(", or ", why);
+        for (JUnitXml.Case test : c.passBoth()) {
+            if (freshEvery.contains(test.key())) out.add(new Verdict(f, shown(n.shown(), test.key()), Kind.UNKNOWN, detail, by, Cover.of(List.of(test.key()), Side.BEFORE, Side.AFTER)));
         }
         return out;
     }
@@ -1723,7 +1694,7 @@ final class Witness {
                     + "said to have lost tests, so whether a test that ran does not run now is not known", by, (int) first, Cover.change(shownKeys(n))));
         }
         Set<String> oldKeys = new LinkedHashSet<>();
-        for (FileRun r : okOld) for (JUnitXml.Case c : r.cases()) if (out(c) == Out.PASSED || out(c) == Out.RETRIED) oldKeys.add(key(c));
+        for (FileRun r : okOld) for (JUnitXml.Case c : r.cases()) if (out(c) == Out.PASSED || out(c) == Out.RETRIED) oldKeys.add(c.key());
         List<FileRun> fourths = seen.of(Side.OLD_TESTS, f);
         String why4 = null, unusable = null;
         long r4 = Long.MAX_VALUE, usable = 0, bad = 0;
@@ -1736,7 +1707,7 @@ final class Witness {
             String no = null;
             if (!gave(r)) no = r == null ? "gave no result" : r.problem();
             else {
-                List<String> stand = r.cases().stream().filter(c -> failed(out(c)) && !oldKeys.contains(key(c))).map(c -> shown(n.shown(), key(c))).toList();
+                List<String> stand = r.cases().stream().filter(c -> c.failed() && !oldKeys.contains(c.key())).map(c -> shown(n.shown(), c.key())).toList();
                 if (!stand.isEmpty()) no = "reported a failure that is not one of its old tests (" + shortList(stand) + ")" + FAILURES;
             }
             if (no != null) {
@@ -1803,11 +1774,10 @@ final class Witness {
         for (Side way : ways) {
             List<FileRun> all = seen.of(way, f);
             if (all.size() < 2) continue;
-            List<Map<String, List<JUnitXml.Case>>> each = all.stream().filter(Witness::gave).map(x -> byKey(x.cases())).toList();
-            Set<String> keys = new java.util.TreeSet<>(), out = new java.util.TreeSet<>();
+            List<FileRun> each = all.stream().filter(Witness::gave).toList();
+            Set<String> out = new java.util.TreeSet<>();
             if (each.size() < all.size()) out.add("");
-            for (Map<String, List<JUnitXml.Case>> m : each) keys.addAll(m.keySet());
-            for (String k : keys) if (each.stream().map(m -> measure.apply(m.getOrDefault(k, List.of()))).distinct().count() > 1) out.add(k);
+            for (String k : keys(each)) if (each.stream().map(x -> measure.apply(x.report().named(k))).distinct().count() > 1) out.add(k);
             r.put(way, out);
         }
         return new Cover(Set.of(), r);
@@ -1840,8 +1810,7 @@ final class Witness {
         return cases.stream().filter(c -> out(c) == Out.PASSED || out(c) == Out.RETRIED).count();
     }
 
-    private static List<Verdict> gone(Map<String, Names> named, Set<String> spoke, Set<String> rowed, Map<String, Long> said, Set<String> judged, Set<String> recounted, Seen seen,
-            String by) {
+    private static List<Verdict> gone(Map<String, Names> named, Set<String> spoke, Set<String> rowed, Set<String> judged, Set<String> recounted, Seen seen, String by) {
         List<Verdict> out = new ArrayList<>();
         for (Map.Entry<String, Names> e : named.entrySet()) {
             String f = e.getKey();
@@ -1857,7 +1826,7 @@ final class Witness {
                 long r0 = passed(seen.of(Side.OLD, f).get(0).cases()), r1 = ran(seen.of(Side.AFTER, f).get(0).cases());
                 out.add(new Verdict(f, "", Kind.UNKNOWN, had(e.getValue()) + ". As many tests run as passed as it was (" + r1 + " where " + r0 + " passed), so no test that ran is "
                         + "lost by count" + (why == null ? "" : ". But " + why) + ": whether tests that did not pass as it was were removed is not known", by, g - nf, cover));
-            } else if (!lost.stream().allMatch(c -> judged.contains(f + "\n" + key(c)))) {
+            } else if (!lost.stream().allMatch(c -> judged.contains(f + "\n" + c.key()))) {
                 out.add(new Verdict(f, "", Kind.UNKNOWN, had(e.getValue()) + ". The reports cannot tell a test renamed from a test deleted and another written", by, cover));
             }
         }
@@ -1868,7 +1837,7 @@ final class Witness {
             Set<String> judged, String by) {
         List<Verdict> out = new ArrayList<>();
         FileRun a = runs.get(0);
-        Map<String, List<JUnitXml.Case>> now = byKey(a.cases());
+        Map<String, List<JUnitXml.Case>> now = a.report().byKey();
         List<String> out1 = new ArrayList<>(), running = new ArrayList<>(), unsure = new ArrayList<>();
         for (String k : fourth.broke().getOrDefault(f, Set.of())) {
             boolean gone = notRun(a, k);
@@ -1878,7 +1847,7 @@ final class Witness {
         }
         List<JUnitXml.Case> rewrites = List.of();
         for (FileRun r : runs) {
-            List<JUnitXml.Case> can = !gave(r) ? List.of() : r.cases().stream().filter(c -> (out(c) == Out.PASSED || out(c) == Out.RETRIED) && !passing.contains(key(c))).toList();
+            List<JUnitXml.Case> can = !gave(r) ? List.of() : r.cases().stream().filter(c -> (out(c) == Out.PASSED || out(c) == Out.RETRIED) && !passing.contains(c.key())).toList();
             if (can.size() > rewrites.size()) rewrites = can;
         }
         Side[] read = {Side.OLD, Side.AFTER, Side.OLD_TESTS};
@@ -2012,80 +1981,77 @@ final class Witness {
     }
 
     private static boolean failing(List<JUnitXml.Case> cases) {
-        return cases.stream().anyMatch(c -> failed(out(c)));
+        return cases.stream().anyMatch(JUnitXml.Case::failed);
     }
 
     private static boolean notRun(FileRun run, String key) {
-        return run.cases().stream().filter(c -> key(c).equals(key)).allMatch(c -> out(c) == Out.SKIPPED);
+        return run.report().named(key).stream().allMatch(c -> out(c) == Out.SKIPPED);
+    }
+
+    private static Set<String> keys(List<FileRun> runs) {
+        Set<String> keys = new java.util.TreeSet<>();
+        for (FileRun r : runs) keys.addAll(r.report().byKey().keySet());
+        return keys;
     }
 
     private record Ledger(Map<String, String> change, Map<Side, Map<String, String>> repeat) {
-        Set<String> unsteady() {
-            Set<String> out = new LinkedHashSet<>();
-            for (Side s : List.of(Side.OLD, Side.AFTER)) out.addAll(repeat.getOrDefault(s, Map.of()).keySet());
-            return out;
+        boolean steady(String key) {
+            return !repeat.getOrDefault(Side.OLD, Map.of()).containsKey(key) && !repeat.getOrDefault(Side.AFTER, Map.of()).containsKey(key);
         }
     }
 
     private static Ledger ledger(String f, boolean edited, Seen seen, Map<String, String> sh) {
-        Map<String, String> change = new java.util.TreeMap<>();
-        if (edited) {
-            for (FileRun o : seen.of(Side.OLD, f)) {
-                if (!gave(o)) continue;
-                for (FileRun a : seen.of(Side.AFTER, f)) {
-                    if (!gave(a)) continue;
-                    Map<String, List<Out>> was = outs(o), is = outs(a);
-                    Set<String> keys = new java.util.TreeSet<>(was.keySet());
-                    keys.addAll(is.keySet());
-                    for (String k : keys) {
-                        if (was.getOrDefault(k, List.of()).equals(is.getOrDefault(k, List.of()))) continue;
-                        change.putIfAbsent(k, shown(sh, k) + " (as it was: " + words(was.get(k)) + "; after the change: " + words(is.get(k)) + ")");
-                    }
-                }
-            }
-        }
         Map<Side, Map<String, String>> repeat = new EnumMap<>(Side.class);
         for (Side side : Side.values()) {
             List<FileRun> all = seen.of(side, f);
             if (all.size() < 2) continue;
-            Map<String, String> here = new java.util.TreeMap<>();
+            Map<String, String> here = new LinkedHashMap<>();
             List<FileRun> ok = all.stream().filter(Witness::gave).toList();
             if (!ok.isEmpty() && ok.size() < all.size()) here.put("", "the file " + side.words + " (one run gave no result and another gave one)");
-            List<Map<String, List<Out>>> each = ok.stream().map(Witness::outs).toList();
-            Set<String> keys = new java.util.TreeSet<>();
-            for (Map<String, List<Out>> m : each) keys.addAll(m.keySet());
-            for (String k : keys) {
-                List<List<Out>> seq = each.stream().map(m -> m.getOrDefault(k, List.of())).toList();
+            for (String k : keys(ok)) {
+                List<List<Out>> seq = ok.stream().map(r -> outs(r, k)).toList();
                 if (seq.stream().distinct().count() > 1) here.put(k, shown(sh, k) + " (" + side.words + ": " + String.join(", ", seq.stream().map(Witness::words).toList()) + ")");
             }
             if (!here.isEmpty()) repeat.put(side, here);
         }
-        return new Ledger(change, repeat);
+        // A difference between sides only counts if every report on each side agrees. In that case
+        // any one report on each side gives exactly the same comparison.
+        Map<String, String> change = new LinkedHashMap<>();
+        Ledger ledger = new Ledger(change, repeat);
+        if (!edited) return ledger;
+        FileRun o = seen.of(Side.OLD, f).stream().filter(Witness::gave).findFirst().orElse(null);
+        FileRun a = seen.of(Side.AFTER, f).stream().filter(Witness::gave).findFirst().orElse(null);
+        if (o == null || a == null) return ledger;
+        for (String k : keys(List.of(o, a))) {
+            if (!ledger.steady(k)) continue;
+            List<Out> was = outs(o, k), now = outs(a, k);
+            if (!was.equals(now)) change.put(k, shown(sh, k) + " (as it was: " + words(was) + "; after the change: " + words(now) + ")");
+        }
+        return ledger;
     }
 
-    private static Map<String, List<Out>> outs(FileRun run) {
-        Map<String, List<Out>> out = new LinkedHashMap<>();
-        for (JUnitXml.Case c : run.cases()) out.computeIfAbsent(key(c), k -> new ArrayList<>()).add(out(c));
-        for (List<Out> l : out.values()) l.sort(null);
-        return out;
+    private static List<Out> outs(FileRun run, String k) {
+        List<JUnitXml.Case> cases = run.report().named(k);
+        if (cases.size() == 1) return List.of(out(cases.get(0)));
+        return cases.stream().map(Witness::out).sorted().toList();
     }
 
     private static String words(List<Out> outs) {
-        return outs == null || outs.isEmpty() ? "not reported" : String.join(" and ", outs.stream().map(o -> o.word).toList());
+        return outs.isEmpty() ? "not reported" : String.join(" and ", outs.stream().map(o -> o.word).toList());
     }
 
     private static List<Verdict> reconcile(String f, Ledger l, List<Verdict> said, String by, int single) {
-        List<Cover> covers = said.stream().filter(v -> v.file().equals(f)).map(Verdict::cover).toList();
-        Set<String> unsteady = l.unsteady();
+        if (l.change().isEmpty() && l.repeat().isEmpty()) return List.of();
+        Cover covered = Cover.union(said.stream().filter(v -> v.file().equals(f)).map(Verdict::cover).toList());
         List<String> change = new ArrayList<>();
         for (Map.Entry<String, String> e : l.change().entrySet()) {
-            if (!unsteady.contains(e.getKey()) && covers.stream().noneMatch(c -> c.change(e.getKey()))) change.add(e.getValue());
+            if (!covered.change(e.getKey())) change.add(e.getValue());
         }
         List<String> repeat = new ArrayList<>();
         Set<String> which = new LinkedHashSet<>();
         for (Map.Entry<Side, Map<String, String>> s : l.repeat().entrySet()) {
             for (Map.Entry<String, String> e : s.getValue().entrySet()) {
-                if (covers.stream().anyMatch(c -> c.repeat(s.getKey(), e.getKey()))) continue;
+                if (covered.repeat(s.getKey(), e.getKey())) continue;
                 repeat.add(e.getValue());
                 which.add(e.getKey());
             }
@@ -2120,8 +2086,8 @@ final class Witness {
 
     private static Out status(FileRun run, String key) {
         if (!gave(run)) return null;
-        List<Out> found = run.cases().stream().filter(c -> key(c).equals(key)).map(Witness::out).toList();
-        return found.size() == 1 ? found.get(0) : null;
+        List<JUnitXml.Case> found = run.report().named(key);
+        return found.size() == 1 ? out(found.get(0)) : null;
     }
 
     static boolean sensitive(Kind k) {
@@ -2191,16 +2157,9 @@ final class Witness {
         return "before the change it threw " + shortType(p) + ", not an assertion";
     }
 
-    private static String message(FileRun run, String key) {
-        return run.cases().stream().filter(c -> key(c).equals(key)).findFirst().map(JUnitXml.Case::message).orElse("");
-    }
-
     private static String type(FileRun run, String key) {
-        return run.cases().stream().filter(c -> key(c).equals(key)).findFirst().map(c -> c.type().strip()).orElse("");
-    }
-
-    private static String threw(FileRun run, String key) {
-        return thrown(run.cases().stream().filter(c -> key(c).equals(key)).findFirst().orElseThrow());
+        List<JUnitXml.Case> found = gave(run) ? run.report().named(key) : List.of();
+        return found.isEmpty() ? "" : found.get(0).type().strip();
     }
 
     private static String shortType(JUnitXml.Case c) {

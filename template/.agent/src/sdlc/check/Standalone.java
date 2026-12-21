@@ -118,7 +118,7 @@ final class Standalone implements Runner {
     }
 
     private static FileRun observation(String file, JUnitXml.Status status) {
-        return new FileRun(List.of(new JUnitXml.Case(file, "whole file", status,
+        return FileRun.reported(List.of(new JUnitXml.Case(file, "whole file", status,
                 status == JUnitXml.Status.FAILED ? "AssertionError" : "", "")), null);
     }
 }
