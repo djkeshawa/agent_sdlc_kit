@@ -976,6 +976,14 @@ final class CheckTests {
                 + "before or after it; a class file with none has none", sdlc.check.Runners.sourceFile(classSigned("demo/G", "G.java", "Ljava/lang/Object;", false)).equals("G.java")
                 && sdlc.check.Runners.sourceFile(classSigned("demo/G", "G.java", "Ljava/lang/Object;", true)).equals("G.java")
                 && sdlc.check.Runners.sourceFile(classFrom("demo/A", "demo/B", PLAIN_CLASS, null)).equals("none"));
+        byte[] unicode = classFrom("demo/É", "demo/🌳", PLAIN_CLASS, "É.java", "ø", "ø", "z");
+        check("class files: modified UTF-8 names and duplicate method names survive the pool lookup",
+                sdlc.check.Runners.classFile(unicode).equals("demo/É < demo/🌳 [z, ø]") && sdlc.check.Runners.sourceFile(unicode).equals("É.java"));
+        byte[] unused = classSigned("demo/G", "G.java", "unused", false);
+        int offset = new String(unused, StandardCharsets.ISO_8859_1).indexOf("unused");
+        unused[offset] = (byte) 0xFF;
+        check("class files: reject invalid modified UTF-8 even in a constant that no lookup needs",
+                sdlc.check.Runners.classFile(unused).equals("refused: it holds a text that is not modified UTF-8"));
         check("class files: the head the self tests write is read as javac's", sdlc.check.Runners.classFile(classBytes("demo/A", "demo/B", ABSTRACT_CLASS)).equals("demo/A < demo/B abstract"));
         check("class files: the names of the methods a class declares are read, not its constructor", sdlc.check.Runners.classFile(classBytes("demo/A", "demo/B", PLAIN_CLASS,
                 "<init>", "check", "zero")).equals("demo/A < demo/B [check, zero]") && sdlc.check.Runners.classFile(whole).contains(" [") && sdlc.check.Runners.classFile(whole).contains(" run,"));

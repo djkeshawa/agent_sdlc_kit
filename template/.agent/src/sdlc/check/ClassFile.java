@@ -5,21 +5,26 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Collections;
+import java.util.Set;
+import java.util.TreeSet;
 
 // The head of a compiled class (JVMS chapter 4): its name, its superclass, whether it is abstract or an interface, the names of the methods it
 // declares, and the file its SourceFile attribute names (null where it has none). The rest is walked to its end and not kept, so that a file cut
 // short or one that goes on after its end is refused.
-record ClassFile(String name, String superName, boolean isAbstract, boolean isInterface, java.util.Set<String> methods, String sourceFile) {
+record ClassFile(String name, String superName, boolean isAbstract, boolean isInterface, Set<String> methods, String sourceFile) {
     static final long MAX_BYTES = 16L << 20;
     private static final int ACC_INTERFACE = 0x0200, ACC_ABSTRACT = 0x0400;
 
     static ClassFile read(Path file) throws IOException {
-        java.nio.file.attribute.BasicFileAttributes at;
+        BasicFileAttributes at;
         try {
-            at = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            at = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         } catch (IOException e) {
             throw new IOException("it cannot be opened");
         }
@@ -40,26 +45,25 @@ record ClassFile(String name, String superName, boolean isAbstract, boolean isIn
             return parse(ByteBuffer.wrap(bytes));
         } catch (BufferUnderflowException | IndexOutOfBoundsException | IllegalArgumentException e) {
             throw new IOException("it ends early");
+        } catch (java.io.UTFDataFormatException e) {
+            throw new IOException("it holds a text that is not modified UTF-8");
         }
     }
 
     private static ClassFile parse(ByteBuffer in) throws IOException {
         if (in.getInt() != 0xCAFEBABE) throw new IOException("it is not a class file");
-        in.getShort();
-        in.getShort();
-        int count = u2(in);
+        in.getInt(); // minor and major versions
+        int count = in.getChar(); // unsigned, big-endian u2
         if (count == 0) throw new IOException("its constant pool is empty");
-        int[] tags = new int[count], refs = new int[count];
-        String[] texts = new String[count];
+        Pool pool = new Pool(in, new int[count], new String[count]);
         for (int i = 1; i < count; i++) {
-            int tag = in.get() & 0xFF;
-            tags[i] = tag;
+            pool.offsets[i] = in.position();
+            int tag = Byte.toUnsignedInt(in.get());
             switch (tag) {
-                case 1 -> texts[i] = utf8(in);
-                case 7 -> refs[i] = u2(in);
-                case 8, 16, 19, 20 -> in.getShort();
+                case 1 -> pool.utf8(i);
+                case 7, 8, 16, 19, 20 -> in.getShort();
                 case 3, 4, 9, 10, 11, 12, 17, 18 -> in.getInt();
-                case 15 -> skip(in, 3);
+                case 15 -> in.position(in.position() + 3);
                 case 5, 6 -> {
                     in.getLong();
                     i++;
@@ -67,92 +71,75 @@ record ClassFile(String name, String superName, boolean isAbstract, boolean isIn
                 default -> throw new IOException("it has a constant of unknown kind " + tag);
             }
         }
-        int access = u2(in);
-        String name = className(u2(in), tags, refs, texts);
-        int sup = u2(in);
-        String superName = sup == 0 ? null : className(sup, tags, refs, texts);
-        skip(in, 2 * u2(in));
-        members(in, null, tags, texts);
-        java.util.TreeSet<String> methods = new java.util.TreeSet<>();
-        members(in, methods, tags, texts);
-        String source = classAttributes(in, tags, texts);
+        int access = in.getChar();
+        String name = pool.className(in.getChar());
+        int sup = in.getChar();
+        String superName = sup == 0 ? null : pool.className(sup);
+        int interfaces = in.getChar();
+        in.position(in.position() + 2 * interfaces);
+        pool.members(null);
+        var methods = new TreeSet<String>();
+        pool.members(methods);
+        String source = pool.attributes(true);
         if (in.hasRemaining()) throw new IOException("it goes on after its end");
-        methods.remove("<init>");
-        methods.remove("<clinit>");
-        return new ClassFile(name, superName, (access & ACC_ABSTRACT) != 0, (access & ACC_INTERFACE) != 0, java.util.Collections.unmodifiableSortedSet(methods), source);
+        return new ClassFile(name, superName, (access & ACC_ABSTRACT) != 0, (access & ACC_INTERFACE) != 0, Collections.unmodifiableSortedSet(methods), source);
     }
 
-    private static void members(ByteBuffer in, java.util.Set<String> names, int[] tags, String[] texts) throws IOException {
-        int n = u2(in);
-        for (int i = 0; i < n; i++) {
-            in.getShort();
-            int name = u2(in);
-            in.getShort();
-            if (names != null) names.add(text(name, tags, texts));
-            attributes(in);
-        }
-    }
-
-    private static String text(int index, int[] tags, String[] texts) throws IOException {
-        if (index <= 0 || index >= tags.length || tags[index] != 1) throw new IOException("it names a method by a constant that is not a text");
-        return texts[index];
-    }
-
-    private static void attributes(ByteBuffer in) throws IOException {
-        int n = u2(in);
-        for (int a = 0; a < n; a++) {
-            in.getShort();
-            long length = in.getInt() & 0xFFFFFFFFL;
-            if (length > in.remaining()) throw new IOException("it ends early");
-            skip(in, (int) length);
-        }
-    }
-
-    // The attributes of the class: the text its SourceFile attribute names, or null.
-    private static String classAttributes(ByteBuffer in, int[] tags, String[] texts) throws IOException {
-        String source = null;
-        int n = u2(in);
-        for (int a = 0; a < n; a++) {
-            int name = u2(in);
-            long length = in.getInt() & 0xFFFFFFFFL;
-            if (length > in.remaining()) throw new IOException("it ends early");
-            boolean sourceFile = name > 0 && name < tags.length && tags[name] == 1 && "SourceFile".equals(texts[name]) && length == 2;
-            if (!sourceFile) {
-                skip(in, (int) length);
-                continue;
+    // Index the pool in place. Unused slots (including the second half of a long or double) have no offset.
+    private record Pool(ByteBuffer in, int[] offsets, String[] texts) {
+        // ASCII needs no decoding until referenced. Validate every other constant with the JDK's modified UTF-8 reader, even if unused.
+        void utf8(int index) throws IOException {
+            int n = in.getChar(), start = in.position();
+            in.position(start + n);
+            byte[] bytes = in.array();
+            for (int i = start; i < start + n; i++) {
+                if (bytes[i] >= 0) continue;
+                texts[index] = new DataInputStream(new ByteArrayInputStream(bytes, start - 2, n + 2)).readUTF();
+                break;
             }
-            int at = u2(in);
-            source = at > 0 && at < tags.length && tags[at] == 1 ? texts[at] : null;
         }
-        return source;
-    }
 
-    private static String className(int index, int[] tags, int[] refs, String[] texts) throws IOException {
-        if (index <= 0 || index >= tags.length || tags[index] != 7) throw new IOException("it names a class by a constant that is not a class");
-        int at = refs[index];
-        if (at <= 0 || at >= tags.length || tags[at] != 1) throw new IOException("it names a class by a constant that is not a text");
-        return texts[at];
-    }
-
-    private static String utf8(ByteBuffer in) throws IOException {
-        int length = u2(in);
-        if (length > in.remaining()) throw new IOException("it ends early");
-        byte[] modified = new byte[length + 2];
-        modified[0] = (byte) (length >> 8);
-        modified[1] = (byte) length;
-        in.get(modified, 2, length);
-        try {
-            return new DataInputStream(new ByteArrayInputStream(modified)).readUTF();
-        } catch (java.io.UTFDataFormatException | java.io.EOFException e) {
-            throw new IOException("it holds a text that is not modified UTF-8");
+        boolean has(int i, int tag) {
+            return i < offsets.length && offsets[i] != 0 && in.get(offsets[i]) == tag;
         }
-    }
 
-    private static int u2(ByteBuffer in) {
-        return in.getShort() & 0xFFFF;
-    }
+        String text(int i) {
+            if (!has(i, 1)) return null;
+            int at = offsets[i] + 1;
+            if (texts[i] == null) texts[i] = new String(in.array(), at + 2, in.getChar(at), StandardCharsets.US_ASCII);
+            return texts[i];
+        }
 
-    private static void skip(ByteBuffer in, int n) {
-        in.position(in.position() + n);
+        String className(int i) throws IOException {
+            if (!has(i, 7)) throw new IOException("it names a class by a constant that is not a class");
+            String name = text(in.getChar(offsets[i] + 1));
+            if (name == null) throw new IOException("it names a class by a constant that is not a text");
+            return name;
+        }
+
+        void members(Set<String> methods) throws IOException {
+            for (int n = in.getChar(); n > 0; n--) {
+                in.getShort(); // flags
+                int name = in.getChar();
+                in.getShort(); // descriptor
+                if (methods != null) {
+                    String method = text(name);
+                    if (method == null) throw new IOException("it names a method by a constant that is not a text");
+                    if (!method.equals("<init>") && !method.equals("<clinit>")) methods.add(method);
+                }
+                attributes(false);
+            }
+        }
+
+        String attributes(boolean ofClass) throws IOException {
+            String source = null;
+            for (int n = in.getChar(); n > 0; n--) {
+                int name = in.getChar(), length = in.getInt();
+                if (length < 0 || length > in.remaining()) throw new IOException("it ends early");
+                if (ofClass && length == 2 && "SourceFile".equals(text(name))) source = text(in.getChar());
+                else in.position(in.position() + length);
+            }
+            return source;
+        }
     }
 }

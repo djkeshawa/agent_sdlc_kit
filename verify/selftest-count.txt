@@ -84,4 +84,5 @@
 # Then 2 for the limit of a single Git read and the hook retrying a group of large staged tests.
 # Then 3 for names ending in CR, names unsuitable for a line-based Git batch, and mixed file sizes.
 # 5645 not as root, so the floor is 5642.
-5642
+# Then 2 for modified UTF-8 in the constant pool, including an unused malformed text.
+5644

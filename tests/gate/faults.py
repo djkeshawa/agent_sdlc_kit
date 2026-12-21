@@ -102,7 +102,7 @@ FAULTS = {
     # what the compiler wrote
     "S01-sourcefile-off": [(R, "                    if (!sdlc.util.Fs.name(Path.of(path)).equals(c.sourceFile())) {", "                    if (false) {")],
     "S02-early-off": [(R, "                    if (early.contains(name + \".class\")) {", "                    if (false) {")],
-    "S03-classfile-sourcefile-any": [(CF, "\"SourceFile\".equals(texts[name]) && length == 2;", "length == 2;")],
+    "S03-classfile-sourcefile-any": [(CF, "length == 2 && \"SourceFile\".equals(text(name))", "length == 2")],
     "S04-nameless-as-elsewhere": [(R, "                    if (c.sourceFile() == null) {\n                        nameless.add(", "                    if (false) {\n                        nameless.add(")],
     # the Stop hook and --since
     "H01-hook-no-via": [(C, "String shown = v.file() + (w.via().containsKey(v.file()) ? \" (\" + w.via().get(v.file()) + \")\" : \"\");", "String shown = v.file();")],
