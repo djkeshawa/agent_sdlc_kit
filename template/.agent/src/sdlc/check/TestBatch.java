@@ -8,5 +8,6 @@ import java.util.Map;
 // build as their owner, but cannot select files or narrow a run to a single case.
 interface TestBatch {
     Runner owner();
+    // Give the caller a fresh, mutable result map. It orders the cases and adds any individual reruns.
     Map<String, Runner.FileRun> run(Path checkout, List<String> files, int timeoutSeconds);
 }

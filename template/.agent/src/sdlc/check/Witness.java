@@ -473,41 +473,28 @@ final class Witness {
     // The runner of pass B: it runs the files that extend the abstract files with those files beside them, never named, keeps what each run gave and
     // the names of the cases of their nested classes, and, before the first run of the files as they were on the code after the change, lays the
     // files of the change above them as they were.
-    private static final class Beside implements TestBatch {
-        private final Runner.Inherited runner;
-        private final List<String> abstracts, laid;
-        private final Change change;
-        private final Sides sides;
-        final Seen seen = new Seen();
-        final Map<String, Set<String>> nested = new java.util.TreeMap<>();
-        private boolean asWas;
-
+    private record Beside(Runner.Inherited owner, List<String> abstracts, Change change, Sides sides, List<String> laid,
+            Seen seen, Map<String, Set<String>> nested) implements TestBatch {
         Beside(Runner.Inherited runner, List<String> abstracts, Change change, Sides sides, List<String> laid) {
-            this.runner = runner;
-            this.abstracts = abstracts;
-            this.change = change;
-            this.sides = sides;
-            this.laid = laid;
+            this(runner, abstracts, change, sides, laid, new Seen(), new java.util.TreeMap<>());
         }
-
-        @Override public Runner owner() { return runner; }
 
         @Override
         public Map<String, FileRun> run(java.nio.file.Path checkout, List<String> files, int timeoutSeconds) {
             step("beside");
             boolean mixed = sides.madeOldTests(this) && checkout.equals(sides.oldTests(this).dir);
             Map<String, FileRun> out = new LinkedHashMap<>();
-            if (mixed && !asWas) {
+            // A failed setup records no run, so a retry still prepares the old sources.
+            if (mixed && !seen.runs.containsKey(Side.OLD_TESTS)) {
                 try {
                     asWas(change, sides.oldTests(this), laid);
-                    runner.forgetBuilt(checkout, laid);
-                    asWas = true;
+                    owner.forgetBuilt(checkout, laid);
                 } catch (java.io.IOException e) {
                     for (String f : files) out.put(f, FileRun.failed("could not be set up (" + e.getMessage() + ")"));
                     return out;
                 }
             }
-            Map<String, FileRun> ran = runner.run(checkout, files, abstracts, timeoutSeconds, null);
+            Map<String, FileRun> ran = owner.run(checkout, files, abstracts, timeoutSeconds, null);
             for (String f : files) out.put(f, ran.get(f));
             for (String a : abstracts) {
                 FileRun r = ran.get(a);
@@ -619,12 +606,13 @@ final class Witness {
             .thenComparing(JUnitXml.Case::status).thenComparing(JUnitXml.Case::retried).thenComparing(JUnitXml.Case::type).thenComparing(JUnitXml.Case::message);
 
     private static Map<String, FileRun> run(TestBatch batch, java.nio.file.Path dir, List<String> files, int timeout) {
-        Map<String, FileRun> out = new LinkedHashMap<>();
-        for (Map.Entry<String, FileRun> e : batch.run(dir, files, timeout).entrySet()) {
-            FileRun r = e.getValue();
-            if (r != null && r.cases().size() > 1) r = r.withCases(r.cases().stream().sorted(ORDER).toList());
-            out.put(e.getKey(), r);
-        }
+        Map<String, FileRun> out = batch.run(dir, files, timeout);
+        out.replaceAll((file, r) -> {
+            if (r == null || r.cases().size() < 2) return r;
+            JUnitXml.Case[] cases = r.cases().toArray(JUnitXml.Case[]::new);
+            java.util.Arrays.sort(cases, ORDER);
+            return r.withCases(List.of(cases));
+        });
         return out;
     }
 
@@ -681,6 +669,7 @@ final class Witness {
 
     private static Map<String, FileRun> runOld(TestBatch batch, Sides sides, List<String> files, Map<String, Integrity.Move> moved, int timeout) {
         if (files.isEmpty()) return Map.of();
+        if (moved.isEmpty()) return run(batch, sides.old().dir, files, timeout);
         List<String> paths = files.stream().map(f -> moved.containsKey(f) ? moved.get(f).from() : f).toList();
         Map<String, FileRun> ran = run(batch, sides.old().dir, paths, timeout), out = new LinkedHashMap<>();
         for (int i = 0; i < files.size(); i++) out.put(files.get(i), ran.get(paths.get(i)));
@@ -693,7 +682,7 @@ final class Witness {
     // for both processes before narrowing, restoring tests or removing either checkout.
     private static Pair pair(boolean parallel, TestBatch batch, Scratch head, List<String> now, Scratch base, List<String> then, int timeout) {
         if (!parallel || then.isEmpty()) {
-            return new Pair(run(batch, head.dir, now, timeout), then.isEmpty() ? Map.of() : run(batch, base.dir, then, timeout));
+            return new Pair(run(batch, head.dir, now, timeout), then.isEmpty() ? new LinkedHashMap<>() : run(batch, base.dir, then, timeout));
         }
         var before = java.util.concurrent.CompletableFuture.supplyAsync(() -> run(batch, base.dir, then, timeout));
         Map<String, FileRun> after;
@@ -714,7 +703,7 @@ final class Witness {
         boolean parallel = lone && sides.canOverlap(batch);
         Pair first = pair(parallel, batch, head, files, base, files, timeout);
         Map<String, FileRun> after = first.after();
-        Map<String, FileRun> before = new LinkedHashMap<>(first.before());
+        Map<String, FileRun> before = first.before();
         Map<String, FileRun> timedOut = new LinkedHashMap<>();
         if (batch instanceof Runner.Filtered filtered) for (String f : files) {
             FileRun b = before.get(f), a = after.get(f);
@@ -802,7 +791,7 @@ final class Witness {
             Map<String, FileRun> now = next.after();
             seen.saw(Side.AFTER, again, now);
             if (!sensitive.isEmpty()) {
-                Map<String, FileRun> b = new LinkedHashMap<>(next.before());
+                Map<String, FileRun> b = next.before();
                 if (!alone.isEmpty()) {
                     restore(change.head, batch, base, files);
                     if (!together.isEmpty()) b.putAll(run(batch, base.dir, together, timeout));
@@ -1141,12 +1130,12 @@ final class Witness {
     private static Fourth fourth(Change change, TestBatch batch, Map<String, Set<String>> wanted, Set<String> fewer, Sides sides, int runs, int timeout, Seen seen, boolean lone) {
         if (wanted.isEmpty()) return Fourth.NONE;
         List<String> files = new ArrayList<>(wanted.keySet());
-        Map<String, FileRun> first = new LinkedHashMap<>();
         Scratch mixed = sides.oldTests(batch);
         try {
             mixed.write(change.base, files);
             batch.owner().forgetBuilt(mixed.dir, files);
         } catch (java.io.IOException e) {
+            Map<String, FileRun> first = new LinkedHashMap<>();
             Map<String, List<String>> unclear = new LinkedHashMap<>();
             for (String f : files) {
                 first.put(f, FileRun.failed("could not be set up (" + e.getMessage() + ")"));
@@ -1154,9 +1143,8 @@ final class Witness {
             }
             return new Fourth(first, Map.of(), Map.of(), unclear, Map.of());
         }
-        Map<String, FileRun> ran = run(batch, mixed.dir, files, timeout);
-        seen.saw(Side.OLD_TESTS, files, ran);
-        for (String f : files) first.put(f, ran.get(f));
+        Map<String, FileRun> first = run(batch, mixed.dir, files, timeout);
+        seen.saw(Side.OLD_TESTS, files, first);
         Map<String, Set<String>> failing = new LinkedHashMap<>(), broke = new LinkedHashMap<>(), wavering = new LinkedHashMap<>();
         Map<String, List<String>> unclear = new LinkedHashMap<>();
         Map<String, Map<String, String>> companions = new LinkedHashMap<>();
