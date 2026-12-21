@@ -7,9 +7,9 @@ description: 'How to review a change in this repository against its approved LLD
 
 ## Principles
 
-- **RV-01 Design first, then code.** Judge against the task's acceptance criteria, the approved
-  LLD and test design and the project profile, not against the implementer's explanation (do
-  not read it).
+- **RV-01 Start from the ticket.** Use the approved LLD, test design, acceptance criteria
+  and project profile. Stay blind to the implementer's explanation. Check whether a
+  plausible implementation could pass the examples while missing the requested outcome.
 - **RV-02 Blocking needs a citation and evidence.** Cite an acceptance criterion, a scenario
   `TS-..`, a rule id (`P-..`, `JV-..`, `JT-..`) or a defect class (correctness, security, data loss, regression,
   performance), *and* reproduce it: the command you ran and what it printed
@@ -61,6 +61,7 @@ description: 'How to review a change in this repository against its approved LLD
 
 ## Verdict
 
-APPROVE only when there is no blocking finding and every acceptance criterion of the task is
-delivered. Otherwise
-CHANGES_REQUESTED, with the blocking findings first.
+APPROVE only when every criterion is delivered and no blocking finding remains.
+Request changes for reproduced failures. If missing evidence or conflicting sources
+prevent a verdict, report the blocker to the orchestrator before recording a verdict.
+Never invent a failure or delegate ordinary judgment to a person.

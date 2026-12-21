@@ -23,7 +23,7 @@ import sdlc.util.Yaml;
 public final class Tasks {
     private static final Pattern FENCED = Pattern.compile("(?s)```ya?ml\\s*\\n(#\\s*sdlc-tasks.*?)```");
     private static final Pattern TS_LEVEL = Pattern.compile("(?im)^#{2,4}\\s*(TS-[0-9]+)\\b.*?$((?:(?!^#{2,4}\\s*TS-).)*)", Pattern.DOTALL);
-    private static final Pattern QA = Pattern.compile("level\\W+(integration|e2e|end[- ]to[- ]end|contract|api)");
+    private static final Pattern QA = Pattern.compile("(?i)level\\W+(integration|e2e|end[- ]to[- ]end|contract|api)");
     private static final Pattern NOTE = Pattern.compile("\\s\\([^)]*\\)\\s*$");
 
     private final Workflow w;
@@ -124,22 +124,24 @@ public final class Tasks {
         Approvals.Route route = w.approvals.route(story);
         if (!route.note().isEmpty()) w.console.err(route.note());
         if (route.onePage()) w.console.out(story + " is a " + route.type() + ": it takes the one-page route (gates.onePage), so no test design is needed.");
-        boolean testDesign = route.onePage() || !Ctx.cfg.str("gates.testDesign", "required").equals("required") || w.approvals.gate(story, "testDesign");
-        if (!w.approvals.gate(story, "lld") || !testDesign) return 1;
-        Docs.Doc lld = w.docs.own(story, "lld", !route.listed());
+        boolean required = !route.onePage() && Ctx.cfg.str("gates.testDesign", "required").equals("required");
+        var tests = required ? w.approvals.gate(story, "testDesign") : null;
+        var design = w.approvals.gate(story, "lld", route);
+        if (design == null || (required && tests == null)) return 1;
+        Docs.Doc lld = design.doc();
         if (lld == null) throw new UsageException("no LLD found for " + story);
-        Wiki.Page page = w.wiki.page(lld.id());
+        Wiki.Page page = design.page();
         Map<String, Object> block = blockStorage(page.storage());
         var tasks = tasksById(block);
-        if (route.onePage() && tasks.size() != 1) return w.console.fail("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
+        if (route.onePage() && (tasks.size() != 1 || !page.equals(w.wiki.page(lld.id())))) return w.console.fail("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
         String lane = "";
         if (Lanes.enabled()) {
             List<List<String>> scopes = tasks.values().stream().map(t -> Work.strings(t.get("scope"))).toList();
-            List<String> problems = Lanes.problems(w, story, block, scopes);
-            if (!problems.isEmpty()) return w.console.fail("Tasks NOT created: the LLD does not fit its lane:\n- " + String.join("\n- ", problems));
-            String declared = Work.str(block.getOrDefault("lane", "patch")).strip();
             Lanes.Floor floor = Lanes.floor(w, story, scopes);
-            lane = Lanes.rank(declared) >= Lanes.rank(floor.lane()) ? declared : floor.lane();
+            List<String> problems = Lanes.problems(w, story, block, floor);
+            if (!problems.isEmpty()) return w.console.fail("Tasks NOT created: the LLD does not fit its lane:\n- " + String.join("\n- ", problems));
+            // problems already checked that this lane meets the floor.
+            lane = Work.str(block.getOrDefault("lane", "patch")).strip();
             Store.write(Lanes.allowanceFile(story), Lanes.allowance(story, lane, floor));
             w.console.out("Contract changes this story may make: " + Ctx.rel(Lanes.allowanceFile(story)) + " (architects merge it first, in a pull request of its own: check-pr in CI reads it from the base branch)");
         }
@@ -147,7 +149,9 @@ public final class Tasks {
         if (!lane.isEmpty()) state.put("lane", lane);
         state.put("lld", Store.map("key", lld.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
         state.put("route", route.onePage() ? "one-page" : "full");
-        state.put("qaScenarios", route.onePage() ? List.of() : qaScenarios(story));
+        String scenarios = tests != null ? Markdown.toMarkdown(tests.page().storage())
+                : route.onePage() ? "" : w.docs.testDesign(story, "QA scenarios");
+        state.put("qaScenarios", qaScenarios(scenarios));
         Children.Result children = null;
         if (Ctx.cfg.bool("delivery.createSubtasks", true)) {
             // Keep the first Jira key recorded for each id, skipping local keys (STORY/T1).
@@ -193,12 +197,10 @@ public final class Tasks {
         return sb.toString();
     }
 
-    private List<String> qaScenarios(String story) {
+    private static List<String> qaScenarios(String md) {
         List<String> out = new ArrayList<>();
-        w.docs.testDesign(story, "QA scenarios", md -> {
-            Matcher m = TS_LEVEL.matcher(md);
-            while (m.find()) if (QA.matcher(m.group(2).toLowerCase()).find()) out.add(m.group(1));
-        });
+        Matcher m = TS_LEVEL.matcher(md);
+        while (m.find()) if (QA.matcher(m.group(2)).find()) out.add(m.group(1));
         return out;
     }
 

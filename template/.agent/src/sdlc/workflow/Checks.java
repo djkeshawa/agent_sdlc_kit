@@ -240,7 +240,7 @@ public final class Checks {
         if (unproved != null) warns.add(unproved);
         if (withTrace && !story.isEmpty()) {
             List<String> trace = Trace.problems(story);
-            result.check(trace.isEmpty(), "Every test scenario of " + story + "'s tasks links to an existing test", "Test scenarios of " + story + "'s tasks do not link to an existing test: "
+            result.check(trace.isEmpty(), "Scenario links checked for " + story + " (references only, no test execution)", "Test scenarios of " + story + "'s tasks do not link to an existing test: "
                     + trace + ". Fix the links in " + Ctx.root.relativize(Trace.linksFile(story)));
         }
         return result;

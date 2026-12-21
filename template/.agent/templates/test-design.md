@@ -12,8 +12,8 @@
 
 ## Scope
 
-What this test design covers and what it does not (performance is tested in the performance
-environment; list it under "Out of scope" with a pointer if the one pager states a budget).
+Name the requested outcome and constraints. Check deterministic work limits here.
+List load and latency budgets under "Out of scope" with the performance test location.
 
 ## Requirements
 
@@ -29,7 +29,7 @@ environment; list it under "Out of scope" with a pointer if the one pager states
 ### TS-01 Paid order is refunded
 
 - Requirements: R-01
-- Level: integration          <!-- unit | integration | e2e | contract | manual | performance -->
+- Level: integration          <!-- unit | integration | api | e2e | contract | manual | performance -->
 - Components: payments-service <!-- cross-component features: the component(s) whose team owns it -->
 - Hold-out: no                <!-- yes = QE keeps this test in its own repository and runs it in holdout.jenkinsJob; QE marks it on the page, an agent's draft never does -->
 - Priority: P1                <!-- P1 must pass for release, P2 should, P3 nice to have -->
@@ -80,4 +80,4 @@ environment; list it under "Out of scope" with a pointer if the one pager states
 
 ## Out of scope
 
-- Performance (perf environment)
+- Load and latency tests (performance environment)

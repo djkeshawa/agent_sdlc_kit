@@ -980,6 +980,18 @@ final class JavaGuardTests {
         Files.writeString(tmp.resolve("docs/test-links/PROJ-1.md"), "| Scenario | Test |\n|---|---|\n| TS-01 | src/test/java/com/acme/orders/RefundTest.java#refundsPaidOrder |\n| TS-02 | src/test/java/com/acme/orders/RefundTest.java#missing |\n");
         List<String> trace = Trace.problems("PROJ-1");
         check("trace finds the missing test only", trace.size() == 1 && trace.get(0).startsWith("TS-02"));
+        Path links = tmp.resolve("docs/test-links/PROJ-1.md");
+        Path suite = tmp.resolve("orders.test.js");
+        Files.writeString(links, "| TS-01 | orders.test.js#paid [today] |\n| TS-02 | orders.test.js#refund |\n");
+        Files.writeString(suite, "test('paid [today]', other); pre_refund(); function refund () {}");
+        check("trace: two names in a file, including a later whole word", Trace.problems("PROJ-1").isEmpty());
+        Files.writeString(suite, "test('paid [today]', other); pre_refund();");
+        check("trace: read the file again next time and respect word boundaries",
+                Trace.problems("PROJ-1").equals(List.of("TS-02: test 'refund' not found in orders.test.js")));
+        Files.writeString(links, "| TS-01 | manual: inspect the result |\n| TS-02 | other-repo: QE hold-out |\n");
+        TestOutput result = TestOutput.both(() -> Trace.run("PROJ-1"));
+        check("trace: manual and remote scenarios are visible and do not claim execution",
+                result.code() == 0 && result.out().contains("No local test link") && result.out().contains("[TS-01, TS-02]") && result.out().contains("TRACE OK"));
         Store.write(Ctx.work("current.json"), Store.map());
     }
 

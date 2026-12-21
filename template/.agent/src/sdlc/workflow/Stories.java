@@ -26,11 +26,12 @@ public final class Stories {
 
     // anyway: create a story again although an earlier create may have worked (--create-anyway, after a person checked Jira).
     public int create(String epic, boolean anyway) {
-        if (!w.approvals.gate(epic, "solution")) return 1;
-        Docs.Doc d = w.docs.own(epic, "solution");
+        var solution = w.approvals.gate(epic, "solution");
+        if (solution == null) return 1;
+        Docs.Doc d = solution.doc();
         if (d == null) throw new UsageException("no solution design found for " + epic);
         if (!d.key().equals(epic)) throw new UsageException("the solution design belongs to " + d.key() + ", not " + epic + ": run stories create " + d.key());
-        Wiki.Page page = w.wiki.page(d.id());
+        Wiki.Page page = solution.page();
         Solution s = Solution.parseStorage(page.storage());
         List<String> problems = s.problems(Catalog.load());
         if (!problems.isEmpty()) return w.console.fail("The approved solution design has problems; fix the page, get it approved again:\n- " + String.join("\n- ", problems));

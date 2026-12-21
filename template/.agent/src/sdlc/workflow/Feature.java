@@ -18,7 +18,7 @@ public final class Feature {
         if (d == null) throw new UsageException("no solution design for " + epic + " (the architect runs /solution " + epic + ")");
         Wiki.Page page = w.wiki.page(d.id());
         Solution s = Solution.parseStorage(page.storage());
-        Approvals.Result approval = w.approvals.check(epic, "solution");
+        Approvals.Result approval = w.approvals.checkDoc(d, page);
         w.console.out("Feature " + epic + ": " + page.title() + " v" + page.version() + " - " + (approval.approved() ? "APPROVED by " + approval.by() : "NOT APPROVED (" + String.join("; ", approval.reasons()) + ")"));
         w.console.out("Merge order: " + (s.order.isEmpty() ? "(none given)" : String.join(" -> ", s.order)));
         Map<String, IssueTracker.Issue> stories = new LinkedHashMap<>();
@@ -38,8 +38,8 @@ public final class Feature {
             }
             for (Docs.Doc doc : w.docs.find(story.key())) {
                 if (!doc.type().equals("lld") || !doc.key().equals(story.key())) continue;
-                Approvals.Result r = w.approvals.checkDoc(doc, "lld");
                 Wiki.Page p = w.wiki.page(doc.id());
+                Approvals.Result r = w.approvals.checkDoc(doc, p);
                 String have = "";
                 try {
                     have = Work.str(Tasks.blockStorage(p.storage()).get("solutionSlice")).strip();

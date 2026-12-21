@@ -157,11 +157,15 @@ moves the task and the story to In Progress, and limits agent edits to the task'
 | TS-02 | src/test/java/com/acme/payments/refund/policy/RefundPolicyTest.java#refusesRefundOnDay31 |
 ```
 
-then `sdlc verify` (green) and commits `feat(PAY-10): add refund window policy`.
+then runs `sdlc verify`, checks that the intended tests ran and commits `feat(PAY-10): add refund window policy`.
+The configured build can exit successfully even when it selects zero tests. Check its output.
 
 After the story's last task the reviewer gets only the story key (with `loops.review.each: task`,
-the task key after each task). It reads the LLD, test design, profile and the diff, runs the tests
-and the program on the edges, and files a report ending in `VERDICT:` and `REVIEWED_COMMIT:`.
+the task key after each task). Before reading the diff, the reviewer derives a check from the
+original request and approved decisions. It runs the tests, exercises the result through its
+public interface and reports what it observed for each criterion. A qualitative goal can be
+assessed directly. A preference or an unobserved outcome stays explicit in the report.
+The report ends in `VERDICT:` and `REVIEWED_COMMIT:`.
 `sdlc review record PAY-9` records it as a round of every started or approved task.
 `sdlc review record` refuses a report for another commit than HEAD, an APPROVE with BLOCKING
 findings, a BLOCKING finding without `repro:` (a finding blocks only when it was reproduced),
@@ -200,15 +204,16 @@ task already under way may finish its loops:
 REFUSED: PAY-9 used its time budget (time used: 121 min, left: 0 min, loops.time.maxMinutes: 120). No new task starts; a task already started may finish. Hand over to the human (java .agent/Sdlc.java retro PAY-9).
 ```
 
-**QA.** When the test design has integration, contract or e2e scenarios, the qa-verifier runs
-them and records `VERDICT: PASS` with one `- TS-03 PASS - ...` line per scenario
-(`sdlc qa record PAY-9 --file ...`).
+**QA** runs by default for integration, API, contract and e2e scenarios. The qa-verifier
+records `VERDICT: PASS` only after observing each required result. Use one line per id,
+such as `- TS-03 PASS - sh test - denied with 404` (`sdlc qa record PAY-9 --file ...`).
+Resolve any missing evidence reported by `qa record` or `status`. This warning is advisory.
 
 **The PR gate.** `sdlc status` shows what is missing; `gh pr create` is refused until every
 task has at least `loops.review.min` rounds ending in APPROVE at the current HEAD, QA passed at
 HEAD (if required), nothing is uncommitted, the build is verified for these exact files, and the
 PR policy passes (branch name, commit subjects, tests with main changes, no usual switch that
-turns a test off on the added test lines (a text check; `sdlc check` runs the tests), no secrets, every scenario linked to an existing test, no changed code outside the tasks' paths).
+turns a test off on the added test lines, no secrets, scenario links checked, no changed code outside the tasks' paths).
 
 ```
 PR gate: READY
@@ -250,7 +255,7 @@ story; moving tickets to Done stays with you unless `jira.agentMayClose: true`.
 | `sdlc docs find KEY` | the pages found for a key and its parents |
 | `sdlc approval check KEY test-design\|lld` | approved? if not, why, and the line to post |
 | `sdlc tasks list STORY` | tasks with status and review rounds |
-| `sdlc trace STORY` | every scenario linked to an existing test? |
+| `sdlc trace STORY` | Check scenario references, showing manual, external and inapplicable cases separately. |
 | `sdlc check-pr --title "..."` | the PR policy, locally |
 | `sdlc ci status` / `ci failures` | the PR's checks / the digest without recording a round |
 | `sdlc sync` | move Jira tickets to match the work |

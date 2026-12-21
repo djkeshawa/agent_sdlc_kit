@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,7 +28,7 @@ public final class Loops {
     private static final Pattern CITES = Pattern.compile("(?i)cites\\s+([A-Za-z]+-?[0-9]*|[a-z][a-z -]+?)(?:\\s+-|\\s*$|,)");
     private static final Pattern LOCATION = Pattern.compile("([\\w./\\\\-]+\\.[A-Za-z]+(?::\\d+)?)");
     private static final Pattern REPRO = Pattern.compile("(?i)repro:\\s*\\S.*?->\\s*\\S"); // a command, an arrow, what it printed
-    private static final Pattern CASE = Pattern.compile("(?m)^\\s*-\\s*(TS-[0-9]+)\\s+(PASS|FAIL|SKIPPED)\\b\\s*-?\\s*(.*)$");
+    private static final Pattern CASE = Pattern.compile("(?m)^\\h*-\\h*(TS-[0-9]+)\\h+(PASS|FAIL|SKIPPED)\\b\\h*-?\\h*(.*)$");
 
     private Loops() {}
 
@@ -137,23 +138,33 @@ public final class Loops {
             return refuse("QA round " + qa.size() + " was already recorded for this commit (" + log.commit + "). A failed round is for a new commit: commit the fix first, then run QA again. This report did not use up a round.");
         }
         int round = qa.size() + 1;
-        Matcher c = CASE.matcher(text);
+        Map<String, Boolean> confirmed = new LinkedHashMap<>();
         int fails = 0, passes = 0, skipped = 0;
+        Matcher c = CASE.matcher(text);
         while (c.find()) {
+            String id = c.group(1);
+            // A duplicate line cannot establish a single result, even if the last one says PASS.
+            confirmed.merge(id, c.group(2).equals("PASS") && !c.group(3).isBlank(), (first, second) -> false);
             switch (c.group(2)) {
                 case "FAIL" -> {
+                    if (verdict.equals("PASS")) return refuse("VERDICT: PASS with failing cases is contradictory");
                     fails++;
-                    log.found("", "qa", round, c.group(1), "", c.group(1) + " " + c.group(3).trim());
+                    log.found("", "qa", round, id, "", id + " " + c.group(3).trim());
                 }
                 case "PASS" -> passes++;
                 default -> skipped++;
             }
         }
-        if (verdict.equals("PASS") && fails > 0) return refuse("VERDICT: PASS with failing cases is contradictory");
         String filed = file(story, "qa-" + round + ".md", text);
-        qa.add(Store.map("round", round, "commit", log.commit, "commitId", log.head, "verdict", verdict, "pass", passes, "fail", fails, "skipped", skipped, "file", filed, "at", Instant.now().toString()));
-        if (verdict.equals("PASS")) log.fixAll(List.of("qa"));
+        if (VERDICT.matcher(text).results().skip(1).findAny().isPresent()) confirmed.clear();
+        else confirmed.values().removeIf(v -> !v);
+        var result = Store.map("round", round, "commit", log.commit, "commitId", log.head, "verdict", verdict, "pass", passes, "fail", fails,
+                "skipped", skipped, "confirmed", List.copyOf(confirmed.keySet()), "file", filed, "at", Instant.now().toString());
+        qa.add(result);
+        String warning = Gates.qaWarning(state, result);
+        if (verdict.equals("PASS") && warning.isEmpty()) log.fixAll(List.of("qa"));
         Work.save(story, state);
+        if (!warning.isEmpty()) System.out.println(warning);
         return Console.TERMINAL.done("Recorded QA round " + round + ": " + verdict + (passes + fails + skipped > 0 ? " (" + passes + " pass, " + fails + " fail, " + skipped + " skipped)."
                 : ", but no scenario line was read, so no pass or fail count: write one line per scenario, `- TS-05 PASS - <command> - <key output>` (a table is not read)."));
     }

@@ -155,14 +155,26 @@ final class WorkflowTests {
             wiki.edit(page, "<p>edit by someone else</p>", "dev");
             tracker.say("PROJ-7", Approvals.line("PROJ-7", "lld", wiki.page(page)), "lead", false);
             check("offline: approval of someone else's version counts", w.approvals.check("PROJ-7", "lld").approved());
-            sdlc.workflow.Wiki.Page testDesign = wiki.testDesign("PROJ-7");
+            Wiki.Page testDesign = wiki.publish("QE", "", "PROJ-7 - Test scenarios", sdlc.util.Markdown.toStorage(
+                    "### TS-01 Internal\n\n- Level: unit\n\n### TS-02 Response\n\n- Level: API\n").storage());
             said.err.clear();
             check("offline: with an approved LLD, tasks refused while the test design is not approved, with the line its approver posts",
                     w.tasks.create("PROJ-7") == 1 && tracker.created.isEmpty() && String.join("\n", said.err).contains("Test design of PROJ-7 is NOT approved")
                     && String.join("\n", said.err).contains(Approvals.line("PROJ-7", "testDesign", testDesign)));
             tracker.say("PROJ-7", Approvals.line("PROJ-7", "testDesign", testDesign), "qe", false);
+            // The wiki can change between checking an approval and consuming the document.
+            var reads = new java.util.HashMap<String, Integer>();
+            wiki.read = p -> reads.merge(p.id(), 1, Integer::sum) == 1 ? p
+                    : new Wiki.Page(p.id(), p.title(), p.space(), p.version() + 1, p.storage().replace("Refund policy", "Unapproved").replace("API", "unit"), p.url(), "dev");
             check("offline: sub-tasks created from the approved LLD", w.tasks.create("PROJ-7") == 0 && tracker.created.size() == 2
                     && tracker.created.get(0).summary().equals("[T1] Refund policy"));
+            check("offline: tasks and QA use the same snapshots as their approvals", reads.get(page) == 1 && reads.get(testDesign.id()) == 1
+                    && java.util.List.of("TS-02").equals(sdlc.core.Work.state("PROJ-7").get("qaScenarios")));
+            reads.clear();
+            check("offline: docs pull labels the exact page it saved without a second lookup", w.docs.pull("PROJ-7") == 0
+                    && reads.get(testDesign.id()) == 1 && reads.get(page) == 1
+                    && Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/index.md")).contains("APPROVED by qe"));
+            wiki.read = p -> p;
             check("offline: creating tasks again adds nothing", w.tasks.create("PROJ-7") == 0 && tracker.created.size() == 2);
             String t1 = tracker.created.get(0).key(), t2 = tracker.created.get(1).key();
             check("offline: a task waits for the one it depends on", w.tasks.start(t2) == 1);

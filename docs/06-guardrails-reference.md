@@ -112,8 +112,8 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 | Review rounds: report for HEAD, no uncommitted changes, no contradictory or copied report, min..max. A review of the story is a round of every started or approved task | `review record`, PR gate |
 | A BLOCKING finding blocks only when it was reproduced: without `repro: <command> -> <output>` the report is not recorded | `review record` |
 | A round on the same commit as the round before it is refused and uses up no round: a review round (except the one confirmation round after an approval while below `loops.review.min`), a failed QA round, a failed CI round | `review record`, `qa record`, `ci wait` |
-| QA passed at HEAD when the test design has integration / contract / e2e scenarios | PR gate |
-| Every scenario linked to a real test | `trace`, PR gate |
+| QA recorded a PASS at HEAD for required integration, API, contract or e2e scenarios. Missing, blank, skipped or duplicate results trigger an advisory warning. | PR gate checks the verdict and commit. `qa record` and `status` report evidence gaps. |
+| Every task scenario has a link. The named file must exist and contain the supplied name, if any. `manual:`, `other-repo:` and `n/a:` are explicit exceptions. | `trace`, PR gate. A reference alone cannot prove execution or assertion quality. |
 | PR only when all of the above hold | PreToolUse on `gh pr create` |
 | Every fix reviewed and verified before it is pushed to an open PR; max failed CI rounds | PreToolUse on `git push` |
 | Solution design approved before component stories; publish refused while components are disputed, requirements uncovered, removals not marked breaking, or names unknown to the catalog | `docs publish ... solution`, `stories create` |

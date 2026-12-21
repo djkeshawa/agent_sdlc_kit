@@ -100,4 +100,5 @@
 # Then 1 for reading a commit's parent and tree together.
 # Then 2 for mandate show and check during concurrent edits.
 # Then 1 for the guard's bound on combinations of variable values.
-5665
+# Then 16 for links, QA evidence, matching commits, approved snapshots and the review workflow.
+5681

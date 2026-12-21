@@ -60,13 +60,11 @@ public final class Holdout {
                 status.merge(m.group(), skipped ? "SKIPPED" : ok ? "PASS" : "FAIL", (x, y) -> x.equals("FAIL") || y.equals("FAIL") ? "FAIL" : x.equals("SKIPPED") || y.equals("SKIPPED") ? "SKIPPED" : "PASS");
             }
         }
-        Map<String, String> titles = new LinkedHashMap<>();
+        String md = w.docs.testDesign(story, "scenario titles");
+        Map<String, String> titles = titles(md);
         List<String> marked = new ArrayList<>();
-        w.docs.testDesign(story, "scenario titles", md -> {
-            titles.putAll(titles(md));
-            Matcher block = TS_BLOCK.matcher(md);
-            while (block.find()) if (marked(block.group(2))) marked.add(block.group(1));
-        });
+        Matcher block = TS_BLOCK.matcher(md);
+        while (block.find()) if (marked(block.group(2))) marked.add(block.group(1));
         List<Result> results = new ArrayList<>();
         for (Map.Entry<String, String> e : status.entrySet()) results.add(new Result(e.getKey(), titles.getOrDefault(e.getKey(), ""), e.getValue()));
         List<String> missing = marked.stream().filter(id -> !status.containsKey(id)).toList();

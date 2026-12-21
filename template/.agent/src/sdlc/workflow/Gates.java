@@ -1,6 +1,7 @@
 package sdlc.workflow;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -44,12 +45,12 @@ public final class Gates implements Gate {
             if (!lastApproved(reviews)) out.add(e.getKey() + ": the last review did not approve");
         }
         Map<String, Object> lastReview = lastReview(state);
-        if (lastReview != null && !head.startsWith(String.valueOf(lastReview.get("commit")))) {
+        if (lastReview != null && !Loops.sameCommit(lastReview, head)) {
             out.add("commits were added after the last review (" + lastReview.get("commit") + "); review the current HEAD");
         }
         if (qaRequired(state)) {
             Map<String, Object> last = last(Work.list(state, "qa"));
-            if (!"PASS".equals(last.get("verdict")) || !head.startsWith(String.valueOf(last.get("commit")))) {
+            if (!"PASS".equals(last.get("verdict")) || !Loops.sameCommit(last, head)) {
                 out.add("QA has not passed at the current HEAD (qa-verifier, then java .agent/Sdlc.java qa record " + story + " --file ...)");
             }
         }
@@ -96,6 +97,14 @@ public final class Gates implements Gate {
         return !Work.strings(state.get("qaScenarios")).isEmpty();
     }
 
+    static String qaWarning(Map<String, Object> state, Map<String, Object> round) {
+        if (!"PASS".equals(round.get("verdict")) || !qaRequired(state)) return "";
+        List<String> missing = Work.strings(state.get("qaScenarios"));
+        missing.removeAll(new HashSet<>(Work.strings(round.get("confirmed"))));
+        return missing.isEmpty() ? "" : "WARNING: QA evidence incomplete for " + missing
+                + ". Record one verdict and one result per required id, e.g. - TS-05 PASS - <command> - <key output>.";
+    }
+
     @Override
     public Decision push() {
         String story = Work.currentStory();
@@ -105,7 +114,7 @@ public final class Gates implements Gate {
         if (failedCi(Work.list(state, "ci")) >= max) return Decision.deny("the CI fix loop reached its limit (" + max + " failed rounds). Stop and hand over to the human with: java .agent/Sdlc.java retro " + story);
         if (state.get("pr") instanceof Map<?, ?>) {
             Map<String, Object> last = lastReview(state);
-            if (last == null || !"APPROVE".equals(last.get("verdict")) || !Git.head().startsWith(String.valueOf(last.get("commit")))) {
+            if (last == null || !"APPROVE".equals(last.get("verdict")) || !Loops.sameCommit(last, Git.head())) {
                 return Decision.deny("this branch has an open pull request: every fix is reviewed before it is pushed. Run the reviewer on the current HEAD first.");
             }
             if (!Verify.current()) return Decision.deny("run java .agent/Sdlc.java verify before pushing a fix.");
@@ -176,6 +185,8 @@ public final class Gates implements Gate {
         if (!later.isEmpty()) out.add(later);
         List<Object> qa = Json.list(state.get("qa"));
         out.add("QA: " + (qaRequired(state) ? "required" : "not required") + ", rounds " + qa.size() + (qa.isEmpty() ? "" : ", last " + last(qa).get("verdict")));
+        String warning = qaWarning(state, last(qa));
+        if (!warning.isEmpty()) out.add(warning);
         List<Object> ci = Json.list(state.get("ci"));
         out.add("CI: rounds " + ci.size() + " (max failed " + Ctx.cfg.num("loops.ci.max", 3) + ")" + (ci.isEmpty() ? "" : ", last " + last(ci).get("result")));
         if (state.get("pr") instanceof Map<?, ?> pr) out.add("PR: " + pr.get("url"));

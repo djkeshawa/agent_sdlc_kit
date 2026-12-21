@@ -52,18 +52,17 @@ public final class Lanes {
         return new Floor(lane, reasons, s, d);
     }
 
-    static List<String> problems(Workflow w, String story, Map<String, Object> block, List<List<String>> scopes) {
+    static List<String> problems(Workflow w, String story, Map<String, Object> block, Floor f) {
         List<String> p = new ArrayList<>();
         String declared = Work.str(block.getOrDefault("lane", "patch")).strip();
         if (rank(declared) < 0) {
             p.add("lane '" + declared + "' must be one of " + ORDER);
             return p;
         }
-        Floor f = floor(w, story, scopes);
         if (rank(declared) < rank(f.lane())) p.add("the LLD says lane: " + declared + ", but " + String.join("; ", f.reasons()) + ". Set lane: " + f.lane() + " (the lane can be raised, not lowered)");
         if (f.solution() != null) {
             String self = Catalog.selfName();
-            if (!w.approvals.gate(f.solutionDoc().key(), "solution")) p.add("the solution design " + f.solutionDoc().title() + " is not approved");
+            if (!Ctx.cfg.str("gates.solution", "required").equals("off") && w.approvals.gate(f.solutionDoc().key(), "solution") == null) p.add("the solution design " + f.solutionDoc().title() + " is not approved");
             if (!f.solution().components.containsKey(self)) {
                 p.add("the solution design does not include this repository's component '" + self + "' (it has " + f.solution().components.keySet() + "). Ask the architect for a solution change.");
             } else {

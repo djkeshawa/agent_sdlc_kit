@@ -35,7 +35,10 @@ public final class Trace {
     }
 
     public static List<String> problems(String story) {
-        Set<String> needed = required(story);
+        return problems(story, required(story), new ArrayList<>());
+    }
+
+    private static List<String> problems(String story, Set<String> needed, List<String> exceptions) {
         List<String> out = new ArrayList<>();
         if (needed.isEmpty()) return out;
         Path links = linksFile(story);
@@ -46,6 +49,8 @@ public final class Trace {
                 Matcher r = ROW.matcher(line.trim());
                 if (r.matches()) rows.put(r.group(1), r.group(2).replace("`", "").trim());
             }
+            // Several scenarios commonly point into the same suite. Keep just the last file for this call.
+            String previous = null, body = null;
             for (String ts : needed) {
                 String target = rows.get(ts);
                 if (target == null || target.isBlank()) {
@@ -53,18 +58,20 @@ public final class Trace {
                     continue;
                 }
                 String lower = target.toLowerCase(Locale.ROOT);
-                if (lower.startsWith("manual:") || lower.startsWith("other-repo:") || lower.startsWith("n/a:")) continue;
-                String file = target.contains("#") ? target.substring(0, target.indexOf('#')).trim() : target;
-                String test = target.contains("#") ? target.substring(target.indexOf('#') + 1).trim() : "";
-                Path f = Ctx.root.resolve(file);
-                if (!Files.isRegularFile(f)) {
-                    out.add(ts + ": test file " + file + " does not exist");
+                if (lower.startsWith("manual:") || lower.startsWith("other-repo:") || lower.startsWith("n/a:")) {
+                    exceptions.add(ts);
                     continue;
                 }
-                String body = Files.readString(f);
-                boolean found = test.isEmpty() || Pattern.compile("\\b" + Pattern.quote(test) + "\\s*\\(").matcher(body).find() || body.contains("'" + test + "'")
-                        || body.contains("\"" + test + "\"") || body.contains("`" + test + "`");
-                if (!found) out.add(ts + ": test '" + test + "' not found in " + file);
+                int hash = target.indexOf('#');
+                String file = hash < 0 ? target : target.substring(0, hash).trim();
+                String test = hash < 0 ? "" : target.substring(hash + 1).trim();
+                if (!file.equals(previous)) {
+                    Path f = Ctx.root.resolve(file);
+                    body = Files.isRegularFile(f) ? Files.readString(f) : null;
+                    previous = file;
+                }
+                if (body == null) out.add(ts + ": test file " + file + " does not exist");
+                else if (!test.isEmpty() && !mentions(body, test)) out.add(ts + ": test '" + test + "' not found in " + file);
             }
         } catch (IOException e) {
             out.add("cannot read " + Ctx.rel(links) + ": " + e.getMessage());
@@ -72,13 +79,23 @@ public final class Trace {
         return out;
     }
 
+    private static boolean mentions(String body, String test) {
+        int first = body.indexOf(test);
+        if (first < 0) return false;
+        if (body.contains("'" + test + "'") || body.contains("\"" + test + "\"") || body.contains("`" + test + "`")) return true;
+        return Pattern.compile("\\b" + Pattern.quote(test) + "\\s*\\(").matcher(body).find(first);
+    }
+
     public static int run(String story) {
         if (story.isBlank()) story = Work.currentStory();
         if (story.isBlank()) throw new UsageException("usage: sdlc trace <STORY>");
-        List<String> p = problems(story);
-        p.forEach(x -> System.out.println("MISSING " + x));
         Set<String> req = required(story);
-        System.out.println(p.isEmpty() ? "TRACE OK: " + req.size() + " test scenario(s) of " + story + " link to tests." : "TRACE FAILED (" + p.size() + ")");
+        List<String> exceptions = new ArrayList<>();
+        List<String> p = problems(story, req, exceptions);
+        p.forEach(x -> System.out.println("MISSING " + x));
+        if (!exceptions.isEmpty()) System.out.println("No local test link (manual, other-repo or n/a): " + exceptions);
+        System.out.println(p.isEmpty() ? "TRACE OK: " + req.size() + " scenario link(s) for " + story + ". Test execution and assertions are not checked."
+                : "TRACE FAILED (" + p.size() + ")");
         return p.isEmpty() ? 0 : 1;
     }
 }

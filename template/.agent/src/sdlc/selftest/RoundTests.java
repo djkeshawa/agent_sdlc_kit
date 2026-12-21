@@ -187,6 +187,15 @@ final class RoundTests {
         check("story review: the PR gate takes it as the review of each task it covered", gate.stream().noneMatch(p -> p.startsWith("PROJ-21") || p.startsWith("PROJ-22"))
                 && gate.stream().noneMatch(p -> p.contains("after the last review")) && gate.contains("PROJ-23: 0 review round(s), at least 1 needed"));
 
+        String shortId = reviewed.substring(0, 7);
+        var oldReview = Store.map("commit", shortId, "commitId", c1, "verdict", "APPROVE", "at", "2026-01-01T00:00:00Z");
+        var oldQa = Store.map("commit", shortId, "commitId", c1, "verdict", "PASS");
+        Work.save("PROJ-24", Store.map("tasks", Store.map("PROJ-25", Store.map("reviews", List.of(oldReview))),
+                "qaScenarios", List.of("TS-01"), "qa", List.of(oldQa)));
+        List<String> stale = sdlc.workflow.Gates.prProblems("PROJ-24", null);
+        check("PR gate: a matching short label cannot override a different full id for review or QA",
+                stale.stream().anyMatch(p -> p.contains("after the last review")) && stale.stream().anyMatch(p -> p.startsWith("QA has not passed")));
+
         state = Work.state(story);
         Map<String, Object> spent = Work.taskState(state, "PROJ-21");
         spent.put("status", "started");
@@ -248,6 +257,28 @@ final class RoundTests {
         check("qa record: a report with no scenario line is still recorded", code == 0 && qaRounds().size() == 4);
         check("qa record: a report with no scenario line says no count was read, and the line it reads", !out.contains("0 pass, 0 fail")
                 && out.contains("no scenario line was read") && out.contains("- TS-05 PASS - <command> - <key output>"));
+        Map<String, Object> state = Work.state(STORY);
+        state.put("qaScenarios", List.of("TS-01", "TS-02"));
+        Work.save(STORY, state);
+        Store.log("mistakes", Store.map("event", "found", "id", "qa-open", "story", STORY, "task", "", "source", "qa"));
+        int before = Store.readLog("mistakes").size();
+        out = qaRecord(repo, "PASS", "- TS-01 PASS\n- TS-02 FAIL - wrong total");
+        check("qa record: a missing detail cannot hide the next failure or leave a rejected round in retro",
+                code == 1 && out.contains("contradictory") && qaRounds().size() == 4 && Store.readLog("mistakes").size() == before);
+        out = qaRecord(repo, "PASS", "- TS-01 PASS - ok\n- TS-03 PASS - ok");
+        check("qa record: an unrelated PASS cannot make up a missing id", code == 0 && out.contains("WARNING: QA") && out.contains("[TS-02]"));
+        out = qaRecord(repo, "PASS", "- TS-01 PASS - ok\n- TS-01 PASS - again\n- TS-02 SKIPPED - offline");
+        check("qa record: duplicate and skipped cases are unconfirmed", code == 0 && out.contains("[TS-01, TS-02]"));
+        out = qaRecord(repo, "PASS", "- TS-02 PASS -\r\n- TS-01 PASS - run - ok");
+        check("qa record: a blank result stays unconfirmed in status", code == 0 && out.contains("[TS-02]")
+                && sdlc.workflow.Gates.summary(STORY).stream().anyMatch(s -> s.contains("WARNING: QA") && s.contains("[TS-02]")));
+        out = qaRecord(repo, "PASS", "- TS-01 PASS - ok\n- TS-02 PASS - ok\nVERDICT: FAIL");
+        check("qa record: multiple verdicts leave the results unconfirmed", code == 0 && out.contains("WARNING: QA") && out.contains("[TS-01, TS-02]"));
+        check("qa record: an incomplete PASS cannot claim to have fixed an open QA finding", Store.readLog("mistakes").size() == before);
+        out = qaRecord(repo, "PASS", "- TS-02 PASS - run - ok\n- TS-01 PASS - run - ok");
+        check("qa record: a complete report clears the warning regardless of order", code == 0 && !out.contains("WARNING: QA")
+                && sdlc.workflow.Gates.summary(STORY).stream().noneMatch(s -> s.contains("WARNING: QA"))
+                && Store.readLog("mistakes").size() == before + 1);
     }
 
     private static void ci(Path repo) throws IOException {

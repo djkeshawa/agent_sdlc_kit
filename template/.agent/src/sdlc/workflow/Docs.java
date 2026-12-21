@@ -101,13 +101,14 @@ public final class Docs {
         return 0;
     }
 
-    void testDesign(String story, String purpose, java.util.function.Consumer<String> read) {
+    String testDesign(String story, String purpose) {
         try {
             Doc td = own(story, "testDesign");
-            if (td != null) read.accept(Markdown.toMarkdown(w.wiki.page(td.id()).storage()));
+            if (td != null) return Markdown.toMarkdown(w.wiki.page(td.id()).storage());
         } catch (RuntimeException e) {
             w.console.err("[sdlc] could not read the test design for " + purpose + ": " + e.getMessage());
         }
+        return "";
     }
 
     public int pull(String key) throws IOException {
@@ -129,7 +130,7 @@ public final class Docs {
             boolean otherTeam = !d.ours() && (d.type().equals("lld") || d.type().equals("testDesign"));
             String name = d.type() + (otherTeam ? "-other" : "") + "-" + d.id() + ".md";
             Path f = dir.resolve(name);
-            String approval = d.ours() ? w.approvals.statusLine(d.key(), d.type()) : "";
+            String approval = d.ours() ? w.approvals.statusLine(d, p) : "";
             // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only,
             // on every page, since a test design under another title is pulled as a related page.
             var visible = Holdout.visible(Markdown.toMarkdown(p.storage()));
@@ -174,7 +175,7 @@ public final class Docs {
             return "- Solution design " + p.title() + ": " + e.getMessage() + "\n";
         }
         String self = Catalog.selfName();
-        String approval = w.approvals.statusLine(d.key(), "solution");
+        String approval = w.approvals.statusLine(d, p);
         if (!s.components.containsKey(self)) {
             return "- Solution design " + p.title() + " v" + p.version() + " (" + approval + "): this repository's component '" + self
                     + "' is NOT in it. Its components: " + s.components.keySet() + ". Ask the architect before designing anything here.\n";
