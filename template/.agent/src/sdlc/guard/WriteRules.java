@@ -130,7 +130,7 @@ final class WriteRules {
         named.addAll(w.made());
         named.addAll(w.edited());
         // cp "$f" docs/ makes a file in that folder whatever $f names: asked only where a guardrail file lies in the folder
-        for (String[] in : w.inFolder()) if (guardrailFileIn(in[0])) named.add(in[1]);
+        for (String[] in : w.inFolder()) if (guardrails(in[0], Reach.DIRECT)) named.add(in[1]);
         if (ShellRules.COPIERS.contains(c.name()) || TO_THE_LAST.contains(c.name())) {
             // cp "$@", cp "$1": all the words of the copy come from outside the line, also the one it writes to
             List<String> operands = operands(c.args());
@@ -146,7 +146,7 @@ final class WriteRules {
             if (!plain.equals(t) && plain.indexOf('$') < 0 && plain.indexOf('`') < 0 && !t.contains("..")) {
                 int slash = Math.max(plain.lastIndexOf('/'), plain.lastIndexOf('\\'));
                 String folder = slash < 0 ? "." : slash == 0 ? "/" : plain.substring(0, slash);
-                if (t.startsWith(folder.equals(".") ? "" : folder) && (belowTemp(ShellRules.expandHome(folder)) || !guardrailFileIn(folder))) continue;
+                if (t.startsWith(folder.equals(".") ? "" : folder) && (belowTemp(ShellRules.expandHome(folder)) || !guardrails(folder, Reach.DIRECT))) continue;
             }
             // the output of a command in the name: free where the fixed start of the name lies in the temp folder (/tmp/out-$(date +%s).log)
             // also free: a new temp file or folder ($(mktemp), "$(mktemp -d)/x"), and output that names no path ($(date +%s), $(whoami))
@@ -171,7 +171,7 @@ final class WriteRules {
         // AGENTS$(date +).md is AGENTS.md when the command prints nothing: the name is read without the output as well
         for (String t : List.copyOf(targets)) if (NO_PATH.matcher(t).find()) targets.add(NO_PATH.matcher(t).replaceAll(""));
         for (String folder : w.blind()) {
-            if (holdsGuardrails(folder)) {
+            if (guardrails(folder, Reach.TREE)) {
                 return Decision.deny("`" + SafeOut.oneLine(folder) + "` holds guardrail or state files, and the guard cannot see the names of the files this copy puts there. Name each file.");
             }
         }
@@ -233,25 +233,21 @@ final class WriteRules {
         return null;
     }
 
-    // The repository's root, a guardrail folder, or a folder with one below it (.github holds .github/workflows).
-    private boolean holdsGuardrails(String folder) {
-        for (String rel : g.files.writeTargets(ShellRules.expandHome(folder))) {
-            if (rel.startsWith("..")) continue;
-            String r = rel.equals(".") ? "" : rel.replaceAll("/+$", "");
-            if (r.isEmpty() || g.files.isProtected(r) || g.cfg.list("paths.protected").stream().anyMatch(glob -> Glob.normalize(glob).startsWith(r + "/"))) return true;
-        }
-        return false;
-    }
+    // A file created directly in the folder can also match a wildcard. A tree operation
+    // includes folders with protected descendants, such as .github holding .github/workflows.
+    private enum Reach { DIRECT, TREE }
 
-    // A file made right in the folder can be a guardrail file: the root, a guardrail folder, or a folder a protected path names a file in.
-    private boolean guardrailFileIn(String folder) {
+    private boolean guardrails(String folder, Reach reach) {
+        boolean direct = reach == Reach.DIRECT;
         for (String rel : g.files.writeTargets(ShellRules.expandHome(folder))) {
             if (rel.startsWith("..")) continue;
             String r = rel.equals(".") ? "" : rel.replaceAll("/+$", "");
-            if (r.isEmpty() || g.files.isProtected(r) || g.files.isProtected(r + "/x")) return true;
+            if (r.isEmpty() || g.files.isProtected(r) || direct && g.files.isProtected(r + "/x")) return true;
+            String prefix = r + "/";
             for (String glob : g.cfg.list("paths.protected")) {
                 String n = Glob.normalize(glob);
-                if (n.startsWith("*") || n.startsWith(r + "/") && n.indexOf('/', r.length() + 1) < 0) return true;
+                if (direct && n.startsWith("*")) return true;
+                if (n.startsWith(prefix) && (!direct || n.indexOf('/', prefix.length()) < 0)) return true;
             }
         }
         return false;

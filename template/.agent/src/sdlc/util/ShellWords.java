@@ -1,6 +1,7 @@
 package sdlc.util;
 
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -8,11 +9,13 @@ import java.util.regex.Pattern;
 public final class ShellWords {
     private ShellWords() {}
 
+    private static final Pattern PLAIN = Pattern.compile("[A-Za-z0-9_./:=@%+,-]+");
+
     public static String join(List<String> argv) {
         StringBuilder sb = new StringBuilder();
         for (String a : argv) {
             if (sb.length() > 0) sb.append(' ');
-            sb.append(a.matches("[A-Za-z0-9_./:=@%+,-]+") ? a : "'" + a.replace("'", "'\\''") + "'");
+            sb.append(PLAIN.matcher(a).matches() ? a : "'" + a.replace("'", "'\\''") + "'");
         }
         return sb.toString();
     }
@@ -41,6 +44,7 @@ public final class ShellWords {
         boolean[] input = {false}; // the next word is the file of an input redirect
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
+            int arrayEnd;
             if (c == '$' && i + 1 < line.length() && line.charAt(i + 1) == '\'') {
                 i = ansiC(line, i + 2, w); // $'...': the shell decodes \x2e, \056, ... before running the command
                 inWord = true;
@@ -73,36 +77,29 @@ public final class ShellWords {
             } else if (c == '\\' && i + 1 < line.length() && (posix || " \t\"'\\$`;&|()<>\n".indexOf(line.charAt(i + 1)) >= 0)) {
                 w.append(line.charAt(++i));
                 inWord = true;
-            } else if (c == '(' && inWord && ARRAY_START.matcher(w).matches() && arrayEnd(line, i) > 0) {
+            } else if (c == '(' && inWord && ARRAY_START.matcher(w).matches() && (arrayEnd = closing(line, i)) > 0) {
                 // files=(a b), failed+=("$t"): an array's values are data of the assignment, no commands. The word keeps them:
                 // plain values with one blank between them, any other text as typed.
-                int end = arrayEnd(line, i);
-                String values = line.substring(i + 1, end);
+                String values = line.substring(i + 1, arrayEnd);
                 // ("src/a.ts" 'src/b.ts'): quotes around a plain word change nothing in it
-                if (QUOTED_VALUES.matcher(values).matches()) values = values.replaceAll("[\"']", "");
-                w.append('(').append(PLAIN_VALUES.matcher(values).matches() ? values.strip().replaceAll("\\s+", " ") : values).append(')');
-                i = end;
+                if (QUOTED_VALUES.matcher(values).matches()) values = values.replace("\"", "").replace("'", "");
+                w.append('(').append(PLAIN_VALUES.matcher(values).matches() ? SPACE.matcher(values.strip()).replaceAll(" ") : values).append(')');
+                i = arrayEnd;
             } else if (c == ';' || c == '|' || c == '&' || c == '\n' || c == '(' || c == ')') {
+                flush(words, w, inWord, input);
+                inWord = false;
                 if (c == '&' && i + 1 < line.length() && line.charAt(i + 1) == '>') {
-                    flush(words, w, inWord, input);
-                    inWord = false;
                     words.add("&>");
                     i++;
                     if (i + 1 < line.length() && (line.charAt(i + 1) == '|' || line.charAt(i + 1) == '!')) i++; // zsh's &>| and &>! write as &> does
                     continue;
                 }
-                flush(words, w, inWord, input);
-                inWord = false;
                 input[0] = false;
                 if (!words.isEmpty()) out.add(words);
                 words = new ArrayList<>();
             } else if (c == '>' || c == '<') {
-                String digit = inWord && w.toString().matches("[0-9]") ? w.toString() : "";
-                if (!digit.isEmpty()) {
-                    w.setLength(0);
-                    inWord = false;
-                }
-                flush(words, w, inWord, input);
+                String digit = inWord && w.length() == 1 && w.charAt(0) >= '0' && w.charAt(0) <= '9' ? w.toString() : "";
+                flush(words, w, inWord && digit.isEmpty(), input);
                 inWord = false;
                 String op = digit + c;
                 if (i + 1 < line.length() && line.charAt(i + 1) == c) {
@@ -119,7 +116,7 @@ public final class ShellWords {
                     int end = to;
                     while (end < line.length() && !Character.isWhitespace(line.charAt(end)) && ";&|()<>".indexOf(line.charAt(end)) < 0) end++;
                     // 2>&1, >&2 and >&- copy or close a descriptor. >& FILE sends both outputs to the file: a write like > FILE.
-                    if (c == '<' || end == to || line.substring(to, end).matches("[0-9]+-?|-")) {
+                    if (c == '<' || end == to || DESCRIPTOR.matcher(line).region(to, end).matches()) {
                         while (i + 1 < line.length() && Character.isDigit(line.charAt(i + 1))) i++;
                         continue;
                     }
@@ -152,22 +149,23 @@ public final class ShellWords {
         if (m.find()) w.replace(m.start(), w.length(), "${" + m.group(1) + "}");
     }
 
+    private static final Pattern SPACE = Pattern.compile("\\s+"), DESCRIPTOR = Pattern.compile("[0-9]+-?|-");
     private static final Pattern ARRAY_START = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*\\+?=");
     private static final Pattern QUOTED_VALUES = Pattern.compile("\\s*(?:(?:\"[A-Za-z0-9_./@%+,:=-]+\"|'[A-Za-z0-9_./@%+,:=-]+'|[A-Za-z0-9_./@%+,:=*?-]+)\\s*)*");
     private static final Pattern PLAIN_VALUES = Pattern.compile("[A-Za-z0-9_./@%+,:=*?\\s-]*");
 
-    // The index of the ) that closes the ( at open, quotes and inner brackets counted; -1 where none closes it.
     /** The ) that closes the ( at open, with quotes and brackets inside counted; -1 with none. */
     public static int closing(String line, int open) {
-        return arrayEnd(line, open);
+        return closing(line, open, true);
     }
 
-    private static int arrayEnd(String line, int open) {
+    // Substitutions also count parentheses in quotes. Array assignments skip over quoted text.
+    private static int closing(String line, int open, boolean quotes) {
         int depth = 0;
         for (int i = open; i < line.length(); i++) {
             char c = line.charAt(i);
-            if (c == '\\') i++;
-            else if (c == '\'' || c == '"') {
+            if (quotes && c == '\\') i++;
+            else if (quotes && (c == '\'' || c == '"')) {
                 int close = i + 1;
                 while (close < line.length() && line.charAt(close) != c) close += c == '"' && line.charAt(close) == '\\' ? 2 : 1;
                 i = close;
@@ -206,13 +204,13 @@ public final class ShellWords {
                 i = k - 1;
             } else if (e == 'x' && k < s.length() && s.charAt(k) == '{') { // \x{HEX}: every hex digit, cut to one byte; the } is optional, no digit is a NUL
                 int v = 0;
-                for (k++; k < s.length() && hex(s.charAt(k)) >= 0; k++) v = (v << 4 | hex(s.charAt(k))) & 0xff;
+                for (k++; k < s.length() && HexFormat.isHexDigit(s.charAt(k)); k++) v = (v << 4 | HexFormat.fromHexDigit(s.charAt(k))) & 0xff;
                 if (k < s.length() && s.charAt(k) == '}') k++;
                 out.write(v);
                 i = k - 1;
             } else if (e == 'x' || e == 'u' || e == 'U') {
                 int max = e == 'x' ? 2 : e == 'u' ? 4 : 8;
-                while (k < s.length() && k < i + 1 + max && hex(s.charAt(k)) >= 0) k++;
+                while (k < s.length() && k < i + 1 + max && HexFormat.isHexDigit(s.charAt(k))) k++;
                 if (k == i + 1) {
                     out.write('\\');
                     out.write(e);
@@ -242,11 +240,6 @@ public final class ShellWords {
         while (nul < bytes.length && bytes[nul] != 0) nul++;
         w.append(GitQuote.name(java.util.Arrays.copyOf(bytes, nul)));
         return end;
-    }
-
-    // An ASCII hex digit, as bash's ISXDIGIT: Character.digit would also take other scripts' digits
-    private static int hex(char c) {
-        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
     }
 
     public static List<String> braces(String word) {
@@ -318,30 +311,38 @@ public final class ShellWords {
 
     private static final Pattern LITERAL_HEREDOC = Pattern.compile("<<-?[ \\t]*(?:'([^'\\n]+)'|\"([^\"\\n]+)\"|\\\\(\\w+))");
 
+    // Both delimiter patterns capture the end word in exactly one group. Return the newline
+    // following the terminator (or EOF), leaving it in the command text.
+    private static int heredocEnd(String line, int eol, Matcher delimiter) {
+        int group = 1;
+        while (delimiter.start(group) < 0) group++;
+        String word = delimiter.group(group);
+        if (!word.equals(word.strip())) return -1;
+        while (eol >= 0 && eol < line.length()) {
+            int start = eol + 1;
+            eol = line.indexOf('\n', start);
+            int end = eol < 0 ? line.length() : eol;
+            while (start < end && Character.isWhitespace(line.charAt(start))) start++;
+            if (!line.startsWith(word, start)) continue;
+            int rest = start + word.length();
+            while (rest < end && Character.isWhitespace(line.charAt(rest))) rest++;
+            if (rest == end) return end;
+        }
+        return -1;
+    }
+
     public static String stripLiteralHeredocs(String line) {
-        StringBuilder sb = new StringBuilder();
+        if (!line.contains("<<")) return line;
+        StringBuilder out = new StringBuilder();
         Matcher m = LITERAL_HEREDOC.matcher(line);
         int pos = 0;
         while (pos < line.length() && m.find(pos)) {
-            String word = m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3);
-            int bodyStart = line.indexOf('\n', m.end());
-            if (bodyStart < 0) break;
-            int k = bodyStart + 1, after = -1;
-            while (k <= line.length()) {
-                int e = line.indexOf('\n', k);
-                String l = line.substring(k, e < 0 ? line.length() : e);
-                if (l.strip().equals(word)) {
-                    after = e < 0 ? line.length() : e;
-                    break;
-                }
-                if (e < 0) break;
-                k = e + 1;
-            }
+            int eol = line.indexOf('\n', m.end()), after = heredocEnd(line, eol, m);
             if (after < 0) break;
-            sb.append(line, pos, bodyStart);
+            out.append(line, pos, eol);
             pos = after;
         }
-        return sb.append(line.substring(Math.min(pos, line.length()))).toString();
+        return pos == 0 ? line : out.append(line, pos, line.length()).toString();
     }
 
     // A file written from a heredoc: cat > FILE <<WORD, the lines up to WORD being the file's text. bash never runs that text, so the
@@ -359,7 +360,7 @@ public final class ShellWords {
     private static final Pattern END_WORD = Pattern.compile("-?[ \\t]*(?:'([^'\\n]+)'|\"([^\"\\\\$`\\n]+)\"|\\\\(\\w+)|(\\w+))(?=[ \\t\\n>]|$)");
 
     // a cat of the line's own making (a function, an alias, another PATH) may run what it reads
-    private static final Pattern OWN_CAT = Pattern.compile("\\bcat\\s*\\(|\\bfunction\\s+cat\\b|\\balias\\b|\\bPATH\\b|\\bhash\\b|\\benable\\b");
+    private static final Pattern OWN_CAT = Pattern.compile("\\b(?:cat\\s*\\(|function\\s+cat\\b|(?:alias|PATH|hash|enable)\\b)");
 
     public static String withoutFileText(String line, boolean literalOnly) {
         if (line.indexOf("<<") < 0 || OWN_CAT.matcher(line).find()) return line;
@@ -390,17 +391,12 @@ public final class ShellWords {
                 int eol = line.indexOf('\n', i);
                 if (!word.lookingAt() || eol < 0) break;
                 boolean literal = word.group(4) == null;
-                String end = word.group(1) != null ? word.group(1) : word.group(2) != null ? word.group(2) : word.group(3) != null ? word.group(3) : word.group(4);
-                Matcher before = CAT_BEFORE.matcher(line.substring(start, i)), after = CAT_AFTER.matcher(line.substring(word.end(), eol));
-                int last = -1; // the line break before the end line
-                for (int k = eol; k >= 0 && k < line.length() && last < 0; k = line.indexOf('\n', k + 1)) {
-                    int e = line.indexOf('\n', k + 1);
-                    if (line.substring(k + 1, e < 0 ? line.length() : e).strip().equals(end)) last = k;
-                }
+                String prefix = line.substring(start, i), suffix = line.substring(word.end(), eol);
+                Matcher before = CAT_BEFORE.matcher(prefix), after = CAT_AFTER.matcher(suffix);
                 boolean file = before.matches() && after.matches() && (before.group(1) == null) != (after.group(1) == null);
-                boolean message = COMMIT_BEFORE.matcher(line.substring(start, i)).matches() && line.substring(word.end(), eol).isBlank();
-                if (!file && !message || last < 0) break;
-                int endOfEnd = line.indexOf('\n', last + 1) < 0 ? line.length() : line.indexOf('\n', last + 1);
+                if (!file && !(COMMIT_BEFORE.matcher(prefix).matches() && suffix.isBlank())) break;
+                int endOfEnd = heredocEnd(line, eol, word);
+                if (endOfEnd < 0) break;
                 if (literal || !literalOnly) {
                     out.append(line, copied, eol);
                     copied = endOfEnd;
@@ -409,11 +405,12 @@ public final class ShellWords {
                 start = endOfEnd;
             }
         }
-        return out.append(line.substring(Math.min(copied, line.length()))).toString();
+        return copied == 0 ? line : out.append(line, copied, line.length()).toString();
     }
 
     public static List<String> liveSubstitutions(String line) {
         List<String> out = new ArrayList<>();
+        if (!line.contains("$(") && line.indexOf('`') < 0) return out;
         String s = stripLiteralHeredocs(line);
         boolean dq = false;
         for (int i = 0; i < s.length(); i++) {
@@ -431,35 +428,30 @@ public final class ShellWords {
                 while (end < s.length() && s.charAt(end) != '`') end += s.charAt(end) == '\\' ? 2 : 1;
                 out.add(s.substring(i + 1, Math.min(end, s.length())));
                 i = end;
-            } else if (c == '$' && i + 1 < s.length() && s.charAt(i + 1) == '(') {
-                int depth = 1, j = i + 2;
-                while (j < s.length() && depth > 0) {
-                    if (s.charAt(j) == '(') depth++;
-                    if (s.charAt(j) == ')') depth--;
-                    j++;
-                }
-                out.add(s.substring(i + 2, Math.max(i + 2, depth == 0 ? j - 1 : j)));
-                i = j - 1;
+            } else if (c == '$' && s.startsWith("$(", i)) {
+                int end = closing(s, i + 1, false);
+                if (end < 0) end = s.length();
+                out.add(s.substring(i + 2, end));
+                i = end;
             }
         }
         return out;
     }
 
+    private static final Pattern BACKTICKS = Pattern.compile("`([^`]*)`");
+
     public static List<String> substitutions(String line) {
         List<String> out = new ArrayList<>();
-        Matcher back = Pattern.compile("`([^`]*)`").matcher(line);
-        while (back.find()) out.add(back.group(1));
-        int i = line.indexOf("$(");
-        while (i >= 0) {
-            int depth = 1;
-            int j = i + 2;
-            while (j < line.length() && depth > 0) {
-                if (line.charAt(j) == '(') depth++;
-                if (line.charAt(j) == ')') depth--;
-                j++;
-            }
-            out.add(line.substring(i + 2, Math.max(i + 2, j - 1)));
-            i = line.indexOf("$(", j);
+        if (line.indexOf('`') >= 0) {
+            Matcher back = BACKTICKS.matcher(line);
+            while (back.find()) out.add(back.group(1));
+        }
+        for (int i = line.indexOf("$("); i >= 0; i = line.indexOf("$(", i + 1)) {
+            int end = closing(line, i + 1, false);
+            // Unlike the live view above, an unfinished substitution here omits the final character.
+            if (end < 0) end = Math.max(i + 2, line.length() - 1);
+            out.add(line.substring(i + 2, end));
+            i = end;
         }
         return out;
     }
