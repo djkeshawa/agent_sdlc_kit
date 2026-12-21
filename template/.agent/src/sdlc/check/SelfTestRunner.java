@@ -10,7 +10,7 @@ import java.util.Map;
 
 import sdlc.check.JUnitXml.Status;
 
-final class SelfTestRunner implements Runner {
+final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
     private final Map<Path, Integer> calls = new java.util.HashMap<>();
     private final Map<String, Integer> singles = new java.util.HashMap<>();
     private final Map<String, String> suites = new java.util.HashMap<>();
@@ -245,11 +245,6 @@ final class SelfTestRunner implements Runner {
     // The runs and the measuring runs of this runner, in their order, each with the files it was given.
     static final java.util.Queue<String> events = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
-    @Override
-    public boolean measuresLines() {
-        return true;
-    }
-
     // A stand-in for the JaCoCo run: the module's lines.xml is the report; lines.how plants what a real run can meet.
     @Override
     public String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {
@@ -306,11 +301,6 @@ final class SelfTestRunner implements Runner {
     }
 
     @Override
-    public boolean runsAlone() {
-        return true;
-    }
-
-    @Override
     public Alone alone(String file, JUnitXml.Case c) {
         return Runners.javaAlone(suites.getOrDefault(file, file), c);
     }
@@ -341,25 +331,13 @@ final class SelfTestRunner implements Runner {
     }
 
     private static String method(String shown) {
-        String name = shown.contains("::") ? shown.substring(shown.indexOf("::") + 2) : shown;
-        int cut = name.length();
-        for (char x : new char[] {'(', '['}) if (name.indexOf(x) >= 0) cut = Math.min(cut, name.indexOf(x));
-        return name.substring(0, cut);
-    }
-
-    @Override
-    public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
-        return run(checkout, files, List.of(), timeoutSeconds, null);
-    }
-
-    @Override
-    public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds) {
-        return run(checkout, files, beside, timeoutSeconds, null);
+        int prefix = shown.indexOf("::");
+        return Runners.method(prefix < 0 ? shown : shown.substring(prefix + 2));
     }
 
     private static final java.util.Set<String> HANGS = java.util.Set.of("hang-unless", "hang-once-unless", "hang-later-unless");
 
-    private Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds, String filter) {
+    @Override public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds, String filter) {
         events.add("run " + String.join(" ", files));
         Map<String, FileRun> out = ran(checkout, files, timeoutSeconds, filter);
         Map<String, List<JUnitXml.Case>> given = new LinkedHashMap<>();

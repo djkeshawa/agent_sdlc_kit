@@ -251,10 +251,10 @@ public final class Runners {
         return new Runner.Alone(suite + between + method, null);
     }
 
-    private static String method(String name) {
-        int cut = name.length();
-        for (char x : new char[] {'(', '['}) if (name.indexOf(x) >= 0) cut = Math.min(cut, name.indexOf(x));
-        return name.substring(0, cut);
+    static String method(String name) {
+        int paren = name.indexOf('('), bracket = name.indexOf('[');
+        int end = paren < 0 ? bracket : bracket < 0 ? paren : Math.min(paren, bracket);
+        return end < 0 ? name : name.substring(0, end);
     }
 
     private static final Pattern JVM_TEST_CLASS = Pattern.compile("(Test.*|.*Test|.*Tests|.*TestCase)\\.java");
@@ -335,7 +335,7 @@ public final class Runners {
     }
 
     // Every JVM run owns its report directory. Check it before and after the build, even for one method.
-    private abstract static sealed class Jvm implements Runner {
+    private abstract static sealed class Jvm implements Runner.Filtered {
         private final boolean gradle = this instanceof Gradle;
         private final String tool, results, missing;
         private final List<String> built;
@@ -369,10 +369,6 @@ public final class Runners {
             }
         }
 
-        @Override public boolean runsAlone() {
-            return true;
-        }
-
         @Override public Alone alone(String file, Case c) {
             return javaAlone(jvmClass(file), c, tool, gradle ? "." : "#");
         }
@@ -382,15 +378,7 @@ public final class Runners {
             return one == null ? FileRun.failed("gave no result") : one;
         }
 
-        @Override public Map<String, FileRun> run(Path checkout, List<String> files, int timeout) {
-            return run(checkout, files, List.of(), timeout, null);
-        }
-
-        @Override public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeout) {
-            return run(checkout, files, beside, timeout, null);
-        }
-
-        private Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeout, String filter) {
+        @Override public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeout, String filter) {
             Map<String, FileRun> out = new LinkedHashMap<>();
             Map<String, List<String>> groups = group(files, f -> module(checkout, f), f -> out.put(f, FileRun.failed(missing)));
             for (var entry : groups.entrySet()) {
@@ -485,7 +473,7 @@ public final class Runners {
         }
     }
 
-    static final class Maven extends Jvm {
+    static final class Maven extends Jvm implements Runner.Inherited, Runner.Coverage {
         private final Set<Path> successfulPathProbes = java.util.concurrent.ConcurrentHashMap.newKeySet();
         private static final Pattern DOES_NOT_COMPILE = Pattern.compile("COMPILATION ERROR|Compilation failure");
 
@@ -1301,11 +1289,6 @@ public final class Runners {
         private static final Pattern SKIP_FLAG = Pattern.compile("-D(skipTests|maven\\.test\\.skip)(=true)?(?=\\s|$)");
         private static final Pattern SKIP_POM = Pattern.compile("<(skipTests|maven\\.test\\.skip)>\\s*true\\s*</");
         private static final Pattern PROFILES = Pattern.compile("(?s)<profiles>.*?</profiles>");
-
-        @Override
-        public boolean measuresLines() {
-            return true;
-        }
 
         @Override
         public String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {

@@ -70,7 +70,7 @@ public final class Lines {
     // What one added or edited file of the change is to the measurement: every file ends in exactly one of these.
     enum Sort { MEASURED, NOT_MEASURED, OLD_LINE, TEST, NOT_CODE }
 
-    record Place(Sort sort, String module, String why, Runner runner) {}
+    record Place(Sort sort, String module, String why, Runner.Coverage runner) {}
 
     record Diff(Map<String, List<int[]>> lines, Set<String> binary) {}
 
@@ -104,8 +104,8 @@ public final class Lines {
         String module = mainModule(checkout, path);
         if (module != null) return new Place(Sort.MEASURED, module, null, null);
         Runner owner = Runners.owner(runners, checkout, path);
-        if (owner != null) return new Place(Sort.TEST, owner.measuresLines() ? pomModule(checkout, path) : null, null, owner);
-        if (runners.stream().anyMatch(r -> r.support(path)) || Integrity.testNamed(path)) return new Place(Sort.TEST, null, null, null);
+        if (owner instanceof Runner.Coverage coverage) return new Place(Sort.TEST, pomModule(checkout, path), null, coverage);
+        if (owner != null || runners.stream().anyMatch(r -> r.support(path)) || Integrity.testNamed(path)) return new Place(Sort.TEST, null, null, null);
         if (!CODE.matcher(path).matches()) return new Place(Sort.NOT_CODE, null, null, null);
         String build = Runners.nearest(checkout, path, d -> Runners.mavenBuild(d) || Runners.gradleBuild(d));
         if (build != null && !Runners.mavenBuild(checkout.resolve(build))) return new Place(Sort.NOT_MEASURED, null, GRADLE, null);
@@ -116,7 +116,7 @@ public final class Lines {
     private static Outcome lines(Change change, List<Runner> runners, Path checkout, int timeoutSeconds) {
         Outcome o = new Outcome();
         Map<String, List<String>> mains = new LinkedHashMap<>(), tests = new LinkedHashMap<>(), others = new LinkedHashMap<>();
-        Map<String, Runner> testRunner = new LinkedHashMap<>();
+        Map<String, Runner.Coverage> testRunner = new LinkedHashMap<>();
         for (String path : placed(change.files)) {
             Place p = place(checkout, runners, path);
             switch (p.sort()) {
@@ -364,7 +364,7 @@ public final class Lines {
         }
     }
 
-    private static void measureModule(Change change, String module, List<String> files, Map<String, List<int[]>> changed, Runner runner, List<String> tests, Path checkout, int timeout,
+    private static void measureModule(Change change, String module, List<String> files, Map<String, List<int[]>> changed, Runner.Coverage runner, List<String> tests, Path checkout, int timeout,
             Outcome o) {
         if (files.isEmpty()) return;
         Path report = checkout.resolve(module).resolve(REPORT);

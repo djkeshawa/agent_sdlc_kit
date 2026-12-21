@@ -21,26 +21,30 @@ interface Runner {
     default void forgetBuilt(Path checkout, List<String> files) {
     }
 
-    // Whether the file's class may be abstract by what is compiled in the checkout now, whoever wrote it: only then does the check build to know.
-    default boolean mayBeAbstract(Path checkout, String file) {
-        return false;
+    // A runner that can select a single reported case. A filter applies to one file only.
+    interface Filtered extends Runner {
+        Alone alone(String file, JUnitXml.Case c);
+        FileRun runAlone(Path checkout, String file, String filter, int timeoutSeconds);
+
+        // The files beside the selected files are not named to the build. Keep their nested classes' results too.
+        Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds, String filter);
+
+        @Override default Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
+            return run(checkout, files, List.of(), timeoutSeconds, null);
+        }
     }
 
-    // Whether a class file the checkout holds now, whoever wrote it, says the file's class is abstract: only to name the file in a line.
-    default boolean knownAbstract(Path checkout, String file) {
-        return false;
+    // An existing class file can suggest an abstract class. Discovery only trusts a fresh build.
+    interface Inherited extends Filtered {
+        boolean mayBeAbstract(Path checkout, String file);
+        boolean knownAbstract(Path checkout, String file);
+        // Discover concrete subclasses from clean test output only, excluding the files set apart.
+        Map<String, Heirs> abstracts(Path checkout, List<String> files, java.util.Set<String> apart, int timeoutSeconds);
     }
 
-    // Builds the test classes of the files' modules from nothing in the checkout, and reads only what that build wrote: for each file whose class is
-    // abstract (not an interface), the test files that extend it, but for those set apart, or why none is run; for a file whose class cannot be
-    // told abstract or not (its module did not build, say), why. Only a file whose class is not abstract, or is an interface, is not in the answer.
-    default Map<String, Heirs> abstracts(Path checkout, List<String> files, java.util.Set<String> apart, int timeoutSeconds) {
-        return Map.of();
-    }
-
-    // As run, and besides, for each file beside them, the cases its nested classes reported in that run; those files are not named to the runner.
-    default Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeoutSeconds) {
-        return run(checkout, files, timeoutSeconds);
+    interface Coverage extends Runner {
+        // A JaCoCo run leaves its report at Lines.REPORT in the module. Return null, or why it did not.
+        String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session);
     }
 
     // A test file that extends an abstract file: the suite its cases are reported under, the files of the classes above it as far as they were
@@ -84,28 +88,6 @@ interface Runner {
         static Heirs unknown(String why) {
             return new Heirs(Map.of(), why, List.of(), false, null);
         }
-    }
-
-    default boolean measuresLines() {
-        return false;
-    }
-
-    // One run of the module's test files with JaCoCo, which leaves its report at Lines.REPORT in the module: null, or why it did not.
-    default String coverage(Path checkout, String module, List<String> files, int timeoutSeconds, String session) {
-        return "this runner does not measure lines";
-    }
-
-    default boolean runsAlone() {
-        return false;
-    }
-
-    // How one reported case of a file is run alone: a filter for the runner, or why it cannot be.
-    default Alone alone(String file, JUnitXml.Case c) {
-        throw new UnsupportedOperationException("this runner runs no test alone");
-    }
-
-    default FileRun runAlone(Path checkout, String file, String filter, int timeoutSeconds) {
-        throw new UnsupportedOperationException("this runner runs no test alone");
     }
 
     record Alone(String filter, String why) {}

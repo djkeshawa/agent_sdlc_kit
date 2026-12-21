@@ -238,7 +238,9 @@ final class Witness {
         if (limits.failing() || verdicts.stream().anyMatch(v -> FAILING.contains(v.kind()))) {
             step("skip");
             List<String> idle = new ArrayList<>();
-            for (Map.Entry<Runner, List<String>> e : owned.entrySet()) for (String f : e.getValue()) if (e.getKey().knownAbstract(head.dir, f)) idle.add(f);
+            for (var e : owned.entrySet()) if (e.getKey() instanceof Runner.Inherited runner) {
+                for (String f : e.getValue()) if (runner.knownAbstract(head.dir, f)) idle.add(f);
+            }
             return new Result(verdicts, unsupported, runs, after, Map.of(), idle.isEmpty() ? List.of() : List.of("the test files that extend the abstract class of "
                     + shortList(idle) + ": not run, as the check already fails on the files of the change"));
         }
@@ -318,10 +320,11 @@ final class Witness {
     // extend it. Those test files the change does not touch are judged in addition, as edited test files, by the rules and the code of the files of
     // the change, in runs of their own that name only them. It adds verdicts and changes one line: where the abstract file's only line is that it
     // reports no tests, that line names the files that run its tests, or says why none does. A class the change makes abstract is left as it was.
-    private static List<Verdict> extended(Change change, Runner runner, List<String> files, Set<String> edited, Map<String, Integrity.Move> moved, Sides sides, int runs,
+    private static List<Verdict> extended(Change change, Runner owner, List<String> files, Set<String> edited, Map<String, Integrity.Move> moved, Sides sides, int runs,
             int timeout, Limits limits, List<Verdict> verdicts, Map<String, String> via, List<String> notJudged) {
         Scratch head = sides.head();
         step("pre-filter");
+        if (!(owner instanceof Runner.Inherited runner)) return verdicts;
         List<String> maybe = files.stream().filter(f -> runner.mayBeAbstract(head.dir, f)).toList();
         if (maybe.isEmpty()) return verdicts;
         Set<String> apart = new LinkedHashSet<>();
@@ -472,7 +475,7 @@ final class Witness {
     // Pass B could not start in time: where an abstract file's only line is that it reports no tests, that line says so; and a line under Not checked.
     // Every file that may be abstract gets a line: its own, where its only line is that it reports no tests, else one under Not checked. A class file
     // that says the class is abstract names it in the line of before; discovery may have removed it (the Maven runner), so it is not needed.
-    private static List<Verdict> late(Runner runner, Scratch head, List<String> maybe, List<Verdict> verdicts, String why, List<String> notJudged) {
+    private static List<Verdict> late(Runner.Inherited runner, Scratch head, List<String> maybe, List<Verdict> verdicts, String why, List<String> notJudged) {
         step("late");
         String as = why.substring(why.indexOf(": ") + 2);
         List<String> known = maybe.stream().filter(f -> runner.knownAbstract(head.dir, f)).toList();
@@ -508,7 +511,7 @@ final class Witness {
     // the names of the cases of their nested classes, and, before the first run of the files as they were on the code after the change, lays the
     // files of the change above them as they were.
     private static final class Beside implements Runner {
-        private final Runner runner;
+        private final Runner.Inherited runner;
         private final List<String> abstracts, laid;
         private final Change change;
         private final Sides sides;
@@ -516,7 +519,7 @@ final class Witness {
         final Map<String, Set<String>> nested = new java.util.TreeMap<>();
         private boolean asWas;
 
-        Beside(Runner runner, List<String> abstracts, Change change, Sides sides, List<String> laid) {
+        Beside(Runner.Inherited runner, List<String> abstracts, Change change, Sides sides, List<String> laid) {
             this.runner = runner;
             this.abstracts = abstracts;
             this.change = change;
@@ -564,7 +567,7 @@ final class Witness {
                     return out;
                 }
             }
-            Map<String, FileRun> ran = runner.run(checkout, files, abstracts, timeoutSeconds);
+            Map<String, FileRun> ran = runner.run(checkout, files, abstracts, timeoutSeconds, null);
             for (String f : files) out.put(f, ran.get(f));
             for (String a : abstracts) {
                 FileRun r = ran.get(a);
@@ -750,10 +753,10 @@ final class Witness {
         Map<String, FileRun> after = first.after();
         Map<String, FileRun> before = new LinkedHashMap<>(first.before());
         Map<String, FileRun> timedOut = new LinkedHashMap<>();
-        for (String f : files) {
+        if (runner instanceof Runner.Filtered filtered) for (String f : files) {
             FileRun b = before.get(f), a = after.get(f);
-            if (b == null || b.timedOut() == 0 || !gave(a) || a.cases().isEmpty() || !runner.runsAlone()) continue;
-            FileRun n = narrowed(runner, f, a, a, b, head, base, timeout, budget);
+            if (b == null || b.timedOut() == 0 || !gave(a) || a.cases().isEmpty()) continue;
+            FileRun n = narrowed(filtered, f, a, a, b, head, base, timeout, budget);
             if (n == b) continue;
             timedOut.put(f, b);
             before.put(f, n);
@@ -841,7 +844,9 @@ final class Witness {
                     if (!together.isEmpty()) b.putAll(run(runner, base.dir, together, timeout));
                 }
                 // before the runs of a file alone, which put the other test files of the change back as the base has them
-                for (String f : sensitive) if (timedOut.containsKey(f)) b.put(f, narrowed(runner, f, now.get(f), after.get(f), timedOut.get(f), head, base, timeout, budget));
+                if (runner instanceof Runner.Filtered filtered) for (String f : sensitive) {
+                    if (timedOut.containsKey(f)) b.put(f, narrowed(filtered, f, now.get(f), after.get(f), timedOut.get(f), head, base, timeout, budget));
+                }
                 for (String f : sensitive) if (alone.contains(f)) b.put(f, runAlone(sides, runner, files, f, base, timeout));
                 seen.saw(Side.BEFORE, sensitive, b);
             }
@@ -1333,7 +1338,7 @@ final class Witness {
     // The run before the change of a file that did not end, made again of single runs: each method of the cases the file reports after the change, run
     // alone after the change and then before it. A case gets its result before the change only where both single runs ended with a report of it and it
     // gave alone after the change what it gave with its file; every other case is a case with no result, its message saying what was seen.
-    private static FileRun narrowed(Runner runner, String f, FileRun with, FileRun first, FileRun timedOut, Scratch head, Scratch base, int timeout, Budget budget) {
+    private static FileRun narrowed(Runner.Filtered runner, String f, FileRun with, FileRun first, FileRun timedOut, Scratch head, Scratch base, int timeout, Budget budget) {
         try {
             String was = "before the change the file " + timedOut.problem();
             List<JUnitXml.Case> keys = gave(with) ? with.cases() : first.cases();
@@ -1361,7 +1366,7 @@ final class Witness {
         }
     }
 
-    private static void single(Runner runner, String f, String filter, List<JUnitXml.Case> group, FileRun with, Scratch head, Scratch base, int timeout, Budget budget,
+    private static void single(Runner.Filtered runner, String f, String filter, List<JUnitXml.Case> group, FileRun with, Scratch head, Scratch base, int timeout, Budget budget,
             Map<String, String> why, Map<String, JUnitXml.Case> got) {
         if (budget.seconds() < 1) {
             for (JUnitXml.Case c : group) why.put(c.key(), USED_UP);
