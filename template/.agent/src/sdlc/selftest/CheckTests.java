@@ -823,6 +823,17 @@ final class CheckTests {
         Files.delete(repo.resolve("tests/jvm/a/CalcTest.java"));
         write(repo, "tests/jvm/b/CalcTest.java", CALC.replace("package a;", "package b;").replace("import real.Calc;", "import real.Calc;\nimport real.Extra;"));
         commit(repo, "a test class moved, its imports changed");
+        String[] ids = Proc.run(repo, "git", "rev-parse", "HEAD", "HEAD^1", "HEAD^{tree}").out().strip().split("\\R");
+        commands.clear();
+        sdlc.check.Change last;
+        Proc.watch(commands::add);
+        try {
+            last = sdlc.check.Change.ofCommit(ids[0]);
+        } finally {
+            Proc.watch(null);
+        }
+        check("check: a history walk reads the first parent and tree together",
+                last.base.equals(ids[1]) && last.head.equals(ids[2]) && commands.stream().filter(cmd -> cmd.contains("rev-parse")).count() <= 1);
         String history = report(Map.of("selftest-runner", "true", "runs", "1", "since", "1d"));
         check("check: --since says of a commit that moves a test file that it moved, and the text check's note of its imports",
                 history.contains("a test class moved, its imports changed\n    tests: only tests that were already there, passing on both sides\n"

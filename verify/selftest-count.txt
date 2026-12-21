@@ -97,4 +97,5 @@
 # Then 2 for reusing the raw diff in proof and coverage.
 # Then 2 for filtering paths by suffix and required literals.
 # Then 1 for the per-commit inherited test count.
-5661
+# Then 1 for reading a commit's parent and tree together.
+5662

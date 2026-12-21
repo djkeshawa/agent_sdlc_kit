@@ -66,12 +66,18 @@ public final class Change {
     }
 
     public static Change ofCommit(String commit) {
+        // For a history walk, read both ids at once. At a root or shallow boundary
+        // --revs-only omits the absent first parent. Resolve refs and oversized replies separately.
+        if (HostFiles.sha(commit)) {
+            Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--revs-only", commit + "^{commit}^{tree}", commit + "^1^{commit}");
+            String[] ids = p.out().strip().split("\\R");
+            if (p.ok() && HostFiles.sha(ids[0])) return new Change(ids.length == 1 ? emptyTree() : ids[1], "its parent", ids[0]);
+        }
         String sha = rev(commit);
         if (sha.isEmpty()) throw new UsageException(commit + " is not a commit of this repository");
-        Proc parent = Proc.run(Ctx.root, "git", "rev-parse", "-q", "--verify", sha + "^1^{commit}");
-        String base = parent.ok() ? parent.out().strip() : emptyTree();
+        String parent = rev(sha + "^1");
         String head = Proc.run(Ctx.root, "git", "rev-parse", sha + "^{tree}").out().strip();
-        return new Change(base, "its parent", head);
+        return new Change(parent.isEmpty() ? emptyTree() : parent, "its parent", head);
     }
 
     // Committed trees only: nothing of the working tree is read.
