@@ -245,25 +245,19 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
         Path dir = checkout.resolve(module);
         try {
             String how = Files.isRegularFile(dir.resolve("lines.how")) ? Files.readString(dir.resolve("lines.how")).strip() : "";
-            switch (how) {
-                case "throw" -> throw new IllegalStateException("planted in the measurement");
-                case "error" -> throw new StackOverflowError();
-                case "timeout" -> {
-                    return "the run timed out after " + timeoutSeconds + " s";
-                }
-                case "lock" -> {
-                    // a run that leaves a folder nobody can walk in the copy
-                    Path locked = dir.resolve("target/locked");
-                    sdlc.util.Fs.makeParent(locked.resolve("inner/x"));
-                    Files.writeString(locked.resolve("inner/x"), "x");
-                    if (!locked.toFile().setExecutable(false) || !locked.toFile().setReadable(false)) return "the stand-in could not lock its folder";
-                }
-                case "rewrite", "crlf" -> {
-                    // a build step that rewrites the changed source in the copy: a formatter's (one line less), or git's line ends (a CR before each LF)
-                    Path src = dir.resolve("src/main/java/demo/Calc.java");
-                    String text = Files.readString(src);
-                    Files.writeString(src, how.equals("crlf") ? text.replaceAll("\r?\n", "\r\n") : text.replaceFirst("\n", ""));
-                }
+            if (how.equals("throw")) throw new IllegalStateException("planted in the measurement");
+            if (how.equals("error")) throw new StackOverflowError();
+            if (how.equals("timeout")) return "the run timed out after " + timeoutSeconds + " s";
+            if (how.equals("lock")) {
+                Path locked = dir.resolve("target/locked");
+                sdlc.util.Fs.makeParent(locked.resolve("inner/x"));
+                Files.writeString(locked.resolve("inner/x"), "x");
+                if (!locked.toFile().setExecutable(false) || !locked.toFile().setReadable(false)) return "the stand-in could not lock its folder";
+            } else if (how.equals("rewrite") || how.equals("crlf")) {
+                // Model a formatter dropping a line, or a checkout converting line endings.
+                Path src = dir.resolve("src/main/java/demo/Calc.java");
+                String text = Files.readString(src);
+                Files.writeString(src, how.equals("crlf") ? text.replaceAll("\r?\n", "\r\n") : text.replaceFirst("\n", ""));
             }
             Path folder = dir.resolve("target/site/jacoco"), report = folder.resolve("jacoco.xml");
             if (how.equals("link")) {
