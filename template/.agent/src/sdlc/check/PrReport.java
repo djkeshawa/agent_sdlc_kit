@@ -575,11 +575,12 @@ final class PrReport {
         Path root;
         try {
             root = dir.toRealPath();
-            int[] entries = {0};
             Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption.class), MAX_DEPTH, new SimpleFileVisitor<Path>() {
+                private int entries;
+
                 @Override
                 public FileVisitResult visitFile(Path f, BasicFileAttributes a) {
-                    if (++entries[0] > MAX_ENTRIES) {
+                    if (++entries > MAX_ENTRIES) {
                         problem.accept("more than " + MAX_ENTRIES + " entries in the folder: the rest were not looked at");
                         return FileVisitResult.TERMINATE;
                     }
@@ -604,53 +605,55 @@ final class PrReport {
         found.sort(java.util.Comparator.comparing(File::path));
         if (found.size() > maxFiles) problem.accept("more than " + maxFiles + " report files: " + (found.size() - maxFiles) + (found.size() - maxFiles == 1 ? " was" : " were") + " not opened");
         int read = 0;
-        // every byte read counts toward the bound of all files together, of a file then refused too; a read stops one byte past what is left of it
-        long[] total = {0};
         JUnitXml reader = new JUnitXml();
-        byte[] buffer = new byte[found.isEmpty() ? 0 : 1 << 16];
+        ReportBytes bytes = new ReportBytes();
         for (File file : found.subList(0, Math.min(found.size(), maxFiles))) {
-            Path f = file.path();
-            String rel = rel(root, f);
-            long left = maxTotalBytes - total[0];
-            if (left < 0) {
-                problem.accept("the report files are larger than " + size(maxTotalBytes) + " together: " + code(rel) + " and the rest were not read");
-                break;
-            }
-            if (sizeHints && file.size() > maxFileBytes) {
-                problem.accept(code(rel) + ": larger than " + size(maxFileBytes) + ", not read");
-                continue;
-            }
-            try (InputStream in = Files.newInputStream(f, LinkOption.NOFOLLOW_LINKS)) {
-                int limit = (int) Math.min(Math.min(maxFileBytes, left) + 1, Integer.MAX_VALUE - 8);
-                ByteArrayInputStream bytes = readAtMost(in, buffer, limit, total);
-                if (bytes.available() > maxFileBytes) {
-                    problem.accept(code(rel) + ": larger than " + size(maxFileBytes) + ", not read");
+            String rel = rel(root, file.path());
+            long left = maxTotalBytes - bytes.total;
+            long length = sizeHints ? file.size() : 0;
+            if (left >= 0 && length <= maxFileBytes) try (InputStream in = Files.newInputStream(file.path(), LinkOption.NOFOLLOW_LINKS)) {
+                ByteArrayInputStream data = bytes.read(in, length, left);
+                length = data.available();
+                if (length <= maxFileBytes && length <= left) {
+                    cases.addAll(reader.report(data, rel));
+                    read++;
                     continue;
                 }
-                if (bytes.available() > left) {
-                    problem.accept("the report files are larger than " + size(maxTotalBytes) + " together: " + code(rel) + " and the rest were not read");
-                    break;
-                }
-                cases.addAll(reader.report(bytes, rel));
-                read++;
             } catch (IOException | RuntimeException | StackOverflowError e) {
                 problem.accept(code(rel) + ": could not be read (" + code(String.valueOf(e.getMessage())) + ")");
+                continue;
+            }
+            if (left >= 0 && length > maxFileBytes) problem.accept(code(rel) + ": larger than " + size(maxFileBytes) + ", not read");
+            else {
+                problem.accept("the report files are larger than " + size(maxTotalBytes) + " together: " + code(rel) + " and the rest were not read");
+                break;
             }
         }
         return new Reports(cases, read, shown, unread[0]);
     }
 
-    // At most max bytes of the stream, each counted into total as it is read, so that bytes of a read that then fails count as well.
-    private static ByteArrayInputStream readAtMost(InputStream in, byte[] buf, int max, long[] total) throws IOException {
-        int n = 0;
-        while (n < max) {
-            if (n == buf.length) buf = Arrays.copyOf(buf, (int) Math.min(max, buf.length * 2L));
-            int got = in.read(buf, n, Math.min(max, buf.length) - n);
-            if (got < 0) break;
-            n += got;
-            total[0] += got;
+    private static final class ReportBytes {
+        long total;
+        private byte[] buffer = new byte[0];
+
+        ByteArrayInputStream read(InputStream in, long hint, long left) throws IOException {
+            // Read one byte past the tighter limit. Even a read that fails counts toward the folder limit.
+            int max = (int) Math.min(Integer.MAX_VALUE - 9, Math.min(maxFileBytes, left)) + 1;
+            int want = (int) Math.min(max, 1 + Math.min(hint, max));
+            // Keep up to 1 MiB across files. Size larger reads from the hint, always subject to both limits.
+            if (buffer.length < want && want <= 1 << 20) buffer = new byte[Math.min(max, Math.max(8192, Integer.highestOneBit(want - 1) << 1))];
+            byte[] buf = buffer.length >= want ? buffer : new byte[want];
+            int n = 0;
+            while (n < max) {
+                if (n == buf.length) buf = Arrays.copyOf(buf, (int) Math.min(max, buf.length * 2L));
+                int got = in.read(buf, n, Math.min(max, buf.length) - n);
+                if (got < 0) break;
+                n += got;
+                total += got;
+            }
+            if (buf.length <= 1 << 20) buffer = buf;
+            return new ByteArrayInputStream(buf, 0, n);
         }
-        return new ByteArrayInputStream(buf, 0, n);
     }
 
     private static String size(long bytes) {
