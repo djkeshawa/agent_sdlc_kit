@@ -635,7 +635,7 @@ public final class VitestStart {
     // The start script, the same way.
     public static String script(Path loaded, Path work, Path copy, Path failed, Path report, Map<String, List<String>> docblocks, List<String> tsconfigs) {
         return filled(START, Map.of("LOADED", js(loaded), "WORK", js(work), "COPY", js(copy), "FAILED", js(failed), "REPORT", js(report), "DOCBLOCKS",
-                sdlc.util.Json.write(new java.util.TreeMap<String, Object>(docblocks)), "TSCONFIGS", sdlc.util.Json.write(new ArrayList<Object>(tsconfigs))));
+                sdlc.util.Json.write(new java.util.TreeMap<>(docblocks)), "TSCONFIGS", sdlc.util.Json.write(tsconfigs)));
     }
 
     // The folders of a tree outside node_modules that hold a tsconfig.json, from the top ("" for the top folder itself).
@@ -645,7 +645,7 @@ public final class VitestStart {
         Set<String> folders = new TreeSet<>();
         for (String path : ls.out().split("\0")) {
             if (!(path.equals("tsconfig.json") || path.endsWith("/tsconfig.json")) || List.of(path.split("/")).contains("node_modules")) continue;
-            folders.add(path.substring(0, path.length() - "tsconfig.json".length()).replaceAll("/$", ""));
+            folders.add(BuildTrees.folder(path));
         }
         return new ArrayList<>(folders);
     }
@@ -654,20 +654,27 @@ public final class VitestStart {
     private static final Pattern DOCBLOCK = Pattern.compile("@(?:vitest|jest)-environment\\s+([\\w-]+)\\b");
 
     public static List<String> docblocks(String code) {
-        List<String> names = new ArrayList<>();
-        if (code == null) return names;
-        java.util.regex.Matcher m = DOCBLOCK.matcher(code);
-        while (m.find()) if (!names.contains(m.group(1))) names.add(m.group(1));
-        return names;
+        return environments(code);
     }
 
-    private static String js(Path p) {
+    private static List<String> environments(String... sources) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String code : sources) if (code != null) {
+            var matcher = DOCBLOCK.matcher(code);
+            while (matcher.find()) names.add(matcher.group(1));
+        }
+        return new ArrayList<>(names);
+    }
+
+    static String js(Path p) {
         return sdlc.util.Json.quote(p.toString());
     }
 
+    private static final Pattern SLOT = Pattern.compile("@([A-Z]+)@");
+
     // Each @NAME@ replaced by its literal, in one pass, so a literal that holds @NAME@ is not filled again.
-    private static String filled(String text, Map<String, String> literals) {
-        return Pattern.compile("@([A-Z]+)@").matcher(text).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(literals.get(m.group(1))));
+    static String filled(String text, Map<String, String> literals) {
+        return SLOT.matcher(text).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(literals.get(m.group(1))));
     }
 
     // The options of NODE_OPTIONS that the start lets through, one reason a line: none of them can name a file or code that Node would load.
@@ -697,8 +704,7 @@ public final class VitestStart {
             Runner owner = runners.stream().filter(r -> r.runs(pure.dir, path)).findFirst().orElse(null);
             if (!(owner instanceof Runners.Vitest)) continue;
             Map<String, List<String>> named = projects.computeIfAbsent(Runners.Vitest.project(pure.dir, path), k -> new java.util.TreeMap<>());
-            List<String> names = docblocks(change.after(path));
-            for (String name : docblocks(change.before(path))) if (!names.contains(name)) names.add(name);
+            List<String> names = environments(change.after(path), change.before(path));
             if (!names.isEmpty()) named.put(path, names);
         }
         if (projects.isEmpty()) return null;

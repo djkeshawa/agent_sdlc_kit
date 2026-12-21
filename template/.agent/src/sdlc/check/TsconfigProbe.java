@@ -1,5 +1,8 @@
 package sdlc.check;
 
+import static sdlc.check.VitestStart.filled;
+import static sdlc.check.VitestStart.js;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -183,6 +186,22 @@ public final class TsconfigProbe {
             append(to, 'sdlc-tsconfig-probe 1\\n');
             """;
 
+    private static final String WARM_UP = """
+            const vite = await import(pathToFileURL(viteAt).href);
+            if (typeof vite.transformWithEsbuild !== 'function') process.exit(3);
+            try {
+              await vite.transformWithEsbuild('', join(process.cwd(), 'sdlc-check-warm-up.js'));
+            } catch {}
+            appendFileSync(to, 'S "probe"\\n');
+            globalThis[PROBING] = true;
+            const code = (e) => (e && typeof e.code === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(e.code) ? e.code : '?');
+            """;
+    private static final String FINISH = """
+            out.push('E');
+            writeFileSync(resultTo, out.join('\\n') + '\\n');
+            process.exit(0);
+            """;
+
     // The probe: Vite as the start found it, one transform of a .js file of its own folder first (esbuild's service starts; no tsconfig.json is
     // read for it), then an empty stand-in in each folder of each root, one after the other, in the same order each time; for each only ok or
     // tsconfck's code, and what it resolved and read. tsconfck keeps what it read once for the process: a file that two roots reach is read once.
@@ -193,14 +212,7 @@ public final class TsconfigProbe {
             import { pathToFileURL } from 'node:url';
             const to = @LOADED@, resultTo = @RESULT@, viteAt = @VITE@, roots = @ROOTS@, folders = @FOLDERS@;
             const RECORD = Symbol.for('sdlc-check.record'), PROBING = Symbol.for('sdlc-check.probing'), quote = JSON.stringify;
-            const vite = await import(pathToFileURL(viteAt).href);
-            if (typeof vite.transformWithEsbuild !== 'function') process.exit(3);
-            try {
-              await vite.transformWithEsbuild('', join(process.cwd(), 'sdlc-check-warm-up.js'));
-            } catch {}
-            appendFileSync(to, 'S "probe"\\n');
-            globalThis[PROBING] = true;
-            const code = (e) => (e && typeof e.code === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(e.code) ? e.code : '?');
+            """ + WARM_UP + """
             const out = ['sdlc-tsconfig-probe 1'];
             for (let i = 0; i < roots.length; i++) {
               for (let j = 0; j < folders.length; j++) {
@@ -218,10 +230,7 @@ public final class TsconfigProbe {
                 for (const r of record.reads) out.push('H ' + i + ' ' + j + ' ' + quote(r));
               }
             }
-            out.push('E');
-            writeFileSync(resultTo, out.join('\\n') + '\\n');
-            process.exit(0);
-            """;
+            """ + FINISH;
 
     static final String LISTS_HEADER = "sdlc-tsconfig-lists 1";
 
@@ -240,14 +249,7 @@ public final class TsconfigProbe {
             import { createHash } from 'node:crypto';
             const to = @LOADED@, resultTo = @RESULT@, viteAt = @VITE@, root = @ROOT@, folders = @FOLDERS@, scratch = @SCRATCH@;
             const SEEN = Symbol.for('sdlc-check.seen'), RECORD = Symbol.for('sdlc-check.record'), PROBING = Symbol.for('sdlc-check.probing'), quote = JSON.stringify;
-            const vite = await import(pathToFileURL(viteAt).href);
-            if (typeof vite.transformWithEsbuild !== 'function') process.exit(3);
-            try {
-              await vite.transformWithEsbuild('', join(process.cwd(), 'sdlc-check-warm-up.js'));
-            } catch {}
-            appendFileSync(to, 'S "probe"\\n');
-            globalThis[PROBING] = true;
-            const code = (e) => (e && typeof e.code === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(e.code) ? e.code : '?');
+            """ + WARM_UP + """
             const hash = (v) => createHash('sha256').update(String(quote(v))).digest('hex');
             const out = ['sdlc-tsconfig-lists 1'], shared = {}, gave = new Map();
             for (const f of folders) {
@@ -301,14 +303,11 @@ public final class TsconfigProbe {
                 out.push('T ' + i + ' ' + k + ' ' + said);
               }
             }
-            out.push('E');
-            writeFileSync(resultTo, out.join('\\n') + '\\n');
-            process.exit(0);
-            """;
+            """ + FINISH;
 
     static String lists(Path loaded, Path result, String vite, Path root, List<String> folders, Path scratch) {
         return filled(LISTS, Map.of("LOADED", js(loaded), "RESULT", js(result), "VITE", Json.quote(vite), "ROOT", js(root), "FOLDERS",
-                Json.write(new ArrayList<Object>(folders)), "SCRATCH", js(scratch)));
+                Json.write(folders), "SCRATCH", js(scratch)));
     }
 
     public static String hooks(Path loaded, Path script, List<Path> trees) {
@@ -317,21 +316,12 @@ public final class TsconfigProbe {
 
     // wrap: Vite's real path, where esbuild's module as Vite finds it gets the tail; or null.
     static String hooks(Path loaded, Path script, List<Path> trees, String wrap) {
-        return filled(HOOKS, Map.of("LOADED", js(loaded), "SCRIPT", js(script), "TREES", Json.write(new ArrayList<Object>(trees.stream().map(Path::toString).toList())),
+        return filled(HOOKS, Map.of("LOADED", js(loaded), "SCRIPT", js(script), "TREES", Json.write(trees),
                 "WRAP", wrap == null ? "null" : Json.quote(wrap)));
     }
 
     public static String script(Path loaded, Path result, String vite, List<Path> roots, List<String> folders) {
-        return filled(SCRIPT, Map.of("LOADED", js(loaded), "RESULT", js(result), "VITE", Json.quote(vite), "ROOTS", Json.write(new ArrayList<Object>(roots.stream()
-                .map(Path::toString).toList())), "FOLDERS", Json.write(new ArrayList<Object>(folders))));
-    }
-
-    private static String js(Path p) {
-        return Json.quote(p.toString());
-    }
-
-    private static String filled(String text, Map<String, String> literals) {
-        return Pattern.compile("@([A-Z]+)@").matcher(text).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(literals.get(m.group(1))));
+        return filled(SCRIPT, Map.of("LOADED", js(loaded), "RESULT", js(result), "VITE", Json.quote(vite), "ROOTS", Json.write(roots), "FOLDERS", Json.write(folders)));
     }
 
     // The trees the check runs a test in, each made now, before any test runs, so that each is measured before its first run; by what a user knows them as.
@@ -363,7 +353,7 @@ public final class TsconfigProbe {
         for (Folder f : found) byProject.computeIfAbsent(f.project(), k -> new ArrayList<>()).add(f);
         for (Map.Entry<String, List<Folder>> e : byProject.entrySet()) {
             String project = e.getKey(), vite = e.getValue().get(0).vite();
-            List<String> folders = new ArrayList<>(new TreeSet<>(e.getValue().stream().map(Folder::folder).toList()));
+            List<String> folders = e.getValue().stream().map(Folder::folder).distinct().sorted().toList();
             String cannot = null;
             if (vite == null || !Path.of(vite).isAbsolute() || !VitestStart.Reading.installed(Path.of(vite))) cannot = "Vite's own file is not one of an installed package";
             List<Path> roots = new ArrayList<>(List.of(work));
@@ -531,8 +521,9 @@ public final class TsconfigProbe {
             Set<String> resolved = new java.util.HashSet<>(), read = new java.util.HashSet<>();
             for (List<Object> v : m.resolves.getOrDefault(j, List.of())) {
                 if (!(v.get(2) instanceof String to)) continue;
-                uses.merge(key(to, tree, real), 1, Integer::sum);
-                resolved.add(key(to, tree, real));
+                String file = key(to, tree, real);
+                uses.merge(file, 1, Integer::sum);
+                resolved.add(file);
             }
             for (List<Object> h : m.reads.getOrDefault(j, List.of())) {
                 String file = key((String) h.get(0), tree, real);
@@ -585,37 +576,14 @@ public final class TsconfigProbe {
     // The measure of the lists in a process of its own, with the probe's hooks and esbuild's transform seen.
     private static Lists measureLists(Path tree, List<String> folders, String vite, List<Path> trees, int timeout) {
         Lists m = new Lists();
-        Path tmp = null, cwd = null, temp = null;
-        try {
-            tmp = Files.createTempDirectory("sdlc-tsconfig-lists").toRealPath();
-            cwd = Files.createTempDirectory("sdlc-tsconfig-cwd").toRealPath();
-            temp = Files.createTempDirectory("sdlc-tsconfig-tmp").toRealPath();
-            Path hooks = tmp.resolve("hooks.mjs"), script = tmp.resolve("lists.mjs"), loaded = tmp.resolve("loaded.txt"), result = tmp.resolve("result.txt");
-            Files.writeString(hooks, hooks(loaded, script, trees, vite));
-            Files.writeString(script, lists(loaded, result, vite, tree, folders, temp));
-            Map<String, String> env = Map.of("CI", "1", "ESBUILD_WORKER_THREADS", "0", "TMPDIR", temp.toString(), "TMP", temp.toString(), "TEMP", temp.toString());
-            Proc p = prober.probe(cwd, hooks, script, env, timeout);
-            String no = loaded(loaded);
-            if (no == null && p.code() == 124) no = "did not end within " + timeout + " seconds";
-            if (no == null && p.code() != 0) no = "ended with exit " + p.code();
-            if (no == null) no = counts(result, folders.size(), m);
-            m.why = no == null ? null : "the measure " + no;
-        } catch (IOException | RuntimeException e) {
-            m.why = "the measure could not be started or read (" + e.getMessage() + ")";
-        } finally {
-            for (Path d : java.util.Arrays.asList(tmp, cwd, temp)) if (d != null) Runners.deleteTree(d);
-        }
+        m.why = execute(List.of(tree), folders, vite, trees, timeout, true, lines -> counts(lines, folders.size(), m));
         return m;
     }
 
     // The measure's result read into m: why it is none, or null.
-    private static String counts(Path result, int folders, Lists m) throws IOException {
-        if (!Files.isRegularFile(result, LinkOption.NOFOLLOW_LINKS)) return "wrote no result";
-        if (Files.size(result) > MAX_BYTES) return "wrote a result larger than " + (MAX_BYTES >> 20) + " MB";
-        List<String> lines = Files.readAllLines(result);
-        if (lines.size() < 2 || !lines.get(0).equals(LISTS_HEADER) || !lines.get(lines.size() - 1).equals("E")) return "wrote a result that does not start and end as it writes it";
+    private static String counts(List<String> lines, int folders, Lists m) {
         String bad = "wrote a line in its result that cannot be read";
-        for (String line : lines.subList(1, lines.size() - 1)) {
+        for (String line : lines) {
             java.util.regex.Matcher c = COUNT.matcher(line), r = COUNTED.matcher(line), l = LISTED.matcher(line), t = REACH.matcher(line);
             if (c.matches()) {
                 int j = Integer.parseInt(c.group(1));
@@ -796,27 +764,42 @@ public final class TsconfigProbe {
 
     private static Run run(List<Path> roots, List<String> folders, String vite, List<Path> trees, int timeout) {
         Run run = new Run();
+        run.why = execute(roots, folders, vite, trees, timeout, false, lines -> read(lines, run, roots.size(), folders.size()));
+        return run;
+    }
+
+    // Both passes run outside the checkout, each with its own empty current and temporary directories.
+    // Only the lists pass wraps esbuild. Check what loaded before trusting any result from either pass.
+    private static String execute(List<Path> roots, List<String> folders, String vite, List<Path> trees, int timeout,
+            boolean measureLists, Function<List<String>, String> read) {
+        String name = measureLists ? "lists" : "probe", label = measureLists ? "the measure " : "the probe ";
         Path tmp = null, cwd = null, temp = null;
         try {
-            tmp = Files.createTempDirectory("sdlc-tsconfig-probe").toRealPath();
+            tmp = Files.createTempDirectory("sdlc-tsconfig-" + name).toRealPath();
             cwd = Files.createTempDirectory("sdlc-tsconfig-cwd").toRealPath();
             temp = Files.createTempDirectory("sdlc-tsconfig-tmp").toRealPath();
-            Path hooks = tmp.resolve("hooks.mjs"), script = tmp.resolve("probe.mjs"), loaded = tmp.resolve("loaded.txt"), result = tmp.resolve("result.txt");
-            Files.writeString(hooks, hooks(loaded, script, trees));
-            Files.writeString(script, script(loaded, result, vite, roots, folders));
+            Path hooks = tmp.resolve("hooks.mjs"), script = tmp.resolve(name + ".mjs"), loaded = tmp.resolve("loaded.txt"), result = tmp.resolve("result.txt");
+            Files.writeString(hooks, hooks(loaded, script, trees, measureLists ? vite : null));
+            Files.writeString(script, measureLists ? lists(loaded, result, vite, roots.get(0), folders, temp) : script(loaded, result, vite, roots, folders));
             Map<String, String> env = Map.of("CI", "1", "ESBUILD_WORKER_THREADS", "0", "TMPDIR", temp.toString(), "TMP", temp.toString(), "TEMP", temp.toString());
             Proc p = prober.probe(cwd, hooks, script, env, timeout);
             String no = loaded(loaded);
-            if (no == null && p.code() == 124) no = "did not end within " + timeout + " seconds";
-            if (no == null && p.code() != 0) no = "ended with exit " + p.code();
-            if (no == null) no = read(result, run, roots.size(), folders.size());
-            run.why = no == null ? null : "the probe " + no;
+            if (no != null) return label + no;
+            if (p.code() == 124) return label + "did not end within " + timeout + " seconds";
+            if (!p.ok()) return label + "ended with exit " + p.code();
+            if (!Files.isRegularFile(result, LinkOption.NOFOLLOW_LINKS)) return label + "wrote no result";
+            if (Files.size(result) > MAX_BYTES) return label + "wrote a result larger than " + (MAX_BYTES >> 20) + " MB";
+            List<String> lines = Files.readAllLines(result);
+            if (lines.size() < 2 || !lines.get(0).equals(measureLists ? LISTS_HEADER : HEADER) || !lines.get(lines.size() - 1).equals("E")) {
+                return label + "wrote a result that does not start and end as " + (measureLists ? "it" : "the probe") + " writes it";
+            }
+            no = read.apply(lines.subList(1, lines.size() - 1));
+            return no == null ? null : label + no;
         } catch (IOException | RuntimeException e) {
-            run.why = "the probe could not be started or read (" + e.getMessage() + ")";
+            return label + "could not be started or read (" + e.getMessage() + ")";
         } finally {
             for (Path d : java.util.Arrays.asList(tmp, cwd, temp)) if (d != null) Runners.deleteTree(d);
         }
-        return run;
     }
 
     // Why the list of what the probe loaded says it is not to be believed, or null.
@@ -825,26 +808,17 @@ public final class TsconfigProbe {
         if (Files.size(list) > MAX_BYTES) return "wrote a list of what it loaded that is larger than " + (MAX_BYTES >> 20) + " MB";
         List<String> lines = Files.readAllLines(list);
         if (lines.isEmpty() || !lines.get(0).equals(HEADER)) return "wrote a list of what it loaded that does not start as the check's hook starts it";
+        String bad = "wrote a line in its list of what it loaded that cannot be read";
         for (String line : lines.subList(1, lines.size())) {
             Object said = line.length() > 2 && line.charAt(1) == ' ' ? quiet(line.substring(2)) : null;
-            if (!(said instanceof String what)) return "wrote a line in its list of what it loaded that cannot be read";
-            switch (line.charAt(0)) {
-                case 'X' -> {
-                    return "was to load " + sdlc.util.SafeOut.clean(what) + ", which the check does not let it load (only an installed package, before it reads the stand-ins)";
-                }
-                case 'P' -> {
-                    return "was to start " + sdlc.util.SafeOut.clean(what) + ", which the check refused";
-                }
-                case 'B' -> {
-                    return "asked for Node's internal binding " + sdlc.util.SafeOut.clean(what) + ", which the check refused";
-                }
-                case 'S' -> {
-                    if (!what.equals("probe")) return "wrote a line in its list of what it loaded that cannot be read";
-                }
-                default -> {
-                    return "wrote a line in its list of what it loaded that cannot be read";
-                }
-            }
+            if (!(said instanceof String what)) return bad;
+            if (line.charAt(0) == 'S' && what.equals("probe")) continue;
+            return switch (line.charAt(0)) {
+                case 'X' -> "was to load " + sdlc.util.SafeOut.clean(what) + ", which the check does not let it load (only an installed package, before it reads the stand-ins)";
+                case 'P' -> "was to start " + sdlc.util.SafeOut.clean(what) + ", which the check refused";
+                case 'B' -> "asked for Node's internal binding " + sdlc.util.SafeOut.clean(what) + ", which the check refused";
+                default -> bad;
+            };
         }
         return null;
     }
@@ -858,12 +832,8 @@ public final class TsconfigProbe {
     }
 
     // The probe's result read into the run: why it is none, or null.
-    private static String read(Path result, Run run, int roots, int folders) throws IOException {
-        if (!Files.isRegularFile(result, LinkOption.NOFOLLOW_LINKS)) return "wrote no result";
-        if (Files.size(result) > MAX_BYTES) return "wrote a result larger than " + (MAX_BYTES >> 20) + " MB";
-        List<String> lines = Files.readAllLines(result);
-        if (lines.size() < 2 || !lines.get(0).equals(HEADER) || !lines.get(lines.size() - 1).equals("E")) return "wrote a result that does not start and end as the probe writes it";
-        for (String line : lines.subList(1, lines.size() - 1)) {
+    private static String read(List<String> lines, Run run, int roots, int folders) {
+        for (String line : lines) {
             java.util.regex.Matcher o = RESULT.matcher(line);
             if (o.matches()) {
                 run.results.put(o.group(1) + " " + o.group(2), o.group(3));
