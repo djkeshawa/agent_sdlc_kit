@@ -20,6 +20,22 @@ final class Scratch implements AutoCloseable {
         this.dir = dir;
     }
 
+    // Short-lived tool directories. Record each one before resolving links or creating the next,
+    // so a later setup failure still cleans up everything already created.
+    static final class Temps implements AutoCloseable {
+        private final List<Path> made = new ArrayList<>();
+
+        Path dir(String label) throws IOException {
+            Path path = Files.createTempDirectory("sdlc-" + label);
+            made.add(path);
+            return path;
+        }
+
+        @Override public void close() {
+            made.forEach(sdlc.util.Fs::removeTree);
+        }
+    }
+
     static Scratch of(String tree, String label) {
         long start = System.nanoTime();
         try {

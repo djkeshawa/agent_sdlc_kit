@@ -751,11 +751,10 @@ public final class TsconfigProbe {
     private static String execute(List<Path> roots, List<String> folders, String vite, List<Path> trees, int timeout,
             boolean measureLists, Function<List<String>, String> read) {
         String name = measureLists ? "lists" : "probe", label = measureLists ? "the measure " : "the probe ";
-        Path tmp = null, cwd = null, temp = null;
-        try {
-            tmp = Files.createTempDirectory("sdlc-tsconfig-" + name).toRealPath();
-            cwd = Files.createTempDirectory("sdlc-tsconfig-cwd").toRealPath();
-            temp = Files.createTempDirectory("sdlc-tsconfig-tmp").toRealPath();
+        try (var temps = new Scratch.Temps()) {
+            Path tmp = temps.dir("tsconfig-" + name).toRealPath();
+            Path cwd = temps.dir("tsconfig-cwd").toRealPath();
+            Path temp = temps.dir("tsconfig-tmp").toRealPath();
             Path hooks = tmp.resolve("hooks.mjs"), script = tmp.resolve(name + ".mjs"), loaded = tmp.resolve("loaded.txt"), result = tmp.resolve("result.txt");
             Files.writeString(hooks, hooks(loaded, script, trees, measureLists ? vite : null));
             Files.writeString(script, measureLists ? lists(loaded, result, vite, roots.get(0), folders, temp) : script(loaded, result, vite, roots, folders));
@@ -775,8 +774,6 @@ public final class TsconfigProbe {
             return no == null ? null : label + no;
         } catch (IOException | RuntimeException e) {
             return label + "could not be started or read (" + e.getMessage() + ")";
-        } finally {
-            for (Path d : java.util.Arrays.asList(tmp, cwd, temp)) if (d != null) Runners.deleteTree(d);
         }
     }
 

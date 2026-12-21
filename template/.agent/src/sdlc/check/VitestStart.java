@@ -663,15 +663,16 @@ public final class VitestStart {
         Set<String> tests = MandateVerdict.tests(m), changed = new LinkedHashSet<>();
         for (Change.File f : change.files) changed.add(f.path());
         tests.addAll(changed);
-        tests.removeIf(p -> !Runners.Vitest.testFile(p));
+        tests.removeIf(p -> !NodePackages.testFile(p));
         if (tests.isEmpty()) return null;
         Scratch pure = sides.old();
         tests.removeIf(path -> !(Runners.owner(runners, pure.dir, path) instanceof Runners.Vitest));
         if (tests.isEmpty()) return null;
         var sources = change.prefetch(tests::contains);
         Map<String, Map<String, List<String>>> projects = new java.util.TreeMap<>();
+        var owner = Runners.VITEST.projects(pure.dir);
         for (String path : tests) {
-            Map<String, List<String>> named = projects.computeIfAbsent(Runners.Vitest.project(pure.dir, path), k -> new java.util.TreeMap<>());
+            Map<String, List<String>> named = projects.computeIfAbsent(owner.apply(path), k -> new java.util.TreeMap<>());
             List<String> names = environments(change.read(sources, change.head, path), change.read(sources, change.base, path));
             if (!names.isEmpty()) named.put(path, names);
         }
@@ -770,14 +771,13 @@ public final class VitestStart {
 
     private static void start(Path pure, String project, Map<String, List<String>> docblocks, List<String> tsconfigs, int timeout, Reading r) {
         String where = project.isEmpty() ? "the top folder" : project;
-        Path tmp = null, temp = null;
-        try (View view = new View(pure)) {
+        try (var temps = new Scratch.Temps(); View view = new View(pure)) {
             String cannot = view.build(project);
             if (cannot != null) {
                 r.unknown.add(where + " (Vitest was not started there on the code before the change: " + cannot + ")");
                 return;
             }
-            tmp = Files.createTempDirectory("sdlc-vitest-start").toRealPath();
+            Path tmp = temps.dir("vitest-start").toRealPath();
             Path script = tmp.resolve("start.mjs"), report = tmp.resolve("start.json"), hooks = tmp.resolve("hooks.mjs"), loaded = tmp.resolve("loaded.txt");
             Path failure = tmp.resolve("failed.txt");
             Path work = Reading.real(Ctx.root.toString()), copy = Reading.real(pure.toString());
@@ -786,7 +786,7 @@ public final class VitestStart {
             r.own = tmp;
             // A temporary folder of Node's own, empty, apart from the start's files: a cache that an earlier run left in the temporary folder (jiti's
             // node-jiti, which it runs on a hit) is not there.
-            temp = Files.createTempDirectory("sdlc-vitest-tmp").toRealPath();
+            Path temp = temps.dir("vitest-tmp").toRealPath();
             // esbuild's sync API then runs its service with execFileSync, which the hook lets through by the binary's real path, not on a thread of its own.
             Map<String, String> env = Map.of("CI", "1", STARTING, "1", "ESBUILD_WORKER_THREADS", "0", "TMPDIR", temp.toString(), "TMP", temp.toString(), "TEMP",
                     temp.toString());
@@ -798,9 +798,6 @@ public final class VitestStart {
             r.unknown.add(where + " (Vitest could not be started there on the code before the change: " + e.getMessage() + ")");
         } catch (java.nio.file.InvalidPathException e) {
             r.unknown.add(unnamed(e, pure, "Vitest, started in " + where + " on the code before the change, reports this file"));
-        } finally {
-            if (tmp != null) Runners.deleteTree(tmp);
-            if (temp != null) Runners.deleteTree(temp);
         }
     }
 
@@ -902,7 +899,7 @@ public final class VitestStart {
 
         @Override
         public void close() {
-            for (int i = made.size() - 1; i >= 0; i--) Runners.deleteTree(made.get(i));
+            for (int i = made.size() - 1; i >= 0; i--) sdlc.util.Fs.removeTree(made.get(i));
             for (int i = links.size() - 1; i >= 0; i--) {
                 try {
                     Files.createSymbolicLink(links.get(i)[0], links.get(i)[1]);

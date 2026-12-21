@@ -73,7 +73,7 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
 
     @Override
     public void forgetBuilt(Path checkout, List<String> files) {
-        Runners.deleteTree(checkout.resolve(".built"));
+        sdlc.util.Fs.removeTree(checkout.resolve(".built"));
     }
 
     // A file with a line "abstract" runs no test of its own; one with "extends: path" runs the tests of that file too, but those it names itself.
@@ -272,7 +272,7 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
                 away.toFile().deleteOnExit();
                 Files.copy(dir.resolve("lines.xml"), away.resolve("jacoco.xml"));
                 away.resolve("jacoco.xml").toFile().deleteOnExit();
-                Runners.deleteTree(folder);
+                sdlc.util.Fs.removeTree(folder);
                 sdlc.util.Fs.makeParent(folder);
                 Files.createSymbolicLink(folder, away);
             } else if (Files.isRegularFile(dir.resolve("lines.xml"))) {

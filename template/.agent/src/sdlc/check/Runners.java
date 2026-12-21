@@ -195,12 +195,14 @@ public final class Runners {
                 + (run.retriesUnknown() == null ? "" : " [retries not known: " + run.retriesUnknown() + "]");
     }
 
+    static final Vitest VITEST = new Vitest();
+
     static List<Runner> withJest() {
-        return List.of(new Maven(), new Gradle(), new Jest(), new Vitest());
+        return List.of(new Maven(), new Gradle(), new Jest(), VITEST);
     }
 
     static List<Runner> all() {
-        return List.of(new Maven(), new Gradle(), new Vitest());
+        return List.of(new Maven(), new Gradle(), VITEST);
     }
 
     static String nearest(Path checkout, String path, java.util.function.Predicate<Path> accepts) {
@@ -213,10 +215,6 @@ public final class Runners {
             dir = dir.getParent();
         }
         return null;
-    }
-
-    static void deleteTree(Path dir) {
-        sdlc.util.Fs.removeTree(dir);
     }
 
     private static String tail(String text, int lines) {
@@ -364,7 +362,7 @@ public final class Runners {
                 if (module == null) continue;
                 for (String folder : built) {
                     Path dir = checkout.resolve(module).resolve(folder);
-                    if (inside(checkout, dir)) deleteTree(dir);
+                    if (inside(checkout, dir)) sdlc.util.Fs.removeTree(dir);
                 }
             }
         }
@@ -1513,8 +1511,8 @@ public final class Runners {
             String root = root(batch.checkout, batch.module);
             List<String> launcher = launcher(batch.checkout, root, "gradlew", "gradlew.bat", gradleCommand, "--version");
             if (launcher == null) return FileRun.failed("Gradle is not available (no gradlew in the repository, no gradle on the PATH)");
-            Path tmp = Files.createTempDirectory("sdlc-gradle");
-            try {
+            try (var temps = new Scratch.Temps()) {
+                Path tmp = temps.dir("gradle");
                 Path init = Files.writeString(tmp.resolve("sdlc-check.gradle"), INIT), account = tmp.resolve("account.jsonl");
                 List<String> cmd = new ArrayList<>(launcher);
                 cmd.addAll(List.of("--no-daemon", "--console=plain", "-q", "--no-build-cache", "--init-script", init.toString(), "-Dsdlc.check.account=" + account));
@@ -1522,8 +1520,6 @@ public final class Runners {
                 cmd.add("test");
                 for (String t : batch.tests) cmd.addAll(List.of("--tests", t));
                 return batch.execute(root, cmd, account);
-            } finally {
-                deleteTree(tmp);
             }
         }
 
@@ -1673,8 +1669,7 @@ public final class Runners {
         }
     }
 
-    static final class Vitest implements Runner {
-        private static final Pattern TEST_FILE = Pattern.compile(".*\\.(test|spec)\\.[cm]?[jt]sx?");
+    static final class Vitest extends NodePackages {
         private static final Pattern DID_NOT_LOAD = Pattern.compile("SyntaxError|Failed to load|Failed to resolve import|Cannot find module|Transform failed|Failed to parse source");
         private static final class LoadFailures implements Proc.Lines {
             private final List<String> files;
@@ -1930,8 +1925,6 @@ public final class Runners {
             }
         }
 
-        private static final Pattern SUPPORT_DIR = Pattern.compile("(^|.*/)(__tests__|__mocks__|__fixtures__|__snapshots__|fixtures|tests?)/.*");
-
         @Override
         public String name() {
             return "Vitest";
@@ -1939,42 +1932,23 @@ public final class Runners {
 
         @Override
         public boolean runs(Path checkout, String path) {
-            return TEST_FILE.matcher(path).matches() && project(checkout, path) != null;
+            return testFile(path) && project(checkout, path) != null;
         }
 
         @Override
-        public boolean support(String path) {
-            return testSide(path);
-        }
-
-        static boolean testSide(String path) {
-            return TEST_FILE.matcher(path).matches() || SUPPORT_DIR.matcher(path).matches();
-        }
-
-        static boolean testFile(String path) {
-            return TEST_FILE.matcher(path).matches();
-        }
-
-        @Override
-        public java.util.function.Function<String, String> sharedBySides(Change change, Path checkout) {
-            return NodePackages.shared(change, checkout, file -> project(checkout, file));
-        }
-
-        static String project(Path checkout, String path) {
-            return nearest(checkout, path, d -> {
-                try {
-                    Path pkg = d.resolve("package.json");
-                    return Files.isRegularFile(pkg) && Files.readString(pkg).contains("\"vitest\"");
-                } catch (IOException e) {
-                    return false;
-                }
-            });
+        boolean declares(Path dir) {
+            try {
+                Path pkg = dir.resolve("package.json");
+                return Files.isRegularFile(pkg) && Files.readString(pkg).contains("\"vitest\"");
+            } catch (IOException e) {
+                return false;
+            }
         }
 
         @Override
         public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
             Map<String, FileRun> out = new LinkedHashMap<>();
-            var byProject = group(files, f -> project(checkout, f), f -> out.put(f, FileRun.failed("no package.json with vitest above it")));
+            var byProject = group(files, projects(checkout), f -> out.put(f, FileRun.failed("no package.json with vitest above it")));
             for (Map.Entry<String, List<String>> e : byProject.entrySet()) {
                 Path project = checkout.resolve(e.getKey());
                 Path entry = dependencies(checkout, e.getKey());
@@ -1982,9 +1956,8 @@ public final class Runners {
                     for (String f : e.getValue()) out.put(f, FileRun.failed("vitest is not installed in the repository (run npm install there first)"));
                     continue;
                 }
-                Path tmp = null;
-                try {
-                    tmp = Files.createTempDirectory("sdlc-vitest");
+                try (var temps = new Scratch.Temps()) {
+                    Path tmp = temps.dir("vitest");
                     Path report = tmp.resolve("report.xml"), retries = tmp.resolve("retries.json");
                     Files.writeString(tmp.resolve("retries.mjs"), REPORTER);
                     List<String> cmd = new ArrayList<>(List.of("node", entry.toString(), "run", "--reporter=junit", "--reporter=" + tmp.resolve("retries.mjs"),
@@ -2016,8 +1989,6 @@ public final class Runners {
                     }
                 } catch (IOException ex) {
                     for (String f : e.getValue()) out.put(f, FileRun.failed("no temporary file: " + ex.getMessage()));
-                } finally {
-                    if (tmp != null) deleteTree(tmp);
                 }
             }
             return out;

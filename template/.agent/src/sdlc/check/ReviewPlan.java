@@ -154,7 +154,7 @@ record ReviewPlan(List<Requirement> requirements) {
         if (!path.matches("[A-Za-z0-9_-][A-Za-z0-9_./-]*") || Arrays.stream(parts).anyMatch(p -> p.isEmpty() || p.startsWith("."))) {
             return "not a plain repository-relative path";
         }
-        if (Integrity.isTestFile(path) || Runners.Vitest.testSide(path)) return TEST_SIDE;
+        if (Integrity.isTestFile(path) || NodePackages.testSide(path)) return TEST_SIDE;
         String name = parts[parts.length - 1];
         List<String> folders = Arrays.stream(parts, 0, parts.length - 1).map(p -> p.toLowerCase(Locale.ROOT)).toList();
         if (path.endsWith(".java")) {

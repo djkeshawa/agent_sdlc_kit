@@ -2144,7 +2144,7 @@ final class Witness {
             int query = p.indexOf('?');
             if (query >= 0) p = p.substring(0, query);
             if (p.startsWith("/") || p.matches("[A-Za-z]:/.*") || p.equals("..") || p.startsWith("../") || p.contains("/../")) return false;
-            if (Runners.Vitest.testSide(p) || ("/" + p).contains("/node_modules/")) return false;
+            if (NodePackages.testSide(p) || ("/" + p).contains("/node_modules/")) return false;
             path |= PATH.matcher(p).matches() || p.contains("/") && !p.isBlank();
         }
         return path;

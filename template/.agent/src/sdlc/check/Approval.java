@@ -21,7 +21,6 @@ import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
-import sdlc.util.Fs;
 import sdlc.util.Proc;
 
 // Whether a review on the code host approved the mandate a pull request brings (plan 6.2 to 6.4): an approval counts when the commit it was given on
@@ -208,9 +207,8 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     private static Proc redo(String first, String named, String attributes) {
         Proc store = git("rev-parse", "--path-format=absolute", "--git-path", "objects");
         if (!store.ok() || store.out().isBlank()) return new Proc(2, "", store.err());
-        Path tmp = null;
-        try {
-            tmp = Files.createTempDirectory("sdlc-merge");
+        try (var temps = new Scratch.Temps()) {
+            Path tmp = temps.dir("merge");
             // a line of the alternates file, in git's quotes: a path may hold a : or a ;, which would end it in GIT_ALTERNATE_OBJECT_DIRECTORIES
             String line = '"' + store.out().strip().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + '"';
             Files.createDirectories(tmp.resolve("info"));
@@ -220,9 +218,6 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             return Proc.runWithEnv(Ctx.root, env, null, 120, "git", "--attr-source=" + attributes, "merge-tree", "--write-tree", "--no-messages", first, named);
         } catch (IOException e) {
             return new Proc(2, "", "no folder for the redo among the temporary files: " + e.getMessage());
-        } finally {
-            // Git may leave read-only files. Remove only the scratch tree, never following a link.
-            if (tmp != null) Fs.removeTree(tmp);
         }
     }
 

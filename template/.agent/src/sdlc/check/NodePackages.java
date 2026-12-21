@@ -16,9 +16,39 @@ import java.util.regex.Pattern;
 import sdlc.core.Ctx;
 import sdlc.util.Json;
 
-/** Link the project's installed dependencies in a scratch checkout and account for changes to them. */
-final class NodePackages {
-    private NodePackages() {}
+/** Run tests in their owning package with the installed dependencies linked into the scratch checkout. */
+abstract sealed class NodePackages implements Runner permits Jest, Runners.Vitest {
+    private static final Pattern TEST_FILE = Pattern.compile(".*\\.(test|spec)\\.[cm]?[jt]sx?");
+    private static final Pattern SUPPORT_DIR = Pattern.compile("(^|.*/)(__tests__|__mocks__|__fixtures__|__snapshots__|fixtures|tests?)/.*");
+
+    static boolean testFile(String path) {
+        return TEST_FILE.matcher(path).matches();
+    }
+
+    static boolean testSide(String path) {
+        return testFile(path) || SUPPORT_DIR.matcher(path).matches();
+    }
+
+    @Override public final boolean support(String path) {
+        return testSide(path);
+    }
+
+    abstract boolean declares(Path dir);
+
+    final String project(Path checkout, String path) {
+        return Runners.nearest(checkout, path, this::declares);
+    }
+
+    // Group one batch before starting a build. Even negative results expire with the batch.
+    final Function<String, String> projects(Path checkout) {
+        Map<String, String> known = new java.util.HashMap<>();
+        return file -> {
+            // Remember the spelling in the checkout even on case-insensitive file systems.
+            String dir = java.util.Objects.toString(checkout.resolve(file).getParent(), null);
+            if (!known.containsKey(dir)) known.put(dir, project(checkout, file));
+            return known.get(dir);
+        };
+    }
 
     private static final Pattern PACKAGES = Pattern.compile("(^|.*/)(package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc(\\.yml)?|\\.pnpmfile\\.cjs)$");
 
@@ -32,7 +62,7 @@ final class NodePackages {
 
     // A build can change its checkout. Read each changed manifest once per side and share the warning
     // among tests in the same project for this comparison only.
-    static Function<String, String> shared(Change change, Path checkout, Function<String, String> project) {
+    @Override public final Function<String, String> sharedBySides(Change change, Path checkout) {
         var manifests = change.prefetch(NodePackages::isManifest);
         Map<String, String> changes = new LinkedHashMap<>();
         for (Change.File f : change.files) {
@@ -47,6 +77,7 @@ final class NodePackages {
             changes.put(path, (after == Manifest.MISSING ? before : after).name);
         }
         if (changes.isEmpty()) return file -> null;
+        var project = projects(checkout);
         Map<String, String> warnings = new LinkedHashMap<>();
         return file -> {
             String dir = project.apply(file);

@@ -79,10 +79,8 @@ final class Standalone implements Runner {
     }
 
     private static FileRun javaFile(Path root, String file, int seconds) {
-        Path classes = null;
-        try {
-            classes = Files.createTempDirectory("sdlc-standalone-");
-            String dir = classes.toString();
+        try (var temps = new Scratch.Temps()) {
+            String dir = temps.dir("standalone-").toString();
             Proc build = Proc.runBuild(root, CLEAN, seconds, null, null, tool("javac"), "-proc:none", "-encoding", "UTF-8",
                     "-classpath", dir, "-sourcepath", ".", "-d", dir, file);
             if (build.code() == 124) return FileRun.timedOut(seconds);
@@ -92,8 +90,6 @@ final class Standalone implements Runner {
                     file.substring(0, file.length() - 5)));
         } catch (IOException e) {
             return FileRun.failed("cannot create temporary class directory, check permissions");
-        } finally {
-            if (classes != null) Runners.deleteTree(classes);
         }
     }
 
