@@ -231,43 +231,48 @@ public record Proc(int code, String out, String err) {
     }
 
     static final class Kept {
-        private final int head;
-        private final byte[] ring;
+        private static final int PIECE = 16384, OVERLAP = 512;
+        private final int head, tail;
         private final ByteArrayOutputStream first = new ByteArrayOutputStream();
+        private byte[] ring;
         private long total;
         private final Lines listener;
-        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+        private byte[] line;
+        private int used;
 
         Kept(int head, int tail, Lines listener) {
             this.head = head;
-            this.ring = new byte[tail];
+            // Keep the usual small build output in first alone. Preserve the old array semantics for invalid limits.
+            if (tail < 0 || head < 0) ring = new byte[tail];
+            this.tail = tail;
             this.listener = listener;
         }
 
+        // Split very long lines into overlapping pieces so that a diagnostic spanning a boundary is still seen.
+        private void emit(boolean end) {
+            listener.accept(new String(line, 0, used, StandardCharsets.UTF_8), end);
+            if (!end) System.arraycopy(line, used - OVERLAP, line, 0, OVERLAP);
+            used = end ? 0 : OVERLAP;
+        }
+
         private void lines(byte[] buf, int n) {
-            int at = 0;
-            while (at < n) {
-                int start = at, end = Math.min(n, at + 16384 - line.size());
-                while (at < end && buf[at] != '\n') at++;
-                line.write(buf, start, at - start);
-                if (line.size() == 16384) {
-                    byte[] piece = line.toByteArray();
-                    listener.accept(new String(piece, StandardCharsets.UTF_8), false);
-                    line.reset();
-                    line.write(piece, piece.length - 512, 512);
-                } else if (at < n) {
-                    listener.accept(line.toString(StandardCharsets.UTF_8), true);
-                    line.reset();
-                    at++;
+            for (int at = 0; at < n;) {
+                int from = at, limit = Math.min(n, at + PIECE - used);
+                while (at < limit && buf[at] != '\n') at++;
+                boolean endsLine = at < limit;
+                if (used == 0 && endsLine) listener.accept(new String(buf, from, at - from, StandardCharsets.UTF_8), true);
+                else {
+                    if (line == null) line = new byte[PIECE];
+                    System.arraycopy(buf, from, line, used, at - from);
+                    used += at - from;
+                    if (used == PIECE || endsLine) emit(endsLine);
                 }
+                if (endsLine) at++;
             }
         }
 
         synchronized void end() {
-            if (listener != null && line.size() > 0) {
-                listener.accept(line.toString(StandardCharsets.UTF_8), true);
-                line.reset();
-            }
+            if (used > 0) emit(true);
         }
 
         synchronized void write(byte[] buf, int n) {
@@ -276,11 +281,12 @@ public record Proc(int code, String out, String err) {
                 at = (int) Math.min(n, head - total);
                 first.write(buf, 0, at);
             }
-            // Only the last ring.length bytes of a chunk can survive. Copy up to the wrap, then from the start.
-            int keep = Math.min(n - at, ring.length);
+            // Only the last tail bytes of a chunk can survive. Copy up to the wrap, then from the start.
+            int keep = Math.min(n - at, tail);
             if (keep > 0) {
-                int pos = (int) ((total + n - head - keep) % ring.length);
-                int firstPart = Math.min(keep, ring.length - pos);
+                if (ring == null) ring = new byte[tail];
+                int pos = (int) ((total + n - head - keep) % tail);
+                int firstPart = Math.min(keep, tail - pos);
                 System.arraycopy(buf, n - keep, ring, pos, firstPart);
                 System.arraycopy(buf, n - keep + firstPart, ring, 0, keep - firstPart);
             }
@@ -289,7 +295,7 @@ public record Proc(int code, String out, String err) {
         }
 
         synchronized long dropped() {
-            return Math.max(0, total - head - ring.length);
+            return Math.max(0, total - head - tail);
         }
 
         synchronized byte[] bytes() {
@@ -297,18 +303,19 @@ public record Proc(int code, String out, String err) {
         }
 
         synchronized String text() {
-            if (total <= head) return first.toString(StandardCharsets.UTF_8);
-            long past = total - head;
-            int kept = (int) Math.min(past, ring.length);
-            byte[] last = new byte[kept];
-            if (kept > 0) {
-                int pos = (int) ((past - kept) % ring.length);
-                int firstPart = Math.min(kept, ring.length - pos);
-                System.arraycopy(ring, pos, last, 0, firstPart);
-                System.arraycopy(ring, 0, last, firstPart, kept - firstPart);
+            String prefix = first.toString(StandardCharsets.UTF_8);
+            if (total <= head) return prefix;
+            long skip = dropped();
+            String gap = skip == 0 ? "" : "\n... " + skip + " bytes of output left out here ...\n";
+            if (tail == 0) return prefix + gap;
+            int pos = (int) (skip % tail);
+            byte[] last = ring;
+            if (pos != 0) {
+                last = new byte[tail];
+                System.arraycopy(ring, pos, last, 0, tail - pos);
+                System.arraycopy(ring, 0, last, tail - pos, pos);
             }
-            String gap = dropped() == 0 ? "" : "\n... " + dropped() + " bytes of output left out here ...\n";
-            return first.toString(StandardCharsets.UTF_8) + gap + new String(last, StandardCharsets.UTF_8);
+            return prefix + gap + new String(last, 0, (int) Math.min(total - head, tail), StandardCharsets.UTF_8);
         }
     }
 

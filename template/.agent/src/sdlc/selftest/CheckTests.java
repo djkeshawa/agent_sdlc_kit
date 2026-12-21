@@ -83,12 +83,16 @@ final class CheckTests {
                 listened.out().equals(ends.out()) && String.join("\n", heard).strip().equals(whole.out().strip()) && heard.size() > 10);
         java.util.List<String> pieces = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         java.util.List<Boolean> lineEnds = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        String payload = "0123456789".repeat(1700);
         Proc.exec(repo, Map.of(), null, 60, 40, 40, (line, end) -> {
             pieces.add(line);
             lineEnds.add(end);
-        }, null, "git", "rev-parse", "--sq-quote", "a".repeat(17000), "COMPILATION ERROR");
+        }, null, "git", "rev-parse", "--sq-quote", payload, "COMPILATION ERROR");
         check("output: a listener is given the end of a very long line too, and is told which piece ends the line",
                 pieces.stream().anyMatch(l -> l.contains("COMPILATION ERROR")) && lineEnds.size() >= 2 && !lineEnds.get(0) && lineEnds.get(lineEnds.size() - 1));
+        check("output: the listener sees 512 bytes of overlap across a 16 KiB boundary",
+                pieces.size() == 2 && pieces.get(0).length() == 16384 && pieces.get(1).startsWith(pieces.get(0).substring(16384 - 512))
+                && (pieces.get(0) + pieces.get(1).substring(512)).contains(payload));
         Proc strict = Proc.exec(repo, Map.of(), null, 60, 40, 0, null, null, "git", "help", "-a");
         check("output: an answer that is read as a whole is an error when it is too large, not a shortened answer",
                 strict.code() == Proc.TOO_MUCH_OUTPUT && strict.out().isEmpty() && strict.err().contains("larger than"));
