@@ -100,5 +100,8 @@
 # Then 1 for reading a commit's parent and tree together.
 # Then 2 for mandate show and check during concurrent edits.
 # Then 1 for the guard's bound on combinations of variable values.
-# Then 16 for links, QA evidence, matching commits, approved snapshots and the review workflow.
-5681
+# Then 17 for links, QA evidence, matching commits, approved snapshots and the review workflow.
+# Then 2 for long arrays and literal shell values in the packaged runtime.
+# Both generated reviewers point directly to the review guide.
+# The team's saved solution and slice come from the same read.
+5686

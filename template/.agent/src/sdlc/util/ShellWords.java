@@ -83,8 +83,8 @@ public final class ShellWords {
                 // plain values with one blank between them, any other text as typed.
                 String values = line.substring(i + 1, arrayEnd);
                 // ("src/a.ts" 'src/b.ts'): quotes around a plain word change nothing in it
-                if (QUOTED_VALUES.matcher(values).matches()) values = values.replace("\"", "").replace("'", "");
-                w.append('(').append(PLAIN_VALUES.matcher(values).matches() ? SPACE.matcher(values.strip()).replaceAll(" ") : values).append(')');
+                if (ARRAY_VALUES.matcher(values).matches()) values = SPACE.matcher(values.replace("\"", "").replace("'", "").strip()).replaceAll(" ");
+                w.append('(').append(values).append(')');
                 i = arrayEnd;
             } else if (c == ';' || c == '|' || c == '&' || c == '\n' || c == '(' || c == ')') {
                 flush(words, w, inWord, input);
@@ -152,8 +152,8 @@ public final class ShellWords {
 
     private static final Pattern SPACE = Pattern.compile("\\s+"), DESCRIPTOR = Pattern.compile("[0-9]+-?|-");
     private static final Pattern ARRAY_START = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*\\+?=");
-    private static final Pattern QUOTED_VALUES = Pattern.compile("\\s*(?:(?:\"[A-Za-z0-9_./@%+,:=-]+\"|'[A-Za-z0-9_./@%+,:=-]+'|[A-Za-z0-9_./@%+,:=*?-]+)\\s*)*");
-    private static final Pattern PLAIN_VALUES = Pattern.compile("[A-Za-z0-9_./@%+,:=*?\\s-]*");
+    // Each alternative starts with a different character. Match possessively so long lists use constant stack.
+    private static final Pattern ARRAY_VALUES = Pattern.compile("(?:[A-Za-z0-9_./@%+,:=*?\\s-]++|\"" + PLAIN + "\"|'" + PLAIN + "')*+");
 
     /** The ) that closes the ( at open, with quotes and brackets inside counted; -1 with none. */
     public static int closing(String line, int open) {

@@ -127,6 +127,11 @@ final class QuotedNameTests {
             List<List<String>> words = ShellWords.commands("touch $'" + e.getKey() + "'x");
             check("quoted name: bash reads $'" + e.getKey() + "' as the guard does", words.size() == 1 && words.get(0).equals(List.of("touch", e.getValue() + "x")));
         }
+        String many = "\t'docs/a' \"b\" *.md  ".repeat(10_000);
+        check("quoted name: long arrays of plain words and unquoted globs normalize without recursion",
+                ShellWords.commands("files=(" + many + "end)").equals(List.of(List.of("files=(" + "docs/a b *.md ".repeat(10_000) + "end)"))));
+        String special = "files=(" + many + "'*.md' 'a b')";
+        check("quoted name: a quoted glob or space leaves the entire list literal", ShellWords.commands(special).equals(List.of(List.of(special))));
         check("quoted name: a backslash at a line end joins the lines outside quotes and in double quotes, not in single quotes",
                 ShellWords.commands("touch docs/a.md \\\n  docs/b.md").equals(List.of(List.of("touch", "docs/a.md", "docs/b.md")))
                 && ShellWords.commands("touch do\\\ncs/a.md \"x\\\ny\" 'p\\\nq'").equals(List.of(List.of("touch", "docs/a.md", "xy", "p\\\nq")))

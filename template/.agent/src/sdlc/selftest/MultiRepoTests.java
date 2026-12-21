@@ -472,7 +472,10 @@ final class MultiRepoTests {
         tracker.parent.remove("PROJ-49");
         tracker.created.remove(2);
 
+        List<String> reads = new ArrayList<>();
+        wiki.read = p -> { reads.add(p.id()); return p; };
         check("epic: docs pull writes this repo's slice", w.docs.pull(payStory) == 0 && Files.readString(tmp.resolve(".sdlc/" + payStory + "/sources/solution-slice.md")).contains("solutionSlice: " + s.sliceHash("payments-service")));
+        check("epic: the solution slice and the local page come from a single read", java.util.Collections.frequency(reads, page) == 1);
         Proc.run(tmp, "git", "switch", "-q", "-c", "feature/" + payStory + "-refunds");
         Path lld = tmp.resolve(".sdlc/" + payStory + "/drafts/lld.md");
         Store.writeText(lld, lldText("cross-component", "000000000000"));
@@ -488,7 +491,10 @@ final class MultiRepoTests {
         Store.writeText(lld, lldText("cross-component", s.sliceHash("payments-service")));
         w.docs.publish(payStory, "lld", lld);
         tracker.say(payStory, Approvals.line(payStory, "lld", wiki.page(lldPage)), "lead", false);
+        reads.clear();
         check("lanes: the right lane and slice create tasks", w.tasks.create(payStory) == 0 && "cross-component".equals(Work.state(payStory).get("lane")));
+        check("lanes: the approval, slice and allowance share one solution page", java.util.Collections.frequency(reads, page) == 1);
+        wiki.read = p -> p;
         said.out.clear();
         check("feature: status is not ready while a component has no approved LLD", w.feature.status("PROJ-50") == 1
                 && String.join("\n", said.out).contains("v3 approved") && String.join("\n", said.out).contains("no LLD yet") && String.join("\n", said.out).contains("1 of 2"));

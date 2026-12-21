@@ -23,7 +23,7 @@ public final class Lanes {
         return ORDER.indexOf(lane);
     }
 
-    public record Floor(String lane, List<String> reasons, Solution solution, Docs.Doc solutionDoc) {}
+    public record Floor(String lane, List<String> reasons, Solution solution, Docs.Doc solutionDoc, Wiki.Page page) {}
 
     static Floor floor(Workflow w, String story, List<List<String>> scopes) {
         List<String> reasons = new ArrayList<>();
@@ -38,18 +38,15 @@ public final class Lanes {
             }
         }
         Docs.Doc d = null;
-        Solution s = null;
         try {
             d = w.docs.solution(story);
         } catch (RuntimeException e) {
             reasons.add("could not look up a solution design: " + e.getMessage());
         }
-        if (d != null) {
-            s = Solution.parseStorage(w.wiki.page(d.id()).storage());
-            lane = "cross-component";
-            reasons.add("solution design " + d.title() + " governs " + story);
-        }
-        return new Floor(lane, reasons, s, d);
+        if (d == null) return new Floor(lane, reasons, null, null, null);
+        Wiki.Page page = w.wiki.page(d.id());
+        reasons.add("solution design " + d.title() + " governs " + story);
+        return new Floor("cross-component", reasons, Solution.parseStorage(page.storage()), d, page);
     }
 
     static List<String> problems(Workflow w, String story, Map<String, Object> block, Floor f) {
@@ -62,7 +59,7 @@ public final class Lanes {
         if (rank(declared) < rank(f.lane())) p.add("the LLD says lane: " + declared + ", but " + String.join("; ", f.reasons()) + ". Set lane: " + f.lane() + " (the lane can be raised, not lowered)");
         if (f.solution() != null) {
             String self = Catalog.selfName();
-            if (!Ctx.cfg.str("gates.solution", "required").equals("off") && w.approvals.gate(f.solutionDoc().key(), "solution") == null) p.add("the solution design " + f.solutionDoc().title() + " is not approved");
+            if (!w.approvals.allowsSolution(f.solutionDoc(), f.page())) p.add("the solution design " + f.solutionDoc().title() + " is not approved");
             if (!f.solution().components.containsKey(self)) {
                 p.add("the solution design does not include this repository's component '" + self + "' (it has " + f.solution().components.keySet() + "). Ask the architect for a solution change.");
             } else {

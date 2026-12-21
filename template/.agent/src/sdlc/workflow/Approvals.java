@@ -187,7 +187,18 @@ public final class Approvals {
             Docs.Doc doc = w.docs.own(key, type);
             return new Result(false, "", doc, List.of(), "", doc == null ? null : w.wiki.page(doc.id()));
         }
-        Result r = check(key, type, route);
+        return decide(key, type, mode, check(key, type, route));
+    }
+
+    boolean allowsSolution(Docs.Doc doc, Wiki.Page page) {
+        String mode = Ctx.cfg.str("gates.solution", "required");
+        if (mode.equals("off")) return true;
+        // A related page must never bypass the configured space and title.
+        Result r = doc.ours() ? checkDoc(doc, page) : check(doc.key(), "solution");
+        return decide(doc.key(), "solution", mode, r) != null;
+    }
+
+    private Result decide(String key, String type, String mode, Result r) {
         if (r.approved()) {
             w.console.out(Docs.label(type) + " of " + r.doc().key() + " APPROVED by " + r.by());
             return r;

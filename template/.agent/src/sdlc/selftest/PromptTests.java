@@ -106,7 +106,7 @@ final class PromptTests {
             List.of(".github/agents/orchestrator.agent.md", "tasks create refuses an unapproved test design while its gate is required",
                     "`java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required,"),
             List.of(".github/agents/orchestrator.agent.md", "the approved pages are pulled before implementation",
-                    "`java .agent/Sdlc.java docs pull <STORY>`. Then `java .agent/Sdlc.java tasks create <STORY>`"),
+                    "0. Run `java .agent/Sdlc.java docs pull <STORY>`."),
             List.of(".github/agents/reviewer.agent.md", "the blind check starts from the request",
                     "Before the diff, derive an independent check of the requested outcome."),
             List.of(".github/agents/qa-verifier.agent.md", "a complete pass needs evidence",
@@ -160,6 +160,8 @@ final class PromptTests {
         Path agentsDir = kit.resolve(".github/agents");
         List<Path> agents = Files.isDirectory(agentsDir) ? list(agentsDir, ".agent.md") : List.of();
         for (Path f : agents) copy(f, repo.resolve(".github/agents").resolve(sdlc.util.Fs.name(f)));
+        String guide = ".github/skills/code-review/SKILL.md";
+        copy(kit.resolve(guide), repo.resolve(guide));
         write(repo, ".agent/sdlc.yml", "stack: java-maven\ntools: [claude, codex]\n");
         Proc.run(repo, "git", "init", "-q", "-b", "develop");
         Ctx.init(repo);
@@ -195,6 +197,11 @@ final class PromptTests {
                     && read(repo.resolve(".codex/agents/" + name + ".toml")).contains("\nname = \"" + name + "\"\n");
         }
         check("prompts: every agent of the kit keeps a name config apply takes, and becomes a Claude Code and a Codex agent of that name", everyAgent);
+        check("prompts: both reviewers can find the guide even when a client does not list it",
+                Files.mismatch(repo.resolve(guide), repo.resolve(".agents/skills/code-review/SKILL.md")) == -1
+                        && Files.mismatch(repo.resolve(guide), repo.resolve(".claude/skills/code-review/SKILL.md")) == -1
+                        && read(repo.resolve(".claude/agents/reviewer.md")).contains(guide)
+                        && read(repo.resolve(".codex/agents/reviewer.toml")).contains(guide));
         String design = read(repo.resolve(".claude/commands/design.md"));
         String designCodex = read(repo.resolve(".agents/skills/design/SKILL.md"));
         String gate = "Before you start the designer, run `java .agent/Sdlc.java approval check <KEY> test-design` for the key the user named. "

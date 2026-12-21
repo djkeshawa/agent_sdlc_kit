@@ -4,8 +4,10 @@ These rules apply to every coding agent (GitHub Copilot, Claude Code, Codex). Re
 `docs/agent/project-profile.md` before writing code: its rules (P-.., T-..) win over the generic
 skills. Hooks, git hooks and the PR gate check the rules below where a tool can (for a disabled
 test, the usual ways of writing one; `java .agent/Sdlc.java check` shows any test that no longer
-runs); a refusal means "change your approach", never "find a way around it". One tool does everything:
-`java .agent/Sdlc.java <command>` (run `java .agent/Sdlc.java help`).
+runs); a refusal means "change your approach", never "find a way around it". Use the kit launcher throughout.
+Where instructions say `java .agent/Sdlc.java`, prefer `sh .agent/bin/sdlc` on Unix or
+`.agent\bin\sdlc.cmd` on Windows. Both reuse the compiled tool after checking the source
+and take the same arguments. The Java form works everywhere.
 
 ## The flow
 1. QE: `/test-design KEY` -> test scenarios + mind map in Confluence -> a QE lead approves in Jira.
@@ -85,7 +87,7 @@ request for approval unless that is the job. It reports the rest to its starter.
 - Never edit guardrail or state files (`.agent/`, `.github/`, `.githooks/`, `.vscode/`, `.claude/`,
   `.codex/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `.sdlc/` except `.sdlc/<KEY>/drafts/` and `.sdlc/<KEY>/inbox/`).
 - Read Jira, Confluence, GitHub and SonarQube through MCP or the tool's read commands; write only
-  through `java .agent/Sdlc.java`.
+  through the kit launcher.
 - Commits: `type(KEY-123): summary`. Before finishing: `java .agent/Sdlc.java verify`.
 - Report honestly: what changed, the exact verify result, what is not done or not verified.
 - Time: with a budget (`loops.time.maxMinutes`), `status` and `task start` print

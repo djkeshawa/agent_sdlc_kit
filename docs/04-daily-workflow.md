@@ -1,7 +1,9 @@
 # 4. Daily workflow: one story from ticket to merge
 
 This follows a real run of the kit (story `PAY-9` "Refunds for paid orders", two tasks).
-Replace the keys with yours. `sdlc` below means `java .agent/Sdlc.java`. A bug or a task that
+Replace the keys with yours. For `sdlc` below, run `sh .agent/bin/sdlc` on Unix or
+`.agent\bin\sdlc.cmd` on Windows. Both reuse the compiled tool when its source is unchanged.
+The portable form is `java .agent/Sdlc.java`. A bug or a task that
 changes code takes the same flow, small: the test design is the scenario that fails today plus
 what must stay true, and the LLD is one task.
 

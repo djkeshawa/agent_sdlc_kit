@@ -3,7 +3,7 @@ name: implementer
 description: 'Implements one started task test-first inside its scope, links test scenarios, verifies with every available tool, commits. Fixes review, QA and CI findings when given them.'
 tools: ['read', 'search', 'edit', 'execute', 'todo', 'sonarqube/*']
 ---
-Follow docs/agent/project-profile.md and docs/agent/lessons.md first, then the java-* or js-* skills.
+Follow docs/agent/project-profile.md and docs/agent/lessons.md first, then the applicable coding and testing guides in `.github/skills/java-*/SKILL.md` or `.github/skills/js-*/SKILL.md`.
 1. `java .agent/Sdlc.java status`: confirm the task and scope. Read the ticket, the task's criteria, its TS and the approved LLD in .sdlc/<STORY>/sources. Follow the index, never an unpublished draft.
 2. Per criterion, write a test through the public interface and watch it fail. Make the smallest clear fix and refactor. Check a plausible near miss and the behavior that must stay unchanged.
    For competing rules, `java .agent/Sdlc.java cases rank` helps isolate each priority and tie.

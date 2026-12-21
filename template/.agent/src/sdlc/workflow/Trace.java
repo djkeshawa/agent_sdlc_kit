@@ -79,11 +79,19 @@ public final class Trace {
         return out;
     }
 
+    private static final Pattern BOUNDARY = Pattern.compile("\\b");
+    private static final Pattern ARGUMENTS = Pattern.compile("\\s*\\(");
+
     private static boolean mentions(String body, String test) {
-        int first = body.indexOf(test);
-        if (first < 0) return false;
-        if (body.contains("'" + test + "'") || body.contains("\"" + test + "\"") || body.contains("`" + test + "`")) return true;
-        return Pattern.compile("\\b" + Pattern.quote(test) + "\\s*\\(").matcher(body).find(first);
+        // Look behind the candidate offset for the same word boundary as the whole-file expression.
+        Matcher word = BOUNDARY.matcher(body).useTransparentBounds(true);
+        Matcher args = ARGUMENTS.matcher(body);
+        for (int i = body.indexOf(test); i >= 0; i = body.indexOf(test, i + 1)) {
+            int end = i + test.length();
+            if (i > 0 && end < body.length() && body.charAt(i - 1) == body.charAt(end) && "'\"`".indexOf(body.charAt(end)) >= 0) return true;
+            if (args.region(end, body.length()).lookingAt() && word.region(i, body.length()).lookingAt()) return true;
+        }
+        return false;
     }
 
     public static int run(String story) {
