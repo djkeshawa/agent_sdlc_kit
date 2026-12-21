@@ -219,8 +219,6 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
         return new Outcome(Status.INCONCLUSIVE, why);
     }
 
-    private record Hit(String file, String suite, String name) {}
-
     private record Suite(Map<Runner, List<String>> tests, Map<String, List<FileRun>> after, Acceptance reviewer) {
         List<Outcome> overlap(Change change, List<Edit> edits, int timeout, int repeats) {
             if (edits.size() < 2) return edits.stream().map(e -> probe(change, e, timeout, repeats)).toList();
@@ -246,16 +244,15 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
                 for (String file : files) {
                     List<FileRun> clean = after.getOrDefault(file, List.of());
                     if (clean.isEmpty() || !ReviewPlan.strictClean(clean.get(0))
-                            || clean.stream().anyMatch(run -> !ReviewPlan.cleanMatch(clean.get(0), run))) {
+                            || clean.stream().skip(1).anyMatch(run -> !ReviewPlan.cleanMatch(clean.get(0), run))) {
                         return unknown("Need clean, consistent candidate results for " + file);
                     }
                 }
                 groups.put(entry.getKey(), files);
             }
             if (groups.isEmpty()) return unknown("No matching test files in this suite.");
-            Set<Hit> previous = Set.of();
+            Set<IsolationFeedback.Hit> previous = Set.of();
             for (int n = 0; n < repeats; n++) {
-                Set<Hit> hits = new LinkedHashSet<>();
                 IsolationFeedback feedback = new IsolationFeedback();
                 try (Scratch copy = Scratch.of(change.head, "isolate")) {
                     edit.restore(copy.dir);
@@ -263,12 +260,8 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
                     for (var entry : groups.entrySet()) {
                         var runs = entry.getKey().run(copy.dir, entry.getValue(), timeout);
                         for (String file : entry.getValue()) {
-                            FileRun run = runs.get(file);
-                            String problem = feedback.problem(file, after.get(file).get(0), run);
+                            String problem = feedback.problem(file, after.get(file).get(0), runs.get(file));
                             if (problem != null) return unknown(file + " | " + problem);
-                            for (var c : run.cases()) {
-                                if (ReviewPlan.assertion(c)) hits.add(new Hit(file, c.suite(), c.name()));
-                            }
                         }
                     }
                 } catch (IOException | UsageException e) {
@@ -276,12 +269,12 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
                 }
                 String mixed = feedback.mixed();
                 if (mixed != null) return unknown(mixed);
-                if (n > 0 && !previous.equals(hits)) return unknown("Different results between copies.");
-                previous = hits;
+                if (n > 0 && !previous.equals(feedback.hits)) return unknown("Different results between copies.");
+                previous = feedback.hits;
             }
             String runs = repeats == 1 ? "1 run" : repeats + " runs";
             if (previous.isEmpty()) return new Outcome(Status.SURVIVED, "Tests still passed in " + runs);
-            Hit first = previous.iterator().next();
+            var first = previous.iterator().next();
             return new Outcome(Status.DETECTED, first.file() + " # " + first.name()
                     + (previous.size() > 1 ? " and " + (previous.size() - 1) + " more" : "") + " | " + runs);
         }

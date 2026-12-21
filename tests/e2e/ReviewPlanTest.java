@@ -200,13 +200,14 @@ public final class ReviewPlanTest {
         Case limit = observed("limit", Status.PASSED, ""), other = observed("other", Status.PASSED, "");
         FileRun clean = FileRun.reported(List.of(limit, other), null);
         var r = plan(BODY).requirements().get(0);
-        check(ReviewPlan.detection(r, clean, clean).equals("SURVIVED"), "unchanged suite survives");
+        var selected = new MandateVerdict.TestRun(r.file(), clean).test(r.name());
+        check(ReviewPlan.detection(selected, clean).equals("SURVIVED"), "unchanged suite survives");
         var failure = observed("limit", Status.FAILED, "AssertionError");
-        check(ReviewPlan.detection(r, clean, FileRun.reported(List.of(failure, other), null)).equals("DETECTED"), "selected assertion detects");
+        check(ReviewPlan.detection(selected, FileRun.reported(List.of(failure, other), null)).equals("DETECTED"), "selected assertion detects");
         isolationDiagnostics(clean, failure);
         linkedSelection();
         Case junit4 = observed("limit", Status.FAILED, "org.junit.internal.ArrayComparisonFailure");
-        check(ReviewPlan.detection(r, clean, FileRun.reported(List.of(junit4, other), null)).equals("DETECTED"), "JUnit 4 array comparison detects");
+        check(ReviewPlan.detection(selected, FileRun.reported(List.of(junit4, other), null)).equals("DETECTED"), "JUnit 4 array comparison detects");
         for (FileRun fault : List.of(
                 FileRun.reported(List.of(limit, observed("other", Status.FAILED, "AssertionError")), null),
                 FileRun.reported(List.of(failure, observed("other", Status.ERRORED, "TypeError")), null),
@@ -214,7 +215,7 @@ public final class ReviewPlanTest {
                 FileRun.reported(List.of(observed("limit", Status.FAILED, "org.opentest4j.MultipleFailuresError"), other), null),
                 FileRun.reported(List.of(failure), null),
                 FileRun.broken(Witness.DOES_NOT_COMPILE), FileRun.timedOut(1))) {
-            check(ReviewPlan.detection(r, clean, fault).equals("INCONCLUSIVE"), "unrelated or missing result cannot detect");
+            check(ReviewPlan.detection(selected, fault).equals("INCONCLUSIVE"), "unrelated or missing result cannot detect");
         }
         ReviewPlan.Replay unused = (req, fault, timeout) -> { throw new AssertionError("unexpected rerun"); };
         verdict(plan(BODY.replace("\"limit\"", "\"missing\"")), clean, unused, false, "not found");
@@ -238,6 +239,22 @@ public final class ReviewPlanTest {
             calls[0]++;
             return new ReviewPlan.Sample(clean, 10_000_000L, null);
         }, 900, System.out) && calls[0] == 2, "reuses a clean initial single-file sample");
+        var joined = FileRun.reported(List.of(new Case("a#b", "c", Status.PASSED, "", ""),
+                new Case("a", "b#c", Status.PASSED, "", "")), null);
+        var shared = ReviewPlan.parse("""
+                {"version":1,"requirements":{
+                    "ORD-1":{"file":"price.test.js","case":"c","medianBudgetMs":9},
+                    "ORD-2":{"file":"price.test.js","case":"b#c","medianBudgetMs":10}}}
+                """, Set.of(FILE));
+        calls[0] = 0;
+        var results = new ByteArrayOutputStream();
+        boolean passed = shared.report(Map.of(FILE, joined), Map.of(), (req, fault, timeout) -> {
+            calls[0]++;
+            return new ReviewPlan.Sample(joined, 10_000_000L, null);
+        }, 900, new PrintStream(results, false, StandardCharsets.UTF_8));
+        String text = results.toString(StandardCharsets.UTF_8);
+        check(!passed && calls[0] == 3 && text.contains("FAIL | ORD-1") && text.contains("PASS | ORD-2"),
+                "same timing samples, separate case identities and budgets");
         strictAndPlanning(clean);
         if (!sdlc.util.Proc.WINDOWS) links();
     }

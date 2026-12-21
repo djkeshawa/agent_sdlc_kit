@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 
 import sdlc.check.JUnitXml.Case;
@@ -236,10 +237,6 @@ record ReviewPlan(List<Requirement> requirements) {
         return requirements.stream().anyMatch(r -> r.budgetMs() != 0 && r.file().equals(file));
     }
 
-    boolean hasFault() {
-        return requirements.stream().anyMatch(r -> r.fault() != null);
-    }
-
     void validate(Path root, List<Runner> runners, Map<Runner, List<String>> groups) throws IOException {
         for (Requirement r : requirements) {
             boolean wholeFile = groups.entrySet().stream()
@@ -266,22 +263,24 @@ record ReviewPlan(List<Requirement> requirements) {
 
     boolean report(Map<String, FileRun> clean, Map<String, Long> initialTiming, Replay replay, int timeout, PrintStream out) {
         boolean passed = true;
-        Map<String, List<Sample>> timings = new HashMap<>();
+        Map<String, TestRun> observed = new HashMap<>();
+        Map<String, OptionalLong> timings = new HashMap<>();
         int bound = Math.min(timeout, EXTRA_TIMEOUT);
         for (Requirement r : requirements) {
             FileRun run = clean.get(r.file());
-            TestRun tests = new TestRun(r.file(), run);
+            TestRun tests = observed.computeIfAbsent(r.file(), file -> new TestRun(file,
+                    run != null && identities(run.cases()).size() != run.cases().size()
+                            ? FileRun.failed("test results contain duplicate case identities") : run));
             var match = tests.test(r.name());
-            boolean duplicate = run != null && identities(run.cases()).size() != run.cases().size();
-            State state = duplicate ? State.UNKNOWN : match.state();
-            String detail = duplicate ? "test results contain duplicate case identities" : state == State.SATISFIED ? "candidate tests passed"
+            State state = match.state();
+            String detail = state == State.SATISFIED ? "candidate tests passed"
                     : run == null ? "reviewer test produced no result" : match.why();
-            State whole = duplicate ? State.UNKNOWN : tests.test("").state();
+            boolean cleanSuite = (r.fault() != null || r.budgetMs() != 0) && tests.test("").state() == State.SATISFIED;
             if (r.fault() != null) {
                 String result = "INCONCLUSIVE";
-                if (state == State.SATISFIED && whole == State.SATISFIED) {
+                if (state == State.SATISFIED && cleanSuite) {
                     Sample fault = replay.run(r, r.fault(), bound);
-                    result = detection(r, run, fault.run());
+                    result = detection(match, fault.run());
                     if (fault.error() != null) result += " | " + fault.error();
                 }
                 if (!result.equals("DETECTED") && state == State.SATISFIED) {
@@ -290,20 +289,15 @@ record ReviewPlan(List<Requirement> requirements) {
                 detail += " | known fault " + result;
             }
             if (r.budgetMs() != 0) {
-                if (whole == State.SATISFIED) {
-                    List<Sample> samples = timings.computeIfAbsent(r.file(),
-                            file -> sample(r, run, initialTiming.get(file), replay, bound));
-                    if (samples.stream().allMatch(s -> s.error() == null && cleanMatch(run, s.run()))) {
-                        long nanos = samples.stream().mapToLong(Sample::nanos).sorted().skip(1).findFirst().orElseThrow();
-                        detail += String.format(Locale.ROOT, " | median %.3f ms / %d ms (3 samples)", nanos / 1_000_000.0, r.budgetMs());
-                        if (overBudget(nanos, r.budgetMs())) state = State.VIOLATED;
-                    } else {
-                        if (state == State.SATISFIED) state = State.UNKNOWN;
-                        detail += " | timing INCONCLUSIVE (sample did not reproduce the clean suite)";
-                    }
+                var median = cleanSuite ? timings.computeIfAbsent(r.file(),
+                        file -> sample(r, run, initialTiming.get(file), replay, bound)) : OptionalLong.empty();
+                if (median.isPresent()) {
+                    long nanos = median.getAsLong();
+                    detail += String.format(Locale.ROOT, " | median %.3f ms / %d ms (3 samples)", nanos / 1_000_000.0, r.budgetMs());
+                    if (nanos > r.budgetMs() * 1_000_000L) state = State.VIOLATED;
                 } else {
                     if (state == State.SATISFIED) state = State.UNKNOWN;
-                    detail += " | timing INCONCLUSIVE (clean suite required)";
+                    detail += " | timing INCONCLUSIVE (" + (cleanSuite ? "sample did not reproduce the clean suite" : "clean suite required") + ")";
                 }
             }
             passed &= state == State.SATISFIED;
@@ -314,15 +308,12 @@ record ReviewPlan(List<Requirement> requirements) {
         return passed;
     }
 
-    private static List<Sample> sample(Requirement r, FileRun clean, Long initial, Replay replay, int bound) {
+    private static OptionalLong sample(Requirement r, FileRun clean, Long initial, Replay replay, int bound) {
         List<Sample> samples = new ArrayList<>(3);
         if (initial != null && initial <= bound * 1_000_000_000L) samples.add(new Sample(clean, initial, null));
         while (samples.size() < 3) samples.add(replay.run(r, null, bound));
-        return samples;
-    }
-
-    static boolean overBudget(long nanos, long ms) {
-        return nanos > ms * 1_000_000L;
+        if (samples.stream().anyMatch(s -> s.error() != null || !cleanMatch(clean, s.run()))) return OptionalLong.empty();
+        return samples.stream().mapToLong(Sample::nanos).sorted().skip(1).findFirst();
     }
 
     private record Identity(String suite, String name) {
@@ -348,14 +339,14 @@ record ReviewPlan(List<Requirement> requirements) {
         return c.status() == Status.FAILED && ASSERTIONS.contains(c.type());
     }
 
-    static String detection(Requirement requirement, FileRun clean, FileRun fault) {
-        if (!comparable(clean, fault)) return "INCONCLUSIVE";
-        var selected = identities(new TestRun(requirement.file(), clean).test(requirement.name()).cases());
+    static String detection(MandateVerdict.Match match, FileRun fault) {
+        if (!comparable(match.run(), fault)) return "INCONCLUSIVE";
+        Set<Identity> selected = match.whole() ? Set.of() : identities(match.cases());
         boolean detected = false;
         for (Case c : fault.cases()) {
             if (c.retried()) return "INCONCLUSIVE";
             if (c.status() == Status.PASSED) continue;
-            if (!assertion(c) || !selected.contains(new Identity(c))) return "INCONCLUSIVE";
+            if (!assertion(c) || !match.whole() && !selected.contains(new Identity(c))) return "INCONCLUSIVE";
             detected = true;
         }
         return detected ? "DETECTED" : "SURVIVED";

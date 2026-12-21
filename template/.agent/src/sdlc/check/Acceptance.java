@@ -80,7 +80,9 @@ final class Acceptance {
     }
 
     void requireNoFault() {
-        if (plan.hasFault()) throw ReviewPlan.invalid("known faults are unavailable with an active mandate");
+        if (plan.requirements().stream().anyMatch(r -> r.fault() != null)) {
+            throw ReviewPlan.invalid("known faults are unavailable with an active mandate");
+        }
     }
 
     void preflight(Change change, List<Runner> runners) {

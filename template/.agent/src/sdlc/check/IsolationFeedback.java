@@ -47,6 +47,9 @@ final class IsolationFeedback {
         return hint + ". This is expected if the patch changes the method signature.";
     }
 
+    record Hit(String file, String suite, String name) {}
+
+    final Set<Hit> hits = new LinkedHashSet<>();
     private final Set<String> kinds = new LinkedHashSet<>();
     private int errors;
     private int assertions;
@@ -73,10 +76,9 @@ final class IsolationFeedback {
             if (c.status() == JUnitXml.Status.PASSED) continue;
             if (c.status() == JUnitXml.Status.SKIPPED || c.status() == JUnitXml.Status.NO_RESULT) return "Skipped or missing case";
             if (ReviewPlan.assertion(c)) {
+                hits.add(new Hit(file, c.suite(), c.name()));
                 assertions++;
-            } else {
-                error(file, c.type());
-            }
+            } else error(file, c.type());
         }
         return null;
     }
