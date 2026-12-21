@@ -36,10 +36,7 @@ public final class Stories {
         Wiki.Page page = w.wiki.page(d.id());
         Solution s = Solution.parseStorage(page.storage());
         List<String> problems = s.problems(Catalog.load());
-        if (!problems.isEmpty()) {
-            w.console.err("The approved solution design has problems; fix the page, get it approved again:\n- " + String.join("\n- ", problems));
-            return 1;
-        }
+        if (!problems.isEmpty()) return w.console.fail("The approved solution design has problems; fix the page, get it approved again:\n- " + String.join("\n- ", problems));
         Map<String, Object> state = Work.state(epic);
         Map<String, Object> stories = Json.obj(state.computeIfAbsent("stories", k -> new LinkedHashMap<String, Object>()));
         String type = Ctx.cfg.str("jira.issueTypes.story", "Story");
@@ -83,8 +80,7 @@ public final class Stories {
         state.put("solution", Store.map("id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
         Work.save(epic, state);
         w.console.out("\n" + names.size() + " component stor" + (names.size() == 1 ? "y" : "ies") + " for " + epic + " (" + created + " created, " + changed + " changed) from solution design v" + page.version() + ".");
-        w.console.out("Each team: java .agent/Sdlc.java docs pull <STORY>, then /design <STORY>. Progress: java .agent/Sdlc.java feature status " + epic);
-        return 0;
+        return w.console.done("Each team: java .agent/Sdlc.java docs pull <STORY>, then /design <STORY>. Progress: java .agent/Sdlc.java feature status " + epic);
     }
 
     private static String summary(Solution.Component c) {

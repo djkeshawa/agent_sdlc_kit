@@ -193,19 +193,12 @@ public final class Approvals {
         if (action.equals("line")) {
             Docs.Doc d = w.docs.own(key, type);
             if (d == null) throw new UsageException("no published " + Docs.label(type) + " for " + key);
-            w.console.out(line(d.key(), type, w.wiki.page(d.id())));
-            return 0;
+            return w.console.done(line(d.key(), type, w.wiki.page(d.id())));
         }
         Route route = type.equals("solution") ? Route.FULL : route(key);
-        if (type.equals("testDesign") && route.onePage()) {
-            w.console.out(notNeeded(key, route));
-            return 0;
-        }
+        if (type.equals("testDesign") && route.onePage()) return w.console.done(notNeeded(key, route));
         Result r = check(key, type);
-        if (r.approved()) {
-            w.console.out("APPROVED: " + Docs.label(type) + " v" + r.doc().version() + " of " + r.doc().key() + " by " + r.by());
-            return 0;
-        }
+        if (r.approved()) return w.console.done("APPROVED: " + Docs.label(type) + " v" + r.doc().version() + " of " + r.doc().key() + " by " + r.by());
         if (!route.note().isEmpty()) w.console.err(route.note());
         w.console.err("NOT APPROVED: " + String.join("; ", r.reasons()));
         if (!r.expectedLine().isEmpty()) w.console.err("Line to post on " + r.doc().key() + ":\n    " + r.expectedLine());

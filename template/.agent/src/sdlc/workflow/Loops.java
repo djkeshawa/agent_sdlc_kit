@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Console;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
@@ -39,10 +40,8 @@ public final class Loops {
         if (covered.isEmpty()) return refuse("no task of " + story + " is started or approved, so a review of the story covers nothing. Start a task first (java .agent/Sdlc.java task start <TASK>).");
         int max = Ctx.cfg.num("loops.review.max", 5);
         for (Review review : covered) {
-            if (review.history.size() >= max && !Gates.lastApproved(review.history)) {
-                System.err.println("REFUSED: " + review.key + " already used all " + max + " review rounds. Hand over to the human (java .agent/Sdlc.java retro " + story + ").");
-                return 1;
-            }
+            if (review.history.size() >= max && !Gates.lastApproved(review.history))
+                return Console.TERMINAL.fail("REFUSED: " + review.key + " already used all " + max + " review rounds. Hand over to the human (java .agent/Sdlc.java retro " + story + ").");
         }
         String text = Files.readString(report);
         String verdict = match(VERDICT, text);
@@ -128,10 +127,7 @@ public final class Loops {
         List<Object> qa = Work.list(state, "qa");
         int max = Ctx.cfg.num("loops.qa.max", 3);
         long failed = qa.stream().filter(r -> "FAIL".equals(Json.obj(r).get("verdict"))).count();
-        if (failed >= max) {
-            System.err.println("REFUSED: the QA loop used all " + max + " failed rounds. Hand over to the human.");
-            return 1;
-        }
+        if (failed >= max) return Console.TERMINAL.fail("REFUSED: the QA loop used all " + max + " failed rounds. Hand over to the human.");
         String text = Files.readString(report);
         String verdict = match(VERDICT, text);
         if (!verdict.equals("PASS") && !verdict.equals("FAIL")) return refuse("the report has no 'VERDICT: PASS' or 'VERDICT: FAIL' line");
@@ -159,9 +155,8 @@ public final class Loops {
         qa.add(Store.map("round", round, "commit", log.commit, "commitId", log.head, "verdict", verdict, "pass", passes, "fail", fails, "skipped", skipped, "file", filed, "at", Instant.now().toString()));
         if (verdict.equals("PASS")) log.fixAll(List.of("qa"));
         Work.save(story, state);
-        System.out.println("Recorded QA round " + round + ": " + verdict + (passes + fails + skipped > 0 ? " (" + passes + " pass, " + fails + " fail, " + skipped + " skipped)."
+        return Console.TERMINAL.done("Recorded QA round " + round + ": " + verdict + (passes + fails + skipped > 0 ? " (" + passes + " pass, " + fails + " fail, " + skipped + " skipped)."
                 : ", but no scenario line was read, so no pass or fail count: write one line per scenario, `- TS-05 PASS - <command> - <key output>` (a table is not read)."));
-        return 0;
     }
 
     private static String file(String story, String name, String text) {
@@ -190,8 +185,7 @@ public final class Loops {
     }
 
     private static int refuse(String why) {
-        System.err.println("NOT RECORDED: " + why);
-        return 1;
+        return Console.TERMINAL.fail("NOT RECORDED: " + why);
     }
 
     static String needStory() {

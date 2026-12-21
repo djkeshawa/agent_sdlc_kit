@@ -138,23 +138,7 @@ public final class Gates implements Gate {
      * With a review per task that is the active task's own last review. With a review per story it is the oldest of the tasks' last
      * reviews, so that no commit a task's review has not seen is left out.
      */
-    static String laterRound(Map<String, Object> state) {
-        Map<String, Object> seenBy = null;
-        List<String> fresh = new ArrayList<>();
-        boolean perTask = Ctx.cfg.str("loops.review.each", "story").equals("task");
-        Work.Task active = perTask ? Work.currentTask() : null;
-        if (perTask && active == null) return "";
-        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
-            if (active != null && !active.key().equals(e.getKey())) continue;
-            Map<String, Object> t = Json.obj(e.getValue());
-            List<Object> reviews = Work.list(t, "reviews");
-            if (reviews.isEmpty()) {
-                if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
-                continue;
-            }
-            Map<String, Object> last = last(reviews);
-            if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
-        }
+    private static String laterRound(Map<String, Object> seenBy, List<String> fresh) {
         if (seenBy == null || Loops.sameCommit(seenBy, Git.head())) return "";
         String seen = String.valueOf(seenBy.get("commit")), was = "the last one (" + seenBy.get("verdict") + ", " + seenBy.get("file") + ") saw " + seen;
         if (!sdlc.util.Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", seen, "HEAD").ok())
@@ -164,20 +148,35 @@ public final class Gates implements Gate {
     }
 
     public static List<String> summary(String story) {
-        List<String> out = new ArrayList<>();
-        Map<String, Object> state = Work.state(story);
+        return summaryOf(Work.state(story));
+    }
+
+    /** Use one story snapshot for the task list and its review, QA and CI summary. */
+    static List<String> summaryOf(Map<String, Object> state) {
+        return summaryOf(state, Ctx.cfg.reviewEachTask() ? Work.currentTask() : null);
+    }
+
+    public static List<String> summaryOf(Map<String, Object> state, Work.Task active) {
+        List<String> out = new ArrayList<>(), fresh = new ArrayList<>();
         int min = Ctx.cfg.num("loops.review.min", 1), max = Ctx.cfg.num("loops.review.max", 5);
+        boolean perTask = Ctx.cfg.reviewEachTask();
+        Map<String, Object> seenBy = null;
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             Map<String, Object> t = Json.obj(e.getValue());
-            List<Object> reviews = Work.list(t, "reviews");
-            String last = reviews.isEmpty() ? "-" : String.valueOf(last(reviews).get("verdict"));
-            out.add(String.format("%-10s %-9s reviews %d (min %d, max %d), last: %s  %s", e.getKey(), t.getOrDefault("status", "new"), reviews.size(), min, max, last, t.getOrDefault("title", "")));
+            List<Object> reviews = Json.list(t.get("reviews"));
+            Map<String, Object> last = last(reviews);
+            out.add(String.format("%-10s %-9s reviews %d (min %d, max %d), last: %s  %s", e.getKey(), t.getOrDefault("status", "new"), reviews.size(), min, max,
+                    reviews.isEmpty() ? "-" : String.valueOf(last.get("verdict")), t.getOrDefault("title", "")));
+            if (perTask && (active == null || !active.key().equals(e.getKey()))) continue;
+            if (reviews.isEmpty()) {
+                if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
+            } else if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
         }
-        String later = laterRound(state);
+        String later = laterRound(seenBy, fresh);
         if (!later.isEmpty()) out.add(later);
-        List<Object> qa = Work.list(state, "qa");
+        List<Object> qa = Json.list(state.get("qa"));
         out.add("QA: " + (qaRequired(state) ? "required" : "not required") + ", rounds " + qa.size() + (qa.isEmpty() ? "" : ", last " + last(qa).get("verdict")));
-        List<Object> ci = Work.list(state, "ci");
+        List<Object> ci = Json.list(state.get("ci"));
         out.add("CI: rounds " + ci.size() + " (max failed " + Ctx.cfg.num("loops.ci.max", 3) + ")" + (ci.isEmpty() ? "" : ", last " + last(ci).get("result")));
         if (state.get("pr") instanceof Map<?, ?> pr) out.add("PR: " + pr.get("url"));
         return out;

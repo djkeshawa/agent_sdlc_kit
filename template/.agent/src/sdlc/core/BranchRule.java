@@ -23,14 +23,16 @@ public final class BranchRule {
 
     /** A rule that is no regular expression takes no branch: every place that judges one fails closed. */
     public static boolean ok(String branch) {
-        return compiles() && branch.matches(pattern());
+        Pattern rule = rule();
+        return rule != null && rule.matcher(branch).matches();
     }
 
     /** The refusal: the name, the rule, and a valid name made from the refused one with the command that makes it, when one can be made. */
     public static String problem(String branch) {
-        if (!compiles()) return broken();
+        Pattern rule = rule();
+        if (rule == null) return broken();
         String said = "Branch '" + branch + "' does not match git.branchPattern " + pattern() + ".";
-        String fix = valid(branch);
+        String fix = valid(rule, branch);
         if (fix != null) return said + " Make a branch with a valid name: git switch -c " + fix;
         String forms = formsFor("");
         return forms.isEmpty() ? said : said + " Name it like " + forms + ".";
@@ -57,10 +59,12 @@ public final class BranchRule {
     /** A name the rule takes for a key, one per prefix: feature/KEY-short-name, bugfix/KEY-short-name, ... */
     public static List<String> names(String key) {
         List<String> fit = new ArrayList<>();
-        if (!compiles()) return fit;
+        Pattern rule = rule();
+        if (rule == null) return fit;
         for (String p : prefixes("")) {
-            if (ok(p + "/" + key + "-short-name")) fit.add(p + "/" + key + "-short-name");
-            else if (ok(p + "/" + key)) fit.add(p + "/" + key);
+            String bare = p + "/" + key;
+            if (rule.matcher(bare + "-short-name").matches()) fit.add(bare + "-short-name");
+            else if (rule.matcher(bare).matches()) fit.add(bare);
         }
         return fit;
     }
@@ -72,16 +76,19 @@ public final class BranchRule {
 
     // A rule that is no regular expression takes no name; config check names it, and the hooks refuse every commit until it is fixed.
     public static boolean compiles() {
+        return rule() != null;
+    }
+
+    private static Pattern rule() {
         try {
-            Pattern.compile(pattern());
-            return true;
+            return Pattern.compile(pattern());
         } catch (PatternSyntaxException e) {
-            return false;
+            return null;
         }
     }
 
     // The ticket key of the name, a prefix the rule takes (one like the refused prefix first) and the rest of the name as the rule allows it.
-    static String valid(String branch) {
+    private static String valid(Pattern rule, String branch) {
         Matcher m = Ctx.cfg.keyPattern().matcher(branch);
         if (!m.find()) {
             m = ANY_KEY.matcher(branch);
@@ -95,21 +102,22 @@ public final class BranchRule {
         for (String p : prefixes(old)) {
             for (String r : List.of(rest, clean, "")) {
                 String name = p + "/" + key + r;
-                if (!name.equals(branch) && ok(name)) return name;
+                if (!name.equals(branch) && rule.matcher(name).matches()) return name;
             }
         }
         return null;
     }
 
     // The prefixes of the rule's first group, such as (feature|bugfix|hotfix|chore)/, and the usual ones; one like the refused prefix first.
-    private static List<String> prefixes(String old) {
+    private static Set<String> prefixes(String old) {
         Set<String> all = new LinkedHashSet<>();
         Matcher g = GROUP.matcher(pattern());
         if (g.find()) all.addAll(List.of(g.group(1).split("\\|")));
         all.addAll(PREFIXES);
-        List<String> out = new ArrayList<>();
-        for (String p : all) if (!old.isEmpty() && (p.contains(old) || old.contains(p))) out.add(p);
-        for (String p : all) if (!out.contains(p)) out.add(p);
+        if (old.isEmpty()) return all;
+        Set<String> out = new LinkedHashSet<>();
+        for (String p : all) if (p.contains(old) || old.contains(p)) out.add(p);
+        out.addAll(all);
         return out;
     }
 

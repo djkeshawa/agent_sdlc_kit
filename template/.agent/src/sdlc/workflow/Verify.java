@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 
+import sdlc.core.Console;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.Store;
@@ -35,24 +36,16 @@ public final class Verify {
         if (cmd.isBlank()) throw new UsageException("build.verify is not set in .agent/sdlc.yml");
         for (Map.Entry<String, String> e : System.getenv().entrySet()) {
             String problem = EnvRules.buildEnvProblem(Ctx.cfg, e.getKey(), e.getValue());
-            if (problem != null) {
-                System.err.println("[sdlc] VERIFY REFUSED: " + problem + " Unset " + e.getKey() + " and run verify again.");
-                return 1;
-            }
+            if (problem != null) return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: " + problem + " Unset " + e.getKey() + " and run verify again.");
         }
         List<String> broken = sdlc.core.Locks.broken(Ctx.root);
-        if (!broken.isEmpty()) {
-            System.err.println("[sdlc] VERIFY REFUSED: locked acceptance tests changed: " + broken + ". Restore them (git checkout -- <file>); QE changes and re-locks a wrong test.");
-            return 1;
-        }
+        if (!broken.isEmpty())
+            return Console.TERMINAL.fail("[sdlc] VERIFY REFUSED: locked acceptance tests changed: " + broken + ". Restore them (git checkout -- <file>); QE changes and re-locks a wrong test.");
         String before = fingerprint();
         System.out.println("[sdlc] running: " + cmd);
         int code = Proc.shell(Ctx.root, cmd);
         if (code == 0) {
-            if (!fingerprint().equals(before)) {
-                System.err.println("[sdlc] files changed while the build ran; run verify again.");
-                return 1;
-            }
+            if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             String mutation = Ctx.cfg.str("build.mutation");
             if (!mutation.isBlank()) {
                 System.out.println("[sdlc] running mutation tests: " + mutation);
@@ -67,10 +60,7 @@ public final class Verify {
             String story = Work.currentStory();
             if (onePage(story)) {
                 record.put("proof", measure(story));
-                if (!fingerprint().equals(before)) {
-                    System.err.println("[sdlc] files changed while the build ran; run verify again.");
-                    return 1;
-                }
+                if (!fingerprint().equals(before)) return Console.TERMINAL.fail(CHANGED);
             }
             Store.write(Ctx.work("verify.json"), record);
             System.out.println("[sdlc] VERIFY PASSED for the current files.");
@@ -81,6 +71,7 @@ public final class Verify {
         return code;
     }
 
+    private static final String CHANGED = "[sdlc] files changed while the build ran; run verify again.";
     private static final int PROOF_SECONDS = 300;
 
     static boolean onePage(String story) {

@@ -94,8 +94,7 @@ public final class Lanes {
             w.console.out(contracts.isEmpty() ? "  (no contract files known: add catalog-info.yaml with your APIs so a contract change is noticed)"
                     : "  - no task touches a contract file " + contracts + (lld == null ? " (no LLD yet: checked again at tasks create)" : ""));
         }
-        w.console.out("A human may raise the lane in the LLD's # sdlc-tasks block (lane: ...). The tool refuses a lower one.");
-        return 0;
+        return w.console.done("A human may raise the lane in the LLD's # sdlc-tasks block (lane: ...). The tool refuses a lower one.");
     }
 
     static String staleSlice(Workflow w, String story) {

@@ -177,23 +177,13 @@ public final class Hooks {
             } catch (java.time.format.DateTimeParseException ignored) {
             }
         }
-        Map<String, Object> pr = prNow();
+        Map<String, Object> pr = Sync.currentPr("number,state");
         String jira = "Jira: " + String.join(", ", moved) + ".";
-        if ("OPEN".equals(pr.get("state"))) {
+        if (pr != null && "OPEN".equals(pr.get("state"))) {
             return "Pull request #" + Json.str(pr, "number") + " is open. " + (moved.isEmpty() ? "Jira was already up to date." : jira) + " Now wait for CI: java .agent/Sdlc.java ci wait";
         }
         return "No open pull request was found for this branch" + (moved.isEmpty() ? ", so nothing moved in Jira." : ". " + jira)
                 + " Read the output of gh pr create, fix the cause, then run it again.";
-    }
-
-    // What gh sees now, not the pull request an earlier sync saved: gh may fail now (logged out, no network).
-    private static Map<String, Object> prNow() {
-        sdlc.util.Proc p = sdlc.util.Proc.run(Ctx.root, "gh", "pr", "view", "--json", "number,state");
-        try {
-            return p.ok() ? Json.obj(Json.parse(p.out())) : Map.of();
-        } catch (RuntimeException e) {
-            return Map.of();
-        }
     }
 
     static int stop(HookFormat format, Sync sync) {

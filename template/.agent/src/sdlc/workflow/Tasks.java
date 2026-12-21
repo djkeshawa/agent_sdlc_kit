@@ -135,18 +135,12 @@ public final class Tasks {
         Wiki.Page page = w.wiki.page(lld.id());
         Map<String, Object> block = blockStorage(page.storage());
         List<Map<String, Object>> tasks = tasks(block);
-        if (route.onePage() && tasks.size() != 1) {
-            w.console.err("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
-            return 1;
-        }
+        if (route.onePage() && tasks.size() != 1) return w.console.fail("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
         String lane = "";
         if (Lanes.enabled()) {
             List<List<String>> scopes = tasks.stream().map(t -> Work.strings(t.get("scope"))).toList();
             List<String> problems = Lanes.problems(w, story, block, scopes);
-            if (!problems.isEmpty()) {
-                w.console.err("Tasks NOT created: the LLD does not fit its lane:\n- " + String.join("\n- ", problems));
-                return 1;
-            }
+            if (!problems.isEmpty()) return w.console.fail("Tasks NOT created: the LLD does not fit its lane:\n- " + String.join("\n- ", problems));
             String declared = Work.str(block.getOrDefault("lane", "patch")).strip();
             Lanes.Floor floor = Lanes.floor(w, story, scopes);
             lane = Lanes.rank(declared) >= Lanes.rank(floor.lane()) ? declared : floor.lane();
@@ -158,52 +152,41 @@ public final class Tasks {
         state.put("lld", Store.map("key", lld.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
         state.put("route", route.onePage() ? "one-page" : "full");
         state.put("qaScenarios", route.onePage() ? List.of() : qaScenarios(story));
-        boolean subtasks = Ctx.cfg.bool("delivery.createSubtasks", true);
-        Map<String, String> keys = new LinkedHashMap<>();
-        Set<String> created = Set.of();
-        if (subtasks) {
+        Children.Result children = null;
+        if (Ctx.cfg.bool("delivery.createSubtasks", true)) {
+            // Keep the first Jira key recorded for each id, skipping local keys (STORY/T1).
+            Map<String, String> recorded = new LinkedHashMap<>();
+            Work.tasks(state).forEach((key, task) -> {
+                if (Work.isKey(key) && Json.map(task).get("id") instanceof String id) recorded.putIfAbsent(id, key);
+            });
             List<Children.Plan> plans = new ArrayList<>();
             for (Map<String, Object> t : tasks) {
                 String id = Work.str(t.get("id"));
-                plans.add(new Children.Plan(id, "[" + id + "] " + t.get("title"), description(story, t, page), recorded(state, id)));
+                plans.add(new Children.Plan(id, "[" + id + "] " + t.get("title"), description(t, page), recorded.getOrDefault(id, "")));
             }
-            Children.Result r = Children.ensure(w, story, TAG, plans, state, anyway, p -> {
+            children = Children.ensure(w, story, TAG, plans, state, anyway, p -> {
                 String key = w.issues.createSubtask(story, p.summary(), p.description());
                 w.console.out("Created " + key + " " + p.summary());
                 return key;
             });
-            if (r == null) return 1;
-            keys = r.keys();
-            created = r.created();
+            if (children == null) return 1;
         }
         for (Map<String, Object> t : tasks) {
             String id = Work.str(t.get("id"));
-            String key = subtasks ? keys.get(id) : story + "/" + id;
-            if (!created.contains(id)) w.console.out("Exists  " + key + " [" + id + "] " + t.get("title"));
+            String key = children == null ? story + "/" + id : children.keys().get(id);
+            if (children == null || !children.created().contains(id)) w.console.out("Exists  " + key + " [" + id + "] " + t.get("title"));
             Map<String, Object> ts = Work.taskState(state, key);
             ts.put("id", id);
             ts.put("title", t.get("title"));
-            ts.put("scope", Work.strings(t.get("scope")));
-            ts.put("scenarios", Work.strings(t.get("scenarios")));
-            ts.put("acceptance", Work.strings(t.get("acceptance")));
-            ts.put("dependsOn", Work.strings(t.get("dependsOn")));
+            for (String field : List.of("scope", "scenarios", "acceptance", "dependsOn")) ts.put(field, Work.strings(t.get(field)));
             ts.putIfAbsent("status", "new");
         }
         Work.save(story, state);
         Work.setCurrent(story, "");
-        w.console.out("\n" + tasks.size() + " task(s) for " + story + " from LLD v" + page.version() + (lane.isEmpty() ? "" : ", lane " + lane) + ". Start one with: java .agent/Sdlc.java task start <TASK-KEY>");
-        return 0;
+        return w.console.done("\n" + tasks.size() + " task(s) for " + story + " from LLD v" + page.version() + (lane.isEmpty() ? "" : ", lane " + lane) + ". Start one with: java .agent/Sdlc.java task start <TASK-KEY>");
     }
 
-    // The Jira key an earlier run kept for this id; a local id (STORY/T1, delivery.createSubtasks: false) is none.
-    private static String recorded(Map<String, Object> state, String id) {
-        for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
-            if (Work.isKey(e.getKey()) && id.equals(Json.map(e.getValue()).get("id"))) return e.getKey();
-        }
-        return "";
-    }
-
-    private static String description(String story, Map<String, Object> t, Wiki.Page lld) {
+    private static String description(Map<String, Object> t, Wiki.Page lld) {
         StringBuilder sb = new StringBuilder();
         sb.append("Created by sdlc from the approved LLD [").append(lld.title()).append(" v").append(lld.version()).append("|").append(lld.url()).append("].\n\n");
         sb.append("h3. Acceptance criteria\n");
@@ -228,58 +211,46 @@ public final class Tasks {
         String story = storyOf(taskKey);
         if (story == null) throw new UsageException(taskKey + " is not a task of any story here. Run: java .agent/Sdlc.java tasks create <STORY>");
         String branch = Git.branch();
-        if (!BranchRule.compiles()) {
-            w.console.err(BranchRule.broken());
-            return 1;
-        }
+        if (!BranchRule.compiles()) return w.console.fail(BranchRule.broken());
         if (Ctx.cfg.isProtectedBranch(branch) || !names(branch, story)) {
             List<String> names = BranchRule.names(story);
-            w.console.err(names.isEmpty() ? "Switch to the story's branch first. Its name contains " + story + " and matches git.branchPattern " + BranchRule.pattern() + "."
+            return w.console.fail(names.isEmpty() ? "Switch to the story's branch first. Its name contains " + story + " and matches git.branchPattern " + BranchRule.pattern() + "."
                     : "Switch to the story's branch first. Its name contains " + story + ", like " + BranchRule.forms(story) + ":\n  git switch -c " + names.get(0) + " origin/" + Ctx.cfg.baseBranch());
-            return 1;
         }
-        if (!BranchRule.ok(branch)) {
-            w.console.err(BranchRule.problem(branch));
-            return 1;
-        }
+        if (!BranchRule.ok(branch)) return w.console.fail(BranchRule.problem(branch));
         Map<String, Object> state = Work.state(story);
         if (!Ctx.cfg.str("gates.lld", "required").equals("off") && state.get("lld") instanceof Map<?, ?> lld) {
             Wiki.Page now = w.wiki.page(String.valueOf(lld.get("id")));
-            if (!Approvals.hash(now.storage()).equals(lld.get("hash"))) {
-                w.console.err("The LLD changed since the tasks were created (now v" + now.version() + "). Get it re-approved and run: java .agent/Sdlc.java tasks create " + story);
-                return 1;
-            }
+            if (!Approvals.hash(now.storage()).equals(lld.get("hash")))
+                return w.console.fail("The LLD changed since the tasks were created (now v" + now.version() + "). Get it re-approved and run: java .agent/Sdlc.java tasks create " + story);
         }
         Map<String, Object> t = Work.taskState(state, taskKey);
         // With one review for the whole story, after its last task, a dependency that is started is enough; with a review per task it must be approved.
         List<String> ready = Ctx.cfg.reviewEachTask() ? List.of("approved") : List.of("started", "approved");
+        // Read each task at most once, stopping at the first unmet dependency in the requested order.
+        Map<String, String> waiting = new LinkedHashMap<>();
+        var remaining = Work.tasks(state).entrySet().iterator();
         for (String dep : Work.strings(t.get("dependsOn"))) {
-            for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
-                if (dep.equals(Json.obj(e.getValue()).get("id")) && !ready.contains(Work.str(Json.obj(e.getValue()).get("status")))) {
-                    w.console.err(taskKey + " depends on " + dep + " (" + e.getKey() + "), which is not " + (ready.size() == 1 ? "approved" : "started") + " yet.");
-                    return 1;
-                }
+            while (!waiting.containsKey(dep) && remaining.hasNext()) {
+                var entry = remaining.next();
+                var other = Json.obj(entry.getValue());
+                if (other.get("id") instanceof String id && !ready.contains(Work.str(other.get("status")))) waiting.putIfAbsent(id, entry.getKey());
             }
+            if (waiting.containsKey(dep))
+                return w.console.fail(taskKey + " depends on " + dep + " (" + waiting.get(dep) + "), which is not " + (ready.size() == 1 ? "approved" : "started") + " yet.");
         }
         if (Lanes.enabled() && "cross-component".equals(state.get("lane"))) {
             String stale = Lanes.staleSlice(w, story);
-            if (stale != null) {
-                w.console.err(stale);
-                return 1;
-            }
+            if (stale != null) return w.console.fail(stale);
         }
         if (Ctx.cfg.bool("tests.lockAcceptance", false) && !sdlc.core.Locks.hasStory(Ctx.root, story)) {
-            w.console.err("QE has not locked " + story + "'s acceptance tests yet (tests.lockAcceptance): qa-verifier drafts them in .sdlc/" + story
+            return w.console.fail("QE has not locked " + story + "'s acceptance tests yet (tests.lockAcceptance): qa-verifier drafts them in .sdlc/" + story
                     + "/drafts/acceptance/, a QE person reviews and runs: java .agent/Sdlc.java tests lock " + story);
-            return 1;
         }
         java.time.Instant now = w.clock.instant();
         TimeBudget.View time = TimeBudget.of(Ctx.cfg, story, state, now);
         String overBudget = TimeBudget.startRefusal(time, story, Work.str(t.get("status")));
-        if (overBudget != null) {
-            w.console.err(overBudget);
-            return 1;
-        }
+        if (overBudget != null) return w.console.fail(overBudget);
         if (TimeBudget.recordStart(time, state, now)) time = TimeBudget.of(Ctx.cfg, state, now);
         if (!"approved".equals(t.get("status"))) t.put("status", "started");
         state.put("branch", branch);
@@ -297,12 +268,10 @@ public final class Tasks {
         w.console.out("Task " + taskKey + " [" + t.get("id") + "] " + t.get("title") + " started on " + branch + ".");
         w.console.out("Agents may edit only:\n  " + String.join("\n  ", Work.strings(t.get("scope"))));
         w.console.out("Acceptance criteria:\n  - " + String.join("\n  - ", Work.strings(t.get("acceptance"))));
-        if (!Work.strings(t.get("scenarios")).isEmpty()) w.console.out("Test scenarios to link in " + Ctx.rel(Trace.linksFile(story)) + ": " + Work.strings(t.get("scenarios")));
+        List<String> scenarios = Work.strings(t.get("scenarios"));
+        if (!scenarios.isEmpty()) w.console.out("Test scenarios to link in " + Ctx.rel(Trace.linksFile(story)) + ": " + scenarios);
         if (!time.line().isEmpty()) w.console.out(time.line());
-        if (!Ctx.cfg.reviewEachTask()) {
-            w.console.out("Review: once for the whole story, after its last task (loops.review.each: story).");
-            return 0;
-        }
+        if (!Ctx.cfg.reviewEachTask()) return w.console.done("Review: once for the whole story, after its last task (loops.review.each: story).");
         String unreviewed = fewReviews(state, taskKey);
         if (!unreviewed.isEmpty()) w.console.out(unreviewed);
         return 0;
@@ -343,27 +312,25 @@ public final class Tasks {
         Map<String, Object> c = Work.current();
         String task = Work.str(c.get("task"));
         if (task.isBlank()) throw new UsageException("No task is active, so task finish has nothing to close. Start one with: java .agent/Sdlc.java task start <TASK>");
-        Work.setCurrent(String.valueOf(c.getOrDefault("story", "")), "");
+        String story = String.valueOf(c.getOrDefault("story", ""));
+        Work.setCurrent(story, "");
         w.console.out("Task " + task + " closed locally; code edits need a started task again.");
-        timeLine(Work.str(c.get("story")));
+        if (Work.isKey(story)) timeLine(story, Work.state(story));
         return 0;
     }
 
     public int list(String story) {
         if (story.isBlank()) story = Work.currentStory();
         if (story.isBlank()) throw new UsageException("usage: sdlc tasks list <STORY>");
-        if (Work.tasks(Work.state(story)).isEmpty()) {
-            w.console.out(story + " has no tasks yet. Next: java .agent/Sdlc.java tasks create " + story + " (it needs the approved LLD).");
-            return 0;
-        }
-        for (String line : Gates.summary(story)) w.console.out(line);
-        timeLine(story);
+        Map<String, Object> state = Work.state(story);
+        if (Work.tasks(state).isEmpty()) return w.console.done(story + " has no tasks yet. Next: java .agent/Sdlc.java tasks create " + story + " (it needs the approved LLD).");
+        Gates.summaryOf(state).forEach(w.console::out);
+        timeLine(story, state);
         return 0;
     }
 
-    private void timeLine(String story) {
-        if (!Work.isKey(story)) return;
-        String line = TimeBudget.of(Ctx.cfg, story, Work.state(story), w.clock.instant()).line();
+    private void timeLine(String story, Map<String, Object> state) {
+        String line = TimeBudget.of(Ctx.cfg, story, state, w.clock.instant()).line();
         if (!line.isEmpty()) w.console.out(line);
     }
 }

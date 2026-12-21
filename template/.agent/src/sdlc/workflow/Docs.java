@@ -148,8 +148,7 @@ public final class Docs {
             for (Map<String, Object> r : Ctx.cfg.maps("github.relatedRepos")) index.append("- ").append(r.get("name")).append(" (").append(r.getOrDefault("repo", r.get("url"))).append(") team ").append(r.getOrDefault("team", "?")).append(": ").append(r.getOrDefault("purpose", "")).append('\n');
         }
         Store.writeText(dir.resolve("index.md"), index.toString());
-        w.console.out(index.toString());
-        return 0;
+        return w.console.done(index.toString());
     }
 
     Doc solution(String key) {

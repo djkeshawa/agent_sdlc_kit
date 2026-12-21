@@ -29,20 +29,21 @@ public final class Status {
             return sb.toString();
         }
         sb.append("\nStory: ").append(story);
-        String time = sdlc.workflow.TimeBudget.of(Ctx.cfg, story, Work.state(story), java.time.Instant.now()).line();
+        Map<String, Object> state = Work.state(story);
+        String time = sdlc.workflow.TimeBudget.of(Ctx.cfg, story, state, java.time.Instant.now()).line();
         if (!time.isEmpty()) sb.append('\n').append(time);
         Work.Task t = Work.currentTask();
-        String elsewhere = Work.savedOnOtherBranch(), task = Work.str(Work.current().get("task"));
+        String elsewhere = t == null ? Work.savedOnOtherBranch() : "";
+        String task = elsewhere.isEmpty() ? "" : Work.str(Work.current().get("task"));
         // git switch takes a local branch, or one of origin's, which it then makes local; a branch deleted after its merge is neither.
         boolean there = !elsewhere.isEmpty() && (Git.refExists("refs/heads/" + elsewhere) || Git.refExists("refs/remotes/origin/" + elsewhere));
-        if (t == null && !elsewhere.isEmpty()) sb.append("\nStory ").append(story).append(task.isEmpty() ? "" : ": its task " + task).append(" belongs to branch ")
+        if (!elsewhere.isEmpty()) sb.append("\nStory ").append(story).append(task.isEmpty() ? "" : ": its task " + task).append(" belongs to branch ")
                 .append(elsewhere).append(there ? "" : ", which is gone (neither here nor on origin)").append("; this branch has no active task (code edits blocked). ")
                 .append(there ? "To go on with it: git switch " + elsewhere + "." : "To see what is left of the story: java .agent/Sdlc.java tasks list " + story + ".");
         else if (t == null) sb.append("\nActive task: none (code edits blocked)");
         else sb.append("\nActive task: ").append(t.key()).append(" [").append(t.id()).append("] ").append(t.title()).append("\nScope: ").append(String.join(", ", t.scope()));
-        Map<String, Object> state = Work.state(story);
         if (state.get("lld") instanceof Map<?, ?> lld) sb.append("\nLLD: v").append(Json.str(lld, "version")).append(" ").append(lld.get("url"));
-        for (String line : Gates.summary(story)) sb.append("\n  ").append(line);
+        for (String line : Gates.summaryOf(state, t)) sb.append("\n  ").append(line);
         return sb.toString();
     }
 

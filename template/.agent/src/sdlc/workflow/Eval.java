@@ -105,8 +105,7 @@ public final class Eval {
         String text = render(r);
         Store.writeText(Ctx.work("hidden", "eval", "report.md"), text);
         w.console.out(text);
-        w.console.out("Saved: " + Ctx.rel(Ctx.work("hidden", "eval", "report.md")));
-        return 0;
+        return w.console.done("Saved: " + Ctx.rel(Ctx.work("hidden", "eval", "report.md")));
     }
 
     public static Report report(List<String> wanted) throws IOException {

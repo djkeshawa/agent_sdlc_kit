@@ -208,19 +208,17 @@ public final class Config {
 
     public List<String> list(String path) {
         Object v = get(path);
+        if (v instanceof List<?>) return Work.strings(v);
         List<String> out = new ArrayList<>();
-        if (v instanceof List<?> l) {
-            for (Object o : l) if (o != null && !o.toString().isBlank()) out.add(o.toString().trim());
-        } else if (v != null && !v.toString().isBlank()) {
+        if (v != null && !v.toString().isBlank()) {
             for (String s : v.toString().split(",")) if (!s.isBlank()) out.add(s.trim());
         }
         return out;
     }
 
-    @SuppressWarnings("unchecked")
     public List<Map<String, Object>> maps(String path) {
         List<Map<String, Object>> out = new ArrayList<>();
-        if (get(path) instanceof List<?> l) for (Object o : l) if (o instanceof Map<?, ?> m) out.add((Map<String, Object>) m);
+        if (get(path) instanceof List<?> l) for (Object o : l) if (o instanceof Map<?, ?> m) out.add(Json.obj(m));
         return out;
     }
 

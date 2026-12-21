@@ -163,6 +163,21 @@ final class WorkflowTests {
             check("offline: creating tasks again adds nothing", w.tasks.create("PROJ-7") == 0 && tracker.created.size() == 2);
             String t1 = tracker.created.get(0).key(), t2 = tracker.created.get(1).key();
             check("offline: a task waits for the one it depends on", w.tasks.start(t2) == 1);
+            var pending = sdlc.core.Work.state("PROJ-7");
+            var ordered = sdlc.core.Work.state("PROJ-7");
+            var second = sdlc.core.Work.taskState(ordered, t2);
+            sdlc.core.Work.taskState(ordered, "PROJ-901").put("id", "T3");
+            second.put("dependsOn", java.util.List.of("T3", "T1"));
+            sdlc.core.Work.save("PROJ-7", ordered);
+            said.err.clear();
+            check("offline: the first unmet dependency follows the plan, even if stored last",
+                    w.tasks.start(t2) == 1 && said.err.get(0).contains("depends on T3 (PROJ-901)"));
+            sdlc.core.Work.taskState(ordered, "PROJ-901").put("status", "approved");
+            sdlc.core.Work.save("PROJ-7", ordered);
+            said.err.clear();
+            check("offline: a later dependency can still block a task when stored first",
+                    w.tasks.start(t2) == 1 && said.err.get(0).contains("depends on T1 (" + t1 + ")"));
+            sdlc.core.Work.save("PROJ-7", pending);
             check("offline: task start moves the task and the story", w.tasks.start(t1) == 0
                     && "In Progress".equals(tracker.status.get(t1)) && "In Progress".equals(tracker.status.get("PROJ-7")));
             check("offline: task start prints an acceptance line with a colon in its text as written (T12)",

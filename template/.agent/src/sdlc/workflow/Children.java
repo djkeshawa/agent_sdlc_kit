@@ -7,6 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,12 +26,8 @@ final class Children {
 
     record Result(Map<String, String> keys, Set<String> created, Map<String, List<IssueTracker.Issue>> tagged) {}
 
-    interface Maker {
-        String make(Plan p);
-    }
-
     // The key of each plan's child, creating the missing ones; null after a refusal, with nothing created.
-    static Result ensure(Workflow w, String parent, Pattern tag, List<Plan> plans, Map<String, Object> state, boolean anyway, Maker maker) {
+    static Result ensure(Workflow w, String parent, Pattern tag, List<Plan> plans, Map<String, Object> state, boolean anyway, Function<Plan, String> maker) {
         Map<String, List<IssueTracker.Issue>> tagged = tagged(w, parent, tag);
         Map<String, Object> creating = new LinkedHashMap<>(Json.map(state.get("creating")));
         Map<String, String> keys = new LinkedHashMap<>();
@@ -44,8 +41,9 @@ final class Children {
             } else if (found.size() > 1 && found.stream().anyMatch(i -> i.key().equals(recorded))) {
                 // Not switched: the task's state and progress are kept under its key. Every workspace prints the same conflict.
                 keys.put(p.id(), recorded);
-                w.console.err(conflict(p.id(), parent, found));
-                if (!recorded.equals(lowest(found).key())) w.console.err("This workspace keeps using " + recorded + ", under which its work on [" + p.id() + "] is recorded.");
+                String keep = lowest(found).key();
+                w.console.err(conflict(p.id(), parent, found, keep));
+                if (!recorded.equals(keep)) w.console.err("This workspace keeps using " + recorded + ", under which its work on [" + p.id() + "] is recorded.");
             } else if (found.size() > 1) {
                 problems.add("[" + p.id() + "] has " + found.size() + " children of " + parent + ": " + shown(found) + ". Take [" + p.id()
                         + "] out of the summary of each one that is not meant in Jira, then run again.");
@@ -77,10 +75,13 @@ final class Children {
             mark(parent, creating, p.id(), "");
             String key;
             try {
-                key = maker.make(p);
+                key = maker.apply(p);
             } catch (Http.ApiException e) {
                 // Jira said no (400 a field, 403 a permission): nothing was created, so the mark goes. A timeout, 408, 429 or 5xx leaves it.
-                if (e.status >= 400 && e.status < 500 && e.status != 408 && e.status != 429) unmark(parent, creating, p.id());
+                if (e.status >= 400 && e.status < 500 && e.status != 408 && e.status != 429) {
+                    creating.remove(p.id());
+                    save(parent, creating);
+                }
                 throw e;
             }
             mark(parent, creating, p.id(), key);
@@ -99,15 +100,15 @@ final class Children {
         for (String id : created) {
             List<IssueTracker.Issue> all = again.getOrDefault(id, List.of());
             if (all.size() < 2) continue;
-            keys.put(id, lowest(all).key());
-            w.console.err(conflict(id, parent, all));
+            String keep = lowest(all).key();
+            keys.put(id, keep);
+            w.console.err(conflict(id, parent, all, keep));
         }
         return again;
     }
 
     // The same words in every workspace that sees these children: the lowest number is kept.
-    private static String conflict(String id, String parent, List<IssueTracker.Issue> all) {
-        String keep = lowest(all).key();
+    private static String conflict(String id, String parent, List<IssueTracker.Issue> all, String keep) {
         List<String> others = all.stream().map(IssueTracker.Issue::key).filter(k -> !k.equals(keep)).toList();
         return "CONFLICT: [" + id + "] has " + all.size() + " children of " + parent + ": " + shown(all) + ". Keep " + keep + ", the lowest number, as every workspace"
                 + " does: a person closes " + String.join(", ", others) + " in Jira and takes [" + id + "] out of " + (others.size() == 1 ? "its summary" : "their summaries")
@@ -116,11 +117,6 @@ final class Children {
 
     private static IssueTracker.Issue lowest(List<IssueTracker.Issue> all) {
         return all.stream().min(Comparator.comparingLong(i -> number(i.key()))).orElseThrow();
-    }
-
-    private static void unmark(String parent, Map<String, Object> creating, String id) {
-        creating.remove(id);
-        save(parent, creating);
     }
 
     // Each create is written down before it is sent, and its key as soon as it comes back: a run that stops in between leaves the mark.

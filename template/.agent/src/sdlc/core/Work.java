@@ -20,7 +20,7 @@ public final class Work {
 
     // Only a real Jira key, so a key from the command line can never point outside .sdlc.
     public static Path storyDir(String story) {
-        if (story == null || !KEY.matcher(story).matches()) throw new UsageException("'" + story + "' is not a Jira issue key (like PAY-123)");
+        if (!isKey(story)) throw new UsageException("'" + story + "' is not a Jira issue key (like PAY-123)");
         return Ctx.work(story);
     }
 

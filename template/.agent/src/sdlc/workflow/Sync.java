@@ -22,7 +22,12 @@ public final class Sync {
     }
 
     static Map<String, Object> pr() {
-        Proc p = Proc.run(Ctx.root, "gh", "pr", "view", "--json", "number,url,state,headRefOid,title,isDraft");
+        return currentPr("number,url,state,headRefOid,title,isDraft");
+    }
+
+    /** What gh sees now, or null if no pull request could be read. */
+    public static Map<String, Object> currentPr(String fields) {
+        Proc p = Proc.run(Ctx.root, "gh", "pr", "view", "--json", fields);
         if (!p.ok() || p.out().isBlank()) return null;
         try {
             return Json.obj(Json.parse(p.out()));
@@ -43,12 +48,13 @@ public final class Sync {
         String prState = pr == null ? "" : String.valueOf(pr.get("state"));
         if (pr != null) state.put("pr", Store.map("number", Json.str(pr, "number"), "url", pr.get("url"), "state", prState, "linked", Json.str(state, "pr.linked").equals("true")));
         List<String> keys = new ArrayList<>();
+        var keyPattern = Ctx.cfg.keyPattern();
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             String status = String.valueOf(Json.obj(e.getValue()).get("status"));
-            if (!Ctx.cfg.keyPattern().matcher(e.getKey()).matches() || status.equals("new") || status.equals("null")) continue;
+            if (!keyPattern.matcher(e.getKey()).matches() || status.equals("new") || status.equals("null")) continue;
             keys.add(e.getKey());
         }
-        if (Ctx.cfg.keyPattern().matcher(story).matches() && (!keys.isEmpty() || pr != null)) keys.add(story);
+        if (keyPattern.matcher(story).matches() && (!keys.isEmpty() || pr != null)) keys.add(story);
         String target = prState.equals("MERGED") && Ctx.cfg.bool("jira.agentMayClose", false) ? done : prState.equals("OPEN") || prState.equals("MERGED") ? inReview : inProgress;
         for (String k : keys) if (issues.forward(k, target)) moved.add(k + " -> " + target);
         if (pr != null && prState.equals("OPEN") && !Json.str(state, "pr.linked").equals("true")) {
