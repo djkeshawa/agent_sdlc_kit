@@ -35,17 +35,6 @@ public final class Change {
     // in the ordinary change, but do not spend a source replay on identical blobs.
     final Set<String> modeOnly;
 
-    private record Diff(List<File> files, Set<String> submodules, Set<String> modeOnly) {}
-
-    private Change(String base, String baseName, String head, Diff diff) {
-        this.base = base;
-        this.baseName = baseName;
-        this.head = head;
-        this.files = List.copyOf(diff.files());
-        this.submodules = Set.copyOf(diff.submodules());
-        this.modeOnly = Set.copyOf(diff.modeOnly());
-    }
-
     public static Change of(String baseOption) {
         return of(baseOption, Trusted.eventBase());
     }
@@ -69,9 +58,8 @@ public final class Change {
     private static Change of(String baseOption, String event) {
         Proc where = Proc.run(Ctx.root, "git", "rev-parse", "--git-path", "index");
         if (!where.ok()) throw new UsageException("sdlc check needs a git repository: " + Ctx.root + " is not one");
-        String[] base = base(baseOption, event);
-        String head = snapshot(Ctx.root.resolve(where.out().strip()));
-        return new Change(base[0], base[1], head, diff(base[0], head));
+        Base base = base(baseOption, event);
+        return new Change(base.commit, base.name, snapshot(Ctx.root.resolve(where.out().strip())));
     }
 
     public static Change ofCommit(String commit) {
@@ -80,17 +68,20 @@ public final class Change {
         Proc parent = Proc.run(Ctx.root, "git", "rev-parse", "-q", "--verify", sha + "^1^{commit}");
         String base = parent.ok() ? parent.out().strip() : emptyTree();
         String head = Proc.run(Ctx.root, "git", "rev-parse", sha + "^{tree}").out().strip();
-        return new Change(base, "its parent", head, diff(base, head));
+        return new Change(base, "its parent", head);
     }
 
     // Committed trees only: nothing of the working tree is read.
     static Change between(String base, String baseName, String head) {
-        return new Change(base, baseName, head, diff(base, head));
+        return new Change(base, baseName, head);
     }
 
     // --ignore-submodules=none: a submodule entry counts whatever .gitmodules, which the change itself can write, or git's settings say of it.
     // --raw gives the status and path that --name-status gives, after the modes before and after: ":100644 160000 <id> <id> T".
-    private static Diff diff(String base, String head) {
+    private Change(String base, String baseName, String head) {
+        this.base = base;
+        this.baseName = baseName;
+        this.head = head;
         List<File> files = new ArrayList<>();
         Set<String> submodules = new HashSet<>(), modeOnly = new HashSet<>();
         Proc diff = Proc.run(Ctx.root, "git", "diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", base, head);
@@ -103,40 +94,45 @@ public final class Change {
             if (status.equals("M") && meta[2].equals(meta[3])) modeOnly.add(path);
             if (meta[0].equals(":160000") || meta[1].equals("160000")) submodules.add(path);
         }
-        return new Diff(files, submodules, modeOnly);
+        this.files = List.copyOf(files);
+        this.submodules = Set.copyOf(submodules);
+        this.modeOnly = Set.copyOf(modeOnly);
     }
 
-    private static String[] base(String option, String event) {
+    private record Base(String commit, String name) {}
+
+    private static Base base(String option, String event) {
         if (option != null && !option.isBlank()) {
             String commit = option.startsWith("-") ? "" : rev(option);
             if (commit.isEmpty()) throw new UsageException("--base " + option + " is not a commit of this repository");
-            return new String[] {option.equals("HEAD") || !Git.refExists("HEAD") ? commit : mergeBase(option), "--base " + option};
+            return new Base(option.equals("HEAD") || !Git.refExists("HEAD") ? commit : mergeBase(option, false), "--base " + option);
         }
-        if (!Git.refExists("HEAD")) return new String[] {emptyTree(), "an empty repository (no commit yet)"};
+        if (!Git.refExists("HEAD")) return new Base(emptyTree(), "an empty repository (no commit yet)");
         if (!event.isEmpty()) {
             String ref = "refs/remotes/origin/" + event;
             if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + Trusted.shortName(ref) + " is not in this checkout: fetch it first (git fetch origin)");
-            Proc common = Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD");
-            if (!common.ok()) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
-            return new String[] {common.out().isBlank() ? rev(ref) : common.out().strip(), Trusted.shortName(ref)};
+            return new Base(mergeBase(ref, true), Trusted.shortName(ref));
         }
         // Full names: a short origin/main resolves first to a local branch of that name.
         List<String> candidates = new ArrayList<>();
         if (Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"))) candidates.add("refs/remotes/origin/" + Ctx.cfg.baseBranch());
         Proc remoteHead = Proc.run(Ctx.root, "git", "symbolic-ref", "-q", "refs/remotes/origin/HEAD");
         if (remoteHead.ok() && !remoteHead.out().isBlank()) candidates.add(remoteHead.out().strip());
-        for (String b : List.of("main", "master", "develop")) candidates.add("refs/remotes/origin/" + b);
-        for (String b : List.of("main", "master", "develop")) candidates.add("refs/heads/" + b);
-        for (String c : candidates) if (Git.refExists(c + "^{commit}")) return new String[] {mergeBase(c), shortName(c)};
-        return new String[] {rev("HEAD"), "HEAD (no base branch found: only uncommitted changes are checked)"};
+        for (String prefix : List.of("refs/remotes/origin/", "refs/heads/")) {
+            for (String b : List.of("main", "master", "develop")) candidates.add(prefix + b);
+        }
+        String ref = Git.firstCommit(candidates);
+        if (ref != null) return new Base(mergeBase(ref, false), shortName(ref));
+        return new Base(rev("HEAD"), "HEAD (no base branch found: only uncommitted changes are checked)");
     }
 
     private static String shortName(String ref) {
         return ref.startsWith("refs/heads/") ? ref.substring("refs/heads/".length()) : Trusted.shortName(ref);
     }
 
-    private static String mergeBase(String ref) {
+    private static String mergeBase(String ref, boolean requireCommon) {
         Proc p = Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD");
+        if (requireCommon && !p.ok()) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
         return p.ok() && !p.out().isBlank() ? p.out().strip() : rev(ref);
     }
 
@@ -213,15 +209,11 @@ public final class Change {
         for (String entry : flagged.out().split("\0")) {
             if (entry.length() < 3) continue;
             char tag = entry.charAt(0);
-            String path = entry.substring(2);
             boolean skip = tag == 'S' || tag == 's';
-            boolean assumed = Character.isLowerCase(tag);
-            if (!skip && !assumed) continue;
-            if (skip && !Files.exists(Ctx.root.resolve(path), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                missing.append(path).append('\0');
-                continue;
-            }
-            clear.append(path).append('\0');
+            if (!skip && !Character.isLowerCase(tag)) continue;
+            String path = entry.substring(2);
+            boolean absent = skip && !Files.exists(Ctx.root.resolve(path), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            (absent ? missing : clear).append(path).append('\0');
         }
         if (missing.length() > 0) {
             boolean sparse = Proc.run(Ctx.root, "git", "config", "--bool", "core.sparseCheckout").out().strip().equals("true");

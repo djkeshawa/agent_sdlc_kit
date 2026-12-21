@@ -101,17 +101,36 @@ public final class Git {
         int[] sizes = new int[objects.size()];
         Arrays.fill(sizes, sizes.length == 2 ? limit : limit + 1);
         if (sizes.length == 2) return sizes;
-        StringBuilder input = new StringBuilder();
-        for (String name : objects) input.append(batchName(name) ? name : "").append('\n');
-        Proc info = Proc.runWithInput(root, input.toString(), 120, "git", "cat-file", "--batch-check");
-        if (!info.ok()) return sizes;
-        String[] lines = info.out().split("\n");
-        if (lines.length != sizes.length) return sizes;
+        String[] lines = batchCheck(root, objects);
         for (int i = 0; i < lines.length; i++) {
             Matcher m = OBJECT.matcher(lines[i]);
             if (m.matches()) sizes[i] = lines[i].length() + 2 + Integer.parseInt(m.group(3));
         }
         return sizes;
+    }
+
+    // Preserve the order in which the caller would try rev-parse. Only skip a name on an explicit
+    // "missing" response. An incomplete batch, unusual name or unexpected reply needs the original query.
+    public static String firstCommit(List<String> refs) {
+        List<String> names = refs.stream().map(ref -> ref + "^{commit}").toList();
+        String[] lines = batchCheck(Ctx.root, names);
+        for (int i = 0; i < names.size(); i++) {
+            if (lines.length > 0) {
+                if (lines[i].equals(names.get(i) + " missing")) continue;
+                Matcher m = OBJECT.matcher(lines[i]);
+                if (m.matches() && m.group(2).equals("commit")) return refs.get(i);
+            }
+            if (refExists(names.get(i))) return refs.get(i);
+        }
+        return null;
+    }
+
+    private static String[] batchCheck(Path root, List<String> objects) {
+        StringBuilder input = new StringBuilder();
+        for (String name : objects) input.append(batchName(name) ? name : "").append('\n');
+        Proc info = Proc.runWithInput(root, input.toString(), 120, "git", "cat-file", "--batch-check");
+        String[] lines = info.out().split("\n");
+        return info.ok() && lines.length == objects.size() ? lines : new String[0];
     }
 
     // cat-file reads lines, strips a trailing CR and treats NUL as the end of a name.

@@ -618,8 +618,17 @@ final class CheckTests {
         commit(repo, "base");
         Ctx.init(repo);
 
-        String nothing = report(Map.of("selftest-runner", "true"));
+        List<List<String>> commands = new java.util.ArrayList<>();
+        String nothing;
+        Proc.watch(commands::add);
+        try {
+            nothing = report(Map.of("selftest-runner", "true"));
+        } finally {
+            Proc.watch(null);
+        }
         check("check: nothing changed says so and passes", nothing.contains("nothing has changed against main") && code == 0);
+        check("check: finding local main does not start git for each missing remote branch",
+                commands.stream().noneMatch(cmd -> cmd.contains("rev-parse") && cmd.contains("refs/remotes/origin/master^{commit}")));
 
         write(repo, "prod.txt", "v2\n");
         check("check: an edit of the same size as the committed file is part of the change", report(Map.of("no-run", "true")).contains("1 file changed against main"));
