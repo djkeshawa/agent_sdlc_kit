@@ -85,8 +85,7 @@ public final class FileRules {
 
     public String relative(String path) {
         try {
-            Path p = Path.of(path.replace('\\', '/'));
-            Path abs = p.isAbsolute() ? p.normalize() : g.folders.base().resolve(p).normalize();
+            Path abs = g.folders.resolve(path).normalize();
             if (!abs.startsWith(g.root)) {
                 Path real = realish(abs);
                 if (real.startsWith(g.root)) abs = real;
@@ -102,8 +101,7 @@ public final class FileRules {
     }
 
     private static Path realish(Path abs, int depth) {
-        Path existing = abs;
-        while (existing != null && !Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
+        Path existing = Folders.existing(abs);
         if (existing == null) return abs;
         try {
             Path rest = existing.relativize(abs);
@@ -122,8 +120,7 @@ public final class FileRules {
         String rel = relative(path);
         List<String> out = new ArrayList<>(List.of(rel));
         try {
-            Path p = Path.of(path.replace('\\', '/'));
-            Path abs = p.isAbsolute() ? p.normalize() : g.folders.base().resolve(p).normalize();
+            Path abs = g.folders.resolve(path).normalize();
             Path real = realish(abs);
             Path realRoot = g.root.toRealPath();
             String realRel = (real.startsWith(realRoot) ? realRoot.relativize(real) : g.root.relativize(real)).toString().replace('\\', '/');

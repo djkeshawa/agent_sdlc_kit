@@ -1,5 +1,7 @@
 package sdlc.guard;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -19,6 +21,21 @@ public final class Folders {
 
     Path base() {
         return cd != null ? cd : start != null ? start : root;
+    }
+
+    Path resolve(String word) {
+        return base().resolve(word.replace('\\', '/'));
+    }
+
+    static Path existing(Path path) {
+        while (path != null && !Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) path = path.getParent();
+        return path;
+    }
+
+    // Resolve only the existing prefix. A broken link in it must fail the temp-folder check.
+    static Path real(Path absolute) throws IOException {
+        Path prefix = existing(absolute);
+        return prefix == null ? null : prefix.toRealPath().resolve(prefix.relativize(absolute)).normalize();
     }
 
     public List<Path> bases() {

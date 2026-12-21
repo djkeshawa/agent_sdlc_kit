@@ -71,8 +71,7 @@ final class CdRules {
         String arg = arg(words);
         if (arg == null) return null;
         try {
-            Path p = Path.of(ShellRules.expandHome(arg).replace('\\', '/'));
-            return (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
+            return g.folders.resolve(ShellRules.expandHome(arg)).normalize();
         } catch (RuntimeException e) {
             return null;
         }

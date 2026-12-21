@@ -39,20 +39,27 @@ final class Scratch {
 
     // The real path of a file or folder below a scratch folder, or null.
     Path below(String word) {
-        if (word == null || word.isBlank() || word.contains("$") || word.contains("`") || FileRules.isGlob(word)) return null;
+        return inTemp(word, true);
+    }
+
+    // The agent may remove its own scratch files and folders. Elsewhere in temp, only one named file.
+    boolean removable(String word, boolean recursive) {
+        return below(word) != null || !recursive && inTemp(word, false) != null;
+    }
+
+    private Path inTemp(String word, boolean scratch) {
+        if (word == null || scratch && word.isBlank() || word.contains("$") || word.contains("`") || FileRules.isGlob(word)) return null;
         try {
-            Path p = Path.of(ShellRules.expandHome(word).replace('\\', '/'));
-            Path abs = (p.isAbsolute() ? p : g.folders.base().resolve(p)).normalize();
-            Path existing = abs;
-            while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
-            if (existing == null) return null;
-            Path real = existing.toRealPath().resolve(existing.relativize(abs)).normalize();
-            if (real.startsWith(g.root) || g.root.startsWith(real)) return null;
+            Path abs = g.folders.resolve(scratch ? ShellRules.expandHome(word) : word).normalize();
+            if (!scratch && Files.isSymbolicLink(abs)) return null;
+            Path real = Folders.real(abs);
+            if (real == null || real.startsWith(g.root) || g.root.startsWith(real)) return null;
             for (String t : List.of("/tmp", "/var/tmp", System.getProperty("java.io.tmpdir"))) {
                 Path temp = Path.of(t);
                 if (!Files.isDirectory(temp)) continue;
                 temp = temp.toRealPath();
-                if (!real.startsWith(temp)) continue;
+                if (!real.startsWith(temp) || real.equals(temp)) continue;
+                if (!scratch) return Files.isDirectory(real) ? null : real;
                 Path rel = temp.relativize(real);
                 if (rel.getNameCount() < 3 || !rel.getName(0).toString().startsWith("claude")) continue;
                 for (int i = 1; i < rel.getNameCount() - 1; i++) if (rel.getName(i).toString().equals("scratchpad")) return real;
@@ -100,8 +107,7 @@ final class Scratch {
             String word = m.group(1).replace("\"", "").replace("'", "");
             if (word.startsWith("&")) continue; // 2>&1
             try {
-                Path p = Path.of(ShellRules.expandHome(word).replace('\\', '/'));
-                Path target = p.isAbsolute() ? p : g.folders.base().resolve(p);
+                Path target = g.folders.resolve(ShellRules.expandHome(word));
                 if (Files.exists(target) && Files.isSameFile(target, script)) return true;
             } catch (RuntimeException e) {
                 return true; // a name the guard cannot read as a path
