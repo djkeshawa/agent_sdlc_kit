@@ -313,7 +313,7 @@ final class MandateVerdict {
         int own = lines.size();
         try (sides) {
             Set<String> wanted = tests(m);
-            var owned = Runners.group(wanted, f -> Runners.owner(runners, sides.head().dir, f), f -> {});
+            var owned = Runners.group(wanted, Runners.owner(runners, sides.head().dir), f -> {});
             Map<String, FileRun> after = new LinkedHashMap<>();
             for (Map.Entry<Runner, List<String>> e : owned.entrySet()) after.putAll(e.getKey().run(sides.head().dir, e.getValue(), timeout));
             Map<String, FileRun> before = new LinkedHashMap<>();

@@ -110,7 +110,7 @@ final class Acceptance {
 
     private Map<Runner, List<String>> prepare(Scratch copy, List<Runner> runners) throws IOException {
         overlay(copy);
-        return Runners.group(tests.keySet(), f -> Runners.owner(runners, copy.dir, f), f -> {
+        return Runners.group(tests.keySet(), Runners.owner(runners, copy.dir), f -> {
             throw new UsageException("No supported runner for acceptance test: " + f);
         });
     }

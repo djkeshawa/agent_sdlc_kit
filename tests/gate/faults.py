@@ -82,7 +82,7 @@ FAULTS = {
     "D04-doubtful-concrete": [(R, "                if (found.isEmpty() && doubtful != null) return new Heirs(", "                if (found.isEmpty() && doubtful != null) return Heirs.CONCRETE; if (false) return new Heirs(")],
     "D05-elsewhere-concrete": [(R, "                if (found.isEmpty() && !elsewhere.isEmpty()) return new Heirs(", "                if (found.isEmpty() && !elsewhere.isEmpty()) return Heirs.CONCRETE; if (false) return new Heirs(")],
     "D06-build-why-dropped": [(R, "                    for (String f : m.getValue()) out.put(f, Heirs.unknown(LOOK + why));\n", "")],
-    "D07-no-pom-dropped": [(R, "                else out.put(f, Heirs.unknown(LOOK + \"it is not under \" + JVM_ROOT + \" of a module with a pom.xml\"));\n", "")],
+    "D07-no-pom-dropped": [(R, "f -> out.put(f, Heirs.unknown(LOOK + \"it is not under \" + JVM_ROOT + \" of a module with a pom.xml\")));", "f -> {});")],
     "D08-no-own-class-concrete": [(R, "            if (Files.notExists(compiled.resolve(own + \".class\"), NOFOLLOW)) return Heirs.unknown(",
                                    "            if (Files.notExists(compiled.resolve(own + \".class\"), NOFOLLOW)) return Heirs.CONCRETE; if (false) return Heirs.unknown(")],
     "D09-no-compiled-concrete": [(R, "            if (compiled == null) return Heirs.unknown(LOOK + \"there are no compiled",

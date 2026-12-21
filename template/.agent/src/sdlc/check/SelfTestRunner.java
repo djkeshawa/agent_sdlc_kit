@@ -35,8 +35,8 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
     }
 
     @Override
-    public boolean runs(Path checkout, String path) {
-        return support(path);
+    public java.util.function.Predicate<String> tests(Path checkout) {
+        return this::support;
     }
 
     @Override

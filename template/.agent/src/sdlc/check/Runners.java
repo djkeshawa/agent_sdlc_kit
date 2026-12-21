@@ -12,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -209,7 +211,7 @@ public final class Runners {
         return List.of(new Maven(), new Gradle(), VITEST);
     }
 
-    static String nearest(Path checkout, String path, java.util.function.Predicate<Path> accepts) {
+    static String nearest(Path checkout, String path, Predicate<Path> accepts) {
         Path dir = checkout.resolve(path).getParent();
         while (dir != null && dir.startsWith(checkout)) {
             if (accepts.test(dir)) {
@@ -279,11 +281,14 @@ public final class Runners {
         return Files.isRegularFile(dir.resolve("build.gradle")) || Files.isRegularFile(dir.resolve("build.gradle.kts"));
     }
 
-    // Which build runs a JVM test file: that of the nearest folder above it with a build file, and Maven's where that folder has a pom.xml.
-    private static boolean builtBy(Path checkout, String path, boolean maven) {
-        if (!jvmTest(path)) return false;
-        String dir = nearest(checkout, path, d -> mavenBuild(d) || gradleBuild(d));
-        return dir != null && mavenBuild(checkout.resolve(dir)) == maven;
+    enum Build { MAVEN, GRADLE, NONE }
+
+    // The closest build owns the directory. A pom next to a Gradle build wins.
+    static Function<String, Build> builds(Path checkout) {
+        return byFolder(checkout, file -> {
+            String dir = nearest(checkout, file, d -> mavenBuild(d) || gradleBuild(d));
+            return dir == null ? Build.NONE : mavenBuild(checkout.resolve(dir)) ? Build.MAVEN : Build.GRADLE;
+        });
     }
 
     // Removes the files of a report folder, never through a link; false where the folder is not inside the checkout or a file stays.
@@ -349,11 +354,13 @@ public final class Runners {
             this.built = List.of(built);
         }
 
-        abstract String module(Path checkout, String path);
+        abstract Function<String, String> modules(Path checkout);
         abstract FileRun build(Batch batch) throws IOException;
 
-        @Override public boolean runs(Path checkout, String path) {
-            return builtBy(checkout, path, !gradle);
+        @Override public Predicate<String> tests(Path checkout) {
+            var build = builds(checkout);
+            Build required = gradle ? Build.GRADLE : Build.MAVEN;
+            return file -> jvmTest(file) && build.apply(file) == required;
         }
 
         @Override public boolean support(String path) {
@@ -361,12 +368,15 @@ public final class Runners {
         }
 
         @Override public void forgetBuilt(Path checkout, List<String> files) {
+            var module = modules(checkout);
+            // A failed cleanup must still be retried on the next file in that module.
+            Set<String> cleared = new java.util.HashSet<>();
             for (String file : files) {
-                String module = module(checkout, file);
-                if (module == null) continue;
+                String dir = module.apply(file);
+                if (dir == null || !cleared.add(dir)) continue;
                 for (String folder : built) {
-                    Path dir = checkout.resolve(module).resolve(folder);
-                    if (inside(checkout, dir)) sdlc.util.Fs.removeTree(dir);
+                    Path target = checkout.resolve(dir).resolve(folder);
+                    if (!inside(checkout, target) || !sdlc.util.Fs.removeTree(target)) cleared.remove(dir);
                 }
             }
         }
@@ -382,7 +392,7 @@ public final class Runners {
 
         @Override public Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeout, String filter) {
             Map<String, FileRun> out = new LinkedHashMap<>();
-            Map<String, List<String>> groups = group(files, f -> module(checkout, f), f -> out.put(f, FileRun.failed(missing)));
+            var groups = group(files, modules(checkout), f -> out.put(f, FileRun.failed(missing)));
             for (var entry : groups.entrySet()) {
                 String module = entry.getKey();
                 List<String> group = entry.getValue();
@@ -405,13 +415,27 @@ public final class Runners {
         }
     }
 
-    // The first runner claiming a file owns it. Preserve the order of files and report unmatched files at the caller.
-    static Runner owner(List<Runner> runners, Path checkout, String path) {
-        for (Runner runner : runners) if (runner.runs(checkout, path)) return runner;
-        return null;
+    // Group one batch before starting a build. Even negative results expire with the batch.
+    static <T> Function<String, T> byFolder(Path checkout, Function<String, T> read) {
+        Map<String, T> known = new java.util.HashMap<>();
+        return file -> {
+            // Remember the spelling in the checkout even on case-insensitive file systems.
+            String dir = java.util.Objects.toString(checkout.resolve(file).getParent(), null);
+            if (!known.containsKey(dir)) known.put(dir, read.apply(file));
+            return known.get(dir);
+        };
     }
 
-    static <K> Map<K, List<String>> group(Iterable<String> files, java.util.function.Function<String, K> owner, java.util.function.Consumer<String> missing) {
+    // Ask in runner order. The first match owns the file.
+    static Function<String, Runner> owner(List<Runner> runners, Path checkout) {
+        var tests = runners.stream().map(r -> r.tests(checkout)).toList();
+        return path -> {
+            for (int i = 0; i < tests.size(); i++) if (tests.get(i).test(path)) return runners.get(i);
+            return null;
+        };
+    }
+
+    static <K> Map<K, List<String>> group(Iterable<String> files, Function<String, K> owner, java.util.function.Consumer<String> missing) {
         Map<K, List<String>> groups = new LinkedHashMap<>();
         for (String file : files) {
             K name = owner.apply(file);
@@ -483,12 +507,10 @@ public final class Runners {
             super("Maven", "target/surefire-reports", "no pom.xml above it", "target/test-classes", "target/maven-status");
         }
 
-        @Override public String name() {
-            return "Maven Surefire";
-        }
+        @Override public String name() { return "Maven Surefire"; }
 
-        @Override String module(Path checkout, String path) {
-            return nearest(checkout, path, Runners::mavenBuild);
+        @Override Function<String, String> modules(Path checkout) {
+            return byFolder(checkout, file -> nearest(checkout, file, Runners::mavenBuild));
         }
 
         @Override FileRun build(Batch batch) {
@@ -533,12 +555,9 @@ public final class Runners {
         @Override
         public Map<String, Heirs> abstracts(Path checkout, List<String> files, Set<String> apart, int timeoutSeconds) {
             Map<String, Heirs> out = new LinkedHashMap<>();
-            Map<String, List<String>> byModule = new LinkedHashMap<>();
-            for (String f : files) {
-                String module = nearest(checkout, f, Runners::mavenBuild);
-                if (module != null && f.contains(JVM_ROOT)) byModule.computeIfAbsent(module, k -> new ArrayList<>()).add(f);
-                else out.put(f, Heirs.unknown(LOOK + "it is not under " + JVM_ROOT + " of a module with a pom.xml"));
-            }
+            var module = modules(checkout);
+            var byModule = group(files, f -> f.contains(JVM_ROOT) ? module.apply(f) : null,
+                    f -> out.put(f, Heirs.unknown(LOOK + "it is not under " + JVM_ROOT + " of a module with a pom.xml")));
             for (Map.Entry<String, List<String>> m : byModule.entrySet()) {
                 String why = built(checkout, m.getKey(), m.getValue(), timeoutSeconds);
                 Hashed before = null, after = null;
@@ -1387,7 +1406,7 @@ public final class Runners {
         }
 
         // Walk the module's parent POMs up to the reactor. Inactive profiles may name plugins but do not establish a skip.
-        private static String pomSays(Path checkout, String module, String root, java.util.function.Predicate<String> matches) {
+        private static String pomSays(Path checkout, String module, String root, Predicate<String> matches) {
             for (String dir = module; ; dir = BuildTrees.folder(dir)) {
                 String pom = read(checkout.resolve(dir).resolve("pom.xml"));
                 if (pom != null && matches.test(Integrity.withoutComments(pom))) return (dir.isEmpty() ? "" : dir + "/") + "pom.xml";
@@ -1490,21 +1509,19 @@ public final class Runners {
                 }
                 """;
 
-        @Override
-        public String name() {
-            return "Gradle test";
-        }
+        @Override public String name() { return "Gradle test"; }
 
         Gradle() {
             super("Gradle", RESULTS, "is not under " + JVM_ROOT, BUILT);
         }
 
         // The folder of a test file's project: the one that holds its src/test/java.
-        @Override String module(Path checkout, String path) {
-            int at = path.indexOf(JVM_ROOT);
-            if (at < 0) return null;
-            String dir = path.substring(0, at);
-            return dir.endsWith("/") ? dir.substring(0, dir.length() - 1) : dir;
+        @Override Function<String, String> modules(Path checkout) {
+            return path -> {
+                int at = path.indexOf(JVM_ROOT);
+                if (at < 0) return null;
+                return path.substring(0, at > 0 && path.charAt(at - 1) == '/' ? at - 1 : at);
+            };
         }
 
         // The folder Gradle starts in: the nearest one at or above the module with a settings file; with none, the module itself.
@@ -1934,14 +1951,11 @@ public final class Runners {
             }
         }
 
-        @Override
-        public String name() {
-            return "Vitest";
-        }
+        @Override public String name() { return "Vitest"; }
 
-        @Override
-        public boolean runs(Path checkout, String path) {
-            return testFile(path) && project(checkout, path) != null;
+        @Override public Predicate<String> tests(Path checkout) {
+            var project = projects(checkout);
+            return file -> testFile(file) && project.apply(file) != null;
         }
 
         @Override

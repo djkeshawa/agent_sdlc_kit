@@ -39,15 +39,8 @@ abstract sealed class NodePackages implements Runner permits Jest, Runners.Vites
         return Runners.nearest(checkout, path, this::declares);
     }
 
-    // Group one batch before starting a build. Even negative results expire with the batch.
     final Function<String, String> projects(Path checkout) {
-        Map<String, String> known = new java.util.HashMap<>();
-        return file -> {
-            // Remember the spelling in the checkout even on case-insensitive file systems.
-            String dir = java.util.Objects.toString(checkout.resolve(file).getParent(), null);
-            if (!known.containsKey(dir)) known.put(dir, project(checkout, file));
-            return known.get(dir);
-        };
+        return Runners.byFolder(checkout, f -> project(checkout, f));
     }
 
     private static final Pattern PACKAGES = Pattern.compile("(^|.*/)(package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|bun\\.lockb?|\\.npmrc|\\.yarnrc(\\.yml)?|\\.pnpmfile\\.cjs)$");

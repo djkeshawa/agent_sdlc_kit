@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -101,25 +102,36 @@ public final class Lines {
     }
 
     // Java under src/main/java of a Maven module is production code here, whatever its folder or its name says; then tests and their support; then other code.
-    static Place place(Path checkout, List<Runner> runners, String path) {
-        String module = mainModule(checkout, path);
-        if (module != null) return new Place(Sort.MEASURED, module, null, null);
-        Runner owner = Runners.owner(runners, checkout, path);
-        if (owner instanceof Runner.Coverage coverage) return new Place(Sort.TEST, pomModule(checkout, path), null, coverage);
-        if (owner != null || runners.stream().anyMatch(r -> r.support(path)) || Integrity.testNamed(path)) return new Place(Sort.TEST, null, null, null);
-        if (!CODE.matcher(path).matches()) return new Place(Sort.NOT_CODE, null, null, null);
-        String build = Runners.nearest(checkout, path, d -> Runners.mavenBuild(d) || Runners.gradleBuild(d));
-        if (build != null && !Runners.mavenBuild(checkout.resolve(build))) return new Place(Sort.NOT_MEASURED, null, GRADLE, null);
-        if (pomModule(checkout, path) == null) return new Place(Sort.OLD_LINE, null, null, null);
-        return new Place(Sort.NOT_MEASURED, null, path.endsWith(".java") && mainAt(path) >= 0 ? NO_POM : OTHER_CODE, null);
+    private static Function<String, Place> places(Path checkout, List<Runner> runners) {
+        var selected = Runners.owner(runners, checkout);
+        var modules = Runners.byFolder(checkout, file -> Runners.nearest(checkout, file, Runners::mavenBuild));
+        var builds = Runners.builds(checkout);
+        Map<String, Boolean> maven = new java.util.HashMap<>();
+        return path -> {
+            int at = path.endsWith(".java") ? mainAt(path) : -1;
+            if (at >= 0) {
+                String module = at == 0 ? "" : path.substring(0, at - 1);
+                if (maven.computeIfAbsent(module, m -> Runners.mavenBuild(checkout.resolve(m)))) return new Place(Sort.MEASURED, module, null, null);
+            }
+            Runner owner = selected.apply(path);
+            if (owner instanceof Runner.Coverage coverage) return new Place(Sort.TEST, modules.apply(path), null, coverage);
+            if (owner != null || runners.stream().anyMatch(r -> r.support(path)) || Integrity.testNamed(path)) return new Place(Sort.TEST, null, null, null);
+            if (!CODE.matcher(path).matches()) return new Place(Sort.NOT_CODE, null, null, null);
+            return switch (builds.apply(path)) {
+                case GRADLE -> new Place(Sort.NOT_MEASURED, null, GRADLE, null);
+                case NONE -> new Place(Sort.OLD_LINE, null, null, null);
+                case MAVEN -> new Place(Sort.NOT_MEASURED, null, at >= 0 ? NO_POM : OTHER_CODE, null);
+            };
+        };
     }
 
     private static Outcome lines(Change change, List<Runner> runners, Path checkout, int timeoutSeconds) {
         Outcome o = new Outcome();
         Map<String, List<String>> mains = new LinkedHashMap<>(), tests = new LinkedHashMap<>(), others = new LinkedHashMap<>();
         Map<String, Runner.Coverage> testRunner = new LinkedHashMap<>();
+        var place = places(checkout, runners);
         for (String path : placed(change.files)) {
-            Place p = place(checkout, runners, path);
+            Place p = place.apply(path);
             switch (p.sort()) {
                 case MEASURED -> mains.computeIfAbsent(p.module(), k -> new ArrayList<>()).add(path);
                 case TEST -> {
@@ -246,7 +258,7 @@ public final class Lines {
         }
         // each file's package line is read once for the call; none where it cannot be read
         Map<String, java.util.Optional<String>> keys = new java.util.HashMap<>();
-        java.util.function.Function<String, String> keyOf = x -> keys.computeIfAbsent(x, y -> java.util.Optional.ofNullable(key(checkout, y, false))).orElse(null);
+        Function<String, String> keyOf = x -> keys.computeIfAbsent(x, y -> java.util.Optional.ofNullable(key(checkout, y, false))).orElse(null);
         Map<String, Set<String>> twins = new TreeMap<>();
         List<String> out = new ArrayList<>();
         for (String f : files) {
@@ -423,17 +435,6 @@ public final class Lines {
         if (path.startsWith(MAIN)) return 0;
         int at = path.indexOf("/" + MAIN);
         return at < 0 ? -1 : at + 1;
-    }
-
-    private static String mainModule(Path checkout, String path) {
-        int at = mainAt(path);
-        if (!path.endsWith(".java") || at < 0) return null;
-        String module = at == 0 ? "" : path.substring(0, at - 1);
-        return Files.isRegularFile(checkout.resolve(module).resolve("pom.xml")) ? module : null;
-    }
-
-    private static String pomModule(Path checkout, String path) {
-        return Runners.nearest(checkout, path, d -> Files.isRegularFile(d.resolve("pom.xml")));
     }
 
     // JaCoCo names a source file by its class's package, which javac takes from the package line, not from the folder.
@@ -1029,7 +1030,7 @@ public final class Lines {
 
     // For the self tests: what a file of the change is to the measurement, with the runners of this version.
     public static String placeOf(Path checkout, String path) {
-        Place p = place(checkout, Runners.all(), path);
+        Place p = places(checkout, Runners.all()).apply(path);
         return p.sort().name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + (p.module() == null ? "" : " " + p.module()) + (p.why() == null ? "" : ": " + p.why());
     }
 

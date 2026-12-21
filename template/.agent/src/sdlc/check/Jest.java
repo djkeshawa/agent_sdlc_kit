@@ -41,14 +41,15 @@ final class Jest extends NodePackages {
         return script.matches("(?:jest|vitest)(?: +[a-zA-Z0-9_./=-]+)*") ? script.split(" ")[0] : "";
     }
 
-    @Override
-    public boolean runs(Path checkout, String path) {
-        if (!testFile(path) && !DIRECTORY.matcher(path).matches()) return false;
-        String jest = project(checkout, path);
-        if (jest == null) return false;
-        String vitest = Runners.VITEST.project(checkout, path);
-        return vitest == null || jest.length() > vitest.length()
-                || jest.equals(vitest) && !preferred(checkout, jest).equals("vitest");
+    @Override public java.util.function.Predicate<String> tests(Path checkout) {
+        var owned = Runners.byFolder(checkout, file -> {
+            String jest = project(checkout, file);
+            if (jest == null) return false;
+            String vitest = Runners.VITEST.project(checkout, file);
+            return vitest == null || jest.length() > vitest.length()
+                    || jest.equals(vitest) && !preferred(checkout, jest).equals("vitest");
+        });
+        return file -> (testFile(file) || DIRECTORY.matcher(file).matches()) && owned.apply(file);
     }
 
     @Override

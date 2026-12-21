@@ -176,7 +176,7 @@ final class Witness {
     }
 
     static Map<Runner, List<String>> owned(Change change, List<Runner> runners, java.nio.file.Path head, List<String> unsupported) {
-        return Runners.group(change.paths("AM"), f -> Runners.owner(runners, head, f), f -> {
+        return Runners.group(change.paths("AM"), Runners.owner(runners, head), f -> {
             if (Integrity.testNamed(f)) unsupported.add(f);
         });
     }
@@ -284,13 +284,8 @@ final class Witness {
         Map<String, Integrity.Move> moves = Integrity.moves(change);
         Map<String, Runner> owners = new LinkedHashMap<>();
         if (!moves.isEmpty()) owned.forEach((runner, files) -> files.forEach(path -> owners.putIfAbsent(path, runner)));
-        Map<Runner, List<String>> gone = new LinkedHashMap<>();
-        for (String path : deleted) {
-            Integrity.Move m = moves.get(path);
-            if (m != null && owners.containsKey(m.to())) continue;
-            Runner was = Runners.owner(runners, sides.old().dir, path);
-            if (was != null) gone.computeIfAbsent(was, k -> new ArrayList<>()).add(path);
-        }
+        var lost = deleted.stream().filter(f -> !moves.containsKey(f) || !owners.containsKey(moves.get(f).to())).toList();
+        Map<Runner, List<String>> gone = lost.isEmpty() ? Map.of() : Runners.group(lost, Runners.owner(runners, sides.old().dir), f -> {});
         for (Map.Entry<Runner, List<String>> e : gone.entrySet()) {
             Runner was = e.getKey();
             Map<String, FileRun> ran = run(was, sides.old().dir, e.getValue(), timeout);
@@ -517,8 +512,8 @@ final class Witness {
         }
 
         @Override
-        public boolean runs(java.nio.file.Path checkout, String path) {
-            return runner.runs(checkout, path);
+        public java.util.function.Predicate<String> tests(java.nio.file.Path checkout) {
+            return runner.tests(checkout);
         }
 
         @Override

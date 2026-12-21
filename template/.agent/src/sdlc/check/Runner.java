@@ -8,7 +8,12 @@ import java.util.Map;
 interface Runner {
     String name();
 
-    boolean runs(Path checkout, String path);
+    // A selection ends before the first build can change the checkout.
+    java.util.function.Predicate<String> tests(Path checkout);
+
+    default boolean runs(Path checkout, String path) {
+        return tests(checkout).test(path);
+    }
 
     boolean support(String path);
 

@@ -118,11 +118,13 @@ record Isolation(Map<Runner, List<String>> tests, List<Edit> sample, int total, 
         int sources = 0;
         if (!tests.isEmpty()) {
             Path base = sides.base().dir;
+            var after = Runners.owner(runners, head);
+            var before = Runners.owner(runners, base);
             for (String path : change.paths("M")) {
                 if (change.modeOnly.contains(path) || path.length() > 512 || ReviewPlan.notSource(path) != null
                         || change.submodules.contains(path)
                         || Integrity.testFile(path, Ctx.cfg.list("paths.test"))
-                        || runners.stream().anyMatch(r -> r.support(path) || r.runs(head, path) || r.runs(base, path))) continue;
+                        || runners.stream().anyMatch(r -> r.support(path)) || after.apply(path) != null || before.apply(path) != null) continue;
                 if (++sources > MAX_FILES) continue;
                 try {
                     files.add(edits(path, base, head, linked));

@@ -666,7 +666,8 @@ public final class VitestStart {
         tests.removeIf(p -> !NodePackages.testFile(p));
         if (tests.isEmpty()) return null;
         Scratch pure = sides.old();
-        tests.removeIf(path -> !(Runners.owner(runners, pure.dir, path) instanceof Runners.Vitest));
+        var selected = Runners.owner(runners, pure.dir);
+        tests.removeIf(path -> !(selected.apply(path) instanceof Runners.Vitest));
         if (tests.isEmpty()) return null;
         var sources = change.prefetch(tests::contains);
         Map<String, Map<String, List<String>>> projects = new java.util.TreeMap<>();
