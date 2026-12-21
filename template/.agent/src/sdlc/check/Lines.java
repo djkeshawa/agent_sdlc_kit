@@ -208,7 +208,7 @@ public final class Lines {
 
     // JaCoCo's report names a source file by its package and name only: a changed file is taken only where no other file of its name and package line is in the copy after the run,
     // tracked or not (a second source root, generated sources). Links are not followed, .git is passed over, and the look has a limit of entries and of time.
-    private static List<String> alone(Path checkout, String module, List<String> files, Outcome o, int maxEntries, long seconds) {
+    private static List<Source> alone(Path checkout, String module, List<String> files, Outcome o, int maxEntries, long seconds) {
         Map<String, List<String>> byName = new LinkedHashMap<>();
         for (String f : files) byName.put(f.substring(f.lastIndexOf('/') + 1), new ArrayList<>());
         Set<String> full = new java.util.TreeSet<>(), unread = new java.util.TreeSet<>();
@@ -256,50 +256,61 @@ public final class Lines {
             o.notMeasured.add(lines(module) + " " + named(files) + ": not measured: " + stop[0]);
             return List.of();
         }
-        // each file's package line is read once for the call; none where it cannot be read
-        Map<String, java.util.Optional<String>> keys = new java.util.HashMap<>();
-        Function<String, String> keyOf = x -> keys.computeIfAbsent(x, y -> java.util.Optional.ofNullable(key(checkout, y, false))).orElse(null);
+        Map<String, Source> sources = new java.util.HashMap<>();
+        Function<String, Source> read = x -> sources.computeIfAbsent(x, path -> source(checkout, path));
         Map<String, Set<String>> twins = new TreeMap<>();
-        List<String> out = new ArrayList<>();
+        List<Source> out = new ArrayList<>();
         for (String f : files) {
-            String name = f.substring(f.lastIndexOf('/') + 1), key = keyOf.apply(f);
+            Source file = read.apply(f);
+            String name = f.substring(f.lastIndexOf('/') + 1), key = file.key;
             if (full.contains(name) || key == null) {
-                o.notMeasured.add(lines(module) + " (" + f + "): not measured: " + (key == null ? "the check could not read its package line (" + unread(checkout.resolve(f)) + ")"
+                o.notMeasured.add(lines(module) + " (" + f + "): not measured: " + (key == null ? "the check could not read its package line (" + file.problem + ")"
                         : "the copy holds more than " + MAX_NAMESAKES + " files named " + name + ", more than the check reads for files of the same package and name"));
+                continue;
+            }
+            // All files with this key have the same possible twins in the copy.
+            Set<String> known = twins.get(key);
+            if (known != null) {
+                known.add(f);
                 continue;
             }
             Set<String> one = new java.util.TreeSet<>();
             for (String x : byName.get(name)) {
-                String k = keyOf.apply(x);
+                String k = read.apply(x).key;
                 if (k == null || k.equals(key)) one.add(x);
             }
             one.add(f);
-            if (one.size() > 1) twins.computeIfAbsent(key, k -> new java.util.TreeSet<>()).addAll(one);
-            else out.add(f);
+            if (one.size() > 1) twins.put(key, one);
+            else out.add(file);
         }
+        Set<String> changed = twins.isEmpty() ? Set.of() : new java.util.HashSet<>(files);
         for (Map.Entry<String, Set<String>> t : twins.entrySet()) {
             List<String> all = new ArrayList<>(t.getValue());
-            boolean unreadable = all.stream().anyMatch(x -> keyOf.apply(x) == null);
+            boolean unreadable = all.stream().anyMatch(x -> read.apply(x).key == null);
             String key = t.getKey(), pkg = key.contains("/") ? key.substring(0, key.lastIndexOf('/')).replace('/', '.') : "";
             String shown = String.join(", ", all.subList(0, Math.min(SHOWN_TWINS, all.size()))) + (all.size() > SHOWN_TWINS ? " and " + (all.size() - SHOWN_TWINS) + " more" : "");
-            o.notMeasured.add(lines(module) + " " + named(all.stream().filter(files::contains).toList()) + ": not measured: the copy holds " + all.size() + " files named "
+            o.notMeasured.add(lines(module) + " " + named(all.stream().filter(changed::contains).toList()) + ": not measured: the copy holds " + all.size() + " files named "
                     + key.substring(key.lastIndexOf('/') + 1) + (pkg.isEmpty() ? " without a package line" : " with the package line " + pkg) + (unreadable ? ", or one the check could not read" : "")
                     + " (" + shown + "), and JaCoCo's report names a source file by its package and name only");
         }
         return out;
     }
 
-    // Why a file's package line could not be read.
-    private static String unread(Path file) {
+    // JaCoCo uses the package and file name. Keep the key we checked for ambiguity
+    // so the report is attributed to that same source without reopening it.
+    private record Source(String path, String key, String problem) {}
+
+    private static Source source(Path checkout, String path) {
+        Path file = checkout.resolve(path);
         try {
-            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return "it is not a plain file in the copy";
-            if (Files.size(file) > MAX_SOURCE) return "it is larger than " + (MAX_SOURCE >> 20) + " MB";
-            Files.readString(file, StandardCharsets.UTF_8);
-            return "it could not be read";
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return new Source(path, null, "it is not a plain file in the copy");
+            if (Files.size(file) > MAX_SOURCE) return new Source(path, null, "it is larger than " + (MAX_SOURCE >> 20) + " MB");
+            String pkg = packageOf(Files.readString(file, StandardCharsets.UTF_8)).replace('.', '/');
+            return new Source(path, pkg + "/" + path.substring(path.lastIndexOf('/') + 1), null);
         } catch (java.nio.charset.CharacterCodingException e) {
-            return "it is not text in UTF-8";
+            return new Source(path, null, "it is not text in UTF-8");
         } catch (IOException | RuntimeException e) {
-            return "it could not be read: " + e.getMessage();
+            return new Source(path, null, "it could not be read: " + e.getMessage());
         }
     }
 
@@ -362,10 +373,10 @@ public final class Lines {
         Map<String, List<Wanted>> wanted = new LinkedHashMap<>();
         List<Wanted> all = new ArrayList<>();
         if (problem == null) {
-            for (String f : alone(checkout, module, asChanged(change, checkout, module, files, o), o, MAX_ENTRIES, WALK_SECONDS)) {
-                Wanted w = new Wanted(f, changed.get(f));
+            for (Source f : alone(checkout, module, asChanged(change, checkout, module, files, o), o, MAX_ENTRIES, WALK_SECONDS)) {
+                Wanted w = new Wanted(f.path, changed.get(f.path));
                 all.add(w);
-                wanted.computeIfAbsent(key(checkout, f), k -> new ArrayList<>()).add(w);
+                wanted.computeIfAbsent(f.key, k -> new ArrayList<>()).add(w);
             }
             problem = read(report, wanted, session);
         }
@@ -437,30 +448,9 @@ public final class Lines {
         return at < 0 ? -1 : at + 1;
     }
 
-    // JaCoCo names a source file by its class's package, which javac takes from the package line, not from the folder.
-    private static String key(Path checkout, String path) {
-        return key(checkout, path, true);
-    }
-
-    // A file that cannot be read is looked up by its folder under src/main/java, or has no key.
-    private static String key(Path checkout, String path, boolean byFolder) {
-        String name = path.substring(path.lastIndexOf('/') + 1);
-        String pkg = null;
-        Path file = checkout.resolve(path);
-        try {
-            if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) <= MAX_SOURCE) {
-                Matcher m = PACKAGE.matcher(withoutComments(Files.readString(file, StandardCharsets.UTF_8)));
-                pkg = m.find() ? m.group(1).replaceAll("\\s+", "").replace('.', '/') : "";
-            }
-        } catch (IOException | RuntimeException e) {
-            pkg = null;
-        }
-        if (pkg == null) {
-            if (!byFolder || mainAt(path) < 0) return null;
-            String rel = path.substring(mainAt(path) + MAIN.length());
-            pkg = rel.contains("/") ? rel.substring(0, rel.lastIndexOf('/')) : "";
-        }
-        return pkg + "/" + name;
+    public static String packageOf(String java) {
+        Matcher m = PACKAGE.matcher(withoutComments(java));
+        return m.find() ? m.group(1).replaceAll("\\s+", "") : "";
     }
 
     static String withoutComments(String java) {
@@ -1001,7 +991,7 @@ public final class Lines {
     // For the self tests: which changed files of the module "svc" the look for files of the same package and name keeps, and what it says of the others.
     public static String aloneOf(Path copy, List<String> files, int maxEntries, long seconds) {
         Outcome o = new Outcome();
-        List<String> kept = alone(copy, "svc", files, o, maxEntries, seconds);
+        List<String> kept = alone(copy, "svc", files, o, maxEntries, seconds).stream().map(Source::path).toList();
         return "kept " + String.join(", ", kept) + (o.notMeasured.isEmpty() ? "" : "; " + String.join("; ", o.notMeasured));
     }
 
@@ -1048,10 +1038,5 @@ public final class Lines {
         if (!w.lines) return "listed without lines";
         File f = w.counted();
         return "code " + f.code() + ", ran " + f.ran() + ", missed " + String.join(" ", f.missed().stream().map(r -> r[0] == r[1] ? "" + r[0] : r[0] + "-" + r[1]).toList());
-    }
-
-    public static String packageOf(String java) {
-        Matcher m = PACKAGE.matcher(withoutComments(java));
-        return m.find() ? m.group(1).replaceAll("\\s+", "") : "";
     }
 }

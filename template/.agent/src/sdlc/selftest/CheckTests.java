@@ -5988,7 +5988,12 @@ final class CheckTests {
             check("lines: a file of the same name and package line that the build wrote, in no source folder of the module's own, makes the changed file not measured, with both named",
                     sdlc.check.Lines.aloneOf(c, changed, 1000, 60).equals("kept ; the changed lines of Java files in the Maven module svc (" + x + "): not measured: the copy holds 2 files named X.java "
                             + "with the package line demo (svc/src/main/java/demo/X.java, svc/target/generated-sources/gen/b/X.java), and JaCoCo's report names a source file by its package and name only"));
-            Files.delete(c.resolve("svc/target/generated-sources/gen/b/X.java"));
+            String other = "svc/src/main/java/other/X.java", generated = "svc/target/generated-sources/gen/b/X.java";
+            check("lines: two changed files with one package and name share one warning, a third with another package is kept",
+                    sdlc.check.Lines.aloneOf(c, java.util.List.of(generated, other, x), 1000, 60).equals("kept " + other
+                            + "; the changed lines of Java files in the Maven module svc (" + x + " and 1 more): not measured: the copy holds 2 files named X.java "
+                            + "with the package line demo (" + x + ", " + generated + "), and JaCoCo's report names a source file by its package and name only"));
+            Files.delete(c.resolve(generated));
             Files.createSymbolicLink(c.resolve("svc/X.java"), outside.resolve("X.java"));
             check("lines: a link of the same name, which the check does not read through, is taken as a namesake", sdlc.check.Lines.aloneOf(c, changed, 1000, 60)
                     .contains("not measured: the copy holds 2 files named X.java with the package line demo, or one the check could not read (svc/X.java, svc/src/main/java/demo/X.java)"));
