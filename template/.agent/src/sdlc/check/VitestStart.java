@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
 import sdlc.mandate.Mandate;
+import sdlc.util.Json;
 import sdlc.util.Proc;
 
 // The start of obligation 2: before anything of the change runs, Vitest is started once in each project the check would run a test in, on a copy of
@@ -603,7 +604,7 @@ public final class VitestStart {
     // The start script, the same way.
     public static String script(Path loaded, Path work, Path copy, Path failed, Path report, Map<String, List<String>> docblocks, List<String> tsconfigs) {
         return filled(START, Map.of("LOADED", js(loaded), "WORK", js(work), "COPY", js(copy), "FAILED", js(failed), "REPORT", js(report), "DOCBLOCKS",
-                sdlc.util.Json.write(new java.util.TreeMap<>(docblocks)), "TSCONFIGS", sdlc.util.Json.write(tsconfigs)));
+                Json.write(new java.util.TreeMap<>(docblocks)), "TSCONFIGS", Json.write(tsconfigs)));
     }
 
     // The folders of a tree outside node_modules that hold a tsconfig.json, from the top ("" for the top folder itself).
@@ -635,7 +636,7 @@ public final class VitestStart {
     }
 
     static String js(Path p) {
-        return sdlc.util.Json.quote(p.toString());
+        return Json.quote(p.toString());
     }
 
     private static final Pattern SLOT = Pattern.compile("@([A-Z]+)@");
@@ -913,7 +914,20 @@ public final class VitestStart {
 
     private static final String BY = "by Vitest's own account of the code before the change";
 
-    private static final long MAX_BYTES = 10L * 1024 * 1024;
+    static final long MAX_BYTES = 10L * 1024 * 1024;
+
+    // Node's two hooks use the same strict JSON records after a one-letter kind.
+    static Object hookValue(String line) {
+        return line.length() > 2 && line.charAt(1) == ' ' ? quiet(line.substring(2)) : null;
+    }
+
+    static Object quiet(String json) {
+        try {
+            return Json.parseStrict(json);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
 
     // The keys of a configuration whose values must be paths Vitest resolved; the others may be a name that is no path (a pool that is built in,
     // a coverage provider that is not custom).
@@ -928,15 +942,18 @@ public final class VitestStart {
         final List<TsconfigProbe.Folder> tsconfigs = new ArrayList<>();
         // The start's own folder (its script and its hook), whose files are not the repository's.
         Path own;
+        private Path root;
 
         Reading(Path pure, Set<String> changed) {
             this.pure = pure;
             this.changed = changed;
+            root = real(Ctx.root.toString());
         }
 
         // The list the hook wrote: every file Node loaded, and those it refused. The reason it is no list, or null once its paths are placed.
         // A process, a thread or a loader that the configuration started, and the hook refused, comes first: the hook stands in this thread only.
         String loaded(Path list, String where) {
+            root = real(Ctx.root.toString());
             List<String> lines;
             try {
                 if (!Files.isRegularFile(list, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return "Node wrote no list of the files it loaded (the check's hook did not load: "
@@ -947,12 +964,13 @@ public final class VitestStart {
                 return "its list of the files Node loaded cannot be read (" + e.getMessage() + ")";
             }
             if (lines.isEmpty() || !lines.get(0).equals(HEADER)) return "its list of the files Node loaded does not start as the check's hook starts it";
-            for (String line : lines.subList(1, lines.size())) {
-                if (line.startsWith("P ") && json(line) instanceof String what) {
+            List<String> entries = lines.subList(1, lines.size());
+            for (String line : entries) {
+                if (line.startsWith("P ") && hookValue(line) instanceof String what) {
                     unknown.add(where + " (its configuration starts " + sdlc.util.SafeOut.clean(what) + " while Vitest starts, where the check cannot keep the change's "
                             + "files out: the check refused it)");
                 }
-                if (line.startsWith("B ") && json(line) instanceof String name) {
+                if (line.startsWith("B ") && hookValue(line) instanceof String name) {
                     unknown.add(where + " (its configuration asks for Node's internal binding " + sdlc.util.SafeOut.clean(name) + " (process.binding) while Vitest starts, "
                             + "which goes round the check's gates: the check refused it)");
                 }
@@ -960,9 +978,14 @@ public final class VitestStart {
             // Between S and E, Vite read what it reads only in the test runs, for a stand-in. For CSS (its PostCSS configuration) what Node loads
             // there counts, what a plugin reads through fs there (a scan of the sources) does not; for TypeScript (a tsconfig.json and what it
             // extends) both count.
-            String standIn = null;
-            for (String line : lines.subList(1, lines.size())) {
-                if (!(json(line) instanceof String p)) return "a line of its list of the files Node loaded cannot be read";
+            String standIn = null, bad = "a line of its list of the files Node loaded cannot be read";
+            // The same load in the same phase gives the same finding. Preserve phase changes,
+            // missing-module messages and the first occurrence, even for a very long log.
+            Set<String> checked = new java.util.HashSet<>();
+            for (String line : entries) {
+                if (line.startsWith("S ") || line.startsWith("E ") || checked.size() >= 4096) checked.clear();
+                if (!line.startsWith("M ") && !checked.add(line)) continue;
+                if (!(hookValue(line) instanceof String p)) return bad;
                 String late = "css".equals(standIn) ? "Vite loads it with the PostCSS configuration, when it transforms CSS in the test runs"
                         : "ts".equals(standIn) ? "Vite reads it as the tsconfig.json of a folder or what that extends, when it transforms TypeScript in the test runs" : null;
                 switch (line.charAt(0)) {
@@ -976,34 +999,22 @@ public final class VitestStart {
                         else if (standIn.equals("ts")) place(p, late);
                     }
                     case 'S' -> {
-                        if (!p.equals("css") && !p.equals("ts")) return "a line of its list of the files Node loaded cannot be read";
+                        if (!p.equals("css") && !p.equals("ts")) return bad;
                         standIn = p;
                     }
                     case 'E' -> standIn = null;
                     case 'X' -> refused(p);
                     case 'M' -> missing.add(p);
-                    case 'P', 'B' -> {
-                    }
-                    default -> {
-                        return "a line of its list of the files Node loaded cannot be read";
-                    }
+                    case 'P', 'B' -> {} // reported first
+                    default -> { return bad; }
                 }
             }
             return null;
         }
 
-        // The text of a line of the list after its kind, or null where it is none.
-        private static Object json(String line) {
-            try {
-                return line.length() > 2 && line.charAt(1) == ' ' ? sdlc.util.Json.parseStrict(line.substring(2)) : null;
-            } catch (RuntimeException e) {
-                return null;
-            }
-        }
-
         // A file of the working folder that Node was asked for and the hook refused: it did not run, and Vitest gave no account after it.
         private void refused(String file) {
-            Path root = real(Ctx.root.toString()), p = Path.of(file).normalize();
+            Path p = Path.of(file).normalize();
             String rel = p.startsWith(root) ? root.relativize(p).toString().replace('\\', '/') : file;
             if (changed.contains(rel)) violated.add(rel + " (Vitest, started on the code before the change, asked for this file, which the change touches: the check "
                     + "refused it, so it did not run)");
@@ -1015,7 +1026,7 @@ public final class VitestStart {
         String read(Path json, Path failure, String where, String project) {
             Map<String, Object> top;
             List<Map<String, Object>> configs = new ArrayList<>();
-            List<String> required;
+            Set<String> required;
             Map<String, Object> tsconfigs;
             try {
                 if (!Files.isRegularFile(json, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
@@ -1023,7 +1034,7 @@ public final class VitestStart {
                     return (why == null ? "it wrote no account (it ended before it wrote one)" : "it failed: " + why) + missed();
                 }
                 if (Files.size(json) > MAX_BYTES) return "its account is larger than " + (MAX_BYTES >> 20) + " MB";
-                top = sdlc.util.Json.map(sdlc.util.Json.parseStrict(Files.readString(json)));
+                top = Json.map(Json.parseStrict(Files.readString(json)));
                 if (!(top.get("version") instanceof String) || !(top.get("projects") instanceof List<?> projects) || projects.isEmpty()) return "its account has no version or no projects";
                 Map<String, Object> first = config(top.get("top"));
                 if (!(first.get("graph") instanceof List<?>) || !(first.get("cache") instanceof List<?>)) return "its account lacks the modules Vitest's own loader holds";
@@ -1049,7 +1060,7 @@ public final class VitestStart {
                         && b.get("file") instanceof String file && Path.of(file).isAbsolute()) || top.containsKey("vite") && !(top.get("vite") instanceof String)) {
                     return "its account does not say whether Vite read the tsconfig.json of each folder";
                 }
-                tsconfigs = sdlc.util.Json.map(folders);
+                tsconfigs = Json.map(folders);
             } catch (IOException | RuntimeException e) {
                 return "its account cannot be read (" + e.getMessage() + ")";
             }
@@ -1061,18 +1072,20 @@ public final class VitestStart {
                 }
             }
             if (top.get("workspaceFile") instanceof String file) place(file, "Vitest takes it as its workspace file");
+            // esbuild also reads the nearest tsconfig.json for each configuration and its imports.
+            Map<Path, String> bundled = new java.util.LinkedHashMap<>();
             for (Map<String, Object> c : configs) {
-                if (c.get("configFile") instanceof String file) place(file, "Vitest takes it as its configuration file");
-                for (String dep : strings(c.get("dependencies"))) if (!dep.equals(c.get("configFile"))) place(dep, "Vitest's configuration imports it");
-                Map<String, Object> named = sdlc.util.Json.map(c.get("named"));
+                if (c.get("configFile") instanceof String file) bundle(bundled, file, "Vitest takes it as its configuration file");
+                for (String dep : strings(c.get("dependencies"))) if (!dep.equals(c.get("configFile"))) bundle(bundled, dep, "Vitest's configuration imports it");
+                Map<String, Object> named = Json.map(c.get("named"));
                 for (Map.Entry<String, Object> e : named.entrySet()) {
-                    List<String> values = e.getValue() instanceof String one ? List.of(one) : strings(e.getValue());
+                    Set<String> values = e.getValue() instanceof String one ? Set.of(one) : strings(e.getValue());
                     for (String v : values) {
                         if (Path.of(v).isAbsolute()) place(v, "Vitest loads it with " + e.getKey());
                         else if (RESOLVED.contains(e.getKey())) unknown.add(v + " (Vitest names it with " + e.getKey() + " and did not resolve it to a path: this check cannot place it)");
                     }
                 }
-                if (c.get("late") instanceof List<?> late) for (Object o : late) late(sdlc.util.Json.map(o), where);
+                if (c.get("late") instanceof List<?> late) for (Object o : late) late(Json.map(o), where);
                 if (c.get("css") instanceof String why) unknown.add(where + " (Vite loads its PostCSS configuration, and what that loads, only when it transforms CSS in "
                         + "the test runs, and the check could not have it load them while Vitest started: " + shown(ours(why), 300) + ")");
                 for (String key : List.of("graph", "cache")) {
@@ -1081,36 +1094,32 @@ public final class VitestStart {
                 }
             }
             for (String file : required) place(file, "Vitest's configuration loads it with require");
-            // The folder of each configuration file and of each file it imports: esbuild reads the tsconfig.json chain of each when Vite bundles the
-            // configuration, by itself, and only warns where it is broken.
-            Map<Path, String> bundled = new java.util.LinkedHashMap<>();
-            for (Map<String, Object> c : configs) {
-                List<String> files = new ArrayList<>(strings(c.get("dependencies")));
-                if (c.get("configFile") instanceof String file) files.add(0, file);
-                for (String f : files) {
-                    Path tsconfig = nearest(Path.of(f).normalize().getParent());
-                    if (tsconfig != null) bundled.putIfAbsent(tsconfig, f);
-                }
-            }
             String vite = top.get("vite") instanceof String v ? v : null;
             for (Map.Entry<String, Object> e : tsconfigs.entrySet()) {
                 Path at = Path.of(e.getKey()).normalize();
                 if (e.getValue() == null && !at.startsWith(pure)) continue;
                 String folder = real(e.getKey()).equals(pure) ? "the top folder" : sdlc.util.SafeOut.clean(ours(e.getKey()));
                 String how = "Vite reads the tsconfig.json of this folder, and what it extends, only when it transforms TypeScript in the test runs";
+                String importer = e.getValue() instanceof Map<?, ?> && at.startsWith(pure) ? bundled.get(nearest(at)) : null;
                 if (e.getValue() instanceof String why) {
                     unknown.add(folder + " (" + how + ", and the check could not have it read them while Vitest started: " + shown(ours(why), 300) + ")");
                 } else if (!at.startsWith(pure)) {
                     unknown.add(folder + " (" + how + ", and it lies outside the copy of the code before the change: this check cannot place it)");
-                } else if (e.getValue() != null && bundled.containsKey(nearest(at))) {
-                    unknown.add(folder + " (" + how + "; Vite cannot read the chain in the code before the change (" + sdlc.util.Json.map(e.getValue()).get("code") + "), and "
-                            + sdlc.util.SafeOut.clean(ours(bundled.get(nearest(at)))) + ", which Vite bundles as Vitest's configuration, lies under it, where esbuild reads the "
+                } else if (importer != null) {
+                    unknown.add(folder + " (" + how + "; Vite cannot read the chain in the code before the change (" + Json.map(e.getValue()).get("code") + "), and "
+                            + sdlc.util.SafeOut.clean(ours(importer)) + ", which Vite bundles as Vitest's configuration, lies under it, where esbuild reads the "
                             + "chain by itself and only warns: this check cannot measure what it reads there)");
                 } else {
                     this.tsconfigs.add(new TsconfigProbe.Folder(project, pure.relativize(at).toString().replace('\\', '/'), vite));
                 }
             }
             return null;
+        }
+
+        private void bundle(Map<Path, String> bundled, String file, String what) {
+            place(file, what);
+            Path config = nearest(Path.of(file).normalize().getParent());
+            if (config != null) bundled.putIfAbsent(config, file);
         }
 
         // The tsconfig.json that tsconfck takes for a file of this folder of the copy: the nearest at or above it, in the copy; null where none is.
@@ -1186,14 +1195,9 @@ public final class VitestStart {
 
         // The path with its longest part that exists read to its real path.
         private static Path existing(Path p) {
-            Path at = p, rest = Path.of("");
-            while (at != null && !Files.exists(at)) {
-                Path name = at.getFileName();
-                if (name == null) return p;
-                rest = name.resolve(rest);
-                at = at.getParent();
-            }
-            return at == null ? p : real(at.toString()).resolve(rest).normalize();
+            Path at = p;
+            while (at != null && !Files.exists(at)) at = at.getParent();
+            return at == null ? p : real(at.toString()).resolve(at.relativize(p)).normalize();
         }
 
         private boolean mine(String path) {
@@ -1201,7 +1205,7 @@ public final class VitestStart {
         }
 
         private static Map<String, Object> config(Object o) {
-            Map<String, Object> c = sdlc.util.Json.map(o);
+            Map<String, Object> c = Json.map(o);
             if (!(c.get("root") instanceof String root) || !Path.of(root).isAbsolute() || !c.containsKey("configFile") || !(c.get("dependencies") instanceof List<?>)
                     || !(c.get("named") instanceof Map<?, ?> named) || !(named.get("setupFiles") instanceof List<?>) || !(named.get("globalSetup") instanceof List<?>)) {
                 throw new IllegalArgumentException("a configuration without its root, its file, what it imports or its setup files");
@@ -1209,9 +1213,9 @@ public final class VitestStart {
             return c;
         }
 
-        private static List<String> strings(Object o) {
+        private static Set<String> strings(Object o) {
             if (!(o instanceof List<?> list)) throw new IllegalArgumentException("a list that is not one");
-            List<String> out = new ArrayList<>();
+            Set<String> out = new LinkedHashSet<>();
             for (Object x : list) {
                 if (!(x instanceof String s)) throw new IllegalArgumentException("a path that is not text");
                 out.add(s);
@@ -1228,7 +1232,7 @@ public final class VitestStart {
         // A named package can export a different file under each set of Node conditions, so every change
         // in its folder counts. For other folders the start did not say which files Vitest loads.
         private void place(String reported, String what, String packageOutside) {
-            Path given = Path.of(reported).normalize(), target = real(reported), root = real(Ctx.root.toString());
+            Path given = Path.of(reported).normalize(), target = real(reported);
             boolean whole = packageOutside != null;
             for (Path p : given.equals(target) ? List.of(given) : List.of(given, target)) {
                 boolean copy = p.startsWith(pure);

@@ -1043,6 +1043,12 @@ final class VitestStartTests {
         vitestSays(c -> setup(c), c -> HEADER + "S \"ts\"\nR " + env.apply(c) + "\nE \"ts\"\n");
         check("vitest start: and so is one that Node resolved for it (a package a tsconfig.json extends)", line(ran(repo, touch)).equals("violated  " + LINE + FROM_BOTH
                 + "\nsrc/env.js (" + late + ")\n"));
+        vitestSays(c -> setup(c), c -> {
+            String load = "F " + env.apply(c) + "\n";
+            return HEADER + "S \"css\"\n" + load + "E \"css\"\nS \"ts\"\n" + load.repeat(2) + "E \"ts\"\n" + load;
+        });
+        check("vitest start: one file read for CSS, TypeScript and at startup keeps both relevant reasons in order",
+                line(ran(repo, touch)).equals("violated  " + LINE + FROM_BOTH + "\nsrc/env.js (" + late + ")\nsrc/env.js (the configuration read it while Vitest started, " + BY + ")\n"));
         vitestSays(c -> setup(c), c -> HEADER + "S \"other\"\nE \"other\"\n");
         check("vitest start: a stand-in of a kind the check does not know makes the list no list",
                 line(ran(repo, r -> {})).contains("gave no account of the files it reads: a line of its list of the files Node loaded cannot be read)"));

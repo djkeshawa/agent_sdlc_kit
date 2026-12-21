@@ -1,7 +1,9 @@
 package sdlc.check;
 
+import static sdlc.check.VitestStart.MAX_BYTES;
 import static sdlc.check.VitestStart.filled;
 import static sdlc.check.VitestStart.js;
+import static sdlc.check.VitestStart.quiet;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -57,8 +59,6 @@ public final class TsconfigProbe {
     private static final Pattern RECORD = Pattern.compile("([VH]) (\\d{1,6}) (\\d{1,6}) (.+)");
 
     private static final Pattern HASH = Pattern.compile("[0-9a-f]{64}|![A-Z_]{0,40}|\\?");
-
-    private static final long MAX_BYTES = 10L * 1024 * 1024;
 
     // Node runs this before the probe (--import): the start's refusals, every module it loads written down and refused but for the probe itself
     // and a file of an installed package outside the check's trees, and none at all once the stand-ins are read; and the record.
@@ -785,7 +785,7 @@ public final class TsconfigProbe {
         if (lines.isEmpty() || !lines.get(0).equals(HEADER)) return "wrote a list of what it loaded that does not start as the check's hook starts it";
         String bad = "wrote a line in its list of what it loaded that cannot be read";
         for (String line : lines.subList(1, lines.size())) {
-            Object said = line.length() > 2 && line.charAt(1) == ' ' ? quiet(line.substring(2)) : null;
+            Object said = VitestStart.hookValue(line);
             if (!(said instanceof String what)) return bad;
             if (line.charAt(0) == 'S' && what.equals("probe")) continue;
             return switch (line.charAt(0)) {
@@ -796,14 +796,6 @@ public final class TsconfigProbe {
             };
         }
         return null;
-    }
-
-    private static Object quiet(String json) {
-        try {
-            return Json.parseStrict(json);
-        } catch (RuntimeException e) {
-            return null;
-        }
     }
 
     // The probe's result read into the run: why it is none, or null.
