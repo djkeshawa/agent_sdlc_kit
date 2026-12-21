@@ -46,38 +46,69 @@ public final class Analyse {
         return entry("\"" + name + "\"", label);
     }
 
-    private static final Map<String, Pattern> IDIOMS = new LinkedHashMap<>();
+    // Search for a literal first. Boundaries and line anchors must still see the whole file.
+    private record Idiom(String name, String prefix, Matcher matcher) {
+        int count(String text) {
+            matcher.reset(text);
+            int n = 0;
+            if (prefix.isEmpty()) {
+                while (matcher.find()) n++;
+                return n;
+            }
+            for (int i = 0; (i = text.indexOf(prefix, i)) >= 0; ) {
+                if (matcher.region(i, text.length()).lookingAt()) {
+                    n++;
+                    i = matcher.end();
+                } else i++;
+            }
+            return n;
+        }
+    }
 
-    static {
-        IDIOMS.put("@RestController", Pattern.compile("@RestController\\b"));
-        IDIOMS.put("@Service", Pattern.compile("@Service\\b"));
-        IDIOMS.put("@Repository / JpaRepository", Pattern.compile("@Repository\\b|extends (Jpa|Crud|PagingAndSorting)Repository"));
-        IDIOMS.put("@Transactional", Pattern.compile("@Transactional\\b"));
-        IDIOMS.put("field @Autowired", Pattern.compile("@Autowired\\s+(private|protected|public)?\\s*[A-Z]\\w*(<[^>]*>)?\\s+\\w+\\s*;"));
-        IDIOMS.put("@RequiredArgsConstructor (Lombok ctor injection)", Pattern.compile("@RequiredArgsConstructor\\b"));
-        IDIOMS.put("@Slf4j / LoggerFactory", Pattern.compile("@Slf4j\\b|LoggerFactory\\.getLogger"));
-        IDIOMS.put("@ControllerAdvice", Pattern.compile("@(Rest)?ControllerAdvice\\b"));
-        IDIOMS.put("record types", Pattern.compile("\\brecord\\s+[A-Z]\\w*\\s*\\("));
-        IDIOMS.put("Optional", Pattern.compile("\\bOptional<"));
-        IDIOMS.put("@Valid", Pattern.compile("@Valid(ated)?\\b"));
-        IDIOMS.put("@Mapper (MapStruct)", Pattern.compile("@Mapper\\b"));
-        IDIOMS.put("@Builder", Pattern.compile("@Builder\\b"));
-        IDIOMS.put("System.out", Pattern.compile("System\\.(out|err)\\.print"));
-        IDIOMS.put("async/await", Pattern.compile("\\bawait\\b"));
-        IDIOMS.put("console.log", Pattern.compile("console\\.log\\("));
-        IDIOMS.put("React function components", Pattern.compile("export (default )?function [A-Z]\\w*\\(|const [A-Z]\\w* = \\([^)]*\\) =>"));
-        IDIOMS.put("React hooks (useX)", Pattern.compile("\\buse[A-Z]\\w*\\("));
-        IDIOMS.put("any type", Pattern.compile(":\\s*any\\b"));
-        IDIOMS.put("ESM import", Pattern.compile("^import .+ from ['\"]", Pattern.MULTILINE));
-        IDIOMS.put("CommonJS require", Pattern.compile("\\brequire\\(['\"]"));
-        IDIOMS.put("Express/router routes", Pattern.compile("\\b(app|router)\\.(get|post|put|patch|delete)\\("));
-        IDIOMS.put("NestJS @Controller/@Injectable", Pattern.compile("@(Controller|Injectable)\\("));
-        IDIOMS.put("classes", Pattern.compile("^export (default )?class ", Pattern.MULTILINE));
-        IDIOMS.put("default exports", Pattern.compile("^export default ", Pattern.MULTILINE));
-        IDIOMS.put("promise .then chains", Pattern.compile("\\.then\\("));
-        IDIOMS.put("zod schemas", Pattern.compile("\\bz\\.object\\("));
-        IDIOMS.put("process.env reads", Pattern.compile("process\\.env\\."));
-        IDIOMS.put("@ts-ignore / @ts-expect-error", Pattern.compile("@ts-(ignore|expect-error)"));
+    private static Idiom idiom(String name, String before, String literal, String after) {
+        Pattern pattern = Pattern.compile(before + Pattern.quote(literal) + after);
+        return new Idiom(name, literal, pattern.matcher("").useTransparentBounds(true).useAnchoringBounds(false));
+    }
+
+    private static Idiom idiom(String name, String literal, String after) {
+        return idiom(name, "", literal, after);
+    }
+
+    private static List<Idiom> idioms() {
+        String route = "(get|post|put|patch|delete)\\(";
+        return List.of(
+                idiom("@RestController", "@RestController", "\\b"),
+                idiom("@Service", "@Service", "\\b"),
+                idiom("@Repository / JpaRepository", "@Repository", "\\b"),
+                idiom("@Repository / JpaRepository", "extends ", "(Jpa|Crud|PagingAndSorting)Repository"),
+                idiom("@Transactional", "@Transactional", "\\b"),
+                idiom("field @Autowired", "@Autowired", "\\s+(private|protected|public)?\\s*[A-Z]\\w*(<[^>]*>)?\\s+\\w+\\s*;"),
+                idiom("@RequiredArgsConstructor (Lombok ctor injection)", "@RequiredArgsConstructor", "\\b"),
+                idiom("@Slf4j / LoggerFactory", "@Slf4j", "\\b"),
+                idiom("@Slf4j / LoggerFactory", "LoggerFactory.getLogger", ""),
+                idiom("@ControllerAdvice", "@", "(Rest)?ControllerAdvice\\b"),
+                idiom("record types", "\\b", "record", "\\s+[A-Z]\\w*\\s*\\("),
+                idiom("Optional", "\\b", "Optional<", ""),
+                idiom("@Valid", "@Valid", "(ated)?\\b"),
+                idiom("@Mapper (MapStruct)", "@Mapper", "\\b"),
+                idiom("@Builder", "@Builder", "\\b"),
+                idiom("System.out", "System.", "(out|err)\\.print"),
+                idiom("async/await", "\\b", "await", "\\b"),
+                idiom("console.log", "console.log(", ""),
+                idiom("React function components", "", "export (default )?function [A-Z]\\w*\\(|const [A-Z]\\w* = \\([^)]*\\) =>"),
+                idiom("React hooks (useX)", "\\b", "use", "[A-Z]\\w*\\("),
+                idiom("any type", ":", "\\s*any\\b"),
+                idiom("ESM import", "(?m)^", "import ", ".+ from ['\"]"),
+                idiom("CommonJS require", "\\b", "require(", "['\"]"),
+                idiom("Express/router routes", "\\b", "app.", route),
+                idiom("Express/router routes", "\\b", "router.", route),
+                idiom("NestJS @Controller/@Injectable", "@", "(Controller|Injectable)\\("),
+                idiom("classes", "(?m)^", "export ", "(default )?class "),
+                idiom("default exports", "(?m)^", "export default ", ""),
+                idiom("promise .then chains", ".then(", ""),
+                idiom("zod schemas", "\\b", "z.object(", ""),
+                idiom("process.env reads", "process.env.", ""),
+                idiom("@ts-ignore / @ts-expect-error", "@ts-", "(ignore|expect-error)"));
     }
 
     private Analyse() {}
@@ -134,18 +165,14 @@ public final class Analyse {
         sb.append("\n## Code idioms (occurrences in main code, sample of up to 400 files)\n\n");
         Map<String, Integer> counts = new LinkedHashMap<>();
         Map<String, String> example = new LinkedHashMap<>();
-        Map<String, Matcher> idioms = new LinkedHashMap<>();
-        IDIOMS.forEach((name, pattern) -> idioms.put(name, pattern.matcher("")));
+        List<Idiom> idioms = idioms();
         for (String f : main.subList(0, Math.min(400, main.size()))) {
             String text = read(f);
-            for (Map.Entry<String, Matcher> e : idioms.entrySet()) {
-                Matcher m = e.getValue().reset(text);
-                int n = 0;
-                while (m.find()) n++;
-                if (n > 0) {
-                    counts.merge(e.getKey(), n, Integer::sum);
-                    example.putIfAbsent(e.getKey(), f);
-                }
+            for (Idiom idiom : idioms) {
+                int n = idiom.count(text);
+                if (n == 0) continue;
+                counts.merge(idiom.name(), n, Integer::sum);
+                example.putIfAbsent(idiom.name(), f);
             }
         }
         for (Map.Entry<String, Integer> e : counts.entrySet()) sb.append("- ").append(e.getKey()).append(": ").append(e.getValue()).append(" (e.g. `").append(example.get(e.getKey())).append("`)\n");
@@ -155,10 +182,10 @@ public final class Analyse {
         pkg.entrySet().stream().sorted((x, y) -> Long.compare(y.getValue(), x.getValue())).limit(15).forEach(e -> sb.append("- `").append(e.getKey()).append("`: ").append(e.getValue()).append(" files\n"));
 
         sb.append("\n## Quality tooling\n\n");
-        Pattern tooling = Pattern.compile("(checkstyle.*\\.xml|spotbugs.*\\.xml|pmd.*\\.xml|\\.eslintrc.*|eslint\\.config\\..*|\\.prettierrc.*|tsconfig.*\\.json|jest\\.config\\..*|vitest\\.config\\..*|\\.editorconfig|sonar-project\\.properties|lombok\\.config)");
+        Matcher tooling = Pattern.compile("(checkstyle.*\\.xml|spotbugs.*\\.xml|pmd.*\\.xml|\\.eslintrc.*|eslint\\.config\\..*|\\.prettierrc.*|tsconfig.*\\.json|jest\\.config\\..*|vitest\\.config\\..*|\\.editorconfig|sonar-project\\.properties|lombok\\.config)").matcher("");
         for (String f : files) {
             String n = f.substring(f.lastIndexOf('/') + 1).toLowerCase();
-            if (tooling.matcher(n).matches()) sb.append("- `").append(f).append("`\n");
+            if (tooling.reset(n).matches()) sb.append("- `").append(f).append("`\n");
         }
         for (String t : List.of("spotless", "jacoco", "checkstyle", "spotbugs", "pmd", "enforcer", "failsafe")) if (build.indexOf(t) >= 0) sb.append("- build uses ").append(t).append('\n');
         if (files.contains("Jenkinsfile")) {

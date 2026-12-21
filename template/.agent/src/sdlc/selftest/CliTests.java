@@ -45,7 +45,26 @@ final class CliTests {
             noTasks(repo);
             otherBranch(repo);
             nextStep(repo);
+            analyse(repos.temp("sdlc-cli-analyse"));
         });
+    }
+
+    private static void analyse(Path repo) throws IOException {
+        Proc.run(repo, "git", "init", "-q", "-b", "develop");
+        Files.createDirectories(repo.resolve("src/main"));
+        Files.writeString(repo.resolve("src/main/A.java"), """
+                included export default class A
+                export default class B
+                _await await@Valid @Validated @ValidSuffix
+                app.get() router.patch() myapp.delete()
+                """);
+        Files.writeString(repo.resolve("src/main/B.java"), "router.put() await awaitable\n");
+        commit(repo, "README.md");
+        main(repo, "", "analyse");
+        check("analyse: word and line boundaries use the original text", code == 0 && out.contains("- @Valid: 2 ")
+                && out.contains("- async/await: 2 ") && out.contains("- classes: 1 ") && out.contains("- default exports: 1 "));
+        check("analyse: alternatives share a count and show the first example",
+                out.contains("- Express/router routes: 3 (e.g. `src/main/A.java`)"));
     }
 
     // Only start starts and only finish finishes a task: `task help` lost the active task of a trial.
