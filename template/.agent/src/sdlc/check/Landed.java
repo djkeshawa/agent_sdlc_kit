@@ -54,7 +54,7 @@ final class Landed {
         PrReport.checkOutput(out);
         return Git.withoutReplacements(() -> {
             String tip = PrReport.rev(ref + "^{commit}");
-            Config rules = PrReport.rules(ref, name);
+            Config rules = Trusted.rules(ref);
             Ctx.cfg = rules != null ? rules : Config.parse("stack: java-maven\n");
             PrReport.write("--landed", out, report(name, tip, rules != null, records, since, max));
             return 0;

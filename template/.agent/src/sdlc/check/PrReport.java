@@ -146,7 +146,7 @@ final class PrReport {
     // Everything the report judges, read in the order the report needs it; it prints nothing, and nothing but git starts.
     static Judged judge(Declared id, String ref, String name, String base, String folder, Host host) {
         String tip = rev(ref + "^{commit}"), head = rev("HEAD^{commit}");
-        Config rules = rules(ref, name), atTip = rules != null ? rules : Config.parse("stack: java-maven\n");
+        Config rules = Trusted.rules(ref), atTip = rules != null ? rules : Config.parse("stack: java-maven\n");
         Ctx.cfg = atTip;
         Change change = Change.between(base, name, rev("HEAD^{tree}"));
         Source source = id == null || id.problem() != null ? null : source(ref, change.head, id.id());
@@ -197,15 +197,6 @@ final class PrReport {
         else if (id.problem() != null) md.add("The pull request's text declares the mandate " + code(id.id()) + ", which is not a valid id: " + code(id.problem()) + ".");
         else report(md, j);
         return md;
-    }
-
-    // The rules at the tip of the base branch; text there that is not valid is a usage error that says where, as nothing can be judged without them.
-    static Config rules(String ref, String name) {
-        try {
-            return Trusted.config(ref);
-        } catch (Config.Invalid e) {
-            throw new UsageException(e.file + " at the tip of the base branch " + name + " is not valid: " + e.reason);
-        }
     }
 
     private static void report(List<String> md, Judged j) {
