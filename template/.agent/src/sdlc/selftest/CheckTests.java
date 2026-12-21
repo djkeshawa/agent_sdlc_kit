@@ -1438,6 +1438,11 @@ final class CheckTests {
         classes(m);
         check("abstract heirs: a file whose class is abstract but extended by none of them is not a file they run", heirsOf(m, HEIRS + "MidCalcTest.java")
                 .equals(HEIRS + "BCalcTest.java demo.BCalcTest [" + HEIRS + "MidCalcTest.java, " + HEIRS + "AbstractCalcTest.java]"));
+        Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "demo/MissingSource", ABSTRACT_CLASS));
+        Files.write(t.resolve("MissingSource.class"), classBytes("demo/MissingSource", "demo/AbstractCalcTest", ABSTRACT_CLASS));
+        check("abstract heirs: a missing source above the chosen parent stops the chain there, and a compiled cycle ends",
+                heirsOf(m, file).equals(every));
+        Files.delete(t.resolve("MissingSource.class"));
         Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", PLAIN_CLASS));
         boolean concrete = heirsOf(m, file).equals("concrete");
         Files.write(t.resolve("AbstractCalcTest.class"), classBytes("demo/AbstractCalcTest", "java/lang/Object", INTERFACE));
