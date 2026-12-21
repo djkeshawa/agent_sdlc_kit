@@ -139,26 +139,17 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
         return null;
     }
 
-    private static boolean isAbstract(Path checkout, String file) {
-        try {
-            return Files.isRegularFile(checkout.resolve(file)) && Files.readAllLines(checkout.resolve(file)).contains("abstract");
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
+    // "forgets" stands for a class file that discovery removed. Its class may be abstract, but we can no longer say it is.
     @Override
-    public boolean mayBeAbstract(Path checkout, String file) {
-        return isAbstract(checkout, file);
-    }
-
-    // A file with a line "forgets" stands for one whose class file the look removed: whether its class is abstract can no longer be told.
-    @Override
-    public boolean knownAbstract(Path checkout, String file) {
+    public ClassHint classHint(Path checkout, String file) {
+        Path source = checkout.resolve(file);
+        if (!Files.isRegularFile(source)) return ClassHint.OTHER;
         try {
-            return isAbstract(checkout, file) && !Files.readAllLines(checkout.resolve(file)).contains("forgets");
+            List<String> lines = Files.readAllLines(source);
+            if (!lines.contains("abstract")) return ClassHint.OTHER;
+            return lines.contains("forgets") ? ClassHint.UNKNOWN : ClassHint.ABSTRACT;
         } catch (IOException e) {
-            return false;
+            return ClassHint.OTHER;
         }
     }
 
@@ -182,7 +173,7 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
                 return out;
             }
             for (String file : files) {
-                if (!isAbstract(checkout, file)) continue;
+                if (classHint(checkout, file) == ClassHint.OTHER) continue;
                 Map<String, Heir> found = new java.util.TreeMap<>();
                 List<String> unjudged = new ArrayList<>();
                 boolean any = false, unread = false;

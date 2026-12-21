@@ -36,8 +36,9 @@ interface Runner {
 
     // An existing class file can suggest an abstract class. Discovery only trusts a fresh build.
     interface Inherited extends Filtered {
-        boolean mayBeAbstract(Path checkout, String file);
-        boolean knownAbstract(Path checkout, String file);
+        enum ClassHint { ABSTRACT, OTHER, UNKNOWN }
+        ClassHint classHint(Path checkout, String file);
+
         // Discover concrete subclasses from clean test output only, excluding the files set apart.
         Map<String, Heirs> abstracts(Path checkout, List<String> files, java.util.Set<String> apart, int timeoutSeconds);
     }

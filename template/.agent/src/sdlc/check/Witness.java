@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 import sdlc.check.Runner.FileRun;
+import sdlc.check.Runner.Inherited.ClassHint;
 import sdlc.util.Proc;
 
 final class Witness {
@@ -239,7 +240,7 @@ final class Witness {
             step("skip");
             List<String> idle = new ArrayList<>();
             for (var e : owned.entrySet()) if (e.getKey() instanceof Runner.Inherited runner) {
-                for (String f : e.getValue()) if (runner.knownAbstract(head.dir, f)) idle.add(f);
+                for (String f : e.getValue()) if (runner.classHint(head.dir, f) == ClassHint.ABSTRACT) idle.add(f);
             }
             return new Result(verdicts, unsupported, runs, after, Map.of(), idle.isEmpty() ? List.of() : List.of("the test files that extend the abstract class of "
                     + shortList(idle) + ": not run, as the check already fails on the files of the change"));
@@ -325,7 +326,7 @@ final class Witness {
         Scratch head = sides.head();
         step("pre-filter");
         if (!(owner instanceof Runner.Inherited runner)) return verdicts;
-        List<String> maybe = files.stream().filter(f -> runner.mayBeAbstract(head.dir, f)).toList();
+        List<String> maybe = files.stream().filter(f -> runner.classHint(head.dir, f) != ClassHint.OTHER).toList();
         if (maybe.isEmpty()) return verdicts;
         Set<String> apart = new LinkedHashSet<>();
         for (Change.File f : change.files) apart.add(f.path());
@@ -457,7 +458,7 @@ final class Witness {
     private static List<Verdict> late(Runner.Inherited runner, Scratch head, List<String> maybe, List<Verdict> verdicts, String why, List<String> notJudged) {
         step("late");
         String as = why.substring(why.indexOf(": ") + 2);
-        List<String> known = maybe.stream().filter(f -> runner.knownAbstract(head.dir, f)).toList();
+        List<String> known = maybe.stream().filter(f -> runner.classHint(head.dir, f) == ClassHint.ABSTRACT).toList();
         if (!known.isEmpty()) notJudged.add("the test files that extend the abstract class of " + shortList(known) + ": not run, as " + as);
         List<Verdict> out = new ArrayList<>();
         Set<String> said = new java.util.HashSet<>(known);

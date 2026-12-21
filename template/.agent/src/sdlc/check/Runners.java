@@ -62,7 +62,7 @@ public final class Runners {
     }
 
     public static String mavenAbstracts(Path checkout, String file) {
-        boolean maybe = new Maven().mayBeAbstract(checkout, file);
+        boolean maybe = new Maven().classHint(checkout, file) != Runner.Inherited.ClassHint.OTHER;
         return (maybe ? "maybe; " : "no; ") + heirs(new Maven().abstracts(checkout, List.of(file), Set.of(), 120).get(file));
     }
 
@@ -507,29 +507,16 @@ public final class Runners {
         private static final java.nio.file.LinkOption NOFOLLOW = java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
         @Override
-        public boolean mayBeAbstract(Path checkout, String file) {
+        public ClassHint classHint(Path checkout, String file) {
             String module = nearest(checkout, file, Runners::mavenBuild);
-            if (module == null || !file.contains(JVM_ROOT)) return false;
+            if (module == null || !file.contains(JVM_ROOT)) return ClassHint.OTHER;
             Path compiled = compiled(checkout, module);
-            if (compiled == null) return true;
+            if (compiled == null) return ClassHint.UNKNOWN;
             try {
                 ClassFile c = read(compiled, jvmClass(file).replace('.', '/'), new java.util.HashMap<>(), Set.of());
-                return c.isAbstract() && !c.isInterface();
+                return c.isAbstract() && !c.isInterface() ? ClassHint.ABSTRACT : ClassHint.OTHER;
             } catch (IOException e) {
-                return true;
-            }
-        }
-
-        @Override
-        public boolean knownAbstract(Path checkout, String file) {
-            String module = nearest(checkout, file, Runners::mavenBuild);
-            Path compiled = module == null || !file.contains(JVM_ROOT) ? null : compiled(checkout, module);
-            if (compiled == null) return false;
-            try {
-                ClassFile c = read(compiled, jvmClass(file).replace('.', '/'), new java.util.HashMap<>(), Set.of());
-                return c.isAbstract() && !c.isInterface();
-            } catch (IOException e) {
-                return false;
+                return ClassHint.UNKNOWN;
             }
         }
 
