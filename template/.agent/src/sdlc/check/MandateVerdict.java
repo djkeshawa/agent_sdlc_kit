@@ -1,6 +1,7 @@
 package sdlc.check;
 
 import static java.util.stream.Collectors.groupingBy;
+import static sdlc.mandate.MandateCard.safe;
 
 import java.io.PrintStream;
 import java.util.ArrayList;
@@ -631,10 +632,6 @@ final class MandateVerdict {
         out.println("  - that the mandate was approved before the work: only that this text was approved");
         if (r.lines().stream().anyMatch(l -> l.state() == State.UNKNOWN || l.state() == State.NOT_RUN)) out.println("  - anything about an obligation marked unknown or not run");
         if (m.apis() != null) out.println("  - whether the change keeps to scope.apis: this version does not check it");
-    }
-
-    private static String safe(String text) {
-        return sdlc.mandate.MandateCard.safe(text);
     }
 
     private static String pad(String s, int n) {

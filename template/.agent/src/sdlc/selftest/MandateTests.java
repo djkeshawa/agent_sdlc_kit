@@ -147,6 +147,11 @@ final class MandateTests {
                 && sdlc.check.TestNames.plain("ATest.java", "refunds(int)[2]").equals("refunds") && sdlc.check.TestNames.plain("ATest.java", "rows{1}").equals("rows"));
         check("mandate: such characters in other text (a file name, a name from git) are shown as a question mark",
                 sdlc.mandate.MandateCard.safe("a\u202eb\u200bc\u001bd\ud83d\ude00").equals("a?b?c?d\ud83d\ude00"));
+        String mixed = "a\tb\nc\uFFFD\ud83d_\ude00";
+        check("mandate: cards, console text and one-line paths keep different formatting",
+                sdlc.mandate.MandateCard.safe(mixed).equals("a?b?c\uFFFD?_?")
+                && sdlc.util.SafeOut.clean(mixed).equals("a\tb\nc\uFFFD?_?")
+                && sdlc.util.SafeOut.oneLine(mixed).equals("a?b?c??_?"));
         rule("mandate: half of a surrogate pair alone is refused", EXAMPLE.replace("returns an empty list", "returns an \\ud83d empty list"), "intent has a control character");
         rule("mandate: so is the other half alone, in a key", EXAMPLE.replace("\"scope\": {", "\"scope\": { \"apis\": {\"x\\ude00\": \"y\"},"), "a key under scope.apis has a control character");
         String emoji = "😀".repeat(62_000);

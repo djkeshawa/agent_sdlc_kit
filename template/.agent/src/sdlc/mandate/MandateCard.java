@@ -4,27 +4,18 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import sdlc.util.SafeOut;
+
 public final class MandateCard {
     private MandateCard() {}
 
     static final int WIDTH = 80;
 
     public static String safe(String text) {
-        StringBuilder out = new StringBuilder(text.length());
-        text.codePoints().forEach(c -> {
-            if (Mandate.unprintable(c)) out.append('?');
-            else out.appendCodePoint(c);
-        });
-        return out.toString();
+        return SafeOut.printable(text, "");
     }
 
     public static String render(Mandate m, String blobId) {
-        StringBuilder card = new StringBuilder();
-        for (String line : draw(m, blobId).split("\n", -1)) card.append(safe(line)).append('\n');
-        return card.substring(0, card.length() - 1);
-    }
-
-    private static String draw(Mandate m, String blobId) {
         StringBuilder sb = new StringBuilder();
         sb.append("Mandate ").append(m.id()).append('\n');
         wrap(sb, m.intent(), "  ");
@@ -59,7 +50,7 @@ public final class MandateCard {
         }
 
         sb.append("\nThis mandate is the file with blob ").append(blobId).append('\n');
-        return sb.toString();
+        return SafeOut.printable(sb.toString(), "\n");
     }
 
     private static void wrap(StringBuilder sb, String text, String indent) {
