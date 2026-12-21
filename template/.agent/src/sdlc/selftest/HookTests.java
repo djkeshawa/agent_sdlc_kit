@@ -89,6 +89,11 @@ final class HookTests {
         check("hooks: after gh pr create that made no pull request, the note names each ticket the sync moved" + (out.contains("PROJ-2 -> ") ? "" : " (said " + out.strip() + ")"),
                 code == 0 && out.contains("No open pull request was found for this branch. Jira: PROJ-2 -> In Progress, PROJ-1 -> In Progress.")
                         && !out.contains("nothing moved"));
+        // A damaged audit log must not make a successful update look like nothing moved.
+        Files.write(repo.resolve(".sdlc/logs/sync.jsonl"), new byte[] { (byte) 0xff }, java.nio.file.StandardOpenOption.APPEND);
+        hook(repo, new Fakes.Tracker(), "Bash", create);
+        check("hooks: Jira updates come from this sync even if the history is unreadable",
+                code == 0 && out.contains("PROJ-2 -> In Progress, PROJ-1 -> In Progress.") && !out.contains("nothing moved"));
         // an earlier sync saw pull request #7; gh sees none now (logged out, no network)
         Files.writeString(repo.resolve(".sdlc/PROJ-1/state.json"),
                 "{\"story\":\"PROJ-1\",\"tasks\":{},\"pr\":{\"number\":\"7\",\"url\":\"https://github.test/pull/7\",\"state\":\"OPEN\",\"linked\":\"true\"}}");

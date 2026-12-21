@@ -46,12 +46,12 @@ public final class Hooks {
     }
 
     public static String toolName(Map<String, Object> input) {
-        Object n = input.containsKey("tool_name") ? input.get("tool_name") : input.get("toolName");
+        Object n = input.getOrDefault("tool_name", input.get("toolName"));
         return n == null ? "" : n.toString();
     }
 
     public static Map<String, Object> toolArgs(Map<String, Object> input) {
-        Object a = input.containsKey("tool_input") ? input.get("tool_input") : input.get("toolArgs");
+        Object a = input.getOrDefault("tool_input", input.get("toolArgs"));
         if (a instanceof String s) {
             try {
                 a = Json.parse(s);
@@ -76,12 +76,14 @@ public final class Hooks {
                         + sdlc.util.SafeOut.oneLine(k.get("problem")) + "), and a script from the scratch folder runs only with a copy kept. Approve only if you read the script."));
             }
         }
+        if (d.kind() == Decision.Kind.ALLOW && kept.isEmpty()) return 0;
+        String story = Work.currentStory(), branch = Git.branch();
         if (d.kind() != Decision.Kind.ALLOW) {
-            Store.log("guard-decisions", Store.map("tool", tool, "decision", d.kind().name(), "reason", d.reason(), "story", Work.currentStory(), "branch", Git.branch()));
+            Store.log("guard-decisions", Store.map("tool", tool, "decision", d.kind().name(), "reason", d.reason(), "story", story, "branch", branch));
         }
         for (Map<String, String> k : kept) {
             Store.log("scratch-runs", Store.map("file", k.get("file"), "sha256", k.get("sha256"), "copy", k.containsKey("problem") ? "not kept: " + k.get("problem") : k.get("copy"),
-                    "decision", d.kind().name(), "story", Work.currentStory(), "branch", Git.branch()));
+                    "decision", d.kind().name(), "story", story, "branch", branch));
         }
         return emit(d, format);
     }
@@ -138,15 +140,18 @@ public final class Hooks {
         String tool = toolName(input);
         Map<String, Object> args = toolArgs(input);
         List<String> paths = FileRules.paths(args);
-        Store.log("tool-use", Store.map("tool", tool, "paths", String.join(",", paths), "story", Work.currentStory()));
+        String story = Work.currentStory();
+        Store.log("tool-use", Store.map("tool", tool, "paths", String.join(",", paths), "story", story));
         List<String> notes = new ArrayList<>();
-        if (args.get("command") instanceof String cmd && (cmd.contains("gh pr create") || cmd.contains("gh pr new"))) notes.add(prNote(sync));
+        if (args.get("command") instanceof String cmd && (cmd.contains("gh pr create") || cmd.contains("gh pr new"))) notes.add(prNote(sync, story));
         FileRules files = Gates.guard(shellFolder(input)).files;
+        var main = Checks.mainCode();
+        var tests = Glob.matching(Ctx.cfg.list("paths.test"));
         for (String path : isReadTool(tool) ? List.<String>of() : paths) {
             String rel = files.relative(path);
-            if (Checks.isMainCode(rel)) notes.add("You changed main code (" + rel + "). Add or update the test that proves it, then run: java .agent/Sdlc.java verify");
+            if (main.test(rel)) notes.add("You changed main code (" + rel + "). Add or update the test that proves it, then run: java .agent/Sdlc.java verify");
             try {
-                if (Glob.any(Ctx.cfg.list("paths.test"), rel) && Files.isRegularFile(Ctx.root.resolve(rel)) && Checks.containsDisabled(Files.readString(Ctx.root.resolve(rel)))) {
+                if (tests.test(rel) && Files.isRegularFile(Ctx.root.resolve(rel)) && Checks.containsDisabled(Files.readString(Ctx.root.resolve(rel)))) {
                     notes.add("Test file " + rel + " contains a disabled or focused test. The git hook refuses it. Fix the test instead.");
                 }
             } catch (java.io.IOException ignored) {
@@ -160,22 +165,14 @@ public final class Hooks {
         return 0;
     }
 
-    // What the sync after `gh pr create` found and moved, as its own log line says: the command may have made no pull request.
-    private static String prNote(Sync sync) {
-        String story = Work.currentStory();
+    // Report this sync's changes, and ask gh again in case the pull request has changed since then.
+    private static String prNote(Sync sync, String story) {
         if (story.isEmpty()) return "No story is in progress, so nothing moved in Jira. Run: java .agent/Sdlc.java sync <STORY>";
-        Instant start = Instant.now();
+        List<String> moved;
         try {
-            sync.prOpened();
+            moved = sync.update(story);
         } catch (RuntimeException e) {
             return "Could not update Jira (" + e.getMessage() + "). Whether gh pr create made a pull request is not known: check with gh pr view. Then run: java .agent/Sdlc.java sync";
-        }
-        List<String> moved = List.of();
-        for (Map<String, Object> line : Store.readLog("sync")) {
-            try {
-                if (story.equals(line.get("story")) && !Instant.parse(String.valueOf(line.get("ts"))).isBefore(start)) moved = Work.strings(line.get("moved"));
-            } catch (java.time.format.DateTimeParseException ignored) {
-            }
         }
         Map<String, Object> pr = Sync.currentPr("number,state");
         String jira = "Jira: " + String.join(", ", moved) + ".";
@@ -188,7 +185,7 @@ public final class Hooks {
 
     static int stop(HookFormat format, Sync sync) {
         syncQuietly(sync);
-        if (!hasCodeChanges()) return 0;
+        if (Git.branchFiles().stream().noneMatch(Glob.matching(Ctx.cfg.list("paths.code")))) return 0;
         String fp = Verify.fingerprint();
         if (fp.equals(String.valueOf(Verify.last().get("fingerprint")))) return 0;
         Map<String, Object> blocks = Store.read(Ctx.work("stop-blocks.json"));
@@ -201,11 +198,6 @@ public final class Hooks {
                 + "and only then finish. Report the result with the command output.";
         System.out.println(Json.write(format.block(reason)));
         return 0;
-    }
-
-    private static boolean hasCodeChanges() {
-        List<String> code = Ctx.cfg.list("paths.code");
-        return Git.branchFiles().stream().anyMatch(f -> Glob.any(code, f));
     }
 
     private static void syncQuietly(Sync sync) {

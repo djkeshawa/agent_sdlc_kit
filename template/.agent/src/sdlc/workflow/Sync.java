@@ -38,24 +38,30 @@ public final class Sync {
 
     public int run(String story, boolean quiet) {
         if (story.isBlank()) story = Work.currentStory();
+        List<String> moved = update(story);
+        if (!quiet) console.out(moved.isEmpty() ? "Jira is up to date for " + story + "." : "Jira: " + String.join(", ", moved));
+        return 0;
+    }
+
+    /** Return the changes made by this sync, including when the audit log is unavailable. */
+    public List<String> update(String story) {
         if (story.isBlank()) throw new UsageException("usage: sdlc sync <STORY>");
         Map<String, Object> state = Work.state(story);
-        String inProgress = Ctx.cfg.str("jira.statuses.inProgress");
-        String inReview = Ctx.cfg.str("jira.statuses.inReview");
         String done = Ctx.cfg.str("jira.statuses.done");
         List<String> moved = new ArrayList<>();
         Map<String, Object> pr = pr();
         String prState = pr == null ? "" : String.valueOf(pr.get("state"));
         if (pr != null) state.put("pr", Store.map("number", Json.str(pr, "number"), "url", pr.get("url"), "state", prState, "linked", Json.str(state, "pr.linked").equals("true")));
         List<String> keys = new ArrayList<>();
-        var keyPattern = Ctx.cfg.keyPattern();
+        var key = Ctx.cfg.keyPattern().matcher("");
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             String status = String.valueOf(Json.obj(e.getValue()).get("status"));
-            if (!keyPattern.matcher(e.getKey()).matches() || status.equals("new") || status.equals("null")) continue;
+            if (!key.reset(e.getKey()).matches() || status.equals("new") || status.equals("null")) continue;
             keys.add(e.getKey());
         }
-        if (keyPattern.matcher(story).matches() && (!keys.isEmpty() || pr != null)) keys.add(story);
-        String target = prState.equals("MERGED") && Ctx.cfg.bool("jira.agentMayClose", false) ? done : prState.equals("OPEN") || prState.equals("MERGED") ? inReview : inProgress;
+        if (key.reset(story).matches() && (!keys.isEmpty() || pr != null)) keys.add(story);
+        boolean merged = prState.equals("MERGED"), close = merged && Ctx.cfg.bool("jira.agentMayClose", false);
+        String target = close ? done : Ctx.cfg.str(merged || prState.equals("OPEN") ? "jira.statuses.inReview" : "jira.statuses.inProgress");
         for (String k : keys) if (issues.forward(k, target)) moved.add(k + " -> " + target);
         if (pr != null && prState.equals("OPEN") && !Json.str(state, "pr.linked").equals("true")) {
             issues.link(story, String.valueOf(pr.get("url")), "Pull request #" + Json.str(pr, "number"));
@@ -63,14 +69,13 @@ public final class Sync {
             Json.obj(state.get("pr")).put("linked", "true");
             moved.add("linked PR #" + Json.str(pr, "number"));
         }
-        if (prState.equals("MERGED") && !Ctx.cfg.bool("jira.agentMayClose", false) && !Json.str(state, "mergedNoted").equals("true")) {
+        if (merged && !close && !Json.str(state, "mergedNoted").equals("true")) {
             issues.comment(story, Approvals.BOT_MARK + " Pull request merged: " + pr.get("url") + ". Please move the tickets to " + done + ".", false);
             state.put("mergedNoted", "true");
         }
         Work.save(story, state);
         Store.log("sync", Store.map("story", story, "moved", moved));
-        if (!quiet) console.out(moved.isEmpty() ? "Jira is up to date for " + story + "." : "Jira: " + String.join(", ", moved));
-        return 0;
+        return moved;
     }
 
     public void prOpened() {
