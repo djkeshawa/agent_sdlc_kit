@@ -1,5 +1,6 @@
 package sdlc.check;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -15,6 +16,9 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -1754,19 +1758,14 @@ public final class Integrity {
         if (pom == null) return out;
         try {
             org.w3c.dom.NodeList all = SafeXml.parse(pom).getElementsByTagName("*");
-            for (int i = 0; i < all.getLength(); i++) {
-                org.w3c.dom.Element e = (org.w3c.dom.Element) all.item(i);
+            for (int i = 0, n = all.getLength(); i < n; i++) {
+                Element e = (Element) all.item(i);
                 String name = e.getTagName();
                 boolean skip = name.equals("skipTests") || name.equals("skipITs") || name.equals("maven.test.skip");
                 boolean ignore = name.equals("testFailureIgnore") || name.equals("maven.test.failure.ignore");
-                if (!(skip || ignore || name.equals("skip")) || hasChildElement(e) || !e.getTextContent().trim().equalsIgnoreCase("true")) continue;
-                String shown = "<" + name + ">true</" + name + "> in " + where(e);
-                if (skip) out.put(shown, "tests skipped by the build");
-                else if (ignore) out.put(shown, "test failures ignored by the build");
-                else {
-                    String plugin = plugin(e);
-                    if (plugin != null) out.put(plugin + " is told to skip: " + shown, "tests skipped by the build");
-                }
+                if (!(skip || ignore || name.equals("skip")) || SafeXml.child(e, null) != null || !e.getTextContent().trim().equalsIgnoreCase("true")) continue;
+                String shown = pomSetting(e, name);
+                if (shown != null) out.put(shown, ignore ? "test failures ignored by the build" : "tests skipped by the build");
             }
             return out;
         } catch (Exception e) {
@@ -1774,40 +1773,32 @@ public final class Integrity {
         }
     }
 
-    private static boolean hasChildElement(org.w3c.dom.Element e) {
-        for (org.w3c.dom.Node c = e.getFirstChild(); c != null; c = c.getNextSibling()) if (c instanceof org.w3c.dom.Element) return true;
-        return false;
-    }
-
-    private static String where(org.w3c.dom.Element e) {
-        List<String> parts = new ArrayList<>();
-        for (org.w3c.dom.Node p = e.getParentNode(); p instanceof org.w3c.dom.Element parent; p = p.getParentNode()) {
+    // A bare <skip> is meaningful only for the nearest plugin. Keep the profile, plugin and execution in the key.
+    private static String pomSetting(Element e, String name) {
+        String shown = "<" + name + ">true</" + name + ">";
+        boolean needsPlugin = name.equals("skip");
+        var parts = new ArrayDeque<String>();
+        for (Node p = e.getParentNode(); p instanceof Element parent; p = p.getParentNode()) {
             String tag = parent.getTagName();
+            if (needsPlugin && tag.equals("plugin")) {
+                Element artifact = SafeXml.child(parent, "artifactId");
+                String id = artifact == null ? "" : artifact.getTextContent();
+                String plugin = id.contains("failsafe") ? "Failsafe" : id.contains("surefire") ? "Surefire" : null;
+                if (plugin == null) return null;
+                shown = plugin + " is told to skip: " + shown;
+                needsPlugin = false;
+            }
             if (tag.equals("profile") || tag.equals("plugin") || tag.equals("execution")) {
                 String label = "";
-                for (org.w3c.dom.Node c = parent.getFirstChild(); c != null; c = c.getNextSibling()) {
-                    if (c instanceof org.w3c.dom.Element child && (child.getTagName().equals("id") || child.getTagName().equals("artifactId")) && label.isEmpty()) label = child.getTextContent().trim();
+                for (Node c = parent.getFirstChild(); c != null && label.isEmpty(); c = c.getNextSibling()) {
+                    if (c instanceof Element child && (child.getTagName().equals("id") || child.getTagName().equals("artifactId"))) label = child.getTextContent().trim();
                 }
-                parts.add(0, (tag + " " + label).trim());
+                parts.addFirst((tag + " " + label).trim());
             } else if (tag.equals("properties") || tag.equals("build") || tag.equals("pluginManagement") || tag.equals("reporting")) {
-                parts.add(0, tag);
+                parts.addFirst(tag);
             }
         }
-        return parts.isEmpty() ? "the pom" : String.join(", ", parts);
-    }
-
-    private static String plugin(org.w3c.dom.Element e) {
-        for (org.w3c.dom.Node p = e.getParentNode(); p instanceof org.w3c.dom.Element parent; p = p.getParentNode()) {
-            if (!parent.getTagName().equals("plugin")) continue;
-            for (org.w3c.dom.Node c = parent.getFirstChild(); c != null; c = c.getNextSibling()) {
-                if (c instanceof org.w3c.dom.Element child && child.getTagName().equals("artifactId")) {
-                    String id = child.getTextContent();
-                    return id.contains("failsafe") ? "Failsafe" : id.contains("surefire") ? "Surefire" : null;
-                }
-            }
-            return null;
-        }
-        return null;
+        return needsPlugin ? null : shown + " in " + (parts.isEmpty() ? "the pom" : String.join(", ", parts));
     }
 
     private void skipFlag(String path, String line, boolean readAsXml) {

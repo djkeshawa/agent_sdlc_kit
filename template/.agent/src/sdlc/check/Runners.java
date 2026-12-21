@@ -2,6 +2,7 @@ package sdlc.check;
 
 import static java.lang.Character.isHighSurrogate;
 import static java.lang.Character.isLowSurrogate;
+import static sdlc.check.SafeXml.child;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,8 +12,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+
+import org.w3c.dom.Element;
 
 import sdlc.check.JUnitXml.Case;
 import sdlc.check.JUnitXml.Status;
@@ -726,17 +730,20 @@ public final class Runners {
         // a seam of the self tests: the environment the check reads
         static java.util.function.UnaryOperator<String> getenv = System::getenv;
 
+        private static final Set<String> FILTER_KEYS = Set.of("test", "it.test", "groups", "excludedGroups", "skipTests", "skip", "skipExec",
+                "maven.test.skip", "maven.test.skip.exec", "dependenciesToScan", "includes", "excludes");
+        private static final Pattern DEFINE = Pattern.compile("(?:-D|--define)\\s*[=\"']?\\s*([^\\s=\"']+)");
+
         // A property that chooses the tests Surefire runs, or turns them off, or that JUnit reads as a setting.
         static boolean filterKey(String key) {
             if (key.endsWith(".version") || key.endsWith("Version")) return false;
-            return Set.of("test", "it.test", "groups", "excludedGroups", "skipTests", "skip", "skipExec", "maven.test.skip", "maven.test.skip.exec", "dependenciesToScan",
-                    "includes", "excludes").contains(key) || key.startsWith("surefire.") || key.startsWith("maven.surefire.") || key.startsWith("junit.");
+            return FILTER_KEYS.contains(key) || key.startsWith("surefire.") || key.startsWith("maven.surefire.") || key.startsWith("junit.");
         }
 
         // The first property of such a key set in a text of arguments (-Dkey, -Dkey=value, -D key, --define key=value, -Dkey in quotes), or null.
         static String filterArg(String text) {
             if (text == null) return null;
-            java.util.regex.Matcher m = Pattern.compile("(?:-D|--define)\\s*[=\"']?\\s*([^\\s=\"']+)").matcher(text);
+            Matcher m = DEFINE.matcher(text);
             while (m.find()) if (filterKey(m.group(1))) return m.group(1);
             return null;
         }
@@ -751,15 +758,15 @@ public final class Runners {
             } catch (Exception e) {
                 return UNREAD + "Maven's effective model of it is not XML that can be read)";
             }
-            org.w3c.dom.Element top = d.getDocumentElement();
-            List<org.w3c.dom.Element> projects = top == null ? List.of() : top.getTagName().equals("projects") ? children(top, "project")
+            Element top = d.getDocumentElement();
+            List<Element> projects = top == null ? List.of() : top.getTagName().equals("projects") ? children(top, "project")
                     : top.getTagName().equals("project") ? List.of(top) : List.of();
             if (projects.isEmpty()) return UNREAD + "Maven's effective model of it holds no project)";
-            org.w3c.dom.Element project = null;
+            Element project = null;
             java.util.Set<Path> sources = new java.util.HashSet<>();
-            for (org.w3c.dom.Element p : projects) {
+            for (Element p : projects) {
                 String name = oneLine(text(child(p, "artifactId")));
-                org.w3c.dom.Element build = child(p, "build");
+                Element build = child(p, "build");
                 String tests = text(child(build, "testSourceDirectory"));
                 Path dir;
                 try {
@@ -775,27 +782,26 @@ public final class Runners {
                 if (!sources.add(dir.normalize()) || !text(child(build, "directory")).equals(base.resolve("target").toString())
                         || !text(child(build, "testOutputDirectory")).equals(base.resolve("target").resolve("test-classes").toString()))
                     return CHOOSES + "its module " + name + " compiles tests of another module, or to another folder than target/test-classes)";
-                String step = step(p);
+                String step = step(build, name);
                 if (step != null) return CHOOSES + step + ")";
                 if (module == null ? projects.size() == 1 : same(dir, module.resolve("src").resolve("test").resolve("java"))) project = p;
             }
             if (project == null) return UNREAD + "its module is not among the projects of Maven's effective model)";
-            org.w3c.dom.Element props = child(project, "properties");
-            if (props != null) for (org.w3c.dom.Element e : children(props, null)) if (filterKey(e.getTagName())) return CHOOSES + "its properties set " + oneLine(e.getTagName()) + ")";
-            org.w3c.dom.Element build = child(project, "build");
-            org.w3c.dom.Element plugins = build == null ? null : child(build, "plugins");
-            if (build != null && child(build, "extensions") != null && !children(child(build, "extensions"), "extension").isEmpty())
+            for (Element e : children(child(project, "properties"), null))
+                if (filterKey(e.getTagName())) return CHOOSES + "its properties set " + oneLine(e.getTagName()) + ")";
+            Element build = child(project, "build");
+            if (child(child(build, "extensions"), "extension") != null)
                 return CHOOSES + "it loads build extensions, which can choose the tests)";
-            org.w3c.dom.Element surefire = null;
-            for (org.w3c.dom.Element pl : plugins == null ? List.<org.w3c.dom.Element>of() : children(plugins, "plugin")) {
+            Element surefire = null;
+            for (Element pl : children(child(build, "plugins"), "plugin")) {
                 String a = text(child(pl, "artifactId"));
                 if (a.equals("maven-surefire-plugin")) {
                     if (surefire != null) return CHOOSES + "it names Surefire twice)";
                     surefire = pl;
                 }
                 if (a.equals("maven-jar-plugin")) {
-                    for (org.w3c.dom.Element ex : executions(pl))
-                        for (org.w3c.dom.Element g : children(child(ex, "goals"), "goal")) if (text(g).equals("test-jar"))
+                    for (Element ex : executions(pl))
+                        for (Element g : children(child(ex, "goals"), "goal")) if (text(g).equals("test-jar"))
                             return CHOOSES + "its test classes are packaged for other modules (test-jar), whose classes may extend the abstract class)";
                 }
             }
@@ -806,11 +812,12 @@ public final class Runners {
             if (!atLeast(version, 2, 22)) return CHOOSES + "its Surefire " + (version.isEmpty() ? "has no version" : oneLine(version) + " may run other names by default") + ")";
             String set = setting(child(surefire, "configuration"));
             if (set != null) return CHOOSES + "its Surefire configuration sets " + set + ")";
-            List<org.w3c.dom.Element> runs = executions(surefire);
+            List<Element> runs = executions(surefire);
             if (runs.isEmpty()) return CHOOSES + "its Surefire is bound to no phase of it)";
             if (runs.size() != 1 || !text(child(runs.get(0), "id")).equals("default-test")) return CHOOSES + "Surefire runs in another execution than default-test)";
-            org.w3c.dom.Element run = runs.get(0);
-            if (!text(child(run, "phase")).equals("test") || children(child(run, "goals"), "goal").size() != 1 || !text(children(child(run, "goals"), "goal").get(0)).equals("test"))
+            Element run = runs.get(0);
+            List<Element> goals = children(child(run, "goals"), "goal");
+            if (!text(child(run, "phase")).equals("test") || goals.size() != 1 || !text(goals.get(0)).equals("test"))
                 return CHOOSES + "its Surefire execution default-test is bound otherwise than to the goal test in the phase test)";
             set = setting(child(run, "configuration"));
             if (set != null) return CHOOSES + "its Surefire configuration sets " + set + ")";
@@ -844,68 +851,66 @@ public final class Runners {
 
         // A step of a project that runs before its tests (or in a phase not said) and may set what they run, or takes part in how Maven builds (a plugin
         // with extensions); null where there is none. A step of another plugin may set a property Surefire reads, or add or change tests.
-        private static String step(org.w3c.dom.Element project) {
-            org.w3c.dom.Element build = child(project, "build");
-            String name = oneLine(text(child(project, "artifactId")));
-            for (org.w3c.dom.Element pl : children(child(build, "plugins"), "plugin")) {
+        private static String step(Element build, String name) {
+            for (Element pl : children(child(build, "plugins"), "plugin")) {
                 String g = text(child(pl, "groupId")), id = (g.isEmpty() ? "org.apache.maven.plugins" : g) + ":" + text(child(pl, "artifactId"));
                 if (text(child(pl, "extensions")).equals("true")) return "a step of its module " + name + " (" + oneLine(id) + ") takes part in how Maven builds it (extensions)";
                 List<String> named = PLAIN_STEPS.get(id);
-                for (org.w3c.dom.Element ex : executions(pl)) {
+                if (named != null && named.isEmpty()) continue;
+                for (Element ex : executions(pl)) {
                     String phase = text(child(ex, "phase"));
                     if (AFTER.contains(phase)) continue;
                     String why = "a step of its module " + name + " (" + oneLine(id) + (phase.isEmpty() ? "" : " in the phase " + oneLine(phase))
                             + ") runs before its tests, and may set what they run";
                     if (named == null) return why;
-                    for (org.w3c.dom.Element config : new org.w3c.dom.Element[] {child(pl, "configuration"), child(ex, "configuration")})
+                    for (Element config : new Element[] {child(pl, "configuration"), child(ex, "configuration")})
                         for (String n : named) if (filterKey(text(child(config, n)))) return why;
                 }
             }
             return null;
         }
 
+        private static final Set<String> CHOOSING = Set.of("includes", "excludes", "includesFile", "excludesFile", "test", "groups", "excludedGroups", "dependenciesToScan",
+                "testSourceDirectory", "testClassesDirectory", "skip", "skipTests", "skipExec", "includeJUnit5Engines", "excludeJUnit5Engines", "suiteXmlFiles",
+                "properties", "testNGArtifactName", "junitArtifactName");
+
         // The name of a setting of a Surefire configuration that chooses the test classes, filters the tests, turns them off or sets JUnit, or null.
-        private static String setting(org.w3c.dom.Element config) {
-            if (config == null) return null;
-            Set<String> choosing = Set.of("includes", "excludes", "includesFile", "excludesFile", "test", "groups", "excludedGroups", "dependenciesToScan",
-                    "testSourceDirectory", "testClassesDirectory", "skip", "skipTests", "skipExec", "includeJUnit5Engines", "excludeJUnit5Engines", "suiteXmlFiles",
-                    "properties", "testNGArtifactName", "junitArtifactName");
-            for (org.w3c.dom.Element e : children(config, null)) {
-                if (choosing.contains(e.getTagName())) return oneLine(e.getTagName());
-                if (e.getTagName().equals("systemPropertyVariables") || e.getTagName().equals("systemProperties")) {
-                    for (org.w3c.dom.Element v : children(e, null)) if (filterKey(v.getTagName())) return oneLine(e.getTagName() + " " + v.getTagName());
-                    if (filterArg(e.getTextContent()) != null || e.getTextContent().contains("junit.")) return oneLine(e.getTagName());
+        private static String setting(Element config) {
+            for (Element e : children(config, null)) {
+                String name = e.getTagName();
+                if (CHOOSING.contains(name)) return oneLine(name);
+                if (name.equals("systemPropertyVariables") || name.equals("systemProperties")) {
+                    for (Element v : children(e, null)) if (filterKey(v.getTagName())) return oneLine(name + " " + v.getTagName());
+                    String value = e.getTextContent();
+                    if (filterArg(value) != null || value.contains("junit.")) return oneLine(name);
+                } else if (name.equals("argLine")) {
+                    String filter = filterArg(e.getTextContent());
+                    if (filter != null) return "argLine " + oneLine(filter);
                 }
-                if (e.getTagName().equals("argLine") && filterArg(e.getTextContent()) != null) return "argLine " + oneLine(filterArg(e.getTextContent()));
             }
             return null;
         }
 
-        private static List<org.w3c.dom.Element> executions(org.w3c.dom.Element plugin) {
+        private static List<Element> executions(Element plugin) {
             return children(child(plugin, "executions"), "execution");
         }
 
         private static boolean atLeast(String version, int major, int minor) {
-            java.util.regex.Matcher m = Pattern.compile("(\\d{1,6})\\.(\\d{1,6})(?:[.-].*)?").matcher(version);
+            Matcher m = Pattern.compile("(\\d{1,6})\\.(\\d{1,6})(?:[.-].*)?").matcher(version);
             if (!m.matches()) return false;
             int a = Integer.parseInt(m.group(1)), b = Integer.parseInt(m.group(2));
             return a > major || a == major && b >= minor;
         }
 
-        private static org.w3c.dom.Element child(org.w3c.dom.Element e, String name) {
-            List<org.w3c.dom.Element> all = children(e, name);
-            return all.isEmpty() ? null : all.get(0);
-        }
-
-        private static List<org.w3c.dom.Element> children(org.w3c.dom.Element e, String name) {
-            List<org.w3c.dom.Element> out = new ArrayList<>();
-            if (e == null) return out;
+        private static List<Element> children(Element e, String name) {
+            if (e == null) return List.of();
+            List<Element> out = new ArrayList<>();
             for (org.w3c.dom.Node n = e.getFirstChild(); n != null; n = n.getNextSibling())
-                if (n instanceof org.w3c.dom.Element x && (name == null || x.getTagName().equals(name))) out.add(x);
+                if (n instanceof Element x && (name == null || x.getTagName().equals(name))) out.add(x);
             return out;
         }
 
-        private static String text(org.w3c.dom.Element e) {
+        private static String text(Element e) {
             return e == null ? "" : e.getTextContent().strip();
         }
 
@@ -1357,7 +1362,7 @@ public final class Runners {
         }
 
         private static String pluginNamed(String text) {
-            java.util.regex.Matcher m = PLUGIN_NAME.matcher(text);
+            Matcher m = PLUGIN_NAME.matcher(text);
             String best = "org.jacoco:jacoco-maven-plugin";
             for (int n = 0; n < 200 && m.find(); n++) if (m.group().length() > best.length()) best = m.group();
             return best;
@@ -1365,29 +1370,29 @@ public final class Runners {
 
         // Where the build's settings say its tests are skipped: Maven's own options file, MAVEN_ARGS and MAVEN_OPTS, the poms from the module up to the root.
         private static String skipsTests(Path checkout, String module, String root) {
-            for (String dir = root; ; dir = dir.contains("/") ? dir.substring(0, dir.lastIndexOf('/')) : "") {
-                Path config = checkout.resolve(dir).resolve(".mvn/maven.config");
-                String said = read(config);
-                if (said != null && SKIP_FLAG.matcher(said).find()) return SKIP_FLAG.matcher(said).results().findFirst().map(r -> r.group()).orElse("") + " in "
-                        + (dir.isEmpty() ? "" : dir + "/") + ".mvn/maven.config";
+            for (String dir = root; ; dir = BuildTrees.folder(dir)) {
+                String path = (dir.isEmpty() ? "" : dir + "/") + ".mvn/maven.config";
+                String said = read(checkout.resolve(path));
+                Matcher flag = SKIP_FLAG.matcher(said == null ? "" : said);
+                if (flag.find()) return flag.group() + " in " + path;
                 if (dir.isEmpty()) break;
             }
             for (String name : List.of("MAVEN_ARGS", "MAVEN_OPTS")) {
                 String v = Proc.ENV.containsKey(name) ? Proc.ENV.get(name) : System.getenv(name);
-                if (v != null && SKIP_FLAG.matcher(v).find()) return name + " sets " + SKIP_FLAG.matcher(v).results().findFirst().map(r -> r.group()).orElse("");
+                Matcher flag = SKIP_FLAG.matcher(v == null ? "" : v);
+                if (flag.find()) return name + " sets " + flag.group();
             }
-            String pom = pomSays(checkout, module, root, SKIP_POM);
+            String pom = pomSays(checkout, module, root, s -> SKIP_POM.matcher(PROFILES.matcher(s).replaceAll("")).find());
             return pom == null ? null : "skipTests or maven.test.skip set in " + pom + ", outside a profile";
         }
 
-        // The first pom from the module up to the root that has the text outside comments and outside its profiles, which may be off.
-        private static String pomSays(Path checkout, String module, String root, Pattern text) {
+        // Walk the module's parent POMs up to the reactor. Inactive profiles may name plugins but do not establish a skip.
+        private static String pomSays(Path checkout, String module, String root, java.util.function.Predicate<String> matches) {
             for (String dir = module; ; dir = BuildTrees.folder(dir)) {
                 String pom = read(checkout.resolve(dir).resolve("pom.xml"));
-                if (pom != null && text.matcher(PROFILES.matcher(Integrity.withoutComments(pom)).replaceAll("")).find()) return (dir.isEmpty() ? "" : dir + "/") + "pom.xml";
-                if (dir.equals(root) || dir.isEmpty()) break;
+                if (pom != null && matches.test(Integrity.withoutComments(pom))) return (dir.isEmpty() ? "" : dir + "/") + "pom.xml";
+                if (dir.equals(root) || dir.isEmpty()) return null;
             }
-            return null;
         }
 
         private static String read(Path file) {
@@ -1400,12 +1405,8 @@ public final class Runners {
 
         // Where a pom names the plugin, the goals are given without a version, so that Maven takes the build's own.
         private static String jacoco(Path checkout, String module, String root) {
-            for (String dir = module; ; dir = BuildTrees.folder(dir)) {
-                String pom = read(checkout.resolve(dir).resolve("pom.xml"));
-                if (pom != null && NAMES_JACOCO.matcher(Integrity.withoutComments(pom)).find()) return "org.jacoco:jacoco-maven-plugin:";
-                if (dir.equals(root) || dir.isEmpty()) break;
-            }
-            return "org.jacoco:jacoco-maven-plugin:" + Lines.JACOCO + ":";
+            boolean declared = pomSays(checkout, module, root, NAMES_JACOCO.asPredicate()) != null;
+            return "org.jacoco:jacoco-maven-plugin:" + (declared ? "" : Lines.JACOCO + ":");
         }
 
         static String reactorRoot(Path checkout, String module) {
