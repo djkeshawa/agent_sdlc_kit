@@ -104,4 +104,5 @@
 # Then 2 for long arrays and literal shell values in the packaged runtime.
 # Both generated reviewers point directly to the review guide.
 # The team's saved solution and slice come from the same read.
-5686
+# Then 4 for recently published and moved pages during discovery.
+5690

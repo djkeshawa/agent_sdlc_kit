@@ -148,6 +148,14 @@ final class WorkflowTests {
             check("offline: an edited comment does not count", String.join(" ", w.approvals.check("PROJ-7", "lld").reasons()).contains("edited"));
             tracker.say("PROJ-7", "{noformat}" + line + "{noformat}", "lead", false);
             check("offline: the tech lead's approval counts", w.approvals.check("PROJ-7", "lld").approved());
+            wiki.indexing = true;
+            check("offline: pull includes the published LLD before it appears in search", w.docs.pull("PROJ-7") == 0
+                    && Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/index.md")).contains("lld-" + page + ".md"));
+            wiki.indexing = false;
+            wiki.read = p -> new Wiki.Page(p.id(), p.title(), "OTHER", p.version(), p.storage(), p.url(), p.author());
+            check("offline: moving a page out of its configured space between lookup and read invalidates approval",
+                    !w.approvals.check("PROJ-7", "lld").approved());
+            wiki.read = p -> p;
             wiki.edit(page, "<p>late edit</p>", "lead");
             check("offline: an edit voids the approval", !w.approvals.check("PROJ-7", "lld").approved());
             tracker.say("PROJ-7", Approvals.line("PROJ-7", "lld", wiki.page(page)), "lead", false);
@@ -240,6 +248,11 @@ final class WorkflowTests {
                     + "### TS-01 Refund on day 30\n\n- Hold-out: yes\n- Level: e2e\n- Given an order paid 30 days ago\n- Then the refund is 201\n\n"
                     + "### TS-02 Refund on day 31 is refused\n\n- Hold-out: no\n- Level: unit\n- Given an order paid 31 days ago\n- Then 422\n").storage());
             check("offline: docs pull copies the test design", w.docs.pull("PROJ-7") == 0 && Files.exists(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md")));
+            wiki.indexing = true;
+            Store.write(tmp.resolve(".sdlc/PROJ-7/published-testDesign.json"), Store.map("id", td.id()));
+            check("offline: the published test design also goes through the hold-out filter while search catches up",
+                    w.docs.pull("PROJ-7") == 0 && Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/index.md")).contains("testDesign-" + td.id() + ".md"));
+            wiki.indexing = false;
             String copy = Files.readString(tmp.resolve(".sdlc/PROJ-7/sources/testDesign-" + td.id() + ".md"));
             check("offline: the copy keeps a hold-out scenario's id and title, not its text (T17)", copy.contains("### TS-01 Refund on day 30\n\n- Hold-out: text kept from the implementer")
                     && !copy.contains("30 days ago") && copy.contains("### TS-02 Refund on day 31 is refused") && copy.contains("Given an order paid 31 days ago"));

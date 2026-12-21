@@ -118,6 +118,11 @@ public final class Docs {
         return "";
     }
 
+    // A direct lookup can find newly published pages before the search index does.
+    private static void include(List<Doc> docs, Doc direct) {
+        if (direct != null && docs.stream().noneMatch(d -> d.id().equals(direct.id()))) docs.add(direct);
+    }
+
     public int pull(String key) throws IOException {
         Path dir = Work.storyDir(key).resolve("sources");
         Files.createDirectories(dir);
@@ -133,10 +138,17 @@ public final class Docs {
             }
         }
         List<Doc> docs = find(keys);
+        for (String type : List.of("testDesign", "lld")) {
+            if (Files.isRegularFile(Work.storyDir(key).resolve("published-" + type + ".json"))
+                    && docs.stream().noneMatch(d -> d.ours() && d.type().equals(type) && d.key().equals(key))) {
+                include(docs, own(key, type, false));
+            }
+        }
         Doc solution = null;
         String slice = "";
         try {
             solution = solution(keys, docs);
+            include(docs, solution);
         } catch (RuntimeException e) {
             slice = "- Solution design: could not look it up (" + e.getMessage() + ")\n";
         }
@@ -149,7 +161,6 @@ public final class Docs {
             String approval = d.ours() ? w.approvals.statusLine(d, p) : "";
             if (solution != null && d.id().equals(solution.id())) {
                 slice = solutionSlice(key, dir, p, approval.isEmpty() ? w.approvals.statusLine(solution, p) : approval);
-                solution = null;
             }
             // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only,
             // on every page, since a test design under another title is pulled as a related page.
@@ -163,10 +174,6 @@ public final class Docs {
                     .append(approval.isEmpty() ? "" : " - " + approval).append(" -> `").append(Ctx.rel(f)).append("`\n");
         }
         for (String type : List.of("onePager", "hld")) if (!seen.contains(type)) index.append("- ").append(label(type)).append(": NOT FOUND\n");
-        if (solution != null) { // The exact title can be available before the search index catches up.
-            Wiki.Page page = w.wiki.page(solution.id());
-            slice = solutionSlice(key, dir, page, w.approvals.statusLine(solution, page));
-        }
         index.append(slice);
         if (!Ctx.cfg.maps("github.relatedRepos").isEmpty()) {
             index.append("\nRelated repositories (read with the GitHub MCP tools, or `sdlc repos sync` for local copies in .sdlc/repos/):\n");

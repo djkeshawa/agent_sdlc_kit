@@ -108,7 +108,7 @@ final class Fakes {
         java.util.function.UnaryOperator<sdlc.workflow.Wiki.Page> read = p -> p;
 
         public sdlc.workflow.Wiki.Page page(String id) { return read.apply(pages.get(id)); }
-        boolean attachFails;
+        boolean attachFails, indexing;
         int attachments;
 
         public void attach(String pageId, String fileName, byte[] data, String mime) {
@@ -119,6 +119,7 @@ final class Fakes {
         public String compare(sdlc.workflow.Wiki.Page p, int from) { return p.url() + "?compare=" + from + ".." + p.version(); }
 
         public List<sdlc.workflow.Wiki.Ref> titled(String words, List<String> spaces) {
+            if (indexing) return List.of();
             return pages.values().stream().filter(p -> p.title().contains(words) && (spaces.isEmpty() || spaces.contains(p.space()))).map(Wiki::ref).toList();
         }
 

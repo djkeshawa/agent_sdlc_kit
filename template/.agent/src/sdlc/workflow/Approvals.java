@@ -113,6 +113,10 @@ public final class Approvals {
 
     Result checkDoc(Docs.Doc doc, Wiki.Page page) {
         String type = doc.type();
+        if (!doc.id().equals(page.id()) || !doc.title().equalsIgnoreCase(page.title()) || !doc.space().equalsIgnoreCase(page.space())
+                || type.equals("solution") && !doc.ours()) {
+            return new Result(false, "", doc, List.of("the page does not match the expected title and space for " + doc.key()), "", page);
+        }
         List<String> reasons = new ArrayList<>();
         String expected = line(doc.key(), type, page);
         List<String> approvers = doc.ours() ? Ctx.cfg.list("gates.approvers." + type) : List.of();
@@ -169,7 +173,7 @@ public final class Approvals {
     String statusLine(Docs.Doc doc, Wiki.Page page) {
         try {
             // Label the exact copy in sources. A second lookup can find a later version.
-            Result r = doc.ours() ? checkDoc(doc, page) : check(doc.key(), doc.type());
+            Result r = checkDoc(doc, page);
             return r.approved() ? "APPROVED by " + r.by() : "NOT APPROVED (" + String.join("; ", r.reasons()) + ")";
         } catch (RuntimeException e) {
             return "approval unknown (" + e.getMessage() + ")";
@@ -193,9 +197,7 @@ public final class Approvals {
     boolean allowsSolution(Docs.Doc doc, Wiki.Page page) {
         String mode = Ctx.cfg.str("gates.solution", "required");
         if (mode.equals("off")) return true;
-        // A related page must never bypass the configured space and title.
-        Result r = doc.ours() ? checkDoc(doc, page) : check(doc.key(), "solution");
-        return decide(doc.key(), "solution", mode, r) != null;
+        return decide(doc.key(), "solution", mode, checkDoc(doc, page)) != null;
     }
 
     private Result decide(String key, String type, String mode, Result r) {

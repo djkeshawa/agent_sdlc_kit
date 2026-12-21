@@ -476,6 +476,12 @@ final class MultiRepoTests {
         wiki.read = p -> { reads.add(p.id()); return p; };
         check("epic: docs pull writes this repo's slice", w.docs.pull(payStory) == 0 && Files.readString(tmp.resolve(".sdlc/" + payStory + "/sources/solution-slice.md")).contains("solutionSlice: " + s.sliceHash("payments-service")));
         check("epic: the solution slice and the local page come from a single read", java.util.Collections.frequency(reads, page) == 1);
+        wiki.indexing = true;
+        reads.clear();
+        check("epic: the solution is pulled once even before search returns it", w.docs.pull(payStory) == 0
+                && java.util.Collections.frequency(reads, page) == 1
+                && Files.readString(tmp.resolve(".sdlc/" + payStory + "/sources/index.md")).contains("solution-" + page + ".md"));
+        wiki.indexing = false;
         Proc.run(tmp, "git", "switch", "-q", "-c", "feature/" + payStory + "-refunds");
         Path lld = tmp.resolve(".sdlc/" + payStory + "/drafts/lld.md");
         Store.writeText(lld, lldText("cross-component", "000000000000"));
