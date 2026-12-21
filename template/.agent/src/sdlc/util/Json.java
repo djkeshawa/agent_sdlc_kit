@@ -1,19 +1,20 @@
 package sdlc.util;
 
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class Json {
     private static final int MAX_DEPTH = 200;
     private static final Pattern NUMBER = Pattern.compile("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?");
-    private static final Pattern HEX = Pattern.compile("[0-9a-fA-F]{4}");
     private final String s;
     private final boolean strict;
     private int i;
-    private int depth;
+    private Matcher number;
 
     private Json(String s, boolean strict) {
         this.s = s;
@@ -25,8 +26,7 @@ public final class Json {
     }
 
     private Object document() {
-        ws();
-        Object result = value();
+        Object result = value(0);
         ws();
         if (i != s.length()) throw new IllegalArgumentException(strict ? "there is more text after the end of the JSON value" : "trailing characters in JSON at " + i);
         return result;
@@ -45,17 +45,12 @@ public final class Json {
     }
 
     private String where(int offset) {
-        int line = 1;
-        int col = 1;
-        for (int k = 0; k < offset; k++) {
-            if (s.charAt(k) == '\n') {
-                line++;
-                col = 1;
-            } else {
-                col++;
-            }
+        int line = 1, start = 0;
+        for (int k = 0; k < offset; k++) if (s.charAt(k) == '\n') {
+            line++;
+            start = k + 1;
         }
-        return "line " + line + ", column " + col;
+        return "line " + line + ", column " + (offset - start + 1);
     }
 
     @SuppressWarnings("unchecked")
@@ -66,7 +61,7 @@ public final class Json {
 
     @SuppressWarnings("unchecked")
     public static Map<String, Object> map(Object o) {
-        return o instanceof Map<?, ?> m ? (Map<String, Object>) m : new java.util.LinkedHashMap<>();
+        return o instanceof Map<?, ?> m ? (Map<String, Object>) m : new LinkedHashMap<>();
     }
 
     @SuppressWarnings("unchecked")
@@ -88,15 +83,14 @@ public final class Json {
         return v == null ? "" : v instanceof Double d && d == Math.rint(d) ? String.valueOf(d.longValue()) : v.toString();
     }
 
-    private Object value() {
+    private Object value(int depth) {
+        ws();
         if (i >= s.length()) throw new IllegalArgumentException("unexpected end of JSON");
         char c = s.charAt(i);
         if (c == '{' || c == '[') {
             i++;
-            if (++depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nested deeper than " + MAX_DEPTH + " levels");
-            Object result = c == '{' ? object() : array();
-            depth--;
-            return result;
+            if (depth == MAX_DEPTH) throw new IllegalArgumentException("JSON nested deeper than " + MAX_DEPTH + " levels");
+            return c == '{' ? object(depth + 1) : array(depth + 1);
         }
         if (c == '"') return string();
         if (s.startsWith("true", i)) { i += 4; return Boolean.TRUE; }
@@ -105,86 +99,89 @@ public final class Json {
         int start = i;
         while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) i++;
         if (start == i) throw new IllegalArgumentException("bad JSON at " + i);
-        String number = s.substring(start, i);
-        if (strict && !NUMBER.matcher(number).matches()) {
-            i = start;
-            throw new IllegalArgumentException("\"" + number + "\" is not a JSON number");
-        }
-        return Double.parseDouble(number);
+        if (i == start + 1 && c >= '0' && c <= '9') return (double) (c - '0');
+        String token = s.substring(start, i);
+        if (strict && number == null) number = NUMBER.matcher("");
+        if (strict && !number.reset(token).matches()) throw error(start, "\"" + token + "\" is not a JSON number");
+        return Double.parseDouble(token);
     }
 
-    private Map<String, Object> object() {
-        Map<String, Object> m = new LinkedHashMap<>();
+    private IllegalArgumentException error(int offset, String message) {
+        i = offset;
+        return new IllegalArgumentException(message);
+    }
+
+    private boolean take(char c) {
         ws();
-        if (s.charAt(i) == '}') { i++; return m; }
-        while (true) {
+        if (s.charAt(i) != c) return false;
+        i++;
+        return true;
+    }
+
+    private Map<String, Object> object(int depth) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (take('}')) return m;
+        do {
             ws();
             int at = i;
             String k = string();
-            if (strict && m.containsKey(k)) {
-                i = at;
-                throw new IllegalArgumentException("the key \"" + k + "\" appears twice in one object");
-            }
+            if (strict && m.containsKey(k)) throw error(at, "the key \"" + k + "\" appears twice in one object");
             ws();
             expect(':');
-            ws();
-            m.put(k, value());
-            ws();
-            if (s.charAt(i) == ',') { i++; continue; }
-            expect('}');
-            return m;
-        }
+            m.put(k, value(depth));
+        } while (take(','));
+        expect('}');
+        return m;
     }
 
-    private List<Object> array() {
-        List<Object> l = new ArrayList<>();
-        ws();
-        if (s.charAt(i) == ']') { i++; return l; }
-        while (true) {
-            ws();
-            l.add(value());
-            ws();
-            if (s.charAt(i) == ',') { i++; continue; }
-            expect(']');
-            return l;
-        }
+    private List<Object> array(int depth) {
+        List<Object> values = new ArrayList<>();
+        if (take(']')) return values;
+        do {
+            values.add(value(depth));
+        } while (take(','));
+        expect(']');
+        return values;
     }
 
     private String string() {
         expect('"');
-        int start = i;
         StringBuilder sb = null;
-        while (s.charAt(i) != '"') {
-            char c = s.charAt(i++);
-            if (strict && c < 0x20) {
-                i--;
-                throw new IllegalArgumentException("a line break or control character inside a string; write it as an escape such as \\n");
+        while (true) {
+            int start = i, end = i;
+            char c;
+            while ((c = s.charAt(end)) != '"' && c != '\\') {
+                if (strict && c < 0x20) throw error(end, "a line break or control character inside a string; write it as an escape such as \\n");
+                end++;
             }
-            if (c != '\\') continue;
+            i = end + 1;
+            if (c == '"') return sb == null ? s.substring(start, end) : sb.append(s, start, end).toString();
             if (sb == null) sb = new StringBuilder();
-            sb.append(s, start, i - 1);
+            sb.append(s, start, end);
             char e = s.charAt(i++);
-            if (strict && "\"\\/bfnrtu".indexOf(e) < 0) {
-                i -= 2;
-                throw new IllegalArgumentException("\"\\" + e + "\" is not a JSON escape");
-            }
-            if (strict && e == 'u' && !HEX.matcher(s.substring(i, i + 4)).matches()) {
-                i -= 2;
-                throw new IllegalArgumentException("\\u must be followed by four hexadecimal digits");
-            }
-            switch (e) {
-                case 'n' -> sb.append('\n');
-                case 't' -> sb.append('\t');
-                case 'r' -> sb.append('\r');
-                case 'b' -> sb.append('\b');
-                case 'f' -> sb.append('\f');
-                case 'u' -> { sb.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; }
-                default -> sb.append(e);
-            }
-            start = i;
+            sb.append(switch (e) {
+                case 'n' -> '\n';
+                case 't' -> '\t';
+                case 'r' -> '\r';
+                case 'b' -> '\b';
+                case 'f' -> '\f';
+                case 'u' -> unicode();
+                default -> {
+                    if (strict && "\"\\/".indexOf(e) < 0) throw error(i - 2, "\"\\" + e + "\" is not a JSON escape");
+                    yield e;
+                }
+            });
         }
-        int end = i++;
-        return sb == null ? s.substring(start, end) : sb.append(s, start, end).toString();
+    }
+
+    private char unicode() {
+        String digits = s.substring(i, i + 4);
+        // The lenient reader accepts Java's wider set of digits, including a leading sign.
+        if (strict) for (int k = 0; k < 4; k++) {
+            if (!HexFormat.isHexDigit(digits.charAt(k))) throw error(i - 2, "\\u must be followed by four hexadecimal digits");
+        }
+        i += 4;
+        return (char) Integer.parseInt(digits, 16);
     }
 
     private void expect(char c) {

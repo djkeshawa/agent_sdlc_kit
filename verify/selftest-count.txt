@@ -90,4 +90,5 @@
 # Then 1 for finding the base branch without a process for every missing ref.
 # Then 1 for reading Vitest environments from both versions in a batch.
 # Then 2 for reporting idioms across boundaries and files in analyse.
-5652
+# Then 1 for strict and permissive Unicode escapes in JSON.
+5653

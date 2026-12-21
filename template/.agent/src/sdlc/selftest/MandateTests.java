@@ -61,6 +61,10 @@ final class MandateTests {
         check("mandate: strict JSON says where, by line and column", refusal("{\n  \"a\": 1,\n  \"a\": 2\n}").contains("line 3, column 3"));
         check("mandate: strict JSON refuses a number JSON does not allow", refusal("[01]").contains("not a JSON number") && refusal("[+1]").contains("not a JSON number"));
         check("mandate: strict JSON refuses a bad escape and a raw line break", refusal("[\"\\x\"]").contains("not a JSON escape") && refusal("[\"a\nb\"]").contains("line break"));
+        check("mandate: strict Unicode escapes require four ASCII hex digits at the backslash",
+                refusal("[\n  \"\\u+041\"]").contains("four hexadecimal digits (line 2, column 4)")
+                && refusal("\"\\u００４１\"").contains("four hexadecimal digits")
+                && Json.parse("\"\\u+041\\u００４１\"").equals("AA"));
         check("mandate: strict JSON refuses a file that ends too early", refusal("{\"a\": [1, 2").contains("ends too early") && refusal("").contains("ends too early"));
     }
 
