@@ -451,7 +451,18 @@ final class NamedFilesTests {
         check("vitest reach: and the one the root names stays certain", said(repo, r -> write(r, "stray/dist/src/setup.js", "x\n"))
                 .contains("stray/dist/src/setup.js (a setup file that stray/vitest.config.js names with setupFiles)"));
 
-        String project = said(repo, r -> write(r, "proj/setup/unit.js", "x\n"));
+        String project;
+        List<List<String>> reads = new ArrayList<>();
+        Proc.watch(reads::add);
+        try {
+            project = said(repo, r -> write(r, "proj/setup/unit.js", "x\n"));
+        } finally {
+            Proc.watch(null);
+        }
+        check("vitest reach: read imported files and project configurations together",
+                reads.stream().anyMatch(cmd -> cmd.contains("cat-file") && cmd.contains("--batch"))
+                        && reads.stream().filter(cmd -> cmd.contains("cat-file") && cmd.contains("-p")).flatMap(List::stream)
+                        .noneMatch(arg -> arg.endsWith(":proj/vitest.unit.config.js") || arg.endsWith(":imp/side.js")));
         check("vitest reach: a setup file that a configuration of any name names, which a configuration names with projects, violates obligation 2",
                 project.startsWith("violated") && project.contains("proj/setup/unit.js (a setup file that proj/vitest.unit.config.js names with setupFiles)"));
         check("vitest reach: and a change to that configuration itself", said(repo, r -> write(r, "proj/vitest.unit.config.js", "export default {};\n"))

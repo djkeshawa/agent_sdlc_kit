@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,15 +50,7 @@ public final class Git {
     }
 
     // Only complete blobs are returned. Callers that expect an object can retry an omitted name individually.
-    public record Blobs(int code, Map<String, String> texts) {
-        // Retry a missing result individually, including a name with a newline or a batch above the output limit.
-        private String orShow(Path root, String object) {
-            String text = texts.get(object);
-            if (text != null) return text;
-            Proc one = Proc.run(root, "git", "show", object);
-            return one.ok() ? one.out() : null;
-        }
-    }
+    public record Blobs(int code, Map<String, String> texts) {}
 
     private static final Pattern OBJECT = Pattern.compile("([0-9a-f]{40}|[0-9a-f]{64}) (blob|tree|commit|tag) ([0-9]{1,9})");
 
@@ -75,9 +68,19 @@ public final class Git {
 
     // Consume each group before reading the next. An empty ref selects the index.
     public static void readFiles(Path root, String ref, List<String> files, BiConsumer<String, String> accept) {
+        readObjects(root, files, file -> ref + ":" + file, object -> {
+            Proc one = Proc.run(root, "git", "show", object);
+            return one.ok() ? one.out() : null;
+        }, accept);
+    }
+
+    // Each item gets its turn in input order. A null name needs no I/O. Only the caller knows how to retry a missing blob.
+    public static <T> void readObjects(Path root, List<T> items, Function<T, String> name, Function<String, String> retry, BiConsumer<T, String> accept) {
         int limit = Math.min(PREFETCH, Proc.maxOutput);
-        for (int start = 0; start < files.size(); start += 1024) {
-            List<String> objects = files.subList(start, Math.min(start + 1024, files.size())).stream().map(f -> ref + ":" + f).toList();
+        // Leave room for each size reply even under a low cap (64 hex, two spaces, commit, nine digits, LF).
+        int group = Math.min(1024, Math.max(2, limit / 82));
+        for (int start = 0; start < items.size(); start += group) {
+            List<String> objects = items.subList(start, Math.min(start + group, items.size())).stream().map(name).toList();
             Blobs all = blobs(root, objects, limit);
             boolean split = all.code() == Proc.TOO_MUCH_OUTPUT && objects.size() > 1;
             int[] sizes = split ? responseSizes(root, objects, limit) : null;
@@ -90,7 +93,11 @@ public final class Git {
                     while (end < sizes.length && sizes[end] <= room) room -= sizes[end++];
                     if (sizes[i] <= limit) part = blobs(root, objects.subList(i, end), limit);
                 }
-                for (; i < end; i++) accept.accept(files.get(start + i), part.orShow(root, objects.get(i)));
+                for (; i < end; i++) {
+                    String object = objects.get(i);
+                    String text = object == null ? null : part.texts().get(object);
+                    accept.accept(items.get(start + i), text == null && object != null ? retry.apply(object) : text);
+                }
             }
         }
     }
@@ -104,7 +111,8 @@ public final class Git {
         String[] lines = batchCheck(root, objects);
         for (int i = 0; i < lines.length; i++) {
             Matcher m = OBJECT.matcher(lines[i]);
-            if (m.matches()) sizes[i] = lines[i].length() + 2 + Integer.parseInt(m.group(3));
+            if (objects.get(i) == null) sizes[i] = 0;
+            else if (m.matches()) sizes[i] = lines[i].length() + 2 + Integer.parseInt(m.group(3));
         }
         return sizes;
     }
@@ -135,7 +143,7 @@ public final class Git {
 
     // cat-file reads lines, strips a trailing CR and treats NUL as the end of a name.
     private static boolean batchName(String name) {
-        return !name.endsWith("\r") && name.indexOf('\n') < 0 && name.indexOf('\0') < 0;
+        return name != null && !name.endsWith("\r") && name.indexOf('\n') < 0 && name.indexOf('\0') < 0;
     }
 
     private static Blobs blobs(Path root, Collection<String> objects, int limit) {

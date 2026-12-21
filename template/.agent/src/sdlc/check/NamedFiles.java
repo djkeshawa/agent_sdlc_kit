@@ -7,8 +7,6 @@ import static sdlc.check.BuildTrees.stringEnd;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -116,6 +114,8 @@ final class NamedFiles {
         final Set<String> from = new LinkedHashSet<>();
         Js js;
         Bases bases;
+        List<Edge> edges;
+        final List<Unread> unread = new ArrayList<>();
         boolean sure;
         String why;
 
@@ -124,6 +124,10 @@ final class NamedFiles {
             this.config = config;
             this.top = top;
             this.depth = depth;
+        }
+
+        String source() {
+            return js == null && (depth == 0 || SCRIPT.matcher(path).matches()) ? path : null;
         }
     }
 
@@ -140,27 +144,18 @@ final class NamedFiles {
     private static void vitest(Tree t, Found found) {
         List<String> tops = t.holding(CONFIG, List.of(""), "*vite.config.*", "*vitest.config.*", "*vitest.workspace.*", "*vitest.projects.*");
         if (tops.isEmpty()) return;
-        Map<String, String> read = t.texts(tops);
         Map<String, Node> nodes = new LinkedHashMap<>();
-        Deque<Node> todo = new ArrayDeque<>();
-        Set<Node> queued = new HashSet<>();
-        for (String top : tops) {
-            Node n = new Node(top, true, top, 0);
-            n.js = Js.scan(read.get(top) == null ? "" : read.get(top));
-            nodes.put("c" + top, n);
-            todo.add(n);
-            queued.add(n);
-        }
-        List<Unread> none = new ArrayList<>();
-        while (!todo.isEmpty()) {
-            Node n = todo.poll();
-            queued.remove(n);
-            if (n.js == null) {
-                String text = SCRIPT.matcher(n.path).matches() ? t.text(n.path) : null;
-                n.js = Js.scan(text == null ? "" : text);
-            }
-            Bases b = bases(n, none);
-            for (Edge e : edges(t, n, b, none)) {
+        for (String top : tops) nodes.put("c" + top, new Node(top, true, top, 0));
+
+        // Import cycles may add base folders. Only revisit nodes whose bases grew, retaining their last edges and diagnostics.
+        Set<Node> pending = new LinkedHashSet<>(nodes.values());
+        while (!pending.isEmpty()) t.read(pending, Node::source, (n, text) -> {
+            pending.remove(n);
+            if (n.js == null) n.js = Js.scan(text == null ? "" : text);
+            n.unread.clear();
+            n.bases = bases(n, n.unread);
+            n.edges = edges(t, n, n.bases, n.unread);
+            for (Edge e : n.edges) {
                 Node m = nodes.get((e.config() ? "c" : "m") + e.path());
                 if (m == null) {
                     if (n.depth + 1 > REACH) {
@@ -170,23 +165,20 @@ final class NamedFiles {
                     m = new Node(e.path(), e.config(), n.top, n.depth + 1);
                     nodes.put((e.config() ? "c" : "m") + e.path(), m);
                 }
-                boolean grown = !m.config && m.from.addAll(n.config ? b.all() : n.from);
-                if ((m.js == null || grown) && queued.add(m)) todo.add(m);
+                boolean grown = !m.config && m.from.addAll(n.config ? n.bases.all() : n.from);
+                if (m.js == null || grown) pending.add(m);
             }
-        }
-        Map<Node, List<Edge>> edges = new HashMap<>();
+        });
+        Deque<Node> todo = new ArrayDeque<>();
         for (Node n : nodes.values()) {
-            n.bases = bases(n, found.unread);
-            edges.put(n, edges(t, n, n.bases, found.unread));
-        }
-        for (Node n : nodes.values()) {
+            found.unread.addAll(n.unread);
             if (n.depth > 0) continue;
             n.sure = true;
             todo.add(n);
         }
         while (!todo.isEmpty()) {
             Node n = todo.poll();
-            for (Edge e : edges.get(n)) {
+            for (Edge e : n.edges) {
                 Node m = nodes.get((e.config() ? "c" : "m") + e.path());
                 if (m == null) continue;
                 boolean first = m.why == null && m.depth > 0;
@@ -377,35 +369,30 @@ final class NamedFiles {
     // Maven reads a pom.xml's parent from the file or folder its relativePath names, and a module from the file or folder a module names, each from
     // the pom.xml's folder; a folder means its pom.xml, which is a build file by its name. A file of another name is followed in turn.
     private static void maven(Tree t, Found found) {
-        Deque<String[]> todo = new ArrayDeque<>();
-        Map<String, Integer> depth = new HashMap<>();
-        List<String> poms = new ArrayList<>(t.holding(POM, List.of("relativePath", "module", "subproject"), "*pom.xml"));
-        for (String pom : mavenConfig(t, found)) if (!poms.contains(pom)) poms.add(pom);
-        Map<String, String> read = t.texts(poms);
-        for (String pom : poms) {
-            depth.put(pom, 0);
-            todo.add(new String[] {pom, pom});
-        }
-        while (!todo.isEmpty()) {
-            String[] at = todo.poll();
-            String pom = at[0], root = at[1], text = read.containsKey(pom) ? read.get(pom) : t.text(pom), home = BuildTrees.folder(pom);
-            if (text == null) continue;
-            int d = depth.get(pom);
+        record Source(String path, String root, int depth) {}
+        Set<String> seen = new LinkedHashSet<>(t.holding(POM, List.of("relativePath", "module", "subproject"), "*pom.xml"));
+        seen.addAll(mavenConfig(t, found));
+        Set<Source> pending = new LinkedHashSet<>();
+        for (String pom : seen) pending.add(new Source(pom, pom, 0));
+        while (!pending.isEmpty()) t.read(pending, Source::path, (source, text) -> {
+            pending.remove(source);
+            if (text == null) return;
+            String pom = source.path(), home = BuildTrees.folder(pom);
             for (String[] ref : Pom.refs(text)) {
                 String n = ref[1].isBlank() ? null : normal(join(home, ref[1]));
                 if (n == null) continue;
                 String next = t.folder(n) ? (n.isEmpty() ? "" : n + "/") + "pom.xml" : t.file(n) ? n : null;
-                if (next == null || depth.containsKey(next)) continue;
+                if (next == null || seen.contains(next)) continue;
                 boolean named = !POM.matcher(next).matches();
-                if (named && d + 1 > PARENTS) {
-                    if (found.deep == null) found.deep = root + " names parent or module POMs more than " + PARENTS + " deep";
+                if (named && source.depth() >= PARENTS) {
+                    if (found.deep == null) found.deep = source.root() + " names parent or module POMs more than " + PARENTS + " deep";
                     continue;
                 }
                 if (named) found.named.putIfAbsent(next, (ref[0].equals("relativePath") ? "the parent POM that " : "a module POM that ") + pom + " names with " + ref[0]);
-                depth.put(next, named ? d + 1 : 0);
-                todo.add(new String[] {next, named ? root : next});
+                seen.add(next);
+                pending.add(named ? new Source(next, source.root(), source.depth() + 1) : new Source(next, next, 0));
             }
-        }
+        });
     }
 
     // Maven takes the lines of .mvn/maven.config as arguments, read from the folder that holds .mvn: the file it names with -f or --file is the
@@ -414,11 +401,10 @@ final class NamedFiles {
     private static List<String> mavenConfig(Tree t, Found found) {
         List<String> configs = new ArrayList<>(t.holding(MAVEN_CONFIG, List.of("-"), "*maven.config"));
         for (Link l : t.links) if ((l.path().equals(".mvn") || l.path().endsWith("/.mvn")) && t.file(l.path() + "/maven.config")) configs.add(l.path() + "/maven.config");
-        Map<String, String> texts = t.texts(configs);
         List<String> poms = new ArrayList<>();
-        for (String config : configs) {
-            String text = texts.containsKey(config) ? texts.get(config) : t.text(config), home = BuildTrees.folder(BuildTrees.folder(config));
-            if (text == null) continue;
+        t.read(configs, path -> path, (config, text) -> {
+            if (text == null) return;
+            String home = BuildTrees.folder(BuildTrees.folder(config));
             List<String> args = new ArrayList<>();
             for (String line : text.split("\n")) {
                 String l = line.strip();
@@ -464,7 +450,7 @@ final class NamedFiles {
                     else if (t.folder(n)) doubt(found, config + " names the folder " + (n.isEmpty() ? "at the top of the repository" : n) + ", and this check does not read which of its files the build reads");
                 }
             }
-        }
+        });
         return poms;
     }
 
@@ -479,6 +465,7 @@ final class NamedFiles {
     // The elements of a POM that name other POMs, outside comments: [element, text] for project/parent/relativePath and for each module and
     // subproject of the project and of its profiles. CDATA is text; the entities of XML are read.
     static final class Pom {
+        private static final Pattern ENTITY = Pattern.compile("&(#x[0-9A-Fa-f]+|#[0-9]+|amp|lt|gt|quot|apos);");
         private Pom() {}
 
         private static final Set<String> WANTED = Set.of("project/parent/relativePath", "project/modules/module", "project/profiles/profile/modules/module",
@@ -539,7 +526,7 @@ final class NamedFiles {
         }
 
         private static String entities(String s) {
-            Matcher m = Pattern.compile("&(#x[0-9A-Fa-f]+|#[0-9]+|amp|lt|gt|quot|apos);").matcher(s);
+            Matcher m = ENTITY.matcher(s);
             StringBuilder out = new StringBuilder();
             while (m.find()) {
                 String e = m.group(1);

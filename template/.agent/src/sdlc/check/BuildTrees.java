@@ -2,6 +2,7 @@ package sdlc.check;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -12,6 +13,8 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -98,13 +101,9 @@ final class BuildTrees {
 
         // Only regular files have text. Several names may reach the same file through links.
         private String object(String path) {
+            if (path == null) return null;
             String real = resolve(path);
             return real != null && regular(modes.get(real)) ? id + ":" + real : null;
-        }
-
-        String text(String path) {
-            String object = object(path);
-            return object == null ? null : blob(object);
         }
 
         static String blob(String object) {
@@ -112,17 +111,9 @@ final class BuildTrees {
             return p.ok() ? p.out() : null;
         }
 
-        Map<String, String> texts(List<String> paths) {
-            if (paths.isEmpty()) return Map.of();
-            Map<String, String> objects = new LinkedHashMap<>();
-            for (String path : paths) {
-                String object = object(path);
-                if (object != null) objects.put(path, object);
-            }
-            Map<String, String> blobs = Git.prefetch(objects.values());
-            // A path can contain a newline, or the combined contents can exceed the output limit.
-            objects.replaceAll((path, object) -> blobs.containsKey(object) ? blobs.get(object) : blob(object));
-            return objects;
+        // Snapshot the current layer before the visitor queues the next one.
+        <T> void read(Collection<T> layer, Function<T, String> path, BiConsumer<T, String> visit) {
+            Git.readObjects(Ctx.root, List.copyOf(layer), path.andThen(this::object), Tree::blob, visit);
         }
 
         // The files of the tree that hold a word, among the paths of a pattern, and the links of the tree with such a name.

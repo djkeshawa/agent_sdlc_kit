@@ -91,4 +91,5 @@
 # Then 1 for reading Vitest environments from both versions in a batch.
 # Then 2 for reporting idioms across boundaries and files in analyse.
 # Then 1 for strict and permissive Unicode escapes in JSON.
-5653
+# Then 1 for batching the files that Vitest imports and names as projects.
+5654

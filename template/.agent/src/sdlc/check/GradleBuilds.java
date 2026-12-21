@@ -95,8 +95,7 @@ final class GradleBuilds {
         for (Tree side : List.of(trees.base, trees.head)) {
             links.addAll(side.links);
             List<String> scripts = side.grep(GRADLE, List.of("includeBuild"), ":(icase)*.gradle", ":(icase)*.gradle.kts", ":(icase)*.gradle.dcl");
-            Map<String, String> texts = side.texts(scripts);
-            for (String script : scripts) read(script, texts.get(script), included, maybe, unread);
+            side.read(scripts, path -> path, (script, text) -> read(script, text, included, maybe, unread));
             for (Link l : side.links) {
                 if (!settingsFile(l.path()) || l.target() == null) continue;
                 String to = side.resolve(l.target());
