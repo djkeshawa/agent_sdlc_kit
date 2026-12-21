@@ -40,23 +40,22 @@ final class NamedFiles {
     private static final Set<String> NOT_F = Set.of("-fae", "-ff", "-fn", "-fos");
     private static final Set<String> NO_PATH = Set.of("-P", "--activate-profiles", "-T", "--threads", "-pl", "--projects", "-rf", "--resume-from", "-b", "--builder");
     private static final List<String> FILE_OPTIONS = List.of("-gs", "-gt", "-s", "-t");
-    private static final Pattern WORD = Pattern.compile("(?<![\\w$])(setupFiles|globalSetup)(?![\\w$])");
-    private static final Pattern ROOT = Pattern.compile("(?<![\\w$])root(?![\\w$])");
-    private static final Pattern PROJECTS = Pattern.compile("(?<![\\w$])(?:projects|workspace)(?![\\w$])");
-    private static final Pattern EXTENDS = Pattern.compile("(?<![\\w$])extends(?![\\w$])");
+    private static final Pattern WORD = key("(setupFiles|globalSetup)"), ROOT = key("root"), EXTENDS = key("extends");
+    private static final Pattern PROJECTS = key("projects"), WORKSPACE_KEY = key("workspace");
     // Vite's resolve.extensions, which it tries for a name that is not a file.
     private static final List<String> EXTENSIONS = List.of(".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json");
     private static final Pattern CALL = Pattern.compile("(?:new\\s+)?[\\w$]+(?:\\s*\\.\\s*[\\w$]+)*\\s*\\([\\w$.\\s(),\u0001]*\\)");
     private static final Set<String> HERE = Set.of("__dirname", "import.meta.dirname", "process.cwd()");
     private static final Set<String> BEFORE_REGEX = Set.of("return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof", "yield", "await");
 
-    // A value this check cannot read in a file Vitest reads as configuration; it may name any file of the change.
-    private record Unread(String config, String key) {}
-
     private static final class Found {
         final Map<String, String> named = new LinkedHashMap<>(), hidden = new LinkedHashMap<>();
-        final List<Unread> unread = new ArrayList<>();
+        final Set<String> unread = new LinkedHashSet<>();
         String deep, doubt;
+
+        void unread(String config, String key) {
+            unread.add(config + " (this check cannot read its " + key + ", which may name any file of the change)");
+        }
     }
 
     // listed: changed paths that a file of the list names; maybe: changed paths it may name; violated: links the change moves that put a named
@@ -83,14 +82,7 @@ final class NamedFiles {
             else if (found.deep != null) maybe.put(p, p + " (" + found.deep + ": this check does not read past that, and one it does not read may name this file)");
             else if (found.doubt != null) maybe.put(p, p + " (" + found.doubt + ": it may name this file)");
         }
-        Set<String> unread = new LinkedHashSet<>();
-        for (Unread u : found.unread) unread.add(unread(u.config(), u.key()));
-        return new LinkedNames.Found(hits, maybe, violated, List.copyOf(unread));
-    }
-
-    // The line of obligation 2 for a value of a Vitest configuration that this check cannot read.
-    static String unread(String config, String key) {
-        return config + " (this check cannot read its " + key + ", which may name any file of the change)";
+        return new LinkedNames.Found(hits, maybe, violated, List.copyOf(found.unread));
     }
 
     // What LinkedNames says of a changed file, and why the name it is read under counts.
@@ -114,7 +106,7 @@ final class NamedFiles {
         Js js;
         Bases bases;
         List<Edge> edges;
-        final List<Unread> unread = new ArrayList<>();
+        final List<String> unread = new ArrayList<>();
         boolean sure;
         String why;
 
@@ -151,9 +143,7 @@ final class NamedFiles {
         while (!pending.isEmpty()) t.read(pending, Node::source, (n, text) -> {
             pending.remove(n);
             if (n.js == null) n.js = Js.scan(text == null ? "" : text);
-            n.unread.clear();
-            n.bases = bases(n, n.unread);
-            n.edges = edges(t, n, n.bases, n.unread);
+            n.edges = edges(t, n);
             for (Edge e : n.edges) {
                 Node m = nodes.get((e.config() ? "c" : "m") + e.path());
                 if (m == null) {
@@ -170,7 +160,7 @@ final class NamedFiles {
         });
         Deque<Node> todo = new ArrayDeque<>();
         for (Node n : nodes.values()) {
-            found.unread.addAll(n.unread);
+            for (String key : n.unread) found.unread(n.path, key);
             if (n.depth > 0) continue;
             n.sure = true;
             todo.add(n);
@@ -196,31 +186,30 @@ final class NamedFiles {
     }
 
     // The folders of a node, with its roots read; a root it cannot read goes to unread.
-    private static Bases bases(Node n, List<Unread> unread) {
+    private static Bases bases(Node n, boolean set) {
         Js js = n.js;
         Set<String> own = new LinkedHashSet<>();
         if (n.config || !n.path.endsWith(".json") || n.from.isEmpty()) own.add(BuildTrees.folder(n.path));
         if (!n.config) own.addAll(n.from);
-        boolean set = !js.keys(WORD, true).isEmpty() || !js.keys(PROJECTS, true).isEmpty() || !js.keys(EXTENDS, false).isEmpty();
-        Set<String> roots = new LinkedHashSet<>(), all = new LinkedHashSet<>(own);
+        Set<String> roots = new LinkedHashSet<>();
         for (int at : set ? js.keys(ROOT, false) : List.<Integer>of()) {
             List<String> rs = js.value(at);
             for (String r : rs == null ? List.<String>of() : rs) {
                 for (String o : own) {
                     String b = r.startsWith("/") ? null : normal(join(o, r));
                     if (b == null) rs = null;
-                    else {
-                        roots.add(b);
-                        all.add(b);
-                    }
+                    else roots.add(b);
                 }
             }
             if (rs == null) {
-                unread.add(new Unread(n.path, "root"));
+                n.unread.add("root");
                 break;
             }
         }
-        return roots.isEmpty() ? new Bases(List.copyOf(own), List.of(), List.copyOf(all)) : new Bases(List.copyOf(roots), List.copyOf(own), List.copyOf(all));
+        List<String> folders = List.copyOf(own);
+        if (roots.isEmpty()) return new Bases(folders, List.of(), folders);
+        own.addAll(roots);
+        return new Bases(List.copyOf(roots), folders, List.copyOf(own));
     }
 
     private static Pattern key(String k) {
@@ -246,61 +235,56 @@ final class NamedFiles {
     }
 
     // The files a node reads: what it imports, from its own folder; what it extends, and the configurations its projects name, from its folders.
-    private static List<Edge> edges(Tree t, Node n, Bases b, List<Unread> unread) {
+    private static List<Edge> edges(Tree t, Node n) {
         List<Edge> out = new ArrayList<>();
         Js js = n.js;
+        n.unread.clear();
+        List<Integer> parents = js.keys(EXTENDS, false), projects = js.keys(PROJECTS, true), workspace = js.keys(WORKSPACE_KEY, true);
+        n.bases = bases(n, !parents.isEmpty() || !projects.isEmpty() || !workspace.isEmpty() || !js.keys(WORD, true).isEmpty());
         String home = BuildTrees.folder(n.path);
         for (String spec : js.imports()) {
-            if (spec == null) unread.add(new Unread(n.path, "import"));
+            if (spec == null) n.unread.add("import");
             else if (spec.equals(".") || spec.equals("..") || spec.startsWith("./") || spec.startsWith("../")) {
                 for (String m : module(t, normal(join(home, spec)))) out.add(new Edge(m, false, true, "a file that " + n.path + " imports", home));
             }
         }
-        for (int at : js.keys(EXTENDS, false)) {
+        for (int at : parents) {
             if (js.word(js.next(at), "true") || js.word(js.next(at), "false")) continue;
             List<String> v = js.value(at);
-            if (v == null) unread.add(new Unread(n.path, "extends"));
-            else for (String s : v) reach(t, s, b, false, "a configuration that " + n.path + " names with extends", out);
+            if (v == null) n.unread.add("extends");
+            else for (String s : v) reach(t, s, n.bases, false, "a configuration that " + n.path + " names with extends", out);
         }
-        List<List<String>> lists = new ArrayList<>();
-        List<String> keys = new ArrayList<>();
-        if (WORKSPACE.matcher(n.path).matches()) {
-            lists.add(js.entries(n.path.endsWith(".json") ? 0 : js.defaultExport()));
-            keys.add("list of projects");
+        if (WORKSPACE.matcher(n.path).matches()) projectFiles(t, n, "list of projects", js.entries(n.path.endsWith(".json") ? 0 : js.defaultExport()), out);
+        for (int at : projects) projectFiles(t, n, "projects", js.entries(at), out);
+        for (int at : workspace) projectFiles(t, n, "workspace", js.entries(at), out);
+        return out;
+    }
+
+    private static void projectFiles(Tree t, Node n, String key, List<String> entries, List<Edge> out) {
+        if (entries == null) {
+            n.unread.add(key);
+            return;
         }
-        for (String w : List.of("projects", "workspace")) {
-            for (int at : js.keys(key(w), true)) {
-                lists.add(js.entries(at));
-                keys.add(w);
-            }
-        }
-        for (int i = 0; i < lists.size(); i++) {
-            String why = "a configuration that " + n.path + (keys.get(i).equals("list of projects") ? " names as a project" : " names with " + keys.get(i));
-            if (lists.get(i) == null) {
-                unread.add(new Unread(n.path, keys.get(i)));
+        String why = "a configuration that " + n.path + (key.equals("list of projects") ? " names as a project" : " names with " + key);
+        for (String s : entries) {
+            String e = s.startsWith("<rootDir>") ? "." + s.substring(9) : s;
+            if (e.startsWith("!")) continue;
+            if (e.chars().noneMatch(c -> "*?[]{}()!".indexOf(c) >= 0)) {
+                reach(t, e, n.bases, true, why, out);
                 continue;
             }
-            for (String s : lists.get(i)) {
-                String e = s.startsWith("<rootDir>") ? "." + s.substring(9) : s;
-                if (e.startsWith("!")) continue;
-                if (e.chars().noneMatch(c -> "*?[]{}()!".indexOf(c) >= 0)) {
-                    reach(t, e, b, true, why, out);
-                    continue;
+            Targets targets = targets(e, n.bases, true);
+            for (String g : targets.paths().keySet()) {
+                Pattern glob = Glob.filePattern(g);
+                if (glob == null) {
+                    n.unread.add(key);
+                    break;
                 }
-                Targets targets = targets(e, b, true);
-                for (String g : targets.paths().keySet()) {
-                    Pattern glob = Glob.filePattern(g);
-                    if (glob == null) {
-                        unread.add(new Unread(n.path, keys.get(i)));
-                        break;
-                    }
-                    Matcher match = glob.matcher("");
-                    for (String f : t.files()) if (match.reset(f).matches() && !("/" + f).contains("/node_modules/"))
-                        out.add(new Edge(f, true, g.equals(targets.certain()), why, targets.paths().get(g)));
-                }
+                Matcher match = glob.matcher("");
+                for (String f : t.files()) if (match.reset(f).matches() && !("/" + f).contains("/node_modules/"))
+                    out.add(new Edge(f, true, g.equals(targets.certain()), why, targets.paths().get(g)));
             }
         }
-        return out;
     }
 
     // A path from a node's folders, where it names a file of the tree.
@@ -336,7 +320,7 @@ final class NamedFiles {
             String k = w.group(1);
             List<String> paths = js.given(w.start(), w.end());
             if (paths == null) {
-                found.unread.add(new Unread(n.path, k));
+                found.unread(n.path, k);
                 continue;
             }
             String why = "a setup file that " + n.path + " names with " + k;
@@ -348,7 +332,7 @@ final class NamedFiles {
                 });
             }
         }
-        if (js.escaped()) found.unread.add(new Unread(n.path, "names written with a \\ escape"));
+        if (js.escaped()) found.unread(n.path, "names written with a \\ escape");
     }
 
     private static String may(String folder) {
