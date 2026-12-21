@@ -99,7 +99,7 @@ public final class ReviewPlanTest {
 
     private static void isolationDiagnostics(FileRun clean, Case failure) {
         var mixed = new IsolationFeedback();
-        var fault = new FileRun(List.of(failure, observed("other", Status.ERRORED, "TypeError")), null);
+        var fault = FileRun.reported(List.of(failure, observed("other", Status.ERRORED, "TypeError")), null);
         check(mixed.problem(FILE, clean, fault) == null
                 && mixed.mixed().equals("1 assertion failure, 1 other error (TypeError). Check declarations and exports used by " + FILE + "."),
                 "count mixed errors without crediting the assertion");
@@ -108,10 +108,10 @@ public final class ReviewPlanTest {
                 "a standalone failure remains visible alongside another file's assertion");
         var result = new IsolationFeedback();
         check(result.problem(FILE, clean, clean) == null && result.mixed() == null
-                && result.problem(FILE, clean, new FileRun(List.of(failure), null)) != null
+                && result.problem(FILE, clean, FileRun.reported(List.of(failure), null)) != null
                 && result.problem(FILE, clean, FileRun.timedOut(2)).equals("Timeout")
-                && result.problem(FILE, clean, new FileRun(List.of(failure, observed("other", Status.SKIPPED, "")), null)).contains("Skipped")
-                && result.problem(FILE, clean, new FileRun(List.of(failure, new Case("price", "other", Status.PASSED, "", "", true)), null)).equals("Retry"),
+                && result.problem(FILE, clean, FileRun.reported(List.of(failure, observed("other", Status.SKIPPED, "")), null)).contains("Skipped")
+                && result.problem(FILE, clean, FileRun.reported(List.of(failure, new Case("price", "other", Status.PASSED, "", "", true)), null)).equals("Retry"),
                 "isolation still requires complete case identities, no skips, timeouts or retries");
         String compiler = "cannot find symbol\n  symbol:   method amount(PrivateValue)\n  location: undisclosed";
         String hint = IsolationFeedback.compiler(compiler);
@@ -198,28 +198,28 @@ public final class ReviewPlanTest {
         }
 
         Case limit = observed("limit", Status.PASSED, ""), other = observed("other", Status.PASSED, "");
-        FileRun clean = new FileRun(List.of(limit, other), null);
+        FileRun clean = FileRun.reported(List.of(limit, other), null);
         var r = plan(BODY).requirements().get(0);
         check(ReviewPlan.detection(r, clean, clean).equals("SURVIVED"), "unchanged suite survives");
         var failure = observed("limit", Status.FAILED, "AssertionError");
-        check(ReviewPlan.detection(r, clean, new FileRun(List.of(failure, other), null)).equals("DETECTED"), "selected assertion detects");
+        check(ReviewPlan.detection(r, clean, FileRun.reported(List.of(failure, other), null)).equals("DETECTED"), "selected assertion detects");
         isolationDiagnostics(clean, failure);
         linkedSelection();
         Case junit4 = observed("limit", Status.FAILED, "org.junit.internal.ArrayComparisonFailure");
-        check(ReviewPlan.detection(r, clean, new FileRun(List.of(junit4, other), null)).equals("DETECTED"), "JUnit 4 array comparison detects");
+        check(ReviewPlan.detection(r, clean, FileRun.reported(List.of(junit4, other), null)).equals("DETECTED"), "JUnit 4 array comparison detects");
         for (FileRun fault : List.of(
-                new FileRun(List.of(limit, observed("other", Status.FAILED, "AssertionError")), null),
-                new FileRun(List.of(failure, observed("other", Status.ERRORED, "TypeError")), null),
-                new FileRun(List.of(observed("limit", Status.FAILED, "Unknown"), other), null),
-                new FileRun(List.of(observed("limit", Status.FAILED, "org.opentest4j.MultipleFailuresError"), other), null),
-                new FileRun(List.of(failure), null),
+                FileRun.reported(List.of(limit, observed("other", Status.FAILED, "AssertionError")), null),
+                FileRun.reported(List.of(failure, observed("other", Status.ERRORED, "TypeError")), null),
+                FileRun.reported(List.of(observed("limit", Status.FAILED, "Unknown"), other), null),
+                FileRun.reported(List.of(observed("limit", Status.FAILED, "org.opentest4j.MultipleFailuresError"), other), null),
+                FileRun.reported(List.of(failure), null),
                 FileRun.broken(Witness.DOES_NOT_COMPILE), FileRun.timedOut(1))) {
             check(ReviewPlan.detection(r, clean, fault).equals("INCONCLUSIVE"), "unrelated or missing result cannot detect");
         }
         ReviewPlan.Replay unused = (req, fault, timeout) -> { throw new AssertionError("unexpected rerun"); };
         verdict(plan(BODY.replace("\"limit\"", "\"missing\"")), clean, unused, false, "not found");
-        verdict(plan(BODY), new FileRun(List.of(limit, limit), null), unused, false, "duplicate case");
-        verdict(plan(BODY), new FileRun(List.of(observed("limit", Status.SKIPPED, "")), null), unused, false, "INCOMPLETE");
+        verdict(plan(BODY), FileRun.reported(List.of(limit, limit), null), unused, false, "duplicate case");
+        verdict(plan(BODY), FileRun.reported(List.of(observed("limit", Status.SKIPPED, "")), null), unused, false, "INCOMPLETE");
         verdict(plan("{\"file\":\"price.test.js\"}"), clean, unused, true, "PASS");
         verdict(plan(BODY), clean, (req, fault, timeout) -> new ReviewPlan.Sample(clean, 0, null), false, "SURVIVED");
         for (int budget : List.of(9, 10, 11)) {
@@ -362,8 +362,8 @@ public final class ReviewPlanTest {
         rejected(() -> plan("{\"file\":\"price.test.js\"}").requireStrictCoverage(Set.of(FILE)),
                 "strict rejects an unmapped fault");
         check(ReviewPlan.strictClean(clean) && !ReviewPlan.strictClean(null)
-                && !ReviewPlan.strictClean(new FileRun(List.of(), null))
-                && !ReviewPlan.strictClean(new FileRun(List.of(observed("skip", Status.SKIPPED, "")), null))
+                && !ReviewPlan.strictClean(FileRun.reported(List.of(), null))
+                && !ReviewPlan.strictClean(FileRun.reported(List.of(observed("skip", Status.SKIPPED, "")), null))
                 && !ReviewPlan.strictClean(FileRun.broken(Witness.DOES_NOT_COMPILE))
                 && !ReviewPlan.strictClean(FileRun.timedOut(1)), "strict clean requires a complete, unskipped run");
 
