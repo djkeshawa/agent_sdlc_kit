@@ -67,6 +67,11 @@ public record Mandate(String version, String id, String intent, List<Truth> must
         return path -> path.indexOf('\\') < 0 && !hasUnprintable(path) && match.test(path + END);
     }
 
+    // The name as written in a Git tree or a diagnostic. Use file to validate and resolve an id on disk.
+    public static String relativePath(String id) {
+        return DIR + "/" + id + ".json";
+    }
+
     public static Path file(Path root, String id) {
         requireId(id);
         return root.resolve(DIR).resolve(id + ".json");
@@ -83,7 +88,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
     public record Loaded(Mandate mandate, String text, String blob) {}
 
     public static Loaded loaded(Path root, String id) {
-        String rel = DIR + "/" + id + ".json";
+        String rel = relativePath(id);
         String json = read(root, file(root, id), rel);
         Mandate m = parse(id, json, p -> rel + " is not a valid mandate:\n  " + String.join("\n  ", p));
         return new Loaded(m, json, blobOf(root, json));
@@ -109,7 +114,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
     }
 
     public static String blobId(Path root, String id) {
-        return blobOf(root, read(root, file(root, id), DIR + "/" + id + ".json"));
+        return blobOf(root, read(root, file(root, id), relativePath(id)));
     }
 
     static String hashObject(Path root, String rel, Path f) {

@@ -19,7 +19,6 @@ import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.util.Digests;
 import sdlc.util.Json;
-import sdlc.util.Proc;
 
 public final class Loops {
     private static final Pattern VERDICT = Pattern.compile("(?m)^\\s*VERDICT:\\s*([A-Z_]+)");
@@ -168,8 +167,7 @@ public final class Loops {
     // The full id of the commit a short or long sha names; empty when git does not know it as one commit.
     static String commitId(String sha) {
         if (sha == null || !sha.matches("[0-9a-fA-F]{4,40}")) return "";
-        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", sha + "^{commit}");
-        return p.ok() ? p.out().trim().toLowerCase(Locale.ROOT) : "";
+        return Git.commitId(sha).toLowerCase(Locale.ROOT);
     }
 
     // Whether a recorded round was for the commit with this full id. Rounds recorded before commitId was kept have only

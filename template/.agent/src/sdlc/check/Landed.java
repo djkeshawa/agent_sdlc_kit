@@ -47,10 +47,9 @@ final class Landed {
         int max = max(opt);
         String event = PrReport.eventBase("--landed", "the environment");
         String ref = Trusted.baseRef(), name = Trusted.shortName(ref);
-        if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + name + " is not in this checkout: fetch it first (git fetch origin " + event + ")");
-        PrReport.checkOutput(out);
         return Git.withoutReplacements(() -> {
-            String tip = PrReport.rev(ref + "^{commit}");
+            String tip = Change.baseTip(ref, event);
+            PrReport.checkOutput(out);
             Config rules = Trusted.rules(ref);
             Ctx.cfg = rules != null ? rules : Config.parse("stack: java-maven\n");
             PrReport.write("--landed", out, report(name, tip, rules != null, records, since, max));
@@ -66,21 +65,16 @@ final class Landed {
         md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + Git.shortId(tip) + (rules ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
         md.add("- run: nothing of the checkout; git objects and the records folder are read as data");
 
-        String from = null, sinceProblem = null;
-        if (since != null) {
-            Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", since + "^{commit}");
-            if (!p.ok() || p.out().isBlank()) {
-                sinceProblem = "--since " + PrReport.code(since) + " is not a commit of this checkout: the base branch was rewritten and it is gone, or it was never fetched. "
-                        + "The newest commits of " + PrReport.code(name) + " are walked";
-            } else {
-                from = p.out().strip();
-                if (!Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", from, tip).ok()) {
-                    sinceProblem = "--since " + from + " is no longer in the history of " + PrReport.code(name) + ": the branch was rewritten after it. The commits after the point "
-                            + "where the two histories part are walked";
-                }
-            }
+        String from = since == null ? "" : Git.commitId(since);
+        String sinceProblem = null;
+        if (since != null && from.isEmpty()) {
+            sinceProblem = "--since " + PrReport.code(since) + " is not a commit of this checkout: the base branch was rewritten and it is gone, or it was never fetched. "
+                    + "The newest commits of " + PrReport.code(name) + " are walked";
+        } else if (!from.isEmpty() && !Proc.run(Ctx.root, "git", "merge-base", "--is-ancestor", from, tip).ok()) {
+            sinceProblem = "--since " + from + " is no longer in the history of " + PrReport.code(name) + ": the branch was rewritten after it. The commits after the point "
+                    + "where the two histories part are walked";
         }
-        String range = from == null ? tip : from + ".." + tip;
+        String range = from.isEmpty() ? tip : from + ".." + tip;
         Proc count = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--count", range);
         Proc list = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--parents", "--max-count=" + max, range);
         boolean batch = list.ok();
@@ -117,7 +111,7 @@ final class Landed {
         }
         long withRecord = walked.stream().filter(Walked::hasRecord).count(), covered = walked.stream().filter(w -> w.covered() != null).count();
         md.add("- walked: " + walked.size() + " commit" + (walked.size() == 1 ? "" : "s") + " of " + PrReport.code(name) + ", first parent only, newest first, "
-                + (from == null ? "from its tip down" : "after " + from) + (total > walked.size() ? "; " + (total - walked.size()) + " older " + (total - walked.size() == 1 ? "one was" : "ones were")
+                + (from.isEmpty() ? "from its tip down" : "after " + from) + (total > walked.size() ? "; " + (total - walked.size()) + " older " + (total - walked.size() == 1 ? "one was" : "ones were")
                 + " not walked (--max " + max + ")" : ""));
         md.add("- records: " + recordsLine);
         md.add("- with a record: " + withRecord + " of " + walked.size());
@@ -189,7 +183,7 @@ final class Landed {
         Mandate.Loaded mandate = null;
         List<String> outside = List.of();
         if (id != null) {
-            String rel = dir + id + ".json";
+            String rel = Mandate.relativePath(id);
             try {
                 mandate = PrReport.atTree(tree, id, rel);
                 if (mandate == null) why.add("the record's mandate " + PrReport.code(rel) + " is not in this tree");
@@ -209,29 +203,28 @@ final class Landed {
             }
         }
 
-        if (record != null) {
-            if (record.mandate() == null) {
-                why.add("the record names no mandate");
-            } else {
-                String rel = dir + record.mandate() + ".json";
-                Change.Entry at = Change.entryAt(tree, rel);
-                if (brought.size() == 1 && !record.mandate().equals(id)) {
-                    why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", and the commit brings " + PrReport.code(id));
-                } else if (at == null || !at.file()) {
-                    why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", which is not a file of this tree");
-                } else if (!at.id().equals(record.mandateBlob())) {
-                    why.add("the record's mandate is blob " + record.mandateBlob() + ", and this tree has blob " + at.id() + " at " + PrReport.code(rel));
-                } else if (mandate != null) {
-                    if (!outside.isEmpty() && !record.scope().equals("OUTSIDE")) why.add("the record says the scope is " + record.scope() + ", and git shows changed files outside it");
-                    if (outside.isEmpty() && record.scope().equals("OUTSIDE")) why.add("the record says OUTSIDE, and git shows every changed file inside the scope");
-                }
-                if (record.scope().equals("OUTSIDE")) why.add("the record says OUTSIDE");
-                else if (!record.scope().equals("INSIDE")) why.add("the record says the scope is " + record.scope() + ", not INSIDE an approved mandate");
+        if (record == null) return new Walked(commit, tree, subject, has, why, null);
+        if (record.mandate() == null) {
+            why.add("the record names no mandate");
+        } else {
+            String rel = Mandate.relativePath(record.mandate());
+            Change.Entry at = change.headEntry(rel);
+            if (brought.size() == 1 && !record.mandate().equals(id)) {
+                why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", and the commit brings " + PrReport.code(id));
+            } else if (at == null || !at.file()) {
+                why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", which is not a file of this tree");
+            } else if (!at.id().equals(record.mandateBlob())) {
+                why.add("the record's mandate is blob " + record.mandateBlob() + ", and this tree has blob " + at.id() + " at " + PrReport.code(rel));
+            } else if (mandate != null) {
+                if (!outside.isEmpty() && !record.scope().equals("OUTSIDE")) why.add("the record says the scope is " + record.scope() + ", and git shows changed files outside it");
+                if (outside.isEmpty() && record.scope().equals("OUTSIDE")) why.add("the record says OUTSIDE, and git shows every changed file inside the scope");
             }
-            for (TreeRecord.Obligation o : record.obligations()) if (o.state().equals("violated")) why.add("the record says that this obligation is violated: " + PrReport.code(o.what()));
-            if (!record.approval().result().equals("satisfied")) why.add("the record says the approval is " + record.approval().result() + approval(record.approval()));
+            if (record.scope().equals("OUTSIDE")) why.add("the record says OUTSIDE");
+            else if (!record.scope().equals("INSIDE")) why.add("the record says the scope is " + record.scope() + ", not INSIDE an approved mandate");
         }
-        String covered = record != null && why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + Git.shortId(record.mandateBlob()) + ", scope " + record.scope()
+        for (TreeRecord.Obligation o : record.obligations()) if (o.state().equals("violated")) why.add("the record says that this obligation is violated: " + PrReport.code(o.what()));
+        if (!record.approval().result().equals("satisfied")) why.add("the record says the approval is " + record.approval().result() + approval(record.approval()));
+        String covered = why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + Git.shortId(record.mandateBlob()) + ", scope " + record.scope()
                 + ", approval satisfied" + approval(record.approval()) + (brought.isEmpty() ? "; the mandate came with an earlier commit of the base branch" : "") : null;
         return new Walked(commit, tree, subject, has, why, covered);
     }

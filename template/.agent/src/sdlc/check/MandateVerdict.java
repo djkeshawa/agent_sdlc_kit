@@ -127,7 +127,7 @@ record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int 
 
     // The changed files the mandate does not cover; its own file is not counted.
     static List<String> outside(Mandate m, Change change) {
-        String own = Mandate.DIR + "/" + m.id() + ".json";
+        String own = Mandate.relativePath(m.id());
         List<String> outside = new ArrayList<>();
         Predicate<String> inScope = change.files.size() > 1 ? m.scopeMatcher() : m::inScope;
         for (Change.File f : change.files) if (!f.path().equals(own) && !inScope.test(f.path())) outside.add(f.path());

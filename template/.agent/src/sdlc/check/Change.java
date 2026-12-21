@@ -115,9 +115,9 @@ public final class Change {
             String[] ids = p.out().strip().split("\\R");
             if (p.ok() && HostFiles.sha(ids[0])) return between(ids.length == 1 ? emptyTree() : ids[1], "its parent", ids[0]);
         }
-        String sha = rev(commit);
+        String sha = Git.commitId(commit);
         if (sha.isEmpty()) throw new UsageException(commit + " is not a commit of this repository");
-        String parent = rev(sha + "^1");
+        String parent = Git.commitId(sha + "^1");
         String head = Proc.run(Ctx.root, "git", "rev-parse", sha + "^{tree}").out().strip();
         return between(parent.isEmpty() ? emptyTree() : parent, "its parent", head);
     }
@@ -164,6 +164,12 @@ public final class Change {
         return Entry.find(Proc.run(Ctx.root, "git", "ls-tree", "-z", "--full-tree", tree, "--", path), path);
     }
 
+    // A raw diff names the head entry for additions and edits. An absent entry may be an unchanged path or a new folder.
+    Entry headEntry(String path) {
+        Entry entry = entries.get(path);
+        return entry != null && literal(path) ? entry : entryAt(head, path);
+    }
+
     // --ignore-submodules=none: a submodule entry counts whatever .gitmodules, which the change itself can write, or git's settings say of it.
     // --raw gives the status and path that --name-status gives, after the modes before and after: ":100644 160000 <id> <id> T".
     static Change between(String base, String baseName, String head) {
@@ -201,14 +207,14 @@ public final class Change {
 
     private static Base base(String option, String event) {
         if (option != null && !option.isBlank()) {
-            String commit = option.startsWith("-") ? "" : rev(option);
+            String commit = option.startsWith("-") ? "" : Git.commitId(option);
             if (commit.isEmpty()) throw new UsageException("--base " + option + " is not a commit of this repository");
             return new Base(option.equals("HEAD") || !Git.refExists("HEAD") ? commit : mergeBase(option, false), "--base " + option);
         }
         if (!Git.refExists("HEAD")) return new Base(emptyTree(), "an empty repository (no commit yet)");
         if (!event.isEmpty()) {
             String ref = "refs/remotes/origin/" + event;
-            if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + Trusted.shortName(ref) + " is not in this checkout: fetch it first (git fetch origin)");
+            baseTip(ref, "");
             return new Base(mergeBase(ref, true), Trusted.shortName(ref));
         }
         // Full names: a short origin/main resolves first to a local branch of that name.
@@ -221,22 +227,25 @@ public final class Change {
         }
         String ref = Git.firstCommit(candidates);
         if (ref != null) return new Base(mergeBase(ref, false), shortName(ref));
-        return new Base(rev("HEAD"), "HEAD (no base branch found: only uncommitted changes are checked)");
+        return new Base(Git.commitId("HEAD"), "HEAD (no base branch found: only uncommitted changes are checked)");
     }
 
     private static String shortName(String ref) {
         return ref.startsWith("refs/heads/") ? ref.substring("refs/heads/".length()) : Trusted.shortName(ref);
     }
 
-    private static String mergeBase(String ref, boolean requireCommon) {
+    static String mergeBase(String ref, boolean requireCommon) {
         Proc p = Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD");
-        if (requireCommon && !p.ok()) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
-        return p.ok() && !p.out().isBlank() ? p.out().strip() : rev(ref);
+        if (p.ok() && !p.out().isBlank()) return p.out().strip();
+        if (requireCommon) throw new UsageException("this checkout has no commit in common with " + Trusted.shortName(ref) + " (a shallow clone?): fetch more history");
+        return Git.commitId(ref);
     }
 
-    private static String rev(String ref) {
-        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref + "^{commit}");
-        return p.ok() ? p.out().strip() : "";
+    static String baseTip(String ref, String branch) {
+        String tip = Git.commitId(ref);
+        if (!tip.isEmpty()) return tip;
+        String fetch = branch.isEmpty() ? "git fetch origin" : "git fetch origin " + branch;
+        throw new UsageException("the base branch " + Trusted.shortName(ref) + " is not in this checkout: fetch it first (" + fetch + ")");
     }
 
     private static Path objects;

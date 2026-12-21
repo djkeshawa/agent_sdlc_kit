@@ -1585,7 +1585,7 @@ public final class Integrity {
             contents.putAll(Git.prefetch(previous));
         }
         for (String path : types) {
-            Change.Entry now = Change.literal(path) ? change.entries.get(path) : Change.entryAt(change.head, path);
+            Change.Entry now = change.headEntry(path);
             if (now == null || now.file() || !testFile.test(path)) continue;
             String was = before(path), declared = was == null ? "code" : declaresTests(path, List.of(was.split("\n", -1)));
             if (testNamed(path) || "code".equals(declared)) problem("test file deleted", path, "it is now " + now.kind() + ", not a file, so it does not run");

@@ -62,6 +62,12 @@ public final class Git {
         }
     }
 
+    // Resolve only commits. A missing or ambiguous name has no commit id.
+    public static String commitId(String ref) {
+        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref + "^{commit}");
+        return p.ok() ? p.out().strip() : "";
+    }
+
     public static boolean refExists(String ref) {
         return Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref).ok();
     }

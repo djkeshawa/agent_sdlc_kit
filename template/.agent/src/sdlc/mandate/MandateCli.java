@@ -53,7 +53,7 @@ public final class MandateCli {
         PrintStream out = sdlc.util.SafeOut.stream(to);
         Mandate.Loaded read = Mandate.loaded(root, id);
         Mandate draft = read.mandate();
-        String rel = Mandate.DIR + "/" + id + ".json";
+        String rel = Mandate.relativePath(id);
         out.println("Approving " + rel);
         out.println();
         out.println("Nothing of the draft is shown yet. You know what this change is for.");
@@ -122,7 +122,7 @@ public final class MandateCli {
     static int check(Path root, String id, PrintStream to) {
         PrintStream out = sdlc.util.SafeOut.stream(to);
         Path f = Mandate.file(root, id);
-        String rel = Mandate.DIR + "/" + id + ".json";
+        String rel = Mandate.relativePath(id);
         if (!Files.isRegularFile(f)) return refused(out, rel + " does not exist.");
         String json;
         Mandate m;
@@ -190,7 +190,7 @@ public final class MandateCli {
             } else {
                 String json;
                 try {
-                    json = Mandate.read(root, f, Mandate.DIR + "/" + id + ".json");
+                    json = Mandate.read(root, f, Mandate.relativePath(id));
                 } catch (UsageException e) {
                     json = "";
                 }

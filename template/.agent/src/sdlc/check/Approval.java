@@ -106,7 +106,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         if (!pull.base().equals(g.eventBase())) {
             return alone(State.UNKNOWN, Basis.NONE, "the pull request file names the base branch " + PrReport.code(pull.base()) + ", the event " + PrReport.code(g.eventBase()));
         }
-        String rel = Mandate.DIR + "/" + g.id() + ".json";
+        String rel = Mandate.relativePath(g.id());
         Entry atBase = entry(tip, rel), atHead = entry(head, rel);
         if (atBase != null) {
             if (atBase.file() && atHead != null && atHead.file() && atBase.id().equals(atHead.id())) return alone(State.UNKNOWN, Basis.BASE_TIP, ON_BASE);

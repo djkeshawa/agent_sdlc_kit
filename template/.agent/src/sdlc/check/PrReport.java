@@ -125,26 +125,27 @@ final class PrReport {
             Approval.of(host.pull(), host.reviews(), host.events(), host.commits(), null);
         }
         return Git.withoutReplacements(() -> {
-            String event = eventBase("--pr-report", "the pull request event");
-            Declared id = declared(opt.get("mandate"), Trusted.env.apply(BODY));
-            String ref = Trusted.baseRef(), name = Trusted.shortName(ref);
-            if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + name + " is not in this checkout: fetch it first (git fetch origin " + event + ")");
-            if (!Git.refExists("HEAD^{commit}")) throw new UsageException("this checkout has no commit");
-            Proc mb = Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD");
-            if (!mb.ok() || mb.out().isBlank()) throw new UsageException("this checkout has no commit in common with " + name + " (a shallow clone?): fetch more history");
-            checkOutput(out);
-            write("--pr-report", out, String.join("\n", print(judge(id, ref, name, mb.out().strip(), reports, host))) + "\n");
+            Judged judged = judge(opt.get("mandate"), reports, host, out);
+            write("--pr-report", out, String.join("\n", print(judged)) + "\n");
             return 0;
         });
     }
 
     // Everything the report judges, read in the order the report needs it; it prints nothing, and nothing but git starts.
-    static Judged judge(Declared id, String ref, String name, String base, String folder, Host host) {
-        String tip = rev(ref + "^{commit}"), head = rev("HEAD^{commit}");
+    private static Judged judge(String mandate, String folder, Host host, String out) {
+        String event = eventBase("--pr-report", "the pull request event");
+        Declared id = declared(mandate, Trusted.env.apply(BODY));
+        String ref = Trusted.baseRef(), name = Trusted.shortName(ref);
+        String tip = Change.baseTip(ref, event), head = Git.commitId("HEAD");
+        if (head.isEmpty()) throw new UsageException("this checkout has no commit");
+        String base = Change.mergeBase(ref, true);
+        checkOutput(out);
         Config rules = Trusted.rules(ref), atTip = rules != null ? rules : Config.parse("stack: java-maven\n");
         Ctx.cfg = atTip;
-        Change change = Change.between(base, name, rev("HEAD^{tree}"));
-        Source source = id == null || id.problem() != null ? null : source(ref, change.head, id.id());
+        Proc tree = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", "HEAD^{tree}");
+        if (!tree.ok() || tree.out().isBlank()) throw new UsageException("git rev-parse HEAD^{tree} failed: " + tree.err().strip());
+        Change change = Change.between(base, name, tree.out().strip());
+        Source source = id == null || id.problem() != null ? null : source(ref, change, id.id());
         Map<String, List<String>> steering = steering(change);
         if (source == null || source.problem() != null) {
             return new Judged(name, variable(), tip, head, rules, change, steering, id, source, null, folder, null, null, host, null);
@@ -280,48 +281,37 @@ final class PrReport {
     }
 
     // The mandate at the tip of the base branch, where the plan reads it; the pull request's own copy only where the base branch has none.
-    static Source source(String ref, String head, String id) {
-        String rel = file(id), file = code(rel);
+    static Source source(String ref, Change change, String id) {
+        String rel = Mandate.relativePath(id), file = code(rel);
         Mandate.Loaded base;
+        String untrusted = null;
         try {
             base = atTree(ref, id, rel);
-        } catch (UsageException e) {
-            return new Source(null, List.of(file + " at the tip of the base branch: " + code(e.getMessage())), null, e.getMessage());
-        }
-        if (base != null) {
-            Change.Entry headEntry = Change.entryAt(head, rel);
-            String headBlob = headEntry == null ? null : headEntry.id();
-            List<String> said = new ArrayList<>(List.of("file: " + file + " as it is at the tip of the base branch, blob " + base.blob()));
-            String untrusted = null;
-            if (headBlob == null) {
-                said.add("the pull request does not have this file; the base branch's is used");
-                untrusted = "the mandate " + code(id) + " is not in the pull request, though the base branch has it: the report uses the base branch's";
-            } else if (!headEntry.file()) {
-                said.add("the pull request has " + headEntry.kind() + " here, not a file; the base branch's is used");
-                untrusted = "the pull request's copy of the mandate " + code(id) + " is " + headEntry.kind() + ", not a file: the report uses the base branch's";
-            } else if (!headBlob.equals(base.blob())) {
-                said.add("the pull request has another version of this file (blob " + headBlob + "); the base branch's is used");
-                untrusted = "the pull request's copy of the mandate " + code(id) + " is not the one at the tip of the base branch: the report uses the base branch's";
+            if (base == null) {
+                untrusted = "the mandate " + code(id) + " is not on the base branch: the pull request brings it, or the base branch deleted it, so nobody approved it there";
+                Mandate.Loaded own = atTree(change.head, id, rel);
+                if (own != null) return new Source(own, List.of("file: " + file + " as the pull request has it; the base branch does not have it, blob " + own.blob()), untrusted, null);
+                String none = "is not in this pull request, nor on the base branch";
+                return new Source(null, List.of(file + ": " + code(none)), "the mandate " + code(id)
+                        + " is not on the base branch and not in the pull request, so nobody approved it", none);
             }
-            return new Source(base, said, untrusted, null);
-        }
-        String untrusted = "the mandate " + code(id) + " is not on the base branch: the pull request brings it, or the base branch deleted it, so nobody approved it there";
-        Mandate.Loaded own;
-        try {
-            own = atTree(head, id, rel);
         } catch (UsageException e) {
-            return new Source(null, List.of(file + " as the pull request has it: " + code(e.getMessage())), untrusted, e.getMessage());
+            String where = untrusted == null ? " at the tip of the base branch: " : " as the pull request has it: ";
+            return new Source(null, List.of(file + where + code(e.getMessage())), untrusted, e.getMessage());
         }
-        if (own == null) {
-            String none = "is not in this pull request, nor on the base branch";
-            return new Source(null, List.of(file + ": " + code(none)), "the mandate " + code(id) + " is not on the base branch and not in the pull request, so nobody approved it",
-                    none);
+        Change.Entry headEntry = change.headEntry(rel);
+        List<String> said = new ArrayList<>(List.of("file: " + file + " as it is at the tip of the base branch, blob " + base.blob()));
+        if (headEntry == null) {
+            said.add("the pull request does not have this file; the base branch's is used");
+            untrusted = "the mandate " + code(id) + " is not in the pull request, though the base branch has it: the report uses the base branch's";
+        } else if (!headEntry.file()) {
+            said.add("the pull request has " + headEntry.kind() + " here, not a file; the base branch's is used");
+            untrusted = "the pull request's copy of the mandate " + code(id) + " is " + headEntry.kind() + ", not a file: the report uses the base branch's";
+        } else if (!headEntry.id().equals(base.blob())) {
+            said.add("the pull request has another version of this file (blob " + headEntry.id() + "); the base branch's is used");
+            untrusted = "the pull request's copy of the mandate " + code(id) + " is not the one at the tip of the base branch: the report uses the base branch's";
         }
-        return new Source(own, List.of("file: " + file + " as the pull request has it; the base branch does not have it, blob " + own.blob()), untrusted, null);
-    }
-
-    private static String file(String id) {
-        return Mandate.DIR + "/" + id + ".json";
+        return new Source(base, said, untrusted, null);
     }
 
     private static List<Line> lines(Mandate m, Change change, Reports r) {
@@ -858,12 +848,6 @@ final class PrReport {
             if (s != null && !s.isBlank()) return v;
         }
         return "";
-    }
-
-    static String rev(String ref) {
-        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref);
-        if (!p.ok() || p.out().isBlank()) throw new UsageException("git rev-parse " + ref + " failed: " + p.err().strip());
-        return p.out().strip();
     }
 
     // The path was checked for links inside the checkout before; the file itself is opened without following one. Between the check and the

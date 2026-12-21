@@ -22,7 +22,7 @@ final class MandateDraft {
 
     static int draft(Path root, String id, PrintStream to) throws IOException {
         PrintStream out = sdlc.util.SafeOut.stream(to);
-        String rel = Mandate.DIR + "/" + id + ".json";
+        String rel = Mandate.relativePath(id);
         Path file = Mandate.file(root, id);
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
             out.println(rel + " does not exist.");
