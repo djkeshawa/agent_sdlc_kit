@@ -1,18 +1,12 @@
 package sdlc.workflow;
 
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.Map;
-import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 
 public final class Feature {
-    private static final Pattern PREFIX = Pattern.compile("^\\[([a-z0-9][a-z0-9._-]*)\\]");
-
     private final Workflow w;
 
     Feature(Workflow w) {
@@ -29,20 +23,19 @@ public final class Feature {
         w.console.out("Merge order: " + (s.order.isEmpty() ? "(none given)" : String.join(" -> ", s.order)));
         Map<String, IssueTracker.Issue> stories = new LinkedHashMap<>();
         for (IssueTracker.Issue i : w.issues.children(epic)) {
-            Matcher m = PREFIX.matcher(i.summary());
-            if (m.find()) stories.put(m.group(1), i);
+            String id = Children.tagId(Stories.PREFIX, i.summary());
+            if (id != null) stories.put(id, i);
         }
-        Set<String> names = new LinkedHashSet<>(s.order);
-        names.addAll(s.components.keySet());
+        var names = s.componentNames();
         int ready = 0;
         w.console.out(String.format("%n%-22s %-10s %-12s %-44s %s", "Component", "Story", "Jira", "LLD", "Slice"));
         for (String name : names) {
             IssueTracker.Issue story = stories.get(name);
+            String lld = "no LLD yet", slice = s.sliceHash(name);
             if (story == null) {
-                w.console.out(String.format("%-22s %-10s %-12s %-44s %s", name, "-", "-", "no story yet (stories create " + epic + ")", s.sliceHash(name)));
+                w.console.out(String.format("%-22s %-10s %-12s %-44s %s", name, "-", "-", "no story yet (stories create " + epic + ")", slice));
                 continue;
             }
-            String lld = "no LLD yet", slice = s.sliceHash(name);
             for (Docs.Doc doc : w.docs.find(story.key())) {
                 if (!doc.type().equals("lld") || !doc.key().equals(story.key())) continue;
                 Approvals.Result r = w.approvals.checkDoc(doc, "lld");

@@ -179,13 +179,13 @@ public final class Docs {
             return "- Solution design " + p.title() + " v" + p.version() + " (" + approval + "): this repository's component '" + self
                     + "' is NOT in it. Its components: " + s.components.keySet() + ". Ask the architect before designing anything here.\n";
         }
-        String hash = s.sliceHash(self);
+        String slice = s.slice(self), hash = Solution.hashSlice(slice);
         Path f = dir.resolve("solution-slice.md");
         Store.writeText(f, "<!-- solution-slice " + hash + " | " + p.title() + " v" + p.version() + " | " + p.url() + " | " + approval + " -->\n"
                 + "# Solution slice for " + self + "\n\nYour component's part of the approved solution design. Design only this. "
                 + "Your LLD's `# sdlc-tasks` block must carry:\n\n```yaml\nlane: cross-component\nsolutionSlice: " + hash + "\n```\n\n"
                 + "Contracts: add or remove only what `provides` lists. Anything else needs a solution change request "
-                + "(.sdlc/" + key + "/inbox/scr-1.md) and a new solution version.\n\n```yaml\n" + s.slice(self) + "```\n");
+                + "(.sdlc/" + key + "/inbox/scr-1.md) and a new solution version.\n\n```yaml\n" + slice + "```\n");
         return "- Solution slice for " + self + " (from " + p.title() + " v" + p.version() + ", " + approval + "), hash " + hash + " -> `" + Ctx.rel(f) + "`\n";
     }
 

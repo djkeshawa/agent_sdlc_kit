@@ -2,10 +2,8 @@ package sdlc.workflow;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,7 +39,7 @@ public final class Tasks {
     }
 
     public static List<Map<String, Object>> parseStorage(String storage) {
-        return tasks(blockStorage(storage));
+        return new ArrayList<>(tasksById(blockStorage(storage)).values());
     }
 
     static Map<String, Object> blockStorage(String storage) {
@@ -50,19 +48,18 @@ public final class Tasks {
     }
 
     public static List<Map<String, Object>> fromYaml(String yaml) {
-        return tasks(Json.map(Yaml.parse(yaml)));
+        return new ArrayList<>(tasksById(Json.map(Yaml.parse(yaml))).values());
     }
 
-    private static List<Map<String, Object>> tasks(Map<String, Object> block) {
+    private static Map<String, Map<String, Object>> tasksById(Map<String, Object> block) {
         Object list = block.get("tasks");
         if (!(list instanceof List<?> l) || l.isEmpty()) throw new UsageException("'# sdlc-tasks' block needs a non-empty 'tasks:' list");
-        List<Map<String, Object>> out = new ArrayList<>();
-        Set<String> ids = new LinkedHashSet<>();
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
         for (Object o : l) {
             if (!(o instanceof Map<?, ?>)) throw new UsageException("each task must be a mapping with id, title, scope");
             Map<String, Object> task = Json.obj(o);
             String id = Work.str(task.get("id"));
-            if (id.isBlank() || !ids.add(id)) throw new UsageException("every task needs a unique id (T1, T2 ...): " + task);
+            if (id.isBlank() || out.putIfAbsent(id, task) != null) throw new UsageException("every task needs a unique id (T1, T2 ...): " + task);
             if (Work.str(task.get("title")).isBlank()) throw new UsageException(id + ": title is missing");
             List<String> scope = Work.strings(task.get("scope"));
             if (scope.isEmpty()) throw new UsageException(id + ": scope (allowed paths) is missing");
@@ -74,7 +71,6 @@ public final class Tasks {
             }
             task.put("acceptance", lines(task.get("acceptance")));
             if (Work.strings(task.get("acceptance")).isEmpty()) throw new UsageException(id + ": acceptance criteria are missing");
-            out.add(task);
         }
         return out;
     }
@@ -134,11 +130,11 @@ public final class Tasks {
         if (lld == null) throw new UsageException("no LLD found for " + story);
         Wiki.Page page = w.wiki.page(lld.id());
         Map<String, Object> block = blockStorage(page.storage());
-        List<Map<String, Object>> tasks = tasks(block);
+        var tasks = tasksById(block);
         if (route.onePage() && tasks.size() != 1) return w.console.fail("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
         String lane = "";
         if (Lanes.enabled()) {
-            List<List<String>> scopes = tasks.stream().map(t -> Work.strings(t.get("scope"))).toList();
+            List<List<String>> scopes = tasks.values().stream().map(t -> Work.strings(t.get("scope"))).toList();
             List<String> problems = Lanes.problems(w, story, block, scopes);
             if (!problems.isEmpty()) return w.console.fail("Tasks NOT created: the LLD does not fit its lane:\n- " + String.join("\n- ", problems));
             String declared = Work.str(block.getOrDefault("lane", "patch")).strip();
@@ -155,24 +151,23 @@ public final class Tasks {
         Children.Result children = null;
         if (Ctx.cfg.bool("delivery.createSubtasks", true)) {
             // Keep the first Jira key recorded for each id, skipping local keys (STORY/T1).
-            Map<String, String> recorded = new LinkedHashMap<>();
+            Map<String, String> plan = new LinkedHashMap<>();
+            for (String id : tasks.keySet()) plan.put(id, null);
             Work.tasks(state).forEach((key, task) -> {
-                if (Work.isKey(key) && Json.map(task).get("id") instanceof String id) recorded.putIfAbsent(id, key);
+                if (Work.isKey(key) && Json.map(task).get("id") instanceof String id && plan.containsKey(id)) plan.putIfAbsent(id, key);
             });
-            List<Children.Plan> plans = new ArrayList<>();
-            for (Map<String, Object> t : tasks) {
-                String id = Work.str(t.get("id"));
-                plans.add(new Children.Plan(id, "[" + id + "] " + t.get("title"), description(t, page), recorded.getOrDefault(id, "")));
-            }
-            children = Children.ensure(w, story, TAG, plans, state, anyway, p -> {
-                String key = w.issues.createSubtask(story, p.summary(), p.description());
-                w.console.out("Created " + key + " " + p.summary());
+            children = Children.ensure(w, story, TAG, plan, state, anyway, id -> {
+                var t = tasks.get(id);
+                String summary = "[" + id + "] " + t.get("title");
+                String key = w.issues.createSubtask(story, summary, description(t, page));
+                w.console.out("Created " + key + " " + summary);
                 return key;
             });
             if (children == null) return 1;
         }
-        for (Map<String, Object> t : tasks) {
-            String id = Work.str(t.get("id"));
+        for (var entry : tasks.entrySet()) {
+            String id = entry.getKey();
+            var t = entry.getValue();
             String key = children == null ? story + "/" + id : children.keys().get(id);
             if (children == null || !children.created().contains(id)) w.console.out("Exists  " + key + " [" + id + "] " + t.get("title"));
             Map<String, Object> ts = Work.taskState(state, key);
