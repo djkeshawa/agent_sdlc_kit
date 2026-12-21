@@ -5376,7 +5376,15 @@ final class CheckTests {
             }
 
             write(r, "lib/tests/util.t", "uses: needs fixed\n");
-            String across = both("a test of the change in another module")[0];
+            List<List<String>> diffs = new java.util.ArrayList<>();
+            Proc.watch(cmd -> { if (cmd.contains("diff") && cmd.contains("--raw")) diffs.add(cmd); });
+            String across;
+            try {
+                across = both("a test of the change in another module")[0];
+            } finally {
+                Proc.watch(null);
+            }
+            check("lines reuses each check's snapshot for file modes and blob ids", diffs.size() == 2);
             check("lines: a test file of the change in another module than the changed lines: the module is measured with its own tests, and Not checked says the other's are not",
                     across.contains(LINES_SAID + "  JaCoCo recorded a run of 2 of the 3 changed lines it lists, in 2 files\n")
                     && notChecked(across).contains("  - " + sdlc.check.Check.LINES_NOT_CHECKED + "\n") && notChecked(across).contains("  - the changed lines of Java files in the Maven module svc: "

@@ -449,7 +449,14 @@ final class OnePageTests {
 
             // The test that proves the fix must be there, unchanged, at the gate: verify's fingerprint leaves out folders such as build/.
             write(r, "checks/build/proof.t", "fixed: needs FIX\n");
-            said = verify(r);
+            List<List<String>> lookups = new java.util.ArrayList<>();
+            sdlc.util.Proc.watch(cmd -> { if (cmd.contains("rev-parse") && cmd.get(cmd.size() - 1).endsWith(":checks/build/proof.t")) lookups.add(cmd); });
+            try {
+                said = verify(r);
+            } finally {
+                sdlc.util.Proc.watch(null);
+            }
+            check("proof reuses the changed test's blob id from the measured tree", lookups.isEmpty());
             check("proof: verify keeps the test files that prove the fix, with a hash of each", said.contains("1 fail before the change and pass after it")
                     && proofMap().get("proofFiles") instanceof Map<?, ?> kept && kept.keySet().equals(java.util.Set.of("checks/build/proof.t"))
                     && Verify.proof("PROJ-41").refusal() == null && Verify.proof("PROJ-41").warning() == null);

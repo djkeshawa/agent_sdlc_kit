@@ -293,12 +293,11 @@ public final class Lines {
     // The changed files that are, after the runs in the copy, still the change's own text: its blob, byte for byte, or with a CR before each LF
     // (git's line-end setting). A build step that rewrote one (a formatter that sorts imports, say) can move its lines away from git's numbers.
     private static List<String> asChanged(Change change, Path checkout, String module, List<String> files, Outcome o) {
-        Map<String, String[]> blobs = blobs(change);
         List<String> keep = new ArrayList<>(), links = new ArrayList<>(), other = new ArrayList<>();
         for (String f : files) {
-            String[] b = blobs.get(f);
-            if (b != null && b[0].equals("120000")) links.add(f);
-            else if (b != null && b[0].startsWith("100") && sameText(checkout.resolve(f), b[1])) keep.add(f);
+            Change.Blob b = change.blobs.get(f);
+            if (b != null && b.mode().equals("120000")) links.add(f);
+            else if (b != null && b.mode().startsWith("100") && sameText(checkout.resolve(f), b.id())) keep.add(f);
             else other.add(f);
         }
         if (!links.isEmpty()) {
@@ -314,40 +313,26 @@ public final class Lines {
         return keep;
     }
 
-    // Each Java file under src/main/java on the side after the change: its mode and blob id, from git's own diff.
-    private static Map<String, String[]> blobs(Change change) {
-        Proc p = Proc.runWithEnv(Ctx.root, DIFF_ENV, null, 120, "git", "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", change.base, change.head, "--",
-                ":(glob)**/" + MAIN + "**/*.java");
-        if (p.code() == Proc.TOO_MUCH_OUTPUT) throw new IllegalStateException("the list of changed Java files is too large to read (" + p.err().strip() + ")");
-        if (!p.ok()) throw new IllegalStateException("git diff failed: " + p.err().strip());
-        Map<String, String[]> out = new java.util.HashMap<>();
-        String[] parts = p.out().split("\0");
-        for (int i = 0; i + 1 < parts.length; i += 2) {
-            String[] meta = parts[i].split(" ");
-            if (meta.length >= 4) out.put(parts[i + 1], new String[] {meta[1], meta[3]});
-        }
-        return out;
-    }
-
     private static boolean sameText(Path file, String blob) {
         try {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > Proc.MAX_OUTPUT) return false;
             byte[] b = Files.readAllBytes(file);
-            if (blobId(b, blob.length()).equals(blob)) return true;
-            java.io.ByteArrayOutputStream lf = new java.io.ByteArrayOutputStream(b.length);
-            for (int i = 0; i < b.length; i++) if (b[i] != '\r' || i + 1 == b.length || b[i + 1] != '\n') lf.write(b[i]);
-            return lf.size() != b.length && blobId(lf.toByteArray(), blob.length()).equals(blob);
+            if (blobId(b, b.length, blob.length()).equals(blob)) return true;
+            int n = 0;
+            for (int i = 0; i < b.length; i++) if (b[i] != '\r' || i + 1 == b.length || b[i + 1] != '\n') b[n++] = b[i];
+            return n != b.length && blobId(b, n, blob.length()).equals(blob);
         } catch (IOException | RuntimeException e) {
             return false;
         }
     }
 
     // git's id of a blob: SHA-1 (40 hex digits) or SHA-256 (64) of "blob <size>\0" and the bytes.
-    static String blobId(byte[] bytes, int digits) {
+    private static String blobId(byte[] bytes, int length, int digits) {
         try {
             java.security.MessageDigest md = java.security.MessageDigest.getInstance(digits == 64 ? "SHA-256" : "SHA-1");
-            md.update(("blob " + bytes.length + "\0").getBytes(StandardCharsets.US_ASCII));
-            return java.util.HexFormat.of().formatHex(md.digest(bytes));
+            md.update(("blob " + length + "\0").getBytes(StandardCharsets.US_ASCII));
+            md.update(bytes, 0, length);
+            return java.util.HexFormat.of().formatHex(md.digest());
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

@@ -94,4 +94,5 @@
 # Then 1 for batching the files that Vitest imports and names as projects.
 # Then 1 for restoring Git replacement settings after a report failure.
 # Then 1 for Jira's subtask and child issue fields.
-5656
+# Then 2 for reusing the raw diff in proof and coverage.
+5658

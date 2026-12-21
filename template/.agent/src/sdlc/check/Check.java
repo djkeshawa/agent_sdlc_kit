@@ -347,7 +347,7 @@ public final class Check {
         out.put("base", change.baseName);
         out.put("failBefore", w.count(Kind.SENSITIVE) + w.count(Kind.SENSITIVE_BY_ERROR) + w.count(Kind.SENSITIVE_ELSEWHERE));
         Map<String, String> files = new java.util.TreeMap<>();
-        for (Verdict v : w.verdicts()) if (FAIL_BEFORE.contains(v.kind())) files.computeIfAbsent(v.file(), f -> blob(change.head, f));
+        for (Verdict v : w.verdicts()) if (FAIL_BEFORE.contains(v.kind())) files.computeIfAbsent(v.file(), change::blobId);
         out.put("proofFiles", files);
         out.put("passBoth", w.count(Kind.PASSES_ON_BOTH));
         out.put("passBothOld", w.count(Kind.EXISTING_PASSES_ON_BOTH));
@@ -358,13 +358,6 @@ public final class Check {
                 .map(v -> v.file() + ": " + v.bare()).findFirst().orElse(""));
         out.put("noRunner", List.copyOf(w.unsupported()));
         return out;
-    }
-
-    // The id git gives a file of the measured tree: what `git hash-object` gives that file in the checkout while it is unchanged.
-    private static String blob(String tree, String path) {
-        sdlc.util.Proc p = sdlc.util.Proc.run(sdlc.core.Ctx.root, "git", "rev-parse", "-q", "--verify", tree + ":" + path);
-        if (!p.ok() || p.out().isBlank()) throw new UsageException("cannot read " + path + " as verify measured it (git rev-parse): " + p.err().strip());
-        return p.out().strip();
     }
 
     public static void order(int how) {

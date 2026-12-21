@@ -24,6 +24,8 @@ public final class Change {
     }
 
     public record File(String status, String path) {}
+    record Blob(String mode, String id) {}
+    final Map<String, Blob> blobs;
 
     public final String base;
     public final String baseName;
@@ -84,6 +86,7 @@ public final class Change {
         this.baseName = baseName;
         this.head = head;
         List<File> files = new ArrayList<>();
+        Map<String, Blob> blobs = new HashMap<>();
         Set<String> submodules = new HashSet<>(), modeOnly = new HashSet<>();
         Proc diff = Proc.run(Ctx.root, "git", "diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", base, head);
         if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
@@ -92,10 +95,12 @@ public final class Change {
             String[] meta = parts[i].split(" ");
             String status = meta[meta.length - 1].substring(0, 1), path = parts[i + 1];
             files.add(new File(status, path));
+            if (!status.equals("D")) blobs.put(path, new Blob(meta[1], meta[3]));
             if (status.equals("M") && meta[2].equals(meta[3])) modeOnly.add(path);
             if (meta[0].equals(":160000") || meta[1].equals("160000")) submodules.add(path);
         }
         this.files = List.copyOf(files);
+        this.blobs = java.util.Collections.unmodifiableMap(blobs);
         this.submodules = Set.copyOf(submodules);
         this.modeOnly = Set.copyOf(modeOnly);
     }
@@ -248,6 +253,15 @@ public final class Change {
     // A special pathspec, a name decoded with replacement or a submodule needs the original Git query.
     boolean batchable(String path) {
         return !path.startsWith(":") && path.indexOf('\uFFFD') < 0 && !submodules.contains(path);
+    }
+
+    // Changed files already have the id from the measured tree. Inherited tests may be outside the diff.
+    String blobId(String path) {
+        Blob b = blobs.get(path);
+        if (b != null && batchable(path)) return b.id();
+        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "-q", "--verify", head + ":" + path);
+        if (!p.ok() || p.out().isBlank()) throw new UsageException("cannot read " + path + " as verify measured it (git rev-parse): " + p.err().strip());
+        return p.out().strip();
     }
 
     public static java.util.function.Consumer<String> wholeRead = path -> {};
