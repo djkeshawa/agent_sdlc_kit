@@ -563,6 +563,8 @@ final class JavaGuardTests {
         expect("an array of plain words that names a credential file", shell("files=(docs/a.md .agent/local.env); cat \"${files[@]}\""), Decision.Kind.DENY);
         expect("an array of plain words that is a command", shell("c=(rm -rf /); \"${c[@]}\""), Decision.Kind.DENY);
         expect("a credential file added to an array", shell("a=(docs/a.md); a+=(.agent/local.env); cat \"${a[@]}\""), Decision.Kind.DENY);
+        expect("an appended element with a zero-padded index", shell("t=(docs/a.md docs/b.md); t+=(AGENTS.md); echo x >> \"${t[002]}\""), Decision.Kind.DENY);
+        expect("the last element of a long list", shell("t=(" + "docs/a.md ".repeat(999) + "AGENTS.md); echo x >> \"${t[999]}\""), Decision.Kind.DENY);
         expect("a write below the root git names", shell("ROOT=$(git rev-parse --show-toplevel); echo x >> \"$ROOT/docs/a.md\""), Decision.Kind.ALLOW);
         expect("a guardrail file below the root git names", shell("ROOT=$(git rev-parse --show-toplevel); echo x > \"$ROOT/AGENTS.md\""), Decision.Kind.DENY);
         expect("a copy into the folder pwd names", shell("D=$(pwd); cp /tmp/x/AGENTS.md \"$D/\""), Decision.Kind.DENY);

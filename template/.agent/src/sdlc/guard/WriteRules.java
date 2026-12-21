@@ -40,12 +40,13 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     // blind: the folders a copy puts files into whose names the guard cannot see.
     record Written(List<String> targets, List<String> made, List<String[]> inFolder, List<String> edited, List<String> blind) {}
 
+    static boolean redirect(String word) {
+        return word.endsWith(">") && REDIRECT.matcher(word).matches();
+    }
+
     static List<String> redirects(List<String> words, int first) {
         List<String> targets = new ArrayList<>();
-        for (int i = first; i + 1 < words.size(); i++) {
-            String word = words.get(i);
-            if (word.endsWith(">") && REDIRECT.matcher(word).matches()) targets.add(words.get(i + 1));
-        }
+        for (int i = first; i + 1 < words.size(); i++) if (redirect(words.get(i))) targets.add(words.get(i + 1));
         return targets;
     }
 
@@ -308,7 +309,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         List<String> out = new ArrayList<>();
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
-            if (a.endsWith(">") && REDIRECT.matcher(a).matches()) i++;
+            if (redirect(a)) i++;
             else if (!a.startsWith("-") && !inputFiles.contains(a)) out.add(a);
         }
         return out;
