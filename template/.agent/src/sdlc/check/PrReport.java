@@ -86,9 +86,6 @@ final class PrReport {
     // The mandate this report uses, and where it comes from. untrusted: why the mandate makes the report not trustworthy, or null.
     record Source(Mandate.Loaded read, List<String> said, String untrusted, String problem) {}
 
-    // The obligations as the report states them, and the state of obligation 2 (build files and test configuration) as git gave it.
-    record Evidence(List<Line> lines, State build) {}
-
     // The files the CI fetched from the code host (--pull, --reviews, --events, --commits), each null where it is not given.
     record Host(Path pull, Path reviews, Path events, Path commits) {
         boolean given() {
@@ -101,7 +98,7 @@ final class PrReport {
     // read; outside, reports, evidence and rule are null where no mandate could be read, and reports where --reports (folder) is not given.
     // rule: what the approval rule says of the host's files, not run where none is given; the report acts on approval() only.
     record Judged(String name, String variable, String tip, String head, Config rules, Change change, Map<String, List<String>> steering, Declared id,
-            Source source, List<String> outside, String folder, Reports reports, Evidence evidence, Host host, Approval.Outcome rule) {
+            Source source, List<String> outside, String folder, Reports reports, List<Line> evidence, Host host, Approval.Outcome rule) {
         boolean untrusted() {
             return !steering.isEmpty() || source != null && source.untrusted() != null;
         }
@@ -155,7 +152,7 @@ final class PrReport {
         Mandate m = source.read().mandate();
         List<String> outside = MandateVerdict.outside(m, change);
         Reports r = folder == null ? null : reports(Path.of(folder));
-        Evidence evidence = lines(m, change, r);
+        List<Line> evidence = lines(m, change, r);
         Approval.Outcome rule = Approval.of(host.pull(), host.reviews(), host.events(), host.commits(), ground(ref, head, id.id(), m, atTip));
         return new Judged(name, variable(), tip, head, rules, change, steering, id, source, outside, folder, r, evidence, host, rule);
     }
@@ -237,7 +234,7 @@ final class PrReport {
         }
         md.add("### Evidence");
         md.add("");
-        List<Line> lines = j.evidence().lines();
+        List<Line> lines = j.evidence();
         for (Line l : lines) {
             md.add("- **" + l.state().word + "** " + l.what() + "." + (l.independent() ? " Read from git." : l.state() == State.NOT_RUN ? "" : " " + CANDIDATE));
             for (String d : l.details()) md.add("  - " + d);
@@ -327,7 +324,7 @@ final class PrReport {
         return Mandate.DIR + "/" + id + ".json";
     }
 
-    private static Evidence lines(Mandate m, Change change, Reports r) {
+    private static List<Line> lines(Mandate m, Change change, Reports r) {
         Set<String> tests = r == null ? Set.of() : MandateVerdict.tests(m);
         MandateVerdict.Inspection inspection = MandateVerdict.inspect(m, change, tests);
         MandateVerdict.FromGit git = inspection.verdict();
@@ -345,7 +342,7 @@ final class PrReport {
         }
         lines.add(new Line(State.NOT_RUN, MandateVerdict.WITNESS, false,
                 List.of("it needs runs of the change's own tests before the change and after it, and this report runs nothing")));
-        return new Evidence(lines, git.build().state());
+        return lines;
     }
 
     private static Line scenarios(Mandate m, Reports r, Map<String, TestRun> runs) {

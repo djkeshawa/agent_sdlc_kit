@@ -45,11 +45,6 @@ final class HostFiles {
     // state: what the review was, as the event says it in lower case; commit: the push that dismissed it, or null; actor: null where the host names none.
     record Dismissal(long review, String state, String commit, String actor) {}
 
-    // account: the host's account id, or null where the host attributes the identity to no account.
-    record Identity(String email, Long account, String login) {}
-
-    record Commit(String oid, List<Identity> identities) {}
-
     // A file's value, or why it cannot be read, said for the report.
     record Read<T>(T value, String problem) {}
 
@@ -117,10 +112,10 @@ final class HostFiles {
         });
     }
 
-    static Read<Map<String, Commit>> commits(Path file) {
+    static Read<Map<String, List<Long>>> commits(Path file) {
         return read(file, "the commits file", root -> {
             if (!(root instanceof List<?> list)) throw new IllegalArgumentException("the file is not an array of commits");
-            Map<String, Commit> out = new LinkedHashMap<>();
+            Map<String, List<Long>> out = new LinkedHashMap<>();
             for (int i = 0; i < list.size(); i++) {
                 String at = "commit " + (i + 1);
                 Map<String, Object> o = object(list.get(i), at);
@@ -130,23 +125,19 @@ final class HostFiles {
                 if (!(authors.get("nodes") instanceof List<?> nodes)) throw new IllegalArgumentException(at + ": authors.nodes is not an array");
                 long count = whole0(authors.get("totalCount"), at + ": authors.totalCount");
                 if (count != nodes.size()) throw new IllegalArgumentException(at + ": the file lists " + nodes.size() + " of its " + count + " authors");
-                List<Identity> who = new ArrayList<>();
+                List<Long> who = new ArrayList<>(nodes.size() + 1);
                 for (Object n : nodes) who.add(actor(n, at + ": an author"));
                 who.add(actor(o.get("committer"), at + ": committer"));
-                if (out.put(oid, new Commit(oid, who)) != null) throw new IllegalArgumentException("the commit " + oid + " appears twice");
+                if (out.put(oid, who) != null) throw new IllegalArgumentException("the commit " + oid + " appears twice");
             }
             return out;
         });
     }
 
-    private interface Parse<T> {
-        T of(Object root);
-    }
-
-    private static <T> Read<T> read(Path file, String what, Parse<T> parse) {
-        String why = "";
+    private static <T> Read<T> read(Path file, String what, java.util.function.Function<Object, T> parse) {
+        String why;
         try {
-            return new Read<>(parse.of(json(file)), null);
+            return new Read<>(parse.apply(json(file)), null);
         } catch (java.nio.file.AccessDeniedException e) {
             why = "this run may not open it";
         } catch (IOException e) {
@@ -201,13 +192,16 @@ final class HostFiles {
         return new Account(whole(o.get("id"), what + ".id"), text(o.get("login"), what + ".login"), text(o.get("type"), what + ".type"));
     }
 
-    private static Identity actor(Object v, String what) {
+    // Validate the entire identity, but keep only the host account id used for attribution. Null means no account.
+    private static Long actor(Object v, String what) {
         Map<String, Object> o = object(v, what);
         if (!o.containsKey("user")) throw new IllegalArgumentException(what + ": user is missing");
-        String email = o.get("email") == null ? null : text(o.get("email"), what + ".email");
-        if (o.get("user") == null) return new Identity(email, null, null);
+        if (o.get("email") != null) text(o.get("email"), what + ".email");
+        if (o.get("user") == null) return null;
         Map<String, Object> user = object(o.get("user"), what + ".user");
-        return new Identity(email, whole(user.get("databaseId"), what + ".user.databaseId"), text(user.get("login"), what + ".user.login"));
+        long id = whole(user.get("databaseId"), what + ".user.databaseId");
+        text(user.get("login"), what + ".user.login");
+        return id;
     }
 
     private static Map<String, Object> object(Object v, String what) {

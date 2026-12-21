@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
-import sdlc.check.HostFiles.Commit;
 import sdlc.check.HostFiles.Dismissal;
 import sdlc.check.HostFiles.Pull;
 import sdlc.check.HostFiles.Review;
@@ -79,7 +78,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         HostFiles.Read<Pull> p = HostFiles.pull(pull);
         HostFiles.Read<List<Review>> r = HostFiles.reviews(reviews);
         HostFiles.Read<Map<Long, Dismissal>> e = events == null ? new HostFiles.Read<>(null, null) : HostFiles.events(events);
-        HostFiles.Read<Map<String, Commit>> c = commits == null ? new HostFiles.Read<>(null, null) : HostFiles.commits(commits);
+        HostFiles.Read<Map<String, List<Long>>> c = commits == null ? new HostFiles.Read<>(null, null) : HostFiles.commits(commits);
         for (String problem : new String[] {p.problem(), r.problem(), e.problem(), c.problem()}) {
             if (problem != null) return alone(State.UNKNOWN, Basis.NONE, problem);
         }
@@ -91,7 +90,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     }
 
     // events and commits: null where the file was not given.
-    static Outcome judge(Pull pull, List<Review> reviews, Map<Long, Dismissal> events, Map<String, Commit> commits, Ground g) {
+    static Outcome judge(Pull pull, List<Review> reviews, Map<Long, Dismissal> events, Map<String, List<Long>> commits, Ground g) {
         for (Review r : reviews) {
             if (!r.pullUrl().equals(pull.url())) {
                 return alone(State.UNKNOWN, Basis.NONE, "the review file holds review " + r.id() + " of another pull request (" + PrReport.code(r.pullUrl()) + "), not of "
@@ -281,7 +280,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         }
 
         // An approval, live or dismissed by a push: whether the reviewer's latest review lets it count, then rows 7 to 17 of the table.
-        Why approval(Review r, Map<Long, Review> latest, Map<Long, Dismissal> events, Map<String, Commit> commits, Pull pull) {
+        Why approval(Review r, Map<Long, Review> latest, Map<Long, Dismissal> events, Map<String, List<Long>> commits, Pull pull) {
             Dismissal pushed = r.state().equals("DISMISSED") ? events.get(r.id()) : null;
             String note = pushed == null ? "" : "; it was dismissed by the host when commit " + Git.shortId(pushed.commit()) + " was pushed, and the host keeps the record";
             String bot = bot(r, g.bots());
@@ -416,15 +415,16 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     }
 
     // Rows 15 and 16: a commit of the work the host attributes to the reviewer, then one the commits file does not have.
-    private static Why author(Review r, Work work, Map<String, Commit> commits) {
+    private static Why author(Review r, Work work, Map<String, List<Long>> commits) {
         if (work.problem() != null) return doubt(work.problem());
         if (work.commits().isEmpty()) return null;
         if (commits == null) return doubt("no commits file was given (--commits), so whether the host attributes a commit of the work to the reviewer is not known");
         List<String> missing = new ArrayList<>();
+        Long reviewer = r.user().id();
         for (String c : work.commits()) {
-            Commit at = commits.get(c);
+            List<Long> at = commits.get(c);
             if (at == null) missing.add(c);
-            else if (at.identities().stream().anyMatch(i -> i.account() != null && i.account() == r.user().id())) {
+            else if (at.contains(reviewer)) {
                 return no(PrReport.code(r.user().login()) + " is an author or the committer of commit " + Git.shortId(c) + " of the work, as the host attributes it");
             }
         }
