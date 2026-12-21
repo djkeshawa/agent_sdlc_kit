@@ -70,12 +70,20 @@ public final class Json {
     }
 
     public static Object at(Object root, String path) {
-        Object cur = root;
-        for (String part : path.split("\\.")) {
-            if (!(cur instanceof Map<?, ?> m)) return null;
-            cur = m.get(part);
+        int dot = path.indexOf('.');
+        if (dot < 0) return root instanceof Map<?, ?> m ? m.get(path) : null;
+        // Like split on a dot: keep internal empty names and ignore trailing separators.
+        int end = path.length();
+        while (end > 0 && path.charAt(end - 1) == '.') end--;
+        int start = 0;
+        while (start < end) {
+            if (!(root instanceof Map<?, ?> m)) return null;
+            if (dot < 0) return m.get(path.substring(start));
+            root = m.get(path.substring(start, dot));
+            start = dot + 1;
+            dot = path.indexOf('.', start);
         }
-        return cur;
+        return root;
     }
 
     public static String str(Object root, String path) {

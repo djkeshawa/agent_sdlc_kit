@@ -4,7 +4,6 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,6 +21,7 @@ import sdlc.util.Proc;
 
 public final class Ci {
     private static final Pattern ERROR_LINE = Pattern.compile("(?i)(\\[ERROR\\]|BUILD FAILURE|FAILED|Tests run:.*(Failures: [1-9]|Errors: [1-9])|^ERROR:|npm ERR!|error TS\\d+|Error:|✕|● |FAIL |Exception|COMPILATION ERROR|Quality Gate|exit code [1-9])");
+    private static final Pattern FIRST_ERROR = Pattern.compile("(?i).*(\\[ERROR\\]|\\bERROR\\b|\\bFAILED\\b|BUILD FAILURE|COMPILATION ERROR).*");
     private static final Pattern STAGE = Pattern.compile("\\[Pipeline\\] \\{ \\((.+?)\\)");
 
     private Ci() {}
@@ -167,13 +167,10 @@ public final class Ci {
         String user = Ctx.secret("JENKINS_USER", "");
         String token = Ctx.secret("JENKINS_TOKEN", "");
         String url = buildUrl(c.link());
-        if (!trustedJenkins(url)) {
-            sb.append("(Not reading this log: ").append(Http.host(url)).append(" is not ci.jenkins.url in .agent/sdlc.yml, so the Jenkins token is not sent there. Open: ").append(url).append("console)\n");
-            mistakes.add(new String[] {"ci", "jenkins", c.name(), c.name() + " failed"});
-            return;
-        }
-        if (token.isBlank()) {
-            sb.append("(Set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read the log here. Open: ").append(url).append("console)\n");
+        boolean trusted = trustedJenkins(url);
+        if (!trusted || token.isBlank()) {
+            if (!trusted) sb.append("(Not reading this log: ").append(Http.host(url)).append(" is not ci.jenkins.url in .agent/sdlc.yml, so the Jenkins token is not sent there. Open: ").append(url).append("console)\n");
+            else sb.append("(Set JENKINS_USER and JENKINS_TOKEN in .agent/local.env to read the log here. Open: ").append(url).append("console)\n");
             mistakes.add(new String[] {"ci", "jenkins", c.name(), c.name() + " failed"});
             return;
         }
@@ -202,12 +199,14 @@ public final class Ci {
             String failingStage = "";
             List<String> errors = new ArrayList<>();
             List<String> lines = java.util.Arrays.asList(log.split("\n"));
+            Matcher st = STAGE.matcher(""), error = ERROR_LINE.matcher("");
             for (String line : lines) {
-                Matcher st = STAGE.matcher(line);
-                if (st.find()) stage = st.group(1);
-                if (ERROR_LINE.matcher(line).find() && !line.contains("[Pipeline]")) {
+                if (line.contains("[Pipeline]")) {
+                    if (st.reset(line).find()) stage = st.group(1);
+                } else if (error.reset(line).find()) {
                     if (failingStage.isEmpty()) failingStage = stage;
                     if (errors.size() < 60) errors.add(line.length() > 300 ? line.substring(0, 300) : line);
+                    if (errors.size() == 60 && !failingStage.isEmpty()) break;
                 }
             }
             if (!failingStage.isEmpty()) sb.append("\nFirst failing stage: **").append(failingStage).append("**\n");
@@ -221,15 +220,17 @@ public final class Ci {
     }
 
     public static String firstError(List<String> lines) {
-        for (String l : lines) if (l.matches("(?i).*(\\[ERROR\\]|\\bERROR\\b|\\bFAILED\\b|BUILD FAILURE|COMPILATION ERROR).*")) return l;
+        Matcher error = FIRST_ERROR.matcher("");
+        for (String line : lines) if (error.reset(line).matches()) return line;
         return lines.get(0);
     }
 
     public static String measureValue(Object m) {
-        if (!Json.str(m, "period.value").isBlank()) return Json.str(m, "period.value");
+        String period = Json.str(m, "period.value");
+        if (!period.isBlank()) return period;
         List<Object> periods = Json.list(Json.at(m, "periods"));
-        if (!periods.isEmpty() && !Json.str(periods.get(0), "value").isBlank()) return Json.str(periods.get(0), "value");
-        return Json.str(m, "value");
+        if (!periods.isEmpty()) period = Json.str(periods.get(0), "value");
+        return period.isBlank() ? Json.str(m, "value") : period;
     }
 
     public static String componentPath(String component, String projectKey) {
@@ -244,11 +245,9 @@ public final class Ci {
         String token = Ctx.secret("SONAR_TOKEN", "");
         if (url.isBlank() || key.isBlank()) return;
         String auth = token.isBlank() ? null : Http.basic(token, "");
-        Map<String, String> q = new LinkedHashMap<>();
-        q.put("projectKey", key);
-        q.put("pullRequest", pr);
+        String project = Http.enc(key) + "&pullRequest=" + Http.enc(pr);
         try {
-            Object gate = Http.json("GET", url + "/api/qualitygates/project_status" + Http.query(q), auth, null);
+            Object gate = Http.json("GET", url + "/api/qualitygates/project_status?projectKey=" + project, auth, null);
             String status = Json.str(gate, "projectStatus.status");
             sb.append("\n## SonarQube quality gate: ").append(status).append("\n\n");
             for (Object c : Json.list(Json.at(gate, "projectStatus.conditions"))) {
@@ -257,12 +256,7 @@ public final class Ci {
                 sb.append("- FAILED condition: ").append(line).append('\n');
                 mistakes.add(new String[] {"sonar-gate", Json.str(c, "metricKey"), "", "quality gate condition failed: " + line});
             }
-            Map<String, String> iq = new LinkedHashMap<>();
-            iq.put("componentKeys", key);
-            iq.put("pullRequest", pr);
-            iq.put("resolved", "false");
-            iq.put("ps", "100");
-            Object issues = Http.json("GET", url + "/api/issues/search" + Http.query(iq), auth, null);
+            Object issues = Http.json("GET", url + "/api/issues/search?componentKeys=" + project + "&resolved=false&ps=100", auth, null);
             List<Object> list = Json.list(Json.at(issues, "issues"));
             if (!list.isEmpty()) sb.append("\nNew issues (").append(list.size()).append("):\n");
             for (Object i : list) {
@@ -272,18 +266,10 @@ public final class Ci {
                         .append(loc).append(" - ").append(Json.str(i, "message")).append('\n');
                 mistakes.add(new String[] {"sonar", Json.str(i, "rule"), loc, Json.str(i, "message")});
             }
-            Map<String, String> mq = new LinkedHashMap<>();
-            mq.put("component", key);
-            mq.put("pullRequest", pr);
-            mq.put("metricKeys", "new_coverage,new_uncovered_lines,new_duplicated_lines_density");
-            mq.put("strategy", "leaves");
-            mq.put("s", "metricPeriod"); // new_* metrics sort by their period, or the server returns nothing
-            mq.put("metricSort", "new_uncovered_lines");
-            mq.put("metricPeriodSort", "1");
-            mq.put("metricSortFilter", "withMeasuresOnly");
-            mq.put("asc", "false");
-            mq.put("ps", "15");
-            Object tree = Http.json("GET", url + "/api/measures/component_tree" + Http.query(mq), auth, null);
+            // Sonar sorts new_* metrics by their period, or the server returns nothing.
+            Object tree = Http.json("GET", url + "/api/measures/component_tree?component=" + project
+                    + "&metricKeys=" + Http.enc("new_coverage,new_uncovered_lines,new_duplicated_lines_density")
+                    + "&strategy=leaves&s=metricPeriod&metricSort=new_uncovered_lines&metricPeriodSort=1&metricSortFilter=withMeasuresOnly&asc=false&ps=15", auth, null);
             List<Object> comps = Json.list(Json.at(tree, "components"));
             if (!comps.isEmpty() && status.equals("ERROR")) {
                 sb.append("\nFiles with uncovered new lines:\n");
@@ -291,9 +277,9 @@ public final class Ci {
                     StringBuilder ms = new StringBuilder();
                     String uncovered = "";
                     for (Object m : Json.list(Json.at(c, "measures"))) {
-                        String v = measureValue(m);
-                        if (Json.str(m, "metric").equals("new_uncovered_lines")) uncovered = v;
-                        ms.append(Json.str(m, "metric")).append('=').append(v).append(' ');
+                        String metric = Json.str(m, "metric"), v = measureValue(m);
+                        if (metric.equals("new_uncovered_lines")) uncovered = v;
+                        ms.append(metric).append('=').append(v).append(' ');
                     }
                     if (uncovered.isBlank() || uncovered.matches("0+(\\.0+)?")) continue;
                     sb.append("- ").append(Json.str(c, "path")).append(": ").append(ms.toString().trim()).append('\n');
