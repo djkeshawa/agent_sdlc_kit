@@ -22,6 +22,7 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
 import sdlc.core.Ctx;
+import sdlc.util.Digests;
 import sdlc.util.Proc;
 
 // Which changed lines of Java code under src/main/java the change's own tests ran: one more run of their module with JaCoCo, after the verdicts.
@@ -317,24 +318,12 @@ public final class Lines {
         try {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > Proc.MAX_OUTPUT) return false;
             byte[] b = Files.readAllBytes(file);
-            if (blobId(b, b.length, blob.length()).equals(blob)) return true;
+            if (Digests.blobId(b, b.length, blob.length()).equals(blob)) return true;
             int n = 0;
             for (int i = 0; i < b.length; i++) if (b[i] != '\r' || i + 1 == b.length || b[i + 1] != '\n') b[n++] = b[i];
-            return n != b.length && blobId(b, n, blob.length()).equals(blob);
+            return n != b.length && Digests.blobId(b, n, blob.length()).equals(blob);
         } catch (IOException | RuntimeException e) {
             return false;
-        }
-    }
-
-    // git's id of a blob: SHA-1 (40 hex digits) or SHA-256 (64) of "blob <size>\0" and the bytes.
-    private static String blobId(byte[] bytes, int length, int digits) {
-        try {
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance(digits == 64 ? "SHA-256" : "SHA-1");
-            md.update(("blob " + length + "\0").getBytes(StandardCharsets.US_ASCII));
-            md.update(bytes, 0, length);
-            return java.util.HexFormat.of().formatHex(md.digest());
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
         }
     }
 

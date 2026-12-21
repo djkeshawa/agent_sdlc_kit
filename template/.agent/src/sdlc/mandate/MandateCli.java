@@ -142,19 +142,17 @@ public final class MandateCli {
             out.println(rel + " does not exist.");
             return 1;
         }
-        List<String> problems;
+        String json;
+        Mandate m;
         try {
-            problems = Mandate.problems(id, Mandate.read(root, f, rel));
+            json = Mandate.read(root, f, rel);
+            m = Mandate.parse(id, json, p -> String.join(System.lineSeparator() + "  ", p));
         } catch (UsageException e) {
-            problems = List.of(e.getMessage());
-        }
-        if (!problems.isEmpty()) {
             out.println(rel + " is not a valid mandate:");
-            for (String p : problems) out.println("  " + p);
+            out.println("  " + e.getMessage());
             return 1;
         }
-        Mandate m = Mandate.load(root, id);
-        String blob = Mandate.blobId(root, id);
+        String blob = Mandate.blobOf(root, json);
         out.println(rel + " is a valid mandate (blob " + blob.substring(0, Math.min(12, blob.length())) + ")");
         for (String w : warnings(root, m)) out.println("  warning: " + w);
         return 0;
@@ -185,8 +183,8 @@ public final class MandateCli {
 
     static int show(Path root, String id, PrintStream to) {
         PrintStream out = sdlc.util.SafeOut.stream(to);
-        Mandate m = Mandate.load(root, id);
-        out.print(MandateCard.render(m, Mandate.blobId(root, id)));
+        Mandate.Loaded read = Mandate.loaded(root, id);
+        out.print(MandateCard.render(read.mandate(), read.blob()));
         return 0;
     }
 

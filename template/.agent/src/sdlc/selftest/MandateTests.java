@@ -221,6 +221,28 @@ final class MandateTests {
                 && Asserts.throwsUsage(() -> Mandate.load(repo, "..")) && Asserts.throwsUsage(() -> Mandate.file(repo, "")));
         check("mandate: a missing mandate says so", loadMessage(repo, "nope").contains("docs/mandates/nope.json does not exist"));
 
+        Path file = Mandate.file(repo, "fix-search");
+        String firstText = Files.readString(file);
+        for (String sub : new String[]{"show", "check"}) {
+            Proc.watch(cmd -> {
+                if (cmd.contains("hash-object") && cmd.contains("--stdin")) {
+                    try {
+                        Files.writeString(file, firstText + "\n");
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }
+            });
+            try {
+                String shown = cli("mandate", sub, "fix-search");
+                check("mandate " + sub + ": an edit during hashing cannot put a different blob on the result",
+                        !Files.readString(file).equals(firstText) && shown.contains(sub.equals("show") ? blob : blob.substring(0, 12)));
+            } finally {
+                Proc.watch(null);
+                Files.writeString(file, firstText);
+            }
+        }
+
         String ok = cli("mandate", "check", "fix-search");
         check("mandate check: a valid mandate says so with its blob, and exits 0",
                 code == 0 && ok.startsWith("docs/mandates/fix-search.json is a valid mandate (blob " + blob.substring(0, 12) + ")") && !ok.contains("warning"));

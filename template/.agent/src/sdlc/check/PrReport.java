@@ -36,6 +36,7 @@ import sdlc.core.Git;
 import sdlc.core.Trusted;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
+import sdlc.util.Digests;
 import sdlc.util.Proc;
 import sdlc.util.SafeOut;
 
@@ -289,8 +290,6 @@ final class PrReport {
     // The mandate at the tip of the base branch, where the plan reads it; the pull request's own copy only where the base branch has none.
     static Source source(String ref, String head, String id) {
         String rel = file(id), file = code(rel);
-        MandateVerdict.Entry headEntry = MandateVerdict.entryAt(head, rel);
-        String headBlob = headEntry == null ? null : headEntry.id();
         Mandate.Loaded base;
         try {
             base = atTree(ref, id, rel);
@@ -298,6 +297,8 @@ final class PrReport {
             return new Source(null, List.of(file + " at the tip of the base branch: " + code(e.getMessage())), null, e.getMessage());
         }
         if (base != null) {
+            MandateVerdict.Entry headEntry = MandateVerdict.entryAt(head, rel);
+            String headBlob = headEntry == null ? null : headEntry.id();
             List<String> said = new ArrayList<>(List.of("file: " + file + " as it is at the tip of the base branch, blob " + base.blob()));
             String untrusted = null;
             if (headBlob == null) {
@@ -744,23 +745,28 @@ final class PrReport {
 
     // A mandate read as a blob of a tree or a commit: never the working tree's file. Null where the tree does not have it.
     static Mandate.Loaded atTree(String tree, String id, String rel) {
-        Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-z", tree, "--", rel);
+        Proc ls = Proc.run(Ctx.root, "git", "ls-tree", "-zl", tree, "--", rel);
         if (!ls.ok()) throw new UsageException("cannot be read (git ls-tree: " + ls.err().strip() + ")");
         if (ls.out().isEmpty()) return null;
-        String[] entry = ls.out().substring(0, ls.out().indexOf('\t') < 0 ? ls.out().length() : ls.out().indexOf('\t')).split(" ");
-        if (entry.length < 3) throw new UsageException("cannot be read (git ls-tree said " + ls.out().strip() + ")");
+        String[] entry = ls.out().split("\t", 2)[0].split(" +");
+        if (entry.length != 4) throw new UsageException("cannot be read (git ls-tree said " + ls.out().strip() + ")");
         if (entry[0].equals("120000")) throw new UsageException("is a link. A mandate is a file of its own.");
         if (!entry[1].equals("blob")) throw new UsageException("is not a file");
         String blob = entry[2];
-        Proc size = Proc.run(Ctx.root, "git", "cat-file", "-s", blob);
-        if (!size.ok()) throw new UsageException("cannot be read (git cat-file: " + size.err().strip() + ")");
-        if (Long.parseLong(size.out().strip()) > Mandate.MAX_BYTES) throw new UsageException("is larger than " + Mandate.MAX_BYTES / 1024 + " KB. A mandate is one page.");
-        Proc text = Proc.run(Ctx.root, "git", "cat-file", "blob", blob);
-        if (!text.ok()) throw new UsageException("cannot be read (git cat-file: " + text.err().strip() + ")");
-        if (!Mandate.blobOf(Ctx.root, text.out()).equals(blob)) throw new UsageException("is not UTF-8 text.");
-        List<String> problems = Mandate.problems(id, text.out());
-        if (!problems.isEmpty()) throw new UsageException("is not a valid mandate: " + String.join("; ", problems));
-        return new Mandate.Loaded(Mandate.parse(id, text.out()), text.out(), blob);
+        // ls-tree -l says BAD for a missing object. Ask cat-file for its diagnostic in that case.
+        String size = entry[3].equals("BAD") ? catFile("-s", blob).strip() : entry[3];
+        if (Long.parseLong(size) > Mandate.MAX_BYTES) throw new UsageException("is larger than " + Mandate.MAX_BYTES / 1024 + " KB. A mandate is one page.");
+        String text = catFile("blob", blob);
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (!Digests.blobId(bytes, bytes.length, blob.length()).equals(blob)) throw new UsageException("is not UTF-8 text.");
+        Mandate m = Mandate.parse(id, text, p -> "is not a valid mandate: " + String.join("; ", p));
+        return new Mandate.Loaded(m, text, blob);
+    }
+
+    private static String catFile(String type, String blob) {
+        Proc p = Proc.run(Ctx.root, "git", "cat-file", type, blob);
+        if (!p.ok()) throw new UsageException("cannot be read (git cat-file: " + p.err().strip() + ")");
+        return p.out();
     }
 
     // Keep report text inside its Markdown fence. Count the backticks while reading only the visible

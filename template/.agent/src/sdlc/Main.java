@@ -405,8 +405,8 @@ public final class Main {
         return Gates.guard(null).files.safeInput(f);
     }
 
-    static String fingerprint(Path src) throws IOException, java.security.NoSuchAlgorithmException {
-        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+    static String fingerprint(Path src) throws IOException {
+        var md = sdlc.util.Digests.sha256();
         try (Stream<Path> files = Files.walk(src)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
                 md.update(src.relativize(p).toString().replace('\\', '/').getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -431,7 +431,7 @@ public final class Main {
             boolean fresh;
             try {
                 fresh = Files.readString(stamp).trim().equals(fingerprint(src));
-            } catch (java.io.IOException | java.security.NoSuchAlgorithmException | RuntimeException e) {
+            } catch (IOException | RuntimeException e) {
                 fresh = false;
             }
             if (fresh) return null;

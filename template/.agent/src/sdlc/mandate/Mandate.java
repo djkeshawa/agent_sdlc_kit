@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import sdlc.core.UsageException;
@@ -75,9 +76,8 @@ public record Mandate(String version, String id, String intent, List<Truth> must
     public static Loaded loaded(Path root, String id) {
         String rel = DIR + "/" + id + ".json";
         String json = read(root, file(root, id), rel);
-        List<String> problems = problems(id, json);
-        if (!problems.isEmpty()) throw new UsageException(rel + " is not a valid mandate:\n  " + String.join("\n  ", problems));
-        return new Loaded(build(id, json), json, blobOf(root, json));
+        Mandate m = parse(id, json, p -> rel + " is not a valid mandate:\n  " + String.join("\n  ", p));
+        return new Loaded(m, json, blobOf(root, json));
     }
 
     public static Mandate load(Path root, String id) {
@@ -91,7 +91,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
             if (!Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new UsageException(rel + " does not exist.");
             if (!f.toRealPath().startsWith(root.toRealPath())) throw new UsageException(rel + " is reached through a link that leaves the repository.");
             if (Files.size(f) > MAX_BYTES) throw new UsageException(rel + " is larger than " + MAX_BYTES / 1024 + " KB. A mandate is one page.");
-            return java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(Files.readAllBytes(f))).toString();
+            return Files.readString(f);
         } catch (CharacterCodingException e) {
             throw new UsageException(rel + " is not UTF-8 text.");
         } catch (IOException e) {
@@ -100,12 +100,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
     }
 
     public static String blobId(Path root, String id) {
-        return loadedText(root, id).blob();
-    }
-
-    private static Loaded loadedText(Path root, String id) {
-        String json = read(root, file(root, id), DIR + "/" + id + ".json");
-        return new Loaded(null, json, blobOf(root, json));
+        return blobOf(root, read(root, file(root, id), DIR + "/" + id + ".json"));
     }
 
     static String hashObject(Path root, String rel, Path f) {
@@ -121,23 +116,48 @@ public record Mandate(String version, String id, String intent, List<Truth> must
     }
 
     public static Mandate parse(String id, String json) {
-        List<String> problems = problems(id, json);
-        if (!problems.isEmpty()) throw new UsageException(String.join("\n", problems));
-        return build(id, json);
+        return parse(id, json, p -> String.join("\n", p));
+    }
+
+    // A card and a report describe problems differently, but both build from the exact object checked.
+    public static Mandate parse(String id, String json, Function<List<String>, String> describe) {
+        List<String> problems = new ArrayList<>();
+        Map<String, Object> m = validate(id, json, problems);
+        if (!problems.isEmpty()) throw new UsageException(describe.apply(problems));
+        Map<String, Object> scope = Json.obj(m.get("scope"));
+        Map<String, Object> oracle = Json.obj(m.get("oracle"));
+        List<Truth> truths = new ArrayList<>();
+        for (Object t : Json.list(m.get("mustStayTrue"))) {
+            Map<String, Object> e = Json.obj(t);
+            truths.add(new Truth((String) e.get("is"), (String) e.get("test")));
+        }
+        List<String> paths = Json.list(scope.get("paths")).stream().map(String.class::cast).toList();
+        List<Scenario> scenarios = Json.list(oracle.get("scenarios")).stream().map(s -> scenarioOf((String) s)).toList();
+        Map<String, String> locked = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : Json.map(oracle.get("locked")).entrySet()) locked.put(e.getKey(), (String) e.getValue());
+        Map<String, Object> apis = scope.get("apis") == null ? null : Collections.unmodifiableMap(Json.obj(scope.get("apis")));
+        Object feature = Json.map(m.get("feature")).get("key");
+        return new Mandate((String) m.get("mandate"), (String) m.get("id"), (String) m.get("intent"), List.copyOf(truths), (String) m.get("failsIf"),
+                paths, apis, scenarios, Collections.unmodifiableMap(locked), (String) feature);
     }
 
     public static List<String> problems(String id, String json) {
         List<String> out = new ArrayList<>();
+        validate(id, json, out);
+        return out;
+    }
+
+    private static Map<String, Object> validate(String id, String json, List<String> out) {
         Object root;
         try {
             root = Json.parseStrict(json);
         } catch (IllegalArgumentException e) {
             out.add("the file is not valid JSON: " + e.getMessage());
-            return out;
+            return Map.of();
         }
         if (!(root instanceof Map<?, ?>)) {
             out.add("the file must hold one JSON object, { ... }");
-            return out;
+            return Map.of();
         }
         Map<String, Object> m = Json.obj(root);
         unknownKeys(out, m, TOP, "");
@@ -165,7 +185,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
             Map<String, Object> o = Json.obj(m.get("oracle"));
             unknownKeys(out, o, ORACLE, "oracle");
             List<Object> sc = list(out, o, "scenarios", "oracle.scenarios", true);
-            for (int k = 0; sc != null && k < sc.size(); k++) scenario(out, sc.get(k), "oracle.scenarios[" + k + "]");
+            for (int k = 0; k < sc.size(); k++) scenario(out, sc.get(k), "oracle.scenarios[" + k + "]");
             if (o.containsKey("locked")) {
                 if (!(o.get("locked") instanceof Map<?, ?>)) out.add("oracle.locked must be an object, { \"path\": \"blob id\" }, not " + kind(o.get("locked")));
                 else {
@@ -186,7 +206,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
             Map<String, Object> s = Json.obj(m.get("scope"));
             unknownKeys(out, s, SCOPE, "scope");
             List<Object> paths = list(out, s, "paths", "scope.paths", true);
-            for (int k = 0; paths != null && k < paths.size(); k++) {
+            for (int k = 0; k < paths.size(); k++) {
                 Object p = paths.get(k);
                 String where = "scope.paths[" + k + "]";
                 if (!(p instanceof String str)) out.add(where + " must be text, not " + kind(p));
@@ -195,10 +215,8 @@ public record Mandate(String version, String id, String intent, List<Truth> must
             if (s.containsKey("apis") && !(s.get("apis") instanceof Map<?, ?>)) out.add("scope.apis must be an object, { ... }, not " + kind(s.get("apis")));
         }
 
-        if (m.containsKey("mustStayTrue")) {
-            List<Object> truths = list(out, m, "mustStayTrue", "mustStayTrue", false);
-            for (int k = 0; truths != null && k < truths.size(); k++) truth(out, truths.get(k), "mustStayTrue[" + k + "]", locked);
-        }
+        List<Object> truths = list(out, m, "mustStayTrue", "mustStayTrue", false);
+        for (int k = 0; k < truths.size(); k++) truth(out, truths.get(k), "mustStayTrue[" + k + "]", locked);
 
         if (m.containsKey("feature")) {
             if (!(m.get("feature") instanceof Map<?, ?>)) out.add("feature must be an object, { \"key\": \"...\" }, not " + kind(m.get("feature")));
@@ -211,28 +229,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
                 }
             }
         }
-        return out;
-    }
-
-    private static Mandate build(String id, String json) {
-        Map<String, Object> m = Json.obj(Json.parseStrict(json));
-        Map<String, Object> scope = Json.obj(m.get("scope"));
-        Map<String, Object> oracle = Json.obj(m.get("oracle"));
-        List<Truth> truths = new ArrayList<>();
-        for (Object t : Json.list(m.get("mustStayTrue"))) {
-            Map<String, Object> e = Json.obj(t);
-            truths.add(new Truth((String) e.get("is"), (String) e.get("test")));
-        }
-        List<String> paths = new ArrayList<>();
-        for (Object p : Json.list(scope.get("paths"))) paths.add((String) p);
-        List<Scenario> scenarios = new ArrayList<>();
-        for (Object s : Json.list(oracle.get("scenarios"))) scenarios.add(scenarioOf((String) s));
-        Map<String, String> locked = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> e : Json.map(oracle.get("locked")).entrySet()) locked.put(e.getKey(), (String) e.getValue());
-        Map<String, Object> apis = scope.get("apis") == null ? null : Collections.unmodifiableMap(Json.obj(scope.get("apis")));
-        Object feature = Json.map(m.get("feature")).get("key");
-        return new Mandate((String) m.get("mandate"), (String) m.get("id"), (String) m.get("intent"), List.copyOf(truths), (String) m.get("failsIf"),
-                List.copyOf(paths), apis, List.copyOf(scenarios), Collections.unmodifiableMap(locked), (String) feature);
+        return m;
     }
 
     private static Scenario scenarioOf(String s) {
@@ -271,18 +268,14 @@ public record Mandate(String version, String id, String intent, List<Truth> must
     }
 
     private static List<Object> list(List<String> out, Map<String, Object> m, String key, String where, boolean required) {
-        if (!m.containsKey(key)) {
-            if (required) out.add(where + " is missing");
-            return null;
-        }
         Object v = m.get(key);
-        if (!(v instanceof List<?>)) {
-            out.add(where + " must be a list, [ ... ], not " + kind(v));
-            return null;
+        if (v instanceof List<?> values) {
+            if (required && values.isEmpty()) out.add(where + " is empty; name at least one");
+            return Json.list(v);
         }
-        List<Object> l = Json.list(v);
-        if (l.isEmpty() && required) out.add(where + " is empty; name at least one");
-        return l;
+        if (m.containsKey(key)) out.add(where + " must be a list, [ ... ], not " + kind(v));
+        else if (required) out.add(where + " is missing");
+        return List.of();
     }
 
     private static void scenario(List<String> out, Object v, String where) {

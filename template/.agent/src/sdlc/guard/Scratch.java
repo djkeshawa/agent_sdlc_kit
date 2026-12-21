@@ -4,8 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -134,13 +132,13 @@ final class Scratch {
             Map<String, String> kept = new LinkedHashMap<>();
             kept.put("file", e.getKey().toString());
             try {
-                String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(e.getValue()));
+                String sha = HexFormat.of().formatHex(sdlc.util.Digests.sha256().digest(e.getValue()));
                 kept.put("sha256", sha);
                 Path copy = folder.resolve(sha.substring(0, 16) + "-" + name(e.getKey()).replaceAll("[^A-Za-z0-9._-]", "_"));
                 Files.createDirectories(folder);
                 if (!Files.exists(copy)) Files.write(copy, e.getValue());
                 kept.put("copy", g.root.relativize(copy).toString().replace('\\', '/'));
-            } catch (IOException | NoSuchAlgorithmException | RuntimeException x) {
+            } catch (IOException | RuntimeException x) {
                 kept.put("problem", String.valueOf(x));
             }
             out.add(kept);
