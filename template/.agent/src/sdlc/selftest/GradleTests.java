@@ -364,6 +364,15 @@ final class GradleTests {
         check("gradle: two files of one module are one run, each class by its own --tests",
                 after(args(g), 9).equals(List.of("test", "--tests", "demo.ATest", "--tests", "demo.BTest")) && both.get(1).equals("ran, no tests"));
 
+        String dollar = "core/src/test/java/demo/A$Test.java";
+        write(repo.resolve(dollar), "package demo;\nclass A$Test {}\n");
+        given(g, 0, null, suite(passed("one()"), passed("two()").replace("ATest", "A$Test$Inner"),
+                passed("other()").replace("ATest", "A$TestExtra"), passed("three()").replace("ATest", "A$Test"), passed("four()")),
+                ran("demo.ATest", "one()", "one()", "SUCCESS") + ran("demo.A$Test$Inner", "two()", "two()", "SUCCESS")
+                + ran("demo.A$Test", "three()", "three()", "SUCCESS") + ran("demo.ATest", "four()", "four()", "SUCCESS"));
+        check("gradle: interleaved suites keep report order and a literal dollar in a class name still needs a complete match",
+                Runners.gradleRun(repo, List.of(FILE, dollar), 60).equals(List.of("PASSED one; PASSED four", "PASSED two; PASSED three")));
+
         write(repo.resolve("my core/build.gradle"), "");
         write(repo.resolve("x/-core/build.gradle"), "");
         given(g, 0, null, CASES);

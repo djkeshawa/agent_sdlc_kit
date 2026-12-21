@@ -471,7 +471,8 @@ final class PrReport {
         });
         Map<String, String> sources = Git.prefetch(objects);
         Map<String, FileRun> runs = new HashMap<>();
-        for (String path : tests) runs.put(path, runOf(reports, path, head, owners, sources));
+        var suites = new JUnitXml.Suites(reports.cases(), !owners.isEmpty() && tests.size() > 1);
+        for (String path : tests) runs.put(path, runOf(suites, path, head, owners, sources));
         return runs;
     }
 
@@ -480,7 +481,7 @@ final class PrReport {
     // Any other file's are those whose suite is its path, or else the end of its path that names it inside its own project, as Vitest reports
     // a file from the folder of its project; such an end counts only where no other file of the pull request ends so, as the reports of two projects
     // cannot be told apart.
-    private static FileRun runOf(Reports r, String path, BuildTrees.Tree head, Map<String, List<String>> owners, Map<String, String> sources) {
+    private static FileRun runOf(JUnitXml.Suites reported, String path, BuildTrees.Tree head, Map<String, List<String>> owners, Map<String, String> sources) {
         List<JUnitXml.Case> mine;
         String retries = null;
         MandateVerdict.Entry at = head.inspected(path);
@@ -489,15 +490,15 @@ final class PrReport {
             String text = sources.get(head.id + ":" + path);
             String cls = jvmClass(text == null ? Trusted.read(head.id, path) : text, simple(path), false);
             if (cls == null) return FileRun.failed("is not in the pull request, so no report is its");
-            mine = r.cases().stream().filter(c -> c.suite().equals(cls) || c.suite().startsWith(cls + "$")).toList();
+            mine = reported.ofClass(cls, false).toList();
             String shared = mine.isEmpty() ? null : sharedClass(head.id, path, cls, owners.get(simple(path)), sources);
             if (shared != null) return FileRun.failed("is reported as " + code(cls) + ", a class name that " + shared + ": whose result it is cannot be told");
         } else {
             retries = "a JUnit report does not say whether a test passed only when it was run again";
             if (!head.modes.containsKey(path)) return FileRun.failed("is not in the pull request, so no report is its");
-            mine = r.cases().stream().filter(c -> path.equals(slashes(c.suite()))).toList();
+            mine = reported.cases.stream().filter(c -> path.equals(slashes(c.suite()))).toList();
             if (mine.isEmpty()) {
-                List<JUnitXml.Case> ends = r.cases().stream().filter(c -> !c.suite().isEmpty() && path.endsWith("/" + slashes(c.suite()))).toList();
+                List<JUnitXml.Case> ends = reported.cases.stream().filter(c -> !c.suite().isEmpty() && path.endsWith("/" + slashes(c.suite()))).toList();
                 Set<String> suites = new java.util.TreeSet<>();
                 for (JUnitXml.Case c : ends) suites.add(slashes(c.suite()));
                 for (String suite : suites) {

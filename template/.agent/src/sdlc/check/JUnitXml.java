@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilder;
 
@@ -29,6 +30,29 @@ public final class JUnitXml {
 
         public Case(String suite, String name, Status status, String type, String message, boolean retried) {
             this(suite, name, status, type, message, retried, "");
+        }
+    }
+
+    // Index once per report, retaining the order of interleaved nested classes. A '$' can also be part of a class name.
+    static final class Suites {
+        final List<Case> cases;
+        private final Map<String, List<Case>> byClass;
+
+        Suites(List<Case> cases, boolean multiple) {
+            this.cases = cases;
+            byClass = multiple ? new java.util.HashMap<>() : null;
+            if (multiple) for (Case c : cases) byClass.computeIfAbsent(top(c.suite()), k -> new ArrayList<>()).add(c);
+        }
+
+        static String top(String cls) {
+            int at = cls.indexOf('$');
+            return at < 0 ? cls : cls.substring(0, at);
+        }
+
+        java.util.stream.Stream<Case> ofClass(String cls, boolean nestedOnly) {
+            String nested = cls + "$";
+            List<Case> group = byClass == null ? cases : byClass.getOrDefault(top(cls), List.of());
+            return group.stream().filter(c -> !nestedOnly && c.suite().equals(cls) || c.suite().startsWith(nested));
         }
     }
 
