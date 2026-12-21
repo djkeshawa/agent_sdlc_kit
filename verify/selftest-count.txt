@@ -95,4 +95,5 @@
 # Then 1 for restoring Git replacement settings after a report failure.
 # Then 1 for Jira's subtask and child issue fields.
 # Then 2 for reusing the raw diff in proof and coverage.
-5658
+# Then 2 for filtering paths by suffix and required literals.
+5660

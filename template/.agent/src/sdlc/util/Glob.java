@@ -1,5 +1,6 @@
 package sdlc.util;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -8,24 +9,30 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class Glob {
-    private static final Map<String, Pattern> CACHE = new ConcurrentHashMap<>();
+    // First required literal, before any alternatives. A slash in **/ need not be present.
+    private static final Pattern LITERAL = Pattern.compile("^[*/?]*+([^/*?{]++)");
+    private static final Map<String, Rule> CACHE = new ConcurrentHashMap<>();
 
     private Glob() {}
 
     public static boolean any(List<String> globs, String path) {
         String p = normalize(path);
-        for (String g : globs) if (compile(g).matcher(p).matches()) return true;
+        for (String g : globs) {
+            Rule rule = CACHE.computeIfAbsent(g, Glob::compile);
+            if (rule.possible(p) && rule.pattern().matcher(p).matches()) return true;
+        }
         return false;
     }
 
     /** For a single sequential scan. Reuse matchers across paths, keeping the same short-circuit order as any(). */
     public static Predicate<String> matching(List<String> globs) {
-        Matcher[] matchers = new Matcher[globs.size()];
+        int size = globs.size();
+        List<Predicate<String>> rules = new ArrayList<>(size);
         return path -> {
             String p = normalize(path);
-            for (int i = 0; i < matchers.length; i++) {
-                if (matchers[i] == null) matchers[i] = compile(globs.get(i)).matcher("");
-                if (matchers[i].reset(p).matches()) return true;
+            for (int i = 0; i < size; i++) {
+                if (i == rules.size()) rules.add(scan(globs.get(i)));
+                if (rules.get(i).test(p)) return true;
             }
             return false;
         };
@@ -36,15 +43,31 @@ public final class Glob {
         return p.startsWith("./") ? p.substring(2) : p;
     }
 
-    static Pattern compile(String glob) {
-        return CACHE.computeIfAbsent(glob, Glob::toRegex);
+    private record Rule(Pattern pattern, String required, boolean prefix) {
+        boolean possible(String path) {
+            return prefix ? path.startsWith(required) : path.contains(required);
+        }
+    }
+
+    private static Predicate<String> scan(String glob) {
+        Rule rule = CACHE.computeIfAbsent(glob, Glob::compile);
+        String suffix = rule.required();
+        // **/*suffix can match the last component or an ancestor. Keep the regex for partial surrogate pairs.
+        if (glob.equals("**/*" + suffix) && suffix.chars().allMatch(c -> c < 128)) {
+            String folder = suffix + "/";
+            return path -> path.endsWith(suffix) || path.contains(folder);
+        }
+        Matcher matcher = rule.pattern().matcher("");
+        return path -> rule.possible(path) && matcher.reset(path).matches();
     }
 
     // DOTALL: ** takes a line break in a name as * does. Without it src/** would not take src/a<LF>b.java, while *.java does.
-    private static Pattern toRegex(String glob) {
+    private static Rule compile(String glob) {
         String s = normalize(glob);
         if (s.endsWith("/**")) s = s.substring(0, s.length() - 3);
-        return translate(s, false);
+        Matcher literal = LITERAL.matcher(s);
+        String required = literal.find() ? literal.group(1) : "";
+        return new Rule(translate(s, false), required, s.startsWith(required));
     }
 
     // A file named by a project glob. No implicit descendants or normalization. Reject unknown syntax.

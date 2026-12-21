@@ -8,6 +8,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -24,9 +25,12 @@ public final class FileRules {
     private static final Pattern MOVE_FILE = Pattern.compile("^\\*\\*\\* Move to: (.+)$", Pattern.MULTILINE | Pattern.UNIX_LINES);
 
     private final Guard g;
+    private final Predicate<String> credential, secret;
 
     FileRules(Guard g) {
         this.g = g;
+        credential = Glob.matching(g.cfg.list("paths.secret"));
+        secret = credential.or(Glob.matching(g.cfg.list("paths.hidden")));
     }
 
     List<String> otherReadings(String path) {
@@ -34,9 +38,11 @@ public final class FileRules {
         try {
             String clean = path.replace('\\', '/');
             if (clean.isBlank() || clean.startsWith("~") || clean.startsWith("-") || Path.of(clean).isAbsolute()) return out;
+            List<Path> bases = g.folders.bases();
+            if (bases.size() == 1 && !clean.startsWith("../")) return out;
             String primary = relative(path);
             List<Path> candidates = new ArrayList<>();
-            for (Path dir : g.folders.bases()) candidates.add(dir.resolve(clean).normalize());
+            for (Path dir : bases) candidates.add(dir.resolve(clean).normalize());
             for (String s = clean; s.startsWith("../"); ) {
                 s = s.substring(3);
                 if (!s.isEmpty() && !s.equals("..")) candidates.add(g.root.resolve(s).normalize());
@@ -227,19 +233,18 @@ public final class FileRules {
         return line.substring(0, end);
     }
 
-    public boolean isCredential(String path) {
-        String clean = path.replace('\\', '/');
-        String name = clean.substring(clean.lastIndexOf('/') + 1);
-        List<String> globs = g.cfg.list("paths.secret");
-        return Glob.any(globs, relative(path)) || Glob.any(globs, clean) || Glob.any(globs, "x/" + name);
+    public synchronized boolean isCredential(String path) {
+        return matches(credential, path);
     }
 
-    public boolean isSecret(String path) {
-        String clean = path.replace('\\', '/');
-        String name = clean.substring(clean.lastIndexOf('/') + 1);
-        List<String> globs = new java.util.ArrayList<>(g.cfg.list("paths.secret"));
-        globs.addAll(g.cfg.list("paths.hidden"));
-        return Glob.any(globs, relative(path)) || Glob.any(globs, clean) || Glob.any(globs, "x/" + name) || otherReadings(path).stream().anyMatch(r -> Glob.any(globs, r));
+    public synchronized boolean isSecret(String path) {
+        return matches(secret, path) || otherReadings(path).stream().anyMatch(secret);
+    }
+
+    // Each guard owns its matchers. Check other possible working directories only for the full secret policy.
+    private boolean matches(Predicate<String> test, String path) {
+        String clean = path.replace('\\', '/'), rel = relative(path);
+        return test.test(rel) || !clean.equals(rel) && test.test(clean) || test.test("x/" + clean.substring(clean.lastIndexOf('/') + 1));
     }
 
     boolean isSecretWord(String word) {

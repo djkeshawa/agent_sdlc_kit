@@ -54,6 +54,14 @@ final class ParsingTests {
         check("glob: a scan resets each matcher on every path", matches.test("src/a.spec.ts") && matches.test("./.agent/bin")
                 && !matches.test("src/a.ts") && matches.test("src\\a.test.tsx"));
         check("glob: a rule past a match is not evaluated", Glob.matching(List.of("src/**", "{")).test("src/App.java"));
+        var suffix = Glob.matching(List.of("**/*.env"));
+        check("a matching suffix may be on a directory or a file, and must end the component",
+                suffix.test("café/.env") && suffix.test("a\nb.env/child") && suffix.test("x\\dev.env\\y") && !suffix.test("a.env.old/child"));
+        List<String> choices = List.of("**/team/{one,two}/config", "file?.{txt,md}", "{top,lib}/**");
+        var pick = Glob.matching(choices);
+        check("a glob's optional directory and alternatives need no literal from the other branch",
+                List.of("team/two/config", "./x/team/one/config", "file2.md", "lib", "top/readme").stream().allMatch(p -> pick.test(p) && Glob.any(choices, p))
+                && !pick.test("x/team/three/config") && !pick.test("src/file2.md"));
         check("json roundtrip", Json.write(Json.parse("{\"a\":[1,\"x\\n\",true,null]}")).equals("{\"a\":[1,\"x\\n\",true,null]}"));
         String compact = "{\"café\":[{},[],\"x\\\"y\\\\z\\u0001\",null,3.5]}";
         String pretty = "{\n  \"café\": [\n    {},\n    [],\n    \"x\\\"y\\\\z\\u0001\",\n    null,\n    3.5\n  ]\n}";
