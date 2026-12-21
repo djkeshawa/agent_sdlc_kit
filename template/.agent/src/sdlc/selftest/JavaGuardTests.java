@@ -47,6 +47,9 @@ final class JavaGuardTests {
         expect("force push", shell("git push -fu origin x"), Decision.Kind.DENY);
         expect("tag", shell("git tag v1.0.0"), Decision.Kind.DENY);
         expect("no-verify", shell("git commit --no-verify -m x"), Decision.Kind.DENY);
+        expect("no-verify inside a short flag bundle", shell("git commit -snm x"), Decision.Kind.DENY);
+        expect("a long option with an n keeps the hooks", shell("git commit --signoff -m x"), Decision.Kind.ALLOW);
+        expect("an attached config key is still checked", shell("git --config-env=core.hooksPath=HOME status"), Decision.Kind.DENY);
         expect("no-verify after --namespace and its value", shell("git --namespace x commit -n -m y"), Decision.Kind.DENY);
         expect("no-verify after -C and its value", shell("git -C . commit -n -m y"), Decision.Kind.DENY);
         expect("no-verify after --config-env and its value", shell("git --config-env color.ui=HOME commit -n -m y"), Decision.Kind.DENY);

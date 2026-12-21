@@ -8,6 +8,7 @@ import java.util.Set;
 import sdlc.util.ShellWords;
 
 record ReadRules(Guard g) {
+    private static final Set<String> FIND_EXEC = Set.of("-exec", "-execdir", "-ok", "-okdir");
     private static final Set<String> GREPS = Set.of("grep", "egrep", "fgrep", "zgrep", "rgrep");
     private static final Set<String> ARCHIVERS = Set.of("tar", "zip", "7z", "7za", "jar", "cpio", "rsync");
     private static final Set<String> SEARCHERS = Set.of("rg", "ag", "ack");
@@ -15,17 +16,17 @@ record ReadRules(Guard g) {
     Decision wholeFolder(ShellCommand c) {
         String name = c.name();
         List<String> args = c.args();
-        boolean grep = GREPS.contains(name) && (name.equals("rgrep") || args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[rR][a-zA-Z]*$")
+        boolean grep = GREPS.contains(name) && (name.equals("rgrep") || args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "rR")
                 || a.startsWith("--recursive") || a.startsWith("--dereference-recursive") || a.equals("--directories=recurse")));
         // rg/ag skip hidden and git-ignored files (local.env) unless told otherwise; ack does not
         boolean search = name.equals("ack") || SEARCHERS.contains(name) && args.stream().anyMatch(a -> a.matches("^-u+$|^-[a-zA-Z]*\\.[a-zA-Z]*$")
                 || a.equals("--hidden") || a.startsWith("--no-ignore") || a.equals("--unrestricted") || a.equals("--skip-vcs-ignores") || a.equals("--all-types"));
-        boolean find = name.equals("find") && args.stream().anyMatch(a -> a.matches("^-(exec|execdir|ok|okdir)$"));
-        boolean copy = ShellRules.COPIERS.contains(name) && args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[rRa][a-zA-Z]*$") || a.equals("--recursive")
+        boolean find = name.equals("find") && args.stream().anyMatch(FIND_EXEC::contains);
+        boolean copy = ShellRules.COPIERS.contains(name) && args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "rRa") || a.equals("--recursive")
                 || a.equalsIgnoreCase("/s") || a.equalsIgnoreCase("/e") || a.equalsIgnoreCase("-recurse"));
         if (!(grep || search || find || copy || ARCHIVERS.contains(name))) return null;
         boolean namedFolder = false;
-        for (String a : args.stream().flatMap(x -> ShellWords.braces(x).stream()).toList()) {
+        for (String arg : args) for (String a : ShellWords.braces(arg)) {
             if (a.startsWith("-") || a.isBlank()) continue;
             String home = a.replace("~", System.getProperty("user.home"));
             List<Path> candidates = g.files.expandGlob(home);
@@ -41,7 +42,7 @@ record ReadRules(Guard g) {
     }
 
     private static boolean defaultsToCurrentFolder(String name, boolean find, List<String> args) {
-        if (find) return args.isEmpty() || args.get(0).startsWith("-") || args.get(0).equals("(") || args.get(0).equals("!");
+        if (find) return args.get(0).startsWith("-") || args.get(0).equals("(") || args.get(0).equals("!");
         if (!GREPS.contains(name) && !SEARCHERS.contains(name)) return false;
         int positional = 0;
         boolean patternAsOption = false;
@@ -50,13 +51,10 @@ record ReadRules(Guard g) {
             if (a.equals("-e") || a.equals("-f") || a.equals("--regexp") || a.equals("--file")) {
                 patternAsOption = true;
                 i++;
-            } else if (a.startsWith("--regexp=") || a.startsWith("--file=")) {
-                patternAsOption = true;
-            } else if (!a.startsWith("-")) {
-                positional++;
-            }
+            } else if (a.startsWith("--regexp=") || a.startsWith("--file=")) patternAsOption = true;
+            else if (!a.startsWith("-")) positional++;
         }
-        return (patternAsOption ? positional : positional - 1) <= 0;
+        return positional <= (patternAsOption ? 0 : 1);
     }
 
     private static Decision denyTree(String name, String folder) {

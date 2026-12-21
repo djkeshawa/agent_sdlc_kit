@@ -7,24 +7,18 @@ record GhRules(Guard g) {
     Decision check(List<String> args) {
         String group = args.isEmpty() ? "" : args.get(0);
         String action = args.size() > 1 ? args.get(1) : "";
-        if (group.equals("pr")) {
-            switch (action) {
-                case "merge":
-                    return Decision.deny("merging is a human decision after review and a green build.");
-                case "review": // -a is --approve, also inside a bundle of short flags (-ab "text")
-                    return args.stream().anyMatch(x -> x.equals("--approve") || x.matches("^-[a-zA-Z]*a[a-zA-Z]*$")) ? Decision.deny("agents never approve pull requests.") : Decision.allow();
-                case "close":
-                    return Decision.ask("closes a pull request.");
-                case "create", "new":
-                    return g.gate.openPullRequest();
-                default:
-                    return Decision.allow();
-            }
-        }
+        if (group.equals("pr")) return switch (action) {
+            case "merge" -> Decision.deny("merging is a human decision after review and a green build.");
+            case "review" -> args.stream().anyMatch(x -> x.equals("--approve") || ShellCommand.shortFlag(x, "a"))
+                    ? Decision.deny("agents never approve pull requests.") : Decision.allow();
+            case "close" -> Decision.ask("closes a pull request.");
+            case "create", "new" -> g.gate.openPullRequest();
+            default -> Decision.allow();
+        };
         if (group.equals("release") && !Set.of("view", "list", "download").contains(action)) return Decision.deny("releases are made by humans.");
         if (group.equals("repo") && Set.of("delete", "archive", "rename", "edit").contains(action)) return Decision.deny("changes repository settings.");
         if (group.equals("auth")) {
-            boolean showsToken = args.stream().anyMatch(x -> GitRules.abbrev(x, "--show-token", 4) || x.matches("^-[a-zA-Z]*t[a-zA-Z]*$"));
+            boolean showsToken = args.stream().anyMatch(x -> GitRules.abbrev(x, "--show-token", 4) || ShellCommand.shortFlag(x, "t"));
             return action.equals("status") && !showsToken ? Decision.allow() : Decision.deny("agents never read or change GitHub credentials.");
         }
         if (Set.of("secret", "variable", "ruleset", "workflow", "cache").contains(group) && !Set.of("list", "view").contains(action)) return Decision.deny("changes repository security or CI settings.");
@@ -49,12 +43,12 @@ record GhRules(Guard g) {
     private static Decision api(List<String> args) {
         String method = null;
         boolean fields = false;
-        boolean graphql = !args.isEmpty() && args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("").equals("graphql");
+        boolean graphql = args.stream().filter(a -> !a.startsWith("-")).findFirst().orElse("").equals("graphql");
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
             if (a.equals("-X") || a.equals("--method")) method = i + 1 < args.size() ? args.get(++i) : "";
             else if (a.startsWith("--method=")) method = a.substring("--method=".length());
-            else if (a.startsWith("-X")) method = a.substring(2).replaceFirst("^=", "");
+            else if (a.startsWith("-X")) method = a.substring(a.startsWith("-X=") ? 3 : 2);
             else if (a.matches("^-[fF].*") || GitRules.abbrev(a, "--field", 5) || GitRules.abbrev(a, "--raw-field", 5) || GitRules.abbrev(a, "--input", 4)) fields = true;
             if (graphql && a.toLowerCase(java.util.Locale.ROOT).contains("mutation")) return Decision.deny("runs a GraphQL mutation (a write) through the raw API.");
         }

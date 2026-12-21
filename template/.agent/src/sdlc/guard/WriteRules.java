@@ -111,7 +111,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 inFolder.add(new String[] {".", "./" + sdlc.util.Fs.fileName(last)});
             }
             // cp -l a b, cp -s a b make b a link to a, so a write to b changes a: a is checked like the file ln names
-            if (ShellRules.COPIERS.contains(name) && args.stream().anyMatch(a -> a.matches("-[A-Za-z]*[ls][A-Za-z]*|--link|--symbolic-link"))) targets.addAll(operands);
+            if (ShellRules.COPIERS.contains(name) && args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "ls") || a.equals("--link") || a.equals("--symbolic-link"))) targets.addAll(operands);
         }
         if (MAKERS.contains(name)) {
             made.addAll(operands);
@@ -384,11 +384,11 @@ record WriteRules(Guard g, Set<String> inputFiles) {
         String first = c.firstArg();
         if (name.equals("patch") || name.equals("git") && (first.equals("apply") || first.equals("am"))) return patch(name, args);
         boolean extract = switch (name) {
-            case "tar", "bsdtar" -> first.matches("^-?[a-zA-Z]*x[a-zA-Z]*$") || args.stream().anyMatch(a -> a.equals("--extract") || a.equals("--get") || a.matches("^-[a-zA-Z]*x[a-zA-Z]*$"));
-            case "unzip" -> args.stream().noneMatch(a -> a.matches("^-[a-zA-Z]*[lptvzZ][a-zA-Z]*$"));
+            case "tar", "bsdtar" -> first.matches("^-?[a-zA-Z]*x[a-zA-Z]*$") || args.stream().anyMatch(a -> a.equals("--extract") || a.equals("--get") || ShellCommand.shortFlag(a, "x"));
+            case "unzip" -> args.stream().noneMatch(a -> ShellCommand.shortFlag(a, "lptvzZ"));
             case "7z", "7za" -> first.equals("x") || first.equals("e");
             case "jar" -> first.matches("^-?[a-zA-Z]*x[a-zA-Z]*$") || args.contains("--extract");
-            case "cpio" -> args.stream().anyMatch(a -> a.equals("--extract") || a.matches("^-[a-zA-Z]*i[a-zA-Z]*$"));
+            case "cpio" -> args.stream().anyMatch(a -> a.equals("--extract") || ShellCommand.shortFlag(a, "i"));
             default -> false;
         };
         if (!extract) return null;
@@ -441,7 +441,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
     Decision remove(ShellCommand c) {
         if (!REMOVERS.contains(c.name())) return null;
         List<String> args = c.args();
-        boolean recursive = args.stream().anyMatch(a -> a.matches("^-[a-zA-Z]*[rR][a-zA-Z]*$") || a.equalsIgnoreCase("--recursive") || a.equalsIgnoreCase("-recurse") || a.equalsIgnoreCase("/s"));
+        boolean recursive = args.stream().anyMatch(a -> ShellCommand.shortFlag(a, "rR") || a.equalsIgnoreCase("--recursive") || a.equalsIgnoreCase("-recurse") || a.equalsIgnoreCase("/s"));
         boolean buildOutput = true;
         for (String a : args) {
             if (a.startsWith("-") || g.scratch.removable(a, recursive) || newTemp(a)) continue;

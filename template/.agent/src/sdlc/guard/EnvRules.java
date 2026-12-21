@@ -117,7 +117,7 @@ public final class EnvRules {
             }
             if (question != null) return question;
         }
-        if (name.equals("ps") && args.stream().anyMatch(a -> a.matches("^[A-Za-z]*e[A-Za-z]*$") || a.matches("^-[A-Za-z]*E[A-Za-z]*$"))) {
+        if (name.equals("ps") && args.stream().anyMatch(a -> a.matches("^[A-Za-z]*e[A-Za-z]*$") || ShellCommand.shortFlag(a, "E"))) {
             return Decision.deny("`ps` with `e` prints the environment of running programs, tokens included.");
         }
         if ((name.equals("get-childitem") || name.equals("gci") || name.equals("dir") || name.equals("ls"))

@@ -11,6 +11,18 @@ record ShellCommand(List<String> raw, List<String> words, String name, List<Stri
         return new ShellCommand(raw, words, name, args, write.written(name, raw, at + 1));
     }
 
+    // Only bundles made entirely of ASCII letters, never long flags or a flag with a value attached.
+    static boolean shortFlag(String word, String any) {
+        if (!word.startsWith("-")) return false;
+        boolean found = false;
+        for (int i = 1; i < word.length(); i++) {
+            char c = word.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')) return false;
+            if (any.indexOf(c) >= 0) found = true;
+        }
+        return found;
+    }
+
     String cmd() {
         return words.get(0);
     }

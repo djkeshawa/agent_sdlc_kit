@@ -2,7 +2,6 @@ package sdlc.guard;
 
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -27,14 +26,13 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         String name = c.name();
         List<String> args = c.args();
         if (SHELLS.contains(name)) {
-            int i = -1;
-            for (int k = 0; k < args.size() && i < 0; k++) if (args.get(k).matches("^-[a-zA-Z]*c[a-zA-Z]*$")) i = k;
-            if (i >= 0) return i + 1 < args.size() ? shell.check(args.get(i + 1)) : Decision.allow();
-            for (int k = 0; k < args.size(); k++) {
-                if (args.get(k).startsWith("-") || args.get(k).startsWith("+")) continue;
-                List<String> script = new ArrayList<>(args.subList(k, args.size()));
-                if (build.isTool(script.get(0))) return build.check(script.subList(1, script.size()));
-                return file(script.get(0));
+            for (int i = 0; i < args.size(); i++) {
+                if (ShellCommand.shortFlag(args.get(i), "c")) return i + 1 < args.size() ? shell.check(args.get(i + 1)) : Decision.allow();
+            }
+            for (int i = 0; i < args.size(); i++) {
+                String script = args.get(i);
+                if (script.startsWith("-") || script.startsWith("+")) continue;
+                return build.isTool(script) ? build.check(args.subList(i + 1, args.size())) : file(script);
             }
             return Decision.ask("`" + name + "` reads its commands from what is typed or piped into it; the guard cannot see them. Give the command with -c, or approve only if you know what is piped in.");
         }
@@ -80,7 +78,6 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         if (result != null) return result;
         Decision words = Decision.allow();
         for (int k = 0; k < args.size() && !words.denied(); k++) if (!args.get(k).startsWith("-")) words = words.strictest(shell.command(args.subList(k, args.size())));
-        if (words.denied()) return words;
         return words.strictest(Decision.ask("`script` starts a shell in a pseudo terminal; the guard cannot see what is typed or piped into it. Approve only if you know what it runs."));
     }
 
@@ -94,14 +91,15 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
                 if (!t.isEmpty()) result = strictest(result, shell.check(t));
             }
         }
-        Decision unread = Decision.ask("`expect` drives other programs and answers their questions; the guard cannot check its script. Approve only if you read it.");
-        return result == null ? unread : result.denied() ? result : result.strictest(unread);
+        return strictest(result, Decision.ask("`expect` drives other programs and answers their questions; the guard cannot check its script. Approve only if you read it."));
     }
+
+    private static final Pattern SOCAT = Pattern.compile("(?is)^(exec|system|shell):(.*)$");
 
     private Decision socat(List<String> args) {
         Decision result = null;
         for (String a : args) {
-            java.util.regex.Matcher m = Pattern.compile("(?is)^(exec|system|shell):(.*)$").matcher(a);
+            Matcher m = SOCAT.matcher(a);
             if (!m.matches()) continue;
             String text = m.group(2);
             result = strictest(result, shell.check(text));
@@ -122,8 +120,9 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
                 lockFile = false;
                 continue;
             }
-            result = result.strictest(a.chars().anyMatch(Character::isWhitespace) ? shell.check(a) : shell.command(args.subList(k, args.size())));
-            if (!a.chars().anyMatch(Character::isWhitespace) && !(k > 0 && args.get(k - 1).startsWith("-"))) break;
+            boolean text = a.chars().anyMatch(Character::isWhitespace);
+            result = result.strictest(text ? shell.check(a) : shell.command(args.subList(k, args.size())));
+            if (!text && (k == 0 || !args.get(k - 1).startsWith("-"))) break;
         }
         return result;
     }
@@ -139,15 +138,15 @@ record RunRules(Guard g, ShellRules shell, BuildRules build) {
         return so == null ? d : so.strictest(d);
     }
 
+    private static final Set<String> EVAL = Set.of("-e", "--eval", "-p", "--print", "-c", "eval");
+
     Decision inlineCode(ShellCommand c) {
         String name = interpreter(c.name());
+        if (!INLINE.contains(name)) return null;
         if (name.equals("node") && c.args().size() == 2 && Set.of("-e", "-p", "--eval", "--print").contains(c.args().get(0)) && plainJs(c.args().get(1))) return Decision.allow();
         // echo 'print(1)' | python3, python3 <<'EOF': with no word of its own the program reads its code from what is piped or typed in
-        if (INLINE.contains(name) && readsItsInput(name, c.args())) return inline(name);
-        if (INLINE.contains(name) && c.args().stream().anyMatch(a -> a.equals("-e") || a.equals("--eval") || a.equals("-p") || a.equals("--print") || a.equals("-c") || a.equals("eval") || a.startsWith("--eval=") || a.startsWith("--print="))) {
-            return inline(name);
-        }
-        return null;
+        return readsItsInput(name, c.args()) || c.args().stream().anyMatch(a -> EVAL.contains(a) || a.startsWith("--eval=") || a.startsWith("--print="))
+                ? inline(name) : null;
     }
 
     // python3.12 is python3

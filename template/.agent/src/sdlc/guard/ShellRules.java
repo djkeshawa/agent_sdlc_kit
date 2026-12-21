@@ -787,7 +787,7 @@ public final class ShellRules {
         });
         // declare -n r=a; r=(AGENTS.md) sets a through another name: with such a name on the line no array is followed, and every
         // name stands for itself as well (f=x; declare -n r=f; r=AGENTS.md; echo y > "$f")
-        boolean references = commands.stream().anyMatch(c -> c.stream().anyMatch(DECLARERS::contains) && c.stream().anyMatch(w -> w.matches("-[A-Za-z]*n[A-Za-z]*")));
+        boolean references = commands.stream().anyMatch(c -> c.stream().anyMatch(DECLARERS::contains) && c.stream().anyMatch(w -> ShellCommand.shortFlag(w, "n")));
         if (references) vars.keySet().removeIf(k -> k.endsWith(ALL));
         // read D, printf -v D, for D in ..., D+=x, D[0]=x, declare -n D=E: a command gives the name a value the guard does not
         // follow, so the name stands for itself and a path built from it asks. The values the line itself gives the name are
