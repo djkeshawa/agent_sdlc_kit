@@ -307,23 +307,25 @@ public final class Git {
     private static Patch changedLines(String diff, Map<String, List<String>> added, Map<String, List<String>> removed) {
         List<String> plus = null, minus = null;
         boolean inHunk = false;
-        for (String line : diff.split("\n", -1)) {
-            if (line.startsWith("diff --git ")) {
+        for (int at = 0, end; at < diff.length(); at = end + 1) {
+            end = diff.indexOf('\n', at);
+            if (end < 0) end = diff.length();
+            if (diff.startsWith("diff --git ", at)) {
                 inHunk = false;
                 plus = minus = null;
-            } else if (line.startsWith("@@ ")) {
+            } else if (diff.startsWith("@@ ", at)) {
                 inHunk = true;
             } else if (!inHunk) {
-                if (added != null && line.startsWith("+++ ")) plus = fileLines(added, line);
-                if (removed != null && line.startsWith("--- ")) minus = fileLines(removed, line);
-            } else if (plus != null && line.startsWith("+")) plus.add(line.substring(1));
-            else if (minus != null && line.startsWith("-")) minus.add(line.substring(1));
+                if (added != null && diff.startsWith("+++ ", at)) plus = fileLines(added, diff.substring(at + 4, end));
+                if (removed != null && diff.startsWith("--- ", at)) minus = fileLines(removed, diff.substring(at + 4, end));
+            } else if (plus != null && diff.startsWith("+", at)) plus.add(diff.substring(at + 1, end));
+            else if (minus != null && diff.startsWith("-", at)) minus.add(diff.substring(at + 1, end));
         }
         return new Patch(added, removed);
     }
 
     private static List<String> fileLines(Map<String, List<String>> lines, String header) {
-        String name = unquote(header.substring(4).trim());
+        String name = unquote(header.trim());
         if (name.equals("/dev/null")) return null;
         if (name.startsWith("a/") || name.startsWith("b/")) name = name.substring(2);
         return lines.computeIfAbsent(name, k -> new ArrayList<>());

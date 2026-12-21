@@ -21,6 +21,7 @@ import java.util.stream.Stream;
 import sdlc.check.Check;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.Trusted;
 import sdlc.util.Proc;
 
@@ -4855,6 +4856,12 @@ final class CheckTests {
                 sdlc.check.Lines.packageOf("package demo.\u20acuro.caf\u00e9.$x_1;\nclass X {}\n").equals("demo.\u20acuro.caf\u00e9.$x_1"));
 
         String head = "diff --git a/f.java b/f.java\n--- a/f.java\n+++ b/f.java\n";
+        String noLf = head + "@@ -1,2 +1,2 @@\n\n--- a/deleted\r\n+++ b/added";
+        Git.Patch both = Git.changedLines(noLf);
+        check("patches preserve CR, header-like content and a final line without LF in either view",
+                both.removed().equals(Map.of("f.java", List.of("-- a/deleted\r"))) && both.added().equals(Map.of("f.java", List.of("++ b/added")))
+                        && Git.addedLines(noLf).equals(both.added()) && Git.removedLines(noLf).equals(both.removed()));
+        check("an empty context line counts before the last added line without LF", hunksSaid(noLf).equals("f.java: 2-2"));
         String zero = head + "@@ -5 +5 @@\n-five\n+FIVE\n@@ -7,0 +8 @@\n+new\n";
         String three = head + "@@ -2,9 +2,10 @@\n two\n three\n four\n-five\n+FIVE\n six\n seven\n+new\n eight\n\n ten\n";
         check("lines: a diff with three lines of context gives the same changed lines as the same diff with none, a context line is never a changed one",
@@ -5319,6 +5326,7 @@ final class CheckTests {
         wrong.put("<report>" + jacocoLine(3, 1) + "</report>", "a line outside a source file");
         wrong.put("<report><package name=\"demo\"><sourcefile name=\"Calc.java\"><line nr=\"x\" ci=\"1\"/></sourcefile></package></report>", "a line without its number");
         wrong.put("<report><package name=\"demo\"><sourcefile name=\"Calc.java\"><line nr=\"3\" ci=\"99999999999\"/></sourcefile></package></report>", "a line without its number");
+        wrong.put("<report><package name=\"demo\"><sourcefile name=\"Other.java\"><line nr=\"３\" ci=\"1\"/></sourcefile></package></report>", "a line without its number");
         wrong.put("<report>" + "<group name=\"g\">".repeat(70) + "</group>".repeat(70) + "</report>", "nested deeper than 64");
         wrong.put("<report><sourcefile name=\"Calc.java\"/></report>", "a source file outside a package");
         wrong.put("not xml at all", "JaCoCo's report cannot be read");

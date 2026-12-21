@@ -80,12 +80,15 @@ public final class Lines {
     record Diff(Map<String, List<int[]>> lines, Set<String> binary) {}
 
     private static final class Outcome {
-        final List<File> files = new ArrayList<>();
+        final List<File> missing = new ArrayList<>();
         final List<String> noLine = new ArrayList<>();
         final List<String> notMeasured = new ArrayList<>();
-        int measured;
-        int uncounted;
+        int code, ran, withCode, uncounted;
         boolean unsaid;
+
+        void skipped(String module, List<String> paths, Function<Boolean, String> reason) {
+            if (!paths.isEmpty()) notMeasured.add(lines(module) + " " + named(paths) + ": not measured: " + reason.apply(paths.size() == 1));
+        }
     }
 
     // Nothing in it may stop the report: any exception or error is one line, and the exit code is never touched.
@@ -201,10 +204,7 @@ public final class Lines {
     private static List<String> measurable(Path checkout, String module, List<String> files, Outcome o) {
         List<String> cr = new ArrayList<>(), keep = new ArrayList<>();
         for (String f : files) (loneCr(checkout.resolve(f)) ? cr : keep).add(f);
-        if (!cr.isEmpty()) {
-            boolean one = cr.size() == 1;
-            o.notMeasured.add(lines(module) + " " + named(cr) + ": not measured: " + (one ? "its" : "their") + " line ends (a CR without LF) are counted differently by Java and by git");
-        }
+        o.skipped(module, cr, one -> (one ? "its" : "their") + " line ends (a CR without LF) are counted differently by Java and by git");
         return keep;
     }
 
@@ -326,16 +326,12 @@ public final class Lines {
             else if (b != null && b.mode().startsWith("100") && sameText(checkout.resolve(f), b.id())) keep.add(f);
             else other.add(f);
         }
-        if (!links.isEmpty()) {
-            boolean one = links.size() == 1;
-            o.notMeasured.add(lines(module) + " " + named(links) + ": not measured: the change has " + (one ? "it as a symbolic link" : "them as symbolic links"));
-        }
-        if (!other.isEmpty()) {
-            boolean one = other.size() == 1;
-            o.notMeasured.add(lines(module) + " " + named(other) + ": not measured: after the runs, the copy does not hold " + (one ? "it" : "them") + " as the change has "
-                    + (one ? "it" : "them") + " (a step of the build, such as a formatter, or a filter of git's changed " + (one ? "it" : "them")
-                    + "), so the line numbers in JaCoCo's report may not be git's");
-        }
+        o.skipped(module, links, one -> "the change has " + (one ? "it as a symbolic link" : "them as symbolic links"));
+        o.skipped(module, other, one -> {
+            String what = one ? "it" : "them";
+            return "after the runs, the copy does not hold " + what + " as the change has " + what + " (a step of the build, such as a formatter, or a filter of git's changed "
+                    + what + "), so the line numbers in JaCoCo's report may not be git's";
+        });
         return keep;
     }
 
@@ -388,40 +384,44 @@ public final class Lines {
         }
         // A file JaCoCo lists with neither a line nor a counter is named in the section; its changed lines are among those not in JaCoCo's list.
         // A file of which JaCoCo saw nothing run is never counted: the check cannot tell tests that ran none of it from code JaCoCo did not watch.
-        List<String> unlisted = all.stream().filter(w -> !w.seen).map(w -> w.path).toList();
-        List<String> lineless = all.stream().filter(w -> w.seen && !w.lines && w.counters).map(w -> w.path).toList();
-        List<Wanted> unseen = all.stream().filter(w -> w.seen && w.lines && !w.anyRan).toList();
-        List<Wanted> counted = all.stream().filter(w -> w.seen && (w.lines ? w.anyRan : !w.counters)).toList();
+        List<String> unlisted = new ArrayList<>(), lineless = new ArrayList<>(), unseen = new ArrayList<>();
+        List<Wanted> counted = new ArrayList<>();
+        int code = 0, changedLines = 0, unseenLines = 0;
+        for (Wanted w : all) {
+            if (!w.seen) unlisted.add(w.path);
+            else if (!w.lines && w.counters) lineless.add(w.path);
+            else if (w.lines && !w.anyRan) {
+                unseen.add(w.path);
+                unseenLines += w.code.size();
+            } else {
+                counted.add(w);
+                code += w.code.size();
+                changedLines += w.changedCount();
+            }
+        }
         if (!unseen.isEmpty()) {
-            boolean one = unseen.size() == 1;
-            int code = unseen.stream().mapToInt(w -> w.code.size()).sum();
-            o.notMeasured.add(lines(module) + " " + named(unseen.stream().map(w -> w.path).toList()) + ": not measured: JaCoCo recorded no run of any line of " + (one ? "it" : "them")
-                    + " (it lists " + (code == 0 ? "none" : String.valueOf(code)) + " of " + (one ? "its" : "their") + " changed lines), and the check cannot tell why (" + NO_RUN + ")");
+            String n = unseenLines == 0 ? "none" : String.valueOf(unseenLines);
+            o.skipped(module, unseen, one -> "JaCoCo recorded no run of any line of " + (one ? "it" : "them") + " (it lists " + n + " of "
+                    + (one ? "its" : "their") + " changed lines), and the check cannot tell why (" + NO_RUN + ")");
         }
-        if (!unlisted.isEmpty()) {
-            boolean one = unlisted.size() == 1;
-            o.notMeasured.add(lines(module) + " " + named(unlisted) + ": not measured: JaCoCo's report does not list " + (one ? "it" : "them"));
-        }
-        if (!lineless.isEmpty()) {
-            boolean one = lineless.size() == 1;
-            o.notMeasured.add(lines(module) + " " + named(lineless) + ": not measured: JaCoCo's report lists " + (one ? "it" : "them") + " without line numbers");
-        }
+        o.skipped(module, unlisted, one -> "JaCoCo's report does not list " + (one ? "it" : "them"));
+        o.skipped(module, lineless, one -> "JaCoCo's report lists " + (one ? "it" : "them") + " without line numbers");
         if (counted.isEmpty()) return;
-        int code = 0, changedLines = 0;
-        for (Wanted w : counted) {
-            code += w.code.size();
-            changedLines += w.changedCount();
-        }
         if (code == 0) {
             boolean one = counted.size() == 1;
             o.notMeasured.add(lines(module) + " " + named(counted.stream().map(w -> w.path).toList()) + ": not measured: none of " + (one ? "its " : "their ") + changedLines
                     + " changed line" + (changedLines == 1 ? " is" : "s is") + " in JaCoCo's list of lines with code (" + NOT_COUNTED + ")");
             return;
         }
-        o.measured++;
+        o.code += code;
         o.uncounted += changedLines - code;
-        for (Wanted w : counted) o.files.add(w.counted());
-        for (Wanted w : counted) if (!w.lines) o.noLine.add(w.path);
+        for (Wanted w : counted) {
+            File file = w.counted();
+            o.ran += file.ran();
+            if (file.code() > 0) o.withCode++;
+            if (!file.missed().isEmpty()) o.missing.add(file);
+            if (!w.lines) o.noLine.add(w.path);
+        }
     }
 
     // The report folder is checked before anything is removed or run: a link out of the copy is never written through.
@@ -461,8 +461,7 @@ public final class Lines {
         while (i < n) {
             char c = java.charAt(i);
             if (c == '/' && i + 1 < n && java.charAt(i + 1) == '/') {
-                int end = java.indexOf('\n', i);
-                i = end < 0 ? n : end;
+                i = BuildTrees.lineEnd(java, i);
             } else if (c == '/' && i + 1 < n && java.charAt(i + 1) == '*') {
                 int end = java.indexOf("*/", i + 2);
                 i = end < 0 ? n : end + 2;
@@ -499,10 +498,10 @@ public final class Lines {
     static Diff hunks(String diff) {
         Map<String, List<int[]>> out = new LinkedHashMap<>();
         Set<String> binary = new LinkedHashSet<>();
-        String[] lines = diff.split("\n", -1);
         String file = null;
-        for (int i = 0; i < lines.length; i++) {
-            String line = lines[i];
+        for (int at = 0, end; at < diff.length(); at = end + 1) {
+            end = BuildTrees.lineEnd(diff, at);
+            String line = diff.substring(at, end);
             if (line.startsWith("diff --git ")) {
                 file = null;
             } else if (line.startsWith("Binary files ")) {
@@ -520,10 +519,10 @@ public final class Lines {
                 long old = m.group(2) == null ? 1 : Long.parseLong(m.group(2)), added = m.group(4) == null ? 1 : Long.parseLong(m.group(4));
                 long nr = Long.parseLong(m.group(3));
                 while (old > 0 || added > 0) {
-                    i++;
-                    if (i >= lines.length || i == lines.length - 1 && lines[i].isEmpty()) throw new IllegalStateException("a hunk of git's diff is cut short: " + line);
-                    String body = lines[i];
-                    char c = body.isEmpty() ? ' ' : body.charAt(0);
+                    at = end + 1;
+                    if (at >= diff.length()) throw new IllegalStateException("a hunk of git's diff is cut short: " + line);
+                    end = BuildTrees.lineEnd(diff, at);
+                    char c = at == end ? ' ' : diff.charAt(at);
                     if (c == '\\') continue;
                     if (c == ' ' && old > 0 && added > 0) {
                         old--;
@@ -663,17 +662,14 @@ public final class Lines {
         List<String> open = new ArrayList<>();
         String pkg = null;
         List<Wanted> file = null;
-        boolean inFile = false, root = false;
+        boolean root = false;
         while (x.hasNext()) {
             int event = x.next();
             if (event == XMLStreamConstants.DTD && !JACOCO_DOCTYPE.matcher(x.getText()).matches()) return "JaCoCo's report cannot be read (a DOCTYPE that JaCoCo does not write)";
             if (event == XMLStreamConstants.END_ELEMENT) {
                 String name = open.remove(open.size() - 1);
                 if (name.equals("package")) pkg = null;
-                if (name.equals("sourcefile")) {
-                    inFile = false;
-                    file = null;
-                }
+                if (name.equals("sourcefile")) file = null;
                 continue;
             }
             if (event != XMLStreamConstants.START_ELEMENT) continue;
@@ -695,15 +691,14 @@ public final class Lines {
                 case "sourcefile" -> {
                     String sf = x.getAttributeValue(null, "name");
                     if (!parent.equals("package") || sf == null) return "not a JaCoCo report (a source file outside a package, or without a name)";
-                    inFile = true;
-                    file = wanted.get(pkg + "/" + sf);
-                    if (file != null) for (Wanted w : file) w.seen = true;
+                    // null outside a source file, empty for a file outside the patch.
+                    file = wanted.getOrDefault(pkg + "/" + sf, List.of());
+                    for (Wanted w : file) w.seen = true;
                 }
                 case "line" -> {
-                    if (!inFile || !parent.equals("sourcefile")) return "not a JaCoCo report (a line outside a source file)";
+                    if (file == null || !parent.equals("sourcefile")) return "not a JaCoCo report (a line outside a source file)";
                     int nr = count(x, "nr"), ci = count(x, "ci");
                     if (nr < 0 || ci < 0) return "not a JaCoCo report (a line without its number or its count of instructions run)";
-                    if (file == null) continue;
                     for (Wanted w : file) {
                         w.lines = true;
                         w.anyRan |= ci > 0;
@@ -714,7 +709,7 @@ public final class Lines {
                     if (sessions.size() <= MAX_SESSIONS) sessions.add(String.valueOf(x.getAttributeValue(null, "id")));
                 }
                 case "counter" -> {
-                    if (inFile && parent.equals("sourcefile") && file != null) for (Wanted w : file) w.counters = true;
+                    if (file != null && parent.equals("sourcefile")) for (Wanted w : file) w.counters = true;
                 }
                 default -> {
                 }
@@ -725,34 +720,34 @@ public final class Lines {
 
     private static int count(XMLStreamReader x, String attribute) {
         String v = x.getAttributeValue(null, attribute);
-        if (v == null || !v.matches("\\d{1,9}")) return -1;
-        return Integer.parseInt(v);
+        if (v == null || v.isEmpty() || v.length() > 9) return -1;
+        int n = 0;
+        for (int i = 0; i < v.length(); i++) {
+            int digit = v.charAt(i) - '0';
+            if (digit < 0 || digit > 9) return -1;
+            n = n * 10 + digit;
+        }
+        return n;
+    }
+
+    private static String range(int[] r) {
+        return r[0] == r[1] ? String.valueOf(r[0]) : r[0] + "-" + r[1];
     }
 
     private static Said said(Outcome o) {
         List<String> notChecked = new ArrayList<>();
         // a file JaCoCo lists no line of is named in the section, and what of it ran is not known: the old line stays
-        if (o.measured == 0 || !o.notMeasured.isEmpty() || o.unsaid || !o.noLine.isEmpty()) notChecked.add(NOT_CHECKED);
+        if (o.withCode == 0 || !o.notMeasured.isEmpty() || o.unsaid || !o.noLine.isEmpty()) notChecked.add(NOT_CHECKED);
         notChecked.addAll(o.notMeasured);
-        if (o.measured == 0) return new Said(List.of(), notChecked);
+        if (o.withCode == 0) return new Said(List.of(), notChecked);
         List<String> section = new ArrayList<>();
-        int code = 0, ran = 0, withCode = 0;
-        for (File f : o.files) {
-            code += f.code();
-            ran += f.ran();
-            if (f.code() > 0) withCode++;
-        }
-        section.add("  JaCoCo recorded a run of " + ran + " of the " + code + " changed line" + (code == 1 ? "" : "s") + " it lists, in " + withCode + " file" + (withCode == 1 ? "" : "s"));
-        List<File> missing = o.files.stream().filter(f -> !f.missed().isEmpty()).toList();
+        section.add("  JaCoCo recorded a run of " + o.ran + " of the " + o.code + " changed line" + (o.code == 1 ? "" : "s") + " it lists, in " + o.withCode + " file" + (o.withCode == 1 ? "" : "s"));
+        List<File> missing = o.missing;
         for (int i = 0; i < missing.size() && i < SHOWN_FILES; i++) {
             File f = missing.get(i);
-            List<String> ranges = new ArrayList<>();
-            for (int j = 0; j < f.missed().size() && j < SHOWN_RANGES; j++) {
-                int[] r = f.missed().get(j);
-                ranges.add(r[0] == r[1] ? String.valueOf(r[0]) : r[0] + "-" + r[1]);
-            }
+            List<String> ranges = f.missed().stream().limit(SHOWN_RANGES).map(Lines::range).toList();
             int more = f.missed().size() - ranges.size();
-            boolean one = f.missed().size() == 1 && f.missed().get(0)[0] == f.missed().get(0)[1];
+            boolean one = f.code() - f.ran() == 1;
             section.add("      " + f.path() + ": JaCoCo recorded no run of line" + (one ? " " : "s ") + String.join(", ", ranges) + (more > 0 ? " and " + more + " more" : ""));
         }
         if (missing.size() > SHOWN_FILES) section.add("      and " + (missing.size() - SHOWN_FILES) + " more files with lines JaCoCo recorded no run of");
@@ -1026,6 +1021,6 @@ public final class Lines {
         if (!w.seen) return "not listed";
         if (!w.lines) return "listed without lines";
         File f = w.counted();
-        return "code " + f.code() + ", ran " + f.ran() + ", missed " + String.join(" ", f.missed().stream().map(r -> r[0] == r[1] ? "" + r[0] : r[0] + "-" + r[1]).toList());
+        return "code " + f.code() + ", ran " + f.ran() + ", missed " + String.join(" ", f.missed().stream().map(Lines::range).toList());
     }
 }
