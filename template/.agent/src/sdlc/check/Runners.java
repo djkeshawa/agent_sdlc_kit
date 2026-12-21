@@ -1076,7 +1076,7 @@ public final class Runners {
                         .map(r -> r.substring(0, r.length() - ".class".length())).sorted().toList();
                 for (String name : tests.classes) {
                     if (budget != null && budget.spent()) throw new IOException("the time ran out while they were read");
-                    String top = name.contains("$") ? name.substring(0, name.indexOf('$')) : name, path = root + top + ".java";
+                    String top = JUnitXml.Suites.top(name), path = root + top + ".java";
                     // Surefire runs, by default, the top-level classes of these names; a class of another name that extends the file may be run by the
                     // build otherwise (Failsafe runs *IT), so it is never passed over: it is named, and then nothing is said from the others alone
                     boolean named = jvmTest(path);
@@ -1200,8 +1200,7 @@ public final class Runners {
                         + "for one file");
                 if (unsafe) return Heirs.none(which + "a test file of its module that extends it has a name with characters that cannot be passed to Maven safely, so none "
                         + "of them is run");
-                return new Heirs(found, null, List.copyOf(notes), true, unjudged.isEmpty() ? null : String.join(", ", unjudged.subList(0, Math.min(3, unjudged.size())))
-                        + (unjudged.size() > 3 ? " and " + (unjudged.size() - 3) + " more" : ""));
+                return new Heirs(found, null, List.copyOf(notes), true, unjudged.isEmpty() ? null : Check.shortList(unjudged, 3));
             } catch (IOException e) {
                 return Heirs.none("a compiled class or a test source of its module cannot be read (" + oneLine(e.getMessage()) + "), so whether a class that extends it "
                         + "runs its tests is not known");
@@ -1355,7 +1354,7 @@ public final class Runners {
             if (p.code() != 0 && noPlugin.get()) return "Maven could not get the JaCoCo plugin " + pluginNamed(text) + " (" + said(why(text)) + ")";
             if (p.code() != 0) return "the run failed (Maven exit " + p.code() + ": " + said(firstError(text)) + ")";
             Path report = checkout.resolve(module).resolve(Lines.REPORT);
-            return Lines.observed(log, exec.toString(), session, Files.isRegularFile(exec, java.nio.file.LinkOption.NOFOLLOW_LINKS),
+            return log.observed(exec.toString(), session, Files.isRegularFile(exec, java.nio.file.LinkOption.NOFOLLOW_LINKS),
                     Files.isRegularFile(report, java.nio.file.LinkOption.NOFOLLOW_LINKS), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, skipsTests(checkout, module, root),
                     new java.util.TreeSet<>(files.stream().map(Runners::jvmClass).toList()));
         }

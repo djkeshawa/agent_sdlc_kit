@@ -5100,6 +5100,15 @@ final class CheckTests {
                         exec, SESSION, true, true, mine).equals("Surefire also ran test classes in other modules of the run (model: demo.CalcTest), where the check's agent writes to the same "
                                 + "data file, and JaCoCo's data does not tell which test ran a line"));
         String ranIn = "[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.068 s -- in demo.CalcTest";
+        check("lines: the summary replaces display names only in its own module, keeping the order and count of distinct names elsewhere",
+                sdlc.check.Lines.logSaid(java.util.List.of(modelTests, "Running Old", "Running Old", core.replace("core", "api"), "Running Display",
+                        ranIn, ranIn + "$A", ranIn + "$B", tests, agent, ranIn, loaded), exec, SESSION, true, true, mine)
+                        .startsWith("Surefire also ran test classes in other modules of the run (api: demo.CalcTest, api: demo.CalcTest$A, api: demo.CalcTest$B and 1 more)"));
+        java.util.Set<String> dollars = java.util.Set.of("demo.CalcTest$A");
+        check("lines: a selected name with a dollar includes deeper classes and excludes its siblings",
+                sdlc.check.Lines.logSaid(java.util.List.of(agent, ranIn + "$A$B", loaded), exec, SESSION, true, true, dollars).equals("measured")
+                && sdlc.check.Lines.logSaid(java.util.List.of(agent, ranIn + "$AB", loaded), exec, SESSION, true, true, dollars)
+                        .startsWith("Surefire also ran test classes that are not the change's (demo.CalcTest$AB)"));
         check("lines: Surefire's line \"Tests run: ... -- in\" names the class run, where \"Running\" names a display name (usePhrasedClassNameInRunning): measured",
                 sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running Calculator", ranIn, loaded), exec, SESSION, true, true, mine).equals("measured")
                 && sdlc.check.Lines.logSaid(java.util.List.of(core, agent, tests, "[INFO] Running Calculator", ranIn.replace("demo.CalcTest", "x.demo.CalcTest"), loaded),
@@ -5123,6 +5132,12 @@ final class CheckTests {
         check("lines: the report's lines of another module are not the measured module's",
                 sdlc.check.Lines.logSaid(java.util.List.of(model, agent, "[INFO] Loading execution data file /copy/model/target/jacoco.exec", core, agent, tests, "[INFO] Running demo.CalcTest", loaded),
                         exec, SESSION, true, true, mine).equals("measured"));
+        java.util.List<String> repeated = new java.util.ArrayList<>(java.util.List.of(agent, loaded));
+        repeated.addAll(java.util.Collections.nCopies(1000, ranIn));
+        check("lines: summaries right up to the limit are read", sdlc.check.Lines.logSaid(repeated, exec, SESSION, true, true, mine).equals("measured"));
+        repeated.add(ranIn);
+        check("lines: one summary past the limit is rejected", sdlc.check.Lines.logSaid(repeated, exec, SESSION, true, true, mine)
+                .equals("Maven's log of the run has more lines on JaCoCo than this version reads"));
         java.util.List<String> many = new java.util.ArrayList<>(java.util.Collections.nCopies(1000, agent));
         many.add(agent + ",excludes=demo/*");
         many.add(loaded);

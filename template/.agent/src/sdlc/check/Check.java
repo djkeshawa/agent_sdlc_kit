@@ -14,6 +14,11 @@ import sdlc.core.UsageException;
 public final class Check {
     private Check() {}
 
+    static String shortList(List<String> names, int limit) {
+        if (names.size() <= limit) return String.join(", ", names);
+        return String.join(", ", names.subList(0, limit)) + " and " + (names.size() - limit) + " more";
+    }
+
     public static final String LINES_NOT_CHECKED = Lines.NOT_CHECKED;
 
     // The report, and after it, on standard error, one line that names every copy of the repository the check could not remove whole.

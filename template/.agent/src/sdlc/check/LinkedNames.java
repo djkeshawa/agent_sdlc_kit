@@ -62,7 +62,7 @@ final class LinkedNames {
             if (why == null) other.add(e.getKey() + " (moved" + how + ")");
             else (said[0] != null ? violated : unknown).add(why.substring(0, why.length() - 1) + "; the change moves where it leads" + how + ")");
         }
-        if (!other.isEmpty()) unknown.add("links the change adds, edits, deletes or moves: " + some(other) + " (" + WHY_LINKS + ")");
+        if (!other.isEmpty()) unknown.add("links the change adds, edits, deletes or moves: " + Check.shortList(other, SHOWN) + " (" + WHY_LINKS + ")");
         Map<String, String> unread = new LinkedHashMap<>();
         for (Tree s : List.of(base, head)) {
             for (Link l : s.links) if (l.unread() != null && !trees.changed.contains(l.path())) unread.putIfAbsent(l.path(), l.path() + " (" + l.unread() + ")");
@@ -72,12 +72,6 @@ final class LinkedNames {
         int more = lines.size() - SHOWN;
         if (more > 0) unknown.add("and " + more + " more " + (more == 1 ? "link whose target" : "links whose targets") + " the commit does not hold for sure");
         return new Found(hits, maybe, violated, unknown);
-    }
-
-    // The first SHOWN of a list, and how many more there are.
-    private static String some(List<String> all) {
-        String shown = String.join(", ", all.subList(0, Math.min(SHOWN, all.size())));
-        return all.size() > SHOWN ? shown + " and " + (all.size() - SHOWN) + " more" : shown;
     }
 
     // What the verdict says of a changed path, or of a link the change changes: [certain, doubt], null where it says nothing.

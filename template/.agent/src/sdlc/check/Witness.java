@@ -2022,8 +2022,7 @@ final class Witness {
     }
 
     private static String shortList(List<String> names) {
-        if (names.size() <= 10) return String.join(", ", names);
-        return String.join(", ", names.subList(0, 10)) + " and " + (names.size() - 10) + " more";
+        return Check.shortList(names, 10);
     }
 
     private static Out status(FileRun run, String key) {
