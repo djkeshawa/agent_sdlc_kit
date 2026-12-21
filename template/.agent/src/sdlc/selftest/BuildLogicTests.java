@@ -206,6 +206,8 @@ final class BuildLogicTests {
         base(repo);
         String computed = "def logic = 'build-logic'\nincludeBuild(logic)\n";
         check("build logic: an unread include of a settings file below the root leaves its own folder out", with(repo, "lib/sample/settings.gradle", computed, "lib/sample/src/A.java").equals("satisfied"));
+        check("build logic: a deeper build can be included even though its parent is doing the including",
+                with(repo, "lib/settings.gradle", computed, "lib/sample/src/A.java").equals("unknown"));
         check("build logic: and the folders above it", with(repo, "lib/sample/settings.gradle", computed, "lib/src/A.java").equals("satisfied"));
         check("build logic: but not another folder with a build of its own", with(repo, "lib/sample/settings.gradle", computed, "other/src/A.java").equals("unknown"));
         check("build logic: a settings file below the root that includes the folder above it does not make it build logic",
@@ -255,9 +257,13 @@ final class BuildLogicTests {
         check("build logic: the settings file is read as it was before the change: a change that stops including a build and edits it lists the edit",
                 removed.contains("violated  build files and test configuration are unchanged") && removed.contains("build-logic/src/main/java/Conventions.java (in build-logic"));
         reset(repo);
-        write(repo, "settings.gradle", SETTINGS + "includeBuild 'new-logic'\n");
+        write(repo, "settings.gradle", SETTINGS + "includeBuild 'new-logic'\nincludeBuild 'NEW-LOGIC/src'\nincludeBuild 'new-logic/src/main'\n");
         write(repo, "new-logic/src/N.java", "class N {}\n");
-        check("build logic: and as it is after the change: a change that includes a new build lists its files", verdict(repo, true).contains("new-logic/src/N.java (in new-logic"));
+        String newlyIncluded = verdict(repo, true);
+        check("build logic: and as it is after the change: a change that includes a new build lists its files", newlyIncluded.contains("new-logic/src/N.java (in new-logic"));
+        check("build logic: nested matches still cite the first inclusion, even if a later one is closer",
+                newlyIncluded.contains("new-logic/src/N.java (in new-logic, a build that settings.gradle includes)")
+                && only(Integrity.scan(Change.of(null)), Level.NOTE, "build configuration changed", "new-logic/src/N.java", "in new-logic, a build that settings.gradle includes"));
         reset(repo);
 
         write(repo, "gradlew", "#!/bin/sh\nexec java -jar gradle/wrapper/gradle-wrapper.jar \"$@\"\n");

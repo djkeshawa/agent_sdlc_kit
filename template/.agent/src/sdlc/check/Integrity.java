@@ -1782,16 +1782,11 @@ public final class Integrity {
                 note("build configuration changed", f.path(), word(f.status()));
                 continue;
             }
-            GradleBuilds.Included in = gradle().including(f.path());
-            GradleBuilds.Included perhaps = in == null ? gradle().perhaps(f.path()) : null;
-            GradleBuilds.Unread unread = in == null && perhaps == null ? gradle().mayHold(f.path()) : null;
+            String in = gradle().including(f.path()), perhaps = in == null ? gradle().perhaps(f.path(), "") : null;
             if (in != null) {
-                note("build configuration changed", f.path(), word(f.status()) + ", " + in.why());
+                note("build configuration changed", f.path(), word(f.status()) + ", " + in);
             } else if (perhaps != null) {
-                note("build configuration may have changed", f.path(), word(f.status()) + ", " + perhaps.why());
-            } else if (unread != null) {
-                note("build configuration may have changed", f.path(), word(f.status()) + ", in a folder with a build of its own, which may be the build that " + unread.settings()
-                        + " includes with " + unread.call());
+                note("build configuration may have changed", f.path(), word(f.status()) + ", " + perhaps);
             } else if (NodePackages.isManifest(f.path())) {
                 Set<String> scripts = changedKeys(Json.map(manifest(before(f.path())).get("scripts")), Json.map(manifest(after(f.path())).get("scripts")));
                 if (!scripts.isEmpty()) note("build configuration changed", f.path(), "scripts changed: " + String.join(", ", scripts));

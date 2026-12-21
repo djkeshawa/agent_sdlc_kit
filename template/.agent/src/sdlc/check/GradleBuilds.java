@@ -5,6 +5,7 @@ import static sdlc.check.BuildTrees.normal;
 import static sdlc.util.Fs.lineEnd;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,35 +41,39 @@ final class GradleBuilds {
     // A script that includes a build at a place the check cannot read as a folder, with the call as written.
     record Unread(String settings, String call) {}
 
-    // included: build logic; maybe: folders a settings file names with includeBuild where the check took the call for a comment or a string;
-    // bounded: links lead from build logic to more folders than this check follows.
-    record Logic(List<Included> included, List<Included> maybe, List<Unread> unread, Set<String> builds, boolean bounded, boolean linkFree) {
-        Included including(String path) {
-            return within(included, path);
-        }
+    // Lookup follows ancestors, but the verdict must cite the first matching declaration, not the deepest one.
+    private record Reason(int order, String why) {}
 
-        Included perhaps(String path) {
-            return within(maybe, path);
-        }
-
-        // The script whose unread build may hold the file: the file is in a folder with a build or settings script of its own, other than the
-        // repository's root and, for a settings file, its own folder and the folders above it, which are the build that does the including.
-        Unread mayHold(String path) {
-            String p = lower(path);
-            for (Unread u : unread) {
-                String home = settingsFile(u.settings()) ? lower(folder(u.settings())) : "";
-                for (String b : builds) {
-                    String f = lower(b);
-                    if (!f.isEmpty() && p.startsWith(f + "/") && !under(home, f)) return u;
-                }
-            }
-            return null;
+    private static String within(Map<String, Reason> roots, String path) {
+        if (roots.isEmpty()) return null;
+        Reason first = null;
+        for (String p = lower(path); ; p = folder(p)) {
+            Reason r = roots.get(p);
+            if (r != null && (first == null || r.order() < first.order())) first = r;
+            if (p.isEmpty()) return first == null ? null : first.why();
         }
     }
 
-    private static Included within(Iterable<Included> list, String path) {
-        for (Included i : list) if (under(lower(path), lower(i.folder()))) return i;
-        return null;
+    // maybe: paths taken from comments or strings. bounded: links lead to more folders than the check follows.
+    record Logic(Map<String, Reason> included, Map<String, Reason> maybe, Set<Unread> unread, Set<String> builds, boolean bounded, boolean linkFree) {
+        String including(String path) {
+            return within(included, path);
+        }
+
+        // An unread call may include the file's build unless it contains the settings file itself.
+        // Only the closest enclosing build matters: all the others contain it too.
+        String perhaps(String path, String unreadNote) {
+            String why = within(maybe, path);
+            if (why != null || builds.isEmpty()) return why;
+            String build = folder(lower(path));
+            while (!build.isEmpty() && !builds.contains(build)) build = folder(build);
+            if (build.isEmpty()) return null;
+            for (Unread u : unread) {
+                if (!settingsFile(u.settings()) || !under(lower(folder(u.settings())), build))
+                    return "in a folder with a build of its own, which may be the build that " + u.settings() + " includes with " + u.call() + unreadNote;
+            }
+            return null;
+        }
     }
 
     // Whether path is folder or below it.
@@ -109,54 +114,49 @@ final class GradleBuilds {
             if (IN_BUILDSRC.matcher(l.path()).matches()) included.add(new Included(l.target(), "where the link " + l.path() + " in buildSrc leads"));
             else if (NAMED.matcher(l.path()).matches() || SCRIPT.matcher(l.path()).matches()) included.add(new Included(l.target(), "the file the link " + l.path() + " leads to"));
         }
-        boolean bounded = follow(included, links);
-        if (follow(maybe, links)) bounded = true;
+        Map<String, Reason> roots = follow(included, links), possible = follow(maybe, links);
+        boolean bounded = roots.size() >= MAX_LINKS || possible.size() >= MAX_LINKS;
         for (Map.Entry<String, List<String>> e : trees.moved.entrySet()) {
             String p = e.getKey(), name = lower(sdlc.util.Fs.fileName(p));
             boolean logic = name.equals("buildsrc") || name.equals("gradle") || IN_BUILDSRC.matcher(p).matches() || NAMED.matcher(p).matches()
-                    || SCRIPT.matcher(p).matches() || within(included, p) != null;
-            if (logic) for (String via : e.getValue()) included.add(new Included(via, "on the way of the link " + p + ", build logic, which leads elsewhere after the change"));
+                    || SCRIPT.matcher(p).matches() || within(roots, p) != null;
+            if (logic) for (String via : e.getValue()) roots.putIfAbsent(lower(via),
+                    new Reason(roots.size(), "on the way of the link " + p + ", build logic, which leads elsewhere after the change"));
         }
-        Set<String> builds = new LinkedHashSet<>();
-        if (!unread.isEmpty()) {
-            for (Tree side : List.of(trees.base, trees.head)) {
-                side.modes.forEach((path, mode) -> {
-                    if (!mode.equals("040000") && SCRIPT.matcher(path).matches()) builds.add(folder(path));
-                });
-            }
+        Set<String> builds = new HashSet<>();
+        if (!unread.isEmpty()) for (Tree side : List.of(trees.base, trees.head)) {
+            side.modes.forEach((path, mode) -> {
+                if (!mode.equals("040000") && path.contains("/") && SCRIPT.matcher(path).matches()) builds.add(lower(folder(path)));
+            });
         }
-        return new Logic(List.copyOf(included), List.copyOf(maybe), List.copyOf(unread), builds, bounded, links.isEmpty());
+        return new Logic(roots, possible, unread, builds, bounded, links.isEmpty());
     }
 
     // Where links lead from the folders found: a folder whose path, or a part of it, is a link counts where the link leads too; a link inside such a
-    // folder leads to a folder or a file that counts as well. True where it stopped at MAX_LINKS folders with more to follow.
-    private static boolean follow(Set<Included> found, Set<Link> links) {
+    // folder leads to a folder or a file that counts as well. Keep the first reason discovered for each target.
+    private static Map<String, Reason> follow(Set<Included> found, Set<Link> links) {
+        Map<String, Reason> roots = new HashMap<>();
+        for (Included i : found) roots.putIfAbsent(lower(i.folder()), new Reason(roots.size(), i.why()));
+        if (links.isEmpty()) return roots;
         List<Included> todo = new ArrayList<>(found);
-        Set<String> seen = new HashSet<>();
-        for (Included i : found) seen.add(lower(i.folder()));
-        while (!todo.isEmpty()) {
-            if (seen.size() >= MAX_LINKS) return true;
+        while (!todo.isEmpty() && roots.size() < MAX_LINKS) {
             Included i = todo.remove(todo.size() - 1);
             String f = lower(i.folder());
             for (Link l : links) {
                 if (l.target() == null) continue;
                 String p = lower(l.path());
-                String to = null, why = null;
-                if (f.equals(p) || f.startsWith(p + "/")) {
-                    to = l.target() + i.folder().substring(l.path().length());
-                    why = "where the link " + l.path() + " leads; " + i.why();
-                } else if (p.startsWith(f + "/")) {
-                    to = l.target();
-                    why = "where the link " + l.path() + " leads; " + i.why();
-                }
-                if (to != null && !to.isEmpty() && seen.add(lower(to))) {
-                    Included next = new Included(to, why);
-                    found.add(next);
-                    todo.add(next);
-                }
+                String to;
+                if (f.equals(p) || f.startsWith(p + "/")) to = l.target() + i.folder().substring(l.path().length());
+                else if (p.startsWith(f + "/")) to = l.target();
+                else continue;
+                String key = lower(to);
+                if (key.isEmpty() || roots.containsKey(key)) continue;
+                String why = "where the link " + l.path() + " leads; " + i.why();
+                roots.put(key, new Reason(roots.size(), why));
+                todo.add(new Included(to, why));
             }
         }
-        return false;
+        return roots;
     }
 
     // Every includeBuild call of a script, outside comments and strings (Groovy's slashy strings and Kotlin's nested comments taken as such). In a
@@ -201,8 +201,8 @@ final class GradleBuilds {
 
     private static void take(String settings, String text, int start, int end, Set<Included> into, Set<Unread> unread, String hidden) {
         String folder = argument(text, end);
-        String call = text.substring(start, lineEnd(text, start)).strip();
         if (folder == null || !settingsFile(settings)) {
+            String call = text.substring(start, lineEnd(text, start)).strip();
             unread.add(new Unread(settings, call.length() > 80 ? call.substring(0, 77) + "..." : call));
             return;
         }

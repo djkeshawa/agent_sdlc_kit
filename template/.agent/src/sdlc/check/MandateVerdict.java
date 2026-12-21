@@ -210,18 +210,16 @@ record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int 
         List<String> build = new ArrayList<>(), maybe = new ArrayList<>();
         for (Change.File f : change.files) {
             String p = f.path();
-            GradleBuilds.Included in = gradle.including(p), perhaps = gradle.perhaps(p);
-            GradleBuilds.Unread unread = gradle.mayHold(p);
+            String in = gradle.including(p);
+            String perhaps = in == null ? gradle.perhaps(p, ": this check cannot read that as a folder") : null;
             if (BUILD.matcher(p).matches() || GradleBuilds.NAMED.matcher(p).matches()) build.add(p);
             else if (SHADOW.matcher(p).matches()) build.add(p + " (" + SHADOWS + ")");
-            else if (in != null) build.add(p + " (" + in.why() + ")");
+            else if (in != null) build.add(p + " (" + in + ")");
             else if (linked.listed().containsKey(p)) build.add(linked.listed().get(p));
             else if (named.listed().containsKey(p)) build.add(named.listed().get(p));
             else if (anyCase(p)) maybe.add(p + " (" + OTHER_CASE + ")");
             else if (folded.listed().containsKey(p)) maybe.add(inOtherCase(folded.listed().get(p)));
-            else if (perhaps != null) maybe.add(p + " (" + perhaps.why() + ")");
-            else if (unread != null) maybe.add(p + " (in a folder with a build of its own, which may be the build that " + unread.settings() + " includes with "
-                    + unread.call() + ": this check cannot read that as a folder)");
+            else if (perhaps != null) maybe.add(p + " (" + perhaps + ")");
             else if (linked.maybe().containsKey(p)) maybe.add(linked.maybe().get(p));
             else if (named.maybe().containsKey(p)) maybe.add(named.maybe().get(p));
         }
