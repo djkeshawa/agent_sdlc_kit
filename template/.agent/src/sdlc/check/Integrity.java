@@ -541,6 +541,11 @@ public final class Integrity {
             budget = new Budget(s.length());
         }
 
+        Arguments following(Matcher name) {
+            int i = blanks(s, name.end());
+            return i < s.length() && s.charAt(i) == '(' ? arguments(s, i, budget) : null;
+        }
+
         boolean held(int at) {
             if (condition == -2) {
                 Matcher c = CONDITION.matcher(s);
@@ -954,41 +959,28 @@ public final class Integrity {
     private static int annotation(Read r, Matcher m) {
         CharSequence s = r.s;
         if (m.start() > 0 && word(s.charAt(m.start() - 1))) return NONE;
-        int i = blanks(s, m.end()), end = m.end();
-        Arguments a = null;
-        if (i < s.length() && s.charAt(i) == '(') {
-            a = arguments(s, i, r.budget);
-            if (!a.closed()) return OPEN;
-            end = a.end();
-        }
+        Arguments a = r.following(m);
+        if (a != null && !a.closed()) return OPEN;
         int level = switch (m.group(1)) {
             case "Disabled", "Ignore" -> SURE;
-            case "Test" -> a == null ? NONE : element(a, "enabled", "false", "true");
-            default -> a == null ? NONE : annotationCondition(a, m.group(1).equals("DisabledIf"));
+            default -> a == null ? NONE : annotationCondition(a, m.group(1));
         };
-        if (level != SURE) return level;
-        return javaEnds(s, end) ? SURE : NOTE;
+        return level == SURE && !javaEnds(s, a == null ? m.end() : a.end()) ? NOTE : level;
     }
 
-    private static int element(Arguments a, String name, String switches, String runs) {
-        for (String arg : a.list()) {
-            Matcher e = ELEMENT.matcher(arg);
-            if (e.lookingAt() && e.group(1).equals(name)) return whole(arg.substring(e.end()).strip(), switches, runs);
-        }
-        return NONE;
-    }
-
-    private static int annotationCondition(Arguments a, boolean disabledIf) {
+    private static int annotationCondition(Arguments a, String name) {
         String condition = null;
         for (String arg : a.list()) {
             Matcher e = ELEMENT.matcher(arg);
-            if (!e.lookingAt()) condition = arg;
+            if (name.equals("Test")) {
+                if (e.lookingAt() && e.group(1).equals("enabled")) return whole(arg.substring(e.end()).strip(), "false", "true");
+            } else if (!e.lookingAt()) condition = arg;
             else if (e.group(1).equals("value") || e.group(1).equals("expression")) condition = arg.substring(e.end()).strip();
         }
         if (condition == null) return NONE;
         Matcher literal = STRING_LITERAL.matcher(condition);
         if (!literal.matches()) return NOTE;
-        return whole(literal.group(1), disabledIf ? "true" : "false", disabledIf ? "false" : "true");
+        return name.equals("DisabledIf") ? whole(literal.group(1), "true", "false") : whole(literal.group(1), "false", "true");
     }
 
     private static final Set<String> GOES_ON_WORDS = Set.of("if", "else", "and", "or", "instanceof");
@@ -1001,19 +993,18 @@ public final class Integrity {
         return c == '@' || c == '/' && (next == '/' || next == '*') || c == '*' && next == '/';
     }
 
-    private static final int ENDS = 0, GOES_ON = 1, CUT = 2;
     private static final int DECORATOR = 0, STATEMENT = 1, ARGUMENT = 2;
 
     private static void python(Read r) {
         Set<Integer> judged = new java.util.HashSet<>();
         for (Matcher c = PY_CONTEXT.matcher(r.s); r.level < SURE && c.find();) {
-            if (c.group().equals("@")) r.form(K_DECORATOR, c.start(), decorator(r, c.end(), judged), AS_DECORATOR);
-            else r.form(K_PYTESTMARK, c.start(), markValue(r, c.end(), false, judged), AS_STATEMENT);
+            if (c.group().equals("@")) r.form(K_DECORATOR, c.start(), markValue(r, c.end(), DECORATOR, judged), AS_DECORATOR);
+            else r.form(K_PYTESTMARK, c.start(), markValue(r, c.end(), STATEMENT, judged), AS_STATEMENT);
         }
         for (Matcher p = PARAM.matcher(r.s); r.level < SURE && p.find();) r.form(K_PARAM, p.start(), param(r, p, judged), AS_ELEMENT);
         for (Matcher m = PY_MARK.matcher(r.s); r.level < SURE && m.find();) {
             if (judged.contains(m.start())) continue;
-            int alone = mark(r, m)[0];
+            int alone = mark(r, m).level;
             r.form(K_MARK, m.start(), alone == SURE ? NOTE : alone, AS_STATEMENT);
         }
     }
@@ -1023,40 +1014,31 @@ public final class Integrity {
         int level = NONE;
         for (int k = 0; k < a.list().size(); k++) {
             Matcher keyword = KEYWORD.matcher(a.list().get(k));
-            if (keyword.lookingAt() && keyword.group(1).equals("marks")) level = Math.max(level, markValue(r, a.starts().get(k) + keyword.end(), true, judged));
+            if (keyword.lookingAt() && keyword.group(1).equals("marks")) level = Math.max(level, markValue(r, a.starts().get(k) + keyword.end(), ARGUMENT, judged));
         }
         return level;
     }
 
-    private static int decorator(Read r, int after, Set<Integer> judged) {
+    private record Mark(int level, int end) {}
+
+    private static Mark mark(Read r, Matcher m) {
+        Arguments a = r.following(m);
+        if (a != null && !a.closed()) return new Mark(OPEN, a.end());
+        boolean unittest = m.group(2) != null;
+        return new Mark(markLevel(m.group(unittest ? 2 : 1), unittest, a), a == null ? m.end() : a.end());
+    }
+
+    // Parentheses wrap a decorator. In an assignment or an argument they introduce a list of marks.
+    private static int markValue(Read r, int after, int where, Set<Integer> judged) {
         CharSequence s = r.s;
         int i = blanks(s, after), parens = 0;
-        while (i < s.length() && s.charAt(i) == '(') {
+        while (where == DECORATOR && i < s.length() && s.charAt(i) == '(') {
             parens++;
             i = blanks(s, i + 1);
         }
-        Matcher m = PY_MARK.matcher(s).region(i, s.length());
-        if (!m.lookingAt()) return NONE;
-        judged.add(m.start());
-        int[] mark = mark(r, m);
-        if (mark[0] == OPEN || mark[0] == NONE) return mark[0];
-        int end = mark[1];
-        for (int k = 0; k < parens; k++) {
-            end = blanks(s, end);
-            if (end >= s.length()) return OPEN;
-            if (s.charAt(end) != ')') return NOTE;
-            end++;
-        }
-        int ends = pythonEnds(s, end, DECORATOR);
-        return ends == ENDS ? mark[0] : ends == CUT ? OPEN : NOTE;
-    }
-
-    private static int markValue(Read r, int after, boolean argument, Set<Integer> judged) {
-        CharSequence s = r.s;
-        int i = blanks(s, after);
         if (i >= s.length()) return NONE;
         int level, end;
-        if (s.charAt(i) == '[' || s.charAt(i) == '(') {
+        if (where != DECORATOR && (s.charAt(i) == '[' || s.charAt(i) == '(')) {
             Arguments list = arguments(s, i, r.budget);
             level = NONE;
             for (int k = 0; k < list.list().size(); k++) {
@@ -1064,49 +1046,33 @@ public final class Integrity {
                 Matcher m = PY_MARK.matcher(s).region(at, s.length());
                 if (!m.lookingAt() || m.group(1) == null) continue;
                 judged.add(at);
-                int[] mark = mark(r, m);
-                boolean whole = mark[0] != OPEN && blanks(s, mark[1]) >= at + list.list().get(k).length();
-                level = Math.max(level, mark[0] == OPEN ? OPEN : whole || mark[0] == NONE ? mark[0] : NOTE);
+                Mark mark = mark(r, m);
+                boolean partial = mark.level == SURE && blanks(s, mark.end) < at + list.list().get(k).length();
+                level = Math.max(level, partial ? NOTE : mark.level);
             }
-            if (level == NONE) return NONE;
-            if (!list.closed()) return OPEN;
+            if (level != NONE && !list.closed()) return OPEN;
             end = list.end();
         } else {
             Matcher m = PY_MARK.matcher(s).region(i, s.length());
-            if (!m.lookingAt() || m.group(1) == null) return NONE;
+            if (!m.lookingAt() || where != DECORATOR && m.group(1) == null) return NONE;
             judged.add(i);
-            int[] mark = mark(r, m);
-            if (mark[0] == OPEN || mark[0] == NONE) return mark[0];
-            level = mark[0];
-            end = mark[1];
+            Mark mark = mark(r, m);
+            level = mark.level;
+            end = mark.end;
         }
-        if (level == OPEN) return OPEN;
-        int ends = pythonEnds(s, end, argument ? ARGUMENT : STATEMENT);
-        if (ends != ENDS) return ends == CUT ? OPEN : NOTE;
-        return level;
-    }
-
-    private static int pythonEnds(CharSequence s, int at, int where) {
-        int i = blanks(s, at);
-        if (i >= s.length()) return where == ARGUMENT ? CUT : ENDS;
+        if (level == OPEN || level == NONE) return level;
+        for (int k = 0; k < parens; k++) {
+            end = blanks(s, end);
+            if (end >= s.length()) return OPEN;
+            if (s.charAt(end++) != ')') return NOTE;
+        }
+        i = blanks(s, end);
+        if (i >= s.length() || s.charAt(i) == '#') return where == ARGUMENT ? OPEN : level;
         char c = s.charAt(i);
-        if (c == '\\' && blanks(s, i + 1) >= s.length()) return CUT;
-        if (c == '#') return where == ARGUMENT ? CUT : ENDS;
-        if (where == DECORATOR) return c == '@' || wordAt(s, i, "def") || wordAt(s, i, "async") || wordAt(s, i, "class") ? ENDS : GOES_ON;
-        return c == ',' || c == ';' || c == ')' || c == ']' ? ENDS : GOES_ON;
-    }
-
-    private static int[] mark(Read r, Matcher m) {
-        int i = blanks(r.s, m.end());
-        Arguments a = null;
-        int end = m.end();
-        if (i < r.s.length() && r.s.charAt(i) == '(') {
-            a = arguments(r.s, i, r.budget);
-            if (!a.closed()) return new int[] {OPEN, a.end()};
-            end = a.end();
-        }
-        boolean unittest = m.group(2) != null;
-        return new int[] {markLevel(unittest ? m.group(2) : m.group(1), unittest, a), end};
+        if (c == '\\' && blanks(s, i + 1) >= s.length()) return OPEN;
+        boolean ends = where == DECORATOR ? c == '@' || wordAt(s, i, "def") || wordAt(s, i, "async") || wordAt(s, i, "class")
+                : c == ',' || c == ';' || c == ')' || c == ']';
+        return ends ? level : NOTE;
     }
 
     // pytest (_pytest/skipping.py): with condition= it is the only condition; else any positional condition that holds applies the mark,
