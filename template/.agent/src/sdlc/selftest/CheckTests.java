@@ -42,6 +42,7 @@ final class CheckTests {
             adapters(repo);
             reactor(repo);
             scenarios(repo);
+            history(repo.resolve("history"));
             alone(repo.resolveSibling(repo.getFileName() + "-alone"));
             classFiles();
             removal(repo.resolve("removal"));
@@ -880,6 +881,37 @@ final class CheckTests {
         write(repo, "prod.txt", "v1\nfixed\nmore\n");
         branch = report(Map.of("selftest-runner", "true", "runs", "1"));
         check("check: commits on the branch and uncommitted edits are one change", branch.contains("2 files changed against main") && branch.contains("1 fails before the change and passes after it"));
+    }
+
+    private static void history(Path repo) throws IOException {
+        write(repo, "settings.gradle", "includeBuild('logic')\n");
+        write(repo, "logic/code", "start\n");
+        git(repo, "init", "-q", "-b", "main");
+        commit(repo, "new project");
+        Ctx.initWithoutSettings(repo);
+        for (int i = 0; i < 3; i++) {
+            write(repo, "logic/code", "old " + i + "\n");
+            commit(repo, "old " + i);
+        }
+        write(repo, "settings.gradle", "includeBuild('other')\n");
+        commit(repo, "redirect");
+        for (int i = 0; i < 3; i++) {
+            write(repo, "logic/code", "new " + i + "\n");
+            commit(repo, "new " + i);
+        }
+        List<List<String>> commands = new java.util.ArrayList<>();
+        String history;
+        Proc.watch(commands::add);
+        try {
+            history = report(Map.of("since", "1d", "no-run", "true", "max", "7"));
+        } finally {
+            Proc.watch(null);
+        }
+        String note = "build configuration changed: logic/code";
+        check("history: a changed settings script invalidates the previous build discovery",
+                history.lines().filter(l -> l.contains(note)).count() == 3 && history.indexOf(note) > history.indexOf("  redirect\n"));
+        check("history: ordinary edits reuse the Gradle scan and the commit walk supplies the trees and parents",
+                commands.stream().filter(c -> c.contains("ls-tree") && c.contains("-r")).count() <= 6 && commands.stream().noneMatch(c -> c.contains("rev-parse")));
     }
 
     private static final String NEW_CODE = "      A test of code that did not exist before the change cannot fail there for the right reason, so it is not counted either way.\n";

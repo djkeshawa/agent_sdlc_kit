@@ -1284,20 +1284,41 @@ public final class Integrity {
     }
 
     public static List<Finding> scan(Change change) {
-        Integrity s = new Integrity(change);
-        s.switchedOff();
-        s.secrets();
-        s.deletedTestFiles();
-        s.skipFlags();
-        s.fewerAssertions();
-        s.byPath(path -> PIPELINE.matcher(path).matches(), "pipeline changed");
-        s.buildConfiguration();
-        s.dependencies();
-        s.lockFiles();
-        s.byPath(Integrity::migration, "database migration changed");
-        s.coverage();
-        s.byPath(path -> STEERING.matcher(path).matches(), "agent or review instructions changed");
-        List<Finding> all = new ArrayList<>(s.out);
+        return new Integrity(change).findings();
+    }
+
+    // Walk from newest to oldest. Changes to paths, scripts or links can affect build discovery,
+    // including through a settings.gradle link to an ordinary file. Only reuse across plain edits.
+    static final class History {
+        private String next;
+        private GradleBuilds.Logic logic;
+
+        List<Finding> scan(String id, Change change) {
+            Integrity current = new Integrity(change);
+            boolean plain = change.files.stream().allMatch(f -> f.status().equals("M") && Change.literal(f.path()) && change.entries.get(f.path()).file()
+                    && !GradleBuilds.GRADLE.matcher(f.path()).matches() && !Fs.fileName(f.path()).equals(".gitattributes"));
+            if (plain && id.equals(next)) current.gradle = logic;
+            List<Finding> result = current.findings();
+            logic = current.gradle;
+            next = plain && logic != null && logic.linkFree() ? change.base : null;
+            return result;
+        }
+    }
+
+    private List<Finding> findings() {
+        switchedOff();
+        secrets();
+        deletedTestFiles();
+        skipFlags();
+        fewerAssertions();
+        byPath(path -> PIPELINE.matcher(path).matches(), "pipeline changed");
+        buildConfiguration();
+        dependencies();
+        lockFiles();
+        byPath(Integrity::migration, "database migration changed");
+        coverage();
+        byPath(path -> STEERING.matcher(path).matches(), "agent or review instructions changed");
+        List<Finding> all = new ArrayList<>(out);
         all.sort(Comparator.comparing(Finding::level));
         return all;
     }

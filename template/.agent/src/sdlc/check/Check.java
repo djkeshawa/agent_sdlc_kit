@@ -8,8 +8,10 @@ import java.util.Map;
 
 import sdlc.check.Witness.Kind;
 import sdlc.check.Witness.Verdict;
+import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.UsageException;
+import sdlc.util.Proc;
 
 public final class Check {
     private Check() {}
@@ -109,7 +111,7 @@ public final class Check {
         if (sdlc.core.Trusted.inCi()) {
             if (planned || strict) throw new UsageException("Use --review-plan only in a local check.");
             sdlc.core.Config trusted = Git.refExists(sdlc.core.Trusted.baseRef()) ? sdlc.core.Trusted.rules(sdlc.core.Trusted.baseRef()) : null;
-            sdlc.core.Ctx.cfg = trusted != null ? trusted : sdlc.core.Config.parse("stack: java-maven\n");
+            Ctx.cfg = trusted != null ? trusted : sdlc.core.Config.parse("stack: java-maven\n");
         }
         Acceptance suite = Acceptance.load(opt.get("acceptance"), opt.get("review-plan"), strict);
         if (opt.containsKey("mandate")) return MandateVerdict.run(opt, runners(opt), runs, timeout, suite);
@@ -469,7 +471,9 @@ public final class Check {
         String window = window(opt.get("since"));
         int max = number(opt, "max", 20);
         PrintStream out = sdlc.util.SafeOut.stream(System.out);
-        sdlc.util.Proc log = sdlc.util.Proc.run(sdlc.core.Ctx.root, "git", "log", "--first-parent", "--since=" + window, "--format=%H%x09%cs%x09%s", "HEAD");
+        // Read the tree and first parent in the walk itself. Keep the shorter format for histories that exceed the output limit.
+        Proc log = Proc.run(Ctx.root, "git", "log", "--first-parent", "--since=" + window, "--format=%H %T %P%x09%cs%x09%s", "HEAD");
+        if (!log.ok()) log = Proc.run(Ctx.root, "git", "log", "--first-parent", "--since=" + window, "--format=%H%x09%cs%x09%s", "HEAD");
         if (!log.ok()) throw new UsageException("git log failed: " + log.err().strip());
         List<String> commits = log.out().isBlank() ? List.of() : List.of(log.out().strip().split("\\R"));
         out.println("sdlc check --since " + opt.get("since") + ": " + commits.size() + " commit" + (commits.size() == 1 ? "" : "s") + " on this branch since " + window
@@ -477,10 +481,13 @@ public final class Check {
         long sensitive = 0, byError = 0, heirs = 0, both = 0, unknown = 0, failing = 0, untested = 0, problems = 0, notRun = 0, takenAway = 0, single = 0;
         java.util.Set<Kind> least = java.util.EnumSet.noneOf(Kind.class);
         int n = Math.min(commits.size(), max);
+        Integrity.History history = new Integrity.History();
         for (String line : commits.subList(0, n)) {
-            String[] f = line.split("\t", 3);
-            Change change = Change.ofCommit(f[0]);
-            List<Finding> findings = Integrity.scan(change);
+            String[] f = line.split("\t", 3), ids = f[0].split(" ", 4);
+            String parent = ids.length < 3 || ids[2].isEmpty() ? null : ids[2];
+            Change change = ids.length > 1 && HostFiles.sha(ids[0]) && HostFiles.sha(ids[1]) && (parent == null || HostFiles.sha(parent))
+                    ? Change.between(parent == null ? Change.emptyTree() : parent, "its parent", ids[1]) : Change.ofCommit(f[0]);
+            List<Finding> findings = history.scan(ids[0], change);
             boolean flawed = findings.stream().anyMatch(x -> x.level() == Finding.Level.PROBLEM);
             Witness.Result w = opt.containsKey("no-run") ? null : Witness.run(change, runners(opt), runs, timeout, new Witness.Limits(flawed, Long.MAX_VALUE, ""));
             out.println();

@@ -27,7 +27,7 @@ final class GradleBuilds {
             "(?:.*/)?(?:buildSrc/.*|gradle/.*|[^/]*\\.gradle(?:\\.kts|\\.dcl)?|[^/]*\\.versions\\.toml|gradle\\.properties|gradlew[^/]*)", Pattern.CASE_INSENSITIVE);
 
     private static final Pattern SETTINGS = Pattern.compile("(?:.*/)?settings\\.gradle(?:\\.kts|\\.dcl)?", Pattern.CASE_INSENSITIVE);
-    private static final Pattern GRADLE = Pattern.compile("(?is).*\\.gradle(?:\\.kts|\\.dcl)?");
+    static final Pattern GRADLE = Pattern.compile("(?is).*\\.gradle(?:\\.kts|\\.dcl)?");
     private static final Pattern SCRIPT = Pattern.compile("(?:.*/)?(?:build|settings)\\.gradle[^/]*", Pattern.CASE_INSENSITIVE);
     private static final Pattern IN_BUILDSRC = Pattern.compile("(?:.*/)?buildSrc/.*", Pattern.CASE_INSENSITIVE);
     private static final Pattern ROOT = Pattern.compile("^\\$(?:\\{(?:rootDir|settingsDir)}|rootDir|settingsDir)/");
@@ -42,7 +42,7 @@ final class GradleBuilds {
 
     // included: build logic; maybe: folders a settings file names with includeBuild where the check took the call for a comment or a string;
     // bounded: links lead from build logic to more folders than this check follows.
-    record Logic(List<Included> included, List<Included> maybe, List<Unread> unread, Set<String> builds, boolean bounded) {
+    record Logic(List<Included> included, List<Included> maybe, List<Unread> unread, Set<String> builds, boolean bounded, boolean linkFree) {
         Included including(String path) {
             return within(included, path);
         }
@@ -125,7 +125,7 @@ final class GradleBuilds {
                 });
             }
         }
-        return new Logic(List.copyOf(included), List.copyOf(maybe), List.copyOf(unread), builds, bounded);
+        return new Logic(List.copyOf(included), List.copyOf(maybe), List.copyOf(unread), builds, bounded, links.isEmpty());
     }
 
     // Where links lead from the folders found: a folder whose path, or a part of it, is a link counts where the link leads too; a link inside such a
