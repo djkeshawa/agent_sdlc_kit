@@ -297,17 +297,17 @@ public final class Runners {
         }
     }
 
+    private static final Pattern TEST_REPORT = Pattern.compile("TEST-.*\\.xml");
+
     // The cases of a JUnit report folder: only its regular TEST-*.xml files are read. Adds them to cases and returns how many reports it read.
     private static int readReports(Path reports, List<Case> cases) throws IOException {
         if (!Files.isDirectory(reports)) return 0;
-        int n = 0;
+        JUnitXml reader = new JUnitXml();
         try (Stream<Path> s = Files.list(reports)) {
-            for (Path r : s.filter(x -> sdlc.util.Fs.name(x).matches("TEST-.*\\.xml") && Files.isRegularFile(x, java.nio.file.LinkOption.NOFOLLOW_LINKS)).sorted().toList()) {
-                cases.addAll(JUnitXml.read(r));
-                n++;
-            }
+            List<Path> files = s.filter(x -> TEST_REPORT.matcher(sdlc.util.Fs.name(x)).matches() && Files.isRegularFile(x, java.nio.file.LinkOption.NOFOLLOW_LINKS)).sorted().toList();
+            for (Path file : files) cases.addAll(reader.report(file));
+            return files.size();
         }
-        return n;
     }
 
     private static final Pattern PLAIN = Pattern.compile("[\\p{L}\\p{N}_$.][\\p{L}\\p{N}_$./-]*");

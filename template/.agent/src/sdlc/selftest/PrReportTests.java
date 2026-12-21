@@ -294,6 +294,13 @@ final class PrReportTests {
                 + "<testsuite><testcase classname=\"demo.FixTest\" name=\"fixes\">&e;</testcase></testsuite>"));
         check("pr report: a report with a DOCTYPE is not read", doctype.contains("`TEST-demo.FixTest.xml`: could not be read") && doctype.contains("is not in the test reports"));
 
+        String batch = withReports(env, reports, Map.of("a.xml", xml("demo.FixTest", "fixes", ""),
+                "b.xml", "<!DOCTYPE suite><suite><testcase classname='demo.KeepTest' name='holds'><failure/></testcase></suite>",
+                "c.xml", xml("demo.KeepTest", "holds", "")));
+        check("pr report: the next report still refuses a DOCTYPE and the report after it starts clean",
+                batch.contains("`b.xml`: could not be read") && batch.contains("2 report files read, 2 tests in them")
+                && batch.contains("1 of 1 pass after the change"));
+
         Check.reportBounds(0, 100, 0);
         String large = withReports(env, reports, Map.of("TEST-demo.FixTest.xml", xml("demo.FixTest", "fixes", "")));
         check("pr report: a report file over the bound is not read", large.contains("- `TEST-demo.FixTest.xml`: larger than 100 bytes, not read") && large.contains("is not in the test reports"));

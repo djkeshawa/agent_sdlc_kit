@@ -1,5 +1,6 @@
 package sdlc.check;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -577,8 +578,8 @@ final class PrReport {
         else if (Files.isRegularFile(dir, LinkOption.NOFOLLOW_LINKS)) problem.accept(code(dir.toString()) + ": a file, not a folder, so it was not read");
         else if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) problem.accept(code(dir.toString()) + ": there is no such folder");
         if (unread[0] > 0) return new Reports(cases, 0, shown, unread[0]);
-        List<Path> found = new ArrayList<>();
-        Map<Path, Long> sizes = new HashMap<>();
+        record File(Path path, long size) {}
+        List<File> found = new ArrayList<>();
         Path root;
         try {
             root = dir.toRealPath();
@@ -593,8 +594,7 @@ final class PrReport {
                     if (a.isSymbolicLink()) problem.accept(code(rel(root, f)) + ": a link, not followed");
                     else if (a.isDirectory()) problem.accept(code(rel(root, f)) + ": deeper than " + MAX_DEPTH + " folders, not read");
                     else if (a.isRegularFile() && String.valueOf(f.getFileName()).toLowerCase(Locale.ROOT).endsWith(".xml")) {
-                        found.add(f);
-                        sizes.put(f, a.size());
+                        found.add(new File(f, a.size()));
                     }
                     return FileVisitResult.CONTINUE;
                 }
@@ -609,33 +609,37 @@ final class PrReport {
             problem.accept(code(dir.toString()) + ": could not be read (" + code(String.valueOf(e.getMessage())) + ")");
             return new Reports(cases, 0, shown, unread[0]);
         }
-        found.sort(null);
+        found.sort(java.util.Comparator.comparing(File::path));
         if (found.size() > maxFiles) problem.accept("more than " + maxFiles + " report files: " + (found.size() - maxFiles) + (found.size() - maxFiles == 1 ? " was" : " were") + " not opened");
         int read = 0;
         // every byte read counts toward the bound of all files together, of a file then refused too; a read stops one byte past what is left of it
         long[] total = {0};
-        for (Path f : found.subList(0, Math.min(found.size(), maxFiles))) {
+        JUnitXml reader = new JUnitXml();
+        byte[] buffer = new byte[found.isEmpty() ? 0 : 1 << 16];
+        for (File file : found.subList(0, Math.min(found.size(), maxFiles))) {
+            Path f = file.path();
             String rel = rel(root, f);
             long left = maxTotalBytes - total[0];
             if (left < 0) {
                 problem.accept("the report files are larger than " + size(maxTotalBytes) + " together: " + code(rel) + " and the rest were not read");
                 break;
             }
-            if (sizeHints && sizes.getOrDefault(f, 0L) > maxFileBytes) {
+            if (sizeHints && file.size() > maxFileBytes) {
                 problem.accept(code(rel) + ": larger than " + size(maxFileBytes) + ", not read");
                 continue;
             }
             try (InputStream in = Files.newInputStream(f, LinkOption.NOFOLLOW_LINKS)) {
-                byte[] bytes = readAtMost(in, (int) Math.min(Math.min(maxFileBytes, left) + 1, Integer.MAX_VALUE - 8), total);
-                if (bytes.length > maxFileBytes) {
+                int limit = (int) Math.min(Math.min(maxFileBytes, left) + 1, Integer.MAX_VALUE - 8);
+                ByteArrayInputStream bytes = readAtMost(in, buffer, limit, total);
+                if (bytes.available() > maxFileBytes) {
                     problem.accept(code(rel) + ": larger than " + size(maxFileBytes) + ", not read");
                     continue;
                 }
-                if (bytes.length > left) {
+                if (bytes.available() > left) {
                     problem.accept("the report files are larger than " + size(maxTotalBytes) + " together: " + code(rel) + " and the rest were not read");
                     break;
                 }
-                cases.addAll(JUnitXml.read(bytes, rel));
+                cases.addAll(reader.report(bytes, rel));
                 read++;
             } catch (IOException | RuntimeException | StackOverflowError e) {
                 problem.accept(code(rel) + ": could not be read (" + code(String.valueOf(e.getMessage())) + ")");
@@ -645,17 +649,16 @@ final class PrReport {
     }
 
     // At most max bytes of the stream, each counted into total as it is read, so that bytes of a read that then fails count as well.
-    private static byte[] readAtMost(InputStream in, int max, long[] total) throws IOException {
-        byte[] buf = new byte[Math.min(max, 1 << 16)];
+    private static ByteArrayInputStream readAtMost(InputStream in, byte[] buf, int max, long[] total) throws IOException {
         int n = 0;
         while (n < max) {
             if (n == buf.length) buf = Arrays.copyOf(buf, (int) Math.min(max, buf.length * 2L));
-            int got = in.read(buf, n, buf.length - n);
+            int got = in.read(buf, n, Math.min(max, buf.length) - n);
             if (got < 0) break;
             n += got;
             total[0] += got;
         }
-        return n == buf.length ? buf : Arrays.copyOf(buf, n);
+        return new ByteArrayInputStream(buf, 0, n);
     }
 
     private static String size(long bytes) {
