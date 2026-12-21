@@ -44,7 +44,7 @@ final class PilotDemo {
         var env = builder.environment();
         env.keySet().removeIf(k -> k.toUpperCase(Locale.ROOT).startsWith("GIT_") || List.of("GITHUB_BASE_REF", "CHANGE_TARGET", "SDLC_BASE_BRANCH").contains(k));
         env.put("GIT_CONFIG_NOSYSTEM", "1");
-        env.put("GIT_CONFIG_GLOBAL", repo.getParent().resolve("empty-config").toString());
+        env.put("GIT_CONFIG_GLOBAL", Fs.parent(repo).resolve("empty-config").toString());
         try {
             int code = builder.start().waitFor();
             if (code != expected) throw new IOException(command[0] + " exited " + code + ", expected " + expected);

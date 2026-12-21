@@ -5,19 +5,22 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.URI;
+import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
 
+import sdlc.util.Fs;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 import sdlc.util.SafeOut;
 
 /** Only values intended for review in Git belong in this interview. */
 final class Questions {
-    private final BufferedReader input = new BufferedReader(new InputStreamReader(System.in));
+    // Keep interactive answers in the host encoding, including non-UTF-8 JDK 17 consoles.
+    private final BufferedReader input = new BufferedReader(new InputStreamReader(System.in, Charset.defaultCharset()));
     private final Path root;
 
     Questions(Path root) { this.root = root; }
@@ -71,7 +74,7 @@ final class Questions {
     Settings owner(String detected) throws IOException {
         System.out.println("1. Project and review. Answers go into Git. Never enter tokens. Use :quit to cancel.");
         String stack = ask("Stack (java-maven, java-gradle, node)", detected, s -> s.matches("java-maven|java-gradle|node"));
-        String name = text("Project name", root.getFileName().toString());
+        String name = text("Project name", Fs.name(root));
         String team = text("Team", name);
         String base = Proc.run(root, "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").out().strip().replaceFirst("^origin/", "");
         if (base.isBlank()) base = Proc.run(root, "git", "show-ref", "--verify", "--quiet", "refs/heads/develop").ok() ? "develop" : "main";
