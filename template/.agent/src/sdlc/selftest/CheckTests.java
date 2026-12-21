@@ -4671,6 +4671,10 @@ final class CheckTests {
         check("retries: a new test that passes before the change only when run again is not said to pass before and after",
                 honest.contains("      tests/honest.t  [self test]\n        fix: before the change the build ran it again and got another result\n")
                 && !honest.contains("so it does not test the change") && code == 0);
+        write(repo, "tests/honest.t", "same: skip\nsame: pass-retried\nsame: fail\n");
+        String duplicate = report(Map.of("selftest-runner", "true", "runs", "1"));
+        check("retries: a failure takes precedence even when another case with the same name passed on retry or was skipped",
+                duplicate.contains("1 fails after the change\n      tests/honest.t  [self test]\n        same: fails: expected something else\n") && code == 1);
         Files.delete(repo.resolve("tests/honest.t"));
         write(repo, "tests/blind.t", "idle: pass\nalso idle: pass\nretries not said\n");
         String blind = report(Map.of("selftest-runner", "true", "runs", "1"));
