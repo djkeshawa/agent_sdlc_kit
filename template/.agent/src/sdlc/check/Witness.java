@@ -129,18 +129,24 @@ final class Witness {
             return n;
         }
 
-        // Check the after runs once per candidate file, in the order of its first qualifying verdict.
-        List<String> candidateNotes() {
-            return verdicts.stream().filter(v -> v.kind == Kind.UNKNOWN && v.newCode && v.file.endsWith(".java") && v.bare.startsWith(BEFORE_FILE))
-                    .filter(v -> v.bare.equals(BEFORE_FILE + DOES_NOT_COMPILE) || Standalone.sourceCompilationFailed(v.bare.substring(BEFORE_FILE.length())))
-                    .map(Verdict::file).distinct().filter(file -> {
+        // The pilot prints a note per qualifying verdict, the full report only once per file.
+        // Check the runs after the change just once per file in either report.
+        java.util.function.Predicate<Verdict> candidateOnly() {
+            Map<String, Boolean> passed = new java.util.HashMap<>();
+            return v -> v.kind == Kind.UNKNOWN && v.newCode && v.file.endsWith(".java") && v.bare.startsWith(BEFORE_FILE)
+                    && (v.bare.equals(BEFORE_FILE + DOES_NOT_COMPILE) || Standalone.sourceCompilationFailed(v.bare.substring(BEFORE_FILE.length())))
+                    && passed.computeIfAbsent(v.file, file -> {
                         List<FileRun> ran = after.getOrDefault(file, List.of());
                         return !ran.isEmpty() && ran.stream().allMatch(r -> new MandateVerdict.TestRun(file, r).test("").state() == MandateVerdict.State.SATISFIED);
-                    }).map(file -> file + " | " + CANDIDATE_ONLY).toList();
+                    });
+        }
+
+        List<String> candidateNotes() {
+            return verdicts.stream().filter(candidateOnly()).map(Verdict::file).distinct().map(file -> file + " | " + CANDIDATE_ONLY).toList();
         }
     }
 
-    private static final String CANDIDATE_ONLY = "Candidate only: passed after the change. The baseline did not compile, so before evidence is missing. "
+    static final String CANDIDATE_ONLY = "Candidate only: passed after the change. The baseline did not compile, so before evidence is missing. "
             + "Keep the new API test and use a reviewer known fault or a test that can also compile against the baseline.";
 
     static Set<String> muted = Set.of();

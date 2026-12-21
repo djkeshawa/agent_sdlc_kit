@@ -23,14 +23,6 @@ final class Acceptance {
 
     private Acceptance() {}
 
-    static Acceptance load(String folder) {
-        return load(folder, null);
-    }
-
-    static Acceptance load(String folder, String reviewPlan) {
-        return load(folder, reviewPlan, false);
-    }
-
     static Acceptance load(String folder, String reviewPlan, boolean strict) {
         if (strict && (folder == null || reviewPlan == null)) {
             throw ReviewPlan.invalid("--strict-review needs --acceptance DIR and --review-plan FILE");
