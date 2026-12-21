@@ -47,25 +47,28 @@ final class BuildTrees {
     // Not UTF-8: git's bytes decoded, with a byte that is not UTF-8 read as this character, so that two names can read the same.
     static final char NOT_UTF8 = '�';
 
+    // The verdict needs only these selected entries once the rest of the tree has been released.
+    record Entries(String tree, Map<String, Entry> selected) {
+        Entry get(String path) {
+            if (path.startsWith(":") || path.indexOf(NOT_UTF8) >= 0) return MandateVerdict.entryAt(tree, path);
+            return selected.get(path);
+        }
+    }
+
     // Preserve Git order for build discovery. A sorted index is only needed for link walks.
     static final class Tree {
         final String id;
         final List<Link> links;
         final Map<String, Link> byPath = new HashMap<>();
         final Map<String, String> modes = new LinkedHashMap<>();
-        private final Map<String, Entry> inspected = new HashMap<>();
+        final Entries entries;
         private NavigableMap<String, String> sorted;
         private List<String> files;
 
         Tree(String id, Set<String> inspect) {
             this.id = id;
+            entries = new Entries(id, new HashMap<>());
             links = readLinks(inspect);
-        }
-
-        // Keep full object IDs only for the paths the caller requested. Ambiguous names need the exact Git query.
-        Entry inspected(String path) {
-            if (path.startsWith(":") || path.indexOf(NOT_UTF8) >= 0) return MandateVerdict.entryAt(id, path);
-            return inspected.get(path);
         }
 
         // The mode of what a path leads to through the links of the tree, or null where it leaves the repository or names nothing.
@@ -171,7 +174,7 @@ final class BuildTrees {
                 if (tab < 0 || space < 0) continue;
                 String path = entry.substring(tab + 1);
                 modes.put(path, entry.startsWith("100644 ") ? "100644" : entry.substring(0, space));
-                if (inspect.contains(path)) inspected.putIfAbsent(path, Entry.parse(entry, tab));
+                if (inspect.contains(path)) entries.selected.putIfAbsent(path, Entry.parse(entry, tab));
                 if (!entry.startsWith("120000 ")) continue;
                 paths.add(path);
                 ids.add(entry.substring(entry.lastIndexOf(' ', tab) + 1, tab));

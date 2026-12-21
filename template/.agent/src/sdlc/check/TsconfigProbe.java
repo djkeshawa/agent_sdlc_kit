@@ -311,7 +311,7 @@ public final class TsconfigProbe {
         trees.put("the code before the change", sides.old().dir);
         if (!m.mustStayTrue().isEmpty()) {
             trees.put("the code before the change with the tests that must stay true as the change has them",
-                    sides.truths(m.mustStayTrue().stream().map(Mandate.Truth::test).distinct().toList()).dir);
+                    sides.truths(MandateVerdict.truthFiles(m)).dir);
         }
         for (Runner r : runners) if (r instanceof Runners.Vitest) trees.put("the code after the change with its tests as they were before it", sides.oldTests(r).dir);
         return trees;

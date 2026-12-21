@@ -2,6 +2,7 @@ package sdlc.check;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -79,7 +80,7 @@ final class Sides implements AutoCloseable {
     }
 
     // The side before the change of what must stay true: the base with only those test files over it, as they are after the change.
-    Scratch truths(List<String> files) {
+    Scratch truths(Collection<String> files) {
         if (truths != null) return truths;
         truths = Scratch.of(change.base, "truths");
         try {
@@ -93,7 +94,7 @@ final class Sides implements AutoCloseable {
     // Both trees are immutable in a check. Remember presence only, never a file's contents or a scratch path.
     private final Map<String, Boolean> present = new HashMap<>();
 
-    private void put(Scratch s, String tree, List<String> files) throws IOException {
+    private void put(Scratch s, String tree, Collection<String> files) throws IOException {
         List<String> unseen = files.stream().filter(change::batchable).map(f -> tree + ":" + f).filter(k -> !present.containsKey(k)).toList();
         Git.prefetch(unseen).keySet().forEach(k -> present.put(k, true));
         List<String> written = new ArrayList<>();

@@ -333,9 +333,9 @@ final class PrReport {
         MandateVerdict.FromGit git = inspection.verdict();
         List<Line> lines = new ArrayList<>();
         for (Line l : git.lines()) lines.add(new Line(l.state(), l.what(), l.independent(), l.details().stream().map(PrReport::code).toList()));
-        if (r == null || git.build() != State.SATISFIED) {
+        if (r == null || git.build().state() != State.SATISFIED) {
             State s = r == null ? State.NOT_RUN : State.UNKNOWN;
-            List<String> why = List.of(r == null ? "no test reports were given (--reports)" : MandateVerdict.buildWhy(git.changed()));
+            List<String> why = List.of(r == null ? "no test reports were given (--reports)" : git.buildWhy());
             lines.add(new Line(s, MandateVerdict.SCENARIOS, false, why));
             if (!m.mustStayTrue().isEmpty()) lines.add(new Line(s, MandateVerdict.TRUTHS, false, why));
         } else {
@@ -345,7 +345,7 @@ final class PrReport {
         }
         lines.add(new Line(State.NOT_RUN, MandateVerdict.WITNESS, false,
                 List.of("it needs runs of the change's own tests before the change and after it, and this report runs nothing")));
-        return new Evidence(lines, git.build());
+        return new Evidence(lines, git.build().state());
     }
 
     private static Line scenarios(Mandate m, Reports r, Map<String, TestRun> runs) {
@@ -371,7 +371,7 @@ final class PrReport {
         int after = 0;
         for (Mandate.Truth t : m.mustStayTrue()) {
             String said = code(t.is()) + ", " + code(t.test()) + ": ";
-            MandateVerdict.Entry at = head.inspected(t.test());
+            MandateVerdict.Entry at = head.entries.get(t.test());
             if (at == null) {
                 detail.add(said + "was deleted by the change, so it does not run after it");
                 continue;
@@ -478,7 +478,7 @@ final class PrReport {
         FileRun runOf(String path) {
             List<JUnitXml.Case> mine;
             String retries = null;
-            MandateVerdict.Entry at = head.inspected(path);
+            MandateVerdict.Entry at = head.entries.get(path);
             if (at != null && !at.file()) return FileRun.failed("is " + at.kind() + " in the pull request, not a file, so no report is its");
             if (JVM.matcher(path).matches()) {
                 String cls = jvmClass(path, false);

@@ -23,9 +23,7 @@ import sdlc.mandate.Mandate;
 import sdlc.mandate.SelfApproval;
 import sdlc.util.Proc;
 
-final class MandateVerdict {
-    private MandateVerdict() {}
-
+record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int runs, int timeout) {
     enum State { SATISFIED("satisfied"), VIOLATED("violated"), UNKNOWN("unknown"), NOT_RUN("not run");
         final String word;
 
@@ -38,6 +36,12 @@ final class MandateVerdict {
     record Line(State state, String what, boolean independent, List<String> details, String source) {
         Line(State state, String what, boolean independent, List<String> details) {
             this(state, what, independent, details, null);
+        }
+
+        Line qualified() {
+            List<String> notes = new ArrayList<>(details);
+            notes.add(RESTS);
+            return new Line(state, what, independent, notes, source);
         }
     }
 
@@ -82,22 +86,17 @@ final class MandateVerdict {
     }
 
     static int run(Map<String, String> opt, List<Runner> runners, int runs, int timeout, Acceptance suite) {
-        String id = opt.get("mandate");
-        Mandate.requireId(id);
-        Mandate.Loaded read = Mandate.loaded(Ctx.root, id);
-        Mandate m = read.mandate();
+        Mandate.Loaded read = Mandate.loaded(Ctx.root, opt.get("mandate"));
         Change change = Change.of(opt.get("base"));
-        boolean planned = opt.containsKey("review-plan");
-        boolean standalone = opt.containsKey("standalone");
-        if (planned) suite.requireNoFault();
-        if (planned || standalone) {
-            opt = new LinkedHashMap<>(opt);
-            opt.put("require-approval", "true");
-        }
-        Result r = judge(read, change, runners, runs, timeout, opt, planned || standalone ? suite : null);
+        boolean plan = opt.containsKey("review-plan");
+        if (plan) suite.requireNoFault();
+        boolean preflight = plan || opt.containsKey("standalone");
+        boolean requireApproval = preflight || opt.containsKey("require-approval");
+        var check = new MandateVerdict(read.mandate(), change, runners, runs, timeout);
+        Result r = check.judge(read.blob(), opt, requireApproval, preflight ? suite : null);
         PrintStream out = sdlc.util.SafeOut.stream(System.out);
-        print(out, m, change, r);
-        if (opt.containsKey("require-approval") && !r.scope().equals("INSIDE")) {
+        print(out, read.mandate(), change, r);
+        if (requireApproval && !r.scope().equals("INSIDE")) {
             out.println("BLOCKED | A current local approval and an in-scope change are required. Project tests were not started.");
             return 1;
         }
@@ -135,9 +134,46 @@ final class MandateVerdict {
         return outside;
     }
 
-    // Obligations 1 and 2, read from git alone. build: the state of obligation 2; changed: a build file did change, not only may have.
-    // unreadOnly: obligation 2 is unknown only for values of a Vitest configuration that this check cannot read, so the tests still run.
-    record FromGit(List<Line> lines, State build, boolean changed, boolean unreadOnly) {}
+    // Only the two verdict lines and selected paths survive the build inspection.
+    record FromGit(Line locks, Line build, boolean unreadOnly, BuildTrees.Entries base, BuildTrees.Entries head) {
+        List<Line> lines() {
+            return List.of(locks, build);
+        }
+
+        boolean canRun() {
+            return build.state() == State.SATISFIED || unreadOnly;
+        }
+
+        String buildWhy() {
+            String change = build.state() == State.VIOLATED ? "changed" : "may have changed";
+            return "the build " + change + ", so no test result of this run can be relied on";
+        }
+
+        boolean same(String path) {
+            Entry was = base.get(path);
+            return was != null && was.equals(head.get(path));
+        }
+
+        // Vitest may reveal more files when started on the code before the change.
+        FromGit started(VitestStart.Found found) {
+            if (found == null) return this;
+            State state = build.state();
+            List<String> details = build.details();
+            boolean unread = unreadOnly;
+            if (!found.violated().isEmpty()) {
+                state = State.VIOLATED;
+                details = found.violated();
+                unread = false;
+            } else if (!found.unknown().isEmpty()) {
+                details = new ArrayList<>(state == State.SATISFIED ? List.of() : details);
+                details.addAll(found.unknown());
+                state = State.UNKNOWN;
+                unread = false;
+            }
+            Line line = new Line(state, build.what(), true, details, VitestStart.SOURCE);
+            return new FromGit(locks, line, unread, base, head);
+        }
+    }
 
     static final String RESTS = "this result rests on a Vitest configuration that this check cannot read (see the line of build files and test configuration)";
 
@@ -149,7 +185,6 @@ final class MandateVerdict {
     record Inspection(FromGit verdict, BuildTrees.Tree head) {}
 
     static Inspection inspect(Mandate m, Change change, Set<String> tests) {
-        List<Line> lines = new ArrayList<>();
         Set<String> folders = folders(change);
         Set<String> inspect = new LinkedHashSet<>(m.locked().keySet());
         inspect.addAll(folders);
@@ -157,13 +192,13 @@ final class MandateVerdict {
         BuildTrees trees = new BuildTrees(change, inspect);
         List<String> broken = new ArrayList<>();
         for (Map.Entry<String, String> e : m.locked().entrySet()) {
-            Entry now = trees.head.inspected(e.getKey());
+            Entry now = trees.head.entries.get(e.getKey());
             if (now == null) broken.add(e.getKey() + " is gone");
             else if (!now.file()) broken.add(e.getKey() + " is " + now.kind() + ", not a file");
             else if (!now.id().equals(e.getValue())) broken.add(e.getKey() + " is not the file the mandate names");
         }
-        if (m.locked().isEmpty()) lines.add(new Line(State.SATISFIED, "the mandate locks no tests", true, List.of()));
-        else lines.add(new Line(broken.isEmpty() ? State.SATISFIED : State.VIOLATED, "locked tests are the files the mandate names (" + m.locked().size() + ")", true, broken));
+        String whatLocked = m.locked().isEmpty() ? "the mandate locks no tests" : "locked tests are the files the mandate names (" + m.locked().size() + ")";
+        Line locks = new Line(broken.isEmpty() ? State.SATISFIED : State.VIOLATED, whatLocked, true, broken);
 
         GradleBuilds.Logic gradle = GradleBuilds.of(trees);
         LinkedNames.Found linked = LinkedNames.of(trees, n -> BUILD.matcher(n).matches() || SHADOW.matcher(n).matches(), n -> {
@@ -191,7 +226,7 @@ final class MandateVerdict {
             else if (named.maybe().containsKey(p)) maybe.add(named.maybe().get(p));
         }
         for (String path : folders) {
-            Entry before = trees.base.inspected(path), after = trees.head.inspected(path);
+            Entry before = trees.base.entries.get(path), after = trees.head.entries.get(path);
             boolean was = before != null && before.type().equals("tree"), is = after != null && after.type().equals("tree");
             if (was == is) continue;
             String what = before == null ? "the change adds a folder of this name" : after == null ? "the change removes a folder of this name"
@@ -212,9 +247,9 @@ final class MandateVerdict {
         if (gradle.bounded()) maybe.add("links lead from Gradle build logic to more folders than this check follows (" + GradleBuilds.MAX_LINKS
                 + "): a changed file may be in one of them");
         State buildState = !build.isEmpty() ? State.VIOLATED : !maybe.isEmpty() ? State.UNKNOWN : State.SATISFIED;
-        lines.add(new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build));
+        Line config = new Line(buildState, "build files and test configuration are unchanged", true, build.isEmpty() ? maybe : build);
         boolean unreadOnly = build.isEmpty() && !maybe.isEmpty() && named.unknown().containsAll(maybe);
-        return new Inspection(new FromGit(lines, buildState, !build.isEmpty(), unreadOnly), trees.head);
+        return new Inspection(new FromGit(locks, config, unreadOnly, trees.base.entries, trees.head.entries), trees.head);
     }
 
     // What LinkedNames says of a path that links give a name of the list in another letter case, with why that is not certain.
@@ -235,184 +270,137 @@ final class MandateVerdict {
         return out;
     }
 
-    static final String BUILD_LINE = "build files and test configuration are unchanged";
+    private Result judge(String blob, Map<String, String> opt, boolean requireApproval, Acceptance planned) {
+        List<String> outside = outside(mandate, change);
 
-    // Obligation 2 with what Vitest said of the code before the change (VitestStart), where tests run with Vitest: a file it reads that the change touches makes it violated, a doubt of the
-    // start unknown, and the tests then do not run; where the start found neither, it stays as git had it.
-    static FromGit started(FromGit git, VitestStart.Found found) {
-        if (found == null) return git;
-        List<Line> lines = new ArrayList<>(git.lines());
-        int at = 0;
-        while (!lines.get(at).what().equals(BUILD_LINE)) at++;
-        Line was = lines.get(at);
-        State state = was.state();
-        List<String> details = new ArrayList<>(was.details());
-        boolean unreadOnly = git.unreadOnly();
-        if (!found.violated().isEmpty()) {
-            state = State.VIOLATED;
-            details = found.violated();
-            unreadOnly = false;
-        } else if (!found.unknown().isEmpty()) {
-            state = State.UNKNOWN;
-            if (was.state() == State.SATISFIED) details.clear();
-            details.addAll(found.unknown());
-            unreadOnly = false;
-        }
-        lines.set(at, new Line(state, was.what(), true, details, VitestStart.SOURCE));
-        return new FromGit(lines, state, git.changed() || state == State.VIOLATED, unreadOnly);
-    }
-
-    static String buildWhy(boolean changed) {
-        return changed ? "the build changed, so no test result of this run can be relied on" : "the build may have changed, so no test result of this run can be relied on";
-    }
-
-    private static Result judge(Mandate.Loaded read, Change change, List<Runner> runners, int runs, int timeout, Map<String, String> opt, Acceptance planned) {
-        Mandate m = read.mandate();
-        List<String> outside = outside(m, change);
-
-        String blob = read.blob();
-        SelfApproval.Record approved = SelfApproval.of(Ctx.root, m.id());
+        SelfApproval.Record approved = SelfApproval.of(Ctx.root, mandate.id());
+        boolean inForce = approved != null && approved.blob().equals(blob);
         String approval;
-        boolean inForce = false;
         if (approved == null) approval = "not approved";
-        else if (!approved.blob().equals(blob)) approval = "edited since it was approved by " + approved.by() + " on " + day(approved.at()) + ": approve it again";
         else {
-            approval = "approved by " + approved.by() + " on " + day(approved.at()) + " (their own approval, recorded on this machine)";
-            inForce = true;
+            String by = approved.by() + " on " + day(approved.at());
+            approval = inForce ? "approved by " + by + " (their own approval, recorded on this machine)" : "edited since it was approved by " + by + ": approve it again";
         }
         String scope = !outside.isEmpty() ? "OUTSIDE" : inForce ? "INSIDE" : "AMENDED";
 
-        FromGit git = fromGit(m, change);
-        boolean noRun = opt.containsKey("no-run") || opt.containsKey("require-approval") && !scope.equals("INSIDE");
-        if (planned != null && !noRun && (git.build() == State.SATISFIED || git.unreadOnly())) planned.preflight(change, runners);
-        Sides sides = new Sides(change, runners, opt.containsKey("parallel"));
-        // Before anything of the change runs, and before the tests are let run: what Vitest reads, by its own account of the code before the change.
-        // Only where the tests would run on it: obligation 2 satisfied by git, or unknown only by Vitest values the text reading cannot read.
-        if (!noRun && (git.build() == State.SATISFIED || git.unreadOnly())) {
-            try {
-                git = started(git, VitestStart.ask(m, change, runners, sides, timeout));
-            } catch (RuntimeException e) {
-                sides.close();
-                throw e;
+        FromGit git = fromGit(mandate, change);
+        boolean noRun = opt.containsKey("no-run") || requireApproval && !scope.equals("INSIDE");
+        boolean start = !noRun && git.canRun();
+        if (start && planned != null) planned.preflight(change, runners);
+        String unresolved = inForce && mandate.failsIf() != null && approved.covers().isBlank()
+                ? "\"this fails if " + mandate.failsIf() + "\": the approver named no test that covers it" : null;
+        try (Sides sides = new Sides(change, runners, opt.containsKey("parallel"))) {
+            // Ask Vitest before anything in the change runs. The start may change the verdict.
+            if (start) git = git.started(VitestStart.ask(mandate, change, runners, sides, timeout));
+            List<Line> lines = new ArrayList<>(git.lines());
+            if (noRun || !git.canRun()) {
+                State s = noRun ? State.NOT_RUN : State.UNKNOWN;
+                List<String> why = noRun ? List.of() : List.of(git.buildWhy());
+                lines.add(new Line(s, SCENARIOS, false, why));
+                if (!mandate.mustStayTrue().isEmpty()) lines.add(new Line(s, TRUTHS, false, why));
+                lines.add(new Line(s, WITNESS, false, why));
+                return new Result(scope, outside, approval, lines, unresolved, false);
+            }
+
+            int own = lines.size();
+            addResults(sides, git, lines);
+            if (git.unreadOnly()) lines.subList(own, lines.size()).replaceAll(Line::qualified);
+            return new Result(scope, outside, approval, lines, unresolved, true);
+        }
+    }
+
+    private void addResults(Sides sides, FromGit git, List<Line> lines) {
+        Set<String> wanted = tests(mandate);
+        var owned = Runners.group(wanted, Runners.owner(runners, sides.head().dir), f -> {});
+        Map<String, FileRun> after = new LinkedHashMap<>();
+        for (Map.Entry<Runner, List<String>> e : owned.entrySet()) after.putAll(e.getKey().run(sides.head().dir, e.getValue(), timeout));
+        Map<String, FileRun> before = new LinkedHashMap<>();
+        Set<String> alone = new LinkedHashSet<>();
+        if (!mandate.mustStayTrue().isEmpty()) {
+            Set<String> all = truthFiles(mandate);
+            for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
+                List<String> truths = e.getValue().stream().filter(all::contains).toList();
+                if (!truths.isEmpty()) before.putAll(truthsBefore(e.getKey(), sides, all, truths, alone));
             }
         }
-        List<Line> lines = new ArrayList<>(git.lines());
-        State buildState = git.build();
 
-        String unresolved = approved != null && inForce && m.failsIf() != null && approved.covers().isBlank()
-                ? "\"this fails if " + m.failsIf() + "\": the approver named no test that covers it" : null;
-
-        if (noRun || buildState != State.SATISFIED && !git.unreadOnly()) {
-            sides.close();
-            State s = noRun ? State.NOT_RUN : State.UNKNOWN;
-            List<String> why = noRun ? List.of() : List.of(buildWhy(git.changed()));
-            lines.add(new Line(s, SCENARIOS, false, why));
-            if (!m.mustStayTrue().isEmpty()) lines.add(new Line(s, TRUTHS, false, why));
-            lines.add(new Line(s, WITNESS, false, why));
-            return new Result(scope, outside, approval, lines, unresolved, false);
+        Witness.Result w = Witness.run(change, runners, runs, timeout, sides);
+        Map<String, List<TestRun>> results = new LinkedHashMap<>();
+        for (String path : wanted) {
+            var all = Stream.concat(Stream.of(after.get(path)), w.after().getOrDefault(path, List.of()).stream());
+            results.put(path, all.map(run -> new TestRun(path, run)).toList());
         }
 
-        int own = lines.size();
-        try (sides) {
-            Set<String> wanted = tests(m);
-            var owned = Runners.group(wanted, Runners.owner(runners, sides.head().dir), f -> {});
-            Map<String, FileRun> after = new LinkedHashMap<>();
-            for (Map.Entry<Runner, List<String>> e : owned.entrySet()) after.putAll(e.getKey().run(sides.head().dir, e.getValue(), timeout));
-            Map<String, FileRun> before = new LinkedHashMap<>();
-            Set<String> alone = new LinkedHashSet<>();
-            if (!m.mustStayTrue().isEmpty()) {
-                List<String> all = m.mustStayTrue().stream().map(Mandate.Truth::test).distinct().toList();
-                for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
-                    List<String> truths = e.getValue().stream().filter(all::contains).toList();
-                    if (!truths.isEmpty()) before.putAll(truthsBefore(e.getKey(), sides, all, truths, timeout, alone));
+        List<String> bad = new ArrayList<>(), unknown = new ArrayList<>();
+        for (Mandate.Scenario s : mandate.scenarios()) {
+            Summary result = outcome(results.get(s.path()), s.name());
+            if (result.state() != State.SATISFIED) (result.state() == State.VIOLATED ? bad : unknown).add(s + " " + result.why());
+        }
+        lines.add(tally(SCENARIOS, mandate.scenarios().size(), bad, unknown));
+
+        if (!mandate.mustStayTrue().isEmpty()) {
+            bad = new ArrayList<>();
+            unknown = new ArrayList<>();
+            for (Mandate.Truth t : mandate.mustStayTrue()) {
+                Summary now = outcome(results.get(t.test()), "");
+                Match then = new TestRun(t.test(), before.get(t.test())).test("");
+                State b = then.state(), a = now.state();
+                String said = "\"" + t.is() + "\": " + t.test() + " ";
+                if (b == State.SATISFIED && a == State.SATISFIED) continue;
+                if (a == State.VIOLATED) bad.add(said + (now.stopped() != null ? "stopped in its set-up after the change (" + now.stopped() + ")"
+                        : "fails after the change") + now.frequency());
+                else if (b == State.VIOLATED) bad.add(said + failed(before.get(t.test())) + " " + (git.same(t.test()) ? "before the change" : "on the code before the change, as the change has it")
+                        + (alone.contains(t.test()) ? " (run alone, as the tests that must stay true did not compile or load together there)" : "") + ", so it does not describe what was true");
+                else {
+                    Entry at = git.head().get(t.test());
+                    if (at == null) unknown.add(said + "was deleted by the change, so it does not run after it");
+                    else if (!at.file()) unknown.add(said + "is " + at.kind() + " after the change, not a file, so it does not run after it");
+                    else if (a != State.SATISFIED) unknown.add(said + now.why());
+                    else unknown.add(said + then.why() + " before the change");
                 }
             }
-
-            Witness.Result w = Witness.run(change, runners, runs, timeout, sides);
-            Map<String, List<TestRun>> results = new LinkedHashMap<>();
-            for (String path : wanted) {
-                var all = Stream.concat(Stream.of(after.get(path)), w.after().getOrDefault(path, List.of()).stream());
-                results.put(path, all.map(run -> new TestRun(path, run)).toList());
-            }
-
-            List<String> bad = new ArrayList<>(), unknown = new ArrayList<>();
-            for (Mandate.Scenario s : m.scenarios()) {
-                Summary result = outcome(results.get(s.path()), s.name());
-                if (result.state() != State.SATISFIED) (result.state() == State.VIOLATED ? bad : unknown).add(s + " " + result.why());
-            }
-            lines.add(tally(SCENARIOS, m.scenarios().size(), bad, unknown));
-
-            if (!m.mustStayTrue().isEmpty()) {
-                bad = new ArrayList<>();
-                unknown = new ArrayList<>();
-                for (Mandate.Truth t : m.mustStayTrue()) {
-                    Summary now = outcome(results.get(t.test()), "");
-                    Match then = new TestRun(t.test(), before.get(t.test())).test("");
-                    State b = then.state(), a = now.state();
-                    String said = "\"" + t.is() + "\": " + t.test() + " ";
-                    if (b == State.SATISFIED && a == State.SATISFIED) continue;
-                    if (a == State.VIOLATED) bad.add(said + (now.stopped() != null ? "stopped in its set-up after the change (" + now.stopped() + ")"
-                            : "fails after the change") + now.frequency());
-                    else if (b == State.VIOLATED) bad.add(said + failed(before.get(t.test())) + " " + (same(change, t.test()) ? "before the change" : "on the code before the change, as the change has it")
-                            + (alone.contains(t.test()) ? " (run alone, as the tests that must stay true did not compile or load together there)" : "") + ", so it does not describe what was true");
-                    else {
-                        Entry at = entryAt(change.head, t.test());
-                        if (at == null) unknown.add(said + "was deleted by the change, so it does not run after it");
-                        else if (!at.file()) unknown.add(said + "is " + at.kind() + " after the change, not a file, so it does not run after it");
-                        else if (a != State.SATISFIED) unknown.add(said + now.why());
-                        else unknown.add(said + then.why() + " before the change");
-                    }
-                }
-                lines.add(tally(TRUTHS, m.mustStayTrue().size(), bad, unknown));
-            }
-
-            long byError = w.count(Kind.SENSITIVE_BY_ERROR), sensitive = w.count(Kind.SENSITIVE) + byError;
-            // a verdict said of a file that extends an abstract test file of the change is of a test written in a file of the change: never approved
-            var noticed = w.verdicts().stream().filter(v -> Witness.sensitive(v.kind())).toList();
-            long preApproved = noticed.stream().filter(v -> m.locked().containsKey(v.file()) && !w.via().containsKey(v.file())).count();
-            List<String> detail = new ArrayList<>();
-            for (Witness.Verdict v : w.verdicts()) {
-                boolean whole = v.name().isEmpty();
-                if (v.kind() == Kind.PASSES_ON_BOTH) detail.add(v.file() + (whole ? ": " + v.detail() : "  " + v.name() + ": passes before and after, so it does not test the change"
-                        + Check.alone(List.of(v), " (")));
-                else if (v.kind() == Kind.FAILS_AFTER || v.kind() == Kind.OLD_FAILS_AFTER) detail.add(v.file() + (whole ? "" : "  " + v.name()) + ": " + v.detail());
-                else if (v.kind() == Kind.NOT_RUN_NOW || v.kind() == Kind.MOVED) detail.add(v.file() + ": " + v.detail());
-            }
-            for (Witness.Verdict v : noticed) {
-                String grade = m.locked().containsKey(v.file()) && !w.via().containsKey(v.file()) ? "a test approved with the mandate" : "a test written with the change";
-                String ran = Check.alone(List.of(v), "; ");
-                if (v.kind() == Kind.SENSITIVE) detail.add(v.file() + "  " + v.name() + ": fails before, passes after (" + grade + ran + ")");
-                else detail.add(v.file() + "  " + v.name() + ": fails before by an exception, not by a check (" + v.bare() + "), passes after ("
-                        + grade + ran + ")");
-            }
-            detail.addAll(w.candidateNotes());
-            long undecided = w.count(Kind.UNKNOWN, Kind.UNSTABLE, Kind.SKIPPED);
-            if (undecided > 0) detail.add(undecided + " of the change's tests could not be judged, gave different results or were skipped");
-            detail.addAll(w.notJudged());
-            for (String f : w.unsupported()) detail.add(f + ": no runner for it in this version");
-            List<String> wrong = new ArrayList<>();
-            Check.part(wrong, w, Kind.FAILS_AFTER, " fails after it", " fail after it");
-            Check.part(wrong, w, Kind.PASSES_ON_BOTH, " new test passes on both sides", " new tests pass on both sides");
-            Check.part(wrong, w, Kind.NOT_RUN_NOW, " ran before it and does not run now", " ran before it and do not run now");
-            Check.part(wrong, w, Kind.OLD_FAILS_AFTER, " passed before it, fails on it as it was and was taken out of the way", " passed before it, fail on it as they were and were taken out of the way");
-            String what = w.verdicts().isEmpty() ? "the change adds or edits no test this version can run"
-                    : "the change's own tests: " + sensitive + (sensitive == 1 ? " fails" : " fail") + " before it and " + (sensitive == 1 ? "passes" : "pass") + " after it"
-                            + (sensitive > 0 ? " (" + preApproved + " approved with the mandate, " + (sensitive - preApproved) + " written with the change"
-                                    + (byError > 0 ? "; " + byError + " of them by an exception, not by a check" : "")
-                                    + Check.alone(noticed, "; ") + ")" : "")
-                            + (wrong.isEmpty() ? "" : "; " + String.join("; ", wrong));
-            State st = !wrong.isEmpty() ? State.VIOLATED : undecided > 0 || !w.unsupported().isEmpty() || sensitive == 0 ? State.UNKNOWN : State.SATISFIED;
-            lines.add(new Line(st, what, false, detail));
+            lines.add(tally(TRUTHS, mandate.mustStayTrue().size(), bad, unknown));
         }
-        if (git.unreadOnly()) {
-            for (int i = own; i < lines.size(); i++) {
-                Line l = lines.get(i);
-                List<String> details = new ArrayList<>(l.details());
-                details.add(RESTS);
-                lines.set(i, new Line(l.state(), l.what(), l.independent(), details, l.source()));
-            }
+
+        long byError = w.count(Kind.SENSITIVE_BY_ERROR), sensitive = w.count(Kind.SENSITIVE) + byError;
+        // a verdict said of a file that extends an abstract test file of the change is of a test written in a file of the change: never approved
+        var noticed = w.verdicts().stream().filter(v -> Witness.sensitive(v.kind())).toList();
+        long preApproved = 0;
+        List<String> detail = new ArrayList<>();
+        for (Witness.Verdict v : w.verdicts()) {
+            boolean whole = v.name().isEmpty();
+            if (v.kind() == Kind.PASSES_ON_BOTH) detail.add(v.file() + (whole ? ": " + v.detail() : "  " + v.name() + ": passes before and after, so it does not test the change"
+                    + Check.alone(List.of(v), " (")));
+            else if (v.kind() == Kind.FAILS_AFTER || v.kind() == Kind.OLD_FAILS_AFTER) detail.add(v.file() + (whole ? "" : "  " + v.name()) + ": " + v.detail());
+            else if (v.kind() == Kind.NOT_RUN_NOW || v.kind() == Kind.MOVED) detail.add(v.file() + ": " + v.detail());
         }
-        return new Result(scope, outside, approval, lines, unresolved, true);
+        for (Witness.Verdict v : noticed) {
+            boolean locked = mandate.locked().containsKey(v.file()) && !w.via().containsKey(v.file());
+            if (locked) preApproved++;
+            String grade = locked ? "a test approved with the mandate" : "a test written with the change";
+            String ran = Check.alone(List.of(v), "; ");
+            if (v.kind() == Kind.SENSITIVE) detail.add(v.file() + "  " + v.name() + ": fails before, passes after (" + grade + ran + ")");
+            else detail.add(v.file() + "  " + v.name() + ": fails before by an exception, not by a check (" + v.bare() + "), passes after ("
+                    + grade + ran + ")");
+        }
+        detail.addAll(w.candidateNotes());
+        long undecided = w.count(Kind.UNKNOWN, Kind.UNSTABLE, Kind.SKIPPED);
+        if (undecided > 0) detail.add(undecided + " of the change's tests could not be judged, gave different results or were skipped");
+        detail.addAll(w.notJudged());
+        for (String f : w.unsupported()) detail.add(f + ": no runner for it in this version");
+        List<String> wrong = new ArrayList<>();
+        Check.part(wrong, w, Kind.FAILS_AFTER, " fails after it", " fail after it");
+        Check.part(wrong, w, Kind.PASSES_ON_BOTH, " new test passes on both sides", " new tests pass on both sides");
+        Check.part(wrong, w, Kind.NOT_RUN_NOW, " ran before it and does not run now", " ran before it and do not run now");
+        Check.part(wrong, w, Kind.OLD_FAILS_AFTER, " passed before it, fails on it as it was and was taken out of the way", " passed before it, fail on it as they were and were taken out of the way");
+        String what = w.verdicts().isEmpty() ? "the change adds or edits no test this version can run"
+                : "the change's own tests: " + sensitive + (sensitive == 1 ? " fails" : " fail") + " before it and " + (sensitive == 1 ? "passes" : "pass") + " after it"
+                        + (sensitive > 0 ? " (" + preApproved + " approved with the mandate, " + (sensitive - preApproved) + " written with the change"
+                                + (byError > 0 ? "; " + byError + " of them by an exception, not by a check" : "")
+                                + Check.alone(noticed, "; ") + ")" : "")
+                        + (wrong.isEmpty() ? "" : "; " + String.join("; ", wrong));
+        State st = !wrong.isEmpty() ? State.VIOLATED : undecided > 0 || !w.unsupported().isEmpty() || sensitive == 0 ? State.UNKNOWN : State.SATISFIED;
+        lines.add(new Line(st, what, false, detail));
     }
 
     private static Line tally(String label, int total, List<String> bad, List<String> unknown) {
@@ -464,10 +452,14 @@ final class MandateVerdict {
         return instant.length() >= 10 ? instant.substring(0, 10) : instant;
     }
 
+    static Set<String> truthFiles(Mandate m) {
+        return m.mustStayTrue().stream().map(Mandate.Truth::test).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+    }
+
     private static final int MAX_ALONE = 8;
 
     // Run on the base with only the tests that must stay true over it; where more than one does not compile or load there, each alone.
-    private static Map<String, FileRun> truthsBefore(Runner runner, Sides sides, List<String> all, List<String> truths, int timeout, Set<String> alone) {
+    private Map<String, FileRun> truthsBefore(Runner runner, Sides sides, Set<String> all, List<String> truths, Set<String> alone) {
         Scratch side = sides.truths(all);
         Map<String, FileRun> ran = new LinkedHashMap<>(runner.run(side.dir, truths, timeout));
         List<String> unbuilt = truths.stream().filter(t -> ran.get(t) != null && ran.get(t).broken()).toList();
@@ -582,11 +574,6 @@ final class MandateVerdict {
         if (run.unloaded() != null) return "did not load (" + Check.brief(run.unloaded(), 120) + ")";
         String stopped = setUp(run);
         return stopped != null ? "stopped in its set-up (" + stopped + ")" : "fails";
-    }
-
-    private static boolean same(Change change, String path) {
-        Entry was = entryAt(change.base, path);
-        return was != null && was.equals(entryAt(change.head, path));
     }
 
     // Surefire reports a JVM test class that stopped in its set-up (JUnit 5's @BeforeAll, JUnit 4's @BeforeClass, an invalid class) as a failed case
