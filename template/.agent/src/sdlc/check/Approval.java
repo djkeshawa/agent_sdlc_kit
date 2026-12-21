@@ -16,7 +16,7 @@ import sdlc.check.HostFiles.Commit;
 import sdlc.check.HostFiles.Dismissal;
 import sdlc.check.HostFiles.Pull;
 import sdlc.check.HostFiles.Review;
-import sdlc.check.MandateVerdict.Entry;
+import sdlc.check.Change.Entry;
 import sdlc.check.MandateVerdict.State;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -322,7 +322,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
                 String[] meta = parts[i].substring(1).split(" ");
                 String path = parts[i + 1], mode = meta[1], id = meta[3];
                 if (path.equals(rel)) mandate = true;
-                else if (g.locked().containsKey(path) && (mode.equals("100644") || mode.equals("100755")) && id.equals(g.locked().get(path))
+                else if (g.locked().containsKey(path) && Change.regular(mode) && id.equals(g.locked().get(path))
                         && Glob.any(g.tests(), path)) (!plain(path) ? odd : kept(path) ? kept : claimed(path) ? claimed : tests).add(path);
                 else others.add(path);
             }

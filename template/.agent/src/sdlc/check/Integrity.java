@@ -1583,8 +1583,14 @@ public final class Integrity {
     private void deletedTestFiles() {
         // a test file turned into a link or a submodule entry (git's type change) can keep its blob id, but it no longer runs; a fixture or a
         // helper that declared no test is a note, as when it is deleted
-        for (String path : change.paths("T")) {
-            MandateVerdict.Entry now = MandateVerdict.entryAt(change.head, path);
+        List<String> types = change.paths("T");
+        if (!types.isEmpty()) {
+            List<String> previous = types.stream().filter(Change::literal).filter(p -> !change.entries.get(p).file() && testFile.test(p))
+                    .peek(Change.wholeRead).map(p -> change.base + ":" + p).toList();
+            contents.putAll(Git.prefetch(previous));
+        }
+        for (String path : types) {
+            Change.Entry now = Change.literal(path) ? change.entries.get(path) : Change.entryAt(change.head, path);
             if (now == null || now.file() || !testFile.test(path)) continue;
             String was = before(path), declared = was == null ? "code" : declaresTests(path, List.of(was.split("\n", -1)));
             if (testNamed(path) || "code".equals(declared)) problem("test file deleted", path, "it is now " + now.kind() + ", not a file, so it does not run");

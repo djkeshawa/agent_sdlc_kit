@@ -292,7 +292,7 @@ final class PrReport {
             return new Source(null, List.of(file + " at the tip of the base branch: " + code(e.getMessage())), null, e.getMessage());
         }
         if (base != null) {
-            MandateVerdict.Entry headEntry = MandateVerdict.entryAt(head, rel);
+            Change.Entry headEntry = Change.entryAt(head, rel);
             String headBlob = headEntry == null ? null : headEntry.id();
             List<String> said = new ArrayList<>(List.of("file: " + file + " as it is at the tip of the base branch, blob " + base.blob()));
             String untrusted = null;
@@ -371,7 +371,7 @@ final class PrReport {
         int after = 0;
         for (Mandate.Truth t : m.mustStayTrue()) {
             String said = code(t.is()) + ", " + code(t.test()) + ": ";
-            MandateVerdict.Entry at = head.entries.get(t.test());
+            Change.Entry at = head.entries.get(t.test());
             if (at == null) {
                 detail.add(said + "was deleted by the change, so it does not run after it");
                 continue;
@@ -468,7 +468,7 @@ final class PrReport {
                 List<String> group = owners.get(simple(path));
                 if (group == null) return;
                 group.add(path);
-                if (BuildTrees.regular(mode) && !path.startsWith(":") && path.indexOf(BuildTrees.NOT_UTF8) < 0) objects.add(head.id + ":" + path);
+                if (Change.regular(mode) && Change.literal(path)) objects.add(head.id + ":" + path);
             });
             sources = Git.prefetch(objects);
             reported = new JUnitXml.Suites(reports.cases(), !owners.isEmpty() && tests.size() > 1);
@@ -478,7 +478,7 @@ final class PrReport {
         FileRun runOf(String path) {
             List<JUnitXml.Case> mine;
             String retries = null;
-            MandateVerdict.Entry at = head.entries.get(path);
+            Change.Entry at = head.entries.get(path);
             if (at != null && !at.file()) return FileRun.failed("is " + at.kind() + " in the pull request, not a file, so no report is its");
             if (JVM.matcher(path).matches()) {
                 String cls = jvmClass(path, false);
@@ -535,7 +535,7 @@ final class PrReport {
         private String jvmClass(String path, boolean other) {
             String text = sources.get(head.id + ":" + path);
             if (text == null && other) {
-                MandateVerdict.Entry entry = MandateVerdict.entryAt(head.id, path);
+                Change.Entry entry = Change.entryAt(head.id, path);
                 if (entry == null || !entry.file()) return null;
                 Proc blob = Proc.run(Ctx.root, "git", "cat-file", "blob", entry.id());
                 if (!blob.ok()) return null;

@@ -14,6 +14,7 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import sdlc.check.Change.Entry;
 import sdlc.check.JUnitXml.Case;
 import sdlc.check.JUnitXml.Status;
 import sdlc.check.Runner.FileRun;
@@ -21,7 +22,6 @@ import sdlc.check.Witness.Kind;
 import sdlc.core.Ctx;
 import sdlc.mandate.Mandate;
 import sdlc.mandate.SelfApproval;
-import sdlc.util.Proc;
 
 record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int runs, int timeout) {
     enum State { SATISFIED("satisfied"), VIOLATED("violated"), UNKNOWN("unknown"), NOT_RUN("not run");
@@ -408,44 +408,6 @@ record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int 
         List<String> details = new ArrayList<>(bad);
         details.addAll(unknown);
         return new Line(state, label + ": " + (total - details.size()) + " of " + total, false, details);
-    }
-
-    // A path's entry in a tree: its mode, its type and its object id. A link, a submodule entry or a folder can carry the id of a file's bytes; only
-    // a regular file (100644, or 100755: the same bytes, run or not) is that file.
-    record Entry(String mode, String type, String id) {
-        boolean file() {
-            return type.equals("blob") && (mode.equals("100644") || mode.equals("100755"));
-        }
-
-        String kind() {
-            if (mode.equals("120000")) return "a link";
-            if (mode.equals("160000")) return "a submodule entry";
-            if (type.equals("tree")) return "a folder";
-            return file() ? "a file" : "an entry of mode " + mode;
-        }
-
-        static Entry parse(String line, int tab) {
-            String[] fields = line.substring(0, tab).split(" ");
-            return fields.length == 3 ? new Entry(fields[0], fields[1], fields[2]) : null;
-        }
-
-        static Entry find(Proc listing, String path) {
-            if (!listing.ok()) return null;
-            for (String line : listing.out().split("\0")) {
-                int tab = line.indexOf('\t');
-                if (tab >= 0 && line.substring(tab + 1).equals(path)) return parse(line, tab);
-            }
-            return null;
-        }
-    }
-
-    static Entry entryAt(String tree, String path) {
-        return Entry.find(Proc.run(Ctx.root, "git", "ls-tree", "-z", "--full-tree", tree, "--", path), path);
-    }
-
-    static String blobAt(String tree, String path) {
-        Proc p = Proc.run(Ctx.root, "git", "rev-parse", "-q", "--verify", tree + ":" + path);
-        return p.ok() && !p.out().isBlank() ? p.out().strip() : null;
     }
 
     private static String day(String instant) {

@@ -24,8 +24,7 @@ public final class Change {
     }
 
     public record File(String status, String path) {}
-    record Blob(String mode, String id) {}
-    final Map<String, Blob> blobs;
+    final Map<String, Entry> entries;
 
     public final String base;
     public final String baseName;
@@ -62,7 +61,7 @@ public final class Change {
         Proc where = Proc.run(Ctx.root, "git", "rev-parse", "--git-path", "index");
         if (!where.ok()) throw new UsageException("sdlc check needs a git repository: " + Ctx.root + " is not one");
         Base base = base(baseOption, event);
-        return new Change(base.commit, base.name, snapshot(Ctx.root.resolve(where.out().strip())));
+        return between(base.commit, base.name, snapshot(Ctx.root.resolve(where.out().strip())));
     }
 
     static final Map<String, String> NO_REPLACE = Map.of("GIT_NO_REPLACE_OBJECTS", "1");
@@ -114,24 +113,63 @@ public final class Change {
         if (HostFiles.sha(commit)) {
             Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--revs-only", commit + "^{commit}^{tree}", commit + "^1^{commit}");
             String[] ids = p.out().strip().split("\\R");
-            if (p.ok() && HostFiles.sha(ids[0])) return new Change(ids.length == 1 ? emptyTree() : ids[1], "its parent", ids[0]);
+            if (p.ok() && HostFiles.sha(ids[0])) return between(ids.length == 1 ? emptyTree() : ids[1], "its parent", ids[0]);
         }
         String sha = rev(commit);
         if (sha.isEmpty()) throw new UsageException(commit + " is not a commit of this repository");
         String parent = rev(sha + "^1");
         String head = Proc.run(Ctx.root, "git", "rev-parse", sha + "^{tree}").out().strip();
-        return new Change(parent.isEmpty() ? emptyTree() : parent, "its parent", head);
+        return between(parent.isEmpty() ? emptyTree() : parent, "its parent", head);
     }
 
-    // Committed trees only: nothing of the working tree is read.
-    static Change between(String base, String baseName, String head) {
-        return new Change(base, baseName, head);
+    // A path's entry in a tree: its mode, its type and its object id. A link, a submodule entry or a folder can carry the id of a file's bytes; only
+    // a regular file (100644, or 100755: the same bytes, run or not) is that file.
+    record Entry(String mode, String type, String id) {
+        boolean file() {
+            return type.equals("blob") && regular(mode);
+        }
+
+        String kind() {
+            if (mode.equals("120000")) return "a link";
+            if (mode.equals("160000")) return "a submodule entry";
+            if (type.equals("tree")) return "a folder";
+            return file() ? "a file" : "an entry of mode " + mode;
+        }
+
+        static Entry parse(String line, int tab) {
+            String[] fields = line.substring(0, tab).split(" ");
+            return fields.length == 3 ? new Entry(fields[0], fields[1], fields[2]) : null;
+        }
+
+        static Entry find(Proc listing, String path) {
+            if (!listing.ok()) return null;
+            for (String line : listing.out().split("\0")) {
+                int tab = line.indexOf('\t');
+                if (tab >= 0 && line.substring(tab + 1).equals(path)) return parse(line, tab);
+            }
+            return null;
+        }
+    }
+
+    static boolean regular(String mode) {
+        return "100644".equals(mode) || "100755".equals(mode);
+    }
+
+    // Special pathspecs and names decoded with replacement still need their exact Git query.
+    static boolean literal(String path) {
+        return !path.startsWith(":") && path.indexOf('\uFFFD') < 0;
+    }
+
+    static Entry entryAt(String tree, String path) {
+        return Entry.find(Proc.run(Ctx.root, "git", "ls-tree", "-z", "--full-tree", tree, "--", path), path);
     }
 
     // --ignore-submodules=none: a submodule entry counts whatever .gitmodules, which the change itself can write, or git's settings say of it.
     // --raw gives the status and path that --name-status gives, after the modes before and after: ":100644 160000 <id> <id> T".
-    private Change(String base, String baseName, String head) {
-        this(base, baseName, head, null);
+    static Change between(String base, String baseName, String head) {
+        Proc diff = Proc.run(Ctx.root, "git", "diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", base, head);
+        if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
+        return new Change(base, baseName, head, diff.out());
     }
 
     private Change(String base, String baseName, String head, String raw) {
@@ -139,24 +177,22 @@ public final class Change {
         this.baseName = baseName;
         this.head = head;
         List<File> files = new ArrayList<>();
-        Map<String, Blob> blobs = new HashMap<>();
+        Map<String, Entry> entries = new HashMap<>();
         Set<String> submodules = new HashSet<>(), modeOnly = new HashSet<>();
-        if (raw == null) {
-            Proc diff = Proc.run(Ctx.root, "git", "diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", base, head);
-            if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
-            raw = diff.out();
-        }
         String[] parts = raw.split("\0");
         for (int i = 0; i + 1 < parts.length; i += 2) {
             String[] meta = parts[i].split(" ");
             String status = meta[meta.length - 1].substring(0, 1), path = parts[i + 1];
             files.add(new File(status, path));
-            if (!status.equals("D")) blobs.put(path, new Blob(meta[1], meta[3]));
+            if (!status.equals("D")) {
+                String type = meta[1].equals("160000") ? "commit" : meta[1].equals("040000") ? "tree" : "blob";
+                entries.put(path, new Entry(meta[1], type, meta[3]));
+            }
             if (status.equals("M") && meta[2].equals(meta[3])) modeOnly.add(path);
             if (meta[0].equals(":160000") || meta[1].equals("160000")) submodules.add(path);
         }
         this.files = List.copyOf(files);
-        this.blobs = java.util.Collections.unmodifiableMap(blobs);
+        this.entries = java.util.Collections.unmodifiableMap(entries);
         this.submodules = Set.copyOf(submodules);
         this.modeOnly = Set.copyOf(modeOnly);
     }
@@ -308,12 +344,12 @@ public final class Change {
 
     // A special pathspec, a name decoded with replacement or a submodule needs the original Git query.
     boolean batchable(String path) {
-        return !path.startsWith(":") && path.indexOf('\uFFFD') < 0 && !submodules.contains(path);
+        return literal(path) && !submodules.contains(path);
     }
 
     // Changed files already have the id from the measured tree. Inherited tests may be outside the diff.
     String blobId(String path) {
-        Blob b = blobs.get(path);
+        Entry b = entries.get(path);
         if (b != null && batchable(path)) return b.id();
         Proc p = Proc.run(Ctx.root, "git", "rev-parse", "-q", "--verify", head + ":" + path);
         if (!p.ok() || p.out().isBlank()) throw new UsageException("cannot read " + path + " as verify measured it (git rev-parse): " + p.err().strip());

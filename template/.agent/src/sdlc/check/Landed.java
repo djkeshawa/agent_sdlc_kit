@@ -214,7 +214,7 @@ final class Landed {
                 why.add("the record names no mandate");
             } else {
                 String rel = dir + record.mandate() + ".json";
-                MandateVerdict.Entry at = MandateVerdict.entryAt(tree, rel);
+                Change.Entry at = Change.entryAt(tree, rel);
                 if (brought.size() == 1 && !record.mandate().equals(id)) {
                     why.add("the record names the mandate " + PrReport.code(record.mandate()) + ", and the commit brings " + PrReport.code(id));
                 } else if (at == null || !at.file()) {

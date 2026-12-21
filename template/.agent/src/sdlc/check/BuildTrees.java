@@ -18,7 +18,7 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import sdlc.check.MandateVerdict.Entry;
+import sdlc.check.Change.Entry;
 import sdlc.core.Ctx;
 import sdlc.core.Git;
 import sdlc.core.UsageException;
@@ -50,8 +50,7 @@ final class BuildTrees {
     // The verdict needs only these selected entries once the rest of the tree has been released.
     record Entries(String tree, Map<String, Entry> selected) {
         Entry get(String path) {
-            if (path.startsWith(":") || path.indexOf(NOT_UTF8) >= 0) return MandateVerdict.entryAt(tree, path);
-            return selected.get(path);
+            return Change.literal(path) ? selected.get(path) : Change.entryAt(tree, path);
         }
     }
 
@@ -95,7 +94,7 @@ final class BuildTrees {
         }
 
         boolean file(String path) {
-            return regular(mode(path));
+            return Change.regular(mode(path));
         }
 
         boolean folder(String path) {
@@ -106,7 +105,7 @@ final class BuildTrees {
         private String object(String path) {
             if (path == null) return null;
             String real = resolve(path);
-            return real != null && regular(modes.get(real)) ? id + ":" + real : null;
+            return real != null && Change.regular(modes.get(real)) ? id + ":" + real : null;
         }
 
         static String blob(String object) {
@@ -244,7 +243,7 @@ final class BuildTrees {
             } else if (part.equals("..")) {
                 String mode = at.isEmpty() ? null : modes.get(here);
                 if (at.isEmpty()) why[0] = "it climbs above the root of the repository, out of the copy the tests run in";
-                else if (mode == null || !mode.equals("040000") && !regular(mode)) why[0] = "it has a .. after " + here + ", which the commit does not hold: "
+                else if (mode == null || !mode.equals("040000") && !Change.regular(mode)) why[0] = "it has a .. after " + here + ", which the commit does not hold: "
                         + "a test run may put a folder or a link there (node_modules)";
                 if (!"040000".equals(mode)) return null;
                 at.remove(at.size() - 1);
@@ -272,10 +271,6 @@ final class BuildTrees {
 
     private static final String WINDOWS = "a target written as a path of Windows, with a drive letter or a \\, which the test runs read on their machine, "
             + "not in the commit";
-
-    static boolean regular(String mode) {
-        return "100644".equals(mode) || "100755".equals(mode);
-    }
 
     // Where a link of a tree leads, read to the end: "=" and a path of the repository, or "?" and the target as written where this check cannot
     // read it. A link whose entry the change leaves as it is but whose place is not the same in the two trees is a link the change changes.

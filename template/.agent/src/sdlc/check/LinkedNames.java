@@ -174,7 +174,7 @@ final class LinkedNames {
         String mode = real.isEmpty() ? "040000" : s.modes.get(real);
         if (mode == null) return false;
         if (!mode.equals("040000")) {
-            if (BuildTrees.regular(mode)) out.add(new Put(at, real, links));
+            if (Change.regular(mode)) out.add(new Put(at, real, links));
             return bound(++seen[0] > ENTRIES, stop);
         }
         String from = real.isEmpty() ? "" : real + "/";
@@ -188,7 +188,7 @@ final class LinkedNames {
                 List<String> more = new ArrayList<>(links);
                 more.add(inner.path());
                 if (walk(s, rest, inner.target(), inner, more, depth + 1, out, seen, stop)) return true;
-            } else if (BuildTrees.regular(e.getValue())) out.add(new Put(rest, e.getKey(), links));
+            } else if (Change.regular(e.getValue())) out.add(new Put(rest, e.getKey(), links));
         }
         return false;
     }

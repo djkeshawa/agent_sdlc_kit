@@ -321,7 +321,7 @@ public final class Lines {
     private static List<String> asChanged(Change change, Path checkout, String module, List<String> files, Outcome o) {
         List<String> keep = new ArrayList<>(), links = new ArrayList<>(), other = new ArrayList<>();
         for (String f : files) {
-            Change.Blob b = change.blobs.get(f);
+            Change.Entry b = change.entries.get(f);
             if (b != null && b.mode().equals("120000")) links.add(f);
             else if (b != null && b.mode().startsWith("100") && sameText(checkout.resolve(f), b.id())) keep.add(f);
             else other.add(f);

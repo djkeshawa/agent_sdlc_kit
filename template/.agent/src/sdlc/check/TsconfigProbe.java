@@ -11,6 +11,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +21,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.mandate.Mandate;
 import sdlc.util.Fs;
 import sdlc.util.Json;
@@ -612,26 +614,17 @@ public final class TsconfigProbe {
     // was. The pass, or why there is none.
     private static Run base(Run first, List<String> folders, String vite, List<Path> trees, Path work, Path pure, Change change, int timeout) {
         Set<String> dirs = new TreeSet<>();
-        List<String> copies = new ArrayList<>();
-        for (Map.Entry<String, List<List<Object>>> e : first.resolves.entrySet()) {
-            if (!e.getKey().startsWith("0 ")) continue;
-            for (List<Object> r : e.getValue()) {
-                String rel = inWork(work, (String) r.get(0));
-                if (rel == null) continue;
-                List<String> parts = new ArrayList<>(List.of(rel.split("/")));
-                int nm = parts.indexOf("node_modules");
-                parts = nm >= 0 ? parts.subList(0, nm) : parts.subList(0, parts.size() - 1);
-                for (int n = parts.size(); n >= 0; n--) dirs.add(String.join("/", parts.subList(0, n)));
+        for (String rel : workFiles(work, first.resolves)) {
+            List<String> parts = List.of(rel.split("/"));
+            int nm = parts.indexOf("node_modules");
+            parts = parts.subList(0, nm >= 0 ? nm : parts.size() - 1);
+            for (int n = parts.size(); n >= 0; n--) {
+                if (!dirs.add(String.join("/", parts.subList(0, n)))) break; // its parents were already included
             }
         }
-        for (Map.Entry<String, List<List<Object>>> e : first.reads.entrySet()) {
-            if (!e.getKey().startsWith("0 ")) continue;
-            for (List<Object> r : e.getValue()) {
-                String rel = inWork(work, (String) r.get(0));
-                if (rel != null && !VitestStart.Reading.installed(Path.of(rel)) && !copies.contains(rel) && MandateVerdict.blobAt(change.base, rel) == null
-                        && MandateVerdict.blobAt(change.head, rel) == null && Files.isRegularFile(work.resolve(rel), LinkOption.NOFOLLOW_LINKS)) copies.add(rel);
-            }
-        }
+        Set<String> copies = workFiles(work, first.reads);
+        copies.removeIf(rel -> VitestStart.Reading.installed(Path.of(rel)) || Git.refExists(change.base + ":" + rel)
+                || Git.refExists(change.head + ":" + rel) || !Files.isRegularFile(work.resolve(rel), LinkOption.NOFOLLOW_LINKS));
         Run none = new Run();
         List<Path> placed = new ArrayList<>();
         try (VitestStart.View view = new VitestStart.View(pure)) {
@@ -674,10 +667,17 @@ public final class TsconfigProbe {
         }
     }
 
-    // The path of a file of the working folder as the repository names it, or null.
-    private static String inWork(Path work, String file) {
-        Path p = Path.of(file).normalize();
-        return p.isAbsolute() && p.startsWith(work) && !p.equals(work) ? Fs.relative(work, p) : null;
+    // Root zero is the working folder. Several roots or imports may have reported the same file.
+    private static Set<String> workFiles(Path work, Map<String, List<List<Object>>> rows) {
+        Set<String> paths = new LinkedHashSet<>();
+        rows.forEach((key, files) -> {
+            if (!key.startsWith("0 ")) return;
+            for (List<Object> row : files) {
+                Path p = Path.of((String) row.get(0)).normalize();
+                if (p.isAbsolute() && p.startsWith(work) && !p.equals(work)) paths.add(Fs.relative(work, p));
+            }
+        });
+        return paths;
     }
 
     // What a root read of a folder's chain, as it can be compared with what another root read: its result, and each resolution from a file of its

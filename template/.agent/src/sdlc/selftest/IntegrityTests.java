@@ -263,11 +263,16 @@ final class IntegrityTests {
         try {
             Files.delete(sum);
             Files.createSymbolicLink(sum, Path.of(bytes));
+            List<List<String>> commands = new ArrayList<>();
+            Proc.watch(commands::add);
             check("integrity: a test file replaced by a link with the same blob id is a problem that says it is a link",
                     only(scan(repo), Level.PROBLEM, "test file deleted", "web/sum.test.ts", "it is now a link, not a file, so it does not run"));
+            check("integrity: a type change needs no separate tree or content query for the path",
+                    commands.stream().noneMatch(c -> (c.contains("ls-tree") || c.contains("show")) && c.get(c.size() - 1).endsWith("web/sum.test.ts")));
         } catch (UnsupportedOperationException | IOException | java.nio.file.InvalidPathException e) {
             System.out.println("(the self test of a test file replaced by a link was not run: this file system makes no such link: " + e.getMessage() + ")");
         } finally {
+            Proc.watch(null);
             Files.deleteIfExists(sum);
             reset(repo);
         }
