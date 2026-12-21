@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import sdlc.util.Glob;
 import sdlc.util.Json;
@@ -15,6 +16,7 @@ import sdlc.util.Yaml;
 
 public final class Config {
     private final Map<String, Object> root;
+    private final Map<String, Pattern> patterns = new ConcurrentHashMap<>();
 
     private Config(Map<String, Object> root) {
         this.root = root;
@@ -42,7 +44,7 @@ public final class Config {
         }
     }
 
-    private static final java.util.regex.Pattern YAML_LINE = java.util.regex.Pattern.compile("^YAML line (\\d{1,9}): ");
+    private static final Pattern YAML_LINE = Pattern.compile("^YAML line (\\d{1,9}): ");
 
     static Config load(Path file) throws IOException {
         Map<String, Object> user = layer(file);
@@ -235,10 +237,27 @@ public final class Config {
         return (scripts.containsKey("lint") ? "yarn run lint && " : "") + "yarn test" + (scripts.containsKey("build") ? " && yarn run build" : "");
     }
 
-    public java.util.regex.Pattern keyPattern() {
+    // Compile only rules we actually reach. An earlier match must still win over a later invalid pattern.
+    public String firstBuildMatch(String key, java.util.stream.Stream<String> words) {
+        var rules = list("build." + key);
+        if (rules.isEmpty()) return null;
+        var matchers = new java.util.regex.Matcher[rules.size()];
+        boolean alsoLiteral = key.equals("askArgs");
+        return words.sequential().filter(word -> {
+            for (int i = 0; i < matchers.length; i++) {
+                String rule = rules.get(i);
+                if (alsoLiteral && word.equals(rule)) return true;
+                if (matchers[i] == null) matchers[i] = patterns.computeIfAbsent(rule, Pattern::compile).matcher("");
+                if (matchers[i].reset(word).matches()) return true;
+            }
+            return false;
+        }).findFirst().orElse(null);
+    }
+
+    public Pattern keyPattern() {
         List<String> keys = projectKeys();
         String prefix = keys.isEmpty() ? "[A-Z][A-Z0-9]+" : "(?:" + String.join("|", keys) + ")";
-        return java.util.regex.Pattern.compile("\\b" + prefix + "-[0-9]+\\b");
+        return patterns.computeIfAbsent("\\b" + prefix + "-[0-9]+\\b", Pattern::compile);
     }
 
     public boolean isProtectedBranch(String branch) {

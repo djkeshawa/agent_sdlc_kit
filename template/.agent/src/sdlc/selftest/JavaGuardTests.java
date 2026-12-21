@@ -285,6 +285,14 @@ final class JavaGuardTests {
         expect("ps MAVEN_OPTS", shell("$env:MAVEN_OPTS = \"-DskipTests\"; ./mvnw verify"), Decision.Kind.DENY);
         check("verify refuses smuggled flags", EnvRules.buildEnvProblem(Ctx.cfg, "JAVA_TOOL_OPTIONS", "-Dfoo=1 -DskipITs") != null
                 && EnvRules.buildEnvProblem(Ctx.cfg, "MAVEN_OPTS", "-Xmx1g") == null && EnvRules.buildEnvProblem(Ctx.cfg, "PATH", "-DskipTests") == null);
+        var ordered = sdlc.core.Config.parse("build:\n  forbiddenArgs: ['block.*', '[']\n  askArgs: ['[']\n");
+        check("build rules: stop at the first matching argument, before an invalid pattern",
+                EnvRules.buildEnvProblem(ordered, "MAVEN_ARGS", "blockA blockB").contains("`blockA`"));
+        check("build rules: an exact ask argument need not be a valid pattern",
+                "[".equals(ordered.firstBuildMatch("askArgs", java.util.stream.Stream.of("["))));
+        check("build rules: pattern matching starts over for each argument and each command",
+                EnvRules.buildEnvProblem(Ctx.cfg, "MAVEN_ARGS", "-Xmx1g -DskipTests").contains("`-DskipTests`")
+                        && EnvRules.buildEnvProblem(Ctx.cfg, "MAVEN_ARGS", "-Xmx1g verify") == null);
         expect("jacoco haltOnFailure", shell("./mvnw verify -Djacoco.haltOnFailure=false"), Decision.Kind.DENY);
         expect("checkstyle failOnViolation", shell("./mvnw verify -Dcheckstyle.failOnViolation=false"), Decision.Kind.DENY);
         expect("profile switched off asks", shell("./mvnw verify -P!quality"), Decision.Kind.ASK);

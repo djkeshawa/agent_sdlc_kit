@@ -1,7 +1,6 @@
 package sdlc.guard;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -17,6 +16,7 @@ public final class EnvRules {
     private static final Pattern PS_ENV = Pattern.compile("(?is)^\\$env:([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$");
     private static final Pattern PROGRAM_VAR = Pattern.compile("^(GIT_SSH|GIT_SSH_COMMAND|GIT_EXTERNAL_DIFF|GIT_ASKPASS|SSH_ASKPASS|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_EXEC_PATH"
             + "|GIT_TEMPLATE_DIR|GIT_PROXY_COMMAND|PAGER|EDITOR|VISUAL)$");
+    private static final Pattern SPACES = Pattern.compile("\\s+");
     private static final Pattern BUILD_ENV = Pattern.compile("^(MAVEN_OPTS|MAVEN_ARGS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|JAVA_OPTS|GRADLE_OPTS|NODE_OPTIONS)$");
     private static final Pattern NPM_CONFIG = Pattern.compile("(?i)^npm_config_(.+)$");
     private static final Pattern INJECT_VAR = Pattern.compile("^(LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_[A-Z_]+|BASH_ENV|ENV|PROMPT_COMMAND|PERL5OPT|RUBYOPT|PYTHONSTARTUP)$");
@@ -46,11 +46,10 @@ public final class EnvRules {
         if (INJECT_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.deny("`" + name + "` loads code into every program the command starts, the guard's own tool included.");
         }
-        List<String> options = List.of(value.trim().split("\\s+"));
-        if (JVM_VAR.matcher(name).matches() && options.stream().anyMatch(o -> JVM_INJECT.matcher(o).matches())) {
+        if (JVM_VAR.matcher(name).matches() && SPACES.splitAsStream(value.trim()).anyMatch(JVM_INJECT.asMatchPredicate())) {
             return Decision.deny("`" + name + "` loads an agent into, or changes the security settings of, every Java program the command starts.");
         }
-        if (name.equals("NODE_OPTIONS") && options.stream().anyMatch(o -> NODE_INJECT.matcher(o).matches())) {
+        if (name.equals("NODE_OPTIONS") && SPACES.splitAsStream(value.trim()).anyMatch(NODE_INJECT.asMatchPredicate())) {
             return Decision.deny("`NODE_OPTIONS` loads a script into every Node program the command starts.");
         }
         String build = buildEnvProblem(g.cfg, name, value);
@@ -58,8 +57,9 @@ public final class EnvRules {
         if (PROXY_VAR.matcher(name).matches() && !value.isBlank()) {
             return Decision.ask("`" + name + "` sends the tools' network traffic through `" + ShellRules.brief(value) + "`. Approve only if that is your company's proxy.");
         }
-        if (name.equalsIgnoreCase("PATH") && writablePathEntry(value) != null) {
-            return Decision.ask("`PATH` puts `" + sdlc.util.SafeOut.oneLine(writablePathEntry(value)) + "` first, a folder agents can write to: `git`, `mvn` or `java` could then be another program. "
+        String writable = name.equalsIgnoreCase("PATH") ? writablePathEntry(value) : null;
+        if (writable != null) {
+            return Decision.ask("`PATH` puts `" + sdlc.util.SafeOut.oneLine(writable) + "` first, a folder agents can write to: `git`, `mvn` or `java` could then be another program. "
                     + "Approve only if you know what is in it.");
         }
         return null;
@@ -82,17 +82,13 @@ public final class EnvRules {
     }
 
     public static String buildEnvProblem(Config cfg, String name, String value) {
-        List<String> tokens = new ArrayList<>();
+        java.util.stream.Stream<String> tokens;
         Matcher npm = NPM_CONFIG.matcher(name);
-        if (npm.matches()) tokens.add("--" + npm.group(1).toLowerCase(Locale.ROOT).replace('_', '-'));
-        else if (BUILD_ENV.matcher(name).matches()) tokens.addAll(List.of(value.trim().split("\\s+")));
+        if (npm.matches()) tokens = java.util.stream.Stream.of("--" + npm.group(1).toLowerCase(Locale.ROOT).replace('_', '-'));
+        else if (BUILD_ENV.matcher(name).matches()) tokens = SPACES.splitAsStream(value.trim());
         else return null;
-        for (String t : tokens) {
-            for (String re : cfg.list("build.forbiddenArgs")) {
-                if (t.matches(re)) return "`" + name + "` passes `" + t + "` to the build, which switches off tests or quality checks. Fix the failure instead.";
-            }
-        }
-        return null;
+        String t = cfg.firstBuildMatch("forbiddenArgs", tokens);
+        return t == null ? null : "`" + name + "` passes `" + t + "` to the build, which switches off tests or quality checks. Fix the failure instead.";
     }
 
     Decision powershellAssignment(ShellCommand c) {
