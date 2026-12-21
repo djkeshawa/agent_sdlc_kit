@@ -53,7 +53,7 @@ public final class GitQuote {
         return name(bytes, bytes.length);
     }
 
-    private static String name(byte[] bytes, int length) {
+    static String name(byte[] bytes, int length) {
         String decoded = new String(bytes, 0, length, StandardCharsets.UTF_8);
         if (decoded.indexOf('\uFFFD') < 0) return decoded;
         // A literal U+FFFD is valid. Use the decoder to locate only the invalid bytes.

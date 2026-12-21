@@ -1,5 +1,6 @@
 package sdlc.util;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -175,6 +176,8 @@ public final class ShellWords {
         return -1;
     }
 
+    private static final byte[] SIMPLE = {7, 8, 27, 27, 12, 10, 13, 9, 11, '\\', '\'', '"', '?'};
+
     // $'...' as bash 5 reads it: the text ends at the first quote no backslash escapes, and its escapes give bytes. A NUL byte ends
     // the text there; a byte that is no part of UTF-8 becomes a control character (0x80 to 0x9F; \x85 stays NEL), so a name
     // with such a byte is refused as a name with a control character.
@@ -182,70 +185,74 @@ public final class ShellWords {
         int end = j;
         while (end < line.length() && line.charAt(end) != '\'') end += line.charAt(end) == '\\' ? 2 : 1;
         end = Math.min(end, line.length());
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         String s = line.substring(j, end);
-        for (int i = 0; i < s.length(); i++) {
-            char d = s.charAt(i);
-            if (d != '\\' || i + 1 == s.length()) {
-                int cp = s.codePointAt(i);
-                out.writeBytes(new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                i += Character.charCount(cp) - 1;
+        // Each escape contracts or keeps its UTF-8 byte length. Reuse the encoded input for the result.
+        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
+        int written = 0;
+        for (int i = 0; i < s.length();) {
+            char c = s.charAt(i++);
+            if (c != '\\' || i == s.length()) {
+                if (c < 128) bytes[written++] = (byte) c;
+                else {
+                    int next = s.indexOf('\\', i);
+                    if (next < 0) next = s.length();
+                    written = put(bytes, written, s.substring(i - 1, next));
+                    i = next;
+                }
                 continue;
             }
-            char e = s.charAt(++i);
+            char e = s.charAt(i++);
             int simple = "abeEfnrtv\\'\"?".indexOf(e);
-            int k = i + 1;
             if (simple >= 0) {
-                out.write(new byte[] {7, 8, 27, 27, 12, 10, 13, 9, 11, '\\', '\'', '"', '?'}[simple]);
+                bytes[written++] = SIMPLE[simple];
             } else if (e >= '0' && e <= '7') {
-                k = i;
-                while (k < s.length() && k < i + 3 && s.charAt(k) >= '0' && s.charAt(k) <= '7') k++;
-                out.write(Integer.parseInt(s.substring(i, k), 8) & 0xff);
-                i = k - 1;
-            } else if (e == 'x' && k < s.length() && s.charAt(k) == '{') { // \x{HEX}: every hex digit, cut to one byte; the } is optional, no digit is a NUL
-                int v = 0;
-                for (k++; k < s.length() && HexFormat.isHexDigit(s.charAt(k)); k++) v = (v << 4 | HexFormat.fromHexDigit(s.charAt(k))) & 0xff;
-                if (k < s.length() && s.charAt(k) == '}') k++;
-                out.write(v);
-                i = k - 1;
+                int value = e - '0', max = Math.min(s.length(), i + 2);
+                while (i < max && s.charAt(i) >= '0' && s.charAt(i) <= '7') value = value << 3 | (s.charAt(i++) - '0');
+                bytes[written++] = (byte) value;
             } else if (e == 'x' || e == 'u' || e == 'U') {
-                int max = e == 'x' ? 2 : e == 'u' ? 4 : 8;
-                while (k < s.length() && k < i + 1 + max && HexFormat.isHexDigit(s.charAt(k))) k++;
-                if (k == i + 1) {
-                    out.write('\\');
-                    out.write(e);
-                    continue;
-                }
-                long v = Long.parseLong(s.substring(i + 1, k), 16);
-                i = k - 1;
-                if (e == 'x' || v < 0x80) out.write((int) v & 0xff);
-                else if (v > Character.MAX_CODE_POINT || v >= 0xD800 && v <= 0xDFFF) out.write(0x80); // bash writes bytes that are no UTF-8: read as a control character, refused
-                else out.writeBytes(new String(Character.toChars((int) v)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            } else if (e == 'c' && i + 1 < s.length()) { // \cX is X & 0x1f (\c? is DEL) on the first byte of X; \c\\ takes both backslashes
-                int cp = s.codePointAt(++i);
-                byte[] b = new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                if (cp == '\\' && i + 1 < s.length() && s.charAt(i + 1) == '\\') i++;
-                else i += Character.charCount(cp) - 1;
-                out.write(cp == '?' ? 0x7f : b[0] & 0x1f);
-                out.write(b, 1, b.length - 1);
-            } else { // bash keeps the backslash of an escape it does not know
+                boolean braced = e == 'x' && i < s.length() && s.charAt(i) == '{';
+                if (braced) i++;
+                int start = i, max = braced ? s.length() : Math.min(s.length(), i + (e == 'x' ? 2 : e == 'u' ? 4 : 8));
+                long value = 0;
+                while (i < max && HexFormat.isHexDigit(s.charAt(i))) value = value << 4 | HexFormat.fromHexDigit(s.charAt(i++));
+                if (braced && i < s.length() && s.charAt(i) == '}') i++;
+                if (!braced && start == i) { // No hex digit: both characters are literal.
+                    bytes[written++] = '\\';
+                    bytes[written++] = (byte) e;
+                } else if (e == 'x' || value < 0x80) bytes[written++] = (byte) value;
+                else if (value > Character.MAX_CODE_POINT || value >= 0xD800 && value <= 0xDFFF) bytes[written++] = (byte) 0x80; // invalid UTF-8
+                else written = put(bytes, written, Character.toString((int) value));
+            } else if (e == 'c' && i < s.length()) { // \cX applies to the first byte, \c? is DEL and \c\\ takes both backslashes
                 int cp = s.codePointAt(i);
-                out.write('\\');
-                out.writeBytes(new String(Character.toChars(cp)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                i += Character.charCount(cp) - 1;
+                i += Character.charCount(cp);
+                if (cp == '\\' && i < s.length() && s.charAt(i) == '\\') i++;
+                if (cp < 128) bytes[written++] = (byte) (cp == '?' ? 0x7f : cp & 0x1f);
+                else {
+                    int first = written;
+                    written = put(bytes, written, Character.toString(cp));
+                    bytes[first] &= 0x1f;
+                }
+            } else { // Keep both the backslash and the following character of an unknown escape.
+                bytes[written++] = '\\';
+                i--;
             }
         }
-        byte[] bytes = out.toByteArray();
         int nul = 0;
-        while (nul < bytes.length && bytes[nul] != 0) nul++;
-        w.append(GitQuote.name(java.util.Arrays.copyOf(bytes, nul)));
+        while (nul < written && bytes[nul] != 0) nul++;
+        w.append(GitQuote.name(bytes, nul));
         return end;
     }
 
+    private static int put(byte[] bytes, int at, String text) {
+        byte[] encoded = text.getBytes(StandardCharsets.UTF_8);
+        System.arraycopy(encoded, 0, bytes, at, encoded.length);
+        return at + encoded.length;
+    }
+
     public static List<String> braces(String word) {
-        List<String> out = new ArrayList<>();
+        List<String> out = new ArrayList<>(1);
         expandBraces(word, out);
-        return out.isEmpty() ? List.of(word) : out;
+        return out;
     }
 
     private static final Pattern RANGE = Pattern.compile("^(-?\\d+|[A-Za-z])\\.\\.(-?\\d+|[A-Za-z])$");
@@ -253,7 +260,7 @@ public final class ShellWords {
     private static void expandBraces(String s, List<String> out) {
         if (out.size() > 256) return;
         int depth = 0, open = -1, dollar = 0;
-        for (int i = 0; i < s.length(); i++) {
+        for (int i = s.indexOf('{'); i >= 0 && i < s.length(); i++) {
             char c = s.charAt(i);
             if (c == '{' && i > 0 && s.charAt(i - 1) == '$') {
                 dollar++;
