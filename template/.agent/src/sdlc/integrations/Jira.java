@@ -56,10 +56,6 @@ public final class Jira implements IssueTracker {
         return Json.obj(call("GET", "/rest/api/2/issue/" + Http.enc(key) + "?fields=" + fields, null));
     }
 
-    private Map<String, Object> myself() {
-        return Json.obj(call("GET", "/rest/api/2/myself", null));
-    }
-
     private static String accountId(Map<String, Object> user) {
         for (String k : List.of("accountId", "name", "key")) if (user.get(k) != null) return user.get(k).toString();
         return "?";
@@ -121,10 +117,6 @@ public final class Jira implements IssueTracker {
         return Json.str(issue(key, "issuetype"), "fields.issuetype.name");
     }
 
-    private String status(String key) {
-        return Json.str(issue(key, "status"), "fields.status.name");
-    }
-
     @Override
     public List<Comment> comments(String key) {
         List<Comment> out = new ArrayList<>();
@@ -183,11 +175,8 @@ public final class Jira implements IssueTracker {
     @Override
     public boolean forward(String key, String target) {
         List<String> order = List.of(cfg.str("jira.statuses.inProgress"), cfg.str("jira.statuses.inReview"), cfg.str("jira.statuses.done"));
-        String current = status(key);
-        int cur = indexOf(order, current);
-        int want = indexOf(order, target);
-        if (want <= cur) return false;
-        return transition(key, target, false);
+        String current = Json.str(issue(key, "status"), "fields.status.name");
+        return indexOf(order, target) > indexOf(order, current) && transition(key, target, false);
     }
 
     private static int indexOf(List<String> order, String s) {
@@ -197,30 +186,27 @@ public final class Jira implements IssueTracker {
 
     @Override
     public String createSubtask(String parent, String summary, String description) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("project", Store.map("key", parent.substring(0, parent.indexOf('-'))));
-        fields.put("parent", Store.map("key", parent));
-        fields.put("summary", summary);
-        fields.put("issuetype", Store.map("name", cfg.str("jira.issueTypes.task", "Sub-task")));
-        fields.put("description", description);
-        Map<String, Object> r = Json.obj(call("POST", "/rest/api/2/issue", Store.map("fields", fields)));
-        Store.log("atlassian", Store.map("action", "jira-create", "parent", parent, "key", r.get("key"), "summary", summary));
-        return String.valueOf(r.get("key"));
+        return create(parent, cfg.str("jira.issueTypes.task", "Sub-task"), summary, description, true);
     }
 
     @Override
     public String createChild(String parent, String type, String summary, String description) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("project", Store.map("key", parent.substring(0, parent.indexOf('-'))));
-        String epicField = cfg.str("jira.epicLinkField");
+        return create(parent, type, summary, description, false);
+    }
+
+    private String create(String parent, String type, String summary, String description, boolean subtask) {
+        Map<String, Object> fields = Store.map("project", Store.map("key", parent.substring(0, parent.indexOf('-'))));
+        String epicField = subtask ? "" : cfg.str("jira.epicLinkField");
         if (epicField.isBlank()) fields.put("parent", Store.map("key", parent));
         else fields.put(epicField, parent);
         fields.put("summary", summary);
         fields.put("issuetype", Store.map("name", type));
         fields.put("description", description);
-        Map<String, Object> r = Json.obj(call("POST", "/rest/api/2/issue", Store.map("fields", fields)));
-        Store.log("atlassian", Store.map("action", "jira-create", "parent", parent, "key", r.get("key"), "summary", summary, "type", type));
-        return String.valueOf(r.get("key"));
+        Object key = Json.obj(call("POST", "/rest/api/2/issue", Store.map("fields", fields))).get("key");
+        Map<String, Object> event = Store.map("action", "jira-create", "parent", parent, "key", key, "summary", summary);
+        if (!subtask) event.put("type", type);
+        Store.log("atlassian", event);
+        return String.valueOf(key);
     }
 
     @Override
@@ -232,22 +218,24 @@ public final class Jira implements IssueTracker {
     // since a part read as the whole makes a second child of what is on a page not read.
     private List<Issue> search(String jql, int max, boolean whole) {
         Map<String, Issue> out = new LinkedHashMap<>();
+        boolean cloud = cfg.cloud();
         String token = "";
         int read = 0;
         for (int pages = 0; pages < MOST_PAGES && out.size() < max; pages++) {
             int asked = Math.min(PAGE, max - out.size());
             Map<String, Object> body = Store.map("jql", jql, "maxResults", asked, "fields", List.of("summary", "status", "issuetype", "assignee", "parent"));
-            if (cfg.cloud() && !token.isEmpty()) body.put("nextPageToken", token);
-            if (!cfg.cloud()) body.put("startAt", read);
-            Object r = cfg.cloud() ? call("POST", "/rest/api/3/search/jql", body) : call("POST", "/rest/api/2/search", body);
+            if (cloud && !token.isEmpty()) body.put("nextPageToken", token);
+            if (!cloud) body.put("startAt", read);
+            Object r = call("POST", cloud ? "/rest/api/3/search/jql" : "/rest/api/2/search", body);
             List<Object> issues = Json.list(Json.at(r, "issues"));
             read += issues.size();
             for (Object o : issues) {
-                out.putIfAbsent(Json.str(o, "key"), new Issue(Json.str(o, "key"), Json.str(o, "fields.summary"), Json.str(o, "fields.status.name"),
+                String key = Json.str(o, "key");
+                out.putIfAbsent(key, new Issue(key, Json.str(o, "fields.summary"), Json.str(o, "fields.status.name"),
                         Json.str(o, "fields.issuetype.name"), Json.str(o, "fields.parent.key")));
             }
             boolean last;
-            if (cfg.cloud()) {
+            if (cloud) {
                 token = Json.str(r, "nextPageToken");
                 Object isLast = Json.at(r, "isLast");
                 if (token.isEmpty() && Boolean.FALSE.equals(isLast)) break;
@@ -291,7 +279,7 @@ public final class Jira implements IssueTracker {
     @Override
     public String login() {
         try {
-            Map<String, Object> me = myself();
+            Map<String, Object> me = Json.obj(call("GET", "/rest/api/2/myself", null));
             return "as " + me.get("displayName") + " (" + accountId(me) + ")";
         } catch (Http.ApiException e) {
             if (e.status != 401 || cfg.projectKeys().isEmpty()) throw e;

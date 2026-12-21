@@ -93,4 +93,5 @@
 # Then 1 for strict and permissive Unicode escapes in JSON.
 # Then 1 for batching the files that Vitest imports and names as projects.
 # Then 1 for restoring Git replacement settings after a report failure.
-5655
+# Then 1 for Jira's subtask and child issue fields.
+5656

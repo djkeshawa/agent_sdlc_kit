@@ -39,6 +39,7 @@ final class ChildrenTests {
         tmp = root;
         try {
             Ctx.cfg = Config.parse(RULES);
+            creation();
             paging();
             pageTwo();
             failedRead();
@@ -98,6 +99,20 @@ final class ChildrenTests {
             }
             return Store.map();
         }
+    }
+
+    private static void creation() {
+        List<Map<String, Object>> fields = new ArrayList<>();
+        Jira jira = new Jira(Config.parse("jira:\n  epicLinkField: custom_12\n  issueTypes: {task: Step}\n"), (method, path, body) -> {
+            if (!method.equals("POST") || !path.equals("/rest/api/2/issue")) throw new AssertionError(path);
+            fields.add(Json.obj(Json.at(body, "fields")));
+            return Store.map("key", "PROJ-" + fields.size());
+        });
+        check("Jira uses the parent and configured task type for subtasks, and the epic field and caller's type for children",
+                jira.createSubtask("PROJ-9", "one", "first").equals("PROJ-1") && jira.createChild("PROJ-9", "Story", "two", "second").equals("PROJ-2")
+                && fields.equals(List.of(
+                    Store.map("project", Map.of("key", "PROJ"), "parent", Map.of("key", "PROJ-9"), "summary", "one", "issuetype", Map.of("name", "Step"), "description", "first"),
+                    Store.map("project", Map.of("key", "PROJ"), "custom_12", "PROJ-9", "summary", "two", "issuetype", Map.of("name", "Story"), "description", "second"))));
     }
 
     // Jira.search reads every page; children() refuses a read it cannot finish.
