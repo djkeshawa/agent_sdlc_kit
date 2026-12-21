@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import sdlc.check.MandateVerdict.State;
 import sdlc.util.Glob;
@@ -76,7 +77,7 @@ public final class ReviewMode {
             String said = line(label.getKey());
             full.add(new Why(Reason.LABEL, "the report is labelled NOT TRUSTWORTHY: " + (said.endsWith(":") ? said.substring(0, said.length() - 1) : said), names(label.getValue())));
         }
-        List<String> floor = in.changed().stream().filter(f -> under(in.protectedPaths(), f) || under(in.askPaths(), f)).toList();
+        List<String> floor = in.changed().stream().filter(under(in.protectedPaths()).or(under(in.askPaths()))).toList();
         if (!floor.isEmpty()) {
             full.add(new Why(Reason.PROTECTED, files(floor.size()) + " under paths.protected or paths.ask of the rules at the tip of the base branch, which always get a full review",
                     names(floor)));
@@ -145,8 +146,10 @@ public final class ReviewMode {
     }
 
     // A path under one of the globs, as written or with both in lower case: a checkout on a file system that ignores case puts both in one place.
-    private static boolean under(List<String> globs, String path) {
-        return Glob.any(globs, path) || Glob.any(globs.stream().map(g -> g.toLowerCase(Locale.ROOT)).toList(), path.toLowerCase(Locale.ROOT));
+    private static Predicate<String> under(List<String> globs) {
+        var exact = Glob.matching(globs);
+        var folded = Glob.matching(globs.stream().map(g -> g.toLowerCase(Locale.ROOT)).toList());
+        return path -> exact.test(path) || folded.test(path.toLowerCase(Locale.ROOT));
     }
 
     private static Why why(Reason reason, String text) {

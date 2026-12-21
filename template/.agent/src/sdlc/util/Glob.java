@@ -1,6 +1,5 @@
 package sdlc.util;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,13 +25,19 @@ public final class Glob {
 
     /** For a single sequential scan. Reuse matchers across paths, keeping the same short-circuit order as any(). */
     public static Predicate<String> matching(List<String> globs) {
-        int size = globs.size();
-        List<Predicate<String>> rules = new ArrayList<>(size);
+        Rule[] rules = new Rule[globs.size()];
+        Matcher[] matchers = new Matcher[rules.length];
         return path -> {
             String p = normalize(path);
-            for (int i = 0; i < size; i++) {
-                if (i == rules.size()) rules.add(scan(globs.get(i)));
-                if (rules.get(i).test(p)) return true;
+            for (int i = 0; i < rules.length; i++) {
+                Rule r = rules[i];
+                if (r == null) rules[i] = r = CACHE.computeIfAbsent(globs.get(i), Glob::compile);
+                if (r.folder != null) {
+                    if (p.endsWith(r.required) || p.contains(r.folder)) return true;
+                } else if (r.possible(p)) {
+                    if (matchers[i] == null) matchers[i] = r.pattern.matcher("");
+                    if (matchers[i].reset(p).matches()) return true;
+                }
             }
             return false;
         };
@@ -43,22 +48,10 @@ public final class Glob {
         return p.startsWith("./") ? p.substring(2) : p;
     }
 
-    private record Rule(Pattern pattern, String required, boolean prefix) {
+    private record Rule(Pattern pattern, String required, boolean prefix, String folder) {
         boolean possible(String path) {
             return prefix ? path.startsWith(required) : path.contains(required);
         }
-    }
-
-    private static Predicate<String> scan(String glob) {
-        Rule rule = CACHE.computeIfAbsent(glob, Glob::compile);
-        String suffix = rule.required();
-        // **/*suffix can match the last component or an ancestor. Keep the regex for partial surrogate pairs.
-        if (glob.equals("**/*" + suffix) && suffix.chars().allMatch(c -> c < 128)) {
-            String folder = suffix + "/";
-            return path -> path.endsWith(suffix) || path.contains(folder);
-        }
-        Matcher matcher = rule.pattern().matcher("");
-        return path -> rule.possible(path) && matcher.reset(path).matches();
     }
 
     // DOTALL: ** takes a line break in a name as * does. Without it src/** would not take src/a<LF>b.java, while *.java does.
@@ -67,7 +60,9 @@ public final class Glob {
         if (s.endsWith("/**")) s = s.substring(0, s.length() - 3);
         Matcher literal = LITERAL.matcher(s);
         String required = literal.find() ? literal.group(1) : "";
-        return new Rule(translate(s, false), required, s.startsWith(required));
+        // **/*suffix can match the last component or an ancestor. Keep the regex for partial surrogate pairs.
+        String folder = glob.equals("**/*" + required) && required.chars().allMatch(c -> c < 128) ? required + "/" : null;
+        return new Rule(translate(s, false), required, s.startsWith(required), folder);
     }
 
     // A file named by a project glob. No implicit descendants or normalization. Reject unknown syntax.
