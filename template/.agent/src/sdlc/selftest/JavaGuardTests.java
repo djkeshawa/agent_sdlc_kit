@@ -367,6 +367,8 @@ final class JavaGuardTests {
         expect("cd then relative code write", shell("cd src/main/java && echo x > demo/A.java"), Decision.Kind.DENY);
         expect("cd then climb to a guardrail file", shell("cd src && echo x > ../.agent/sdlc.yml"), Decision.Kind.DENY);
         expect("cd then climb to a secret by glob", shell("cd src && cat ../.agent/loc*"), Decision.Kind.DENY);
+        expect("check a relative glob from the original folder too", shell("cd src && cat .agent/loc[ab]l.e*"), Decision.Kind.DENY);
+        expect("a literal folder after cd also uses every possible base", shell("cd src && grep -r TOKEN .agent"), Decision.Kind.DENY);
         expect("cd then substitution glob to a secret", shell("cd src && echo $(cat ../.agent/loc*)"), Decision.Kind.DENY);
         expect("subshell cd does not hide a guardrail write", shell("(cd docs); echo x > AGENTS.md"), Decision.Kind.DENY);
         expect("function cd does not hide a guardrail write", shell("f() { cd docs; }; echo x > .agent/sdlc.yml"), Decision.Kind.DENY);

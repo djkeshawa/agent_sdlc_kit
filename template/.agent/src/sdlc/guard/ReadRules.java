@@ -28,18 +28,8 @@ record ReadRules(Guard g) {
         for (String a : args.stream().flatMap(x -> ShellWords.braces(x).stream()).toList()) {
             if (a.startsWith("-") || a.isBlank()) continue;
             String home = a.replace("~", System.getProperty("user.home"));
-            List<Path> candidates;
-            if (FileRules.isGlob(home)) {
-                candidates = g.files.expandGlob(home);
-                if (candidates == null) return denyTree(name, a);
-            } else {
-                try {
-                    Path raw = Path.of(home);
-                    candidates = raw.isAbsolute() ? List.of(raw) : g.folders.bases().stream().map(b -> b.resolve(raw).normalize()).toList();
-                } catch (RuntimeException e) {
-                    continue;
-                }
-            }
+            List<Path> candidates = g.files.expandGlob(home);
+            if (candidates == null) return denyTree(name, a);
             for (Path p : candidates) {
                 if (!Files.isDirectory(p)) continue;
                 namedFolder = true;

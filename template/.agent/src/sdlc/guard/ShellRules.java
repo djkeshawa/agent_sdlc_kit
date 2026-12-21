@@ -871,8 +871,8 @@ public final class ShellRules {
         if (name.isEmpty() || name.equals(".") || name.equals("..")) return null;
         if (end == null || name.equals(end)) return name;
         if (name.endsWith(end)) return name.substring(0, name.length() - end.length());
-        Matcher glob = Pattern.compile("[*?\\[]").matcher(name);
-        return glob.find() ? name.substring(0, glob.start()) + "*" : name;
+        int glob = FileRules.firstGlob(name);
+        return glob < 0 ? name : name.substring(0, glob) + "*";
     }
 
     private static String substitute(String word, Map<String, String> vars) {

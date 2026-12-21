@@ -3,6 +3,7 @@ package sdlc.guard;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.PathMatcher;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -259,71 +260,69 @@ public final class FileRules {
         return isSecret(path);
     }
 
-    private static final Pattern GLOB_CHARS = Pattern.compile("[*?\\[]");
+    private static final Pattern WILDCARDS = Pattern.compile("[*?\\[\\]]");
     private static final Set<String> WALK_SKIP = Set.of(".git", "node_modules", "target", "build", "dist", "coverage", ".next");
     private static final int WALK_LIMIT = 50_000;
 
     public static boolean isGlob(String word) {
-        return GLOB_CHARS.matcher(word).find();
+        return firstGlob(word) >= 0;
     }
 
-    // As sh/bash: *, ? and [..] do not match a leading dot unless the pattern does. Too many matches: null (fail closed).
-    List<Path> expandGlob(String pattern) {
-        String p = pattern.replace('\\', '/');
-        boolean absolute;
+    static int firstGlob(String word) {
+        for (int i = 0; i < word.length(); i++) if ("*?[".indexOf(word.charAt(i)) >= 0) return i;
+        return -1;
+    }
+
+    // Literal paths and shell globs use the same possible working folders. Only a
+    // glob treats backslashes as separators and skips hidden files unless the pattern starts with a dot.
+    List<Path> expandGlob(String word) {
+        int wildcard = firstGlob(word);
+        boolean glob = wildcard >= 0;
+        String path = glob ? word.replace('\\', '/') : word;
+        int slash = glob ? path.lastIndexOf('/', wildcard) : -1;
+        String fixed = glob ? path.substring(0, Math.max(0, slash)) : path;
+        List<Path> roots;
         try {
-            absolute = p.startsWith("/") || Path.of(p.replaceAll("[*?\\[\\]]", "x")).isAbsolute();
+            boolean absolute = path.startsWith("/") || Path.of(glob ? WILDCARDS.matcher(path).replaceAll("x") : path).isAbsolute();
+            if (absolute) roots = List.of(Path.of(fixed.isEmpty() ? "/" : fixed));
+            else roots = g.folders.bases().stream().map(dir -> dir.resolve(fixed).normalize()).toList();
         } catch (RuntimeException e) {
             return List.of();
         }
-        if (absolute) return expandFrom(g.root, p);
+        if (!glob) return roots;
+        String rest = path.substring(slash + 1);
+        String[] parts = (rest.contains("**") ? rest.replaceAll("\\*+", "*") : rest).split("/");
+        // Compile lazily: an invalid later segment must not hide an earlier overflow.
+        PathMatcher[] matchers = new PathMatcher[parts.length];
         Set<Path> out = new LinkedHashSet<>();
-        for (Path dir : g.folders.bases()) {
-            List<Path> hits = expandFrom(dir, p);
-            if (hits == null) return null;
-            out.addAll(hits);
+        folders: for (Path base : roots) {
+            List<Path> current = List.of(base);
+            for (int i = 0; i < parts.length && !current.isEmpty(); i++) {
+                String part = parts[i];
+                if (part.isEmpty()) continue;
+                try {
+                    if (matchers[i] == null) matchers[i] = base.getFileSystem().getPathMatcher("glob:" + part);
+                } catch (RuntimeException e) {
+                    continue folders;
+                }
+                PathMatcher matcher = matchers[i];
+                boolean dot = part.startsWith(".");
+                List<Path> next = new ArrayList<>();
+                for (Path dir : current) {
+                    if (!Files.isDirectory(dir)) continue;
+                    try (var files = Files.list(dir)) {
+                        files.filter(f -> (dot || !f.getFileName().toString().startsWith(".")) && matcher.matches(f.getFileName()))
+                                .limit(WALK_LIMIT + 1L - next.size()).forEach(next::add);
+                    } catch (IOException ignored) {
+                    }
+                    if (next.size() > WALK_LIMIT) return null;
+                }
+                current = next;
+            }
+            if (roots.size() == 1) return current;
+            out.addAll(current);
         }
         return new ArrayList<>(out);
-    }
-
-    private static List<Path> expandFrom(Path from, String p) {
-        String[] segs = p.split("/", -1);
-        int first = 0;
-        while (first < segs.length && !isGlob(segs[first])) first++;
-        String fixed = String.join("/", java.util.Arrays.copyOfRange(segs, 0, first));
-        List<Path> current = new ArrayList<>();
-        try {
-            current.add(p.startsWith("/") || Path.of(p.replaceAll("[*?\\[\\]]", "x")).isAbsolute()
-                    ? Path.of(fixed.isEmpty() ? "/" : fixed) : from.resolve(fixed.isEmpty() ? "." : fixed).normalize());
-        } catch (RuntimeException e) {
-            return List.of();
-        }
-        for (int i = first; i < segs.length; i++) {
-            String seg = segs[i].replaceAll("\\*\\*+", "*");
-            if (seg.isEmpty()) continue;
-            java.nio.file.PathMatcher m;
-            try {
-                m = current.get(0).getFileSystem().getPathMatcher("glob:" + seg);
-            } catch (RuntimeException e) {
-                return List.of();
-            }
-            boolean dotOk = seg.startsWith(".");
-            List<Path> next = new ArrayList<>();
-            for (Path dir : current) {
-                if (!Files.isDirectory(dir)) continue;
-                try (java.util.stream.Stream<Path> s = Files.list(dir)) {
-                    s.filter(x -> {
-                        String n = String.valueOf(x.getFileName());
-                        return (dotOk || !n.startsWith(".")) && m.matches(x.getFileName());
-                    }).forEach(next::add);
-                } catch (IOException e) {
-                }
-                if (next.size() > WALK_LIMIT) return null;
-            }
-            current = next;
-            if (current.isEmpty()) return List.of();
-        }
-        return current;
     }
 
     boolean dirHoldsSecret(Path dir) {
