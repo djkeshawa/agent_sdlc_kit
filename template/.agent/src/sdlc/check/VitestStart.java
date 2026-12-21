@@ -747,9 +747,8 @@ public final class VitestStart {
         String not = ": Vitest was not started on the code before the change; to have it started, run the check with NODE_OPTIONS unset or holding only "
                 + "options that cannot name code, such as --max-old-space-size=4096)";
         if (options.contains("\"") || options.contains("'") || options.contains("\\")) return "NODE_OPTIONS (it holds a quote or a backslash, and this check does not read quoted options" + not;
-        if (options.codePoints().anyMatch(c -> c != ' ' && (Character.isISOControl(c) || sdlc.util.SafeOut.unprintable(c)))) {
+        if (sdlc.util.SafeOut.hasUnprintable(options))
             return "NODE_OPTIONS (it holds a tab or another control character, which this check does not read" + not;
-        }
         for (String o : options.split(" ")) {
             if (!o.isEmpty() && !harmless(o)) return "NODE_OPTIONS (it holds " + shown(o) + ", and this check lets through only options that cannot name code" + not;
         }

@@ -54,26 +54,22 @@ public final class MandateCli {
         PrintStream out = sdlc.util.SafeOut.stream(to);
         Mandate.Loaded read = Mandate.loaded(root, id);
         Mandate draft = read.mandate();
-        out.println("Approving " + Mandate.DIR + "/" + id + ".json");
+        String rel = Mandate.DIR + "/" + id + ".json";
+        out.println("Approving " + rel);
         out.println();
         out.println("Nothing of the draft is shown yet. You know what this change is for.");
-        String fails = ask.apply("In your own words, this change fails if ... ");
-        if (fails.isBlank()) {
-            out.println("Nothing entered. Not approved.");
-            return 1;
-        }
-        fails = fails.strip();
-        if (fails.length() > 300 || !MandateCard.safe(fails).equals(fails)) throw new UsageException("keep the sentence to one line of plain text, at most 300 characters");
+        String fails = ask.apply("In your own words, this change fails if ... ").strip();
+        if (fails.isEmpty()) return refused(out, "Nothing entered. Not approved.");
+        if (fails.length() > 300 || sdlc.util.SafeOut.hasUnprintable(fails)) throw new UsageException("keep the sentence to one line of plain text, at most 300 characters");
         out.println();
         out.print(MandateCard.render(draft, read.blob()));
         if (draft.failsIf() != null && !draft.failsIf().equals(fails)) out.println("The draft said it fails if: " + MandateCard.safe(draft.failsIf()));
         out.println("You said it fails if:      " + fails);
         out.println();
         out.println("Which of the tests that must pass covers what you said?");
-        for (int i = 0; i < draft.scenarios().size(); i++) {
-            Mandate.Scenario s = draft.scenarios().get(i);
-            out.println("  " + (i + 1) + "  " + MandateCard.safe(s.path() + (s.wholeFile() ? "" : "#" + s.name())));
-        }
+        int index = 0;
+        for (Mandate.Scenario scenario : draft.scenarios())
+            out.println("  " + (++index) + "  " + MandateCard.safe(scenario.toString()));
         out.println("  0  none of them");
         String pick = ask.apply("Number: ");
         int n;
@@ -82,44 +78,34 @@ public final class MandateCli {
         } catch (NumberFormatException e) {
             n = -1;
         }
-        if (n < 0 || n > draft.scenarios().size()) {
-            out.println("That is not one of the numbers. Not approved.");
-            return 1;
-        }
-        String covers = "";
-        if (n > 0) {
-            Mandate.Scenario s = draft.scenarios().get(n - 1);
-            covers = s.path() + (s.wholeFile() ? "" : "#" + s.name());
-        } else {
-            out.println("No test covers it. The mandate can still be approved; every verdict will say this is unresolved.");
-        }
-        if (!ask.apply("Type the mandate's id to approve it (anything else cancels): ").equals(id)) {
-            out.println("Not approved.");
-            return 1;
-        }
+        if (n < 0 || n > draft.scenarios().size()) return refused(out, "That is not one of the numbers. Not approved.");
+        String covers = n == 0 ? "" : draft.scenarios().get(n - 1).toString();
+        if (n == 0) out.println("No test covers it. The mandate can still be approved; every verdict will say this is unresolved.");
+        if (!ask.apply("Type the mandate's id to approve it (anything else cancels): ").equals(id)) return refused(out, "Not approved.");
         // a draft swapped in while the person was deciding is not approved
         Path file = Mandate.file(root, id);
-        String rel = Mandate.DIR + "/" + id + ".json";
-        if (!Mandate.read(root, file, rel).equals(read.text())) {
-            out.println(rel + " changed while you were deciding. Nothing was approved; look at it again.");
-            return 1;
-        }
+        if (!Mandate.read(root, file, rel).equals(read.text()))
+            return refused(out, rel + " changed while you were deciding. Nothing was approved; look at it again.");
         Map<String, Object> json = new java.util.LinkedHashMap<>(Json.map(Json.parseStrict(read.text())));
         json.put("failsIf", fails);
         String approved = Json.pretty(json) + "\n";
         Mandate.parse(id, approved);
-        if (approved.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > Mandate.MAX_BYTES) {
-            out.println(rel + " would be larger than " + Mandate.MAX_BYTES / 1024 + " KB once written with your sentence. Nothing was approved; make the mandate shorter.");
-            return 1;
-        }
-        Files.writeString(file, approved, java.nio.charset.StandardCharsets.UTF_8);
+        if (approved.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > Mandate.MAX_BYTES)
+            return refused(out, rel + " would be larger than " + Mandate.MAX_BYTES / 1024 + " KB once written with your sentence. Nothing was approved; make the mandate shorter.");
+        Files.writeString(file, approved);
         String blob = Mandate.blobOf(root, approved);
-        SelfApproval.record(root, id, new SelfApproval.Record(blob, who(root), java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString(), covers));
+        String person = who(root);
+        SelfApproval.record(root, id, new SelfApproval.Record(blob, person, java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString(), covers));
         out.println();
-        out.println("Approved by you (" + MandateCard.safe(who(root)) + "), blob " + blob.substring(0, Math.min(12, blob.length())) + ".");
+        out.println("Approved by you (" + MandateCard.safe(person) + "), blob " + Git.shortId(blob) + ".");
         out.println("This is your own approval of your own mandate: it is recorded on this machine only and says so in every verdict.");
         out.println("Commit " + rel + " with the change. Editing it afterwards needs approving again.");
         return 0;
+    }
+
+    private static int refused(PrintStream out, String message) {
+        out.println(message);
+        return 1;
     }
 
     private static String who(Path root) {
@@ -138,10 +124,7 @@ public final class MandateCli {
         PrintStream out = sdlc.util.SafeOut.stream(to);
         Path f = Mandate.file(root, id);
         String rel = Mandate.DIR + "/" + id + ".json";
-        if (!Files.isRegularFile(f)) {
-            out.println(rel + " does not exist.");
-            return 1;
-        }
+        if (!Files.isRegularFile(f)) return refused(out, rel + " does not exist.");
         String json;
         Mandate m;
         try {
@@ -149,11 +132,10 @@ public final class MandateCli {
             m = Mandate.parse(id, json, p -> String.join(System.lineSeparator() + "  ", p));
         } catch (UsageException e) {
             out.println(rel + " is not a valid mandate:");
-            out.println("  " + e.getMessage());
-            return 1;
+            return refused(out, "  " + e.getMessage());
         }
         String blob = Mandate.blobOf(root, json);
-        out.println(rel + " is a valid mandate (blob " + blob.substring(0, Math.min(12, blob.length())) + ")");
+        out.println(rel + " is a valid mandate (blob " + Git.shortId(blob) + ")");
         for (String w : warnings(root, m)) out.println("  warning: " + w);
         return 0;
     }
@@ -206,7 +188,7 @@ public final class MandateCli {
         for (Path f : files) {
             String id = idOf(f);
             String state;
-            String intent = "";
+            String intent;
             if (Mandate.idProblem(id) != null) {
                 state = "not valid";
                 intent = "(the file name is not a mandate id)";
@@ -217,8 +199,7 @@ public final class MandateCli {
                 } catch (UsageException e) {
                     json = "";
                 }
-                List<String> problems = json.isEmpty() ? List.of("cannot be read") : Mandate.problems(id, json);
-                state = problems.isEmpty() ? "valid" : "not valid";
+                state = !json.isEmpty() && Mandate.problems(id, json).isEmpty() ? "valid" : "not valid";
                 intent = intentOf(json);
             }
             out.println(String.format("%-" + width + "s  %-9s  %s", id, state, intent).stripTrailing());

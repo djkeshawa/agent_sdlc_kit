@@ -1,5 +1,7 @@
 package sdlc.mandate;
 
+import static sdlc.util.SafeOut.hasUnprintable;
+
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
 import java.nio.file.Files;
@@ -11,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import sdlc.core.UsageException;
@@ -37,6 +40,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
         }
     }
 
+    private static final Pattern DRIVE = Pattern.compile("[A-Za-z]:.*");
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
     private static final Pattern BLOB = Pattern.compile("[0-9a-f]{40}|[0-9a-f]{64}");
     private static final int MAX_SENTENCE = 300;
@@ -46,16 +50,21 @@ public record Mandate(String version, String id, String intent, List<Truth> must
     private static final Set<String> TRUTH = Set.of("is", "test");
     private static final Set<String> FEATURE = Set.of("key");
 
+    // End both strings with a forbidden control character: a path names exactly one file, never its descendants.
+    private static final char END = '\u0001';
+
     public boolean inScope(String path) {
-        for (String glob : scopePaths) if (matches(glob, path)) return true;
+        if (path.indexOf('\\') >= 0 || hasUnprintable(path)) return false;
+        String file = path + END;
+        for (String glob : scopePaths)
+            if (glob.indexOf(END) < 0 && Glob.any(List.of(glob + END), file)) return true;
         return false;
     }
 
-    static boolean matches(String glob, String path) {
-        String end = "\u0001";
-        if (path.contains(end) || glob.contains(end)) return false;
-        if (path.indexOf('\\') >= 0 || control(path)) return false;
-        return Glob.any(List.of(glob + end), path + end);
+    /** Reuse one set of matchers for all paths of a change. */
+    public Predicate<String> scopeMatcher() {
+        var match = Glob.matching(scopePaths.stream().filter(g -> g.indexOf(END) < 0).map(g -> g + END).toList());
+        return path -> path.indexOf('\\') < 0 && !hasUnprintable(path) && match.test(path + END);
     }
 
     public static Path file(Path root, String id) {
@@ -314,21 +323,16 @@ public record Mandate(String version, String id, String intent, List<Truth> must
         if (v instanceof Number) {
             out.add((where.isEmpty() ? "the file" : where) + " holds a number; a mandate has none (write it as text)");
         } else if (v instanceof String s) {
-            if (control(s)) out.add((where.isEmpty() ? "the file" : where) + " has a control character (a line break, a tab, an escape, or one that is invisible or turns the direction of the text); write it as plain text on one line");
+            if (hasUnprintable(s)) out.add((where.isEmpty() ? "the file" : where) + " has a control character (a line break, a tab, an escape, or one that is invisible or turns the direction of the text); write it as plain text on one line");
         } else if (v instanceof Map<?, ?> map) {
             for (Map.Entry<?, ?> e : map.entrySet()) {
                 String key = String.valueOf(e.getKey());
-                if (control(key)) out.add("a key under " + (where.isEmpty() ? "the top level" : where) + " has a control character");
+                if (hasUnprintable(key)) out.add("a key under " + (where.isEmpty() ? "the top level" : where) + " has a control character");
                 else values(out, e.getValue(), where.isEmpty() ? key : where + "." + key);
             }
         } else if (v instanceof List<?> list) {
             for (int i = 0; i < list.size(); i++) values(out, list.get(i), where + "[" + i + "]");
         }
-    }
-
-    private static boolean control(String s) {
-        // codePoints leaves unpaired surrogates as SURROGATE, which unprintable rejects.
-        return s.codePoints().anyMatch(Mandate::unprintable);
     }
 
     public static boolean unprintable(int codePoint) {
@@ -346,9 +350,9 @@ public record Mandate(String version, String id, String intent, List<Truth> must
         if (p.isEmpty()) out.add(where + " is empty");
         else if (p.indexOf('\\') >= 0) out.add(shown + " has a backslash; use \"/\" between folders");
         else if (p.startsWith("/")) out.add(shown + " starts with \"/\"; write it relative to the repository root");
-        else if (p.matches("[A-Za-z]:.*")) out.add(shown + " starts with a drive letter; write it relative to the repository root");
-        else if (("/" + p + "/").contains("/../") || p.equals("..")) out.add(shown + " leaves the repository");
-        else if (control(p)) out.add(shown + " has a control character");
+        else if (DRIVE.matcher(p).matches()) out.add(shown + " starts with a drive letter; write it relative to the repository root");
+        else if (("/" + p + "/").contains("/../")) out.add(shown + " leaves the repository");
+        else if (hasUnprintable(p)) out.add(shown + " has a control character");
         if (!glob && !p.isEmpty() && p.endsWith("/")) out.add(shown + " ends with \"/\"; name a file");
         if (glob && p.chars().anyMatch(c -> "{}[]?".indexOf(c) >= 0)) out.add(shown + " uses a sign that is not part of a mandate's paths; only * and ** are");
     }
@@ -356,7 +360,7 @@ public record Mandate(String version, String id, String intent, List<Truth> must
     private static String kind(Object v) {
         if (v == null) return "null";
         if (v instanceof String) return "text";
-        if (v instanceof Double || v instanceof Number) return "a number";
+        if (v instanceof Number) return "a number";
         if (v instanceof Boolean) return "true or false";
         if (v instanceof List<?>) return "a list";
         if (v instanceof Map<?, ?>) return "an object";

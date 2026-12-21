@@ -1,7 +1,5 @@
 package sdlc.mandate;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 
 import sdlc.util.SafeOut;
@@ -24,7 +22,7 @@ public final class MandateCard {
         sb.append("\nMust stay true\n");
         if (m.mustStayTrue().isEmpty()) sb.append("  Nothing is listed.\n");
         for (Mandate.Truth t : m.mustStayTrue()) {
-            wrap(sb, "- " + t.is(), "  ", "    ");
+            wrap(sb, "- " + t.is(), "    ");
             sb.append("    kept by the test ").append(t.test()).append('\n');
         }
 
@@ -53,24 +51,19 @@ public final class MandateCard {
         return SafeOut.printable(sb.toString(), "\n");
     }
 
-    private static void wrap(StringBuilder sb, String text, String indent) {
-        wrap(sb, text, indent, indent);
-    }
-
-    private static void wrap(StringBuilder sb, String text, String first, String rest) {
-        List<String> lines = new ArrayList<>();
-        StringBuilder line = new StringBuilder(first);
-        int start = first.length();
+    private static void wrap(StringBuilder sb, String text, String continuation) {
+        String before = "  ";
+        int width = 0;
         for (String word : text.strip().split("\\s+")) {
-            if (line.length() > start && line.length() + 1 + word.length() > WIDTH) {
-                lines.add(line.toString());
-                line = new StringBuilder(rest);
-                start = rest.length();
+            if (width > 0 && width + 1 + word.length() > WIDTH) {
+                sb.append('\n');
+                before = continuation;
+                width = 0;
             }
-            if (line.length() > start) line.append(' ');
-            line.append(word);
+            sb.append(before).append(word);
+            width += before.length() + word.length();
+            before = " ";
         }
-        lines.add(line.toString());
-        for (String l : lines) sb.append(l).append('\n');
+        sb.append('\n');
     }
 }

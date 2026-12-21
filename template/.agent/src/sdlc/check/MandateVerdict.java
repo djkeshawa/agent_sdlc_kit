@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -129,7 +130,8 @@ final class MandateVerdict {
     static List<String> outside(Mandate m, Change change) {
         String own = Mandate.DIR + "/" + m.id() + ".json";
         List<String> outside = new ArrayList<>();
-        for (Change.File f : change.files) if (!f.path().equals(own) && !m.inScope(f.path())) outside.add(f.path());
+        Predicate<String> inScope = change.files.size() > 1 ? m.scopeMatcher() : m::inScope;
+        for (Change.File f : change.files) if (!f.path().equals(own) && !inScope.test(f.path())) outside.add(f.path());
         return outside;
     }
 

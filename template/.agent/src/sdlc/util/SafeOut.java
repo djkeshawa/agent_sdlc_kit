@@ -22,6 +22,15 @@ public final class SafeOut extends PrintStream {
                 || type == Character.SURROGATE || type == Character.UNASSIGNED || type == Character.PRIVATE_USE;
     }
 
+    public static boolean hasUnprintable(String text) {
+        for (int i = 0; i < text.length();) {
+            int c = text.codePointAt(i);
+            if (unprintable(c)) return true;
+            i += Character.charCount(c);
+        }
+        return false;
+    }
+
     // A file name a reader of lines may cut in two: git output without -z, a message, a list of names. U+FFFD counts too: Java
     // reads a name whose bytes are no UTF-8 with it, and writing that name back would make a different file.
     public static boolean breaksLine(String name) {
