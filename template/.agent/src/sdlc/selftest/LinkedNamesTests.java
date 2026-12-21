@@ -83,6 +83,12 @@ final class LinkedNamesTests {
                 said(repo, r -> write(r, "fixtures/fx2/" + service, "demo.Quiet\n")).contains("(read as res2/META-INF/" + service + " through the link res2/META-INF)"));
         check("link targets: A, and the folder the .. would name if it were read as text is no place of the link",
                 said(repo, r -> write(r, "fx/" + service, "demo.Quiet\n")).startsWith("satisfied"));
+        String both = said(repo, r -> {
+            write(r, "fixtures/fx2/" + service, "demo.Quiet\n");
+            link(r, "z/junit-platform.properties", "../fixtures/fx2/" + service);
+        });
+        check("link targets: the first matching link in Git order wins, even when a later link points directly at the file",
+                both.contains("fixtures/fx2/" + service + " (read as res2/META-INF/" + service + " through the link res2/META-INF)"));
         String into = said(repo, r -> link(r, "it/resources", repo + "/shared"));
         check("link targets: B. a link the change adds to an absolute path into the checkout makes obligation 2 unknown, with the link, and fails nothing",
                 WINDOWS ? unheld(into, "it/resources (a link to ") : into.startsWith("unknown") && into.contains("it/resources (a link to " + repo + "/shared: an absolute "
@@ -452,6 +458,12 @@ final class LinkedNamesTests {
             write(r, "e/README.txt", "more\n");
         });
         check("linked names: a 257th is past the bound: unknown", past.startsWith("unknown") && past.contains("e/README.txt (read under more names"));
+        link(repo, "f255", "e");
+        link(repo, "z/META-INF", "../e");
+        commit(repo, "the first match needs a 257th name");
+        String over = said(repo, r -> write(r, "e/services/org.junit.platform.engine.TestEngine", "x\n"));
+        check("linked names: a match first seen at name 257 cannot supply a certain verdict for the file",
+                over.contains("e/services/org.junit.platform.engine.TestEngine (read under more names"));
     }
 
     // A changed link is followed for 10,000 entries below it: the 10,000th is read, and a 10,001st makes the answer unknown.

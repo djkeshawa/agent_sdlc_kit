@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.BiConsumer;
@@ -40,8 +41,8 @@ final class BuildTrees {
     }
 
     // A link of the repository: the path it leads to in the repository, read as the system reads it (null where it leads to nothing this check can
-    // place); its target as written; why the commit does not hold its target for sure, else null; and the paths of the links followed when it is
-    // read to the end.
+    // place); its target as written; why the commit does not hold its target for sure, else null; and the links followed while reading the target
+    // (its final component may itself be a link).
     record Link(String path, String target, String written, String unread, List<String> way) {}
 
     // Not UTF-8: git's bytes decoded, with a byte that is not UTF-8 read as this character, so that two names can read the same.
@@ -59,6 +60,7 @@ final class BuildTrees {
         final String id;
         final List<Link> links;
         final Map<String, Link> byPath = new HashMap<>();
+        final Map<String, List<Integer>> byTarget = new HashMap<>();
         final Map<String, String> modes = new LinkedHashMap<>();
         final Entries entries;
         private NavigableMap<String, String> sorted;
@@ -148,7 +150,7 @@ final class BuildTrees {
         }
 
         private String resolve(String path, List<String> through) {
-            if (byPath.isEmpty()) return path;
+            if (path == null || byPath.isEmpty()) return path;
             for (int turn = 0; turn <= TURNS; turn++) {
                 Link at = byPath.get(path);
                 for (int end = path.lastIndexOf('/'); at == null && end > 0; end = path.lastIndexOf('/', end - 1)) {
@@ -178,37 +180,39 @@ final class BuildTrees {
                 paths.add(path);
                 ids.add(entry.substring(entry.lastIndexOf(' ', tab) + 1, tab));
             }
-            Map<String, String> blobs = Git.prefetch(ids);
+            Map<String, String> blobs = Git.prefetch(ids), written = new LinkedHashMap<>();
             List<String> texts = new ArrayList<>(ids.size());
-            for (String object : ids) {
+            for (int i = 0; i < paths.size(); i++) {
+                String object = ids.get(i);
                 String text = blobs.get(object);
                 if (text == null) {
                     Proc one = Proc.run(Ctx.root, "git", "cat-file", "blob", object);
                     text = one.ok() ? one.out() : "";
                 }
+                String path = paths.get(i);
+                if (path.indexOf(NOT_UTF8) < 0) written.put(path, text);
                 texts.add(text);
             }
-            Map<String, String> written = new LinkedHashMap<>();
-            for (int i = 0; i < paths.size(); i++) if (paths.get(i).indexOf(NOT_UTF8) < 0) written.put(paths.get(i), texts.get(i));
-            List<Link> read = new ArrayList<>();
+            List<Link> read = new ArrayList<>(paths.size());
             for (int i = 0; i < paths.size(); i++) {
                 String p = paths.get(i), text = texts.get(i);
                 String[] why = new String[1];
                 List<String> way = new ArrayList<>();
                 boolean named = p.indexOf(NOT_UTF8) < 0 && text.indexOf(NOT_UTF8) < 0;
                 String to = named ? leads(p, written, modes, way, why) : null;
-                read.add(new Link(p, to, text, !named ? UNREADABLE : why[0] == null ? null : "a link to " + text + ": " + why[0], way));
+                Link link = new Link(p, to, text, !named ? UNREADABLE : why[0] == null ? null : "a link to " + text + ": " + why[0], List.copyOf(way));
+                byPath.put(p, link);
+                if (to != null) byTarget.computeIfAbsent(to, key -> new ArrayList<>()).add(i);
+                read.add(link);
             }
-            for (Link l : read) byPath.put(l.path(), l);
-            List<Link> out = new ArrayList<>();
-            for (Link l : read) {
-                List<String> way = new ArrayList<>(l.way());
-                if (l.target() != null) resolve(l.target(), way);
-                Link link = new Link(l.path(), l.target(), l.written(), l.unread(), List.copyOf(way));
-                out.add(link);
-                byPath.put(link.path(), link);
-            }
-            return List.copyOf(out);
+            return List.copyOf(read);
+        }
+
+        // Only a moved link needs the full trail through the final component.
+        private List<String> through(Link link) {
+            List<String> way = new ArrayList<>(link.way());
+            resolve(link.target(), way);
+            return way;
         }
     }
 
@@ -272,22 +276,16 @@ final class BuildTrees {
     private static final String WINDOWS = "a target written as a path of Windows, with a drive letter or a \\, which the test runs read on their machine, "
             + "not in the commit";
 
-    // Where a link of a tree leads, read to the end: "=" and a path of the repository, or "?" and the target as written where this check cannot
-    // read it. A link whose entry the change leaves as it is but whose place is not the same in the two trees is a link the change changes.
-    private static String place(Link l, Tree tree) {
-        String to = l.target() == null ? null : tree.resolve(l.target());
-        return to == null ? "?" + l.written() : "=" + to;
-    }
-
     // The links whose entries the change leaves as they are while where they lead changes, each with the changed paths on its way in either tree
     // (the links followed, and the folders above them, that the change adds, edits or deletes).
     private Map<String, List<String>> moved() {
         Map<String, List<String>> out = new LinkedHashMap<>();
         for (Link now : head.links) {
             Link was = base.byPath.get(now.path());
-            if (was == null || changed.contains(now.path()) || !was.written().equals(now.written()) || place(was, base).equals(place(now, head))) continue;
+            if (was == null || changed.contains(now.path()) || !was.written().equals(now.written())) continue;
+            if (Objects.equals(base.resolve(was.target()), head.resolve(now.target()))) continue;
             Set<String> via = new LinkedHashSet<>();
-            for (List<String> way : List.of(was.way(), now.way())) {
+            for (List<String> way : List.of(base.through(was), head.through(now))) {
                 for (String p : way) {
                     for (String up = p; !up.isEmpty(); up = folder(up)) if (changed.contains(up)) via.add(up);
                 }

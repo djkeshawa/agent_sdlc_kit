@@ -1,5 +1,6 @@
 package sdlc.check;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,8 +14,6 @@ import sdlc.check.BuildTrees.Tree;
 // What a build that follows links reads at each name: the names the links of a tree give a changed file, and the files a changed link puts at
 // names below it. Read from the trees before and after the change.
 final class LinkedNames {
-    private LinkedNames() {}
-
     // How many links deep the names of a path are followed, how many names a path has with its own, and how many entries below a changed link are
     // looked at, before the answer is unknown.
     static final int ROUNDS = 8, NAMES = 256, ENTRIES = 10_000;
@@ -34,14 +33,22 @@ final class LinkedNames {
         }
     }
 
-    // A file a link puts at a name: the part of the name below the link, the file, and the links on the way.
-    private record Put(String rest, String file, List<String> links) {}
+    // Search one side of one change. The first certain name wins over any doubt on either side.
+    private record Said(boolean certain, String text) {}
 
-    // The names of a path, each with the links on the way to it.
-    private record Names(Map<String, List<String>> vias, boolean bounded) {}
+    private final String path;
+    private final Tree tree;
+    private final Predicate<String> listed;
+    private final Map<String, List<String>> vias = new LinkedHashMap<>();
+    private final List<String> links = new ArrayList<>();
+    private int seen;
+    private String hit, stop;
 
-    // The files a changed link puts at names below it, and why that may not be all of them (null where it is).
-    private record Walk(List<Put> put, String stop) {}
+    private LinkedNames(String path, Tree tree, Predicate<String> listed) {
+        this.path = path;
+        this.tree = tree;
+        this.listed = listed;
+    }
 
     // listed: whether a name is one of the list; folder: the folder of the list a name is the place of, or null.
     static Found of(BuildTrees trees, Predicate<String> listed, Function<String, String> folder) {
@@ -50,18 +57,17 @@ final class LinkedNames {
         List<String> violated = new ArrayList<>(), unknown = new ArrayList<>(), other = new ArrayList<>();
         if (base.links.isEmpty() && head.links.isEmpty()) return new Found(hits, maybe, violated, unknown);
         for (Change.File f : trees.change.files) {
-            String[] said = judge(f.path(), f.status(), base, head, listed, folder);
-            if (said[0] != null) hits.put(f.path(), said[0]);
-            else if (said[1] != null) maybe.put(f.path(), said[1]);
-            else if (base.byPath.containsKey(f.path()) || head.byPath.containsKey(f.path())) other.add(f.path());
+            String p = f.path();
+            Said said = judge(p, f.status(), base, head, listed, folder);
+            if (said != null) (said.certain ? hits : maybe).put(p, said.text);
+            else if (base.byPath.containsKey(p) || head.byPath.containsKey(p)) other.add(p);
         }
-        for (Map.Entry<String, List<String>> e : trees.moved.entrySet()) {
-            String[] said = judge(e.getKey(), "M", base, head, listed, folder);
-            String how = e.getValue().isEmpty() ? "" : " through " + String.join(", ", e.getValue());
-            String why = said[0] != null ? said[0] : said[1];
-            if (why == null) other.add(e.getKey() + " (moved" + how + ")");
-            else (said[0] != null ? violated : unknown).add(why.substring(0, why.length() - 1) + "; the change moves where it leads" + how + ")");
-        }
+        trees.moved.forEach((p, via) -> {
+            Said said = judge(p, "M", base, head, listed, folder);
+            String how = via.isEmpty() ? "" : " through " + String.join(", ", via);
+            if (said == null) other.add(p + " (moved" + how + ")");
+            else (said.certain ? violated : unknown).add(said.text.substring(0, said.text.length() - 1) + "; the change moves where it leads" + how + ")");
+        });
         if (!other.isEmpty()) unknown.add("links the change adds, edits, deletes or moves: " + Check.shortList(other, SHOWN) + " (" + WHY_LINKS + ")");
         Map<String, String> unread = new LinkedHashMap<>();
         for (Tree s : List.of(base, head)) {
@@ -74,127 +80,119 @@ final class LinkedNames {
         return new Found(hits, maybe, violated, unknown);
     }
 
-    // What the verdict says of a changed path, or of a link the change changes: [certain, doubt], null where it says nothing.
-    private static String[] judge(String p, String status, Tree base, Tree head, Predicate<String> listed, Function<String, String> folder) {
-        String why = null, unread = null;
+    private static Said judge(String p, String status, Tree base, Tree head, Predicate<String> listed, Function<String, String> folder) {
+        Said doubt = null;
         for (Tree s : List.of(base, head)) {
-            if (s == base && status.equals("A") || s == head && status.equals("D")) continue;
-            Names names = names(p, s);
+            if (s.links.isEmpty() || s == base && status.equals("A") || s == head && status.equals("D")) continue;
+            LinkedNames search = new LinkedNames(p, s, listed);
+            boolean bounded = search.names();
             Link link = s.byPath.get(p);
-            Function<String, String> place = link == null ? n -> null : folder;
-            why = named(p, names, listed, place);
-            Walk walk = why == null && link != null && link.target() != null ? walk(s, link.target()) : null;
-            if (walk != null) why = placed(p, walk.put(), names, listed);
-            if (why != null) break;
-            String doubt = null;
-            if (names.bounded()) doubt = p + " (read under more names through links than this check follows, " + ROUNDS + " links deep or " + NAMES
-                    + " names: one of them may be a name of the list)";
-            if (doubt == null && link != null && link.target() == null) doubt = p + " (" + (link.unread() != null ? link.unread() : "a link to " + link.written()
-                    + ": this check cannot read where it leads on the machine that runs the tests") + ")";
-            if (doubt == null && walk != null && walk.stop() != null) doubt = p + " (a link that " + walk.stop() + ")";
-            if (unread == null) unread = doubt;
-        }
-        return new String[] {why, why == null ? unread : null};
-    }
-
-    // The names a path has where the links of a tree are followed back, link after link up to ROUNDS deep: a link L that leads to D gives D/x the
-    // name L/x.
-    private static Names names(String path, Tree s) {
-        Map<String, List<String>> vias = new LinkedHashMap<>();
-        vias.put(path, List.of());
-        List<String> frontier = List.of(path);
-        for (int depth = 1; !frontier.isEmpty(); depth++) {
-            List<String> next = new ArrayList<>();
-            for (String n : frontier) {
-                for (Link l : s.links) {
-                    String rest = rest(n, l.target());
-                    if (rest == null) continue;
-                    String m = l.path() + rest;
-                    if (vias.containsKey(m)) continue;
-                    if (depth > ROUNDS || vias.size() >= NAMES) return new Names(vias, true);
-                    List<String> chain = new ArrayList<>(vias.get(n));
-                    chain.add(l.path());
-                    vias.put(m, List.copyOf(chain));
-                    next.add(m);
-                }
+            if (search.hit == null && link != null) {
+                search.hit = search.inPlace(folder);
+                if (search.hit == null && link.target() != null) search.walk("", link.target(), null);
             }
-            frontier = next;
+            if (search.hit != null) return new Said(true, search.hit);
+            if (doubt != null) continue;
+            if (bounded) doubt = new Said(false, p + " (read under more names through links than this check follows, " + ROUNDS + " links deep or " + NAMES
+                    + " names: one of them may be a name of the list)");
+            else if (link != null && link.target() == null) doubt = new Said(false, p + " (" + (link.unread() != null ? link.unread() : "a link to " + link.written()
+                    + ": this check cannot read where it leads on the machine that runs the tests") + ")");
+            else if (search.stop != null) doubt = new Said(false, p + " (a link that " + search.stop + ")");
         }
-        return new Names(vias, false);
+        return doubt;
     }
 
-    // What follows the link's path in the name a link to t gives n ("" where it names n itself), or null where it gives none.
-    private static String rest(String n, String t) {
-        return t == null ? null : t.isEmpty() ? "/" + n : n.equals(t) ? "" : n.startsWith(t + "/") ? n.substring(t.length()) : null;
+    // Try names in breadth-first order, returning true only on exhaustion of a bound. A link L to D gives D/x the name L/x.
+    private boolean names() {
+        vias.put(path, List.of());
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        pending.add(path);
+        List<Integer> matches = new ArrayList<>();
+        while (!pending.isEmpty()) {
+            String n = pending.remove();
+            List<String> via = vias.get(n);
+            // A link may point at the name or any parent, including the root. The first matching chain in Git order wins.
+            matches.clear();
+            for (String at = n; ; at = BuildTrees.folder(at)) {
+                List<Integer> group = tree.byTarget.get(at);
+                // Distinct paths to the same target give distinct names. One beyond the limit proves exhaustion even for a self-link.
+                if (group != null) matches.addAll(group.size() > NAMES && tree.byPath.size() == tree.links.size() ? group.subList(0, NAMES + 1) : group);
+                if (at.isEmpty()) break;
+            }
+            matches.sort(null);
+            for (int i : matches) {
+                Link l = tree.links.get(i);
+                String m = l.path() + (l.target().isEmpty() ? "/" + n : n.substring(l.target().length()));
+                if (vias.containsKey(m)) continue;
+                if (via.size() == ROUNDS || vias.size() >= NAMES) return true;
+                List<String> chain = new ArrayList<>(via);
+                chain.add(l.path());
+                if (listed.test(m)) {
+                    hit = path + " (read as " + m + through(chain) + ")";
+                    return false;
+                }
+                vias.put(m, chain);
+                pending.add(m);
+            }
+        }
+        return false;
     }
 
-    // A name of the list the path is read under, or, for a changed link, a folder of the list it is in the place of.
-    private static String named(String path, Names names, Predicate<String> listed, Function<String, String> place) {
-        for (Map.Entry<String, List<String>> e : names.vias().entrySet()) {
-            if (!e.getKey().equals(path) && listed.test(e.getKey())) return path + " (read as " + e.getKey() + through(e.getValue()) + ")";
-        }
-        for (Map.Entry<String, List<String>> e : names.vias().entrySet()) {
+    // A link itself may stand in for a folder of the list.
+    private String inPlace(Function<String, String> place) {
+        for (Map.Entry<String, List<String>> e : vias.entrySet()) {
             String name = place.apply(e.getKey());
             if (name != null) return path + " (a link in the place of the folder " + name + (e.getKey().equals(path) ? "" : ", read as " + e.getKey() + through(e.getValue())) + ")";
         }
         return null;
     }
 
-    // A changed link that puts a file at a name of the list.
-    private static String placed(String path, List<Put> put, Names names, Predicate<String> listed) {
-        for (Put x : put) {
-            for (Map.Entry<String, List<String>> e : names.vias().entrySet()) {
-                String at = e.getKey() + x.rest();
-                if (!listed.test(at)) continue;
-                List<String> via = new ArrayList<>(e.getValue());
-                via.addAll(x.links());
-                return path + " (a link: it puts " + x.file() + " at " + at + (via.isEmpty() ? "" : "," + through(via)) + ")";
-            }
-        }
-        return null;
-    }
-
-    // The files at the names below a changed link that leads to target, link after link up to ROUNDS deep and ENTRIES entries looked at.
-    private static Walk walk(Tree s, String target) {
-        List<Put> put = new ArrayList<>();
-        String[] stop = new String[1];
-        walk(s, "", target, null, List.of(), 0, put, new int[1], stop);
-        return new Walk(put, stop[0]);
-    }
-
-    // True where the bound was reached. A target that holds nothing puts no file; one this check cannot read is said in stop.
-    private static boolean walk(Tree s, String at, String target, Link by, List<String> links, int depth, List<Put> out, int[] seen, String[] stop) {
-        String real = target == null ? null : s.resolve(target);
-        if (real == null) {
-            if (stop[0] == null) stop[0] = by == null ? "leads to " + target + " through a link that this check cannot read on the machine that runs the tests"
-                    : "puts files at names below it through the link " + by.path() + ", which leads to " + by.written() + ": this check cannot read where that leads "
-                            + "on the machine that runs the tests";
-            return false;
-        }
-        String mode = real.isEmpty() ? "040000" : s.modes.get(real);
-        if (mode == null) return false;
-        if (!mode.equals("040000")) {
-            if (Change.regular(mode)) out.add(new Put(at, real, links));
-            return bound(++seen[0] > ENTRIES, stop);
-        }
-        String from = real.isEmpty() ? "" : real + "/";
-        for (Map.Entry<String, String> e : s.sorted().tailMap(from, true).entrySet()) {
-            if (!e.getKey().startsWith(from)) break;
-            if (bound(++seen[0] > ENTRIES, stop)) return true;
-            String rest = at + "/" + e.getKey().substring(from.length());
-            Link inner = e.getValue().equals("120000") ? s.byPath.get(e.getKey()) : null;
-            if (inner != null) {
-                if (bound(depth == ROUNDS, stop)) return true;
-                List<String> more = new ArrayList<>(links);
-                more.add(inner.path());
-                if (walk(s, rest, inner.target(), inner, more, depth + 1, out, seen, stop)) return true;
-            } else if (Change.regular(e.getValue())) out.add(new Put(rest, e.getKey(), links));
+    // Test each file as the walk reaches it, preserving both tree order and the order of the names of the link.
+    private boolean placed(String rest, String file) {
+        for (Map.Entry<String, List<String>> e : vias.entrySet()) {
+            String at = e.getKey() + rest;
+            if (!listed.test(at)) continue;
+            List<String> via = new ArrayList<>(e.getValue());
+            via.addAll(links);
+            hit = path + " (a link: it puts " + file + " at " + at + (via.isEmpty() ? "" : "," + through(via)) + ")";
+            return true;
         }
         return false;
     }
 
-    private static boolean bound(boolean reached, String[] stop) {
-        if (reached) stop[0] = "puts more files at names below it than this check follows, " + ROUNDS + " links deep or " + ENTRIES
+    // Stop on a hit or a bound. Keep the first unreadable target in case the walk finds neither.
+    private boolean walk(String at, String target, Link by) {
+        String real = tree.resolve(target);
+        if (real == null) {
+            if (stop == null) stop = by == null ? "leads to " + target + " through a link that this check cannot read on the machine that runs the tests"
+                    : "puts files at names below it through the link " + by.path() + ", which leads to " + by.written() + ": this check cannot read where that leads "
+                            + "on the machine that runs the tests";
+            return false;
+        }
+        String mode = real.isEmpty() ? "040000" : tree.modes.get(real);
+        if (mode == null) return false;
+        if (!mode.equals("040000")) {
+            if (Change.regular(mode) && placed(at, real)) return true;
+            return bound(++seen > ENTRIES);
+        }
+        String from = real.isEmpty() ? "" : real + "/";
+        for (Map.Entry<String, String> e : tree.sorted().tailMap(from, true).entrySet()) {
+            if (!e.getKey().startsWith(from)) break;
+            if (bound(++seen > ENTRIES)) return true;
+            String rest = at + "/" + e.getKey().substring(from.length());
+            Link inner = e.getValue().equals("120000") ? tree.byPath.get(e.getKey()) : null;
+            if (inner != null) {
+                if (bound(links.size() == ROUNDS)) return true;
+                links.add(inner.path());
+                if (walk(rest, inner.target(), inner)) return true;
+                links.remove(links.size() - 1);
+            } else if (Change.regular(e.getValue()) && placed(rest, e.getKey())) return true;
+        }
+        return false;
+    }
+
+    private boolean bound(boolean reached) {
+        if (reached) stop = "puts more files at names below it than this check follows, " + ROUNDS + " links deep or " + ENTRIES
                 + " entries: one of them may be at a name of the list";
         return reached;
     }
