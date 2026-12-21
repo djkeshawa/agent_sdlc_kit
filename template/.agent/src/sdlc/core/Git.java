@@ -233,15 +233,28 @@ public final class Git {
     public record Changes(List<String> edited, List<String> all, List<String> remaining, List<String> deleted) {}
 
     public static Changes changes(String range) {
-        Proc p = Proc.run(Ctx.root, "git", "diff", "--name-status", "-z", "--no-renames", range);
+        Changes changes = byStatus(range, false);
         // The names alone may fit under the output limit even where the statuses did not.
-        if (!p.ok()) return new Changes(changed("--diff-filter=ACMR", range), changed(range),
+        return changes != null ? changes : new Changes(changed("--diff-filter=ACMR", range), changed(range),
                 changed("--diff-filter=d", range), changed("--diff-filter=D", range));
+    }
+
+    public static Changes stagedChanges() {
+        return byStatus("--cached", true);
+    }
+
+    // Null on failure so the caller can ask for each list separately. The pre-commit hook marks invalid filename bytes.
+    private static Changes byStatus(String range, boolean staged) {
+        byte[] data = Proc.capture(Ctx.root, "git", "diff", "--name-status", "-z", "--no-renames", range);
+        if (data == null) return null;
         List<String> all = new ArrayList<>(), edited = new ArrayList<>(), remaining = new ArrayList<>(), deleted = new ArrayList<>();
-        String[] fields = p.out().split("\0");
-        for (int i = 0; i + 1 < fields.length; i += 2) {
-            String path = fields[i + 1];
-            char status = fields[i].charAt(0);
+        for (int i = 0; i < data.length; i++) {
+            byte status = data[i];
+            while (i < data.length && data[i] != 0) i++;
+            int start = ++i;
+            while (i < data.length && data[i] != 0) i++;
+            if (i >= data.length) return null;
+            String path = staged ? sdlc.util.GitQuote.name(data, start, i - start) : new String(data, start, i - start, StandardCharsets.UTF_8);
             all.add(path);
             (status == 'D' ? deleted : remaining).add(path);
             if ("ACMR".indexOf(status) >= 0) edited.add(path);

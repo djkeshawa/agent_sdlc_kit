@@ -143,6 +143,12 @@ public record Proc(int code, String out, String err) {
         return new Proc(r.code(), r.out().text(), r.err().text());
     }
 
+    // A speculative query: give the caller its own bytes, or null to retry if either stream exceeded the limit.
+    public static byte[] capture(Path dir, String... cmd) {
+        Ran r = launch(dir, java.util.Map.of(), null, 120, maxOutput, 0, null, null, cmd);
+        return r.code() == 0 && r.error() == null && r.out().dropped() == 0 && r.err().dropped() == 0 ? r.out().bytes() : null;
+    }
+
     // A program whose input and output are bytes, not text: file names exactly as git holds them, whatever their encoding.
     public record Raw(int code, byte[] out) {
         public Raw {

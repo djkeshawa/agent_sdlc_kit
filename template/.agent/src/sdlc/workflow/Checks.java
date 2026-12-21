@@ -218,7 +218,7 @@ public final class Checks {
             String content = java.util.Objects.toString(e.workingHash(Ctx.root), "");
             if (content.equals(e.hash())) continue;
             Locks.Entry own = current.entries().get(e.path());
-            (own != null && own.hash().equals(content) ? relocked : lockedOnBase).add(e.path() + " (" + e.story() + ")");
+            (own != null && own.hash().equals(content) ? relocked : lockedOnBase).add(e.label());
         }
         if (!relocked.isEmpty()) {
             if (lockOnly(everyChange, current, onBase)) warns.add("tests locked on " + shown + " are locked again in a lock-only pull request: " + relocked + " (QE leads review it, CODEOWNERS)");

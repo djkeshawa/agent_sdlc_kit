@@ -23,7 +23,17 @@ public final class Locks {
     public static final String DIR = "docs/test-locks";
 
     public record Entry(String path, String hash, String story) {
-        // An absent file and one we could not read need different diagnostics.
+        public String label() {
+            return path + " (" + story + ")";
+        }
+
+        // Both the working tree and the index use null for an unreadable file and "" for a deletion.
+        public void check(String content, List<String> problems) {
+            if (content == null || content.isEmpty() || !content.equals(hash)) {
+                problems.add(label() + ": " + (content == null ? "unreadable" : content.isEmpty() ? "deleted" : "changed"));
+            }
+        }
+
         public String workingHash(Path root) {
             Path file = root.resolve(path);
             try {
@@ -47,11 +57,7 @@ public final class Locks {
 
         public List<String> broken(Path root) {
             List<String> out = new ArrayList<>(damaged);
-            for (Entry e : entries.values()) {
-                String content = e.workingHash(root);
-                if (content == null || content.isEmpty() || !content.equals(e.hash())) out.add(e.path() + " (" + e.story() + "): "
-                        + (content == null ? "unreadable" : content.isEmpty() ? "deleted" : "changed"));
-            }
+            for (Entry e : entries.values()) e.check(e.workingHash(root), out);
             return out;
         }
 
@@ -59,8 +65,8 @@ public final class Locks {
             List<String> out = new ArrayList<>(before.damaged());
             for (Entry e : before.entries().values()) {
                 Entry n = entries.get(e.path());
-                if (n == null) out.add(e.path() + " (" + e.story() + "): lock removed");
-                else if (!n.hash().equals(e.hash())) out.add(e.path() + " (" + e.story() + "): lock changed");
+                if (n == null) out.add(e.label() + ": lock removed");
+                else if (!n.hash().equals(e.hash())) out.add(e.label() + ": lock changed");
             }
             return out;
         }

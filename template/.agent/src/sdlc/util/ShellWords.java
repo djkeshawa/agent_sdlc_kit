@@ -239,7 +239,7 @@ public final class ShellWords {
         }
         int nul = 0;
         while (nul < written && bytes[nul] != 0) nul++;
-        w.append(GitQuote.name(bytes, nul));
+        w.append(GitQuote.name(bytes, 0, nul));
         return end;
     }
 

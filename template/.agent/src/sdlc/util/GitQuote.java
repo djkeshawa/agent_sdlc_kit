@@ -44,22 +44,22 @@ public final class GitQuote {
             }
             bytes[n++] = (byte) c;
         }
-        return strict ? name(bytes, n) : new String(bytes, 0, n, StandardCharsets.UTF_8);
+        return strict ? name(bytes, 0, n) : new String(bytes, 0, n, StandardCharsets.UTF_8);
     }
 
     // The bytes of a name read as UTF-8; a byte that is no part of UTF-8 becomes a control character (0x80 to 0x9F, so 0x85 stays NEL),
     // and a name with such a byte is refused as a name with a control character.
     public static String name(byte[] bytes) {
-        return name(bytes, bytes.length);
+        return name(bytes, 0, bytes.length);
     }
 
-    static String name(byte[] bytes, int length) {
-        String decoded = new String(bytes, 0, length, StandardCharsets.UTF_8);
+    public static String name(byte[] bytes, int offset, int length) {
+        String decoded = new String(bytes, offset, length, StandardCharsets.UTF_8);
         if (decoded.indexOf('\uFFFD') < 0) return decoded;
         // A literal U+FFFD is valid. Use the decoder to locate only the invalid bytes.
         StringBuilder out = new StringBuilder();
         java.nio.charset.CharsetDecoder utf8 = StandardCharsets.UTF_8.newDecoder();
-        java.nio.ByteBuffer in = java.nio.ByteBuffer.wrap(bytes, 0, length);
+        java.nio.ByteBuffer in = java.nio.ByteBuffer.wrap(bytes, offset, length);
         java.nio.CharBuffer chars = java.nio.CharBuffer.allocate(length + 1);
         while (in.hasRemaining()) {
             java.nio.charset.CoderResult r = utf8.decode(in, chars, true);

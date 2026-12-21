@@ -144,6 +144,15 @@ final class HookTests {
                 + (quiet ? "" : " (said " + out.strip() + ")"), quiet);
         check("hooks: doctor says OK for git hooks active, also with core.hooksPath ./.githooks, .githooks/ or the folder's full path", doctor);
         Proc.run(repo, "git", "config", "core.hooksPath", ".githooks");
+        List<List<String>> calls = new java.util.ArrayList<>();
+        try {
+            Proc.watch(calls::add);
+            main(repo, "", "git-hook", "pre-commit");
+        } finally {
+            Proc.watch(null);
+        }
+        check("hooks: without locked tests the hook checks staged files and skips the separate query for deletions",
+                calls.stream().anyMatch(c -> c.contains("--cached")) && calls.stream().noneMatch(c -> c.contains("--diff-filter=D")));
     }
 
     // "*" or nothing: every tool, as both agents read it
