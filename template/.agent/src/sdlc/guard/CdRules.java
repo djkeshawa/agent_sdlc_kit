@@ -7,20 +7,12 @@ import java.util.Set;
 
 import sdlc.util.Glob;
 
-final class CdRules {
+record CdRules(Guard g) {
     private static final Set<String> CD = Set.of("cd", "pushd", "chdir", "set-location", "sl");
     private static final Set<String> BEFORE_COMMAND = Set.of("{", "then", "do", "else", "elif", "if", "while", "until", "!", "builtin", "command", "time");
 
     // What only shows a file or a list of files: after a cd into a story's state folder these change nothing there.
     private static final Set<String> READERS = Set.of("cat", "head", "tail", "ls", "wc");
-
-    private final Guard g;
-    // Set by ShellRules for the command it checks: every command after it on the line only reads (see readsOnly).
-    boolean onlyReadsFollow;
-
-    CdRules(Guard g) {
-        this.g = g;
-    }
 
     void follow(List<String> words, Path lineStart) {
         if (back(words)) {
@@ -90,7 +82,7 @@ final class CdRules {
         return true;
     }
 
-    Decision check(ShellCommand c) {
+    Decision check(ShellCommand c, boolean onlyReadsFollow) {
         if (!CD.contains(c.name())) return null;
         Path to = target(c.words());
         String arg = arg(c.words());

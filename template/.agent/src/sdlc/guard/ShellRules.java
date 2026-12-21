@@ -41,8 +41,9 @@ public final class ShellRules {
     private final CdRules cd;
     private final BuildRules build;
     private final RunRules run;
-    private final WriteRules write;
-    private final List<ShellRule> rules;
+    private final ReadRules read;
+    private WriteRules write;
+    private boolean onlyReadsFollow;
     private int depth;
     private boolean scriptShell;
     private Map<List<String>, Decision> seen;
@@ -110,29 +111,8 @@ public final class ShellRules {
         this.cd = new CdRules(g);
         this.build = new BuildRules(g);
         this.run = new RunRules(g, this, build);
-        this.write = new WriteRules(g);
-        ReadRules read = new ReadRules(g);
-        this.rules = List.of(
-                env::powershellAssignment,
-                c -> secretsAndToolCopy(c.words()),
-                this::forAPerson,
-                this::ownTool,
-                read::wholeFolder,
-                cd::check,
-                this::trap,
-                this::nested,
-                this::machine,
-                env::dump,
-                write::targets,
-                this::gitAndPatches,
-                this::gh,
-                this::buildAndPackages,
-                run::inlineCode,
-                c -> run.scriptFile(c.cmd(), c.args()),
-                this::network,
-                write::remove,
-                this::installers,
-                this::infrastructure);
+        this.write = new WriteRules(g, Set.of());
+        this.read = new ReadRules(g);
     }
 
     // The line goes to a POSIX shell as one script (Claude Code's Bash tool: bash -c). A terminal that takes the line as typed
@@ -293,9 +273,9 @@ public final class ShellRules {
                     (l.at() < 0 ? set : loop).put(l.name(), selected);
                 }
                 List<String> words = commands.get(n).stream().map(w -> expand(w, set, loop)).toList();
-                Set<String> outerInputs = write.inputFiles;
-                write.inputFiles = inputs(marked.get(n), words);
-                cd.onlyReadsFollow = CdRules.readsOnly(commands, n);
+                WriteRules previous = write;
+                write = new WriteRules(g, inputs(marked.get(n), words));
+                onlyReadsFollow = CdRules.readsOnly(commands, n);
                 Decision d;
                 try {
                     d = command(words);
@@ -304,8 +284,8 @@ public final class ShellRules {
                     List<String> cut = cut(commands.get(n), words);
                     if (!d.denied() && !cut.equals(words)) d = d.strictest(command(cut));
                 } finally {
-                    cd.onlyReadsFollow = false;
-                    write.inputFiles = outerInputs;
+                    onlyReadsFollow = false;
+                    write = previous;
                 }
                 if (d.denied()) return d;
                 List<String> literal = kept.get(n).equals(commands.get(n)) ? words : kept.get(n).stream().map(w -> expand(w, set, loop)).toList();
@@ -321,7 +301,7 @@ public final class ShellRules {
 
     // A word that a command's input redirect names (the file after <, the end word of a heredoc, the text after <<<).
     boolean inputFile(String word) {
-        return write.inputFiles.contains(word);
+        return write.inputFiles().contains(word);
     }
 
     private static List<String> cut(List<String> words, List<String> expanded) {
@@ -483,11 +463,45 @@ public final class ShellRules {
         }
         ShellCommand command = ShellCommand.read(raw, at, write);
         question = question.strictest(write.unknownTarget(command));
-        for (ShellRule rule : rules) {
-            Decision d = rule.check(command);
-            if (d != null) return d.strictest(question);
-        }
-        return question;
+        Decision first = firstRule(command);
+        return first == null ? question : first.strictest(question);
+    }
+
+    // First matching rule wins, including an explicit allow. A question about an unknown write still applies above.
+    private Decision firstRule(ShellCommand c) {
+        Decision d = env.powershellAssignment(c);
+        if (d == null) d = secretsAndToolCopy(c.words());
+        if (d == null) d = forAPerson(c);
+        if (d == null) d = ownTool(c);
+        if (d == null) d = read.wholeFolder(c);
+        if (d == null) d = cd.check(c, onlyReadsFollow);
+        if (d == null) d = trap(c);
+        if (d != null) return d;
+
+        d = run.nested(c);
+        if (d != null) return d.strictest(write.targets(c));
+        String name = c.name();
+        if (SYSTEM.contains(name)) return Decision.deny("`" + name + "` changes the machine, not the project.");
+        d = env.dump(c);
+        if (d == null) d = write.targets(c);
+        if (d != null) return d;
+
+        d = write.patchOrArchive(c);
+        if (name.equals("git")) return g.git.check(c.args()).strictest(d);
+        if (d != null) return d;
+        if (name.equals("gh")) return g.gh.check(c.args());
+        d = run.packageRunner(c);
+        if (build.isTool(c.cmd())) return build.check(c.args()).strictest(d);
+        if (d == null) d = run.inlineCode(c);
+        if (d == null) d = run.scriptFile(c.cmd(), c.args());
+        if (d != null) return d;
+
+        if (localRequest(c)) return Decision.allow();
+        if (NETWORK.contains(name)) return Decision.ask("`" + name + "` talks to the network. Approve only if you know the destination and nothing secret is sent.");
+        d = write.remove(c);
+        if (d != null) return d;
+        if ((name.equals("pip") || name.equals("pip3")) && c.args().contains("install")) return Decision.ask("installs Python packages on this machine.");
+        return INFRASTRUCTURE.contains(name) ? Decision.ask("`" + name + "` can change shared infrastructure.") : null;
     }
 
     // The values of files=(a b) and of m=([k]=a [l]=b), each as a word, the second also without its key.
@@ -601,11 +615,6 @@ public final class ShellRules {
         return check(a.get(k));
     }
 
-    private Decision nested(ShellCommand c) {
-        Decision d = run.nested(c);
-        return d == null ? null : d.strictest(write.targets(c));
-    }
-
     private Decision secretsAndToolCopy(List<String> words) {
         for (String w : words) {
             if (w.toUpperCase(Locale.ROOT).contains(Markers.APPROVAL_WORD)) return Decision.deny("approvals are posted by a human in Jira, never by an agent.");
@@ -662,24 +671,6 @@ public final class ShellRules {
         return true;
     }
 
-    private Decision machine(ShellCommand c) {
-        return SYSTEM.contains(c.name()) ? Decision.deny("`" + c.name() + "` changes the machine, not the project.") : null;
-    }
-
-    private Decision gitAndPatches(ShellCommand c) {
-        Decision unseen = write.patchOrArchive(c);
-        return c.name().equals("git") ? g.git.check(c.args()).strictest(unseen) : unseen;
-    }
-
-    private Decision gh(ShellCommand c) {
-        return c.name().equals("gh") ? g.gh.check(c.args()) : null;
-    }
-
-    private Decision buildAndPackages(ShellCommand c) {
-        Decision runner = run.packageRunner(c);
-        return build.isTool(c.cmd()) ? build.check(c.args()).strictest(runner) : runner;
-    }
-
     // curl to this machine itself (the project's own dev server), printing the answer or dropping it: nothing leaves the machine and
     // no file is written or sent. Every other option, or a file given with @, asks as before; so does -L, which would follow a
     // redirect to another host.
@@ -709,20 +700,6 @@ public final class ShellRules {
             }
         }
         return urls > 0;
-    }
-
-    private Decision network(ShellCommand c) {
-        if (localRequest(c)) return Decision.allow();
-        return NETWORK.contains(c.name()) ? Decision.ask("`" + c.name() + "` talks to the network. Approve only if you know the destination and nothing secret is sent.") : null;
-    }
-
-    private Decision installers(ShellCommand c) {
-        boolean pip = c.name().equals("pip") || c.name().equals("pip3");
-        return pip && c.args().contains("install") ? Decision.ask("installs Python packages on this machine.") : null;
-    }
-
-    private Decision infrastructure(ShellCommand c) {
-        return INFRASTRUCTURE.contains(c.name()) ? Decision.ask("`" + c.name() + "` can change shared infrastructure.") : null;
     }
 
     // What the line's assignments give each name: the last value (as before). A name with more than one value on the line, or
