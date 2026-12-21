@@ -13,6 +13,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Locks;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.util.GitQuote;
@@ -88,17 +89,13 @@ public final class FileRules {
         try {
             Path abs = g.folders.resolve(path).normalize();
             if (!abs.startsWith(g.root)) {
-                Path real = realish(abs);
+                Path real = realish(abs, 0);
                 if (real.startsWith(g.root)) abs = real;
             }
             return g.root.relativize(abs).toString().replace('\\', '/');
         } catch (RuntimeException e) {
             return path.replace('\\', '/');
         }
-    }
-
-    private static Path realish(Path abs) {
-        return realish(abs, 0);
     }
 
     private static Path realish(Path abs, int depth) {
@@ -122,7 +119,7 @@ public final class FileRules {
         List<String> out = new ArrayList<>(List.of(rel));
         try {
             Path abs = g.folders.resolve(path).normalize();
-            Path real = realish(abs);
+            Path real = realish(abs, 0);
             Path realRoot = g.root.toRealPath();
             String realRel = (real.startsWith(realRoot) ? realRoot.relativize(real) : g.root.relativize(real)).toString().replace('\\', '/');
             if (!realRel.equals(rel)) out.add(realRel);
@@ -372,8 +369,8 @@ public final class FileRules {
         return p;
     }
 
-    boolean isProtected(String rel) {
-        if (Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel) || sdlc.core.Locks.isLocked(g.root, rel)) return true;
+    boolean isProtected(String rel, Locks.Snapshot locks) {
+        if (locks.isLocked(rel) || Glob.any(g.cfg.list("paths.protected"), rel) && !Glob.any(g.cfg.list("paths.agentWritable"), rel)) return true;
         String inGit = inGitFolder(rel);
         return inGit != null && Glob.any(g.cfg.list("paths.protected"), inGit);
     }
@@ -407,7 +404,7 @@ public final class FileRules {
                     for (Path p : List.of(shared, own)) {
                         if (out.stream().anyMatch(p::startsWith)) continue;
                         out.add(p);
-                        Path real = realish(p);
+                        Path real = realish(p, 0);
                         if (!real.equals(p)) out.add(real);
                     }
                 }
@@ -420,18 +417,21 @@ public final class FileRules {
 
     // A name with a line break or a control character is refused before any rule reads it: git output read by lines, a message and
     // a list of names cut it in two, so no rule could be sure which file it names.
-    Decision oddName(String path) {
+    Decision oddName(List<String> paths) {
         String root = g.root.toString();
-        String own = path.startsWith(root) ? path.substring(root.length()) : path;
         String rule = "has a line break or a control character in its name (shown as ?). Agents never write, move or delete such a file: give it a name of printable characters.";
-        if (SafeOut.breaksLine(own)) return Decision.deny("`" + SafeOut.oneLine(path) + "` " + rule);
-        String target = writeTargets(path).stream().filter(SafeOut::breaksLine).findFirst().orElse(null);
-        return target == null ? null : Decision.deny("`" + SafeOut.oneLine(path) + "` is a link to `" + SafeOut.oneLine(target) + "`, which " + rule);
+        for (String path : paths) {
+            if (SafeOut.breaksLine(path.startsWith(root) ? path.substring(root.length()) : path)) return Decision.deny("`" + SafeOut.oneLine(path) + "` " + rule);
+            for (String target : writeTargets(path)) {
+                if (SafeOut.breaksLine(target)) return Decision.deny("`" + SafeOut.oneLine(path) + "` is a link to `" + SafeOut.oneLine(target) + "`, which " + rule);
+            }
+        }
+        return null;
     }
 
     public Decision checkRead(List<String> paths) {
         for (String path : paths) {
-            if (isSecret(path) || writeTargets(path).stream().anyMatch(this::isSecret)) return Decision.deny("`" + SafeOut.oneLine(path) + "` holds credentials or hidden test data. Agents never read it.");
+            if (isSecret(path) || writeTargets(path).stream().anyMatch(rel -> !path.equals(rel) && isSecret(rel))) return Decision.deny("`" + SafeOut.oneLine(path) + "` holds credentials or hidden test data. Agents never read it.");
         }
         return Decision.allow();
     }
@@ -439,52 +439,44 @@ public final class FileRules {
     public Decision checkEdit(List<String> paths) {
         Decision result = Decision.allow();
         String branch = g.branch();
-        for (String path : paths) {
-            Decision odd = oddName(path);
-            if (odd != null) return odd;
-        }
-        for (String path : paths) {
-            for (String alt : otherReadings(path)) {
-                if (isProtected(alt)) return Decision.deny("`" + path + "` may name `" + alt + "`, a guardrail or state file. Use a path from the repository root.");
-            }
+        if (paths.isEmpty()) return result;
+        Decision odd = oddName(paths);
+        if (odd != null) return odd;
+        Locks.Snapshot locks = Locks.current(g.root);
+        for (String path : paths) for (String alt : otherReadings(path)) {
+            if (isProtected(alt, locks)) return Decision.deny("`" + path + "` may name `" + alt + "`, a guardrail or state file. Use a path from the repository root.");
         }
         for (String path : paths) for (String rel : writeTargets(path)) {
             if (rel.startsWith("..") && g.scratch.below(path) != null) continue; // the agent's own scratch folder
             if (rel.startsWith("..")) return Decision.deny("`" + path + "` is outside the repository.");
-            if (isSecret(path) || isSecret(rel)) return Decision.deny("`" + rel + "` holds credentials or hidden test data. Agents never touch it.");
-            if (sdlc.core.Locks.isLocked(g.root, rel)) return Decision.deny("`" + rel + "` is an acceptance test locked by QE (" + sdlc.core.Locks.DIR + "). Make the code pass it; if the test is wrong, ask QE to change and lock it again.");
-            if (isProtected(rel)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
-            boolean scratch = Glob.any(g.cfg.list("paths.agentWritable"), rel);
-            if (!scratch && g.cfg.isProtectedBranch(branch)) {
+            if (isSecret(path) || !path.equals(rel) && isSecret(rel)) return Decision.deny("`" + rel + "` holds credentials or hidden test data. Agents never touch it.");
+            if (locks.isLocked(rel)) return Decision.deny("`" + rel + "` is an acceptance test locked by QE (" + Locks.DIR + "). Make the code pass it; if the test is wrong, ask QE to change and lock it again.");
+            if (isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human changes it (CODEOWNERS review), or the sdlc tool itself.");
+            if (Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
+            if (g.cfg.isProtectedBranch(branch)) {
                 return Decision.deny("you are on protected branch `" + branch + "`. Create a feature branch first: git switch -c feature/<KEY>-short-name origin/" + g.cfg.baseBranch());
             }
-            if (scratch) continue;
-            Decision d = scope(rel);
-            if (d.denied()) return d;
-            result = result.strictest(d);
-            // the approved design gave this very file to the task, by name: that is the approval the question would ask for
-            boolean named = g.task() != null && g.task().scope().contains(rel);
-            if (!named && Glob.any(g.cfg.list("paths.ask"), rel)) {
-                result = result.strictest(Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it."));
-            }
+            result = result.strictest(scope(rel));
+            if (result.denied()) return result;
         }
         return result;
     }
 
     Decision scope(String rel) {
         Work.Task task = g.task();
-        if (Glob.any(g.cfg.list("paths.doc"), rel)) return Decision.allow();
-        boolean code = Glob.any(g.cfg.list("paths.code"), rel);
-        if (task == null) {
-            if (code && g.cfg.bool("guard.requireTaskForCodeEdits", true)) {
+        boolean ask = Glob.any(g.cfg.list("paths.ask"), rel);
+        if (!Glob.any(g.cfg.list("paths.doc"), rel)) {
+            if (task == null && Glob.any(g.cfg.list("paths.code"), rel) && g.cfg.bool("guard.requireTaskForCodeEdits", true)) {
                 return Decision.deny("no active task on branch `" + (g.branch().isEmpty() ? "(detached)" : g.branch()) + "`. Run java .agent/Sdlc.java tasks list <KEY>, then java .agent/Sdlc.java task start <TASK-KEY>."
                         + " With no tasks, tasks list names the next step. A yes in the chat does not open an edit.");
             }
-            return Decision.allow();
+            if (task != null && !ask && !Glob.any(task.scope(), rel)) {
+                return Decision.deny("`" + rel + "` is outside the scope of task " + task.key() + " of story " + task.story() + " (" + String.join(", ", task.scope())
+                        + "). If the work truly needs it, stop this edit and report BLOCKED: the orchestrator has a new LLD version published that names it, and a person approves it.");
+            }
         }
-        if (Glob.any(task.scope(), rel)) return Decision.allow();
-        if (Glob.any(g.cfg.list("paths.ask"), rel)) return Decision.allow();
-        return Decision.deny("`" + rel + "` is outside the scope of task " + task.key() + " of story " + task.story() + " (" + String.join(", ", task.scope())
-                + "). If the work truly needs it, stop this edit and report BLOCKED: the orchestrator has a new LLD version published that names it, and a person approves it.");
+        // The approved design can give this very file to the task by name.
+        if (ask && (task == null || !task.scope().contains(rel))) return Decision.ask("`" + rel + "` changes the build, dependencies, lint/test configuration or the database. Approve only if the task needs it.");
+        return Decision.allow();
     }
 }

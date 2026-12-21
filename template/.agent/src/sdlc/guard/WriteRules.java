@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import sdlc.core.Locks;
 import sdlc.util.Glob;
 import sdlc.util.SafeOut;
 import sdlc.util.ShellWords;
@@ -215,10 +216,10 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 hits.forEach(h -> expanded.add(h.toString()));
             }
         }
-        for (String t : expanded) {
-            Decision odd = g.files.oddName(t);
-            if (odd != null) return odd;
-        }
+        if (expanded.isEmpty()) return null;
+        Decision odd = g.files.oddName(expanded);
+        if (odd != null) return odd;
+        Locks.Snapshot locks = Locks.current(g.root);
         for (String t : expanded) {
             // a new temp folder: cp -r src "$(mktemp -d)/" writes nothing in the repository
             if (t.isBlank() || t.equals("/dev/null") || t.equalsIgnoreCase("nul") || newTemp(t)) continue;
@@ -227,19 +228,19 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                 for (String rel : g.files.writeTargets(t)) {
                     if (!rel.matches("[A-Za-z0-9_./@%+,=~*?-]+")) continue; // a plain pattern only: any other word is no name to come
                     for (String guarded : g.cfg.list("paths.protected")) {
-                        if (!FileRules.isGlob(guarded) && Glob.any(List.of(rel), Glob.normalize(guarded)) && g.files.isProtected(Glob.normalize(guarded))) {
+                        if (!FileRules.isGlob(guarded) && Glob.any(List.of(rel), Glob.normalize(guarded)) && g.files.isProtected(Glob.normalize(guarded), locks)) {
                             return Decision.deny("`" + SafeOut.oneLine(t) + "` may name `" + guarded + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
                         }
                     }
                 }
             }
             for (String alt : g.files.otherReadings(t)) {
-                if (g.files.isProtected(alt)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
+                if (g.files.isProtected(alt, locks)) return Decision.deny("`" + t + "` may name `" + alt + "`, a guardrail or state file. Only a human or the sdlc tool changes it.");
             }
             for (String rel : g.files.writeTargets(t)) {
-                if (g.files.isProtected(rel)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human or the sdlc tool changes it.");
+                if (g.files.isProtected(rel, locks)) return Decision.deny("`" + rel + "` is a guardrail or state file. Only a human or the sdlc tool changes it.");
                 if (rel.startsWith("..") || !Glob.any(g.cfg.list("paths.code"), rel) || Glob.any(g.cfg.list("paths.agentWritable"), rel)) continue;
-                Decision scope = g.files.scope(rel);
+                Decision scope = g.files.scope(rel); // Shell writes here enforce scope denials only.
                 if (scope.denied()) return scope;
             }
         }
@@ -252,10 +253,11 @@ record WriteRules(Guard g, Set<String> inputFiles) {
 
     private boolean guardrails(String folder, Reach reach) {
         boolean direct = reach == Reach.DIRECT;
+        Locks.Snapshot locks = Locks.current(g.root);
         for (String rel : g.files.writeTargets(ShellRules.expandHome(folder))) {
             if (rel.startsWith("..")) continue;
             String r = rel.equals(".") ? "" : rel.replaceAll("/+$", "");
-            if (r.isEmpty() || g.files.isProtected(r) || direct && g.files.isProtected(r + "/x")) return true;
+            if (r.isEmpty() || g.files.isProtected(r, locks) || direct && g.files.isProtected(r + "/x", locks)) return true;
             String prefix = r + "/";
             for (String glob : g.cfg.list("paths.protected")) {
                 String n = Glob.normalize(glob);
@@ -398,9 +400,10 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             else if (a.startsWith("--directory=")) dest = a.substring("--directory=".length());
             else if (name.startsWith("7z") && a.startsWith("-o") && a.length() > 2) dest = a.substring(2);
         }
-        Decision odd = g.files.oddName(ShellRules.expandHome(dest));
+        String path = ShellRules.expandHome(dest);
+        Decision odd = g.files.oddName(List.of(path));
         if (odd != null) return odd;
-        String rel = g.files.relative(ShellRules.expandHome(dest));
+        String rel = g.files.relative(path);
         if (rel.startsWith("..") || ShellRules.BUILD_OUTPUT.matcher(rel).matches() || Glob.any(g.cfg.list("paths.agentWritable"), rel + "/x")) return null;
         return Decision.ask("`" + name + "` unpacks files the guard cannot list into `" + SafeOut.oneLine(dest) + "`. Approve only if nothing lands outside the task scope or on a guardrail file.");
     }

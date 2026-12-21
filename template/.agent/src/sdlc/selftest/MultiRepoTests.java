@@ -603,6 +603,18 @@ final class MultiRepoTests {
         check("locks: a CRLF checkout hashes the same", Locks.hash("a\r\nb\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)).equals(Locks.hash("a\nb\n".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
         Store.write(tmp.resolve(".sdlc/PROJ-70/state.json"), Store.map("story", "PROJ-70", "tasks", Map.of("PROJ-71", Store.map("scope", List.of("src/main/java/com/acme/refund/**")))));
         check("locks: a locked acceptance test is not 'code outside the tasks' scope'", Checks.outsideScope("PROJ-70", List.of(test, "src/main/java/demo/A.java")).equals(List.of("src/main/java/demo/A.java")));
+        var guard = sdlc.workflow.Gates.guard(null);
+        String doc = "docs/temporary-note.md";
+        List<String> batch = List.of("docs/readme.md", doc);
+        Path temporary = tmp.resolve(Locks.DIR + "/PROJ-72.json");
+        check("locks: an edit and a shell command start without a lock on either document",
+                !guard.files.checkEdit(batch).denied() && !guard.shell.check("touch docs/readme.md " + doc, false).denied());
+        Store.write(temporary, Store.map("story", "PROJ-72", "files", Map.of(doc, "0".repeat(64))));
+        check("locks: the same guard sees the next lock even on a later path in a batch",
+                guard.files.checkEdit(batch).reason().contains("locked by QE") && guard.shell.check("touch docs/readme.md " + doc, false).denied());
+        Files.delete(temporary);
+        check("locks: the same guard sees the removal on the next check",
+                !guard.files.checkEdit(batch).denied() && !guard.shell.check("touch docs/readme.md " + doc, false).denied());
         expect("locks: agent edit tool refused on a locked test", tool("replace_string_in_file", "{\"filePath\":\"" + json(tmp) + "/" + test + "\"}"), Decision.Kind.DENY);
         expect("locks: shell write refused on a locked test", shell("echo '' > " + test), Decision.Kind.DENY);
         expect("locks: sed -i refused on a locked test", shell("sed -i s/TS/XX/ " + test), Decision.Kind.DENY);

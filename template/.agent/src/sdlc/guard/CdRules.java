@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import sdlc.core.Locks;
 import sdlc.util.Glob;
 
 record CdRules(Guard g) {
@@ -92,17 +93,17 @@ record CdRules(Guard g) {
         List<String> readings = new ArrayList<>();
         if (to != null && to.startsWith(g.root)) readings.add(g.root.relativize(to).toString().replace('\\', '/'));
         for (String a : c.args()) if (!a.startsWith("-")) readings.addAll(g.files.otherReadings(a));
+        if (readings.isEmpty()) return Decision.allow();
+        Locks.Snapshot locks = Locks.current(g.root);
         for (String rel : readings) {
+            if (rel.isEmpty() || rel.startsWith("..")) continue;
             // a story's own folder below .sdlc may be entered to read there: the agent reads its sources and tasks this way
             if (onlyReadsFollow && c.name().equals("cd") && rel.matches("\\.sdlc/[A-Za-z0-9._-]+(/sources)?")) continue;
-            if (guardFolder(rel)) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(rel) + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
+            if (rel.equals(".git") || rel.startsWith(".git/") || g.files.isProtected(rel, locks)
+                    || g.cfg.list("paths.protected").stream().anyMatch(glob -> Glob.normalize(glob).startsWith(rel + "/"))) {
+                return Decision.deny("`" + sdlc.util.SafeOut.oneLine(rel) + "` holds guardrail or state files and is not a working folder. Run commands from the repository root and name the file's full path.");
+            }
         }
         return Decision.allow();
-    }
-
-    private boolean guardFolder(String rel) {
-        if (rel.isEmpty() || rel.startsWith("..")) return false;
-        if (rel.equals(".git") || rel.startsWith(".git/") || g.files.isProtected(rel)) return true;
-        return g.cfg.list("paths.protected").stream().anyMatch(glob -> Glob.normalize(glob).startsWith(rel + "/"));
     }
 }

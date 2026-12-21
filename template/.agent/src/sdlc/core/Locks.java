@@ -41,6 +41,10 @@ public final class Locks {
             damaged = List.copyOf(damaged);
         }
 
+        public boolean isLocked(String rel) {
+            return entries.containsKey(rel.replace('\\', '/'));
+        }
+
         public List<String> broken(Path root) {
             List<String> out = new ArrayList<>(damaged);
             for (Entry e : entries.values()) {
@@ -124,7 +128,7 @@ public final class Locks {
     }
 
     public static boolean isLocked(Path root, String rel) {
-        return locked(root).containsKey(rel.replace('\\', '/'));
+        return current(root).isLocked(rel);
     }
 
     public static boolean hasStory(Path root, String story) {
