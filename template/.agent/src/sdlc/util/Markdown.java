@@ -46,28 +46,26 @@ public final class Markdown {
      *  converter's rule for a span. A backtick before a comment that no later backtick on the line closes may open a span that the
      *  next line of the paragraph closes: then the line stays whole. */
     private static String withoutComment(String line) {
-        String end = line.endsWith("\r") ? "\r" : "";
-        String text = line.substring(0, line.length() - end.length());
+        if (line.indexOf("<!--") < 0) return line;
         StringBuilder sb = new StringBuilder();
-        Matcher code = CODE_SPAN.matcher(text);
-        Matcher comment = COMMENT.matcher(text);
+        Matcher code = CODE_SPAN.matcher(line);
+        Matcher comment = COMMENT.matcher(line);
         int at = 0;
-        for (int open = text.indexOf("<!--"); open >= 0; open = text.indexOf("<!--", at)) {
-            if (code.find(at) && code.start() < open) {
-                sb.append(text, at, code.end());
-                at = code.end();
-            } else if (text.lastIndexOf('`', open) >= at) {
-                return line;
-            } else if (comment.find(open)) {
-                sb.append(text, at, open);
+        for (int i = 0; i < line.length(); i++) {
+            if (line.charAt(i) == '`') {
+                if (code.find(i)) i = code.end() - 1;
+                else if (line.indexOf("<!--", i) >= 0) return line;
+                else break;
+            } else if (line.charAt(i) == '<' && line.startsWith("<!--", i)) {
+                if (!comment.find(i)) break;
+                sb.append(line, at, i);
                 at = comment.end();
-            } else {
-                break;
+                i = at - 1;
             }
         }
-        String s = sb.append(text, at, text.length()).toString();
-        if (s.equals(text)) return line;
-        return s.isBlank() || BARE_MARK.matcher(s).matches() ? null : s.stripTrailing() + end;
+        if (at == 0) return line;
+        String s = sb.append(line, at, line.length()).toString();
+        return s.isBlank() || BARE_MARK.matcher(s).matches() ? null : s.stripTrailing() + (line.endsWith("\r") ? "\r" : "");
     }
 
     public static Converted toStorage(String md) {
@@ -112,7 +110,7 @@ public final class Markdown {
             } else if (!page.stack.isEmpty() && line.startsWith("  ")) {
                 page.out.append(' ').append(inline(t));
             } else {
-                page.closeLists();
+                if (!page.stack.isEmpty()) page.block();
                 page.para.add(t);
             }
         }
@@ -126,23 +124,26 @@ public final class Markdown {
         private final Deque<Level> stack = new ArrayDeque<>();
         private final List<String> para = new ArrayList<>();
 
-        // Finish any pending paragraph or list before starting another block.
         StringBuilder block() {
-            flush();
-            closeLists();
+            return finish(-1, "");
+        }
+
+        // A new item keeps its parent lists and any matching level. A block closes them all.
+        StringBuilder finish(int indent, String kind) {
+            if (!para.isEmpty()) {
+                out.append("<p>").append(inline(String.join(" ", para))).append("</p>");
+                para.clear();
+            }
+            while (!stack.isEmpty()) {
+                Level top = stack.peek();
+                if (top.indent < indent || top.indent == indent && top.kind.equals(kind)) break;
+                out.append("</li></").append(stack.pop().kind).append('>');
+            }
             return out;
         }
 
-        void flush() {
-            if (para.isEmpty()) return;
-            out.append("<p>").append(inline(String.join(" ", para))).append("</p>");
-            para.clear();
-        }
-
         void item(int indent, String kind, String text) {
-            flush();
-            while (!stack.isEmpty() && stack.peek().indent > indent) closeList();
-            if (!stack.isEmpty() && stack.peek().indent == indent && !stack.peek().kind.equals(kind)) closeList();
+            finish(indent, kind);
             if (stack.isEmpty() || stack.peek().indent < indent) {
                 out.append('<').append(kind).append('>');
                 stack.push(new Level(indent, kind));
@@ -155,14 +156,6 @@ public final class Markdown {
                 text = text.substring(4);
             }
             out.append("<li>").append(box).append(inline(text));
-        }
-
-        void closeList() {
-            out.append("</li></").append(stack.pop().kind).append('>');
-        }
-
-        void closeLists() {
-            while (!stack.isEmpty()) closeList();
         }
     }
 
@@ -245,9 +238,10 @@ public final class Markdown {
 
     private static String[] codeBlock(MatchResult m) {
         StringBuilder body = new StringBuilder();
-        Matcher c = CDATA.matcher(m.group(2));
+        String parameters = m.group(2);
+        Matcher c = CDATA.matcher(parameters);
         while (c.find()) body.append(c.group(1));
-        Matcher l = LANG.matcher(m.group(2));
+        Matcher l = LANG.matcher(parameters);
         return new String[] {m.group(1).contains("mermaid") ? "mermaid" : l.find() ? l.group(1) : "", body.toString().replace("]]]]><![CDATA[>", "]]>")};
     }
 
@@ -258,18 +252,18 @@ public final class Markdown {
             blocks.add("\n```" + b[0] + "\n" + b[1] + (b[1].endsWith("\n") ? "" : "\n") + "```\n");
             return "\u0001" + (blocks.size() - 1) + "\u0001";
         });
-        s = confluenceBlocks(s);
+        s = listsAndTables(s.contains("ac:") ? macros(s) : s);
         s = s.replaceAll("(?s)<ac:structured-macro[^>]*ac:name=\"(toc|children|anchor)\".*?</ac:structured-macro>", "");
         s = s.replaceAll("<ac:image[^>]*>\\s*<ri:attachment ri:filename=\"([^\"]+)\"\\s*/>\\s*</ac:image>", "[image: $1]");
         s = s.replaceAll("<ri:user[^>]*/>", "@user");
         s = s.replaceAll("<h([1-6])[^>]*>", "\n\n\u0002$1 ").replaceAll("</h[1-6]>", "\n");
         s = s.replaceAll("<tr[^>]*>", "\n|").replaceAll("</t[hd]>", " |").replaceAll("<t[hd][^>]*>", " ");
-        s = s.replaceAll("<li[^>]*>", "\n- ").replaceAll("<(p|br|div)[^>]*/?>", "\n");
+        s = LIST_ITEM.matcher(s).replaceAll("\n- ").replaceAll("<(p|br|div)[^>]*/?>", "\n");
         s = inlineMarkdown(s, false);
         s = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&nbsp;", " ").replace("&#9744;", "[ ]").replace("&#9745;", "[x]").replace("&amp;", "&");
         s = Pattern.compile("\u0002([1-6]) ").matcher(s).replaceAll(m -> "#".repeat(Integer.parseInt(m.group(1))) + " ");
         s = restore(s.replace("\u0005", "\n"), blocks, '\u0001');
-        return s.replaceAll("[ \\t]+\n", "\n").replaceAll("\n{3,}", "\n\n").trim() + "\n";
+        return s.replaceAll("(?<![ \\t])[ \\t]++\n", "\n").replaceAll("\n{3,}", "\n\n").trim() + "\n";
     }
 
     private static final Pattern STATUS = Pattern.compile("(?s)<ac:structured-macro[^>]*ac:name=\"status\"[^>]*>(.*?)</ac:structured-macro>");
@@ -280,69 +274,73 @@ public final class Markdown {
     private static final Pattern ADF_DECISION = Pattern.compile("(?s)<ac:adf-node type=\"decision-item\">(.*?)<ac:adf-content>(.*?)</ac:adf-content>\\s*</ac:adf-node>");
     private static final Pattern ADF_ATTR = Pattern.compile("<ac:adf-attribute key=\"([^\"]+)\">([^<]*)</ac:adf-attribute>");
     private static final Pattern TASK = Pattern.compile("(?s)<ac:task>.*?<ac:task-status>(\\w+)</ac:task-status>.*?<ac:task-body>(.*?)</ac:task-body>.*?</ac:task>");
+    private static final Pattern LIST_ITEM = Pattern.compile("<li[^>]*>");
     private static final Pattern ORDERED = Pattern.compile("(?s)<ol[^>]*>(.*?)</ol>");
     private static final Pattern TABLE = Pattern.compile("(?s)<table[^>]*>(.*?)</table>");
     private static final Pattern ROW = Pattern.compile("(?s)<tr[^>]*>(.*?)</tr>");
     private static final Pattern CELL = Pattern.compile("(?s)<t([hd])[^>]*>(.*?)</t[hd]>");
 
-    static String confluenceBlocks(String s) {
+    private static String macros(String s) {
         s = s.replaceAll("(?s)<ac:adf-fallback>.*?</ac:adf-fallback>", "");
         s = each(s, STATUS, mt -> {
             Matcher t = TITLE_PARAM.matcher(mt.group(1));
             return t.find() ? "[" + t.group(1) + "]" : "";
         });
-        s = each(s, PANEL, mt -> "<p><strong>" + label(mt.group(1)) + ":</strong></p>" + mt.group(3));
-        s = each(s, ADF_PANEL, mt -> {
-            String type = "note";
-            Matcher a = ADF_ATTR.matcher(mt.group(1));
-            while (a.find()) if (a.group(1).equals("panel-type")) type = a.group(2);
-            return "<p><strong>" + label(type) + ":</strong></p>" + mt.group(2);
-        });
+        s = each(s, PANEL, mt -> panel(mt.group(1)) + mt.group(3));
+        s = each(s, ADF_PANEL, mt -> panel(attribute(mt, "panel-type")) + mt.group(2));
         s = each(s, EXPAND, mt -> {
             Matcher t = TITLE_PARAM.matcher(mt.group(1));
             return "<p><strong>" + (t.find() ? t.group(1) : "Details") + "</strong></p>" + mt.group(2);
         });
         s = each(s, ADF_DECISION, mt -> {
-            String state = "";
-            Matcher a = ADF_ATTR.matcher(mt.group(1));
-            while (a.find()) if (a.group(1).equals("state")) state = a.group(2);
+            String state = attribute(mt, "state");
             return "<li>Decision" + (state.isEmpty() ? "" : " (" + state.toLowerCase(java.util.Locale.ROOT) + ")") + ": " + mt.group(2) + "</li>";
         });
-        s = s.replaceAll("<ac:adf-node type=\"decision-list\">", "<ul>").replaceAll("</ac:adf-node>", "</ul>");
+        s = s.replace("<ac:adf-node type=\"decision-list\">", "<ul>").replace("</ac:adf-node>", "</ul>");
         s = s.replaceAll("<ac:adf-attribute[^>]*>[^<]*</ac:adf-attribute>", "").replaceAll("</?ac:adf-(extension|content)>", "");
         s = each(s, TASK, mt -> "<li>" + (mt.group(1).equals("complete") ? "[x] " : "[ ] ") + mt.group(2) + "</li>");
-        s = s.replaceAll("<ac:task-list[^>]*>", "<ul>").replaceAll("</ac:task-list>", "</ul>");
-        s = s.replaceAll("(?s)<ac:parameter[^>]*>.*?</ac:parameter>", "");
+        s = s.replaceAll("<ac:task-list[^>]*>", "<ul>").replace("</ac:task-list>", "</ul>");
+        return s.replaceAll("(?s)<ac:parameter[^>]*>.*?</ac:parameter>", "");
+    }
+
+    private static String attribute(MatchResult node, String key) {
+        String value = "";
+        Matcher a = ADF_ATTR.matcher(node.group(1));
+        while (a.find()) if (a.group(1).equals(key)) value = a.group(2);
+        return value;
+    }
+
+    private static String listsAndTables(String s) {
         s = s.replaceAll("<li([^>]*)>\\s*<p[^>]*>", "<li$1>").replaceAll("</p>\\s*</li>", "</li>");
         s = each(s, ORDERED, mt -> {
             int[] n = {0};
-            String items = mt.group(1).replaceAll("</li>", "");
-            return "<p></p>" + Pattern.compile("<li[^>]*>").matcher(items).replaceAll(r -> "\u0005" + (++n[0]) + ". ") + "<p></p>";
+            String items = mt.group(1).replace("</li>", "");
+            return "<p></p>" + LIST_ITEM.matcher(items).replaceAll(r -> "\u0005" + (++n[0]) + ". ") + "<p></p>";
         });
         return each(s, TABLE, mt -> {
             StringBuilder t = new StringBuilder("\u0005\u0005");
             Matcher row = ROW.matcher(mt.group(1));
             boolean first = true;
             while (row.find()) {
-                List<String> cells = new ArrayList<>();
                 Matcher c = CELL.matcher(row.group(1));
-                while (c.find()) cells.add(cellText(c.group(2)));
-                if (cells.isEmpty()) continue;
-                t.append("| ").append(String.join(" | ", cells)).append(" |\u0005");
-                if (first) t.append("|").append(" --- |".repeat(cells.size())).append("\u0005");
+                int columns = 0;
+                while (c.find()) t.append(columns++ == 0 ? "| " : " | ").append(cellText(c.group(2)));
+                if (columns == 0) continue;
+                t.append(" |\u0005");
+                if (first) t.append("|").append(" --- |".repeat(columns)).append("\u0005");
                 first = false;
             }
             return t.append("\u0005").toString();
         });
     }
 
-    private static String label(String type) {
-        return switch (type) {
+    private static String panel(String type) {
+        return "<p><strong>" + switch (type) {
             case "warning", "error" -> "Warning";
             case "tip", "success" -> "Tip";
             case "info" -> "Info";
             default -> "Note";
-        };
+        } + ":</strong></p>";
     }
 
     private static final Pattern ANCHOR = Pattern.compile("<a [^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>");
@@ -351,6 +349,7 @@ public final class Markdown {
     private static final Pattern SPACE = Pattern.compile("\\s+");
 
     private static String inlineMarkdown(String html, boolean cell) {
+        if (html.indexOf('<') < 0) return html;
         String s = html.replace("<strong>", "**").replace("</strong>", "**").replace("<b>", "**").replace("</b>", "**")
                 .replace("<code>", "`").replace("</code>", "`");
         s = ANCHOR.matcher(s).replaceAll("[$2]($1)");

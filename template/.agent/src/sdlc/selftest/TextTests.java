@@ -46,6 +46,15 @@ final class TextTests {
         check("markdown: blocks restore literal dollar signs and backslashes", Markdown.toMarkdown(Markdown.toStorage(blocks).storage()).equals(blocks));
         check("markdown: a list ends before a table and a new paragraph", Markdown.toStorage("- text\n  more\n|cell|\na\nb").storage().equals(
                 "<ul><li>text more</li></ul><table><tbody><tr><td>cell</td></tr></tbody></table><p>a b</p>"));
+        check("markdown: switching list kinds closes only the finished levels", Markdown.toStorage("- a\n  - b\n  1. c\n- d\nend").storage().equals(
+                "<ul><li>a<ul><li>b</li></ul><ol><li>c</li></ol></li><li>d</li></ul><p>end</p>"));
+        String hints = "note <!-- a --> `<!-- b -->` <!-- c --> ";
+        check("markdown: an unclosed span before another hint keeps the whole line", Markdown.withoutComments(hints + "` <!-- d -->").equals(hints + "` <!-- d -->")
+                && Markdown.withoutComments(hints + "`\r\n").equals("note  `<!-- b -->`  `\r\n"));
+        check("markdown: preserve internal blanks and strip spaces only at line ends", Markdown.toMarkdown("<p>A \t B \t\nC</p>").equals("A \t B\nC\n"));
+        String decision = "<ac:adf-node type=\"decision-item\"><ac:adf-attribute key=\"state\">OPEN</ac:adf-attribute>"
+                + "<ac:adf-attribute key=\"state\">DONE</ac:adf-attribute><ac:adf-content>Yes</ac:adf-content></ac:adf-node>";
+        check("markdown: the last decision state wins", Markdown.toMarkdown(decision).equals("- Decision (done): Yes\n"));
         check("sonar path with colon key", Ci.componentPath("com.acme:payments:src/A.java", "com.acme:payments").equals("src/A.java")
                 && Ci.componentPath("other:src/B.java", "com.acme:payments").equals("src/B.java"));
         check("approval line in code block", Approvals.plain("{noformat}SDLC-APPROVED A-1 lld 1v2 abc{noformat}").equals("SDLC-APPROVED A-1 lld 1v2 abc")
