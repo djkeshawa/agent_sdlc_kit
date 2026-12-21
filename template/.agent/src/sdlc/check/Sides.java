@@ -19,7 +19,7 @@ final class Sides implements AutoCloseable {
     private Scratch base;
     private Scratch old;
     private Scratch truths;
-    private final Map<Runner, Scratch> oldTests = new IdentityHashMap<>();
+    private final Map<TestBatch, Scratch> oldTests = new IdentityHashMap<>();
 
     private final boolean parallel;
     private final boolean isolate;
@@ -50,7 +50,7 @@ final class Sides implements AutoCloseable {
 
     // Standalone drivers have separate class directories. Overlap them only when the
     // caller opted into both isolation and parallel builds, never in an existing mode.
-    boolean canOverlap(Runner runner) {
+    boolean canOverlap(TestBatch runner) {
         return parallel && (runner instanceof Runners.Maven || runner instanceof Jest || isolate && runner instanceof Standalone);
     }
 
@@ -105,15 +105,15 @@ final class Sides implements AutoCloseable {
     }
 
     // Restore the other files in one checkout, then discard compiled tests even for files just removed.
-    void isolate(Scratch s, Runner runner, List<String> files, String file) throws IOException {
+    void isolate(Scratch s, TestBatch batch, List<String> files, String file) throws IOException {
         List<String> others = files.stream().filter(f -> !f.equals(file)).toList();
-        if (s == oldTests.get(runner)) s.write(change.head, others);
+        if (s == oldTests.get(batch)) s.write(change.head, others);
         else {
             put(s, change.base, others);
             if (s == truths) put(s, change.head, List.of(file));
             else s.write(change.head, List.of(file));
         }
-        runner.forgetBuilt(s.dir, files);
+        batch.owner().forgetBuilt(s.dir, files);
     }
 
     void restoreTruths(Runner runner, List<String> files) throws IOException {
@@ -121,16 +121,16 @@ final class Sides implements AutoCloseable {
         runner.forgetBuilt(truths.dir, files);
     }
 
-    Scratch oldTests(Runner runner) {
-        return oldTests.computeIfAbsent(runner, r -> Scratch.of(change.head, "old-tests"));
+    Scratch oldTests(TestBatch batch) {
+        return oldTests.computeIfAbsent(batch, r -> Scratch.of(change.head, "old-tests"));
     }
 
     boolean madeOldTests() {
         return !oldTests.isEmpty();
     }
 
-    boolean madeOldTests(Runner runner) {
-        return oldTests.containsKey(runner);
+    boolean madeOldTests(TestBatch batch) {
+        return oldTests.containsKey(batch);
     }
 
     private List<Scratch> made() {

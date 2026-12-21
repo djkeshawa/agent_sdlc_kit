@@ -5,7 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-interface Runner {
+interface Runner extends TestBatch {
+    @Override default Runner owner() { return this; }
+
     String name();
 
     // A selection ends before the first build can change the checkout.
@@ -16,8 +18,6 @@ interface Runner {
     }
 
     boolean support(String path);
-
-    Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds);
 
     default java.util.function.Function<String, String> sharedBySides(Change change, Path checkout) {
         return file -> null;
