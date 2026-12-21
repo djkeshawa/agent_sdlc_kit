@@ -48,9 +48,8 @@ public final class Gates implements Gate {
             out.add("commits were added after the last review (" + lastReview.get("commit") + "); review the current HEAD");
         }
         if (qaRequired(state)) {
-            List<Object> qa = Work.list(state, "qa");
-            Map<String, Object> last = qa.isEmpty() ? null : Json.obj(qa.get(qa.size() - 1));
-            if (last == null || !"PASS".equals(last.get("verdict")) || !head.startsWith(String.valueOf(last.get("commit")))) {
+            Map<String, Object> last = last(Work.list(state, "qa"));
+            if (!"PASS".equals(last.get("verdict")) || !head.startsWith(String.valueOf(last.get("commit")))) {
                 out.add("QA has not passed at the current HEAD (qa-verifier, then java .agent/Sdlc.java qa record " + story + " --file ...)");
             }
         }
@@ -63,8 +62,12 @@ public final class Gates implements Gate {
         return out;
     }
 
+    static Map<String, Object> last(List<Object> rounds) {
+        return rounds.isEmpty() ? Map.of() : Json.obj(rounds.get(rounds.size() - 1));
+    }
+
     static boolean lastApproved(List<Object> reviews) {
-        return !reviews.isEmpty() && "APPROVE".equals(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
+        return "APPROVE".equals(last(reviews).get("verdict"));
     }
 
     static long failedCi(List<Object> rounds) {
@@ -73,15 +76,14 @@ public final class Gates implements Gate {
 
     static Map<String, Object> lastReview(Map<String, Object> state) {
         Map<String, Object> last = null;
-        String lastTs = "";
-        for (Object t : Work.tasks(state).values()) {
-            for (Object r : Work.list(Json.obj(t), "reviews")) {
-                Map<String, Object> m = Json.obj(r);
-                String ts = String.valueOf(m.get("at"));
-                if (ts.compareTo(lastTs) > 0) {
-                    lastTs = ts;
-                    last = m;
-                }
+        String latest = "";
+        for (Object task : Work.tasks(state).values()) {
+            for (Object r : Work.list(Json.obj(task), "reviews")) {
+                var review = Json.obj(r);
+                String at = String.valueOf(review.get("at"));
+                if (at.compareTo(latest) <= 0) continue;
+                latest = at;
+                last = review;
             }
         }
         return last;
@@ -150,7 +152,7 @@ public final class Gates implements Gate {
                 if (List.of("started", "approved").contains(Work.str(t.get("status")))) fresh.add(e.getKey());
                 continue;
             }
-            Map<String, Object> last = Json.obj(reviews.get(reviews.size() - 1));
+            Map<String, Object> last = last(reviews);
             if (seenBy == null || String.valueOf(last.get("at")).compareTo(String.valueOf(seenBy.get("at"))) < 0) seenBy = last;
         }
         if (seenBy == null || Loops.sameCommit(seenBy, Git.head())) return "";
@@ -168,15 +170,15 @@ public final class Gates implements Gate {
         for (Map.Entry<String, Object> e : Work.tasks(state).entrySet()) {
             Map<String, Object> t = Json.obj(e.getValue());
             List<Object> reviews = Work.list(t, "reviews");
-            String last = reviews.isEmpty() ? "-" : String.valueOf(Json.obj(reviews.get(reviews.size() - 1)).get("verdict"));
+            String last = reviews.isEmpty() ? "-" : String.valueOf(last(reviews).get("verdict"));
             out.add(String.format("%-10s %-9s reviews %d (min %d, max %d), last: %s  %s", e.getKey(), t.getOrDefault("status", "new"), reviews.size(), min, max, last, t.getOrDefault("title", "")));
         }
         String later = laterRound(state);
         if (!later.isEmpty()) out.add(later);
         List<Object> qa = Work.list(state, "qa");
-        out.add("QA: " + (qaRequired(state) ? "required" : "not required") + ", rounds " + qa.size() + (qa.isEmpty() ? "" : ", last " + Json.obj(qa.get(qa.size() - 1)).get("verdict")));
+        out.add("QA: " + (qaRequired(state) ? "required" : "not required") + ", rounds " + qa.size() + (qa.isEmpty() ? "" : ", last " + last(qa).get("verdict")));
         List<Object> ci = Work.list(state, "ci");
-        out.add("CI: rounds " + ci.size() + " (max failed " + Ctx.cfg.num("loops.ci.max", 3) + ")" + (ci.isEmpty() ? "" : ", last " + Json.obj(ci.get(ci.size() - 1)).get("result")));
+        out.add("CI: rounds " + ci.size() + " (max failed " + Ctx.cfg.num("loops.ci.max", 3) + ")" + (ci.isEmpty() ? "" : ", last " + last(ci).get("result")));
         if (state.get("pr") instanceof Map<?, ?> pr) out.add("PR: " + pr.get("url"));
         return out;
     }

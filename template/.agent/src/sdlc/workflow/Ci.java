@@ -102,10 +102,10 @@ public final class Ci {
         if (record && !story.isEmpty()) {
             Map<String, Object> state = Work.state(story);
             List<Object> rounds = Work.list(state, "ci");
-            String head = Git.head();
+            Mistakes log = new Mistakes(story);
             // Failed rounds count against loops.ci.max, so a second failed round for the commit of the round before it is a duplicate.
-            if (!green && !rounds.isEmpty() && Loops.sameCommit(Json.obj(rounds.get(rounds.size() - 1)), head)) {
-                sb.append("\n(Not recorded: CI round ").append(rounds.size()).append(" was already recorded for this commit (").append(Git.shortHead())
+            if (!green && Loops.sameCommit(Gates.last(rounds), log.head)) {
+                sb.append("\n(Not recorded: CI round ").append(rounds.size()).append(" was already recorded for this commit (").append(log.commit)
                         .append("). A failed round is for a new commit: fix the causes, get the fix reviewed and pushed, then wait for CI again. This did not use up a round; failed rounds used: ")
                         .append(Gates.failedCi(rounds)).append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
                 System.out.println(sb);
@@ -114,10 +114,10 @@ public final class Ci {
             int round = rounds.size() + 1;
             Path file = Work.storyDir(story).resolve("inbox").resolve("ci-round-" + round + ".md");
             Store.writeText(file, sb.toString());
-            rounds.add(Store.map("round", round, "commit", Git.shortHead(), "commitId", head, "result", green ? "green" : "failed", "pr", pr, "file", Ctx.rel(file), "at", Instant.now().toString()));
+            rounds.add(Store.map("round", round, "commit", log.commit, "commitId", log.head, "result", green ? "green" : "failed", "pr", pr, "file", Ctx.rel(file), "at", Instant.now().toString()));
             Work.save(story, state);
-            for (String[] m : mistakes) Mistakes.found(story, "", m[0].startsWith("sonar") ? "sonar" : "ci", round, m[1], m[2], m[3]);
-            if (green) Mistakes.fixAll(story, null, List.of("ci", "sonar"));
+            for (String[] m : mistakes) log.found("", m[0].startsWith("sonar") ? "sonar" : "ci", round, m[1], m[2], m[3]);
+            if (green) log.fixAll(List.of("ci", "sonar"));
             sb.append("\n(Saved as ").append(Ctx.rel(file)).append("; CI round ").append(round).append(", failed rounds used: ").append(Gates.failedCi(rounds))
                     .append(" of ").append(Ctx.cfg.num("loops.ci.max", 3)).append(".)\n");
             try {

@@ -163,7 +163,23 @@ final class RoundTests {
                 sdlc.workflow.Gates.summary(story).stream().anyMatch(l -> l.contains("later round") && l.endsWith("No review yet of PROJ-23: review that task whole.")));
         Work.taskState(st23, "PROJ-23").put("status", "new");
         Work.save(story, st23);
-        out = review(story, story, "APPROVE", head(repo), "- [ADVISORY] F2 src/A.java:1 - the name could be clearer");
+        for (String task : List.of("PROJ-22", "PROJ-23", "PROJ-21", story)) {
+            Store.log("mistakes", Store.map("event", "found", "id", task, "story", story, "task", task, "source", "qa"));
+        }
+        String reviewed = head(repo);
+        List<List<String>> commands = new java.util.ArrayList<>();
+        Proc.watch(commands::add);
+        try {
+            out = review(story, story, "APPROVE", reviewed, "- [ADVISORY] F2 src/A.java:1 - the name could be clearer");
+        } finally {
+            Proc.watch(null);
+        }
+        var fixed = Store.readLog("mistakes").stream().filter(e -> story.equals(e.get("story")) && "fixed".equals(e.get("event"))).toList();
+        check("story review: fix in task order, skip the new task, close only review findings on the story itself",
+                fixed.stream().map(e -> e.get("task")).toList().equals(List.of("PROJ-21", "PROJ-22", story)) && "review".equals(fixed.get(2).get("source")));
+        check("story review: the whole round uses one HEAD for all its tasks and fixes",
+                commands.stream().filter(c -> c.equals(List.of("git", "rev-parse", "HEAD"))).count() == 1
+                && fixed.stream().allMatch(e -> reviewed.substring(0, 7).equals(e.get("fixedIn"))));
         check("later round: once the new commit is reviewed, status names no later round", sdlc.workflow.Gates.summary(story).stream().noneMatch(l -> l.contains("later round")));
         check("story review: an approval of the fix, with an ADVISORY finding and no repro:, is recorded for every covered task", code == 0
                 && reviewCount(story, "PROJ-21") == 2 && reviewCount(story, "PROJ-22") == 3 && "approved".equals(status(story, "PROJ-21")) && "approved".equals(status(story, "PROJ-22")));
