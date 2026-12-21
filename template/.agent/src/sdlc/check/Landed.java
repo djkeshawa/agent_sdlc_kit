@@ -34,7 +34,6 @@ final class Landed {
     static final long MAX_RECORD_BYTES = 5L << 20;
     static final int MAX_COMMITS = 200;
     private static final int MAX_NAMES = 5;
-    private static final String NO_REPLACE = "GIT_NO_REPLACE_OBJECTS";
 
     // One landed commit: whether a record file of its tree is there; why it is not covered; and what the record says, where it covers it.
     private record Walked(String commit, String tree, String subject, boolean hasRecord, List<String> exceptions, String covered) {}
@@ -49,30 +48,17 @@ final class Landed {
         String since = PrReport.value(opt, "since", "--since takes the last commit of the base branch that an earlier run walked");
         if (since != null && since.startsWith("-")) throw new UsageException("--since takes a commit, not '" + since + "'");
         int max = max(opt);
-        String event = Trusted.eventBase();
-        if (event.isEmpty()) {
-            throw new UsageException("--landed takes the base branch from the environment only, and none is set: set " + String.join(", ", Trusted.BASE_VARIABLES)
-                    + " (the first that is set counts)");
-        }
+        String event = PrReport.eventBase("--landed", "the environment");
         String ref = Trusted.baseRef(), name = Trusted.shortName(ref);
         if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + name + " is not in this checkout: fetch it first (git fetch origin " + event + ")");
-        if (out != null) {
-            String link = PrReport.throughLink(Path.of(out));
-            if (link != null) throw new UsageException("--out " + out + " " + link + ": the report is not written there");
-        }
-        String replace = Proc.ENV.get(NO_REPLACE);
-        // a replace ref of the checkout would show another commit or tree in the place of the one that landed
-        Proc.ENV.put(NO_REPLACE, "1");
-        try {
+        PrReport.checkOutput(out);
+        return Git.withoutReplacements(() -> {
             String tip = PrReport.rev(ref + "^{commit}");
             Config rules = PrReport.rules(ref, name);
             Ctx.cfg = rules != null ? rules : Config.parse("stack: java-maven\n");
             PrReport.write("--landed", out, report(name, tip, rules != null, records, since, max));
-        } finally {
-            if (replace == null) Proc.ENV.remove(NO_REPLACE);
-            else Proc.ENV.put(NO_REPLACE, replace);
-        }
-        return 0;
+            return 0;
+        });
     }
 
     private static String report(String name, String tip, boolean rules, String recordsOption, String since, int max) {
@@ -80,7 +66,7 @@ final class Landed {
         md.add("## sdlc check --landed: what landed on " + PrReport.code(name));
         md.add("");
         md.add("- base: " + PrReport.code(name) + " at " + tip + ", named by " + PrReport.variable());
-        md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + PrReport.brief(tip) + (rules ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
+        md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + Git.shortId(tip) + (rules ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
         md.add("- run: nothing of the checkout; git objects and the records folder are read as data");
 
         String from = null, sinceProblem = null;
@@ -137,7 +123,7 @@ final class Landed {
         for (Walked w : walked) {
             if (w.covered() != null) continue;
             none = false;
-            md.add("- " + PrReport.brief(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + PrReport.brief(w.tree()) + ":");
+            md.add("- " + Git.shortId(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + Git.shortId(w.tree()) + ":");
             for (String e : w.exceptions()) md.add("  - " + e);
         }
         if (none) md.add("None.");
@@ -145,7 +131,7 @@ final class Landed {
         md.add("### Covered");
         md.add("");
         if (covered == 0) md.add("None.");
-        for (Walked w : walked) if (w.covered() != null) md.add("- " + PrReport.brief(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + PrReport.brief(w.tree()) + ": " + w.covered());
+        for (Walked w : walked) if (w.covered() != null) md.add("- " + Git.shortId(w.commit()) + " " + PrReport.code(w.subject()) + ", tree " + Git.shortId(w.tree()) + ": " + w.covered());
         md.add("");
         md.add("### What this report does not say");
         md.add("");
@@ -239,13 +225,13 @@ final class Landed {
             for (TreeRecord.Obligation o : record.obligations()) if (o.state().equals("violated")) why.add("the record says that this obligation is violated: " + PrReport.code(o.what()));
             if (!record.approval().result().equals("satisfied")) why.add("the record says the approval is " + record.approval().result() + approval(record.approval()));
         }
-        String covered = record != null && why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + PrReport.brief(record.mandateBlob()) + ", scope " + record.scope()
+        String covered = record != null && why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + Git.shortId(record.mandateBlob()) + ", scope " + record.scope()
                 + ", approval satisfied" + approval(record.approval()) + (brought.isEmpty() ? "; the mandate came with an earlier commit of the base branch" : "") : null;
         return new Walked(commit, tree, subject(commit), has, why, covered);
     }
 
     private static String approval(TreeRecord.Approval a) {
-        return (a.review() == null ? "" : " in review " + a.review()) + (a.login() == null ? "" : " by " + PrReport.code(a.login())) + (a.commit() == null ? "" : " on " + PrReport.brief(a.commit()));
+        return (a.review() == null ? "" : " in review " + a.review()) + (a.login() == null ? "" : " by " + PrReport.code(a.login())) + (a.commit() == null ? "" : " on " + Git.shortId(a.commit()));
     }
 
     // A record file, read as data: never through a link, at most MAX_RECORD_BYTES, strict UTF-8 and strict JSON.

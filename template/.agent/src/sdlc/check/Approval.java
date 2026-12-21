@@ -18,6 +18,7 @@ import sdlc.check.HostFiles.Review;
 import sdlc.check.MandateVerdict.Entry;
 import sdlc.check.MandateVerdict.State;
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
 import sdlc.util.Fs;
@@ -131,7 +132,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
                 continue;
             }
             String who = "review " + r.id() + " by " + (r.user() == null ? "an account the host does not name" : PrReport.code(r.user().login()))
-                    + (r.commit() == null ? "" : " on commit " + brief(r.commit()));
+                    + (r.commit() == null ? "" : " on commit " + Git.shortId(r.commit()));
             Why why = k == Kind.APPROVAL ? approval(r, latest, events, commits, pull, g, tip, rel, atHead.id(), work, never) : refusal(r, k, events);
             out.add(new Judged(r.id(), r.user() == null ? null : r.user().login(), r.commit(), why.state(), who + ": " + why.text(),
                     k == Kind.APPROVAL || k == Kind.WITHDRAWN || k == Kind.CLASH));
@@ -152,15 +153,15 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     // a merge of two parents whose first is on the base branch. With any other head the commits of the work would be listed from a commit that
     // is not what the report judges, a push during the run among them. Null where it is.
     private static String notTheHead(String named, String head, String tip) {
-        if (rev(named + "^{commit}") == null) return "the pull request file names the head " + brief(named) + ", which is not in this checkout";
+        if (rev(named + "^{commit}") == null) return "the pull request file names the head " + Git.shortId(named) + ", which is not in this checkout";
         if (git("merge-base", "--is-ancestor", named, tip).ok()) {
-            return "the pull request file names the head " + brief(named) + ", which is on the base branch already: there is no work to attribute from it, and the "
-                    + "report reads " + brief(head);
+            return "the pull request file names the head " + Git.shortId(named) + ", which is on the base branch already: there is no work to attribute from it, and the "
+                    + "report reads " + Git.shortId(head);
         }
         if (named.equals(head)) return null;
         String[] ids = git("rev-list", "--parents", "-n", "1", head, "--").out().strip().split(" ");
         if (ids.length == 3 && ids[2].equals(named) && git("merge-base", "--is-ancestor", ids[1], tip).ok()) return notTheMerge(head, ids[1], named);
-        return "the pull request file names another head (" + brief(named) + ") than the commit this report reads (" + brief(head) + "), which is not the merge of that "
+        return "the pull request file names another head (" + Git.shortId(named) + ") than the commit this report reads (" + Git.shortId(head) + "), which is not the merge of that "
                 + "head into the base branch either: the branch may have been pushed during the run";
     }
 
@@ -171,7 +172,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     // line is a line of a parent. That diff is not empty for some merges git makes by itself (two changes a line apart), so there the
     // reason says that this git cannot tell, and blames nobody. Null where it is the host's merge.
     private static String notTheMerge(String head, String first, String named) {
-        String merge = "the commit this report reads (" + brief(head) + ") is a merge of the pull request's head " + brief(named);
+        String merge = "the commit this report reads (" + Git.shortId(head) + ") is a merge of the pull request's head " + Git.shortId(named);
         // the tree of no file, which git knows without storing it: attributes read from it are none
         String tree = rev(head + "^{tree}"), none = git("hash-object", "-t", "tree", "--stdin").out().strip();
         Proc redo = null;
@@ -275,7 +276,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     private static Why approval(Review r, Map<Long, Review> latest, Map<Long, Dismissal> events, Map<String, Commit> commits, Pull pull, Ground g, String tip,
             String rel, String blob, Work[] work, BaseFiles never) {
         Dismissal pushed = r.state().equals("DISMISSED") ? events.get(r.id()) : null;
-        String note = pushed == null ? "" : "; it was dismissed by the host when commit " + brief(pushed.commit()) + " was pushed, and the host keeps the record";
+        String note = pushed == null ? "" : "; it was dismissed by the host when commit " + Git.shortId(pushed.commit()) + " was pushed, and the host keeps the record";
         String bot = bot(r, g.bots());
         if (bot != null) return no(bot);
         String login = PrReport.code(r.user().login());
@@ -297,7 +298,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         if (!mb.ok() || mb.out().isBlank()) return doubt("the commit the review was given on has no commit in common with the base branch");
         Entry m = entry(c, rel);
         if (m == null || !m.file()) return no("that commit does not hold the mandate" + (m == null ? "" : ": it has " + m.kind() + " there"));
-        if (!m.id().equals(blob)) return no("the mandate was edited after this approval (blob " + brief(m.id()) + ", now " + brief(blob) + "): an amendment, which needs a review with the change in view");
+        if (!m.id().equals(blob)) return no("the mandate was edited after this approval (blob " + Git.shortId(m.id()) + ", now " + Git.shortId(blob) + "): an amendment, which needs a review with the change in view");
         Proc diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", mb.out().strip(), c, "--");
         if (!diff.ok()) return doubt("the change of that commit cannot be read (git diff: " + PrReport.code(diff.err().strip()) + ")");
         List<String> others = new ArrayList<>(), tests = new ArrayList<>(), claimed = new ArrayList<>(), kept = new ArrayList<>(), odd = new ArrayList<>();
@@ -330,7 +331,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         Why who = author(r, work[0], commits);
         if (who != null) return who;
         return new Why(State.SATISFIED, "that commit differs from its merge base only in the mandate and " + tests.size() + " locked test" + (tests.size() == 1 ? "" : "s")
-                + (tests.isEmpty() ? "" : " (" + shown(tests) + ")") + "; its mandate is blob " + brief(blob) + ", as here" + note);
+                + (tests.isEmpty() ? "" : " (" + shown(tests) + ")") + "; its mandate is blob " + Git.shortId(blob) + ", as here" + note);
     }
 
     private static String shown(List<String> paths) {
@@ -429,11 +430,11 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             Commit at = commits.get(c);
             if (at == null) missing.add(c);
             else if (at.identities().stream().anyMatch(i -> i.account() != null && i.account() == r.user().id())) {
-                return no(PrReport.code(r.user().login()) + " is an author or the committer of commit " + brief(c) + " of the work, as the host attributes it");
+                return no(PrReport.code(r.user().login()) + " is an author or the committer of commit " + Git.shortId(c) + " of the work, as the host attributes it");
             }
         }
         if (missing.isEmpty()) return null;
-        return doubt("commit " + brief(missing.get(0)) + " of the work is not in the commits file, so who wrote it is not known"
+        return doubt("commit " + Git.shortId(missing.get(0)) + " of the work is not in the commits file, so who wrote it is not known"
                 + (missing.size() > 1 ? " (and " + (missing.size() - 1) + " more)" : ""));
     }
 
@@ -448,7 +449,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         for (String line : lines) {
             String[] ids = line.strip().split(" ");
             Proc diff = git("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", ids.length > 1 ? ids[1] : Change.emptyTree(), ids[0], "--");
-            if (!diff.ok()) return new Work(null, "the change of commit " + brief(ids[0]) + " cannot be read (git diff: " + PrReport.code(diff.err().strip()) + ")");
+            if (!diff.ok()) return new Work(null, "the change of commit " + Git.shortId(ids[0]) + " cannot be read (git diff: " + PrReport.code(diff.err().strip()) + ")");
             if (!List.of(diff.out().split("\0")).equals(List.of(rel))) out.add(ids[0]);
         }
         return new Work(out, null);
@@ -491,9 +492,5 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
 
     private static Entry entry(String tree, String path) {
         return Entry.find(git("ls-tree", "-z", "--full-tree", tree, "--", path), path);
-    }
-
-    private static String brief(String sha) {
-        return sha.length() > 12 ? sha.substring(0, 12) : sha;
     }
 }

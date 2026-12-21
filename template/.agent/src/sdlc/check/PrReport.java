@@ -55,7 +55,6 @@ final class PrReport {
     static final String BODY = "SDLC_PR_BODY";
     private static final String CANDIDATE = "From the candidate's own build, which ran the pull request's code; not protected.";
     private static final Set<String> OPTIONS = Set.of("pr-report", "mandate", "reports", "out", "pull", "reviews", "events", "commits");
-    private static final String NO_REPLACE = "GIT_NO_REPLACE_OBJECTS";
     static final int MAX_REVIEWS = 20;
     private static final Pattern DECLARED = Pattern.compile("(?i)\\s*mandate\\s*:\\s*(\\S+)\\s*");
     private static final Pattern PACKAGE = Pattern.compile("\\s*package\\s+([\\p{L}\\p{N}_$.]+)\\s*;?\\s*");
@@ -130,31 +129,18 @@ final class PrReport {
         if ((host.pull() == null) != (host.reviews() == null) || host.pull() == null && host.given()) {
             Approval.of(host.pull(), host.reviews(), host.events(), host.commits(), null);
         }
-        String replace = Proc.ENV.get(NO_REPLACE);
-        // a replace ref of the checkout would show another commit or tree than the pull request's: the rules, the mandate, the change
-        Proc.ENV.put(NO_REPLACE, "1");
-        try {
-            String event = Trusted.eventBase();
-            if (event.isEmpty()) {
-                throw new UsageException("--pr-report takes the base branch from the pull request event only, and none is set: set " + String.join(", ", Trusted.BASE_VARIABLES)
-                        + " (the first that is set counts)");
-            }
+        return Git.withoutReplacements(() -> {
+            String event = eventBase("--pr-report", "the pull request event");
             Declared id = declared(opt.get("mandate"), Trusted.env.apply(BODY));
             String ref = Trusted.baseRef(), name = Trusted.shortName(ref);
             if (!Git.refExists(ref + "^{commit}")) throw new UsageException("the base branch " + name + " is not in this checkout: fetch it first (git fetch origin " + event + ")");
             if (!Git.refExists("HEAD^{commit}")) throw new UsageException("this checkout has no commit");
             Proc mb = Proc.run(Ctx.root, "git", "merge-base", ref, "HEAD");
             if (!mb.ok() || mb.out().isBlank()) throw new UsageException("this checkout has no commit in common with " + name + " (a shallow clone?): fetch more history");
-            if (out != null) {
-                String link = throughLink(Path.of(out));
-                if (link != null) throw new UsageException("--out " + out + " " + link + ": the report is not written there");
-            }
+            checkOutput(out);
             write("--pr-report", out, String.join("\n", print(judge(id, ref, name, mb.out().strip(), reports, host))) + "\n");
-        } finally {
-            if (replace == null) Proc.ENV.remove(NO_REPLACE);
-            else Proc.ENV.put(NO_REPLACE, replace);
-        }
-        return 0;
+            return 0;
+        });
     }
 
     // Everything the report judges, read in the order the report needs it; it prints nothing, and nothing but git starts.
@@ -226,9 +212,9 @@ final class PrReport {
         Change change = j.change();
         md.add("## sdlc check: report on a pull request");
         md.add("");
-        md.add("- base: " + code(j.name()) + " at " + brief(j.tip()) + ", named by " + j.variable() + "; the change is read from the merge base " + brief(change.base) + " to "
-                + brief(j.head()) + ", committed files only");
-        md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + brief(j.tip()) + (j.rules() != null ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
+        md.add("- base: " + code(j.name()) + " at " + Git.shortId(j.tip()) + ", named by " + j.variable() + "; the change is read from the merge base " + Git.shortId(change.base) + " to "
+                + Git.shortId(j.head()) + ", committed files only");
+        md.add("- rules: .agent/sdlc.yml and .agent/org.yml as they are at " + Git.shortId(j.tip()) + (j.rules() != null ? "" : " (there is no .agent/sdlc.yml there, so the defaults)"));
         md.add("- run: nothing of the pull request; git objects and test reports are read as data");
         md.add("- changed: " + change.files.size() + " file" + (change.files.size() == 1 ? "" : "s"));
         md.add("");
@@ -814,6 +800,19 @@ final class PrReport {
         return v == null ? null : Path.of(v);
     }
 
+    static String eventBase(String option, String source) {
+        String event = Trusted.eventBase();
+        if (event.isEmpty()) throw new UsageException(option + " takes the base branch from " + source + " only, and none is set: set "
+                + String.join(", ", Trusted.BASE_VARIABLES) + " (the first that is set counts)");
+        return event;
+    }
+
+    static void checkOutput(String out) {
+        if (out == null) return;
+        String link = throughLink(Path.of(out));
+        if (link != null) throw new UsageException("--out " + out + " " + link + ": the report is not written there");
+    }
+
     static String variable() {
         for (String v : Trusted.BASE_VARIABLES) {
             String s = Trusted.env.apply(v);
@@ -826,10 +825,6 @@ final class PrReport {
         Proc p = Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref);
         if (!p.ok() || p.out().isBlank()) throw new UsageException("git rev-parse " + ref + " failed: " + p.err().strip());
         return p.out().strip();
-    }
-
-    static String brief(String sha) {
-        return sha.length() > 12 ? sha.substring(0, 12) : sha;
     }
 
     // The path was checked for links inside the checkout before; the file itself is opened without following one. Between the check and the

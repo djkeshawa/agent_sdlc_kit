@@ -45,6 +45,22 @@ public final class Git {
         return h.length() >= 7 ? h.substring(0, 7) : h;
     }
 
+    public static String shortId(String id) {
+        return id.substring(0, Math.min(12, id.length()));
+    }
+
+    // Read the original commits, trees and blobs even if the checkout has local replace refs.
+    public static <T> T withoutReplacements(java.util.function.Supplier<T> read) {
+        String key = "GIT_NO_REPLACE_OBJECTS";
+        String previous = Proc.ENV.put(key, "1");
+        try {
+            return read.get();
+        } finally {
+            if (previous == null) Proc.ENV.remove(key);
+            else Proc.ENV.put(key, previous);
+        }
+    }
+
     public static boolean refExists(String ref) {
         return Proc.run(Ctx.root, "git", "rev-parse", "--verify", "-q", ref).ok();
     }

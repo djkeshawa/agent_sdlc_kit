@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
+import sdlc.core.Git;
 import sdlc.core.UsageException;
 import sdlc.util.Json;
 
@@ -177,7 +178,7 @@ public final class MandateCli {
             }
             String now = Mandate.hashObject(root, e.getKey(), f);
             if (!now.equals(e.getValue()))
-                out.add(e.getKey() + " has blob " + short12(now) + " now, but oracle.locked says it must have " + short12(e.getValue()));
+                out.add(e.getKey() + " has blob " + Git.shortId(now) + " now, but oracle.locked says it must have " + Git.shortId(e.getValue()));
         }
         return out;
     }
@@ -239,9 +240,5 @@ public final class MandateCli {
         } catch (RuntimeException e) {
             return "";
         }
-    }
-
-    private static String short12(String blob) {
-        return blob.length() > 12 ? blob.substring(0, 12) : blob;
     }
 }

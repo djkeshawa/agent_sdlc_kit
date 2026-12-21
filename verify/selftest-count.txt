@@ -92,4 +92,5 @@
 # Then 2 for reporting idioms across boundaries and files in analyse.
 # Then 1 for strict and permissive Unicode escapes in JSON.
 # Then 1 for batching the files that Vitest imports and names as projects.
-5654
+# Then 1 for restoring Git replacement settings after a report failure.
+5655

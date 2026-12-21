@@ -58,6 +58,13 @@ final class PrReportTests {
                 Path away = repos.temp("sdlc-prreport-away");
                 Trusted.env = name -> null;
                 build(repo, away);
+                Proc.ENV.put("GIT_NO_REPLACE_OBJECTS", "0");
+                try {
+                    check("pr report: a missing base restores a pre-existing replace setting", usage(Map.of(), Map.of())
+                            && error.contains("pull request event only") && "0".equals(Proc.ENV.get("GIT_NO_REPLACE_OBJECTS")));
+                } finally {
+                    Proc.ENV.remove("GIT_NO_REPLACE_OBJECTS");
+                }
                 options(repo);
                 bases(repo);
                 declared(repo);
