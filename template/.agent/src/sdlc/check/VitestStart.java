@@ -698,14 +698,15 @@ public final class VitestStart {
         tests.removeIf(p -> !Runners.Vitest.testFile(p));
         if (tests.isEmpty()) return null;
         Scratch pure = sides.old();
+        tests.removeIf(path -> !(Runners.owner(runners, pure.dir, path) instanceof Runners.Vitest));
+        if (tests.isEmpty()) return null;
+        var sources = change.prefetch(tests::contains);
         Map<String, Map<String, List<String>>> projects = new java.util.TreeMap<>();
         for (String path : tests) {
-            if (!(Runners.owner(runners, pure.dir, path) instanceof Runners.Vitest)) continue;
             Map<String, List<String>> named = projects.computeIfAbsent(Runners.Vitest.project(pure.dir, path), k -> new java.util.TreeMap<>());
-            List<String> names = environments(change.after(path), change.before(path));
+            List<String> names = environments(change.read(sources, change.head, path), change.read(sources, change.base, path));
             if (!names.isEmpty()) named.put(path, names);
         }
-        if (projects.isEmpty()) return null;
         Reading r = new Reading(pure.dir, changed);
         String unsafe = unsafe(pure.dir);
         if (unsafe != null) r.unknown.add(unsafe);

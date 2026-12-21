@@ -88,4 +88,5 @@
 # Then 1 for interleaved JVM suites and 2 for Vitest titles shared across files or states.
 # Then 1 for checking the presence of test files shared by separate runs.
 # Then 1 for finding the base branch without a process for every missing ref.
-5649
+# Then 1 for reading Vitest environments from both versions in a batch.
+5650

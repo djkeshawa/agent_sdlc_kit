@@ -1986,8 +1986,8 @@ public final class Runners {
         }
 
         @Override
-        public String sharedBySides(Change change, Path checkout, String file) {
-            return NodePackages.shared(change, checkout, project(checkout, file));
+        public java.util.function.Function<String, String> sharedBySides(Change change, Path checkout) {
+            return NodePackages.shared(change, checkout, file -> project(checkout, file));
         }
 
         static String project(Path checkout, String path) {

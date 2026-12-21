@@ -14,8 +14,8 @@ interface Runner {
 
     Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds);
 
-    default String sharedBySides(Change change, Path checkout, String file) {
-        return null;
+    default java.util.function.Function<String, String> sharedBySides(Change change, Path checkout) {
+        return file -> null;
     }
 
     default void forgetBuilt(Path checkout, List<String> files) {

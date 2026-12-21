@@ -22,33 +22,26 @@ final class Jest implements Runner {
 
     @Override public boolean support(String path) { return Runners.Vitest.testSide(path); }
 
+    private static Object manifest(Path dir) {
+        try {
+            Path file = dir.resolve("package.json");
+            return Files.isRegularFile(file) ? Json.parseStrict(Files.readString(file)) : null;
+        } catch (IOException | IllegalArgumentException e) {
+            return null; // An unreadable manifest cannot establish ownership or a preference.
+        }
+    }
+
     private static String project(Path checkout, String path) {
         return Runners.nearest(checkout, path, dir -> {
-            Path manifest = dir.resolve("package.json");
-            if (!Files.isRegularFile(manifest)) return false;
-            try {
-                Object pkg = Json.parseStrict(Files.readString(manifest));
-                for (String section : List.of("devDependencies", "dependencies", "peerDependencies", "optionalDependencies")) {
-                    if (Json.map(Json.at(pkg, section)).containsKey("jest")) return true;
-                }
-            } catch (IOException | IllegalArgumentException ignored) {
-                // An unreadable manifest cannot establish ownership.
-            }
-            return false;
+            Object pkg = manifest(dir);
+            return pkg != null && NodePackages.DEPENDENCIES.stream().anyMatch(section -> Json.map(Json.at(pkg, section)).containsKey("jest"));
         });
     }
 
-    // A workspace may be migrating between runners. Respect a simple test script
-    // in a dual-runner package, but never execute it or guess at a composite script.
+    // Use a simple script as a preference, without executing it or guessing at a composite script.
     private static String preferred(Path checkout, String dir) {
-        try {
-            Object pkg = Json.parseStrict(Files.readString(checkout.resolve(dir).resolve("package.json")));
-            String script = Json.str(pkg, "scripts.test").strip();
-            if (script.matches("(?:jest|vitest)(?: +[a-zA-Z0-9_./=-]+)*")) return script.split(" ")[0];
-        } catch (IOException | IllegalArgumentException ignored) {
-            // Report the ambiguity below.
-        }
-        return "";
+        String script = Json.str(manifest(checkout.resolve(dir)), "scripts.test").strip();
+        return script.matches("(?:jest|vitest)(?: +[a-zA-Z0-9_./=-]+)*") ? script.split(" ")[0] : "";
     }
 
     @Override
@@ -62,8 +55,8 @@ final class Jest implements Runner {
     }
 
     @Override
-    public String sharedBySides(Change change, Path checkout, String file) {
-        return NodePackages.shared(change, checkout, project(checkout, file));
+    public java.util.function.Function<String, String> sharedBySides(Change change, Path checkout) {
+        return NodePackages.shared(change, checkout, file -> project(checkout, file));
     }
 
     @Override

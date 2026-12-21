@@ -65,14 +65,10 @@ final class SelfTestRunner implements Runner {
     }
 
     @Override
-    public String sharedBySides(Change change, Path checkout, String file) {
-        for (Change.File f : change.files) {
-            String path = f.path();
-            if (!path.equals("shared.lock") && !path.endsWith("/shared.lock")) continue;
-            String dir = path.contains("/") ? path.substring(0, path.lastIndexOf('/') + 1) : "";
-            if (file.startsWith(dir)) return "the change touches shared.lock, which both sides ran with";
-        }
-        return null;
+    public java.util.function.Function<String, String> sharedBySides(Change change, Path checkout) {
+        List<String> dirs = change.files.stream().map(Change.File::path).filter(p -> p.equals("shared.lock") || p.endsWith("/shared.lock"))
+                .map(p -> p.substring(0, p.lastIndexOf('/') + 1)).toList();
+        return file -> dirs.stream().anyMatch(file::startsWith) ? "the change touches shared.lock, which both sides ran with" : null;
     }
 
     @Override

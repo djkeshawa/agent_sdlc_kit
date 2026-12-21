@@ -290,6 +290,17 @@ final class VitestStartTests {
         Start s = starts.isEmpty() ? null : starts.get(0);
         check("vitest start: the script gets every environment that a test file it runs names in a comment, read from git, each once",
                 s != null && s.script().contains("const DOCBLOCKS = {\"src/half.test.js\":[\"repo\",\"other-env\"]};"));
+        starts.clear();
+        List<List<String>> reads = new ArrayList<>();
+        Proc.watch(reads::add);
+        try {
+            ran(repo, r -> write(r, "src/keep.test.js", "// @vitest-environment other-env\n"));
+        } finally {
+            Proc.watch(null);
+        }
+        check("vitest start: the changed tests' environments are read together from both versions",
+                starts.size() == 1 && starts.get(0).script().contains("\"src/keep.test.js\":[\"other-env\"]")
+                        && reads.stream().noneMatch(cmd -> cmd.contains("show") && cmd.stream().anyMatch(arg -> arg.endsWith(":src/keep.test.js"))));
         check("vitest start: names in comments are found as Vitest finds them, also the jest form, and each name once",
                 VitestStart.docblocks("/* @vitest-environment a-b */ // @jest-environment c\n@vitest-environment-options {}\n@vitest-environment\ta-b @vitest-environment  e_f!")
                         .equals(List.of("a-b", "c", "e_f")) && VitestStart.docblocks(null).isEmpty());

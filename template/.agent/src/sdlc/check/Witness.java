@@ -540,8 +540,8 @@ final class Witness {
         }
 
         @Override
-        public String sharedBySides(Change c, java.nio.file.Path checkout, String file) {
-            return runner.sharedBySides(c, checkout, file);
+        public java.util.function.Function<String, String> sharedBySides(Change c, java.nio.file.Path checkout) {
+            return runner.sharedBySides(c, checkout);
         }
 
         @Override
@@ -785,6 +785,7 @@ final class Witness {
         Map<String, Names> named = new LinkedHashMap<>();
         Map<String, Skips> skipsIn = new LinkedHashMap<>();
         Map<String, String> sharedIn = new LinkedHashMap<>();
+        var sharedBySides = runner.sharedBySides(change, head.dir);
         Set<String> short1 = new LinkedHashSet<>();
         Set<String> counted = new LinkedHashSet<>(), switched = new LinkedHashSet<>();
         List<String> movedShort = new ArrayList<>();
@@ -797,7 +798,7 @@ final class Witness {
                         + (a == null ? "no result" : a.problem()), by, broken ? Cover.FILE : Cover.NONE));
                 continue;
             }
-            String shared = runner.sharedBySides(change, head.dir, f);
+            String shared = sharedBySides.apply(f);
             sharedIn.put(f, shared);
             boolean mv = moved.containsKey(f);
             FileRun o = edited.contains(f) || mv ? seen.of(Side.OLD, f).get(0) : null;

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -259,6 +260,30 @@ public final class Change {
     public String after(String path) {
         wholeRead.accept(path);
         return Trusted.read(head, path);
+    }
+
+    // Only the raw diff can establish absence of a file. A path without a file can still be a directory.
+    Map<String, String> prefetch(java.util.function.Predicate<String> needed) {
+        Map<String, String> texts = new HashMap<>();
+        List<String> objects = new ArrayList<>();
+        for (File file : files) {
+            String path = file.path();
+            if (!needed.test(path) || !batchable(path)) continue;
+            wholeRead.accept(path);
+            String before = base + ":" + path, after = head + ":" + path;
+            if (file.status().equals("A")) texts.put(before, null);
+            else objects.add(before);
+            if (file.status().equals("D")) texts.put(after, null);
+            else objects.add(after);
+        }
+        texts.putAll(Git.prefetch(objects));
+        return texts;
+    }
+
+    // Readers that also care about directories retry anything other than a complete blob.
+    String read(Map<String, String> texts, String tree, String path) {
+        String text = texts.get(tree + ":" + path);
+        return text != null ? text : tree.equals(base) ? before(path) : after(path);
     }
 
     Git.Patch patch() {

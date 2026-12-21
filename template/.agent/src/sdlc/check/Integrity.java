@@ -72,10 +72,6 @@ public final class Integrity {
             "pnpm-lock.yaml", List.of("package.json"), "gradle.lockfile", List.of("build.gradle", "build.gradle.kts"), "poetry.lock", List.of("pyproject.toml"),
             "Pipfile.lock", List.of("Pipfile"), "Cargo.lock", List.of("Cargo.toml"), "go.sum", List.of("go.mod"), "Gemfile.lock", List.of("Gemfile"));
 
-    private static boolean isPackageJson(String path) {
-        return path.equals("package.json") || path.endsWith("/package.json");
-    }
-
     private static boolean isPom(String path) {
         return path.equals("pom.xml") || path.endsWith("/pom.xml");
     }
@@ -85,7 +81,7 @@ public final class Integrity {
     }
 
     private boolean buildOrScript(String path) {
-        return build(path) || PIPELINE.matcher(path).matches() || SCRIPT_FILE.matcher(path).matches() || isPackageJson(path) || gradle().including(path) != null;
+        return build(path) || PIPELINE.matcher(path).matches() || SCRIPT_FILE.matcher(path).matches() || NodePackages.isManifest(path) || gradle().including(path) != null;
     }
 
     private GradleBuilds.Logic gradle;
@@ -1381,7 +1377,7 @@ public final class Integrity {
     private final Predicate<String> testFile = testFiles();
     private final Map<String, List<String>> added;
     private final Map<String, List<String>> removed;
-    private final Map<String, String> contents = new HashMap<>();
+    private final Map<String, String> contents;
     private final Set<Finding> out = new LinkedHashSet<>();
     private static final int MAX_LINE = 2000;
     private static final int OVERLAP = 300;
@@ -1392,24 +1388,7 @@ public final class Integrity {
         patch = change.patch();
         added = capped(patch.added());
         removed = capped(patch.removed());
-        readManifests();
-    }
-
-    // Only manifests need both versions in full. Keep special Git pathspecs on the ordinary read path.
-    private void readManifests() {
-        List<String> objects = new ArrayList<>();
-        for (Change.File file : change.files) {
-            String path = file.path();
-            if (!(isPom(path) || isPackageJson(path)) || !change.batchable(path)) continue;
-            Change.wholeRead.accept(path);
-            String before = change.base + ":" + path, after = change.head + ":" + path;
-            // Only the raw diff can establish absence. A failed batch read still goes through Trusted.read.
-            if (file.status().equals("A")) contents.put(before, null);
-            else objects.add(before);
-            if (file.status().equals("D")) contents.put(after, null);
-            else objects.add(after);
-        }
-        contents.putAll(Git.prefetch(objects));
+        contents = change.prefetch(path -> isPom(path) || NodePackages.isManifest(path));
     }
 
     private static Map<String, List<String>> capped(Map<String, List<String>> lines) {
@@ -1931,7 +1910,7 @@ public final class Integrity {
             } else if (unread != null) {
                 note("build configuration may have changed", f.path(), word(f.status()) + ", in a folder with a build of its own, which may be the build that " + unread.settings()
                         + " includes with " + unread.call());
-            } else if (isPackageJson(f.path())) {
+            } else if (NodePackages.isManifest(f.path())) {
                 Set<String> scripts = changedKeys(Json.map(manifest(before(f.path())).get("scripts")), Json.map(manifest(after(f.path())).get("scripts")));
                 if (!scripts.isEmpty()) note("build configuration changed", f.path(), "scripts changed: " + String.join(", ", scripts));
             }
@@ -1942,7 +1921,7 @@ public final class Integrity {
         for (Change.File f : change.files) {
             String path = f.path();
             if (isPom(path)) compare(path, pomDependencies(before(path)), pomDependencies(after(path)));
-            if (!isPackageJson(path)) continue;
+            if (!NodePackages.isManifest(path)) continue;
             Map<String, Object> was = manifest(before(path)), now = manifest(after(path));
             for (String section : NodePackages.DEPENDENCIES) compare(path, versions(was, section), versions(now, section));
         }
