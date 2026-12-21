@@ -735,6 +735,9 @@ final class IntegrityTests {
         check("integrity: a pending test, its whole declaration on one line, is a switch; a test with a body is not",
                 Integrity.lintedSwitch("it('pending test');") && Integrity.lintedSwitch("  test(\"later\")") && !Integrity.lintedSwitch("it('works', () => {});")
                 && !Integrity.lintedSwitch("it('works', async () => {") && !Integrity.lintedSwitch("  it(name);"));
+        String pending = "test\\u0028\\u0027title\\u0027\\u0029;";
+        check("integrity: an escaped title without a switch keyword is still a pending test",
+                Integrity.lint(List.of(pending)).equals(new Integrity.Lint(List.of(pending), List.of())));
     }
 
     private static final Integrity.Lint NOTHING = new Integrity.Lint(List.of(), List.of());
@@ -743,6 +746,10 @@ final class IntegrityTests {
         check("integrity: a Playwright condition over three lines (test.skip(, false, 'supported')) is nothing: the opening line is not judged alone",
                 Integrity.lint(List.of("test.skip(", "  false,", "  'supported');")).equals(NOTHING)
                 && Integrity.lint(List.of("  test.fixme(", "    false,", "    'supported',", "  );")).equals(NOTHING));
+        List<String> escaped = List.of("if (on) {", " // hi\\u000a    test", " .s\\u006bip(", "  'x', fn);");
+        check("integrity: a switch across three decoded lines keeps its condition and the original spelling",
+                Integrity.lint(escaped).equals(noted("if (on) { // hi\\u000a    test .s\\u006bip( 'x', fn);"))
+                && Integrity.lint(escaped.subList(1, 4)).sure().equals(List.of("// hi\\u000a    test .s\\u006bip( 'x', fn);")));
         Integrity.Lint computed = Integrity.lint(List.of("test.skip(", "  browserName === 'webkit',", "  'not on Safari');"));
         check("integrity: over lines, a computed condition and an assumption that never holds are notes; a title and a plain True are sure",
                 computed.sure().isEmpty() && computed.notes().equals(List.of("test.skip( browserName === 'webkit',"))

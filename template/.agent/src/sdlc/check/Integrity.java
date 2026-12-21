@@ -122,13 +122,23 @@ public final class Integrity {
     private static final Pattern ASSUME = Pattern.compile("(?=a)\\bassume(True|False)\\s*\\(");
     private static final Pattern KEYWORD = Pattern.compile("([A-Za-z_]\\w*)\\s*=(?!=)");
     private static final Set<String> CALLED_AFTER = Set.of("return", "await", "else", "yield", "do");
-    private static final Pattern KEY = Pattern.compile(
-            "(?=[sStofDIEaxfepr])(?:skip|Skip|todo|only|fixme|runIf|pending|Disabled|Ignore|EnabledIf|enabled|abort|assume|xfail|xit|xtest|xdescribe|xcontext|xspecify|fit|fdescribe)");
+    private static final String[] SWITCH_WORDS = {"skip", "Skip", "todo", "only", "fixme", "runIf", "pending", "Disabled", "Ignore", "EnabledIf",
+            "enabled", "abort", "assume", "xfail", "xit", "xtest", "xdescribe", "xcontext", "xspecify", "fit", "fdescribe"};
+    private static final Pattern KEY = Pattern.compile("(?=[sStofDIEaxfepr])(?:" + String.join("|", SWITCH_WORDS) + ")");
     private static final int SKIP = 1, MODIFIER = 2, ANNOTATED = 4, ABORTED = 8, ASSUMED = 16, XFAIL = 32, ALIASED = 64;
     private static final int NONE = 0, NOTE = 1, OPEN = 2, SURE = 3;
     private static final Pattern NUMBER = Pattern.compile("\\d[\\d_.]*");
 
     private static int keys(String decodedLine) {
+        // Ordinary lines have no switch. Preserve left-to-right, non-overlapping matches when words do occur.
+        for (String word : SWITCH_WORDS) {
+            work += decodedLine.length();
+            if (decodedLine.contains(word)) return matchedKeys(decodedLine);
+        }
+        return 0;
+    }
+
+    private static int matchedKeys(String decodedLine) {
         int keys = 0;
         for (Matcher k = KEY.matcher(new Counted(decodedLine)); k.find();) {
             keys |= switch (k.group()) {
@@ -201,12 +211,12 @@ public final class Integrity {
     private static int level(String line) {
         if (line.length() > LONGEST) return NONE;
         String d = decoded(line);
-        return judged(readDecoded(d), keys(d), true, () -> FREE).level();
+        return single(d, keys(d), () -> FREE).level();
     }
 
     static boolean seen(String line, Predicate<String> test) {
-        Reading r = reading(line);
-        return test.test(r.code()) || test.test(r.written());
+        String d = decoded(line);
+        return test.test(fold(code(d))) || test.test(fold(d, commentLine(d) ? afterComment(d) : 0, null, null));
     }
 
     static boolean commentLine(String line) {
@@ -222,36 +232,25 @@ public final class Integrity {
 
     private record Reading(String code, int[] codeAt, String written, int[] writtenAt) {}
 
-    private static Reading reading(String line) {
-        return readDecoded(decoded(line));
-    }
-
     private static Reading readDecoded(String d) {
-        int n = d.length();
-        int[] raw = new int[n + 1], codeAt = new int[n + 1], writtenAt = new int[n + 1];
-        String code = fold(code(d, raw), raw, codeAt);
-        int from = commentLine(d) ? afterComment(d) : 0;
-        int[] shifted = null;
-        if (from > 0) {
-            shifted = new int[n - from + 1];
-            for (int i = 0; i < n - from; i++) shifted[i] = from + i;
-        }
-        return new Reading(code, codeAt, fold(from > 0 ? d.substring(from) : d, shifted, writtenAt), writtenAt);
+        return reading(d, d, commentLine(d) ? afterComment(d) : 0, null);
     }
 
-    private static Reading joined(List<String> lines) {
-        List<String> decodedLines = new ArrayList<>(lines.size());
-        int size = lines.size() - 1;
-        for (String l : lines) {
-            String d = decoded(l);
-            decodedLines.add(d);
-            size += d.length();
-        }
+    private static Reading reading(String source, CharSequence written, int from, int[] positions) {
+        // Folding never expands the text. Each position is consumed before the output overwrites it.
+        int[] codeAt = new int[source.length() + 1], writtenAt = positions == null ? new int[source.length() + 1] : positions;
+        String code = fold(code(source, codeAt), 0, codeAt, codeAt);
+        return new Reading(code, codeAt, fold(written, from, positions, writtenAt), writtenAt);
+    }
+
+    private static Reading joined(String[] lines, int start, int width) {
+        int size = width - 1;
+        for (int k = start; k < start + width; k++) size += lines[k].length();
         StringBuilder all = new StringBuilder(size), written = new StringBuilder(size);
         int[] writtenRaw = new int[size + 1];
-        for (int k = 0; k < decodedLines.size(); k++) {
-            String d = decodedLines.get(k);
-            if (k > 0) {
+        for (int k = start; k < start + width; k++) {
+            String d = lines[k];
+            if (k > start) {
                 writtenRaw[written.length()] = all.length();
                 all.append('\n');
                 written.append(' ');
@@ -265,9 +264,7 @@ public final class Integrity {
                 written.append(d.charAt(j));
             }
         }
-        int[] raw = new int[size + 1], codeAt = new int[size + 1], writtenAt = new int[size + 1];
-        String code = fold(code(all.toString(), raw), raw, codeAt);
-        return new Reading(code, codeAt, fold(written, writtenRaw, writtenAt), writtenAt);
+        return reading(all.toString(), written, 0, writtenRaw);
     }
 
     static String decoded(String line) {
@@ -318,15 +315,15 @@ public final class Integrity {
     }
 
     private static String fold(CharSequence s) {
-        return fold(s, null, null);
+        return fold(s, 0, null, null);
     }
 
-    private static String fold(CharSequence s, int[] in, int[] at) {
+    private static String fold(CharSequence s, int from, int[] in, int[] at) {
         int n = s.length();
-        work += n;
-        StringBuilder out = new StringBuilder(n);
+        work += n - from;
+        StringBuilder out = new StringBuilder(n - from);
         int space = -1;
-        for (int i = 0; i < n; i++) {
+        for (int i = from; i < n; i++) {
             char c = s.charAt(i);
             if (blank(c)) {
                 if (space < 0) space = i;
@@ -359,16 +356,16 @@ public final class Integrity {
         int n = addedLines.size();
         List<String> sure = new ArrayList<>();
         TreeMap<Integer, String> notes = new TreeMap<>();
-        boolean[] read = new boolean[n], told = new boolean[n], byLine = new boolean[n];
+        String[] text = new String[n]; // decoded once per line, null where the length limit excluded it
+        boolean[] told = new boolean[n], byLine = new boolean[n];
         int[] keys = new int[n], level = new int[n];
         byte[] before = new byte[n];
         for (int i = 0; i < n; i++) {
             String line = addedLines.get(i);
-            read[i] = line.length() <= LONGEST;
-            if (!read[i]) continue;
-            String d = decoded(line);
-            keys[i] = keys(d);
-            Verdict v = judged(readDecoded(d), keys[i], true, lineBefore(addedLines, read, before, i));
+            if (line.length() > LONGEST) continue;
+            text[i] = decoded(line);
+            keys[i] = keys(text[i]);
+            Verdict v = single(text[i], keys[i], lineBefore(text, before, i));
             level[i] = v.level();
             byLine[i] = v.lineBefore();
             if (level[i] == SURE) {
@@ -378,10 +375,11 @@ public final class Integrity {
         }
         for (int i = 0; i < n; i++) {
             if (level[i] != OPEN || told[i]) continue;
-            int width = 1;
+            int width = 1, key = keys[i];
             Verdict judged = new Verdict(OPEN, false);
-            for (int w = 2; w <= 3 && judged.level() == OPEN && fresh(read, told, i, w); w++) {
-                judged = judged(addedLines, keys, i, w, lineBefore(addedLines, read, before, i));
+            for (int w = 2; w <= 3 && judged.level() == OPEN && fresh(text, told, i, w); w++) {
+                key |= keys[i + w - 1];
+                judged = judged(joined(text, i, w), key, false, lineBefore(text, before, i));
                 width = w;
             }
             if (judged.level() == OPEN) {
@@ -390,14 +388,14 @@ public final class Integrity {
             }
             told[i] = true;
             if (judged.level() == NONE) continue;
-            for (int k = i; k < i + width; k++) told[k] = true;
+            java.util.Arrays.fill(told, i, i + width, true);
             if (judged.level() == SURE) sure.add(shown(addedLines, i, width));
             else noted(notes, addedLines, i, width, judged.lineBefore());
         }
         int[] open = new int[n];
         for (int width = 2; width <= 3; width++) {
             for (int i = 0; i + width <= n; i++) {
-                if (!fresh(read, told, i, width)) continue;
+                if (!fresh(text, told, i, width)) continue;
                 int key = 0;
                 boolean alone = false;
                 for (int k = i; k < i + width; k++) {
@@ -405,21 +403,18 @@ public final class Integrity {
                     alone |= level[k] != NONE;
                 }
                 if (key == 0) continue;
-                Verdict judged = judged(addedLines, keys, i, width, lineBefore(addedLines, read, before, i));
+                Verdict judged = judged(joined(text, i, width), key, false, lineBefore(text, before, i));
                 open[i] = judged.level() == OPEN ? width : 0;
-                if (judged.level() == SURE) {
-                    for (int k = i; k < i + width; k++) told[k] = true;
-                    sure.add(shown(addedLines, i, width));
-                } else if (judged.level() == NOTE && !alone) {
-                    for (int k = i; k < i + width; k++) told[k] = true;
-                    noted(notes, addedLines, i, width, judged.lineBefore());
-                }
+                if (judged.level() != SURE && (judged.level() != NOTE || alone)) continue;
+                java.util.Arrays.fill(told, i, i + width, true);
+                if (judged.level() == SURE) sure.add(shown(addedLines, i, width));
+                else noted(notes, addedLines, i, width, judged.lineBefore());
             }
         }
         for (int width = 2; width <= 3; width++) {
             for (int i = 0; i < n; i++) {
-                if (open[i] != width || !fresh(read, told, i, width)) continue;
-                for (int k = i; k < i + width; k++) told[k] = true;
+                if (open[i] != width || !fresh(text, told, i, width)) continue;
+                java.util.Arrays.fill(told, i, i + width, true);
                 notes.putIfAbsent(i, shown(addedLines, i, width));
             }
         }
@@ -431,10 +426,10 @@ public final class Integrity {
         notes.putIfAbsent(i, lineBefore && i > 0 ? shown(lines, i - 1, width + 1) : shown(lines, i, width));
     }
 
-    private static IntSupplier lineBefore(List<String> lines, boolean[] read, byte[] memo, int i) {
+    private static IntSupplier lineBefore(String[] lines, byte[] memo, int i) {
         return () -> {
-            if (i == 0 || !read[i - 1]) return FREE;
-            if (memo[i] == 0) memo[i] = (byte) (holdsNext(lines.get(i - 1)) + 1);
+            if (i == 0 || lines[i - 1] == null) return FREE;
+            if (memo[i] == 0) memo[i] = (byte) (holdsNext(lines[i - 1]) + 1);
             return memo[i] - 1;
         };
     }
@@ -444,7 +439,7 @@ public final class Integrity {
             "await", "typeof", "void", "new", "delete", "in", "of", "instanceof", "is", "and", "or", "not", "lambda");
 
     private static int holdsNext(String line) {
-        String c = fold(code(decoded(line)));
+        String c = fold(code(line));
         if (c.isEmpty()) return FREE;
         char last = c.charAt(c.length() - 1);
         if ((last == '{' || last == ')' || last == ':') && CONDITION.matcher(new Counted(c)).find()) return HELD;
@@ -455,9 +450,9 @@ public final class Integrity {
         return w < c.length() && ENDS_GOING_ON.contains(c.substring(w)) ? HELD : FREE;
     }
 
-    private static boolean fresh(boolean[] read, boolean[] told, int i, int width) {
-        if (i + width > read.length) return false;
-        for (int k = i; k < i + width; k++) if (!read[k] || told[k]) return false;
+    private static boolean fresh(String[] text, boolean[] told, int i, int width) {
+        if (i + width > text.length) return false;
+        for (int k = i; k < i + width; k++) if (text[k] == null || told[k]) return false;
         return true;
     }
 
@@ -469,14 +464,14 @@ public final class Integrity {
 
     private static final Verdict NOTHING_FOUND = new Verdict(NONE, false), FOUND_SURE = new Verdict(SURE, false);
 
-    private static Verdict judged(List<String> lines, int[] keys, int i, int width, IntSupplier lineBefore) {
-        int key = 0;
-        for (int k = i; k < i + width; k++) key |= keys[k];
-        return judged(joined(lines.subList(i, i + width)), key, false, lineBefore);
+    private static Verdict single(String line, int keys, IntSupplier lineBefore) {
+        // A pending test is the only switch without a keyword. It must call a function with a quoted title.
+        if (keys == 0 && (line.indexOf('(') < 0 || line.indexOf(')') < 0
+                || line.indexOf('\'') < 0 && line.indexOf('"') < 0 && line.indexOf('`') < 0)) return NOTHING_FOUND;
+        return judged(readDecoded(line), keys, true, lineBefore);
     }
 
     private static Verdict judged(Reading r, int keys, boolean single, IntSupplier lineBefore) {
-        if (keys == 0 && !single) return NOTHING_FOUND;
         Read w = judge(r.written(), keys, false, single, lineBefore);
         if (w.level == SURE) return FOUND_SURE;
         Read c = judge(r.code(), keys, true, single, lineBefore);
@@ -1517,8 +1512,6 @@ public final class Integrity {
                 i = blockComment(t, i + 2, out, map);
             } else if (c == '\\' && lineBreak(next)) {
                 i++;
-            } else if ((c == '"' || c == '\'') && next == c && i + 2 < n && t.charAt(i + 2) == c) {
-                i = tripleString(t, i, out, map);
             } else if (c == '"' || c == '\'') {
                 i = string(t, i, out, map);
             } else if (c == '`') {
@@ -1582,33 +1575,26 @@ public final class Integrity {
 
     private static int string(String t, int from, StringBuilder out, int[] map) {
         char quote = t.charAt(from);
-        int i = from + 1;
-        while (i < t.length() && !lineBreak(t.charAt(i))) {
-            work++;
-            char c = t.charAt(i);
-            if (c == quote) {
-                put(out, map, quote, from);
-                put(out, map, quote, i);
-                return i + 1;
-            }
-            i += c == '\\' && i + 1 < t.length() && !lineBreak(t.charAt(i + 1)) ? 2 : 1;
-        }
-        for (int k = from; k < i; k++) put(out, map, t.charAt(k), k);
-        return i;
-    }
-
-    private static int tripleString(String t, int from, StringBuilder out, int[] map) {
-        char quote = t.charAt(from);
+        boolean triple = from + 2 < t.length() && t.charAt(from + 1) == quote && t.charAt(from + 2) == quote;
         put(out, map, quote, from);
-        put(out, map, quote, from + 1);
-        int i = from + 3;
+        if (triple) put(out, map, quote, from + 1);
+        int i = from + (triple ? 3 : 1);
         while (i < t.length()) {
-            work++;
             char c = t.charAt(i);
-            if (c == quote && i + 2 < t.length() && t.charAt(i + 1) == quote && t.charAt(i + 2) == quote) return i + 3;
-            if (lineBreak(c)) put(out, map, '\n', i);
+            if (!triple && lineBreak(c)) break;
+            work++;
+            if (c == quote) {
+                if (!triple) {
+                    put(out, map, quote, i);
+                    return i + 1;
+                }
+                if (i + 2 < t.length() && t.charAt(i + 1) == quote && t.charAt(i + 2) == quote) return i + 3;
+            }
+            if (triple && lineBreak(c)) put(out, map, '\n', i);
             i += c == '\\' && i + 1 < t.length() && !lineBreak(t.charAt(i + 1)) ? 2 : 1;
         }
+        // An ordinary string that did not close on this line might still contain code.
+        if (!triple) for (int k = from + 1; k < i; k++) put(out, map, t.charAt(k), k);
         return i;
     }
 
@@ -2082,11 +2068,15 @@ public final class Integrity {
 
     private static List<Double> numbers(Pattern p, List<String> lines) {
         List<Double> out = new ArrayList<>();
+        Matcher m = p.matcher("");
         for (String line : lines) {
-            Matcher m = p.matcher(new Counted(line));
+            m.reset(new Counted(line));
             while (m.find()) {
-                Double d = number(m.group(1) != null ? m.group(1) : m.group(2));
-                if (d != null) out.add(d);
+                try {
+                    out.add(Double.valueOf(m.group(1) != null ? m.group(1) : m.group(2)));
+                } catch (NumberFormatException e) {
+                    // A malformed minimum such as 0..5 gives no threshold to compare.
+                }
             }
         }
         return out;
@@ -2094,22 +2084,12 @@ public final class Integrity {
 
     private static Map<String, Double> keyed(List<String> lines) {
         Map<String, Double> out = new LinkedHashMap<>();
+        Matcher m = SCRIPT_THRESHOLD.matcher("");
         for (String line : lines) {
-            Matcher m = SCRIPT_THRESHOLD.matcher(new Counted(line));
-            while (m.find()) {
-                Double d = number(m.group(2));
-                if (d != null) out.putIfAbsent(m.group(1), d);
-            }
+            m.reset(new Counted(line));
+            while (m.find()) out.putIfAbsent(m.group(1), Double.valueOf(m.group(2)));
         }
         return out;
-    }
-
-    private static Double number(String s) {
-        try {
-            return Double.valueOf(s);
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     private static String plain(double d) {
