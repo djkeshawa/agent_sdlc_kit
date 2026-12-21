@@ -1687,28 +1687,27 @@ public final class Runners {
     }
 
     static final class Vitest extends NodePackages {
-        private static final Pattern DID_NOT_LOAD = Pattern.compile("SyntaxError|Failed to load|Failed to resolve import|Cannot find module|Transform failed|Failed to parse source");
-        private static final class LoadFailures implements Proc.Lines {
-            private final List<String> files;
-            private final Set<String> failed;
-            private final java.util.ArrayDeque<Set<String>> last = new java.util.ArrayDeque<>();
-            private boolean lineOpen;
+        // Only search the six most recent lines for names when a load error appears. A long line
+        // arrives in bounded pieces: remember the names seen there instead of retaining all its text.
+        private static Proc.Lines loadFailures(List<String> files, Set<String> failed) {
+            return new Proc.Lines() {
+                final String[] recent = new String[6];
+                final Map<String, Long> pieces = new LinkedHashMap<>();
+                long line;
 
-            LoadFailures(List<String> files, Set<String> failed) {
-                this.files = files;
-                this.failed = failed;
-            }
-
-            @Override
-            public synchronized void accept(String text, boolean endsLine) {
-                if (!lineOpen) {
-                    last.addLast(new java.util.LinkedHashSet<>());
-                    if (last.size() > 6) last.removeFirst();
+                @Override public synchronized void accept(String text, boolean endsLine) {
+                    recent[(int) (line % recent.length)] = endsLine ? text : null;
+                    if (!endsLine) for (String f : files) if (text.contains(f)) pieces.put(f, line);
+                    if (text.contains("SyntaxError") || text.contains("Failed to load") || text.contains("Failed to resolve import")
+                            || text.contains("Cannot find module") || text.contains("Transform failed") || text.contains("Failed to parse source")) {
+                        pieces.forEach((f, at) -> { if (line - at < recent.length) failed.add(f); });
+                        pieces.clear();
+                        for (String s : recent) if (s != null) for (String f : files) if (s.contains(f)) failed.add(f);
+                        java.util.Arrays.fill(recent, null);
+                    }
+                    if (endsLine) line++;
                 }
-                lineOpen = !endsLine;
-                for (String f : files) if (text.contains(f)) last.getLast().add(f);
-                if (DID_NOT_LOAD.matcher(text).find()) for (Set<String> named : last) failed.addAll(named);
-            }
+            };
         }
 
         static Map<String, List<Case>> reports(Path report) throws IOException {
@@ -1983,7 +1982,7 @@ public final class Runners {
                     }
                     cmd.addAll(rel);
                     Set<String> didNotLoad = java.util.concurrent.ConcurrentHashMap.newKeySet();
-                    LoadFailures reader = new LoadFailures(rel, didNotLoad);
+                    Proc.Lines reader = loadFailures(rel, didNotLoad);
                     Proc p = Proc.runBuild(project, Map.of("CI", "1", RETRIES_TO, retries.toString()), timeoutSeconds, reader, reader, cmd.toArray(new String[0]));
                     if (p.code() == 124) {
                         for (String f : e.getValue()) out.put(f, FileRun.timedOut(timeoutSeconds));
