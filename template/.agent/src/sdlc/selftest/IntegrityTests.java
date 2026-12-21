@@ -618,6 +618,13 @@ final class IntegrityTests {
         check("integrity: a long line beside a switch does not hide it, and is said as not read",
                 only(beside, Level.PROBLEM, "test switched off", "src/test/java/demo/LongTest.java", "@Disabled class Other {}")
                 && only(beside, Level.NOTE, "lines too long for the switch lint", "src/test/java/demo/LongTest.java", "not read for switches"));
+        String prefix = "@Disabled class Other {} // a\u2003b ";
+        String printed = prefix + "x".repeat(140 - prefix.length());
+        String raw = "  " + printed.replace("class ", "class\t  ");
+        write(repo, "src/test/java/demo/LongTest.java", raw + "  \n" + raw + "y  \n");
+        List<String> clipped = scan(repo).stream().filter(f -> f.kind().equals("test switched off")).map(Finding::detail).toList();
+        check("integrity: compact spaces before counting the 140 characters, keeping interior Unicode spaces and fitting the dots inside the limit",
+                clipped.equals(List.of(printed, printed.substring(0, 137) + "...")));
         Files.delete(repo.resolve("src/test/java/demo/LongTest.java"));
         write(repo, "web/long.test.ts", "it.".repeat(300_000) + "x;\nit\n" + "it.".repeat(300_000) + "x;\n");
         long linted = System.nanoTime();

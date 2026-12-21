@@ -1268,21 +1268,17 @@ public final class Integrity {
     }
 
     private static Map<String, List<String>> capped(Map<String, List<String>> lines) {
-        Map<String, List<String>> out = new LinkedHashMap<>();
+        Map<String, List<String>> out = new LinkedHashMap<>(lines.size());
         lines.forEach((path, list) -> {
-            if (list.stream().noneMatch(l -> l.length() > MAX_LINE)) {
-                out.put(path, list);
-                return;
+            List<String> pieces = null;
+            for (int i = 0; i < list.size(); i++) {
+                String line = list.get(i);
+                if (line.length() > MAX_LINE) {
+                    if (pieces == null) pieces = new ArrayList<>(list.subList(0, i));
+                    for (int at = 0; at < line.length(); at += MAX_LINE - OVERLAP) pieces.add(line.substring(at, Math.min(line.length(), at + MAX_LINE)));
+                } else if (pieces != null) pieces.add(line);
             }
-            List<String> pieces = new ArrayList<>();
-            for (String l : list) {
-                if (l.length() <= MAX_LINE) {
-                    pieces.add(l);
-                    continue;
-                }
-                for (int at = 0; at < l.length(); at += MAX_LINE - OVERLAP) pieces.add(l.substring(at, Math.min(l.length(), at + MAX_LINE)));
-            }
-            out.put(path, pieces);
+            out.put(path, pieces == null ? list : pieces);
         });
         return out;
     }
@@ -1330,10 +1326,9 @@ public final class Integrity {
             }
         }
         Predicate<String> configured = configuredSwitch();
-        for (String hit : DiffRules.disabledTests(Ctx.cfg, added)) {
-            String line = hitLine(hit);
-            if (seen(line, configured)) switchedOff(hitPath(hit), line);
-        }
+        DiffRules.forEachHit(DiffRules.disabledTests(Ctx.cfg, added), (path, line) -> {
+            if (seen(line, configured)) switchedOff(path, line);
+        });
     }
 
     static String code(String t) {
@@ -1496,10 +1491,10 @@ public final class Integrity {
                 ? sdlc.core.Git.refExists(sdlc.core.Trusted.baseRef()) && sdlc.core.Trusted.config(sdlc.core.Trusted.baseRef()) != null
                 : java.nio.file.Files.isRegularFile(Ctx.root.resolve(".agent/sdlc.yml"));
         List<String> hits = DiffRules.secrets(configured ? Ctx.cfg : EVERY_LANGUAGE, added);
-        for (String hit : hits) {
-            if (GENERATED.matcher(hitPath(hit)).matches()) note("possible secret in a generated file", hitPath(hit), hitLine(hit));
-            else problem("possible secret", hitPath(hit), hitLine(hit));
-        }
+        DiffRules.forEachHit(hits, (path, line) -> {
+            if (GENERATED.matcher(path).matches()) note("possible secret in a generated file", path, line);
+            else problem("possible secret", path, line);
+        });
     }
 
     private static final Pattern TEST_CALL = Pattern.compile("\\b[xf]?(?:it|test|describe|context|suite)(?:" + DOT + "\\w++){0,8}+\\s*(?:\\?\\.\\s*)?\\(|^\\s*(?:async\\s+)?def\\s+test|\\bfunc\\s+Test"
@@ -1702,7 +1697,7 @@ public final class Integrity {
     private void madeToPass(String path, String line) {
         for (String command : commandsMadeToPass(line)) {
             if (!runsTests(command)) continue;
-            problem("test failures ignored by the build", path, "a failing test command still counts as success: " + line.trim().replaceAll("\\s+", " "));
+            problem("test failures ignored by the build", path, "a failing test command still counts as success: " + line.trim());
             return;
         }
     }
@@ -1986,26 +1981,11 @@ public final class Integrity {
         };
     }
 
-    private static String hitPath(String hit) {
-        int at = hit.indexOf(": ");
-        return at < 0 ? hit : hit.substring(0, at);
-    }
-
-    private static String hitLine(String hit) {
-        int at = hit.indexOf(": ");
-        return at < 0 ? "" : hit.substring(at + 2);
-    }
-
     private void problem(String kind, String path, String detail) {
-        out.add(Finding.problem(kind, path, clip(detail)));
+        out.add(new Finding(Finding.Level.PROBLEM, kind, path, Check.brief(detail, MAX_DETAIL, MAX_DETAIL - 3)));
     }
 
     private void note(String kind, String path, String detail) {
-        out.add(Finding.note(kind, path, clip(detail)));
-    }
-
-    static String clip(String detail) {
-        String line = detail.replaceAll("\\s+", " ").strip();
-        return line.length() <= MAX_DETAIL ? line : line.substring(0, MAX_DETAIL - 3) + "...";
+        out.add(new Finding(Finding.Level.NOTE, kind, path, Check.brief(detail, MAX_DETAIL, MAX_DETAIL - 3)));
     }
 }

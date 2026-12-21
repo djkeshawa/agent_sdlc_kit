@@ -20,7 +20,25 @@ public final class Check {
     }
 
     static String brief(String message, int max) {
-        return sdlc.util.SafeOut.abbreviate(message.replaceAll("\\s+", " ").strip(), max);
+        return brief(message, max, max);
+    }
+
+    // Collapse ASCII whitespace as in \s+, stripping Unicode whitespace only at the ends. Stop once truncation is certain.
+    static String brief(String message, int max, int keep) {
+        int start = 0, end = message.length();
+        while (start < end && Character.isWhitespace(message.charAt(start))) start++;
+        while (end > start && Character.isWhitespace(message.charAt(end - 1))) end--;
+        StringBuilder out = new StringBuilder(Math.min(end - start, max));
+        boolean space = false;
+        for (int i = start; i < end; i++) {
+            char c = message.charAt(i);
+            boolean blank = c == ' ' || c >= '\t' && c <= '\r';
+            if (blank && space) continue;
+            if (out.length() == max) return out.substring(0, keep) + "...";
+            out.append(blank ? ' ' : c);
+            space = blank;
+        }
+        return out.toString();
     }
 
     public static final String LINES_NOT_CHECKED = Lines.NOT_CHECKED;
@@ -130,7 +148,7 @@ public final class Check {
             throw e;
         }
         // the verdicts exist: from here nothing stops the report or changes its exit code
-        lines = w == null || opt.containsKey("no-lines") ? Lines.unmeasured() : Lines.measure(change, runners, () -> sides.head().dir, timeout);
+        lines = w == null || opt.containsKey("no-lines") ? Lines.UNMEASURED : Lines.measure(change, runners, () -> sides.head().dir, timeout);
         try {
             sides.close();
         } catch (RuntimeException | Error e) {

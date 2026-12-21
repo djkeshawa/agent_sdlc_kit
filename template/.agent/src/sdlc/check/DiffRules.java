@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -54,6 +55,13 @@ public final class DiffRules {
     private static Predicate<String> tokenRule(String before, String literal, String after) {
         Pattern rule = Pattern.compile(before + Pattern.quote(literal) + after);
         return line -> line.contains(literal) && rule.matcher(line).find();
+    }
+
+    static void forEachHit(List<String> hits, BiConsumer<String, String> accept) {
+        for (String hit : hits) {
+            int at = hit.indexOf(": ");
+            accept.accept(hit.substring(0, at), hit.substring(at + 2));
+        }
     }
 
     public static List<String> secrets(Config config, Map<String, List<String>> added) {

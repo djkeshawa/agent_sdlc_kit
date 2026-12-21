@@ -69,6 +69,7 @@ public final class Lines {
             "--no-textconv", "--find-renames=50%", "-l1000", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/");
 
     record Said(List<String> section, List<String> notChecked) {}
+    static final Said UNMEASURED = new Said(List.of(), List.of(NOT_CHECKED));
 
     record File(String path, int code, int ran, List<int[]> missed) {}
 
@@ -100,10 +101,6 @@ public final class Lines {
             return new Said(List.of(), List.of(NOT_CHECKED, "the changed lines of Java files: not measured: the measurement stopped on an error ("
                     + e.getClass().getSimpleName() + (msg.isEmpty() ? "" : ": " + sdlc.util.SafeOut.abbreviate(msg, 200)) + ")"));
         }
-    }
-
-    static Said unmeasured() {
-        return new Said(List.of(), List.of(NOT_CHECKED));
     }
 
     // Java under src/main/java of a Maven module is production code here, whatever its folder or its name says; then tests and their support; then other code.
