@@ -14,7 +14,7 @@ import sdlc.util.Json;
 import sdlc.util.Yaml;
 
 public final class Config {
-    final Map<String, Object> root;
+    private final Map<String, Object> root;
 
     private Config(Map<String, Object> root) {
         this.root = root;
@@ -55,11 +55,11 @@ public final class Config {
     }
 
     private static Map<String, Object> layer(Path file) throws IOException {
-        if (!Files.exists(file)) return new LinkedHashMap<>();
+        if (!Files.exists(file)) return Map.of();
+        String name = ".agent/" + file.getFileName();
         try {
-            return layer(Files.readString(file), ".agent/" + file.getFileName());
+            return layer(Files.readString(file), name);
         } catch (java.nio.charset.CharacterCodingException e) {
-            String name = ".agent/" + file.getFileName();
             throw new Invalid(name, 0, name + " is not valid: it is not UTF-8 text", "it is not UTF-8 text");
         }
     }
@@ -74,28 +74,10 @@ public final class Config {
         }
     }
 
-    static Config fromUser(Map<String, Object> user) {
-        return fromLayers(new LinkedHashMap<>(), user);
-    }
-
-    // Only the three built-in presets are shared. Never merge a project's rules into shared maps or lists.
+    // Presets contain only mappings and scalar lists. Keep them private and copy each mapping a layer changes.
     private static final Map<String, Map<String, Object>> PRESETS = new ConcurrentHashMap<>();
 
-    private static Object copy(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            Map<Object, Object> out = new LinkedHashMap<>();
-            map.forEach((key, item) -> out.put(key, copy(item)));
-            return out;
-        }
-        if (value instanceof List<?> list) {
-            List<Object> out = new ArrayList<>(list.size());
-            for (Object item : list) out.add(copy(item));
-            return out;
-        }
-        return value;
-    }
-
-    static Config fromLayers(Map<String, Object> org, Map<String, Object> user) {
+    private static Config fromLayers(Map<String, Object> org, Map<String, Object> user) {
         oneStack(user, ".agent/sdlc.yml");
         oneStack(org, ".agent/org.yml");
         Object st = named(user.get("stack")) ? user.get("stack") : org.get("stack");
@@ -106,7 +88,8 @@ public final class Config {
             merge(base, asMap(Yaml.parse(yaml), "preset"));
             return base;
         });
-        Map<String, Object> merged = asMap(copy(defaults), "defaults");
+        if (org.isEmpty() && user.isEmpty()) return new Config(defaults);
+        Map<String, Object> merged = new LinkedHashMap<>(defaults);
         merge(merged, org);
         merge(merged, user);
         // the stack shown and used is the one whose preset applies, not an empty stack: of sdlc.yml that left org.yml's
@@ -116,7 +99,7 @@ public final class Config {
 
     // A stack that is named: empty or only blanks (the reader's: space and tab, not U+3000) is no stack.
     private static boolean named(Object st) {
-        return st instanceof String s && !s.replace(" ", "").replace("\t", "").isEmpty();
+        return st instanceof String s && !Yaml.isBlank(s);
     }
 
     // stack names the one preset a rules file takes: a list, a map or stack+ (which adds to a list) is refused in either file, even where the other file names the stack.
@@ -134,7 +117,7 @@ public final class Config {
     // The rules as text, as at the tip of a branch: what is not valid is a Config.Invalid that names its file, sdlc.yml first, as load does.
     public static Config fromText(String orgYaml, String repoYaml) {
         Map<String, Object> user = layer(repoYaml, ".agent/sdlc.yml");
-        Map<String, Object> org = orgYaml == null ? new LinkedHashMap<>() : layer(orgYaml, ".agent/org.yml");
+        Map<String, Object> org = orgYaml == null ? Map.of() : layer(orgYaml, ".agent/org.yml");
         return checked(org, user);
     }
 
@@ -149,36 +132,36 @@ public final class Config {
     }
 
     public static Config parse(String yaml) {
-        return fromUser(asMap(Yaml.parse(yaml), "sdlc.yml"));
+        return fromLayers(Map.of(), asMap(Yaml.parse(yaml), "sdlc.yml"));
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> asMap(Object o, String what) {
-        if (o instanceof Map<?, ?> m) return (Map<String, Object>) m;
+        if (o instanceof Map<?, ?> m) return Json.obj(m);
         if (o == null) return new LinkedHashMap<>();
         throw new IllegalArgumentException(what + " must be a mapping (key: value) at the top level");
     }
 
-    @SuppressWarnings("unchecked")
-    static void merge(Map<String, Object> base, Map<String, Object> over) {
+    private static void merge(Map<String, Object> base, Map<String, Object> over) {
         for (Map.Entry<String, Object> e : over.entrySet()) {
             String k = e.getKey();
             Object v = e.getValue();
             if (k.endsWith("+")) {
                 String key = k.substring(0, k.length() - 1);
-                List<Object> list = new ArrayList<>(base.get(key) instanceof List<?> l ? (List<Object>) l : List.of());
+                List<Object> list = new ArrayList<>(base.get(key) instanceof List<?> old ? old : List.of());
                 if (v instanceof List<?> add) list.addAll(add);
                 else if (v != null) list.add(v);
                 base.put(key, list);
             } else if (v instanceof Map<?, ?> vm && base.get(k) instanceof Map<?, ?> bm) {
-                merge((Map<String, Object>) bm, (Map<String, Object>) vm);
+                Map<String, Object> nested = new LinkedHashMap<>(Json.obj(bm));
+                merge(nested, Json.obj(vm));
+                base.put(k, nested);
             } else {
                 base.put(k, v);
             }
         }
     }
 
-    Object get(String path) {
+    private Object get(String path) {
         return Json.at(root, path);
     }
 
@@ -187,8 +170,8 @@ public final class Config {
     }
 
     public String str(String path, String fallback) {
-        Object v = get(path);
-        return v == null || v.toString().isBlank() ? fallback : v.toString().trim();
+        String value = java.util.Objects.toString(get(path), "");
+        return value.isBlank() ? fallback : value.trim();
     }
 
     public boolean bool(String path, boolean fallback) {
@@ -200,7 +183,8 @@ public final class Config {
 
     public int num(String path, int fallback) {
         try {
-            return Integer.parseInt(str(path, String.valueOf(fallback)));
+            String value = str(path);
+            return value.isEmpty() ? fallback : Integer.parseInt(value);
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -236,9 +220,9 @@ public final class Config {
     static String nodeVerify(Path root, String npmDefault) {
         if (Files.exists(root.resolve("pnpm-lock.yaml"))) return "pnpm run --if-present lint && pnpm test && pnpm run --if-present build";
         if (!Files.exists(root.resolve("yarn.lock"))) return npmDefault;
-        Map<String, Object> scripts = new LinkedHashMap<>();
+        Map<String, Object> scripts = Map.of();
         try {
-            if (Json.at(Json.parse(Files.readString(root.resolve("package.json"))), "scripts") instanceof Map<?, ?> m) scripts = Json.obj(m);
+            scripts = Json.map(Json.at(Json.parse(Files.readString(root.resolve("package.json"))), "scripts"));
         } catch (IOException | RuntimeException e) {
         }
         return (scripts.containsKey("lint") ? "yarn run lint && " : "") + "yarn test" + (scripts.containsKey("build") ? " && yarn run build" : "");

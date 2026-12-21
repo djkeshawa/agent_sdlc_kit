@@ -172,46 +172,37 @@ public final class Yaml {
     private static Scan scan(String s) {
         int n = s.length(), flow = 0;
         boolean start = true, json = false, tab = false, trailing = false;
-        for (int i = 0; i < n; ) {
+        for (int i = 0; i < n; i++) {
             char c = s.charAt(i);
-            if (c == ' ' || c == '\t') {
+            if (blank(c)) {
                 trailing |= c == '\t';
-                i++;
                 continue;
             }
-            boolean blankNext = i + 1 == n || blank(s.charAt(i + 1));
             if (c == '#' && (i == 0 || blank(s.charAt(i - 1)))) return new Scan(i, false, tab);
             tab |= trailing;
             trailing = false;
+            boolean blankNext = i + 1 == n || blank(s.charAt(i + 1));
             if (start && (c == '"' || c == '\'')) {
-                int j = close(s, i);
-                if (j < 0) return new Scan(-1, true, tab);
-                i = j + 1;
+                i = close(s, i);
+                if (i < 0) return new Scan(-1, true, tab);
                 start = false;
                 json = true;
-            } else if (start && flow == 0 && (c == '-' || c == '?' || c == ':') && blankNext) {
-                i++;
             } else if ((c == '[' || c == '{') && (start || flow > 0)) {
                 flow++;
-                i++;
                 start = true;
                 json = false;
             } else if (flow > 0 && (c == ']' || c == '}')) {
                 flow--;
-                i++;
                 start = false;
                 json = true;
-            } else if (flow > 0 && c == ',') {
-                i++;
-                start = true;
-                json = false;
-            } else if (c == ':' && (blankNext || flow > 0 && (json || FLOW.indexOf(s.charAt(i + 1)) >= 0))) {
-                i++;
-                start = true;
-                json = false;
             } else {
-                i++;
-                start = json = false;
+                start = switch (c) {
+                    case ',' -> flow > 0;
+                    case '-', '?' -> start && flow == 0 && blankNext;
+                    case ':' -> blankNext || flow > 0 && (json || FLOW.indexOf(s.charAt(i + 1)) >= 0);
+                    default -> false;
+                };
+                json = false;
             }
         }
         return new Scan(-1, false, tab);
@@ -239,7 +230,8 @@ public final class Yaml {
     }
 
     public static boolean isBlank(String s) {
-        return trimLeading(s).isEmpty();
+        for (int i = 0; i < s.length(); i++) if (!blank(s.charAt(i))) return false;
+        return true;
     }
 
     // The index of the quote that closes the value in quotes opening at i, or -1.
@@ -424,14 +416,14 @@ public final class Yaml {
         if (!h.isEmpty() && !h.equals("-") && !h.equals("+")) {
             throw error(l, "a | or > block with " + h + " after it; the kit reads |, |-, |+, >, >- and >+");
         }
-        List<String> body = new ArrayList<>();
-        int base = -1, leading = 0;
+        List<String> text = new ArrayList<>();
+        int base = -1, leading = 0, last = -1;
         for (; pos < lines.size(); pos++) {
             Line b = lines.get(pos);
             String r = b.raw;
             int sp = 0;
             while (sp < r.length() && r.charAt(sp) == ' ') sp++;
-            boolean empty = isBlank(r);
+            boolean empty = sp == r.length() || r.charAt(sp) == '\t' && isBlank(r);
             if (base < 0 && !empty) {
                 if (sp <= indent) break;
                 base = sp;
@@ -441,26 +433,22 @@ public final class Yaml {
             } else if (!empty && sp < base) {
                 break;
             }
-            if (empty && r.indexOf('\t') >= 0 && (base < 0 || r.indexOf('\t') < base)) throw error(b, "a tab in the indentation of a | or > block");
-            body.add(r);
-        }
-        List<String> text = new ArrayList<>();
-        int last = -1;
-        for (String r : body) {
-            boolean content = base >= 0 && r.length() > base && !(isBlank(r) && r.length() <= base);
+            if (empty && sp < r.length() && (base < 0 || sp < base)) throw error(b, "a tab in the indentation of a | or > block");
+            // Leading empty lines cannot be longer than the indentation of the first content line.
+            boolean content = base >= 0 && r.length() > base;
+            if (content) last = text.size();
             text.add(content ? r.substring(base) : "");
-            if (content) last = text.size() - 1;
         }
         char chomp = h.isEmpty() ? ' ' : h.charAt(0);
         // Each line of the block ends in a line break but the file's last line when none ends it: there YAML keeps no break ("a: |\n  x" is x).
         // A last line of blanks only with no line break is refused where the block keeps its break (|+, or | when the line is the block's last text):
         // YAML readers keep one there or do not.
-        boolean open = !body.isEmpty() && pos - 1 == unbroken;
-        if (open && isBlank(lines.get(pos - 1).raw) && (chomp == '+' || chomp == ' ' && last == body.size() - 1)) {
+        boolean open = !text.isEmpty() && pos - 1 == unbroken;
+        if (open && isBlank(lines.get(pos - 1).raw) && (chomp == '+' || chomp == ' ' && last == text.size() - 1)) {
             throw error(lines.get(pos - 1), "a | or > block whose last line holds only blanks and has no line break after it, at the end of the "
                     + "file, which YAML readers read differently: end the file with a line break");
         }
-        int breaks = body.size() - (open ? 1 : 0);
+        int breaks = text.size() - (open ? 1 : 0);
         if (last < 0) return chomp == '+' ? "\n".repeat(breaks) : "";
         String s = header.charAt(0) == '>' ? fold(text.subList(0, last + 1)) : String.join("\n", text.subList(0, last + 1));
         if (chomp == '-') return s;

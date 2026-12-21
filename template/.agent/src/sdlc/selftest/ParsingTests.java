@@ -48,6 +48,13 @@ final class ParsingTests {
                 && !plain.list("paths.main").contains("internal/**") && fresh.list("paths.main").equals(plain.list("paths.main"))
                 && fresh.str("build.verify").equals(plain.str("build.verify")) && !fresh.str("build.verify").equals("local-command")
                 && !fresh.list("paths.protected").contains("docs/legal/**"));
+        Config over = Config.parseLayers("loops:\n  review: {min: 2}\npaths:\n  code+: [org/**]\n",
+                "loops:\n  review: {max: 7}\npaths:\n  code+: [local/**]\n");
+        List<String> code = over.list("paths.code");
+        check("config: nested values and list extensions in both layers stay local",
+                over.num("loops.review.min", 0) == 2 && over.num("loops.review.max", 0) == 7
+                && code.subList(code.size() - 2, code.size()).equals(List.of("org/**", "local/**"))
+                && !Config.parse("").list("paths.code").contains("org/**") && Config.parse("").num("loops.review.max", 0) != 7);
         check("glob braces", Glob.any(List.of("**/*.{test,spec}.{ts,tsx}"), "src/a/b.spec.tsx") && !Glob.any(List.of("**/*.{test,spec}.ts"), "src/a/b.ts"));
         check("glob folder", Glob.any(List.of(".agent/**"), ".agent") && Glob.any(List.of("**/pom.xml"), "pom.xml"));
         var matches = Glob.matching(List.of(".agent/**", "**/*.{test,spec}.{ts,tsx}"));
