@@ -141,6 +141,10 @@ final class OptionsTests {
         main(repo, "check", "--strict-review", "x");
         check("options: a word after check's --strict-review keeps check's own sentence", code == 3 && err.lines().count() == 1
                 && err.strip().equals("--strict-review takes no value and may be given once."));
+        main(repo, "check", "--linked", "--linked");
+        check("options: repeated --linked keeps check's own sentence", code == 3 && err.strip().equals("--linked takes no value and may be given once."));
+        main(repo, "check", "--isolate", "--linked", "--isolate", "--bogus");
+        check("options: report the unknown option before a repeated flag", code == 3 && err.lines().count() == 1 && err.contains("--bogus"));
         main(repo, "qa", "--bogus");
         check("options: a form the table does not name keeps its own usage line", code == 3 && err.lines().count() == 1 && err.startsWith("usage: ")
                 && err.contains("qa record [<STORY>] --file <report>"));

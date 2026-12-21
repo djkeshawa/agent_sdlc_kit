@@ -6,15 +6,15 @@ public final class Workflow {
     public final IssueTracker issues;
     public final Wiki wiki;
     public final Console console;
-    public final Docs docs;
-    public final Approvals approvals;
-    public final Tasks tasks;
+    public final Docs docs = new Docs(this);
+    public final Approvals approvals = new Approvals(this);
+    public final Tasks tasks = new Tasks(this);
     public final Sync sync;
-    public final Eval eval;
-    public final Stories stories;
-    public final Feature feature;
-    public final Holdout holdout;
-    public final CoChange cochange;
+    public final Eval eval = new Eval(this);
+    public final Stories stories = new Stories(this);
+    public final Feature feature = new Feature(this);
+    public final Holdout holdout = new Holdout(this);
+    public final CoChange cochange = new CoChange(this);
     // The wall clock of the time budget; the self tests pass their own.
     public final java.time.Clock clock;
 
@@ -27,14 +27,6 @@ public final class Workflow {
         this.issues = issues;
         this.wiki = wiki;
         this.console = console;
-        this.docs = new Docs(this);
-        this.approvals = new Approvals(this);
-        this.tasks = new Tasks(this);
         this.sync = new Sync(issues, console);
-        this.eval = new Eval(this);
-        this.stories = new Stories(this);
-        this.feature = new Feature(this);
-        this.holdout = new Holdout(this);
-        this.cochange = new CoChange(this);
     }
 }
