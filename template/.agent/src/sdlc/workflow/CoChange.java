@@ -106,10 +106,10 @@ public final class CoChange {
         List<Object> edges = new ArrayList<>();
         for (Object o : rows) {
             Map<String, Object> r = Json.map(o);
-            String from = Work.str(r.containsKey("parent") ? r.get("parent") : r.get("from")).strip().toLowerCase(Locale.ROOT);
-            String to = Work.str(r.containsKey("child") ? r.get("child") : r.get("to")).strip().toLowerCase(Locale.ROOT);
+            String from = Work.str(r.getOrDefault("parent", r.get("from"))).strip().toLowerCase(Locale.ROOT);
+            String to = Work.str(r.getOrDefault("child", r.get("to"))).strip().toLowerCase(Locale.ROOT);
             if (from.isBlank() || to.isBlank() || from.equals(to)) continue;
-            String calls = Work.str(r.containsKey("callCount") ? r.get("callCount") : r.getOrDefault("calls", "0"));
+            String calls = Work.str(r.getOrDefault("callCount", r.getOrDefault("calls", "0")));
             edges.add(Store.map("from", from, "kind", "runtime", "target", "host " + to, "file", "traces (" + calls.replaceAll("\\.0$", "") + " calls)", "line", 0));
         }
         Store.write(Catalog.dir().resolve("edges").resolve("runtime.json"), Store.map("component", "runtime", "edges", edges));

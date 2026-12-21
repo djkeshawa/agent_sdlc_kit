@@ -96,7 +96,8 @@ public final class Catalog {
                         names(spec.get("consumesApis")), names(spec.get("dependsOn")), self));
             } else if (kind.equals("API")) {
                 String def = definition(spec.get("definition"));
-                Path copy = def.isBlank() ? null : self ? apiBase.resolve(def) : apiBase.resolve(name + ext(def));
+                int dot = def.lastIndexOf('.');
+                Path copy = def.isBlank() ? null : apiBase.resolve(self ? def : name + (dot < 0 ? ".yaml" : def.substring(dot)));
                 apis.put(name, new Api(name, Work.str(spec.get("type")).toLowerCase(Locale.ROOT), "", def, copy));
             }
         }
@@ -109,23 +110,16 @@ public final class Catalog {
     }
 
     private static String definition(Object def) {
-        String s = def instanceof Map<?, ?> m ? Work.str(m.get("$text")) : Work.str(def);
-        s = s.strip();
+        String s = Work.str(def instanceof Map<?, ?> m ? m.get("$text") : def).strip();
         if (s.startsWith("http") || s.contains("\n")) return "";
-        while (s.startsWith("./")) s = s.substring(2);
-        return s;
-    }
-
-    private static String ext(String def) {
-        int dot = def.lastIndexOf('.');
-        return dot < 0 ? ".yaml" : def.substring(dot);
+        int start = 0;
+        while (s.startsWith("./", start)) start += 2;
+        return s.substring(start);
     }
 
     private static String entity(String ref) {
         String s = ref.strip();
-        if (s.contains(":")) s = s.substring(s.indexOf(':') + 1);
-        s = Fs.fileName(s);
-        return s.toLowerCase(Locale.ROOT);
+        return Fs.fileName(s.substring(s.indexOf(':') + 1)).toLowerCase(Locale.ROOT);
     }
 
     private static List<String> names(Object o) {
