@@ -224,11 +224,6 @@ public final class Config {
         return out;
     }
 
-    @SuppressWarnings("unchecked")
-    Map<String, Object> map(String path) {
-        return get(path) instanceof Map<?, ?> m ? (Map<String, Object>) m : new LinkedHashMap<>();
-    }
-
     public String stack() { return str("stack", "java-maven"); }
     public boolean cloud() { return !str("jira.deployment", "cloud").toLowerCase().matches("datacenter|data-center|server|dc"); }
     public String baseBranch() { return str("delivery.baseBranch", "develop"); }

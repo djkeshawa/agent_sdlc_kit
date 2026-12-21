@@ -109,11 +109,6 @@ final class PrReport {
         Approval approval() {
             return rule == null ? null : cap(rule.approval());
         }
-
-        // The mandate's own file, relative to the root; null where no mandate is read.
-        String file() {
-            return source == null ? null : PrReport.file(id.id());
-        }
     }
 
     static int run(Map<String, String> opt) {
