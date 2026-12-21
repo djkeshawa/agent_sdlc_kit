@@ -1154,7 +1154,9 @@ final class PrReportTests {
                 Proc.watch(null);
             }
             Set<String> reads = Set.of("rev-parse", "rev-list", "merge-base", "ls-tree", "show", "cat-file", "diff", "grep", "hash-object");
-            List<List<String>> others = started.stream().filter(c -> !reads.contains(subcommand(c))).toList();
+            List<String> batch = List.of("git", "diff-tree", "--stdin", "-r", "--root", "--always", "--name-only", "-z", "--format=tformat:%x00%H",
+                    "--no-renames", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv");
+            List<List<String>> others = started.stream().filter(c -> !reads.contains(subcommand(c)) && !c.equals(batch)).toList();
             check("pr report: with the files of the host it starts no program but git, and git only to read", code == 0 && watched.contains(CAPPED) && !started.isEmpty() && others.isEmpty());
             if (!others.isEmpty()) System.out.println("    started: " + others);
 
@@ -1303,7 +1305,7 @@ final class PrReportTests {
                 || subcommand(c).equals("merge-tree") && c.get(1).startsWith("--attr-source=") && c.get(3).equals("--write-tree"))).toList();
         check("pr report: with a merge for its head it starts no program but git, and git only to read: the redo of the merge, git --attr-source merge-tree "
                 + "--write-tree, writes its tree into a folder of its own that is thrown away, not into the checkout's store, which holds the same objects after it",
-                !started.isEmpty() && others.isEmpty() && started.stream().anyMatch(c -> subcommand(c).equals(redo ? "merge-tree" : "diff-tree"))
+                !started.isEmpty() && others.isEmpty() && started.stream().anyMatch(c -> subcommand(c).equals(redo ? "merge-tree" : "diff-tree") && !c.contains("--stdin"))
                         && Proc.run(repo, "git", "count-objects", "-v").out().equals(before));
         if (!others.isEmpty()) System.out.println("    started: " + others);
     }
