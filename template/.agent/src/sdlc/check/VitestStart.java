@@ -115,6 +115,15 @@ public final class VitestStart {
               }
             };
             nodeModuleObject.register = keep(function (specifier) { refuse('a module loader of its own (' + String(specifier) + ')'); }, nodeModuleObject.register);
+            const asPath = (p) => {
+              if (p instanceof URL) p = p.href;
+              else if (Buffer.isBuffer(p)) p = p.toString();
+              if (typeof p !== 'string') return undefined;
+              if (p.startsWith('file:')) {
+                try { p = toPath(p); } catch { return undefined; }
+              }
+              return resolvePath(p);
+            };
             """;
 
     // The inspector, refused as a binding is; and the module system's own exports made to match what the hook changed.
@@ -143,32 +152,18 @@ public final class VitestStart {
             // A read through fs of a file of the working folder outside node_modules is answered with the copy's file at the same place, or refused where
             // the copy holds none: as Node's loader, so a loader of the configuration's own reads no file of the change. A read stream opens with fs.open.
             // A file of the copy outside node_modules that is read is written down: the configuration may take part of itself from it.
-            const asPath = (p) => {
-              if (p instanceof URL) p = p.href;
-              else if (Buffer.isBuffer(p)) p = p.toString();
-              if (typeof p !== 'string') return undefined;
-              if (p.startsWith('file:')) {
-                try { p = toPath(p); } catch { return undefined; }
-              }
-              return resolvePath(p);
-            };
+            const isFile = (p) => { try { return stat(p).isFile(); } catch { return false; } };
             const answer = (p) => {
               const at = asPath(p);
               if (at === undefined) return p;
               let r;
               try { r = real(at); } catch { return p; }
               if (!inWork(r)) {
-                if (ofCopy(r)) {
-                  let file = false;
-                  try { file = stat(r).isFile(); } catch {}
-                  if (file) append(to, 'F ' + quote(r) + '\\n');
-                }
+                if (ofCopy(r) && isFile(r)) append(to, 'F ' + quote(r) + '\\n');
                 return p;
               }
               const there = copy + r.slice(work.length);
-              let file = false;
-              try { file = stat(there).isFile(); } catch {}
-              if (file) {
+              if (isFile(there)) {
                 append(to, 'D ' + quote(there) + '\\n');
                 return there;
               }
@@ -182,21 +177,15 @@ public final class VitestStart {
               return /[r+]/.test(String(flags));
             };
             // The forms of a function: sync throws, callback calls back with the refusal, promise rejects.
-            const sync = (holder, name, at = [0], flagsAt = -1) => {
-              const was = holder[name];
-              if (typeof was !== 'function') return;
-              holder[name] = keep(function (...args) {
-                if (flagsAt < 0 || reads(args[flagsAt])) for (const i of at) args[i] = answer(args[i]);
-                return was.apply(this, args);
-              }, was);
-            };
-            const callback = (holder, name, at = [0], flagsAt = -1) => {
-              const was = holder[name];
+            const watch = (holder, name, form) => {
+              const was = holder[name], open = name === 'open' || name === 'openSync';
               if (typeof was !== 'function') return;
               holder[name] = keep(function (...args) {
                 try {
-                  if (flagsAt < 0 || typeof args[flagsAt] === 'function' || reads(args[flagsAt])) for (const i of at) args[i] = answer(args[i]);
+                  if (!open || (form === 'callback' && typeof args[1] === 'function') || reads(args[1])) args[0] = answer(args[0]);
                 } catch (e) {
+                  if (form === 'promise') return Promise.reject(e);
+                  if (form !== 'callback') throw e;
                   const done = args.findLast((a) => typeof a === 'function');
                   if (done === undefined) throw e;
                   process.nextTick(done, e);
@@ -205,33 +194,12 @@ public final class VitestStart {
                 return was.apply(this, args);
               }, was);
             };
-            const promised = (holder, name, at = [0], flagsAt = -1) => {
-              const was = holder[name];
-              if (typeof was !== 'function') return;
-              holder[name] = keep(function (...args) {
-                try {
-                  if (flagsAt < 0 || reads(args[flagsAt])) for (const i of at) args[i] = answer(args[i]);
-                } catch (e) {
-                  return Promise.reject(e);
-                }
-                return was.apply(this, args);
-              }, was);
-            };
-            sync(fsObject, 'readFileSync');
-            sync(fsObject, 'openSync', [0], 1);
-            sync(fsObject, 'copyFileSync');
-            sync(fsObject, 'cpSync');
-            sync(fsObject, 'linkSync');
-            sync(fsObject, 'renameSync');
-            callback(fsObject, 'readFile');
-            callback(fsObject, 'open', [0], 1);
-            callback(fsObject, 'copyFile');
-            callback(fsObject, 'cp');
-            callback(fsObject, 'link');
-            callback(fsObject, 'rename');
-            promised(fsObject, 'openAsBlob');
-            for (const name of ['readFile', 'copyFile', 'cp', 'link', 'rename']) promised(fsObject.promises, name);
-            promised(fsObject.promises, 'open', [0], 1);
+            for (const name of ['readFile', 'open', 'copyFile', 'cp', 'link', 'rename']) {
+              watch(fsObject, name + 'Sync', 'sync');
+              watch(fsObject, name, 'callback');
+              watch(fsObject.promises, name, 'promise');
+            }
+            watch(fsObject, 'openAsBlob', 'promise');
             // process.loadEnvFile reads its file in Node's own code, past the functions above: its path is answered the same way.
             if (typeof process.loadEnvFile === 'function') {
               const loadEnvFile = process.loadEnvFile;
@@ -863,29 +831,26 @@ public final class VitestStart {
             this.root = Reading.real(Ctx.root.toString());
         }
 
-        // null once the folders stand, or why they cannot.
         String build(String project) {
-            try {
-                for (String dir : NodePackages.folders(project)) {
-                    Path work = Ctx.root.resolve(dir).resolve("node_modules");
-                    String no = Files.isDirectory(work) ? folder(work, copy.resolve(dir).resolve("node_modules")) : null;
-                    if (no != null) return no;
-                }
-                return null;
-            } catch (IOException | RuntimeException e) {
-                return "its node_modules cannot be built in the copy (" + e.getMessage() + ")";
-            }
+            return build(NodePackages.folders(project), false);
         }
 
-        // The same in each of these folders of the copy that the working folder has node_modules in (the base view of TsconfigProbe); null once
-        // they stand, or why they cannot: a folder that the copy lacks, or reaches through a link, is not built on.
+        // TsconfigProbe supplies arbitrary folders. Never build on a missing folder or through a link.
         String at(Set<String> dirs) {
+            return build(dirs, true);
+        }
+
+        private String build(Iterable<String> dirs, boolean checkFolder) {
             try {
                 for (String dir : dirs) {
-                    Path work = Ctx.root.resolve(dir).resolve("node_modules"), there = copy.resolve(dir).normalize();
+                    Path work = Ctx.root.resolve(dir).resolve("node_modules");
                     if (!Files.isDirectory(work)) continue;
-                    if (!there.startsWith(copy) || !Files.isDirectory(there) || !Reading.real(there.toString()).equals(there)) return (dir.isEmpty() ? "the top folder" : dir)
-                            + " is no folder of the copy, or is one through a link";
+                    Path there = copy.resolve(dir);
+                    if (checkFolder) {
+                        there = there.normalize();
+                        if (!there.startsWith(copy) || !Files.isDirectory(there) || !Reading.real(there.toString()).equals(there)) return (dir.isEmpty() ? "the top folder" : dir)
+                                + " is no folder of the copy, or is one through a link";
+                    }
                     String no = folder(work, there.resolve("node_modules"));
                     if (no != null) return no;
                 }

@@ -73,18 +73,9 @@ public final class TsconfigProbe {
             const RECORD = Symbol.for('sdlc-check.record'), PROBING = Symbol.for('sdlc-check.probing');
             let resolving = 0;
             const hashOf = (data) => createHash('sha256').update(typeof data === 'string' ? data : Buffer.from(data)).digest('hex');
-            const pathOf = (p) => {
-              if (p instanceof URL) p = p.href;
-              else if (Buffer.isBuffer(p)) p = p.toString();
-              if (typeof p !== 'string') return undefined;
-              if (p.startsWith('file:')) {
-                try { p = toPath(p); } catch { return undefined; }
-              }
-              return resolvePath(p);
-            };
             const createRequire = nodeModuleObject.createRequire;
             nodeModuleObject.createRequire = keep(function (from) {
-              const req = createRequire.call(this, from), resolve = req.resolve, file = pathOf(from);
+              const req = createRequire.call(this, from), resolve = req.resolve, file = asPath(from);
               req.resolve = keep(function (request, ...rest) {
                 const record = globalThis[RECORD], asked = hashOf(String(request));
                 resolving++;
@@ -110,21 +101,19 @@ public final class TsconfigProbe {
               try { esbuildURL = toURL(real(nodeModuleObject.createRequire(wrap).resolve('esbuild'))).href; } catch {}
             }
             const reading = (p) => {
-              const record = globalThis[RECORD], file = record ? pathOf(p) : undefined;
+              const record = globalThis[RECORD], file = record ? asPath(p) : undefined;
               if (file === undefined) return undefined;
               const entry = [file, '?'];
               record.reads.push(entry);
               return entry;
             };
-            const gave = (entry, data) => { if (entry) entry[1] = hashOf(data); };
+            const gave = (entry, data) => { if (entry) entry[1] = hashOf(data); return data; };
             const missed = (entry, e) => { if (entry) entry[1] = '!' + String(e && e.code).replace(/[^A-Z_]/g, '').slice(0, 40); };
             const readFile = fsObject.promises.readFile;
             fsObject.promises.readFile = keep(async function (p, ...rest) {
               const entry = reading(p);
               try {
-                const data = await readFile.call(this, p, ...rest);
-                gave(entry, data);
-                return data;
+                return gave(entry, await readFile.call(this, p, ...rest));
               } catch (e) {
                 missed(entry, e);
                 throw e;
@@ -134,9 +123,7 @@ public final class TsconfigProbe {
             fsObject.readFileSync = keep(function (p, ...rest) {
               const entry = reading(p);
               try {
-                const data = readFileSync.call(this, p, ...rest);
-                gave(entry, data);
-                return data;
+                return gave(entry, readFileSync.call(this, p, ...rest));
               } catch (e) {
                 missed(entry, e);
                 throw e;
@@ -195,6 +182,22 @@ public final class TsconfigProbe {
             appendFileSync(to, 'S "probe"\\n');
             globalThis[PROBING] = true;
             const code = (e) => (e && typeof e.code === 'string' && /^[A-Z][A-Z_]{0,39}$/.test(e.code) ? e.code : '?');
+            // Both probes record the same resolution and read events. Only list measurement passes a private cache.
+            const observe = async (root, folder, kind, index, ...options) => {
+              const record = { resolves: [], reads: [] };
+              globalThis[RECORD] = record;
+              let said = 'ok';
+              try {
+                await vite.transformWithEsbuild('', join(root, folder, 'sdlc-check-stand-in.ts'), ...options);
+              } catch (e) {
+                said = 'fail ' + code(e);
+              }
+              globalThis[RECORD] = undefined;
+              out.push(kind + ' ' + index + ' ' + said);
+              for (const r of record.resolves) out.push('V ' + index + ' ' + quote(r));
+              for (const r of record.reads) out.push('H ' + index + ' ' + quote(r));
+              return record.resolves;
+            };
             """;
     private static final String FINISH = """
             out.push('E');
@@ -215,20 +218,7 @@ public final class TsconfigProbe {
             """ + WARM_UP + """
             const out = ['sdlc-tsconfig-probe 1'];
             for (let i = 0; i < roots.length; i++) {
-              for (let j = 0; j < folders.length; j++) {
-                const record = { resolves: [], reads: [] };
-                globalThis[RECORD] = record;
-                let said = 'ok';
-                try {
-                  await vite.transformWithEsbuild('', join(roots[i], folders[j], 'sdlc-check-stand-in.ts'));
-                } catch (e) {
-                  said = 'fail ' + code(e);
-                }
-                globalThis[RECORD] = undefined;
-                out.push('O ' + i + ' ' + j + ' ' + said);
-                for (const r of record.resolves) out.push('V ' + i + ' ' + j + ' ' + quote(r));
-                for (const r of record.reads) out.push('H ' + i + ' ' + j + ' ' + quote(r));
-              }
+              for (let j = 0; j < folders.length; j++) await observe(roots[i], folders[j], 'O', i + ' ' + j);
             }
             """ + FINISH;
 
@@ -258,24 +248,12 @@ public final class TsconfigProbe {
               } catch {}
             }
             for (let j = 0; j < folders.length; j++) {
-              const record = { resolves: [], reads: [] };
-              globalThis[RECORD] = record;
-              let said = 'ok';
-              try {
-                await vite.transformWithEsbuild('', join(root, folders[j], 'sdlc-check-stand-in.ts'), undefined, undefined, {});
-              } catch (e) {
-                said = 'fail ' + code(e);
-              }
-              globalThis[RECORD] = undefined;
-              out.push('C ' + j + ' ' + said);
-              for (const r of record.resolves) {
-                out.push('V ' + j + ' ' + quote(r));
+              for (const r of await observe(root, folders[j], 'C', j, undefined, undefined, {})) {
                 if (typeof r[2] === 'string') {
                   if (!gave.has(r[0])) gave.set(r[0], new Set());
                   gave.get(r[0]).add(r[2]);
                 }
               }
-              for (const r of record.reads) out.push('H ' + j + ' ' + quote(r));
             }
             const files = [...gave.keys()].filter((f) => gave.get(f).size >= 2).sort();
             for (let i = 0; i < files.length; i++) {
