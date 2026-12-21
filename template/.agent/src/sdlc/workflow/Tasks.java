@@ -25,6 +25,7 @@ import sdlc.util.Yaml;
 public final class Tasks {
     private static final Pattern FENCED = Pattern.compile("(?s)```ya?ml\\s*\\n(#\\s*sdlc-tasks.*?)```");
     private static final Pattern TS_LEVEL = Pattern.compile("(?im)^#{2,4}\\s*(TS-[0-9]+)\\b.*?$((?:(?!^#{2,4}\\s*TS-).)*)", Pattern.DOTALL);
+    private static final Pattern QA = Pattern.compile("level\\W+(integration|e2e|end[- ]to[- ]end|contract|api)");
     private static final Pattern NOTE = Pattern.compile("\\s\\([^)]*\\)\\s*$");
 
     private final Workflow w;
@@ -220,15 +221,10 @@ public final class Tasks {
 
     private List<String> qaScenarios(String story) {
         List<String> out = new ArrayList<>();
-        try {
-            Docs.Doc td = w.docs.own(story, "testDesign");
-            if (td == null) return out;
-            String md = Markdown.toMarkdown(w.wiki.page(td.id()).storage());
+        w.docs.testDesign(story, "QA scenarios", md -> {
             Matcher m = TS_LEVEL.matcher(md);
-            while (m.find()) if (m.group(2).toLowerCase().matches("(?s).*level\\W+(integration|e2e|end[- ]to[- ]end|contract|api).*")) out.add(m.group(1));
-        } catch (RuntimeException e) {
-            w.console.err("[sdlc] could not read the test design for QA scenarios: " + e.getMessage());
-        }
+            while (m.find()) if (QA.matcher(m.group(2).toLowerCase()).find()) out.add(m.group(1));
+        });
         return out;
     }
 

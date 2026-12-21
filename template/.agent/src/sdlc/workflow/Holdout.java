@@ -16,7 +16,6 @@ import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.util.Http;
 import sdlc.util.Json;
-import sdlc.util.Markdown;
 
 public final class Holdout {
     private static final Pattern TS = Pattern.compile("TS-[0-9]+");
@@ -24,6 +23,10 @@ public final class Holdout {
     private static final Pattern TS_BLOCK = Pattern.compile("(?ms)^#{2,4}\\s*(TS-[0-9]+)\\b.*?$(.*?)(?=^#{2,4}\\s|\\z)");
     private static final Pattern TS_SECTION = Pattern.compile("(?m)^(#{2,4})[ \\t]*TS-[0-9]+\\b[^\\n]*$");
     private static final Pattern TS_ANY = Pattern.compile("(?m)^#{2,4}[ \\t]*(TS-\\S*)");
+
+    private static final Pattern VALID_ID = Pattern.compile("TS-[0-9]+[:.]?");
+    private static final Pattern HELD = Pattern.compile("hold-?out\\W+(yes|true)");
+    private static final Pattern HEADING = Pattern.compile("(?m)^(#{1,4})[ \\t]");
 
     private final Workflow w;
 
@@ -59,7 +62,11 @@ public final class Holdout {
         }
         Map<String, String> titles = new LinkedHashMap<>();
         List<String> marked = new ArrayList<>();
-        scenarios(story, titles, marked);
+        w.docs.testDesign(story, "scenario titles", md -> {
+            titles.putAll(titles(md));
+            Matcher block = TS_BLOCK.matcher(md);
+            while (block.find()) if (marked(block.group(2))) marked.add(block.group(1));
+        });
         List<Result> results = new ArrayList<>();
         for (Map.Entry<String, String> e : status.entrySet()) results.add(new Result(e.getKey(), titles.getOrDefault(e.getKey(), ""), e.getValue()));
         List<String> missing = marked.stream().filter(id -> !status.containsKey(id)).toList();
@@ -86,30 +93,31 @@ public final class Holdout {
     // title, as the hold-out digest shows them); its text (level, steps, data) stays with QE. Its section ends at the next heading of its
     // own level or a higher one, so headings inside it go with it.
     public static String withoutHeldOut(String md) {
-        return strip(md, new int[1]);
+        return visible(md).text();
     }
 
     /** How many scenarios withoutHeldOut hides: counted by the same sections, so the two never disagree. */
     public static int count(String md) {
-        int[] hidden = new int[1];
-        strip(md, hidden);
-        return hidden[0];
+        return visible(md).hidden();
     }
 
-    private static String strip(String md, int[] hidden) {
-        Matcher h = TS_SECTION.matcher(md);
+    record Visible(String text, int hidden) {}
+
+    static Visible visible(String md) {
+        Matcher h = TS_SECTION.matcher(md), next = HEADING.matcher(md);
         StringBuilder sb = new StringBuilder();
-        int copied = 0, from = 0;
+        int copied = 0, from = 0, hidden = 0;
         while (h.find(from)) {
-            Matcher next = Pattern.compile("(?m)^#{1," + h.group(1).length() + "}[ \\t]").matcher(md);
-            int end = next.find(h.end()) ? next.start() : md.length();
+            boolean found = next.find(h.end());
+            while (found && next.group(1).length() > h.group(1).length()) found = next.find();
+            int end = found ? next.start() : md.length();
             from = h.end();
             if (!marked(md.substring(h.end(), end))) continue;
             sb.append(md, copied, h.start()).append(h.group()).append("\n\n- Hold-out: text kept from the implementer\n\n");
             copied = from = end;
-            hidden[0]++;
+            hidden++;
         }
-        return sb.append(md, copied, md.length()).toString();
+        return new Visible(hidden == 0 ? md : sb.append(md, copied, md.length()).toString(), hidden);
     }
 
     /**
@@ -119,7 +127,7 @@ public final class Holdout {
     public static List<String> badIds(String md) {
         Set<String> bad = new LinkedHashSet<>();
         Matcher h = TS_ANY.matcher(md);
-        while (h.find()) if (!h.group(1).matches("TS-[0-9]+[:.]?")) bad.add(h.group(1));
+        while (h.find()) if (!VALID_ID.matcher(h.group(1)).matches()) bad.add(h.group(1));
         return new ArrayList<>(bad);
     }
 
@@ -132,19 +140,6 @@ public final class Holdout {
     }
 
     private static boolean marked(String body) {
-        return body.toLowerCase(java.util.Locale.ROOT).matches("(?s).*hold-?out\\W+(yes|true).*");
-    }
-
-    private void scenarios(String story, Map<String, String> titles, List<String> marked) {
-        try {
-            Docs.Doc td = w.docs.own(story, "testDesign");
-            if (td == null) return;
-            String md = Markdown.toMarkdown(w.wiki.page(td.id()).storage());
-            titles.putAll(titles(md));
-            Matcher b = TS_BLOCK.matcher(md);
-            while (b.find()) if (marked(b.group(2))) marked.add(b.group(1));
-        } catch (RuntimeException e) {
-            w.console.err("[sdlc] could not read the test design for scenario titles: " + e.getMessage());
-        }
+        return HELD.matcher(body.toLowerCase(java.util.Locale.ROOT)).find();
     }
 }

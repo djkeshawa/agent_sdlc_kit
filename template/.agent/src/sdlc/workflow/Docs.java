@@ -101,6 +101,15 @@ public final class Docs {
         return 0;
     }
 
+    void testDesign(String story, String purpose, java.util.function.Consumer<String> read) {
+        try {
+            Doc td = own(story, "testDesign");
+            if (td != null) read.accept(Markdown.toMarkdown(w.wiki.page(td.id()).storage()));
+        } catch (RuntimeException e) {
+            w.console.err("[sdlc] could not read the test design for " + purpose + ": " + e.getMessage());
+        }
+    }
+
     public int pull(String key) throws IOException {
         Path dir = Work.storyDir(key).resolve("sources");
         Files.createDirectories(dir);
@@ -121,15 +130,13 @@ public final class Docs {
             String name = d.type() + (otherTeam ? "-other" : "") + "-" + d.id() + ".md";
             Path f = dir.resolve(name);
             String approval = d.ours() ? w.approvals.statusLine(d.key(), d.type()) : "";
-            String md = Markdown.toMarkdown(p.storage());
             // Agents read this copy, the implementer too: the scenarios QE holds out keep their id and title only,
             // on every page, since a test design under another title is pulled as a related page.
-            int held = Holdout.count(md);
-            md = Holdout.withoutHeldOut(md);
-            if (held > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) index.append("- NOTE: ").append(held).append(" hold-out scenario(s) of ").append(p.title())
+            var visible = Holdout.visible(Markdown.toMarkdown(p.storage()));
+            if (visible.hidden() > 0 && Ctx.cfg.str("holdout.jenkinsJob").isBlank()) index.append("- NOTE: ").append(visible.hidden()).append(" hold-out scenario(s) of ").append(p.title())
                     .append(" are hidden here, and holdout.jenkinsJob is not set, so no job runs them: ask QE who does.\n");
             Store.writeText(f, "<!-- " + d.type() + " | " + p.title() + " | space " + p.space() + " | version " + p.version() + " | " + p.url() + " -->\n"
-                    + (approval.isEmpty() ? "" : "<!-- " + approval + " -->\n") + "# " + p.title() + "\n\n" + md);
+                    + (approval.isEmpty() ? "" : "<!-- " + approval + " -->\n") + "# " + p.title() + "\n\n" + visible.text());
             counts.merge(d.type(), 1, Integer::sum);
             index.append("- ").append(label(d.type())).append(d.ours() ? " (ours)" : "").append(": ").append(p.title()).append(" v").append(p.version())
                     .append(approval.isEmpty() ? "" : " - " + approval).append(" -> `").append(Ctx.rel(f)).append("`\n");
