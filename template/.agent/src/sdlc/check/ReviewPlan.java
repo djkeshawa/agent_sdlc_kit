@@ -10,7 +10,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,6 +18,7 @@ import java.util.Set;
 import sdlc.check.JUnitXml.Case;
 import sdlc.check.JUnitXml.Status;
 import sdlc.check.MandateVerdict.State;
+import sdlc.check.MandateVerdict.TestRun;
 import sdlc.check.Runner.FileRun;
 import sdlc.core.Ctx;
 import sdlc.core.UsageException;
@@ -272,11 +272,13 @@ record ReviewPlan(List<Requirement> requirements) {
         int bound = Math.min(timeout, EXTRA_TIMEOUT);
         for (Requirement r : requirements) {
             FileRun run = clean.get(r.file());
-            State state = outcome(r.file(), r.name(), run);
-            String detail = state == State.SATISFIED ? "candidate tests passed" :
-                    run == null ? "reviewer test produced no result" : MandateVerdict.why(run, r.file(), r.name());
-            if (state == State.UNKNOWN && run != null && ambiguous(run.cases())) detail = "test results contain duplicate case identities";
-            State whole = outcome(r.file(), "", run);
+            TestRun tests = new TestRun(r.file(), run);
+            var match = tests.test(r.name());
+            boolean duplicate = run != null && identities(run.cases()).size() != run.cases().size();
+            State state = duplicate ? State.UNKNOWN : match.state();
+            String detail = duplicate ? "test results contain duplicate case identities" : state == State.SATISFIED ? "candidate tests passed"
+                    : run == null ? "reviewer test produced no result" : match.why();
+            State whole = duplicate ? State.UNKNOWN : tests.test("").state();
             if (r.fault() != null) {
                 String result = "INCONCLUSIVE";
                 if (state == State.SATISFIED && whole == State.SATISFIED) {
@@ -325,29 +327,19 @@ record ReviewPlan(List<Requirement> requirements) {
         return nanos > ms * 1_000_000L;
     }
 
-    private static State outcome(String file, String name, FileRun run) {
-        if (run != null && ambiguous(run.cases())) return State.UNKNOWN;
-        return MandateVerdict.outcome(run, file, name);
-    }
-
     private record Identity(String suite, String name) {
         Identity(Case c) { this(c.suite(), c.name()); }
     }
 
-    private static boolean ambiguous(List<Case> cases) {
-        return cases.stream().map(Identity::new).distinct().count() != cases.size();
-    }
-
-    private static Map<Identity, Case> byIdentity(FileRun run) {
-        Map<Identity, Case> cases = new LinkedHashMap<>();
-        for (Case c : run.cases()) cases.put(new Identity(c), c);
-        return cases;
+    private static Set<Identity> identities(List<Case> cases) {
+        return cases.stream().map(Identity::new).collect(java.util.stream.Collectors.toSet());
     }
 
     static boolean comparable(FileRun clean, FileRun replay) {
-        return replay != null && replay.problem() == null && replay.unloaded() == null && replay.retriesUnknown() == null
-                && replay.timedOut() == 0 && !replay.broken() && !ambiguous(replay.cases())
-                && byIdentity(clean).keySet().equals(byIdentity(replay).keySet());
+        if (replay == null || replay.problem() != null || replay.unloaded() != null || replay.retriesUnknown() != null
+                || replay.timedOut() != 0 || replay.broken()) return false;
+        Set<Identity> ids = identities(replay.cases());
+        return ids.size() == replay.cases().size() && (clean == replay || ids.equals(identities(clean.cases())));
     }
 
     static boolean cleanMatch(FileRun clean, FileRun replay) {
@@ -360,7 +352,7 @@ record ReviewPlan(List<Requirement> requirements) {
 
     static String detection(Requirement requirement, FileRun clean, FileRun fault) {
         if (!comparable(clean, fault)) return "INCONCLUSIVE";
-        var selected = MandateVerdict.cases(clean, requirement.file(), requirement.name()).stream().map(Identity::new).toList();
+        var selected = identities(new TestRun(requirement.file(), clean).test(requirement.name()).cases());
         boolean detected = false;
         for (Case c : fault.cases()) {
             if (c.retried()) return "INCONCLUSIVE";

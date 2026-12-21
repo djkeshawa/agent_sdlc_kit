@@ -1,5 +1,7 @@
 package sdlc.check;
 
+import static java.util.stream.Collectors.groupingBy;
+
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -8,7 +10,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
+import sdlc.check.JUnitXml.Case;
 import sdlc.check.JUnitXml.Status;
 import sdlc.check.Runner.FileRun;
 import sdlc.check.Witness.Kind;
@@ -307,7 +311,8 @@ final class MandateVerdict {
 
         int own = lines.size();
         try (sides) {
-            var owned = Runners.group(tests(m), f -> Runners.owner(runners, sides.head().dir, f), f -> {});
+            Set<String> wanted = tests(m);
+            var owned = Runners.group(wanted, f -> Runners.owner(runners, sides.head().dir, f), f -> {});
             Map<String, FileRun> after = new LinkedHashMap<>();
             for (Map.Entry<Runner, List<String>> e : owned.entrySet()) after.putAll(e.getKey().run(sides.head().dir, e.getValue(), timeout));
             Map<String, FileRun> before = new LinkedHashMap<>();
@@ -321,59 +326,53 @@ final class MandateVerdict {
             }
 
             Witness.Result w = Witness.run(change, runners, runs, timeout, sides);
+            Map<String, List<TestRun>> results = new LinkedHashMap<>();
+            for (String path : wanted) {
+                var all = Stream.concat(Stream.of(after.get(path)), w.after().getOrDefault(path, List.of()).stream());
+                results.put(path, all.map(run -> new TestRun(path, run)).toList());
+            }
 
             List<String> bad = new ArrayList<>(), unknown = new ArrayList<>();
-            int passed = 0;
             for (Mandate.Scenario s : m.scenarios()) {
-                List<FileRun> ran = runs(after, w, s.path());
-                State st = outcome(ran, s.path(), s.name());
-                if (st == State.SATISFIED) passed++;
-                else (st == State.VIOLATED ? bad : unknown).add(s + " " + why(ran, st, s.path(), s.name()));
+                Summary result = outcome(results.get(s.path()), s.name());
+                if (result.state() != State.SATISFIED) (result.state() == State.VIOLATED ? bad : unknown).add(s + " " + result.why());
             }
-            List<String> detail = new ArrayList<>(bad);
-            detail.addAll(unknown);
-            lines.add(new Line(!bad.isEmpty() ? State.VIOLATED : !unknown.isEmpty() ? State.UNKNOWN : State.SATISFIED,
-                    SCENARIOS + ": " + passed + " of " + m.scenarios().size(), false, detail));
+            lines.add(tally(SCENARIOS, m.scenarios().size(), bad, unknown));
 
             if (!m.mustStayTrue().isEmpty()) {
                 bad = new ArrayList<>();
                 unknown = new ArrayList<>();
-                int held = 0;
                 for (Mandate.Truth t : m.mustStayTrue()) {
-                    List<FileRun> now = runs(after, w, t.test()), then = java.util.Collections.singletonList(before.get(t.test()));
-                    State b = outcome(then, t.test(), ""), a = outcome(now, t.test(), "");
+                    Summary now = outcome(results.get(t.test()), "");
+                    Match then = new TestRun(t.test(), before.get(t.test())).test("");
+                    State b = then.state(), a = now.state();
                     String said = "\"" + t.is() + "\": " + t.test() + " ";
-                    if (b == State.SATISFIED && a == State.SATISFIED) held++;
-                    else if (a == State.VIOLATED) bad.add(said + (stopped(now, t.test()) != null ? "stopped in its set-up after the change (" + stopped(now, t.test()) + ")"
-                            : "fails after the change") + inRuns(now, a, t.test(), ""));
+                    if (b == State.SATISFIED && a == State.SATISFIED) continue;
+                    if (a == State.VIOLATED) bad.add(said + (now.stopped() != null ? "stopped in its set-up after the change (" + now.stopped() + ")"
+                            : "fails after the change") + now.frequency());
                     else if (b == State.VIOLATED) bad.add(said + failed(before.get(t.test())) + " " + (same(change, t.test()) ? "before the change" : "on the code before the change, as the change has it")
                             + (alone.contains(t.test()) ? " (run alone, as the tests that must stay true did not compile or load together there)" : "") + ", so it does not describe what was true");
                     else {
                         Entry at = entryAt(change.head, t.test());
                         if (at == null) unknown.add(said + "was deleted by the change, so it does not run after it");
                         else if (!at.file()) unknown.add(said + "is " + at.kind() + " after the change, not a file, so it does not run after it");
-                        else if (a != State.SATISFIED) unknown.add(said + why(now, a, t.test(), ""));
-                        else unknown.add(said + why(then, b, t.test(), "") + " before the change");
+                        else if (a != State.SATISFIED) unknown.add(said + now.why());
+                        else unknown.add(said + then.why() + " before the change");
                     }
                 }
-                detail = new ArrayList<>(bad);
-                detail.addAll(unknown);
-                lines.add(new Line(!bad.isEmpty() ? State.VIOLATED : !unknown.isEmpty() ? State.UNKNOWN : State.SATISFIED,
-                        TRUTHS + ": " + held + " of " + m.mustStayTrue().size(), false, detail));
+                lines.add(tally(TRUTHS, m.mustStayTrue().size(), bad, unknown));
             }
 
-            long byError = w.count(Kind.SENSITIVE_BY_ERROR), sensitive = w.count(Kind.SENSITIVE) + byError, both = w.count(Kind.PASSES_ON_BOTH), failing = w.count(Kind.FAILS_AFTER);
-            long notRun = w.count(Kind.NOT_RUN_NOW), takenAway = w.count(Kind.OLD_FAILS_AFTER);
+            long byError = w.count(Kind.SENSITIVE_BY_ERROR), sensitive = w.count(Kind.SENSITIVE) + byError;
             // a verdict said of a file that extends an abstract test file of the change is of a test written in a file of the change: never approved
             long preApproved = w.verdicts().stream().filter(v -> Witness.sensitive(v.kind()) && m.locked().containsKey(v.file()) && !w.via().containsKey(v.file())).count();
-            detail = new ArrayList<>();
+            List<String> detail = new ArrayList<>();
             for (Witness.Verdict v : w.verdicts()) {
                 boolean whole = v.name().isEmpty();
                 if (v.kind() == Kind.PASSES_ON_BOTH) detail.add(v.file() + (whole ? ": " + v.detail() : "  " + v.name() + ": passes before and after, so it does not test the change"
                         + Check.alone(List.of(v), " (")));
                 else if (v.kind() == Kind.FAILS_AFTER || v.kind() == Kind.OLD_FAILS_AFTER) detail.add(v.file() + (whole ? "" : "  " + v.name()) + ": " + v.detail());
-                else if (v.kind() == Kind.NOT_RUN_NOW) detail.add(v.file() + ": " + v.detail());
-                else if (v.kind() == Kind.MOVED) detail.add(v.file() + ": " + v.detail());
+                else if (v.kind() == Kind.NOT_RUN_NOW || v.kind() == Kind.MOVED) detail.add(v.file() + ": " + v.detail());
             }
             for (Witness.Verdict v : w.verdicts()) {
                 String grade = m.locked().containsKey(v.file()) && !w.via().containsKey(v.file()) ? "a test approved with the mandate" : "a test written with the change";
@@ -400,7 +399,7 @@ final class MandateVerdict {
                                     + (byError > 0 ? "; " + byError + " of them by an exception, not by a check" : "")
                                     + Check.alone(w.verdicts().stream().filter(v -> Witness.sensitive(v.kind())).toList(), "; ") + ")" : "")
                             + (wrong.isEmpty() ? "" : "; " + String.join("; ", wrong));
-            State st = both + failing + notRun + takenAway > 0 ? State.VIOLATED : undecided > 0 || !w.unsupported().isEmpty() || sensitive == 0 ? State.UNKNOWN : State.SATISFIED;
+            State st = !wrong.isEmpty() ? State.VIOLATED : undecided > 0 || !w.unsupported().isEmpty() || sensitive == 0 ? State.UNKNOWN : State.SATISFIED;
             lines.add(new Line(st, what, false, detail));
         }
         if (git.unreadOnly()) {
@@ -412,6 +411,13 @@ final class MandateVerdict {
             }
         }
         return new Result(scope, outside, approval, lines, unresolved, true);
+    }
+
+    private static Line tally(String label, int total, List<String> bad, List<String> unknown) {
+        State state = !bad.isEmpty() ? State.VIOLATED : !unknown.isEmpty() ? State.UNKNOWN : State.SATISFIED;
+        List<String> details = new ArrayList<>(bad);
+        details.addAll(unknown);
+        return new Line(state, label + ": " + (total - details.size()) + " of " + total, false, details);
     }
 
     private static void count(List<String> parts, Witness.Result w, Kind kind, String one, String many) {
@@ -495,45 +501,97 @@ final class MandateVerdict {
         return ran;
     }
 
-    // Every run after the change of a test file: the run of the mandate's tests, then the runs the witness made of it.
-    private static List<FileRun> runs(Map<String, FileRun> after, Witness.Result w, String path) {
-        List<FileRun> out = new ArrayList<>();
-        out.add(after.get(path));
-        out.addAll(w.after().getOrDefault(path, List.of()));
-        return out;
-    }
+    // Keep one view of each run for all the scenarios which name it. Index only when a file is queried again.
+    static final class TestRun {
+        final FileRun run;
+        private final String path, stopped;
+        private Map<String, List<Case>> byPlain;
+        private boolean asked;
 
-    // violated where any run is, satisfied where every run is.
-    private static State outcome(List<FileRun> runs, String path, String name) {
-        State st = State.SATISFIED;
-        for (FileRun r : runs) {
-            State s = outcome(r, path, name);
-            if (s == State.VIOLATED) return s;
-            if (s == State.UNKNOWN) st = s;
+        TestRun(String path, FileRun run) {
+            this.path = path;
+            this.run = run;
+            stopped = path.endsWith(".java") && run != null && run.problem() == null ? setUp(run) : null;
         }
-        return st;
+
+        Match test(String name) {
+            return new Match(run, name.isEmpty(), stopped, run == null ? List.of() : name.isEmpty() ? run.cases() : select(name));
+        }
+
+        private List<Case> select(String name) {
+            List<Case> group = run.cases();
+            if (asked) {
+                // Exact matches also share the query's plain name. Index once and keep report order within each group.
+                if (byPlain == null) byPlain = group.stream().collect(groupingBy(c -> TestNames.plain(path, c.name())));
+                group = byPlain.getOrDefault(TestNames.plain(path, name), List.of());
+            }
+            asked = true;
+            List<Case> cases = group.stream().filter(c -> c.name().equals(name)).toList();
+            boolean exact = !cases.isEmpty();
+            if (!exact) cases = group.stream().filter(c -> TestNames.plain(path, c.name()).equals(name)).toList();
+            if (cases.size() <= 1) return cases;
+            // Java can report one method once per invocation. Elsewhere every case is a separate test.
+            if (!path.endsWith(".java")) return List.of();
+            long homes = cases.stream().map(c -> exact ? c.suite() : c.suite() + "\n" + c.name().replaceFirst("[(\\[{].*$", "")).distinct().limit(2).count();
+            return homes == 1 ? cases : List.of();
+        }
     }
 
-    private static String why(List<FileRun> runs, State st, String path, String name) {
-        FileRun first = null; // a file with no runner has no run: null is that answer, and a stream's findFirst does not carry it
-        for (FileRun r : runs) {
-            if (outcome(r, path, name) == st) {
-                first = r;
-                break;
+    record Match(FileRun run, boolean whole, String stopped, List<Case> cases) {
+        State state() {
+            if (run == null) return State.UNKNOWN;
+            if (run.problem() != null) return run.broken() ? State.VIOLATED : State.UNKNOWN;
+            if (run.unloaded() != null) return State.VIOLATED;
+            if (cases.isEmpty()) return stopped != null ? State.VIOLATED : State.UNKNOWN;
+            State state = run.retriesUnknown() == null ? State.SATISFIED : State.UNKNOWN;
+            for (Case c : cases) {
+                if (c.failed()) return State.VIOLATED;
+                if (c.status() != Status.PASSED || c.retried()) state = State.UNKNOWN;
+            }
+            return state;
+        }
+
+        String why() {
+            if (run == null) return "has no runner in this version, or does not exist";
+            if (run.problem() != null) return run.problem();
+            if (run.unloaded() != null) return (whole ? "did not load" : "is in a file that did not load") + " (" + brief(run.unloaded()) + ")";
+            if (stopped != null && (whole || cases.isEmpty())) return (whole ? "stopped" : "is in a class that stopped")
+                    + " in its set-up (" + stopped + "), so the class ran none of its tests";
+            if (cases.isEmpty()) return "was not found among the tests that ran, or more than one test has that name";
+            for (Case c : cases) if (c.failed()) {
+                return (c.status() == Status.FAILED ? "fails" : "throws " + c.type()) + (c.message().isBlank() ? "" : ": " + brief(c.message()));
+            }
+            return cases.stream().anyMatch(c -> c.status() == Status.SKIPPED) ? "is skipped" : "gave different results when the build ran it again";
+        }
+    }
+
+    private record Summary(State state, String why, String stopped, String frequency) {}
+
+    // The first violation takes precedence, then the first unknown. Count every run in that state.
+    private static Summary outcome(List<TestRun> runs, String name) {
+        State state = State.SATISFIED;
+        String why = "", stopped = null;
+        int count = 0;
+        for (TestRun run : runs) {
+            Match match = run.test(name);
+            if (stopped == null) stopped = match.stopped();
+            State next = match.state();
+            if (next == state) count++;
+            else if (next == State.VIOLATED || state == State.SATISFIED) {
+                state = next;
+                why = match.why();
+                count = 1;
             }
         }
-        return why(first, path, name) + inRuns(runs, st, path, name);
-    }
-
-    private static String inRuns(List<FileRun> runs, State st, String path, String name) {
-        long n = runs.stream().filter(r -> outcome(r, path, name) == st).count();
-        return n < runs.size() ? " (in " + n + " of " + runs.size() + " runs after the change)" : "";
+        String frequency = count < runs.size() ? " (in " + count + " of " + runs.size() + " runs after the change)" : "";
+        return new Summary(state, why + frequency, stopped, frequency);
     }
 
     private static String failed(FileRun run) {
         if (run.problem() != null) return run.problem();
         if (run.unloaded() != null) return "did not load (" + brief(run.unloaded()) + ")";
-        return setUp(run) != null ? "stopped in its set-up (" + setUp(run) + ")" : "fails";
+        String stopped = setUp(run);
+        return stopped != null ? "stopped in its set-up (" + stopped + ")" : "fails";
     }
 
     private static boolean same(Change change, String path) {
@@ -544,62 +602,14 @@ final class MandateVerdict {
     // Surefire reports a JVM test class that stopped in its set-up (JUnit 5's @BeforeAll, JUnit 4's @BeforeClass, an invalid class) as a failed case
     // of the class with no name, or JUnit 4's "initializationError", in place of its tests, and Gradle as "initializationError" for JUnit 4 and 5;
     // a class skipped whole has its tests skipped instead.
-    static String setUp(FileRun run) {
-        for (JUnitXml.Case c : run.cases()) {
-            boolean failed = c.failed();
-            if (failed && (c.name().isEmpty() || c.name().equals("initializationError"))) {
+    private static String setUp(FileRun run) {
+        for (Case c : run.cases()) {
+            if (c.failed() && (c.name().isEmpty() || c.name().equals("initializationError"))) {
                 String type = c.type().isBlank() ? "an error" : c.type().substring(c.type().lastIndexOf('.') + 1);
                 return type + (c.message().isBlank() ? "" : ": " + brief(c.message()));
             }
         }
         return null;
-    }
-
-    private static String stopped(List<FileRun> runs, String path) {
-        if (!java(path)) return null;
-        return runs.stream().filter(r -> r != null && r.problem() == null && setUp(r) != null).map(MandateVerdict::setUp).findFirst().orElse(null);
-    }
-
-    private static boolean java(String path) {
-        return path.endsWith(".java");
-    }
-
-    static State outcome(FileRun run, String path, String name) {
-        if (run == null) return State.UNKNOWN;
-        if (run.problem() != null) return run.broken() ? State.VIOLATED : State.UNKNOWN;
-        if (run.unloaded() != null) return State.VIOLATED;
-        List<JUnitXml.Case> cases = cases(run, path, name);
-        if (cases.isEmpty()) return java(path) && setUp(run) != null ? State.VIOLATED : State.UNKNOWN;
-        if (cases.stream().anyMatch(JUnitXml.Case::failed)) return State.VIOLATED;
-        if (run.retriesUnknown() != null) return State.UNKNOWN;
-        return cases.stream().allMatch(c -> c.status() == Status.PASSED && !c.retried()) ? State.SATISFIED : State.UNKNOWN;
-    }
-
-    static List<JUnitXml.Case> cases(FileRun run, String path, String name) {
-        if (name.isEmpty()) return run.cases();
-        List<JUnitXml.Case> exact = run.cases().stream().filter(c -> c.name().equals(name)).toList();
-        // Java reports one method once per invocation ("refunds(int)[1]", "[2]"); elsewhere every reported case is a test of its own.
-        boolean java = path.endsWith(".java");
-        if (!exact.isEmpty()) return exact.size() == 1 || java && exact.stream().map(JUnitXml.Case::suite).distinct().count() == 1 ? exact : List.of();
-        List<JUnitXml.Case> plain = run.cases().stream().filter(c -> TestNames.plain(path, c.name()).equals(name)).toList();
-        if (!java) return plain.size() == 1 ? plain : List.of();
-        long homes = plain.stream().map(c -> c.suite() + "\n" + c.name().replaceFirst("[(\\[{].*$", "")).distinct().count();
-        return homes == 1 ? plain : List.of();
-    }
-
-    static String why(FileRun run, String path, String name) {
-        if (run == null) return "has no runner in this version, or does not exist";
-        if (run.problem() != null) return run.problem();
-        if (run.unloaded() != null) return (name.isEmpty() ? "did not load" : "is in a file that did not load") + " (" + brief(run.unloaded()) + ")";
-        List<JUnitXml.Case> cases = cases(run, path, name);
-        if (java(path) && setUp(run) != null && (name.isEmpty() || cases.isEmpty())) return (name.isEmpty() ? "stopped" : "is in a class that stopped")
-                + " in its set-up (" + setUp(run) + "), so the class ran none of its tests";
-        if (cases.isEmpty()) return "was not found among the tests that ran, or more than one test has that name";
-        for (JUnitXml.Case c : cases) {
-            if (c.status() == Status.FAILED) return "fails" + (c.message().isBlank() ? "" : ": " + brief(c.message()));
-            if (c.status() == Status.ERRORED) return "throws " + c.type() + (c.message().isBlank() ? "" : ": " + brief(c.message()));
-        }
-        return cases.stream().anyMatch(c -> c.status() == Status.SKIPPED) ? "is skipped" : "gave different results when the build ran it again";
     }
 
     static String brief(String message) {

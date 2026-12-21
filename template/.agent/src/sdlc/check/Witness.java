@@ -137,7 +137,7 @@ final class Witness {
         String problem = v.bare().substring(BEFORE_FILE.length());
         if (!problem.equals(DOES_NOT_COMPILE) && !Standalone.sourceCompilationFailed(problem)) return false;
         List<FileRun> after = result.after().getOrDefault(v.file(), List.of());
-        return !after.isEmpty() && after.stream().allMatch(run -> MandateVerdict.outcome(run, v.file(), "") == MandateVerdict.State.SATISFIED);
+        return !after.isEmpty() && after.stream().allMatch(run -> new MandateVerdict.TestRun(v.file(), run).test("").state() == MandateVerdict.State.SATISFIED);
     }
 
     static Set<String> muted = Set.of();

@@ -150,7 +150,7 @@ final class Acceptance {
                 if (timed) initialTiming.put(only, System.nanoTime() - start);
                 for (String file : group.getValue()) {
                     Runner.FileRun run = results.get(file);
-                    var state = MandateVerdict.outcome(run, file, "");
+                    var state = new MandateVerdict.TestRun(file, run).test("").state();
                     if (strict && state == MandateVerdict.State.SATISFIED && !ReviewPlan.strictClean(run)) {
                         state = MandateVerdict.State.UNKNOWN;
                     }

@@ -26,7 +26,9 @@ import java.util.regex.Pattern;
 
 import sdlc.check.JUnitXml.Status;
 import sdlc.check.MandateVerdict.Line;
+import sdlc.check.MandateVerdict.Match;
 import sdlc.check.MandateVerdict.State;
+import sdlc.check.MandateVerdict.TestRun;
 import sdlc.check.Runner.FileRun;
 import sdlc.core.Config;
 import sdlc.core.Ctx;
@@ -364,7 +366,7 @@ final class PrReport {
             lines.add(new Line(s, MandateVerdict.SCENARIOS, false, why));
             if (!m.mustStayTrue().isEmpty()) lines.add(new Line(s, MandateVerdict.TRUTHS, false, why));
         } else {
-            Map<String, FileRun> runs = runs(tests, r, inspection.head());
+            Map<String, TestRun> runs = runs(tests, r, inspection.head());
             lines.add(scenarios(m, r, runs));
             if (!m.mustStayTrue().isEmpty()) lines.add(truths(m, r, runs, inspection.head()));
         }
@@ -373,25 +375,24 @@ final class PrReport {
         return new Evidence(lines, git.build());
     }
 
-    private static Line scenarios(Mandate m, Reports r, Map<String, FileRun> runs) {
+    private static Line scenarios(Mandate m, Reports r, Map<String, TestRun> runs) {
         List<String> detail = new ArrayList<>();
         boolean bad = false, unknown = false;
         int passed = 0;
         for (Mandate.Scenario s : m.scenarios()) {
-            FileRun run = runs.get(s.path());
-            String path = named(s.path());
-            State st = MandateVerdict.outcome(run, path, s.name());
+            Match match = runs.get(s.path()).test(s.name());
+            State st = match.state();
             if (st == State.SATISFIED) passed++;
             bad |= st == State.VIOLATED;
             unknown |= st == State.UNKNOWN;
-            detail.add(code(s.toString()) + " " + said(run, path, s.name()));
+            detail.add(code(s.toString()) + " " + said(match));
         }
         unread(detail, r);
         return new Line(bad ? State.VIOLATED : unknown ? State.UNKNOWN : State.SATISFIED,
                 MandateVerdict.SCENARIOS + ": " + passed + " of " + m.scenarios().size() + ", in the one run after the change that the reports hold", false, detail);
     }
 
-    private static Line truths(Mandate m, Reports r, Map<String, FileRun> runs, BuildTrees.Tree head) {
+    private static Line truths(Mandate m, Reports r, Map<String, TestRun> runs, BuildTrees.Tree head) {
         List<String> detail = new ArrayList<>();
         boolean bad = false;
         int after = 0;
@@ -406,15 +407,14 @@ final class PrReport {
                 detail.add(said + "is " + at.kind() + " in the pull request, not a file, so it does not run after the change");
                 continue;
             }
-            FileRun run = runs.get(t.test());
-            String path = named(t.test());
-            State a = MandateVerdict.outcome(run, path, "");
+            Match match = runs.get(t.test()).test("");
+            State a = match.state();
             bad |= a == State.VIOLATED;
             if (a == State.SATISFIED) {
                 after++;
                 detail.add(said + "passed after the change; whether it passed before the change needs a run before it, which this report does not make");
             } else {
-                detail.add(said + said(run, path, "") + (a == State.VIOLATED ? " after the change" : ""));
+                detail.add(said + said(match) + (a == State.VIOLATED ? " after the change" : ""));
             }
         }
         unread(detail, r);
@@ -435,15 +435,16 @@ final class PrReport {
     }
 
     // What the reports say of one test file, or of one test in it: passed, failed, skipped, or not in the reports.
-    private static String said(FileRun run, String path, String name) {
+    private static String said(Match match) {
+        FileRun run = match.run();
         if (run.problem() != null) return run.problem();
-        List<JUnitXml.Case> cases = MandateVerdict.cases(run, path, name);
-        if (cases.isEmpty()) return code(MandateVerdict.why(run, path, name));
+        List<JUnitXml.Case> cases = match.cases();
+        if (cases.isEmpty()) return code(match.why());
         List<JUnitXml.Case> failed = cases.stream().filter(JUnitXml.Case::failed).toList();
         if (!failed.isEmpty()) {
-            String which = name.isEmpty() ? " (" + String.join(", ", failed.stream().limit(MAX_NAMES).map(c -> code(c.name())).toList())
+            String which = match.whole() ? " (" + String.join(", ", failed.stream().limit(MAX_NAMES).map(c -> code(c.name())).toList())
                     + (failed.size() > MAX_NAMES ? " and " + (failed.size() - MAX_NAMES) + " more" : "") + ")" : "";
-            return "failed" + which + ": " + code(MandateVerdict.why(run, path, name));
+            return "failed" + which + ": " + code(match.why());
         }
         if (cases.stream().anyMatch(c -> c.status() == Status.SKIPPED)) return "skipped";
         if (cases.stream().anyMatch(JUnitXml.Case::retried)) return "passed only when the build ran it again";
@@ -453,7 +454,7 @@ final class PrReport {
 
     // Several scenarios may name one file. Read each JVM source once, without following links, then
     // select the individual cases from its run. A report may use a suffix shared by other projects.
-    private static Map<String, FileRun> runs(Set<String> tests, Reports reports, BuildTrees.Tree head) {
+    private static Map<String, TestRun> runs(Set<String> tests, Reports reports, BuildTrees.Tree head) {
         Map<String, List<String>> owners = new HashMap<>();
         for (String path : tests) if (JVM.matcher(path).matches()) owners.computeIfAbsent(simple(path), k -> new ArrayList<>());
         List<String> objects = new ArrayList<>();
@@ -465,9 +466,9 @@ final class PrReport {
             if (BuildTrees.regular(mode) && !path.startsWith(":") && path.indexOf(BuildTrees.NOT_UTF8) < 0) objects.add(head.id + ":" + path);
         });
         Map<String, String> sources = Git.prefetch(objects);
-        Map<String, FileRun> runs = new HashMap<>();
+        Map<String, TestRun> runs = new HashMap<>();
         var suites = new JUnitXml.Suites(reports.cases(), !owners.isEmpty() && tests.size() > 1);
-        for (String path : tests) runs.put(path, runOf(suites, path, head, owners, sources));
+        for (String path : tests) runs.put(path, new TestRun(named(path), runOf(suites, path, head, owners, sources)));
         return runs;
     }
 
