@@ -117,33 +117,49 @@ final class Witness {
         }
     }
 
+    // Totals are small even when there are many cases. Keep the original list for ordered detail.
+    static final class Tally {
+        long tests, heirs;
+        boolean atLeast;
+    }
+
     // after: every run after the change of each file of the change the check judged, in the order they were made (pass B adds none). via: for each
     // file pass B judged, why. notJudged: lines for Not checked of pass B.
-    record Result(List<Verdict> verdicts, List<String> unsupported, int runs, Map<String, List<FileRun>> after, Map<String, String> via, List<String> notJudged) {
+    record Result(List<Verdict> verdicts, List<String> unsupported, int runs, Map<String, List<FileRun>> after, Map<String, String> via,
+            List<String> notJudged, Map<Kind, Tally> byKind) {
+        Result(List<Verdict> verdicts, List<String> unsupported, int runs, Map<String, List<FileRun>> after, Map<String, String> via, List<String> notJudged) {
+            this(verdicts, unsupported, runs, after, via, notJudged, new EnumMap<>(Kind.class));
+            for (Verdict v : verdicts) {
+                Tally t = byKind.computeIfAbsent(v.kind, k -> new Tally());
+                t.tests += v.tests;
+                if (via.containsKey(v.file)) t.heirs += v.tests;
+                t.atLeast |= v.atLeast();
+            }
+        }
+
         Result(List<Verdict> verdicts, List<String> unsupported, int runs) {
             this(verdicts, unsupported, runs, Map.of(), Map.of(), List.of());
         }
 
-        long count(Kind k) {
-            return verdicts.stream().filter(v -> v.kind() == k).mapToLong(Verdict::tests).sum();
+        long count(Kind... kinds) {
+            long n = 0;
+            for (Kind k : kinds) if (byKind.containsKey(k)) n += byKind.get(k).tests;
+            return n;
         }
 
-        boolean atLeast(Kind k) {
-            return verdicts.stream().anyMatch(v -> v.kind() == k && v.atLeast());
+        // Check the after runs once per candidate file, in the order of its first qualifying verdict.
+        List<String> candidateNotes() {
+            return verdicts.stream().filter(v -> v.kind == Kind.UNKNOWN && v.newCode && v.file.endsWith(".java") && v.bare.startsWith(BEFORE_FILE))
+                    .filter(v -> v.bare.equals(BEFORE_FILE + DOES_NOT_COMPILE) || Standalone.sourceCompilationFailed(v.bare.substring(BEFORE_FILE.length())))
+                    .map(Verdict::file).distinct().filter(file -> {
+                        List<FileRun> ran = after.getOrDefault(file, List.of());
+                        return !ran.isEmpty() && ran.stream().allMatch(r -> new MandateVerdict.TestRun(file, r).test("").state() == MandateVerdict.State.SATISFIED);
+                    }).map(file -> file + " | " + CANDIDATE_ONLY).toList();
         }
     }
 
-    static final String CANDIDATE_ONLY = "Candidate only: passed after the change. The baseline did not compile, so before evidence is missing. "
+    private static final String CANDIDATE_ONLY = "Candidate only: passed after the change. The baseline did not compile, so before evidence is missing. "
             + "Keep the new API test and use a reviewer known fault or a test that can also compile against the baseline.";
-
-    static boolean candidateOnly(Result result, Verdict v) {
-        if (!v.file().endsWith(".java") || !v.newCode() || v.kind() != Kind.UNKNOWN
-                || !v.bare().startsWith(BEFORE_FILE)) return false;
-        String problem = v.bare().substring(BEFORE_FILE.length());
-        if (!problem.equals(DOES_NOT_COMPILE) && !Standalone.sourceCompilationFailed(problem)) return false;
-        List<FileRun> after = result.after().getOrDefault(v.file(), List.of());
-        return !after.isEmpty() && after.stream().allMatch(run -> new MandateVerdict.TestRun(v.file(), run).test("").state() == MandateVerdict.State.SATISFIED);
-    }
 
     static Set<String> muted = Set.of();
     static boolean heirs = true;

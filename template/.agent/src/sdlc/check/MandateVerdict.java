@@ -365,7 +365,8 @@ final class MandateVerdict {
 
             long byError = w.count(Kind.SENSITIVE_BY_ERROR), sensitive = w.count(Kind.SENSITIVE) + byError;
             // a verdict said of a file that extends an abstract test file of the change is of a test written in a file of the change: never approved
-            long preApproved = w.verdicts().stream().filter(v -> Witness.sensitive(v.kind()) && m.locked().containsKey(v.file()) && !w.via().containsKey(v.file())).count();
+            var noticed = w.verdicts().stream().filter(v -> Witness.sensitive(v.kind())).toList();
+            long preApproved = noticed.stream().filter(v -> m.locked().containsKey(v.file()) && !w.via().containsKey(v.file())).count();
             List<String> detail = new ArrayList<>();
             for (Witness.Verdict v : w.verdicts()) {
                 boolean whole = v.name().isEmpty();
@@ -374,30 +375,28 @@ final class MandateVerdict {
                 else if (v.kind() == Kind.FAILS_AFTER || v.kind() == Kind.OLD_FAILS_AFTER) detail.add(v.file() + (whole ? "" : "  " + v.name()) + ": " + v.detail());
                 else if (v.kind() == Kind.NOT_RUN_NOW || v.kind() == Kind.MOVED) detail.add(v.file() + ": " + v.detail());
             }
-            for (Witness.Verdict v : w.verdicts()) {
+            for (Witness.Verdict v : noticed) {
                 String grade = m.locked().containsKey(v.file()) && !w.via().containsKey(v.file()) ? "a test approved with the mandate" : "a test written with the change";
                 String ran = Check.alone(List.of(v), "; ");
                 if (v.kind() == Kind.SENSITIVE) detail.add(v.file() + "  " + v.name() + ": fails before, passes after (" + grade + ran + ")");
-                else if (v.kind() == Kind.SENSITIVE_BY_ERROR) detail.add(v.file() + "  " + v.name() + ": fails before by an exception, not by a check (" + v.bare() + "), passes after ("
+                else detail.add(v.file() + "  " + v.name() + ": fails before by an exception, not by a check (" + v.bare() + "), passes after ("
                         + grade + ran + ")");
             }
-            for (String file : w.verdicts().stream().filter(v -> Witness.candidateOnly(w, v)).map(Witness.Verdict::file).distinct().toList()) {
-                detail.add(file + " | " + Witness.CANDIDATE_ONLY);
-            }
-            long undecided = w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE) + w.count(Kind.SKIPPED);
+            detail.addAll(w.candidateNotes());
+            long undecided = w.count(Kind.UNKNOWN, Kind.UNSTABLE, Kind.SKIPPED);
             if (undecided > 0) detail.add(undecided + " of the change's tests could not be judged, gave different results or were skipped");
             detail.addAll(w.notJudged());
             for (String f : w.unsupported()) detail.add(f + ": no runner for it in this version");
             List<String> wrong = new ArrayList<>();
-            count(wrong, w, Kind.FAILS_AFTER, " fails after it", " fail after it");
-            count(wrong, w, Kind.PASSES_ON_BOTH, " new test passes on both sides", " new tests pass on both sides");
-            count(wrong, w, Kind.NOT_RUN_NOW, " ran before it and does not run now", " ran before it and do not run now");
-            count(wrong, w, Kind.OLD_FAILS_AFTER, " passed before it, fails on it as it was and was taken out of the way", " passed before it, fail on it as they were and were taken out of the way");
+            Check.part(wrong, w, Kind.FAILS_AFTER, " fails after it", " fail after it");
+            Check.part(wrong, w, Kind.PASSES_ON_BOTH, " new test passes on both sides", " new tests pass on both sides");
+            Check.part(wrong, w, Kind.NOT_RUN_NOW, " ran before it and does not run now", " ran before it and do not run now");
+            Check.part(wrong, w, Kind.OLD_FAILS_AFTER, " passed before it, fails on it as it was and was taken out of the way", " passed before it, fail on it as they were and were taken out of the way");
             String what = w.verdicts().isEmpty() ? "the change adds or edits no test this version can run"
                     : "the change's own tests: " + sensitive + (sensitive == 1 ? " fails" : " fail") + " before it and " + (sensitive == 1 ? "passes" : "pass") + " after it"
                             + (sensitive > 0 ? " (" + preApproved + " approved with the mandate, " + (sensitive - preApproved) + " written with the change"
                                     + (byError > 0 ? "; " + byError + " of them by an exception, not by a check" : "")
-                                    + Check.alone(w.verdicts().stream().filter(v -> Witness.sensitive(v.kind())).toList(), "; ") + ")" : "")
+                                    + Check.alone(noticed, "; ") + ")" : "")
                             + (wrong.isEmpty() ? "" : "; " + String.join("; ", wrong));
             State st = !wrong.isEmpty() ? State.VIOLATED : undecided > 0 || !w.unsupported().isEmpty() || sensitive == 0 ? State.UNKNOWN : State.SATISFIED;
             lines.add(new Line(st, what, false, detail));
@@ -418,11 +417,6 @@ final class MandateVerdict {
         List<String> details = new ArrayList<>(bad);
         details.addAll(unknown);
         return new Line(state, label + ": " + (total - details.size()) + " of " + total, false, details);
-    }
-
-    private static void count(List<String> parts, Witness.Result w, Kind kind, String one, String many) {
-        long n = w.count(kind);
-        if (n > 0) parts.add((w.atLeast(kind) ? "at least " : "") + n + (n == 1 ? one : many));
     }
 
     // A path's entry in a tree: its mode, its type and its object id. A link, a submodule entry or a folder can carry the id of a file's bytes; only

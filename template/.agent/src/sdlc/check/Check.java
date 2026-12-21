@@ -152,22 +152,22 @@ public final class Check {
         } else if (w.verdicts().isEmpty()) {
             out.println("  none that this version can run" + (w.unsupported().isEmpty() ? "." : " (see Not checked)."));
         } else {
-            failed |= section(out, w, Kind.FAILS_AFTER, n -> n + (n == 1 ? " fails" : " fail") + " after the change", true);
-            failed |= section(out, w, Kind.OLD_FAILS_AFTER, n -> n + (n == 1 ? " test passed before the change and fails" : " tests passed before the change and fail")
+            failed = w.byKind().keySet().stream().anyMatch(Witness.FAILING::contains);
+            section(out, w, Kind.FAILS_AFTER, n -> n + (n == 1 ? " fails" : " fail") + " after the change", true);
+            section(out, w, Kind.OLD_FAILS_AFTER, n -> n + (n == 1 ? " test passed before the change and fails" : " tests passed before the change and fail")
                     + " on the code after it as the test was, and the change took " + (n == 1 ? "it" : "them") + " out of the way: removed, renamed or switched off", true);
             section(out, w, Kind.SENSITIVE, n -> n + (n == 1 ? " fails" : " fail") + " before the change and " + (n == 1 ? "passes" : "pass") + " after it"
                     + (w.runs() > 1 ? ", in " + w.runs() + " of " + w.runs() + " runs" : ""), false);
             section(out, w, Kind.SENSITIVE_BY_ERROR, n -> n + (n == 1 ? " fails" : " fail") + " before the change by an exception, not by a check, and " + (n == 1 ? "passes" : "pass")
                     + " after it" + (w.runs() > 1 ? ", in " + w.runs() + " of " + w.runs() + " runs" : ""), true);
-            failed |= section(out, w, Kind.PASSES_ON_BOTH, n -> n + (n == 1 ? " new test passes" : " new tests pass") + " before and after, so "
+            section(out, w, Kind.PASSES_ON_BOTH, n -> n + (n == 1 ? " new test passes" : " new tests pass") + " before and after, so "
                     + (n == 1 ? "it does" : "they do") + " not test the change", false);
             section(out, w, Kind.SENSITIVE_ELSEWHERE, n -> n + (n == 1 ? " new test passes" : " new tests pass") + " before and after in a file that extends an abstract class, and "
                     + (n == 1 ? "fails" : "fail") + " before the change and " + (n == 1 ? "passes" : "pass") + " after it in another file that extends it (not counted)", true);
-            failed |= section(out, w, Kind.NOT_RUN_NOW, n -> n + (n == 1 ? " test that ran before the change does" : " tests that ran before the change do") + " not run now", true);
+            section(out, w, Kind.NOT_RUN_NOW, n -> n + (n == 1 ? " test that ran before the change does" : " tests that ran before the change do") + " not run now", true);
             section(out, w, Kind.UNSTABLE, n -> n + " gave different results from run to run", true);
             section(out, w, Kind.UNKNOWN, n -> n + " could not be judged", true);
-            w.verdicts().stream().filter(v -> Witness.candidateOnly(w, v)).map(Verdict::file).distinct()
-                    .forEach(file -> out.println("  " + file + " | " + Witness.CANDIDATE_ONLY));
+            for (String note : w.candidateNotes()) out.println("  " + note);
             if (w.verdicts().stream().anyMatch(Verdict::newCode)) {
                 out.println("      A test of code that did not exist before the change cannot fail there for the right reason, so it is not counted either way.");
             }
@@ -175,21 +175,21 @@ public final class Check {
             section(out, w, Kind.MOVED, n -> n + (n == 1 ? " test file moved" : " test files moved") + " (not counted)", true);
             section(out, w, Kind.ABSTRACT, n -> n + (n == 1 ? " test file declares an abstract class, whose tests are" : " test files declare abstract classes, whose tests are")
                     + " judged in the test files that extend " + (n == 1 ? "it" : "them") + " (not counted)", true);
-            long old = count(w, Kind.EXISTING_PASSES_ON_BOTH, false);
-            String files = w.count(Kind.MOVED) > 0 ? "edited or moved files" : "edited files";
-            if (old > 0) out.println("  " + old + " test" + (old == 1 ? "" : "s") + " that " + (old == 1 ? "was" : "were") + " already in the " + files + " " + (old == 1 ? "passes" : "pass") + " before and after (not counted)"
-                    + alone(w.verdicts().stream().filter(v -> v.kind() == Kind.EXISTING_PASSES_ON_BOTH && !w.via().containsKey(v.file())).toList(), "; "));
-            long heirs = count(w, Kind.EXISTING_PASSES_ON_BOTH, true);
-            if (heirs > 0) out.println("  " + heirs + " test" + (heirs == 1 ? "" : "s") + " that " + (heirs == 1 ? "was" : "were") + " already in the files that extend an abstract test "
-                    + "file of the change " + (heirs == 1 ? "passes" : "pass") + " before and after (not counted)"
-                    + alone(w.verdicts().stream().filter(v -> v.kind() == Kind.EXISTING_PASSES_ON_BOTH && w.via().containsKey(v.file())).toList(), "; "));
+            for (boolean heirs : List.of(false, true)) {
+                long n = count(w, Kind.EXISTING_PASSES_ON_BOTH, heirs);
+                if (n == 0) continue;
+                List<Verdict> passed = w.verdicts().stream().filter(v -> v.kind() == Kind.EXISTING_PASSES_ON_BOTH && w.via().containsKey(v.file()) == heirs).toList();
+                String files = heirs ? "files that extend an abstract test file of the change" : w.count(Kind.MOVED) > 0 ? "edited or moved files" : "edited files";
+                out.println("  " + n + (n == 1 ? " test that was" : " tests that were") + " already in the " + files
+                        + (n == 1 ? " passes" : " pass") + " before and after (not counted)" + alone(passed, "; "));
+            }
             long off = count(w, Kind.EXISTING_SKIPPED, false);
             if (off > 0) out.println("  " + off + (off == 1 ? " test is skipped as before the change: the file skipped a test of its name before it too"
                     : " tests are skipped as before the change: the file skipped tests of their names before it too") + " (not counted)");
             long heirsOff = count(w, Kind.EXISTING_SKIPPED, true);
             if (heirsOff > 0) out.println("  " + heirsOff + (heirsOff == 1 ? " test of a file that extends an abstract test file of the change is skipped as before the change"
                     : " tests of files that extend an abstract test file of the change are skipped as before the change") + " (not counted)");
-            if (w.count(Kind.SENSITIVE) + w.count(Kind.SENSITIVE_BY_ERROR) > 0) {
+            if (w.count(Kind.SENSITIVE, Kind.SENSITIVE_BY_ERROR) > 0) {
                 out.println("  A test that fails before and passes after is sensitive to the change. That is not evidence that the change is correct.");
             }
             if (w.count(Kind.SENSITIVE_BY_ERROR) > 0) {
@@ -203,17 +203,25 @@ public final class Check {
         out.println();
         out.println("Integrity");
         if (findings.isEmpty()) out.println("  nothing found");
-        for (Finding f : findings) {
-            out.println("  " + (f.level() == Finding.Level.PROBLEM ? "PROBLEM  " : "note     ") + f.kind() + ": " + f.path() + (f.detail().isBlank() ? "" : "  " + f.detail().strip()));
-            failed |= f.level() == Finding.Level.PROBLEM;
-        }
+        failed |= findings(out, "  ", findings) > 0;
         out.flush();
         return failed;
     }
 
+    private static int findings(PrintStream out, String indent, List<Finding> findings) {
+        int problems = 0;
+        for (Finding f : findings) {
+            boolean problem = f.level() == Finding.Level.PROBLEM;
+            out.println(indent + (problem ? "PROBLEM  " : "note     ") + f.kind() + ": " + f.path() + (f.detail().isBlank() ? "" : "  " + f.detail().strip()));
+            if (problem) problems++;
+        }
+        return problems;
+    }
+
     // The tests of a kind, of the files that extend an abstract test file of the change (pass B) or of the others.
     private static long count(Witness.Result w, Kind kind, boolean heirs) {
-        return w.verdicts().stream().filter(v -> v.kind() == kind && w.via().containsKey(v.file()) == heirs).mapToLong(Verdict::tests).sum();
+        var t = w.byKind().get(kind);
+        return t == null ? 0 : heirs ? t.heirs : t.tests - t.heirs;
     }
 
     public static List<java.nio.file.Path> checkoutsAfterClose(Change change) {
@@ -345,15 +353,14 @@ public final class Check {
         long skipped = w.verdicts().stream().filter(Witness::onlyMoreSkipped).mapToLong(Verdict::tests).sum();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("base", change.baseName);
-        out.put("failBefore", w.count(Kind.SENSITIVE) + w.count(Kind.SENSITIVE_BY_ERROR) + w.count(Kind.SENSITIVE_ELSEWHERE));
+        out.put("failBefore", w.count(Kind.SENSITIVE, Kind.SENSITIVE_BY_ERROR, Kind.SENSITIVE_ELSEWHERE));
         Map<String, String> files = new java.util.TreeMap<>();
         for (Verdict v : w.verdicts()) if (FAIL_BEFORE.contains(v.kind())) files.computeIfAbsent(v.file(), change::blobId);
         out.put("proofFiles", files);
         out.put("passBoth", w.count(Kind.PASSES_ON_BOTH));
         out.put("passBothOld", w.count(Kind.EXISTING_PASSES_ON_BOTH));
-        out.put("other", w.count(Kind.FAILS_AFTER) + w.count(Kind.OLD_FAILS_AFTER) + w.count(Kind.NOT_RUN_NOW) + w.count(Kind.SKIPPED) + w.count(Kind.EXISTING_SKIPPED)
-                + w.count(Kind.MOVED) + skipped);
-        out.put("unclear", w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE) - skipped);
+        out.put("other", w.count(Kind.FAILS_AFTER, Kind.OLD_FAILS_AFTER, Kind.NOT_RUN_NOW, Kind.SKIPPED, Kind.EXISTING_SKIPPED, Kind.MOVED) + skipped);
+        out.put("unclear", w.count(Kind.UNKNOWN, Kind.UNSTABLE) - skipped);
         out.put("why", w.verdicts().stream().filter(v -> (v.kind() == Kind.UNKNOWN || v.kind() == Kind.UNSTABLE) && !Witness.onlyMoreSkipped(v))
                 .map(v -> v.file() + ": " + v.bare()).findFirst().orElse(""));
         out.put("noRunner", List.copyOf(w.unsupported()));
@@ -437,6 +444,10 @@ public final class Check {
         return opt.containsKey("standalone") ? Standalone.appendTo(Runners.withJest()) : Runners.withJest();
     }
 
+    private static final Map<Kind, String> DETAILS = Map.of(Kind.PASSES_ON_BOTH, "does not test the change: ",
+            Kind.SENSITIVE_BY_ERROR, "fails before by an exception, passes after: ", Kind.NOT_RUN_NOW, "ran before, do not run after: ",
+            Kind.OLD_FAILS_AFTER, "passed before, fails as it was after, taken out: ", Kind.MOVED, "moved, not counted: ");
+
     private static int since(Map<String, String> opt, int runs, int timeout) {
         String window = window(opt.get("since"));
         int max = number(opt, "max", 20);
@@ -448,9 +459,8 @@ public final class Check {
                 + (commits.size() > max ? ", the newest " + max + " checked (--max N for more)" : ""));
         long sensitive = 0, byError = 0, heirs = 0, both = 0, unknown = 0, failing = 0, untested = 0, problems = 0, notRun = 0, takenAway = 0, single = 0;
         java.util.Set<Kind> least = java.util.EnumSet.noneOf(Kind.class);
-        int checked = 0;
-        for (String line : commits) {
-            if (checked++ >= max) break;
+        int n = Math.min(commits.size(), max);
+        for (String line : commits.subList(0, n)) {
             String[] f = line.split("\t", 3);
             Change change = Change.ofCommit(f[0]);
             List<Finding> findings = Integrity.scan(change);
@@ -465,43 +475,30 @@ public final class Check {
                 untested++;
             } else {
                 List<String> parts = new ArrayList<>();
-                part(parts, count(w, Kind.SENSITIVE, false), "fail before and pass after");
-                part(parts, count(w, Kind.SENSITIVE_BY_ERROR, false), "fail before by an exception, not by a check, and pass after");
-                part(parts, count(w, Kind.SENSITIVE, true) + count(w, Kind.SENSITIVE_BY_ERROR, true), "fail before and pass after in files that extend an abstract test file of the commit");
-                part(parts, w, Kind.PASSES_ON_BOTH, "new, pass on both sides");
-                part(parts, w, Kind.FAILS_AFTER, "fail after");
-                part(parts, w, Kind.OLD_FAILS_AFTER, "passed before, fail as they were after, taken out");
-                part(parts, w, Kind.NOT_RUN_NOW, "ran before, do not run after");
-                part(parts, w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE), "could not be judged");
+                sensitive += part(parts, count(w, Kind.SENSITIVE, false), "fail before and pass after");
+                byError += part(parts, count(w, Kind.SENSITIVE_BY_ERROR, false), "fail before by an exception, not by a check, and pass after");
+                heirs += part(parts, count(w, Kind.SENSITIVE, true) + count(w, Kind.SENSITIVE_BY_ERROR, true), "fail before and pass after in files that extend an abstract test file of the commit");
+                both += part(parts, w, Kind.PASSES_ON_BOTH, "new, pass on both sides");
+                failing += part(parts, w, Kind.FAILS_AFTER, "fail after");
+                takenAway += part(parts, w, Kind.OLD_FAILS_AFTER, "passed before, fail as they were after, taken out");
+                notRun += part(parts, w, Kind.NOT_RUN_NOW, "ran before, do not run after");
+                unknown += part(parts, w.count(Kind.UNKNOWN, Kind.UNSTABLE), "could not be judged");
                 part(parts, w, Kind.SKIPPED, "skipped");
-                out.println("    tests: " + (parts.isEmpty() ? onlyOld(w) + alone(w.verdicts().stream().filter(v -> v.kind() == Kind.EXISTING_PASSES_ON_BOTH).toList(), "; ")
-                        : String.join("; ", parts) + alone(w.verdicts().stream().filter(v -> DIGEST.contains(v.kind())).toList(), "; ")));
+                var lines = w.verdicts().stream().filter(v -> parts.isEmpty() ? v.kind() == Kind.EXISTING_PASSES_ON_BOTH : DIGEST.contains(v.kind())).toList();
+                out.println("    tests: " + (parts.isEmpty() ? onlyOld(w) : String.join("; ", parts)) + alone(lines, "; "));
                 for (Verdict v : w.verdicts()) {
+                    String lead = DETAILS.get(v.kind());
+                    if (lead == null) continue;
                     String which = v.file() + (w.via().containsKey(v.file()) ? " (" + w.via().get(v.file()) + ")" : "") + "  " + (v.name().isEmpty() ? v.detail() : v.name() + alone(List.of(v), " ("));
-                    if (v.kind() == Kind.PASSES_ON_BOTH) out.println("        does not test the change: " + which);
-                    else if (v.kind() == Kind.SENSITIVE_BY_ERROR) out.println("        fails before by an exception, passes after: " + which + ": " + v.bare());
-                    else if (v.kind() == Kind.NOT_RUN_NOW) out.println("        ran before, do not run after: " + which);
-                    else if (v.kind() == Kind.OLD_FAILS_AFTER) out.println("        passed before, fails as it was after, taken out: " + which);
-                    else if (v.kind() == Kind.MOVED) out.println("        moved, not counted: " + which);
+                    out.println("        " + lead + which + (v.kind() == Kind.SENSITIVE_BY_ERROR ? ": " + v.bare() : ""));
                 }
-                for (Kind k : List.of(Kind.PASSES_ON_BOTH, Kind.NOT_RUN_NOW, Kind.OLD_FAILS_AFTER)) if (w.atLeast(k)) least.add(k);
-                sensitive += count(w, Kind.SENSITIVE, false);
-                byError += count(w, Kind.SENSITIVE_BY_ERROR, false);
-                heirs += count(w, Kind.SENSITIVE, true) + count(w, Kind.SENSITIVE_BY_ERROR, true);
-                both += w.count(Kind.PASSES_ON_BOTH);
-                failing += w.count(Kind.FAILS_AFTER);
-                unknown += w.count(Kind.UNKNOWN) + w.count(Kind.UNSTABLE);
+                w.byKind().forEach((k, t) -> {
+                    if (t.atLeast) least.add(k);
+                });
                 single += w.verdicts().stream().filter(v -> DIGEST.contains(v.kind()) && v.alone() > 0).mapToLong(Verdict::tests).sum();
-                notRun += w.count(Kind.NOT_RUN_NOW);
-                takenAway += w.count(Kind.OLD_FAILS_AFTER);
             }
-            for (Finding x : findings) {
-                boolean problem = x.level() == Finding.Level.PROBLEM;
-                out.println("    " + (problem ? "PROBLEM  " : "note     ") + x.kind() + ": " + x.path() + (x.detail().isBlank() ? "" : "  " + x.detail().strip()));
-                if (problem) problems++;
-            }
+            problems += findings(out, "    ", findings);
         }
-        int n = Math.min(commits.size(), max);
         if (n > 0) {
             out.println();
             out.println("Summary of " + n + " commit" + (n == 1 ? "" : "s"));
@@ -544,6 +541,7 @@ public final class Check {
         Witness.Result w = Witness.run(change, runners(opt), runs, timeout, new Witness.Limits(problem, deadline, "the time the check has as a Stop hook (" + stopHookSeconds + " s)"));
         List<String> reasons = new ArrayList<>();
         for (Verdict v : w.verdicts()) {
+            if (!Witness.FAILING.contains(v.kind())) continue;
             // a file of pass B, which the agent did not touch, is named with why it is judged
             String shown = v.file() + (w.via().containsKey(v.file()) ? " (" + w.via().get(v.file()) + ")" : "");
             String test = shown + (v.name().isEmpty() ? "" : " \u00bb " + v.name());
@@ -601,44 +599,45 @@ public final class Check {
         return "only tests that were already there, passing on both sides";
     }
 
-    private static void part(List<String> parts, long n, String what) {
+    private static long part(List<String> parts, long n, String what) {
         if (n > 0) parts.add(n + " " + what);
+        return n;
     }
 
-    private static void part(List<String> parts, Witness.Result w, Kind kind, String what) {
-        long n = w.count(kind);
-        if (n > 0) parts.add((w.atLeast(kind) ? "at least " : "") + n + " " + what);
+    private static long part(List<String> parts, Witness.Result w, Kind kind, String what) {
+        return part(parts, w, kind, " " + what, " " + what);
+    }
+
+    static long part(List<String> parts, Witness.Result w, Kind kind, String one, String many) {
+        var t = w.byKind().get(kind);
+        if (t == null) return 0;
+        if (t.tests > 0) parts.add((t.atLeast ? "at least " : "") + t.tests + (t.tests == 1 ? one : many));
+        return t.tests;
     }
 
     private static String window(String since) {
         if (since == null || since.isBlank() || since.equals("true") || since.startsWith("-")) throw new UsageException("--since takes a time span or a date: 30d, 2w, 12h, 2026-11-01");
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)([hdwm])").matcher(since.strip());
         if (!m.matches()) return since.strip();
-        String unit = switch (m.group(2)) {
-            case "h" -> "hours";
-            case "d" -> "days";
-            case "w" -> "weeks";
-            default -> "months";
-        };
+        String unit = Map.of("h", "hours", "d", "days", "w", "weeks", "m", "months").get(m.group(2));
         return m.group(1) + " " + unit + " ago";
     }
 
-    private static boolean section(PrintStream out, Witness.Result w, Kind kind, java.util.function.LongFunction<String> title, boolean withDetail) {
-        List<Verdict> all = w.verdicts().stream().filter(v -> v.kind() == kind).toList();
-        if (all.isEmpty()) return false;
-        out.println("  " + (w.atLeast(kind) ? "at least " : "") + title.apply(w.count(kind)));
+    private static void section(PrintStream out, Witness.Result w, Kind kind, java.util.function.LongFunction<String> title, boolean withDetail) {
+        var tally = w.byKind().get(kind);
+        if (tally == null) return;
+        out.println("  " + (tally.atLeast ? "at least " : "") + title.apply(tally.tests));
         Map<String, List<Verdict>> byFile = new LinkedHashMap<>();
-        for (Verdict v : all) byFile.computeIfAbsent(v.file(), k -> new ArrayList<>()).add(v);
+        for (Verdict v : w.verdicts()) if (v.kind() == kind) byFile.computeIfAbsent(v.file(), k -> new ArrayList<>()).add(v);
         for (Map.Entry<String, List<Verdict>> e : byFile.entrySet()) {
             String via = w.via().get(e.getKey());
             out.println("      " + e.getKey() + "  [" + e.getValue().get(0).runner() + "]" + (via == null ? "" : "  (" + via + ")"));
             for (Verdict v : e.getValue()) {
-                String name = v.name().isEmpty() ? "" : v.name();
+                String name = v.name();
                 String detail = (withDetail || name.isEmpty() || v.alone() > 0) && !v.detail().isBlank() ? (name.isEmpty() ? "" : ": ") + v.detail() : "";
                 if (!name.isEmpty() || !detail.isEmpty()) out.println("        " + name + detail);
             }
         }
-        return true;
     }
 
     private static List<String> notChecked(Witness.Result w, List<String> lines) {

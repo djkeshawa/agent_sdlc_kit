@@ -2369,6 +2369,8 @@ final class CheckTests {
         } finally {
             git(h, "reset", "-q", "--hard", "HEAD~1");
         }
+        check("abstract: the commit itself lists the inherited test once, apart from its own tests",
+                history.contains("a test added to an abstract file, with the fix\n    tests: 1 fail before and pass after in files that extend an abstract test file of the commit"));
         check("abstract: --since counts a test of a file that extends an abstract file of a commit apart, not as a new or edited test of the commit",
                 history.contains("\n  0 new or edited tests fail before their commit and pass after it\n")
                 && history.contains("\n  1 test of a file that extends an abstract test file of its commit fails before it and passes after it\n"));

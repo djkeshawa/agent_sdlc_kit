@@ -108,7 +108,7 @@ FAULTS = {
     "H02-hook-no-notjudged": [(C, "        for (String n : w.notJudged()) msg.append(\"Not judged: \").append(n).append('\\n');\n", "")],
     "H03-since-no-via": [(C, "String which = v.file() + (w.via().containsKey(v.file()) ? \" (\" + w.via().get(v.file()) + \")\" : \"\") + \"  \"", "String which = v.file() + \"  \"")],
     "G01-guard-runtime-only": [(W, "        } catch (RuntimeException | Error e) {\n            return new Result(passA,", "        } catch (RuntimeException e) {\n            return new Result(passA,")],
-    "T01-since-heirs-as-own": [(C, "                part(parts, count(w, Kind.SENSITIVE, false), \"fail before and pass after\");", "                part(parts, w.count(Kind.SENSITIVE), \"fail before and pass after\");")],
+    "T01-since-heirs-as-own": [(C, "                sensitive += part(parts, count(w, Kind.SENSITIVE, false), \"fail before and pass after\");", "                sensitive += part(parts, w.count(Kind.SENSITIVE), \"fail before and pass after\");")],
     # the removal of a tree (refactor C)
     "C01-close-walks-and-throws": [(SC, CLOSE, OLD_CLOSE)],
     "C02-remove-never-opens": [(F, "    private static boolean open(Path dir) {\n        try {", "    private static boolean open(Path dir) {\n        if (true) return false;\n        try {")],
