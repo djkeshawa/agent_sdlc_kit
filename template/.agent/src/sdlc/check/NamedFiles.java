@@ -19,6 +19,7 @@ import java.util.regex.Pattern;
 
 import sdlc.check.BuildTrees.Link;
 import sdlc.check.BuildTrees.Tree;
+import sdlc.util.Glob;
 
 // Files that a file of the list names, which the test run reads with it: the files a Vitest or Vite configuration reads (what it imports, what
 // it extends, the configurations it names as projects, in turn) and the setup files these name with setupFiles or globalSetup, and the parent
@@ -34,6 +35,7 @@ final class NamedFiles {
 
     private static final Pattern CONFIG = Pattern.compile("(?:.*/)?(?:vite\\.config\\.[^/]+|vitest\\.config\\.[^/]+|vitest\\.(?:workspace|projects)\\.[^/]+)");
     private static final Pattern WORKSPACE = Pattern.compile("(?:.*/)?vitest\\.(?:workspace|projects)\\.[^/]+");
+    private static final Pattern JS_EXTENSION = Pattern.compile("(.*)\\.([cm]?)js(x?)");
     private static final Pattern SCRIPT = Pattern.compile(".*\\.(?:[cm]?[jt]sx?|json)");
     private static final Pattern POM = Pattern.compile("(?:.*/)?pom\\.xml");
     private static final Pattern MAVEN_CONFIG = Pattern.compile("(?:.*/)?\\.mvn/maven\\.config");
@@ -41,7 +43,6 @@ final class NamedFiles {
     private static final Set<String> NOT_F = Set.of("-fae", "-ff", "-fn", "-fos");
     private static final Set<String> NO_PATH = Set.of("-P", "--activate-profiles", "-T", "--threads", "-pl", "--projects", "-rf", "--resume-from", "-b", "--builder");
     private static final List<String> FILE_OPTIONS = List.of("-gs", "-gt", "-s", "-t");
-    private static final List<String> KEYS = List.of("setupFiles", "globalSetup");
     private static final Pattern WORD = Pattern.compile("(?<![\\w$])(setupFiles|globalSetup)(?![\\w$])");
     private static final Pattern ROOT = Pattern.compile("(?<![\\w$])root(?![\\w$])");
     private static final Pattern PROJECTS = Pattern.compile("(?<![\\w$])(?:projects|workspace)(?![\\w$])");
@@ -209,7 +210,7 @@ final class NamedFiles {
         Set<String> own = new LinkedHashSet<>();
         if (n.config || !n.path.endsWith(".json") || n.from.isEmpty()) own.add(BuildTrees.folder(n.path));
         if (!n.config) own.addAll(n.from);
-        boolean set = KEYS.stream().anyMatch(k -> !js.keys(key(k), true).isEmpty()) || !js.keys(PROJECTS, true).isEmpty() || !js.keys(EXTENDS, false).isEmpty();
+        boolean set = !js.keys(WORD, true).isEmpty() || !js.keys(PROJECTS, true).isEmpty() || !js.keys(EXTENDS, false).isEmpty();
         Set<String> roots = new LinkedHashSet<>(), all = new LinkedHashSet<>(own);
         for (int at : set ? js.keys(ROOT, false) : List.<Integer>of()) {
             List<String> rs = js.value(at);
@@ -237,18 +238,20 @@ final class NamedFiles {
 
     // The paths a path names from a node's folders, each with the folder it is read from: certain where the node is, and its first folders give
     // one path; may otherwise.
-    private static void targets(String p, Bases b, boolean sure, Map<String, String> certain, Map<String, String> may) {
-        Map<String, String> first = new LinkedHashMap<>();
-        for (String f : b.first()) {
-            String n = normal(join(f, p));
-            if (n != null) first.putIfAbsent(n, f);
+    private record Targets(Map<String, String> paths, String certain) {}
+
+    private static Targets targets(String path, Bases bases, boolean sure) {
+        Map<String, String> paths = new LinkedHashMap<>();
+        for (String f : bases.first()) {
+            String n = normal(join(f, path));
+            if (n != null) paths.putIfAbsent(n, f);
         }
-        if (sure && first.size() == 1) certain.putAll(first);
-        else first.forEach(may::putIfAbsent);
-        for (String f : b.also()) {
-            String n = normal(join(f, p));
-            if (n != null && !certain.containsKey(n)) may.putIfAbsent(n, f);
+        String certain = sure && paths.size() == 1 ? paths.keySet().iterator().next() : null;
+        for (String f : bases.also()) {
+            String n = normal(join(f, path));
+            if (n != null) paths.putIfAbsent(n, f);
         }
+        return new Targets(paths, certain);
     }
 
     // The files a node reads: what it imports, from its own folder; what it extends, and the configurations its projects name, from its folders.
@@ -293,33 +296,28 @@ final class NamedFiles {
                     reach(t, e, b, true, why, out);
                     continue;
                 }
-                Map<String, String> certain = new LinkedHashMap<>(), may = new LinkedHashMap<>();
-                targets(e, b, true, certain, may);
-                for (String g : List.copyOf(new LinkedHashSet<>(concat(certain.keySet(), may.keySet())))) {
-                    Pattern glob = glob(g);
+                Targets targets = targets(e, b, true);
+                for (String g : targets.paths().keySet()) {
+                    Pattern glob = Glob.filePattern(g);
                     if (glob == null) {
                         unread.add(new Unread(n.path, keys.get(i)));
                         break;
                     }
-                    String base = certain.containsKey(g) ? certain.get(g) : may.get(g);
-                    for (String f : t.files()) if (glob.matcher(f).matches() && !("/" + f).contains("/node_modules/")) out.add(new Edge(f, true, certain.containsKey(g), why, base));
+                    Matcher match = glob.matcher("");
+                    for (String f : t.files()) if (match.reset(f).matches() && !("/" + f).contains("/node_modules/"))
+                        out.add(new Edge(f, true, g.equals(targets.certain()), why, targets.paths().get(g)));
                 }
             }
         }
         return out;
     }
 
-    private static List<String> concat(Set<String> a, Set<String> b) {
-        List<String> out = new ArrayList<>(a);
-        out.addAll(b);
-        return out;
-    }
-
     // A path from a node's folders, where it names a file of the tree.
     private static void reach(Tree t, String p, Bases b, boolean config, String why, List<Edge> out) {
-        Map<String, String> certain = new LinkedHashMap<>(), may = new LinkedHashMap<>();
-        targets(p, b, true, certain, may);
-        for (String f : concat(certain.keySet(), may.keySet())) if (!f.isEmpty() && t.file(f)) out.add(new Edge(f, config, certain.containsKey(f), why, certain.getOrDefault(f, may.get(f))));
+        Targets targets = targets(p, b, true);
+        targets.paths().forEach((f, base) -> {
+            if (!f.isEmpty() && t.file(f)) out.add(new Edge(f, config, f.equals(targets.certain()), why, base));
+        });
     }
 
     // The files Vite may read for a path a module imports: the path, the path of a .ts file for one of a .js file, the path with one of its
@@ -328,39 +326,13 @@ final class NamedFiles {
         if (path == null) return List.of();
         List<String> tries = new ArrayList<>();
         if (!path.isEmpty()) tries.add(path);
-        Matcher js = Pattern.compile("(.*)\\.([cm]?)js(x?)").matcher(path);
+        Matcher js = JS_EXTENSION.matcher(path);
         if (js.matches()) tries.add(js.group(1) + "." + js.group(2) + "ts" + js.group(3));
         for (String ext : EXTENSIONS) if (!path.isEmpty()) tries.add(path + ext);
         for (String ext : EXTENSIONS) tries.add(join(path, "index" + ext));
         List<String> out = new ArrayList<>();
         for (String p : tries) if (t.file(p) && !out.contains(p)) out.add(p);
         return out;
-    }
-
-    // A glob of the signs * (in one part of a path), ** (any parts) and {a,b} as a pattern of paths; null for any other sign.
-    static Pattern glob(String g) {
-        StringBuilder re = new StringBuilder();
-        int braces = 0;
-        for (int i = 0; i < g.length(); i++) {
-            char c = g.charAt(i);
-            if (g.startsWith("**/", i)) {
-                re.append("(?:[^/]*/)*");
-                i += 2;
-            } else if (g.startsWith("**", i)) {
-                re.append(".*");
-                i++;
-            } else if (c == '*') re.append("[^/]*");
-            else if (c == '{') {
-                braces++;
-                re.append("(?:");
-            } else if (c == '}' && braces > 0) {
-                braces--;
-                re.append(')');
-            } else if (c == ',' && braces > 0) re.append('|');
-            else if ("?[](){}!".indexOf(c) >= 0) return null;
-            else re.append(Pattern.quote(String.valueOf(c)));
-        }
-        return braces == 0 ? Pattern.compile(re.toString()) : null;
     }
 
     // The setup files a node names, from its folders: certain where the node is certain and its folders give one path, may otherwise. Each
@@ -378,11 +350,11 @@ final class NamedFiles {
             }
             String why = "a setup file that " + n.path + " names with " + k;
             for (String p : paths) {
-                Map<String, String> certain = new LinkedHashMap<>(), may = new LinkedHashMap<>();
-                targets(p, b, n.sure, certain, may);
-                for (String c : certain.keySet()) name(c, found.named, why);
-                for (Map.Entry<String, String> m : may.entrySet())
-                    name(m.getKey(), found.hidden, why + (n.sure ? "" : ", and this check is not certain that Vitest reads " + n.path) + may(m.getValue()));
+                Targets targets = targets(p, b, n.sure);
+                targets.paths().forEach((file, base) -> {
+                    if (file.equals(targets.certain())) name(file, found.named, why);
+                    else name(file, found.hidden, why + (n.sure ? "" : ", and this check is not certain that Vitest reads " + n.path) + may(base));
+                });
             }
         }
         if (js.escaped()) found.unread.add(new Unread(n.path, "names written with a \\ escape"));
@@ -593,16 +565,17 @@ final class NamedFiles {
     // configuration file, not as a parser does.
     static final class Js {
         private static final byte CODE = 0, COMMENT = 1, STRING = 2, REGEX = 3;
+        private static final Pattern SPACE = Pattern.compile("\\s+");
         private static final Pattern DYNAMIC = Pattern.compile("(?<![\\w$.])(?:import|require)\\s*\\(");
         private static final Pattern EXPORT = Pattern.compile("(?<![\\w$.])export\\s+default(?![\\w$])|(?<![\\w$.])module\\s*\\.\\s*exports\\s*=(?!=)");
         private static final Pattern CALLEE = Pattern.compile("[\\w$]+(?:\\s*\\.\\s*[\\w$]+)*\\s*\\(");
 
-        // A string: where it starts and ends, its text (null where it holds a \), and whether it is a template with ${ }.
-        private record Str(int start, int end, String value, boolean computed) {}
+        // Value is null for escapes and computed templates.
+        private record Str(int start, int end, String value) {}
 
         final String text;
         private final byte[] kind;
-        private final Map<Integer, Str> strings = new HashMap<>();
+        private final Map<Integer, Str> strings = new LinkedHashMap<>();
 
         private Js(String text) {
             this.text = text;
@@ -617,17 +590,12 @@ final class NamedFiles {
                 int end;
                 if (t.startsWith("//", i)) js.mark(i, end = lineEnd(t, i), COMMENT);
                 else if (t.startsWith("/*", i)) js.mark(i, end = Pom.after(t, i + 2, "*/"), COMMENT);
-                else if (c == '\'' || c == '"') {
-                    end = stringEnd(t, i);
+                else if (c == '\'' || c == '"' || c == '`') {
+                    end = c == '`' ? template(t, i) : stringEnd(t, i);
                     js.mark(i, end, STRING);
                     String v = t.substring(i + 1, end > i + 1 && t.charAt(end - 1) == c ? end - 1 : end);
-                    js.strings.put(i, new Str(i, end, v.contains("\\") ? null : v, false));
-                } else if (c == '`') {
-                    boolean[] computed = new boolean[1];
-                    end = template(t, i, computed);
-                    js.mark(i, end, STRING);
-                    String v = t.substring(i + 1, end > i + 1 && t.charAt(end - 1) == '`' ? end - 1 : end);
-                    js.strings.put(i, new Str(i, end, v.contains("\\") ? null : v, computed[0]));
+                    boolean dynamic = v.contains("\\") || c == '`' && v.contains("${");
+                    js.strings.put(i, new Str(i, end, dynamic ? null : v));
                 } else if (c == '/' && js.regexAt(i) && (end = regexEnd(t, i)) > 0) js.mark(i, end, REGEX);
                 else end = i + 1;
                 i = end;
@@ -636,27 +604,25 @@ final class NamedFiles {
         }
 
         private void mark(int from, int to, byte k) {
-            for (int i = from; i < to; i++) kind[i] = k;
+            java.util.Arrays.fill(kind, from, to, k);
         }
 
         boolean code(int i) {
             return kind[i] == CODE;
         }
 
-        // A key written in quotes: a string whose text is the key, followed by a colon.
-        boolean quotedKey(int start, int end) {
+        // Where a key may be assigned a value. A quoted key must fill the string and be followed by a colon.
+        private int afterKey(int start, int end) {
+            if (code(start)) return next(end);
             Str s = strings.get(start - 1);
-            return s != null && s.end() == end + 1 && next(s.end()) < text.length() && text.charAt(next(s.end())) == ':';
+            if (s == null || s.end() != end + 1) return -1;
+            int k = next(s.end());
+            return k < text.length() && text.charAt(k) == ':' ? k : -1;
         }
 
-        // The strings given to a key that stands at start, in code or in quotes, with : or =; null where it is not given a value read so.
         List<String> given(int start, int end) {
-            int after;
-            if (code(start)) after = end;
-            else if (quotedKey(start, end)) after = end + 1;
-            else return null;
-            int k = next(after);
-            return assigns(k) ? value(k + 1) : null;
+            int k = afterKey(start, end);
+            return k >= 0 && assigns(k) ? value(k + 1) : null;
         }
 
         // Whether a \ stands in code: outside strings, templates, regular expressions and comments, where it writes a character of a name.
@@ -677,11 +643,8 @@ final class NamedFiles {
         List<Integer> keys(Pattern word, boolean setup) {
             List<Integer> out = new ArrayList<>();
             for (Matcher m = word.matcher(text); m.find();) {
-                int after;
-                if (code(m.start())) after = m.end();
-                else if (quotedKey(m.start(), m.end())) after = m.end() + 1;
-                else continue;
-                int k = next(after);
+                int k = afterKey(m.start(), m.end());
+                if (k < 0) continue;
                 if (assigns(k)) out.add(k + 1);
                 else if (setup) out.add(-1);
             }
@@ -691,37 +654,52 @@ final class NamedFiles {
         // The strings a value names, or null where it is not read as text: one string, or an array of them; a call is read for its strings, and
         // its strings joined as a path. A name, a spread, a call with no string, a template with ${ } or an operator is not read.
         List<String> value(int at) {
+            return value(at, false);
+        }
+
+        // Project arrays also allow inline objects, calls given an object and functions.
+        List<String> entries(int at) {
+            return value(at, true);
+        }
+
+        private List<String> value(int at, boolean projects) {
             if (at < 0) return null;
-            int i = next(at), n = text.length();
-            if (i >= n) return null;
+            int i = next(at);
+            if (i >= text.length()) return null;
+            if (text.charAt(i) != '[') return element(i, endOf(i, false));
+            boolean inline = projects && code(i);
             List<String> out = new ArrayList<>();
-            if (text.charAt(i) == '[') {
-                int end = close(i);
-                if (end < 0) return null;
-                if (!ends(end)) return null;
-                int from = i + 1, depth = 0;
-                for (int j = i + 1; j <= end; j++) {
-                    if (!code(j)) continue;
-                    char c = text.charAt(j);
-                    if ("([{".indexOf(c) >= 0) depth++;
-                    else if (")]}".indexOf(c) >= 0 && j < end) depth--;
-                    if (j == end || c == ',' && depth == 0) {
-                        List<String> one = element(from, j);
-                        if (one == null) return null;
-                        out.addAll(one);
-                        from = j + 1;
+            for (int from = i + 1; ; ) {
+                int end = endOf(from, true);
+                if (end == text.length()) return null;
+                if (inline) {
+                    int k = next(from);
+                    Str s = strings.get(k);
+                    if (k < end) {
+                        if (s != null && s.value() != null && next(s.end()) >= end) out.add(s.value());
+                        else if (!inPlace(k, end)) return null;
                     }
+                } else {
+                    List<String> item = element(from, end);
+                    if (item == null) return null;
+                    out.addAll(item);
                 }
-                return out;
+                if (text.charAt(end) != ',') return ends(end) ? out : null;
+                from = end + 1;
             }
-            int depth = 0, j = i;
-            for (; j < n; j++) {
+        }
+
+        // The first top-level separator or closing bracket. Semicolons only end a scalar.
+        private int endOf(int from, boolean array) {
+            int depth = 0;
+            for (int j = from; j < text.length(); j++) {
                 if (!code(j)) continue;
                 char c = text.charAt(j);
+                if (depth == 0 && (",)]}".indexOf(c) >= 0 || !array && c == ';')) return j;
                 if ("([{".indexOf(c) >= 0) depth++;
-                else if (")]}".indexOf(c) >= 0 && depth-- == 0 || depth == 0 && (c == ',' || c == ';')) break;
+                else if (")]}".indexOf(c) >= 0) depth--;
             }
-            return element(i, j);
+            return text.length();
         }
 
         private List<String> element(int from, int to) {
@@ -734,20 +712,19 @@ final class NamedFiles {
                     i++;
                 } else if (kind[i] == STRING) {
                     Str s = strings.get(i);
-                    if (s == null || s.value() == null || s.computed()) return null;
+                    if (s == null || s.value() == null) return null;
                     found.add(s.value());
                     rest.append('\u0001');
                     i = s.end();
                 } else rest.append(text.charAt(i++));
             }
-            String r = rest.toString().replaceAll("\\s+", " ").strip();
+            String r = SPACE.matcher(rest).replaceAll(" ").strip();
             if (r.isEmpty()) return List.of();
             if (r.equals("\u0001")) return found;
             if (HERE.contains(r.replace(" ", ""))) return List.of(".");
             if (!found.isEmpty() && CALL.matcher(r).matches()) {
-                List<String> out = new ArrayList<>(found);
-                if (found.size() > 1) out.add(String.join("/", found));
-                return out;
+                if (found.size() > 1) found.add(String.join("/", found));
+                return found;
             }
             return null;
         }
@@ -756,22 +733,19 @@ final class NamedFiles {
         // or a require( ) given anything else.
         List<String> imports() {
             List<String> out = new ArrayList<>();
-            List<Integer> starts = new ArrayList<>(strings.keySet());
-            starts.sort(null);
-            for (int start : starts) {
-                Str s = strings.get(start);
-                int p = start - 1;
+            for (Str s : strings.values()) {
+                int p = s.start() - 1;
                 while (p >= 0 && (kind[p] == COMMENT || kind[p] == CODE && Character.isWhitespace(text.charAt(p)))) p--;
                 if (p < 0 || kind[p] != CODE) continue;
                 int w = p;
                 while (w >= 0 && kind[w] == CODE && (Character.isLetterOrDigit(text.charAt(w)) || text.charAt(w) == '_' || text.charAt(w) == '$')) w--;
                 String word = text.substring(w + 1, p + 1);
-                if ((word.equals("from") || word.equals("import")) && (w < 0 || text.charAt(w) != '.')) out.add(s.value() == null || s.computed() ? null : s.value());
+                if ((word.equals("from") || word.equals("import")) && (w < 0 || text.charAt(w) != '.')) out.add(s.value());
             }
             for (Matcher m = DYNAMIC.matcher(text); m.find();) {
                 if (!code(m.start())) continue;
                 Str s = strings.get(next(m.end()));
-                boolean plain = s != null && s.value() != null && !s.computed() && next(s.end()) < text.length() && text.charAt(next(s.end())) == ')';
+                boolean plain = s != null && s.value() != null && next(s.end()) < text.length() && text.charAt(next(s.end())) == ')';
                 out.add(plain ? s.value() : null);
             }
             return out;
@@ -794,36 +768,6 @@ final class NamedFiles {
             return -1;
         }
 
-        // The strings of a list of projects: a value read as value() reads it, or an array whose items are strings and projects written in place
-        // (an object, a call given one, a function); null where an item is anything else.
-        List<String> entries(int at) {
-            if (at < 0) return null;
-            int i = next(at);
-            if (i >= text.length()) return null;
-            if (text.charAt(i) != '[' || !code(i)) return value(at);
-            int end = close(i);
-            if (end < 0 || !ends(end)) return null;
-            List<String> out = new ArrayList<>();
-            int from = i + 1, depth = 0;
-            for (int j = i + 1; j <= end; j++) {
-                if (!code(j)) continue;
-                char c = text.charAt(j);
-                if ("([{".indexOf(c) >= 0) depth++;
-                else if (")]}".indexOf(c) >= 0 && j < end) depth--;
-                if (j != end && (c != ',' || depth != 0)) continue;
-                int k = next(from);
-                Str s = strings.get(k);
-                if (k >= j) {
-                    from = j + 1;
-                    continue;
-                }
-                if (s != null && s.value() != null && !s.computed() && next(s.end()) >= j) out.add(s.value());
-                else if (!inPlace(k, j)) return null;
-                from = j + 1;
-            }
-            return out;
-        }
-
         private boolean inPlace(int k, int j) {
             if (text.charAt(k) == '{') return true;
             StringBuilder code = new StringBuilder();
@@ -841,18 +785,6 @@ final class NamedFiles {
             int w = k;
             while (w < text.length() && Character.isJavaIdentifierPart(text.charAt(w))) w++;
             return !Set.of("as", "satisfies", "in", "instanceof").contains(text.substring(k, w));
-        }
-
-        // The place of the bracket that closes the one at i, or -1.
-        private int close(int i) {
-            int depth = 0;
-            for (int j = i; j < text.length(); j++) {
-                if (!code(j)) continue;
-                char c = text.charAt(j);
-                if ("([{".indexOf(c) >= 0) depth++;
-                else if (")]}".indexOf(c) >= 0 && --depth == 0) return j;
-            }
-            return -1;
         }
 
         // The first place at or after i that is not white space or a comment.
@@ -894,21 +826,20 @@ final class NamedFiles {
             return -1;
         }
 
-        // The end of a template that starts at i; computed: whether it holds a ${ }.
-        private static int template(String t, int i, boolean[] computed) {
+        // The end of a template that starts at i.
+        private static int template(String t, int i) {
             for (int j = i + 1; j < t.length(); j++) {
                 char c = t.charAt(j);
                 if (c == '\\') j++;
                 else if (c == '`') return j + 1;
                 else if (t.startsWith("${", j)) {
-                    computed[0] = true;
                     int depth = 1;
                     for (j += 2; j < t.length() && depth > 0; j++) {
                         char d = t.charAt(j);
                         if (d == '{') depth++;
                         else if (d == '}') depth--;
                         else if (d == '\'' || d == '"') j = stringEnd(t, j) - 1;
-                        else if (d == '`') j = template(t, j, computed) - 1;
+                        else if (d == '`') j = template(t, j) - 1;
                     }
                     j--;
                 }

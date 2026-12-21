@@ -44,30 +44,38 @@ public final class Glob {
     private static Pattern toRegex(String glob) {
         String s = normalize(glob);
         if (s.endsWith("/**")) s = s.substring(0, s.length() - 3);
+        return translate(s, false);
+    }
+
+    // A file named by a project glob. No implicit descendants or normalization. Reject unknown syntax.
+    public static Pattern filePattern(String glob) {
+        return translate(glob, true);
+    }
+
+    private static Pattern translate(String s, boolean file) {
         StringBuilder re = new StringBuilder();
         int braces = 0;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if (c == '*' && i + 1 < s.length() && s.charAt(i + 1) == '*') {
-                boolean slash = i + 2 < s.length() && s.charAt(i + 2) == '/';
-                re.append(slash ? "(?:.*/)?" : ".*");
-                i += slash ? 2 : 1;
-            } else if (c == '*') {
-                re.append("[^/]*");
-            } else if (c == '?') {
-                re.append("[^/]");
-            } else if (c == '{') {
+            if (s.startsWith("**/", i)) {
+                re.append(file ? "(?:[^/]*/)*" : "(?:.*/)?");
+                i += 2;
+            } else if (s.startsWith("**", i)) {
+                re.append(".*");
+                i++;
+            } else if (c == '*') re.append("[^/]*");
+            else if (!file && c == '?') re.append("[^/]");
+            else if (c == '{') {
                 braces++;
                 re.append("(?:");
             } else if (c == '}' && braces > 0) {
                 braces--;
                 re.append(')');
-            } else if (c == ',' && braces > 0) {
-                re.append('|');
-            } else {
-                re.append(Pattern.quote(String.valueOf(c)));
-            }
+            } else if (c == ',' && braces > 0) re.append('|');
+            else if (file && "?[](){}!".indexOf(c) >= 0) return null;
+            else re.append(Pattern.quote(String.valueOf(c)));
         }
+        if (file) return braces == 0 ? Pattern.compile(re.toString()) : null;
         return Pattern.compile(re + "(?:/.*)?", Pattern.DOTALL);
     }
 }
