@@ -138,9 +138,9 @@ public final class Runners {
         return Vitest.Retries.asReported(name, new JUnitXml.Attributes());
     }
 
-    // For the self tests: the reason the measuring run gives for what Maven said.
+    // The reason the measuring run gives when Maven cannot resolve the coverage plugin.
     public static String reasonOf(String text) {
-        return Maven.said(Maven.why(text));
+        return Maven.said(firstError(text, true));
     }
 
     public static String vitestReporter() {
@@ -223,18 +223,49 @@ public final class Runners {
         return null;
     }
 
-    private static String tail(String text, int lines) {
-        String[] all = text.strip().split("\\R");
-        return String.join("\n", List.of(all).subList(Math.max(0, all.length - lines), all.length));
+    // The line breaks of \R, including CRLF as one. Only scan back as far as the diagnostic needs.
+    private static final String BREAKS = "\n\u000B\f\r\u0085\u2028\u2029";
+    private static final Pattern BREAK = Pattern.compile("\\R");
+
+    private static int lineStart(String text, int end, int lines) {
+        for (int i = end - 1; i >= 0; i--) {
+            char c = text.charAt(i);
+            if (BREAKS.indexOf(c) < 0) continue;
+            if (--lines == 0) return i + 1;
+            if (c == '\n' && i > 0 && text.charAt(i - 1) == '\r') i--;
+        }
+        return 0;
     }
 
-    private static String firstError(String text) {
-        for (String line : text.split("\\R")) {
-            String l = line.strip();
-            if (!l.startsWith("[ERROR]")) continue;
-            l = l.substring("[ERROR]".length()).strip();
-            if (l.isEmpty()) continue;
-            return l.length() > 260 ? l.substring(0, 260) + "..." : l;
+    private static String tail(String text, int lines) {
+        String s = text.stripLeading();
+        int end = s.length();
+        while (end > 0 && Character.isWhitespace(s.charAt(end - 1))) end--;
+        while (end > 0 && BREAKS.indexOf(s.charAt(end - 1)) >= 0) end--;
+        return BREAK.matcher(s.substring(lineStart(s, end, lines), end)).replaceAll("\n");
+    }
+
+    private static CharSequence fromMarker(String text, String marker) {
+        int at = text.indexOf(marker);
+        return at < 0 ? "" : java.nio.CharBuffer.wrap(text, lineStart(text, at, 1), text.length());
+    }
+
+    // For plugin resolution Maven can give the reason on the line below a heading ending in a colon.
+    private static String firstError(String text, boolean detail) {
+        var lines = BREAK.splitAsStream(fromMarker(text, "[ERROR]")).iterator();
+        while (lines.hasNext()) {
+            String line = lines.next().strip();
+            if (!line.startsWith("[ERROR]")) continue;
+            String reason = line.substring(7).strip();
+            if (reason.isEmpty()) continue;
+            if (detail && reason.endsWith(":") && lines.hasNext()) {
+                String next = lines.next().strip();
+                if (next.startsWith("[ERROR]")) {
+                    next = next.substring(7).strip();
+                    if (!next.isEmpty() && !next.startsWith("->")) reason = next;
+                }
+            }
+            return sdlc.util.SafeOut.abbreviate(reason, detail ? 300 : 260);
         }
         return tail(text, 2).replaceAll("\\s+", " ");
     }
@@ -456,7 +487,7 @@ public final class Runners {
             boolean gradle = gradleAccount != null;
             var broken = new java.util.concurrent.atomic.AtomicBoolean();
             Proc.Lines seen = (line, end) -> {
-                if (gradle ? Gradle.DOES_NOT_COMPILE.matcher(line.strip()).find() : Maven.DOES_NOT_COMPILE.matcher(line).find()) broken.set(true);
+                if (gradle ? line.stripLeading().startsWith("> Compilation failed; see the compiler") : Maven.COMPILE_ERROR.test(line)) broken.set(true);
             };
             Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeout, seen, seen, cmd.toArray(new String[0]));
             if (p.code() == 124) return FileRun.timedOut(timeout);
@@ -470,7 +501,6 @@ public final class Runners {
                 unreadable = e.getMessage();
             }
             Gradle.Account account = gradle ? Gradle.Account.read(gradleAccount) : null;
-            String text = p.out() + "\n" + p.err();
             FileRun missing = null;
             JUnitXml.Suites suites = new JUnitXml.Suites(cases, files.size() + beside.size() > 1);
             for (String file : files) {
@@ -481,12 +511,13 @@ public final class Runners {
                     continue;
                 }
                 if (missing == null) {
+                    String text = p.out() + "\n" + p.err();
                     if (unreadable != null) missing = FileRun.failed("its report cannot be read (" + unreadable + ")");
                     else if (broken.get()) missing = FileRun.broken(Witness.DOES_NOT_COMPILE).withHint(IsolationFeedback.compiler(text));
                     else if (p.code() == 127) missing = FileRun.failed((gradle ? "Gradle" : "Maven") + " could not be started (" + tail(text, 1) + ")");
                     else if (gradle) missing = Gradle.missing(module, p.code(), text, read);
                     else if (p.ok()) missing = FileRun.reported(List.of(), null);
-                    else missing = FileRun.failed("did not run (Maven exit " + p.code() + ": " + firstError(text) + ")");
+                    else missing = FileRun.failed("did not run (Maven exit " + p.code() + ": " + firstError(text, false) + ")");
                 }
                 out.put(file, missing);
             }
@@ -501,7 +532,7 @@ public final class Runners {
 
     static final class Maven extends Jvm implements Runner.Inherited, Runner.Coverage {
         private final Set<Path> successfulPathProbes = java.util.concurrent.ConcurrentHashMap.newKeySet();
-        private static final Pattern DOES_NOT_COMPILE = Pattern.compile("COMPILATION ERROR|Compilation failure");
+        static final Predicate<String> COMPILE_ERROR = line -> line.contains("COMPILATION ERROR") || line.contains("Compilation failure");
 
         Maven() {
             super("Maven", "target/surefire-reports", "no pom.xml above it", "target/test-classes", "target/maven-status");
@@ -515,9 +546,10 @@ public final class Runners {
 
         @Override FileRun build(Batch batch) {
             String root = reactorRoot(batch.checkout, batch.module);
-            List<String> launcher = launcher(batch.checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v", successfulPathProbes);
-            if (launcher == null) return FileRun.failed("Maven is not available (no mvnw in the repository, no mvn on the PATH)");
-            List<String> cmd = command(launcher, true, within(root, batch.module), batch.tests, List.of(), List.of());
+            List<String> cmd = maven(batch.checkout, root, successfulPathProbes, true);
+            if (cmd == null) return FileRun.failed(UNAVAILABLE);
+            select(cmd, within(root, batch.module), batch.tests);
+            cmd.add("test");
             return batch.execute(root, cmd, null);
         }
 
@@ -645,12 +677,11 @@ public final class Runners {
             }
             if (!module.isEmpty() && UNSAFE.test(module)) return UNREAD + "its module folder has characters that cannot be passed to Maven safely)";
             if (!tests.isEmpty() && UNSAFE.test(tests.replace(",", ""))) return UNREAD + "a class that extends it has a name that cannot be passed to Maven safely)";
-            List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v");
+            List<String> launcher = maven(checkout, root, null, true);
             if (launcher == null) return UNREAD + "Maven is not available)";
             String plain = effectivePom(checkout, root, launcher, List.of(), timeoutSeconds);
             if (!plain.startsWith("<")) return plain;
-            String asked = effectivePom(checkout, root, launcher, List.of("-Dtest=" + (tests.isEmpty() ? "SdlcCheck" : tests), "-Dsurefire.failIfNoSpecifiedTests=false",
-                    "-DfailIfNoTests=false"), timeoutSeconds);
+            String asked = effectivePom(checkout, root, launcher, filters(tests.isEmpty() ? "SdlcCheck" : tests), timeoutSeconds);
             if (!asked.startsWith("<")) return asked;
             if (!asked.equals(plain)) {
                 // a model can differ from call to call by itself, as one with the time of the build in it (maven.build.timestamp) does: a third call, plain
@@ -689,7 +720,6 @@ public final class Runners {
             try {
                 out = Files.createTempFile("sdlc-effective-pom", ".xml");
                 List<String> cmd = new ArrayList<>(launcher);
-                cmd.addAll(List.of("-B", "-q", "-ntp"));
                 cmd.addAll(properties);
                 cmd.addAll(List.of(EFFECTIVE_POM, "-Doutput=" + out));
                 Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, null, null, cmd.toArray(new String[0]));
@@ -989,12 +1019,9 @@ public final class Runners {
 
         // One Maven call of the check's build that runs no test: why it was not made, or failed, or null.
         private static String build(Path checkout, String module, String phase, int timeoutSeconds) {
-            String root = reactorRoot(checkout, module);
-            String within = within(root, module);
-            List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v");
-            if (launcher == null) return "Maven is not available (no mvnw in the repository, no mvn on the PATH)";
-            List<String> cmd = new ArrayList<>(launcher);
-            cmd.addAll(List.of("-B", "-q", "-ntp"));
+            String root = reactorRoot(checkout, module), within = within(root, module);
+            List<String> cmd = maven(checkout, root, null, true);
+            if (cmd == null) return UNAVAILABLE;
             if (!within.isEmpty()) cmd.addAll(List.of("-pl", within, "-am"));
             cmd.add(phase);
             Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, null, null, cmd.toArray(new String[0]));
@@ -1276,26 +1303,29 @@ public final class Runners {
         // A path or a name read from the build is shown on one line, without control or format characters.
         static String oneLine(String text) {
             String s = String.valueOf(text).replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "?");
-            return s.length() > 300 ? s.substring(0, 300) + "..." : s;
+            return sdlc.util.SafeOut.abbreviate(s, 300);
         }
 
-        private static List<String> command(List<String> launcher, boolean quiet, String within, List<String> tests, List<String> before, List<String> after) {
+        private static final String UNAVAILABLE = "Maven is not available (no mvnw in the repository, no mvn on the PATH)";
+
+        private static List<String> maven(Path checkout, String root, Set<Path> probes, boolean quiet) {
+            List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v", probes);
+            if (launcher == null) return null;
             List<String> cmd = new ArrayList<>(launcher);
-            cmd.add("-B");
-            if (quiet) cmd.add("-q");
-            cmd.addAll(List.of("-ntp", "-Dtest=" + String.join(",", tests),
-                    "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"));
-            if (!within.isEmpty()) cmd.addAll(List.of("-pl", within, "-am"));
-            cmd.addAll(before);
-            cmd.add("test");
-            cmd.addAll(after);
+            cmd.addAll(quiet ? List.of("-B", "-q", "-ntp") : List.of("-B", "-ntp"));
             return cmd;
         }
 
+        private static List<String> filters(String tests) {
+            return List.of("-Dtest=" + tests, "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false");
+        }
+
+        private static void select(List<String> cmd, String within, List<String> tests) {
+            cmd.addAll(filters(String.join(",", tests)));
+            if (!within.isEmpty()) cmd.addAll(List.of("-pl", within, "-am"));
+        }
+
         private static final Pattern STOPPED_AT_FAILURE = Pattern.compile("maven-surefire-plugin:[^\\n]*There are test failures");
-        private static final Pattern TWO_AGENTS = Pattern.compile("duplicate class definition for java\\.lang\\.\\$JaCoCo");
-        private static final Pattern NO_PLUGIN = Pattern.compile("jacoco-maven-plugin.*(could not be resolved|Cannot access|offline mode|Plugin not found|not found in)|"
-                + "(could not be resolved|Cannot access|Plugin not found).*jacoco-maven-plugin");
         private static final Pattern UNSAFE_PATH = Pattern.compile(".*[\"&|<>^%!,=;'`$\\s].*");
         private static final Pattern NAMES_JACOCO = Pattern.compile("<artifactId>\\s*jacoco-maven-plugin\\s*</artifactId>");
         private static final Pattern PLUGIN_NAME = Pattern.compile("org\\.jacoco:jacoco-maven-plugin(:[\\w.-]{1,40}){0,3}");
@@ -1310,8 +1340,8 @@ public final class Runners {
             }
             String root = reactorRoot(checkout, module);
             String within = within(root, module);
-            List<String> launcher = launcher(checkout, root, "mvnw", "mvnw.cmd", "mvn", "-v");
-            if (launcher == null) return "Maven is not available (no mvnw in the repository, no mvn on the PATH)";
+            List<String> cmd = maven(checkout, root, null, false);
+            if (cmd == null) return UNAVAILABLE;
             if (!inside(checkout, checkout.resolve(module))) return "the module folder in the copy is a link out of it";
             Path data;
             try {
@@ -1323,53 +1353,32 @@ public final class Runners {
             if (UNSAFE_PATH.matcher(exec.toString()).matches()) return "the copy's folder has characters that cannot be passed to Maven safely";
             String goal = jacoco(checkout, module, root);
             // not quiet: Maven's log says what the agent and the report did, which the check reads in place of the build's settings
-            List<String> cmd = command(launcher, false, within, files.stream().map(Runners::jvmClass).toList(),
-                    List.of("-Djacoco.destFile=" + exec, "-Djacoco.dataFile=" + exec, "-Djacoco.append=true", "-Djacoco.sessionId=" + session,
-                            "-Dmaven.test.failure.ignore=true", goal + "prepare-agent"), List.of(goal + "report"));
-            java.util.concurrent.atomic.AtomicBoolean doesNotCompile = new java.util.concurrent.atomic.AtomicBoolean(), two = new java.util.concurrent.atomic.AtomicBoolean(),
-                    noPlugin = new java.util.concurrent.atomic.AtomicBoolean();
+            List<String> names = files.stream().map(Runners::jvmClass).toList();
+            select(cmd, within, names);
+            cmd.addAll(List.of("-Djacoco.destFile=" + exec, "-Djacoco.dataFile=" + exec, "-Djacoco.append=true", "-Djacoco.sessionId=" + session,
+                    "-Dmaven.test.failure.ignore=true", goal + "prepare-agent", "test", goal + "report"));
             Lines.Log log = new Lines.Log();
-            Proc.Lines seen = (line, endsLine) -> {
-                if (DOES_NOT_COMPILE.matcher(line).find()) doesNotCompile.set(true);
-                if (TWO_AGENTS.matcher(line).find()) two.set(true);
-                if (NO_PLUGIN.matcher(line).find()) noPlugin.set(true);
-                log.accept(line, endsLine);
-            };
-            Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, seen, seen, cmd.toArray(new String[0]));
-            String text = p.out() + "\n" + p.err();
+            Proc p = Proc.runBuild(checkout.resolve(root), Map.of(), timeoutSeconds, log, log, cmd.toArray(new String[0]));
             if (p.code() == 124) return "the run timed out after " + timeoutSeconds + " s";
-            if (two.get()) return "two JaCoCo agents ran in one test JVM, the check's and one more, and JaCoCo cannot run twice there (the log says: duplicate class definition for java.lang.$JaCoCo)";
-            // the check's -Dmaven.test.failure.ignore=true is a user property: a build that sets testFailureIgnore false itself stops at a failing test, before the report goal;
-            // the tests compiled then, whatever a test printed
-            if (p.code() != 0 && STOPPED_AT_FAILURE.matcher(text).find()) {
-                return "a test failed and Maven stopped there (Maven exit " + p.code() + ": There are test failures), so JaCoCo's report was not made; the build's own Surefire settings "
-                        + "(testFailureIgnore false, say) win over the check's -Dmaven.test.failure.ignore=true";
+            if (log.twoAgents) return "two JaCoCo agents ran in one test JVM, the check's and one more, and JaCoCo cannot run twice there (the log says: duplicate class definition for java.lang.$JaCoCo)";
+            if (!p.ok()) {
+                String text = p.out() + "\n" + p.err();
+                // the check's -Dmaven.test.failure.ignore=true is a user property: a build that sets testFailureIgnore false itself stops at a failing test, before the report goal;
+                // the tests compiled then, whatever a test printed
+                if (STOPPED_AT_FAILURE.matcher(text).find()) {
+                    return "a test failed and Maven stopped there (Maven exit " + p.code() + ": There are test failures), so JaCoCo's report was not made; the build's own Surefire settings "
+                            + "(testFailureIgnore false, say) win over the check's -Dmaven.test.failure.ignore=true";
+                }
+                // a test may print these words and pass: they are taken only where Maven failed
+                if (log.compileError) return "the code or the tests do not compile";
+                if (p.code() == 127) return "Maven could not be started (" + tail(text, 1) + ")";
+                if (log.missingPlugin) return "Maven could not get the JaCoCo plugin " + pluginNamed(text) + " (" + reasonOf(text) + ")";
+                return "the run failed (Maven exit " + p.code() + ": " + said(firstError(text, false)) + ")";
             }
-            // a test may print these words and pass: they are taken only where Maven failed
-            if (p.code() != 0 && doesNotCompile.get()) return "the code or the tests do not compile";
-            if (p.code() == 127) return "Maven could not be started (" + tail(text, 1) + ")";
-            if (p.code() != 0 && noPlugin.get()) return "Maven could not get the JaCoCo plugin " + pluginNamed(text) + " (" + said(why(text)) + ")";
-            if (p.code() != 0) return "the run failed (Maven exit " + p.code() + ": " + said(firstError(text)) + ")";
             Path report = checkout.resolve(module).resolve(Lines.REPORT);
             return log.observed(exec.toString(), session, Files.isRegularFile(exec, java.nio.file.LinkOption.NOFOLLOW_LINKS),
                     Files.isRegularFile(report, java.nio.file.LinkOption.NOFOLLOW_LINKS), (module.isEmpty() ? "" : module + "/") + Lines.REPORT, skipsTests(checkout, module, root),
-                    new java.util.TreeSet<>(files.stream().map(Runners::jvmClass).toList()));
-        }
-
-        // Maven's first error, and where it ends in a colon, the line after it that says why.
-        private static String why(String text) {
-            String[] lines = text.split("\\R");
-            for (int i = 0; i < lines.length; i++) {
-                String l = lines[i].strip();
-                if (!l.startsWith("[ERROR]") || l.substring(7).isBlank()) continue;
-                l = l.substring(7).strip();
-                if (l.endsWith(":") && i + 1 < lines.length && lines[i + 1].strip().startsWith("[ERROR]")) {
-                    String next = lines[i + 1].strip().substring(7).strip();
-                    if (!next.isEmpty() && !next.startsWith("->")) l = next;
-                }
-                return l.length() > 300 ? l.substring(0, 300) + "..." : l;
-            }
-            return firstError(text);
+                    new java.util.TreeSet<>(names));
         }
 
         private static String said(String reason) {
@@ -1448,10 +1457,6 @@ public final class Runners {
     }
 
     // The build's wrapper, looked for from the build's root up to the top of the checkout; else the command on the PATH, where it answers.
-    private static List<String> launcher(Path checkout, String root, String wrapper, String windowsWrapper, String command, String version) {
-        return launcher(checkout, root, wrapper, windowsWrapper, command, version, null);
-    }
-
     private static List<String> launcher(Path checkout, String root, String wrapper, String windowsWrapper, String command, String version, Set<Path> ready) {
         String name = Proc.WINDOWS ? windowsWrapper : wrapper;
         for (Path dir = checkout.resolve(root); dir != null && dir.startsWith(checkout); dir = dir.getParent()) {
@@ -1470,8 +1475,6 @@ public final class Runners {
 
     static final class Gradle extends Jvm {
         private static final String RESULTS = "build/test-results/test", BUILT = "build/classes/java/test";
-        private static final Pattern DOES_NOT_COMPILE = Pattern.compile("^> Compilation failed; see the compiler");
-        private static final int SAID = 260;
 
         // Run with --init-script: in the build Gradle was started for, the task test of the project in the folder named by -p (or the folder it was
         // started in), and of no other project. A task name alone would also run it in every project below that one. Gradle's JUnit XML names a
@@ -1531,7 +1534,7 @@ public final class Runners {
 
         @Override FileRun build(Batch batch) throws IOException {
             String root = root(batch.checkout, batch.module);
-            List<String> launcher = launcher(batch.checkout, root, "gradlew", "gradlew.bat", gradleCommand, "--version");
+            List<String> launcher = launcher(batch.checkout, root, "gradlew", "gradlew.bat", gradleCommand, "--version", null);
             if (launcher == null) return FileRun.failed("Gradle is not available (no gradlew in the repository, no gradle on the PATH)");
             try (var temps = new Scratch.Temps()) {
                 Path tmp = temps.dir("gradle");
@@ -1552,7 +1555,7 @@ public final class Runners {
             if (none || ran && read > 0) return FileRun.reported(List.of(), null);
             if (ran) return FileRun.failed("gave no result: Gradle " + (code == 0 ? "ended without an error" : "says tests failed") + " but wrote no test report in "
                     + (module.isEmpty() ? "" : module + "/") + RESULTS + ", where the check reads it (a build that writes its test reports elsewhere, or not as JUnit XML, is not read)");
-            return FileRun.failed("did not run (Gradle exit " + code + ": " + bounded(wrong.isEmpty() ? tail(text, 2).replaceAll("\\s+", " ") : wrong.get(0)) + ")");
+            return FileRun.failed("did not run (Gradle exit " + code + ": " + sdlc.util.SafeOut.abbreviate(wrong.isEmpty() ? tail(text, 2).replaceAll("\\s+", " ") : wrong.get(0), 260) + ")");
         }
 
         static final String CLASS_METHOD = "classMethod", INITIALIZATION_ERROR = "initializationError";
@@ -1588,21 +1591,18 @@ public final class Runners {
             }
         }
 
-        // What Gradle says went wrong: each "* What went wrong:" block of its output, its lines joined.
+        // Only the first failing block and whether it stands alone affect the verdict.
         private static List<String> wentWrong(String text) {
             List<String> out = new ArrayList<>();
-            String[] lines = text.split("\\R");
-            for (int i = 0; i < lines.length; i++) {
-                if (!lines[i].strip().equals("* What went wrong:")) continue;
+            String header = "* What went wrong:";
+            String[] lines = BREAK.split(fromMarker(text, header));
+            for (int i = 0; i < lines.length && out.size() < 2; i++) {
+                if (!lines[i].strip().equals(header)) continue;
                 StringBuilder said = new StringBuilder();
                 for (int j = i + 1; j < lines.length && !lines[j].isBlank() && !lines[j].startsWith("* "); j++) said.append(said.length() == 0 ? "" : " ").append(lines[j].strip());
                 out.add(said.toString());
             }
             return out;
-        }
-
-        private static String bounded(String said) {
-            return said.length() > SAID ? said.substring(0, SAID) + "..." : said;
         }
 
         // The check's account of the tests Gradle ran (see INIT), by class; why: why it cannot be used, null when it can.

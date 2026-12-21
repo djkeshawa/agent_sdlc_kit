@@ -43,6 +43,10 @@ public final class JUnitXml {
             return status == Status.FAILED || status == Status.ERRORED;
         }
 
+        String shortType() {
+            return type.isBlank() ? "an error" : type.substring(type.lastIndexOf('.') + 1);
+        }
+
         Case named(String name) {
             return new Case(suite, name, status, type, message, retried, frame);
         }

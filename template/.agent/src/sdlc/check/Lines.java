@@ -93,9 +93,8 @@ public final class Lines {
             return said(lines(change, runners, checkout.get(), timeoutSeconds));
         } catch (RuntimeException | Error e) {
             String msg = e.getMessage() == null ? "" : e.getMessage().strip().split("\\R", 2)[0];
-            if (msg.length() > 200) msg = msg.substring(0, 200) + "...";
             return new Said(List.of(), List.of(NOT_CHECKED, "the changed lines of Java files: not measured: the measurement stopped on an error ("
-                    + e.getClass().getSimpleName() + (msg.isEmpty() ? "" : ": " + msg) + ")"));
+                    + e.getClass().getSimpleName() + (msg.isEmpty() ? "" : ": " + sdlc.util.SafeOut.abbreviate(msg, 200)) + ")"));
         }
     }
 
@@ -654,7 +653,7 @@ public final class Lines {
         if (ids.isEmpty()) return "JaCoCo's report names no session, so whose runs it read is not known";
         if (ids.size() > MAX_SESSIONS) return "JaCoCo's report names more than " + MAX_SESSIONS + " sessions";
         for (String id : ids) {
-            if (!id.equals(session)) return "the data JaCoCo's report read holds a run that the check's agent did not write (session " + (id.length() > 80 ? id.substring(0, 80) + "..." : id) + ")";
+            if (!id.equals(session)) return "the data JaCoCo's report read holds a run that the check's agent did not write (session " + sdlc.util.SafeOut.abbreviate(id, 80) + ")";
         }
         return null;
     }
@@ -769,6 +768,8 @@ public final class Lines {
     // What Maven's log of the measuring run says the agent and the report did: only the check's own agent and data file are taken.
     static final class Log implements Proc.Lines {
         private static final int MAX = 1000;
+        private static final Pattern NO_PLUGIN = Pattern.compile("jacoco-maven-plugin.*(could not be resolved|Cannot access|offline mode|Plugin not found|not found in)|"
+                + "(could not be resolved|Cannot access|Plugin not found).*jacoco-maven-plugin");
         private static final String LOADING = "Loading execution data file ";
         private static final Pattern ANSI = Pattern.compile("\u001B\\[[0-9;?]*[A-Za-z]");
         // JaCoCo's report goal, where the classes it reads are not the ones its data was written for (the same texts in 0.8.11 and 0.8.16)
@@ -785,6 +786,7 @@ public final class Lines {
                 ran = new ArrayList<>(), ranIn = new ArrayList<>();
         private String module;
         private boolean dropped;
+        volatile boolean compileError, twoAgents, missingPlugin;
 
         private void keep(List<Entry> entries, String value) {
             if (entries.size() == MAX) dropped = true;
@@ -794,6 +796,10 @@ public final class Lines {
         // A time or a thread name may stand before "[INFO]". Only try a pattern on lines with its literal prefix.
         @Override
         public synchronized void accept(String text, boolean endsLine) {
+            // These diagnostics refer to the raw process output, before removal of colour codes.
+            if (Runners.Maven.COMPILE_ERROR.test(text)) compileError = true;
+            if (text.contains("duplicate class definition for java.lang.$JaCoCo")) twoAgents = true;
+            if (text.contains("jacoco-maven-plugin") && NO_PLUGIN.matcher(text).find()) missingPlugin = true;
             String t = (text.indexOf('\u001B') < 0 ? text : ANSI.matcher(text).replaceAll("")).strip();
             Matcher m;
             int at;
@@ -835,7 +841,7 @@ public final class Lines {
             for (Entry entry : agents) {
                 String a = entry.value;
                 List<Map<String, String>> specs = options(a);
-                if (specs == null || specs.isEmpty()) return "Maven's log of the run has a line on JaCoCo's agent that the check cannot read (" + (a.length() > 200 ? a.substring(0, 200) + "..." : a) + ")";
+                if (specs == null || specs.isEmpty()) return "Maven's log of the run has a line on JaCoCo's agent that the check cannot read (" + sdlc.util.SafeOut.abbreviate(a, 200) + ")";
                 if (specs.size() > 1) return "the build adds a JaCoCo agent of its own to the tests' JVM beside the check's (" + specs.size() + " in one line of Maven's log)";
                 Map<String, String> o = specs.get(0);
                 for (Map.Entry<String, String> e : o.entrySet()) {
@@ -844,7 +850,7 @@ public final class Lines {
                             if (!e.getValue().equals(exec)) otherFile = e.getValue();
                         }
                         case "sessionid" -> {
-                            if (!e.getValue().equals(session)) foreign.add("sessionid=" + (e.getValue().length() > 80 ? e.getValue().substring(0, 80) + "..." : e.getValue()));
+                            if (!e.getValue().equals(session)) foreign.add("sessionid=" + sdlc.util.SafeOut.abbreviate(e.getValue(), 80));
                         }
                         case "append" -> {
                             if (!e.getValue().equals("true")) foreign.add("append=" + e.getValue());

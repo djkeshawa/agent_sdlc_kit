@@ -2083,19 +2083,14 @@ final class Witness {
         // a real failure can look identical. Only structured matcher failures count.
         if (by.equals("Jest")) return Verdict.beforeFailed(f, name, "Threw before and passed after. Check the exception", by);
         if (ABSENT.contains(type)) return Verdict.beforeFailed(f, name, thrown(p), by);
-        if (missing(p)) return Verdict.beforeFailed(f, name, "before the change it threw " + shortType(p) + " (\"" + brief(p.message()) + "\") "
+        if (missing(p)) return Verdict.beforeFailed(f, name, "before the change it threw " + p.shortType() + " (\"" + Check.brief(p.message(), 140) + "\") "
                 + (p.frame().isEmpty() ? "with no place in the report" : "at " + p.frame()) + ", not inside the code under test, so what the test calls may not have existed", by);
         if (type.isEmpty() || OUTSIDE.contains(type)) return new Verdict(f, name, Kind.UNKNOWN, thrown(p), by, Cover.NONE);
-        return new Verdict(f, name, Kind.SENSITIVE_BY_ERROR, "threw " + shortType(p) + " before the change", by, Cover.NONE);
-    }
-
-    private static String brief(String message) {
-        String m = message.replaceAll("\\s+", " ").strip();
-        return m.length() > 140 ? m.substring(0, 140) + "..." : m;
+        return new Verdict(f, name, Kind.SENSITIVE_BY_ERROR, "threw " + p.shortType() + " before the change", by, Cover.NONE);
     }
 
     private static String thrown(JUnitXml.Case p) {
-        return "before the change it threw " + shortType(p) + ", not an assertion";
+        return "before the change it threw " + p.shortType() + ", not an assertion";
     }
 
     private static String type(FileRun run, String key) {
@@ -2103,14 +2098,7 @@ final class Witness {
         return found.isEmpty() ? "" : found.get(0).type().strip();
     }
 
-    private static String shortType(JUnitXml.Case c) {
-        String t = c.type().isBlank() ? "an error" : c.type();
-        return t.contains(".") ? t.substring(t.lastIndexOf('.') + 1) : t;
-    }
-
     private static String describe(JUnitXml.Case c) {
-        String m = c.message().replaceAll("\\s+", " ").strip();
-        if (m.length() > 140) m = m.substring(0, 140) + "...";
-        return (c.status() == JUnitXml.Status.FAILED ? "fails: " : "throws " + shortType(c) + ": ") + m;
+        return (c.status() == JUnitXml.Status.FAILED ? "fails: " : "throws " + c.shortType() + ": ") + Check.brief(c.message(), 140);
     }
 }

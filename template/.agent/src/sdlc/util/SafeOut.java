@@ -33,6 +33,10 @@ public final class SafeOut extends PrintStream {
         return printable(text, "").replace('\uFFFD', '?');
     }
 
+    public static String abbreviate(String s, int max) {
+        return s == null ? "" : s.length() <= max ? s : s.substring(0, max) + "...";
+    }
+
     public static String clean(String text) {
         return text == null ? "null" : printable(text, "\n\t");
     }

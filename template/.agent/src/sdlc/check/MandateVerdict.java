@@ -542,12 +542,12 @@ final class MandateVerdict {
         String why() {
             if (run == null) return "has no runner in this version, or does not exist";
             if (run.problem() != null) return run.problem();
-            if (run.unloaded() != null) return (whole ? "did not load" : "is in a file that did not load") + " (" + brief(run.unloaded()) + ")";
+            if (run.unloaded() != null) return (whole ? "did not load" : "is in a file that did not load") + " (" + Check.brief(run.unloaded(), 120) + ")";
             if (stopped != null && (whole || cases.isEmpty())) return (whole ? "stopped" : "is in a class that stopped")
                     + " in its set-up (" + stopped + "), so the class ran none of its tests";
             if (cases.isEmpty()) return "was not found among the tests that ran, or more than one test has that name";
             for (Case c : cases) if (c.failed()) {
-                return (c.status() == Status.FAILED ? "fails" : "throws " + c.type()) + (c.message().isBlank() ? "" : ": " + brief(c.message()));
+                return (c.status() == Status.FAILED ? "fails" : "throws " + c.type()) + (c.message().isBlank() ? "" : ": " + Check.brief(c.message(), 120));
             }
             return cases.stream().anyMatch(c -> c.status() == Status.SKIPPED) ? "is skipped" : "gave different results when the build ran it again";
         }
@@ -577,7 +577,7 @@ final class MandateVerdict {
 
     private static String failed(FileRun run) {
         if (run.problem() != null) return run.problem();
-        if (run.unloaded() != null) return "did not load (" + brief(run.unloaded()) + ")";
+        if (run.unloaded() != null) return "did not load (" + Check.brief(run.unloaded(), 120) + ")";
         String stopped = setUp(run);
         return stopped != null ? "stopped in its set-up (" + stopped + ")" : "fails";
     }
@@ -593,16 +593,10 @@ final class MandateVerdict {
     private static String setUp(FileRun run) {
         for (Case c : run.cases()) {
             if (c.failed() && (c.name().isEmpty() || c.name().equals("initializationError"))) {
-                String type = c.type().isBlank() ? "an error" : c.type().substring(c.type().lastIndexOf('.') + 1);
-                return type + (c.message().isBlank() ? "" : ": " + brief(c.message()));
+                return c.shortType() + (c.message().isBlank() ? "" : ": " + Check.brief(c.message(), 120));
             }
         }
         return null;
-    }
-
-    static String brief(String message) {
-        String m = message.replaceAll("\\s+", " ").strip();
-        return m.length() > 120 ? m.substring(0, 120) + "..." : m;
     }
 
     static void print(PrintStream out, Mandate m, Change change, Result r) {

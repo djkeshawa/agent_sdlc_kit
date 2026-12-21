@@ -201,7 +201,8 @@ public final class Ci {
             String stage = "";
             String failingStage = "";
             List<String> errors = new ArrayList<>();
-            for (String line : log.split("\n")) {
+            List<String> lines = java.util.Arrays.asList(log.split("\n"));
+            for (String line : lines) {
                 Matcher st = STAGE.matcher(line);
                 if (st.find()) stage = st.group(1);
                 if (ERROR_LINE.matcher(line).find() && !line.contains("[Pipeline]")) {
@@ -211,19 +212,12 @@ public final class Ci {
             }
             if (!failingStage.isEmpty()) sb.append("\nFirst failing stage: **").append(failingStage).append("**\n");
             if (!errors.isEmpty()) sb.append("\n```text\n").append(String.join("\n", errors)).append("\n```\n");
-            else sb.append("\nLast lines of the log:\n```text\n").append(String.join("\n", tail(log, 40))).append("\n```\n");
+            else sb.append("\nLast lines of the log:\n```text\n").append(String.join("\n", lines.subList(Math.max(0, lines.size() - 40), lines.size()))).append("\n```\n");
             if (!anyTest) mistakes.add(new String[] {"ci", failingStage.isEmpty() ? "jenkins" : "stage:" + failingStage, c.name(), c.name() + " failed" + (errors.isEmpty() ? "" : ": " + Http.abbreviate(firstError(errors).trim(), 200))});
         } catch (Http.ApiException e) {
             sb.append("(console log: ").append(e.getMessage()).append(")\n");
             if (!anyTest) mistakes.add(new String[] {"ci", "jenkins", c.name(), c.name() + " failed"});
         }
-    }
-
-    private static List<String> tail(String text, int n) {
-        String[] lines = text.split("\n");
-        List<String> out = new ArrayList<>();
-        for (int i = Math.max(0, lines.length - n); i < lines.length; i++) out.add(lines[i]);
-        return out;
     }
 
     public static String firstError(List<String> lines) {

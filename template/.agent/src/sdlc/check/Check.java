@@ -19,6 +19,10 @@ public final class Check {
         return String.join(", ", names.subList(0, limit)) + " and " + (names.size() - limit) + " more";
     }
 
+    static String brief(String message, int max) {
+        return sdlc.util.SafeOut.abbreviate(message.replaceAll("\\s+", " ").strip(), max);
+    }
+
     public static final String LINES_NOT_CHECKED = Lines.NOT_CHECKED;
 
     // The report, and after it, on standard error, one line that names every copy of the repository the check could not remove whole.

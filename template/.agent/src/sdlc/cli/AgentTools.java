@@ -321,8 +321,7 @@ public final class AgentTools {
 
     // One line for the terminal: a line break or a control character shows as ?, a long value is cut.
     static String shown(String s) {
-        String cut = s.length() > 80 ? s.substring(0, 80) + "..." : s;
-        return SafeOut.oneLine(cut);
+        return SafeOut.oneLine(SafeOut.abbreviate(s, 80));
     }
 
     static String yamlString(String s) {

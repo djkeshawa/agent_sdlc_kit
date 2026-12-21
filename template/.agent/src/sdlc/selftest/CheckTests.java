@@ -5280,6 +5280,12 @@ final class CheckTests {
                 sdlc.check.Lines.readOf(xml, "other/Calc.java", "4-6").equals("code 2, ran 2, missed "));
         check("lines: a line is found among many changed ranges (a binary search over them)",
                 sdlc.check.Lines.readOf(xml, "demo/Calc.java", "1,3,5,7,9").equals("code 3, ran 2, missed 9") && sdlc.check.Lines.readOf(xml, "demo/Calc.java", "2,4,6,8").equals("code 4, ran 0, missed 2 4 6 8"));
+        check("lines: the first Maven error must start a line and only its immediate detail can replace a heading",
+                sdlc.check.Runners.reasonOf("prefix [ERROR] ignored\r\n[ERROR]\u2028  [ERROR] failed:\r[ERROR]  detail\n[ERROR] other").equals("detail")
+                && sdlc.check.Runners.reasonOf("[ERROR] failed:\n[ERROR] -> [Help 1]\n[ERROR] other").equals("failed:"));
+        check("lines: without a Maven error the last two lines survive CRLF and Unicode separators",
+                sdlc.check.Runners.reasonOf("ignored\u0085first\r\nlast\u2029").equals("first last")
+                && sdlc.check.Runners.reasonOf("ignored\nfirst\u000Bsecond\u0085").equals("first second"));
         check("lines: a Maven run that fails without a word is never given an empty reason", sdlc.check.Runners.reasonOf("").equals("it said nothing")
                 && sdlc.check.Runners.reasonOf("[ERROR] Plugin x could not be resolved:\n[ERROR] \tx was not found in central\n[ERROR] -> [Help 1]\n").equals("x was not found in central"));
         check("lines: a file the report does not list is told apart from one it lists, so it is never said to hold no code",
