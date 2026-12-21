@@ -213,6 +213,20 @@ public final class Defaults {
               jenkinsJob: ""
             """;
 
+    private static final String JVM_PATHS = """
+            guard:
+              minScopeDepth: 4
+            paths:
+              code: [src/**, "**/src/**"]
+              main: ["**/src/main/**"]
+            """;
+
+    private static final String JVM_TESTS = """
+            tests:
+              codeExtensions: [java, kt, groovy, scala]
+              disabledPatterns: ["@([\\\\w$]+\\\\.)*(Disabled|Ignore)\\\\b", "assume(True|That)\\\\s*\\\\(\\\\s*false\\\\s*\\\\)", "assumeFalse\\\\s*\\\\(\\\\s*true\\\\s*\\\\)"]
+            """;
+
     static final String JAVA_MAVEN = """
             build:
               verify: ./mvnw -B -ntp verify
@@ -222,17 +236,10 @@ public final class Defaults {
               forbiddenArgs: ["-DskipTests.*", "-Dmaven\\\\.test\\\\.skip.*", "-DskipITs.*", "-Dsonar\\\\.skip.*", "-Djacoco\\\\.skip.*", "-Dspotless(\\\\.check)?\\\\.skip.*", "-Denforcer\\\\.skip.*", "-Dcheckstyle\\\\.skip.*", "-Dspotbugs\\\\.skip.*", "-Dpmd\\\\.skip.*", "-Dmaven\\\\.test\\\\.failure\\\\.ignore.*", "-Dtest\\\\.failure\\\\.ignore.*", "-Darchunit\\\\.skip.*", "-fae", "--fail-at-end", "-fn", "--fail-never", "-D[\\\\w.]*haltOnFailure.*", "-D[\\\\w.]*failOnViolation.*", "-D[\\\\w.]*failsOnError.*", "-D[\\\\w.]*failOnError.*", "-D[\\\\w.]*failOnWarning.*", "-Denforcer\\\\.fail.*", "-D[\\\\w.]*testFailureIgnore.*", "-Dskip(=.*)?", "-Dcpd\\\\.skip.*", "-Dsonar\\\\.qualitygate.*", "-Dmaven\\\\.main\\\\.skip.*"]
               askArgs: ["-P(.*\\\\x2c)?[!-].*", "--activate-profiles=(.*\\\\x2c)?[!-].*", "[!].+"]
               forbiddenGoals: [deploy, "release:.*", "sonar:sonar", "versions:set", "versions:commit"]
-            guard:
-              minScopeDepth: 4
-            paths:
-              code: [src/**, "**/src/**"]
-              main: ["**/src/main/**"]
+            """ + JVM_PATHS + """
               test: ["**/src/test/**", "**/src/it/**", "**/src/integrationTest/**"]
               ask: [pom.xml, "**/pom.xml", .mvn/**, mvnw, mvnw.cmd, "**/src/main/resources/db/migration/**", "**/checkstyle*.xml", "**/spotbugs*.xml", "**/lombok.config"]
-            tests:
-              codeExtensions: [java, kt, groovy, scala]
-              disabledPatterns: ["@([\\\\w$]+\\\\.)*(Disabled|Ignore)\\\\b", "assume(True|That)\\\\s*\\\\(\\\\s*false\\\\s*\\\\)", "assumeFalse\\\\s*\\\\(\\\\s*true\\\\s*\\\\)"]
-            """;
+            """ + JVM_TESTS;
 
     static final String JAVA_GRADLE = """
             build:
@@ -243,17 +250,10 @@ public final class Defaults {
               forbiddenArgs: ["-x", "--exclude-task", "-DskipTests.*", "-Dsonar\\\\.skip.*", "--continue", "-D[\\\\w.]*ignoreFailures.*", "-P[\\\\w.]*ignoreFailures.*", "-PskipTests.*"]
               askArgs: []
               forbiddenGoals: [publish, "publish.*", sonar, sonarqube, release]
-            guard:
-              minScopeDepth: 4
-            paths:
-              code: [src/**, "**/src/**"]
-              main: ["**/src/main/**"]
+            """ + JVM_PATHS + """
               test: ["**/src/test/**", "**/src/integrationTest/**", "**/src/testFixtures/**"]
               ask: [build.gradle, "**/build.gradle", build.gradle.kts, "**/build.gradle.kts", "settings.gradle*", gradle/**, gradlew, gradlew.bat, "**/src/main/resources/db/migration/**"]
-            tests:
-              codeExtensions: [java, kt, groovy, scala]
-              disabledPatterns: ["@([\\\\w$]+\\\\.)*(Disabled|Ignore)\\\\b", "assume(True|That)\\\\s*\\\\(\\\\s*false\\\\s*\\\\)", "assumeFalse\\\\s*\\\\(\\\\s*true\\\\s*\\\\)"]
-            """;
+            """ + JVM_TESTS;
 
     static final String NODE = """
             build:
