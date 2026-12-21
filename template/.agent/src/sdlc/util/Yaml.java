@@ -116,7 +116,7 @@ public final class Yaml {
         Yaml y = new Yaml(text, first);
         y.skipBlank();
         if (y.pos >= y.lines.size()) return new LinkedHashMap<String, Object>();
-        Object v = y.node();
+        Object v = y.node(1);
         y.skipBlank();
         if (y.pos < y.lines.size()) {
             Line l = y.lines.get(y.pos);
@@ -263,80 +263,55 @@ public final class Yaml {
         return l.text;
     }
 
-    private int depth;
-
-    private Object node() {
-        if (++depth > DEPTH) throw error(lines.get(pos), "lists and maps nested deeper than " + DEPTH + ", which the kit does not read");
-        try {
-            return nested();
-        } finally {
-            depth--;
-        }
+    // Block and flow collections count towards the same nesting limit.
+    private static void checkDepth(int depth, Line line) {
+        if (depth > DEPTH) throw error(line, "lists and maps nested deeper than " + DEPTH + ", which the kit does not read");
     }
 
-    private Object nested() {
-        skipBlank();
+    private Object node(int depth) {
         Line l = lines.get(pos);
-        return isSeqItem(text(l)) ? sequence(l.indent) : mapping(l.indent);
+        checkDepth(depth, l);
+        return isSeqItem(text(l)) ? sequence(l.indent, depth) : mapping(l.indent, depth);
     }
 
     private static boolean isSeqItem(String t) {
         return t.equals("-") || t.startsWith("- ");
     }
 
-    private List<Object> sequence(int indent) {
-        List<Object> out = new ArrayList<>();
-        while (true) {
-            skipBlank();
-            if (pos >= lines.size()) return out;
-            Line l = lines.get(pos);
-            if (l.indent < indent) return out;
-            String t = text(l);
-            if (l.indent > indent) throw error(l, "bad indentation in a list");
-            if (!isSeqItem(t)) return out;
-            String rest = trimLeading(t.substring(1));
-            if (rest.isEmpty()) {
-                pos++;
-                skipBlank();
-                out.add(pos < lines.size() && lines.get(pos).indent > indent ? node() : null);
-            } else if (isSeqItem(rest) || entry(rest, l) != null) {
-                lines.set(pos, l.with(indent + t.length() - rest.length(), rest));
-                out.add(node());
-            } else {
-                out.add(value(rest, l, indent));
-            }
-        }
+    private Line next(int indent, boolean list) {
+        skipBlank();
+        if (pos >= lines.size()) return null;
+        Line l = lines.get(pos);
+        if (l.indent < indent) return null;
+        String t = text(l);
+        if (l.indent > indent) throw error(l, list ? "bad indentation in a list" : "bad indentation");
+        return isSeqItem(t) == list ? l : null;
     }
 
-    private Map<String, Object> mapping(int indent) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        Set<String> ids = new HashSet<>();
-        while (true) {
-            skipBlank();
-            if (pos >= lines.size()) return out;
-            Line l = lines.get(pos);
-            if (l.indent < indent) return out;
-            String t = text(l);
-            if (l.indent > indent) throw error(l, "bad indentation");
-            if (isSeqItem(t)) return out;
-            Entry e = entry(t, l);
-            if (e == null) throw error(l, "expected 'key: value'" + wideBlank(t));
-            if (out.containsKey(e.key) || !ids.add(e.id)) throw error(l, "the key '" + e.key + "' a second time in the same map");
-            if (e.value.isEmpty()) {
-                pos++;
-                skipBlank();
-                if (pos < lines.size()) {
-                    Line next = lines.get(pos);
-                    if (next.indent > indent || next.indent == indent && next.fault == null && isSeqItem(next.text)) {
-                        out.put(e.key, node());
-                        continue;
-                    }
-                }
-                out.put(e.key, null);
+    private List<Object> sequence(int indent, int depth) {
+        List<Object> out = new ArrayList<>();
+        for (Line l; (l = next(indent, true)) != null;) {
+            String rest = trimLeading(l.text.substring(1));
+            if (!rest.isEmpty() && (isSeqItem(rest) || entry(rest, l) != null)) {
+                lines.set(pos, l.with(indent + l.text.length() - rest.length(), rest));
+                out.add(node(depth + 1));
             } else {
-                out.put(e.key, value(e.value, l, indent));
+                out.add(value(rest, l, depth, false));
             }
         }
+        return out;
+    }
+
+    private Map<String, Object> mapping(int indent, int depth) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        Set<String> ids = new HashSet<>();
+        for (Line l; (l = next(indent, false)) != null;) {
+            Entry e = entry(l.text, l);
+            if (e == null) throw error(l, "expected 'key: value'" + wideBlank(l.text));
+            if (out.containsKey(e.key) || !ids.add(e.id)) throw error(l, "the key '" + e.key + "' a second time in the same map");
+            out.put(e.key, value(e.value, l, depth, true));
+        }
+        return out;
     }
 
     // The key and the rest of a line that is key: value, or null for a line that is not.
@@ -362,13 +337,23 @@ public final class Yaml {
         return null;
     }
 
-    private Object value(String v, Line l, int indent) {
+    private Object value(String v, Line l, int depth, boolean allowIndentlessList) {
         pos++;
+        if (v.isEmpty()) {
+            skipBlank();
+            if (pos >= lines.size()) return null;
+            Line next = lines.get(pos);
+            // A map key can introduce a list at its own indentation.
+            if (next.indent > l.indent || allowIndentlessList && next.indent == l.indent && next.fault == null && isSeqItem(next.text)) {
+                return node(depth + 1);
+            }
+            return null;
+        }
         char c = v.charAt(0);
-        if (c == '|' || c == '>') return block(v, l, indent);
+        if (c == '|' || c == '>') return block(v, l, l.indent);
         if (c == '[' || c == '{') {
-            Flow f = new Flow(v, l, depth);
-            Object o = f.value();
+            Flow f = new Flow(v, l);
+            Object o = f.value(depth);
             f.ws();
             if (f.i != v.length()) throw error(l, "unexpected text after a [list] or {map}");
             return o;
@@ -563,76 +548,51 @@ public final class Yaml {
         final Line line;
         int i;
 
-        // depth: the block lists and maps it is in, so that the limit counts both kinds of nesting together.
-        Flow(String s, Line line, int depth) {
+        Flow(String s, Line line) {
             this.s = s;
             this.line = line;
-            this.depth = depth;
         }
 
-        int depth;
-
-        Object value() {
-            ws();
-            if (!peek('[') && !peek('{')) return nested();
-            if (++depth > DEPTH) throw error(line, "lists and maps nested deeper than " + DEPTH + ", which the kit does not read");
-            try {
-                return nested();
-            } finally {
-                depth--;
-            }
-        }
-
-        Object nested() {
+        Object value(int depth) {
             ws();
             if (i >= s.length()) throw error(line, "a [list] or {map} must close on the line it opens on");
             char c = s.charAt(i);
-            if (c == '[') return list();
-            if (c == '{') return map();
+            if (c == '[' || c == '{') {
+                checkDepth(depth + 1, line);
+                return c == '[' ? list(depth + 1) : map(depth + 1);
+            }
             if (c == '"' || c == '\'') return quote();
             return resolve(plain());
         }
 
-        List<Object> list() {
+        void separator(char close, String kind) {
+            if (peek(close)) return;
+            if (!peek(',')) throw error(line, "expected , or " + close + " in a " + kind);
+            i++;
+            ws();
+        }
+
+        List<Object> list(int depth) {
             List<Object> out = new ArrayList<>();
             i++;
             ws();
-            if (peek(']')) {
-                i++;
-                return out;
-            }
-            while (true) {
+            while (!peek(']')) {
                 if (peek(',')) throw error(line, "an empty entry in a [list]");
-                out.add(value());
+                out.add(value(depth));
                 ws();
                 if (peek(':')) throw error(line, "a key: value in a [list], which YAML reads as a {map} in the list");
-                if (peek(',')) {
-                    i++;
-                    ws();
-                    if (peek(']')) {
-                        i++;
-                        return out;
-                    }
-                    continue;
-                }
-                if (peek(']')) {
-                    i++;
-                    return out;
-                }
-                throw error(line, "expected , or ] in a list");
+                separator(']', "list");
             }
+            i++;
+            return out;
         }
 
-        Map<String, Object> map() {
+        Map<String, Object> map(int depth) {
             Map<String, Object> out = new LinkedHashMap<>();
             Set<String> ids = new HashSet<>();
             i++;
             ws();
-            if (peek('}')) {
-                i++;
-                return out;
-            }
-            while (true) {
+            while (!peek('}')) {
                 if (i >= s.length()) throw error(line, "a [list] or {map} must close on the line it opens on");
                 char c = s.charAt(i);
                 if (c == ',') throw error(line, "an empty entry in a {map}");
@@ -653,26 +613,15 @@ public final class Yaml {
                     // after a key not in quotes YAML wants a blank between the colon and a [list] or {map}: {k:[v]} is not YAML
                     if (plain && (peek('[') || peek('{'))) throw error(line, "a [list] or {map} right after the colon of a key not in quotes, which YAML does not read: write a blank after the colon");
                     ws();
-                    v = peek(',') || peek('}') ? null : value();
+                    v = peek(',') || peek('}') ? null : value(depth);
                 }
                 if (out.containsKey(key) || !ids.add(id)) throw error(line, "the key '" + key + "' a second time in the same map");
                 out.put(key, v);
                 ws();
-                if (peek(',')) {
-                    i++;
-                    ws();
-                    if (peek('}')) {
-                        i++;
-                        return out;
-                    }
-                    continue;
-                }
-                if (peek('}')) {
-                    i++;
-                    return out;
-                }
-                throw error(line, "expected , or } in a map");
+                separator('}', "map");
             }
+            i++;
+            return out;
         }
 
         String quote() {
