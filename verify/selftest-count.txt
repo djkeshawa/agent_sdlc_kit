@@ -99,4 +99,5 @@
 # Then 1 for the per-commit inherited test count.
 # Then 1 for reading a commit's parent and tree together.
 # Then 2 for mandate show and check during concurrent edits.
-5664
+# Then 1 for the guard's bound on combinations of variable values.
+5665

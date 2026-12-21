@@ -10,7 +10,7 @@ public final class Folders {
     private final Path root;
     private final Path start;
     private Path cd;
-    private final List<Path> visited = new ArrayList<>();
+    private final Set<Path> visited = new LinkedHashSet<>();
 
     Folders(Path root, Path start) {
         this.root = root;
@@ -22,6 +22,7 @@ public final class Folders {
     }
 
     public List<Path> bases() {
+        if (cd == null && start == null && visited.isEmpty()) return new ArrayList<>(List.of(root));
         Set<Path> out = new LinkedHashSet<>();
         out.add(base());
         out.add(root);
@@ -36,7 +37,7 @@ public final class Folders {
 
     void enter(Path to) {
         cd = to;
-        if (!visited.contains(to)) visited.add(to);
+        visited.add(to);
     }
 
     void returnTo(Path earlier) {

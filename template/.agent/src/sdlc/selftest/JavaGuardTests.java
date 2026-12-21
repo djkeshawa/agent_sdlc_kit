@@ -669,6 +669,9 @@ final class JavaGuardTests {
         expect("two harmless values of one variable", shell("F=docs/a.md; wc -l $F; F=docs/b.md; wc -l $F"), Decision.Kind.ALLOW);
         expect("a counter in a while loop", shell("i=0; while [ $i -lt 3 ]; do echo $i; i=$((i+1)); done"), Decision.Kind.ALLOW);
         expect("more values than the guard follows asks", shell("a=1; a=2; b=1; b=2; c=1; c=2; d=1; d=2; e=1; e=2; f=1; f=2; g=1; g=2; echo $a$b$c$d$e$f$g"), Decision.Kind.ASK);
+        StringBuilder combinations = new StringBuilder();
+        for (int i = 0; i < 64; i++) combinations.append("v").append(i).append("=a; v").append(i).append("=b; ");
+        expect("too many combinations to fit in a long still asks", shell(combinations + "echo done"), Decision.Kind.ASK);
         check("a variable with two values is not known inside $(...)", shell("D=.agent; echo \"$(echo x > $D/sdlc.yml)\"; D=docs").kind() != Decision.Kind.ALLOW);
 
         // IFS set for the rest of the line changes where a variable's value is cut into words.

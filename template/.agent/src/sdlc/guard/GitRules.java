@@ -7,13 +7,7 @@ import java.util.Set;
 
 import sdlc.util.ShellWords;
 
-final class GitRules {
-    private final Guard g;
-
-    GitRules(Guard g) {
-        this.g = g;
-    }
-
+record GitRules(Guard g) {
     Decision check(List<String> args) {
         return check(args, 0);
     }

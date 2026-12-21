@@ -2,13 +2,7 @@ package sdlc.guard;
 
 import java.util.List;
 
-final class BuildRules {
-    private final Guard g;
-
-    BuildRules(Guard g) {
-        this.g = g;
-    }
-
+record BuildRules(Guard g) {
     boolean isTool(String word) {
         List<String> tools = g.cfg.list("build.tools");
         return tools.contains(word) || tools.contains(ShellRules.baseName(word));

@@ -7,16 +7,10 @@ import java.util.Set;
 
 import sdlc.util.ShellWords;
 
-final class ReadRules {
+record ReadRules(Guard g) {
     private static final Set<String> GREPS = Set.of("grep", "egrep", "fgrep", "zgrep", "rgrep");
     private static final Set<String> ARCHIVERS = Set.of("tar", "zip", "7z", "7za", "jar", "cpio", "rsync");
     private static final Set<String> SEARCHERS = Set.of("rg", "ag", "ack");
-
-    private final Guard g;
-
-    ReadRules(Guard g) {
-        this.g = g;
-    }
 
     Decision wholeFolder(ShellCommand c) {
         String name = c.name();

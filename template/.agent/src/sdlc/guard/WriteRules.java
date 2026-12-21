@@ -42,21 +42,29 @@ final class WriteRules {
     // What a command writes, as its words say it. made: what the shell or the command itself makes (asked whether it lies outside
     // the repository). inFolder: the file a copy into a folder makes there, as {folder, file}. edited: the files sed -i or perl -i changes.
     // blind: the folders a copy puts files into whose names the guard cannot see.
-    private record Written(List<String> targets, List<String> made, List<String[]> inFolder, List<String> edited, List<String> blind) {}
+    record Written(List<String> targets, List<String> made, List<String[]> inFolder, List<String> edited, List<String> blind) {}
 
-    private Written written(ShellCommand c) {
-        String name = c.name();
-        // "$(pwd)/AGENTS.md" is the folder the command runs in
-        String here = g.folders.base().toString();
-        // "./$(basename /tmp/x/AGENTS.md)" is ./AGENTS.md, and "./$(basename /tmp/x/*.md)" is a file of that pattern here
-        java.util.function.UnaryOperator<String> fixed = a -> BASENAME.matcher(a.replace("$(pwd)", here).replace("`pwd`", here).replace("$(git rev-parse --show-toplevel)", g.root.toString()))
-                .replaceAll(m -> java.util.regex.Matcher.quoteReplacement(m.group(1).replaceAll("/+$", "").replaceAll(".*/", "")));
-        List<String> args = c.args().stream().map(fixed).toList();
-        List<String> raw = c.raw().stream().map(fixed).toList();
+    static List<String> redirects(List<String> words, int first) {
         List<String> targets = new ArrayList<>();
-        for (int i = 0; i < raw.size() - 1; i++) {
-            if (raw.get(i).matches("^[0-9]?>>?$|^&>$")) targets.add(raw.get(i + 1));
+        for (int i = first; i + 1 < words.size(); i++) {
+            String word = words.get(i);
+            if (word.endsWith(">") && REDIRECT.matcher(word).matches()) targets.add(words.get(i + 1));
         }
+        return targets;
+    }
+
+    // A path relative to pwd or the Git root, or a name produced by basename (including patterns).
+    private String fixed(String word) {
+        if (!word.contains("$(") && !word.contains("`pwd`")) return word;
+        String here = g.folders.base().toString();
+        String path = word.replace("$(pwd)", here).replace("`pwd`", here).replace("$(git rev-parse --show-toplevel)", g.root.toString());
+        return BASENAME.matcher(path).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(m.group(1).replaceAll("/+$", "").replaceAll(".*/", "")));
+    }
+
+    Written written(String name, List<String> original, int firstArg) {
+        List<String> raw = original.stream().map(this::fixed).toList();
+        List<String> args = raw.subList(firstArg, raw.size());
+        List<String> targets = redirects(raw, 0);
         List<String> made = new ArrayList<>(targets);
         List<String[]> inFolder = new ArrayList<>();
         List<String> blind = new ArrayList<>();
@@ -125,7 +133,7 @@ final class WriteRules {
     // set) can be any file. A word with a path in it was asked before; this asks for the bare variable too. It is asked beside
     // every other rule, so it never stands in place of a refusal.
     Decision unknownTarget(ShellCommand c) {
-        Written w = written(c);
+        Written w = c.written();
         List<String> named = new ArrayList<>(w.targets());
         named.addAll(w.made());
         named.addAll(w.edited());
@@ -165,7 +173,7 @@ final class WriteRules {
     Decision targets(ShellCommand c) {
         String name = c.name();
         List<String> args = c.args();
-        Written w = written(c);
+        Written w = c.written();
         List<String> targets = new ArrayList<>(w.targets()), made = w.made();
         for (String[] in : w.inFolder()) targets.add(in[1]);
         // AGENTS$(date +).md is AGENTS.md when the command prints nothing: the name is read without the output as well
@@ -293,7 +301,7 @@ final class WriteRules {
         List<String> out = new ArrayList<>();
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
-            if (REDIRECT.matcher(a).matches()) i++;
+            if (a.endsWith(">") && REDIRECT.matcher(a).matches()) i++;
             else if (!a.startsWith("-") && !inputFiles.contains(a)) out.add(a);
         }
         return out;
@@ -312,7 +320,7 @@ final class WriteRules {
             boolean target = option.length() >= 3 && "--target-directory".startsWith(option);
             if (target && eq >= 0) return List.of(a.substring(eq + 1));
             if ((a.equals("-t") || target || a.equalsIgnoreCase("-destination")) && i + 1 < args.size()) return List.of(args.get(i + 1));
-            if (a.startsWith("--") || !a.matches("^-[a-zA-Z]*t.*$")) continue;
+            if (!a.startsWith("-") || a.startsWith("--") || !a.matches("^-[a-zA-Z]*t.*$")) continue;
             String rest = a.substring(a.indexOf('t') + 1);
             if (!rest.isEmpty()) perhaps.add(rest);
             else if (i + 1 < args.size()) perhaps.add(args.get(i + 1));

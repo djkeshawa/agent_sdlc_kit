@@ -13,7 +13,7 @@ import sdlc.core.Work;
 import sdlc.util.Glob;
 import sdlc.util.SafeOut;
 
-final class RunRules {
+record RunRules(Guard g, ShellRules shell, BuildRules build) {
     // the shells that take a command line after -c; fish and the C shells read it in a syntax of their own, close enough for its
     // commands and files
     private static final Set<String> SHELLS = Set.of("bash", "sh", "zsh", "dash", "ksh", "mksh", "oksh", "pdksh", "yash", "posh", "ash", "rbash",
@@ -22,16 +22,6 @@ final class RunRules {
     private static final Set<String> TEXT_RUNNERS = Set.of("tmux", "screen", "parallel", "sg");
     private static final Set<String> INLINE = Set.of("node", "python", "python3", "perl", "ruby", "deno", "bun", "php");
     private static final Pattern SCRIPT_FILE = Pattern.compile("(?i).*\\.(sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl|php|ps1|bat|cmd)$");
-
-    private final Guard g;
-    private final ShellRules shell;
-    private final BuildRules build;
-
-    RunRules(Guard g, ShellRules shell, BuildRules build) {
-        this.g = g;
-        this.shell = shell;
-        this.build = build;
-    }
 
     Decision nested(ShellCommand c) {
         String name = c.name();
@@ -162,7 +152,7 @@ final class RunRules {
 
     // python3.12 is python3
     private static String interpreter(String name) {
-        return name.matches("python[0-9.]+") ? "python3" : name;
+        return name.startsWith("python") && name.matches("python[0-9.]+") ? "python3" : name;
     }
 
     // With no word of its own (options aside: python3 -u, node --, perl -w) the program reads its code from what is piped or
@@ -213,9 +203,8 @@ final class RunRules {
         return true;
     }
 
-    Decision scriptFile(ShellCommand c) {
-        String cmd = c.cmd(), name = interpreter(c.name());
-        List<String> args = c.args();
+    Decision scriptFile(String cmd, List<String> args) {
+        String name = interpreter(ShellRules.baseName(cmd));
         if (INLINE.contains(name) || name.equals("java")) {
             boolean module = args.contains("-m");
             for (int i = 0; i < args.size(); i++) {
@@ -277,7 +266,7 @@ final class RunRules {
     Decision packageRunner(ShellCommand c) {
         String name = c.name();
         List<String> args = c.args();
-        boolean npx = Set.of("npx", "pnpx", "bunx").contains(name);
+        boolean npx = name.equals("npx") || name.equals("pnpx") || name.equals("bunx");
         String sub = c.firstArg();
         boolean exec = name.equals("npm") && sub.equals("exec") || (name.equals("pnpm") || name.equals("yarn")) && sub.equals("dlx") || name.equals("bun") && sub.equals("x");
         if (!npx && !exec) return null;

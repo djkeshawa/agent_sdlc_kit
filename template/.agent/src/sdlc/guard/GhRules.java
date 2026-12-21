@@ -3,13 +3,7 @@ package sdlc.guard;
 import java.util.List;
 import java.util.Set;
 
-final class GhRules {
-    private final Guard g;
-
-    GhRules(Guard g) {
-        this.g = g;
-    }
-
+record GhRules(Guard g) {
     Decision check(List<String> args) {
         String group = args.isEmpty() ? "" : args.get(0);
         String action = args.size() > 1 ? args.get(1) : "";

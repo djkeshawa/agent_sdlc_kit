@@ -2,17 +2,17 @@ package sdlc.guard;
 
 import java.util.List;
 
-record ShellCommand(List<String> raw, List<String> words) {
+// One fully expanded command. Both the unknown-target and write checks use the same reading of its operands.
+record ShellCommand(List<String> raw, List<String> words, String name, List<String> args, WriteRules.Written written) {
+    static ShellCommand read(List<String> raw, int at, WriteRules write) {
+        List<String> words = raw.subList(at, raw.size());
+        String name = ShellRules.baseName(words.get(0));
+        List<String> args = words.subList(1, words.size());
+        return new ShellCommand(raw, words, name, args, write.written(name, raw, at + 1));
+    }
+
     String cmd() {
         return words.get(0);
-    }
-
-    String name() {
-        return ShellRules.baseName(cmd());
-    }
-
-    List<String> args() {
-        return words.subList(1, words.size());
     }
 
     String firstArg() {
