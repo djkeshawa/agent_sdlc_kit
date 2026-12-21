@@ -808,7 +808,8 @@ public final class Lines {
         }
 
         private List<String> measured(List<Entry> entries) {
-            return entries.stream().filter(e -> Objects.equals(e.module, module)).map(Entry::value).toList();
+            String last = module;
+            return entries.stream().filter(e -> Objects.equals(e.module, last)).map(Entry::value).toList();
         }
 
         private static Map<String, Set<String>> classes(List<Entry> entries) {

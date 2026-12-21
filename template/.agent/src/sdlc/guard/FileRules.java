@@ -308,8 +308,10 @@ public final class FileRules {
                 for (Path dir : current) {
                     if (!Files.isDirectory(dir)) continue;
                     try (var files = Files.list(dir)) {
-                        files.filter(f -> (dot || !f.getFileName().toString().startsWith(".")) && matcher.matches(f.getFileName()))
-                                .limit(WALK_LIMIT + 1L - next.size()).forEach(next::add);
+                        files.filter(f -> {
+                            Path name = f.getFileName();
+                            return name != null && (dot || !name.toString().startsWith(".")) && matcher.matches(name);
+                        }).limit(WALK_LIMIT + 1L - next.size()).forEach(next::add);
                     } catch (IOException ignored) {
                     }
                     if (next.size() > WALK_LIMIT) return null;
