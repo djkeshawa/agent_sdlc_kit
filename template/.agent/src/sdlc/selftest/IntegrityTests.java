@@ -706,6 +706,14 @@ final class IntegrityTests {
                 && Integrity.lintedSwitch("describe('x', { todo: true }, () => {})") && Integrity.lintedSwitch("test('x', { timeout: 100, skip: true }, async () => {})")
                 && Integrity.lintedSwitches(List.of("test('x', {", "  skip: true,", "}, () => {")).size() == 1
                 && !Integrity.lintedSwitch("test('x', { skip: false }, () => {})") && !Integrity.lintedSwitch("test('x', { timeout: 100 }, () => {})"));
+        check("integrity: groups and quoted commas do not shift test options or marks",
+                Integrity.lintedSwitch("test('x' + pair([1,2], ')'), {skip: true}, () => {})")
+                && !Integrity.lintedSwitch("test('x' + pair([1,2], ')'), {skip: false}, () => {})")
+                && Integrity.lintedSwitch("pytest.param([1, 2], '),', marks=[pytest.mark.xfail(reason='x,y', run=False)])"));
+        check("integrity: an abort call and a declaration with quoted parentheses remain distinct",
+                Integrity.lintedNote("abort(\")\" + f());") && !Integrity.lintedNote("abort(\")\" + f()) {}"));
+        check("integrity: a pending call ending on the 500th character is complete, one character later it is a note",
+                Integrity.lintedSwitch("test('" + "x".repeat(497) + "')") && Integrity.lintedNote("test('" + "x".repeat(498) + "')"));
         check("integrity: xit.each, fit.each and xdescribe.each are switches",
                 Integrity.lintedSwitch("xit.each([[1]])('x', (a) => {})") && Integrity.lintedSwitch("fit.each([[1]])('x', (a) => {})")
                 && Integrity.lintedSwitch("xdescribe.each([[1]])('x', () => {})") && Integrity.lintedSwitch("fit('x', () => {})"));

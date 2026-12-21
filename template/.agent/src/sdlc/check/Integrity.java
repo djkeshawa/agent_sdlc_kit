@@ -755,14 +755,14 @@ public final class Integrity {
         Arguments a = arguments(r.s, m.end() - 1, r.budget);
         int i = a.closed() ? blanks(r.s, a.end()) : 0;
         if (i < r.s.length() && r.s.charAt(i) == ';') i = blanks(r.s, i + 1);
-        boolean whole = a.closed() && i >= r.s.length() && a.list().size() == 1 && literal(a.list().get(0));
+        boolean whole = a.closed() && i >= r.s.length() && literal(a.only());
         r.form(K_PENDING, 0, whole ? SURE : NONE, AS_STATEMENT);
     }
 
     private static boolean literal(String arg) {
         if (arg.isEmpty() || "'\"`".indexOf(arg.charAt(0)) < 0) return false;
         work += arg.length();
-        return stringEnd(arg, 0) == arg.length() && (arg.charAt(0) != '`' || !arg.contains("${"));
+        return stringEnd(arg, 0, arg.length(), null) == arg.length() && (arg.charAt(0) != '`' || !arg.contains("${"));
     }
 
     private static void scriptSwitch(Read r) {
@@ -777,7 +777,7 @@ public final class Integrity {
         Arguments a = arguments(r.s, m.end() - 1, r.budget);
         if (!a.closed()) return OPEN;
         boolean skipIf = m.group(1).equals("skipIf");
-        int level = whole(a.list().size() == 1 ? a.list().get(0) : "", skipIf ? "true" : "false", skipIf ? "false" : "true");
+        int level = whole(a.only(), skipIf ? "true" : "false", skipIf ? "false" : "true");
         return level == SURE ? registered(r, a.end(), false, true, true) : level;
     }
 
@@ -792,9 +792,9 @@ public final class Integrity {
         Call call = registering(r, after);
         if (call.args() == null) return call.level() == NOTE && !referenced ? NONE : call.level();
         Arguments a = call.args();
-        if (a.list().isEmpty()) return !a.closed() ? OPEN : computed ? NOTE : NONE;
-        if (a.ended() == 0) return OPEN;
-        String first = a.list().get(0);
+        if (a.parts.isEmpty()) return !a.closed() ? OPEN : computed ? NOTE : NONE;
+        if (!a.closed() && a.parts.size() == 1) return OPEN;
+        String first = a.parts.get(0).text;
         if (title(first)) return SURE;
         if (skips && !call.each() && (first.equals("false") || NUMBER.matcher(first).matches())) return NONE;
         return computed ? NOTE : NONE;
@@ -822,9 +822,8 @@ public final class Integrity {
                 if (!rows.closed()) return new Call(OPEN, null, true);
                 table = rows.end();
             } else if (s.charAt(i) == '`') {
-                int end = closingQuote(s, i, Math.min(n, i + SCAN), r.budget);
-                if (end < 0) return new Call(OPEN, null, true);
-                table = end + 1;
+                table = stringEnd(s, i, Math.min(n, i + SCAN), r.budget);
+                if (table < 0) return new Call(OPEN, null, true);
             } else {
                 return new Call(NOTE, null, true);
             }
@@ -842,9 +841,9 @@ public final class Integrity {
         for (boolean first = true;; first = false) {
             if (i >= n) return false;
             char c = arg.charAt(i);
-            if (c == '\'' || c == '"' || c == '`') i = stringEnd(arg, i);
+            if (c == '\'' || c == '"' || c == '`') i = stringEnd(arg, i, n, null);
             else if (first) return false;
-            else if (c == '(') i = groupEnd(arg, i);
+            else if (c == '(') i = groupEnd(arg, i, null);
             else if (Character.isJavaIdentifierStart(c) || Character.isDigit(c)) i = chainEnd(arg, i);
             else return false;
             if (i < 0) return false;
@@ -855,40 +854,36 @@ public final class Integrity {
         }
     }
 
-    private static int stringEnd(String t, int i) {
+    // Both scans return the first position after a complete string or group. A title has already
+    // been bounded and charged: it also allows template expressions and bracketed groups.
+    private static int stringEnd(CharSequence t, int i, int limit, Budget budget) {
         char quote = t.charAt(i);
+        boolean template = budget == null && quote == '`';
         int depth = 0;
-        for (int k = i + 1; k < t.length(); k++) {
+        for (int k = i + 1; k < limit && (budget == null || budget.spend()); k++) {
             char c = t.charAt(k);
-            if (c == '\\') {
-                k++;
-            } else if (quote == '`' && c == '$' && k + 1 < t.length() && t.charAt(k + 1) == '{') {
+            if (c == '\\') k++;
+            else if (template && c == '$' && k + 1 < limit && t.charAt(k + 1) == '{') {
                 depth++;
                 k++;
-            } else if (depth > 0 && c == '{') {
-                depth++;
-            } else if (depth > 0 && c == '}') {
-                depth--;
-            } else if (c == quote) {
-                return depth == 0 ? k + 1 : -1;
-            }
+            } else if (depth > 0 && c == '{') depth++;
+            else if (depth > 0 && c == '}') depth--;
+            else if (c == quote) return depth == 0 ? k + 1 : -1;
         }
         return -1;
     }
 
-    private static int groupEnd(String t, int i) {
-        int depth = 0;
-        for (int k = i; k < t.length(); k++) {
+    private static int groupEnd(CharSequence t, int i, Budget budget) {
+        boolean title = budget == null;
+        int depth = 0, limit = title ? t.length() : Math.min(t.length(), i + SCAN);
+        for (int k = i; k < limit && (title || budget.spend()); k++) {
             char c = t.charAt(k);
             if (c == '\'' || c == '"' || c == '`') {
-                int end = stringEnd(t, k);
+                int end = stringEnd(t, k, limit, budget);
                 if (end < 0) return -1;
                 k = end - 1;
-            } else if (c == '(' || c == '[' || c == '{') {
-                depth++;
-            } else if ((c == ')' || c == ']' || c == '}') && --depth == 0) {
-                return k + 1;
-            }
+            } else if (c == '(' || title && (c == '[' || c == '{')) depth++;
+            else if ((c == ')' || title && (c == ']' || c == '}')) && --depth == 0) return k + 1;
         }
         return -1;
     }
@@ -901,7 +896,7 @@ public final class Integrity {
             } else if (c == '?' && i + 1 < t.length() && t.charAt(i + 1) == '.') {
                 i += 2;
             } else if (c == '(' || c == '[') {
-                i = groupEnd(t, i);
+                i = groupEnd(t, i, null);
                 if (i < 0) return -1;
             } else {
                 break;
@@ -915,10 +910,11 @@ public final class Integrity {
         for (Matcher m = DECLARATION.matcher(r.s); r.level < SURE && m.find();) {
             Arguments a = arguments(r.s, m.end() - 1, r.budget);
             int found = NONE;
-            for (int k = 1; k < a.list().size() && found < SURE; k++) {
-                if (a.list().get(k).startsWith("{")) found = Math.max(found, optionObject(r, a.starts().get(k)));
+            for (int k = 1; k < a.parts.size() && found < SURE; k++) {
+                Argument arg = a.parts.get(k);
+                if (arg.text.startsWith("{")) found = Math.max(found, optionObject(r, arg.start));
             }
-            if (found == SURE && !title(a.list().get(0))) found = NOTE;
+            if (found == SURE && !title(a.parts.get(0).text)) found = NOTE;
             r.form(K_OPTIONS, m.start(), found, AS_STATEMENT);
         }
     }
@@ -927,7 +923,8 @@ public final class Integrity {
         Arguments props = arguments(r.s, at, r.budget);
         if (!props.closed()) return OPEN;
         int[] said = new int[OPTIONS.size()];
-        for (String p : props.list()) {
+        for (Argument property : props.parts) {
+            String p = property.text;
             if (p.isEmpty()) continue;
             Matcher key = PROPERTY.matcher(p);
             if (p.startsWith("...")) {
@@ -970,7 +967,8 @@ public final class Integrity {
 
     private static int annotationCondition(Arguments a, String name) {
         String condition = null;
-        for (String arg : a.list()) {
+        for (Argument part : a.parts) {
+            String arg = part.text;
             Matcher e = ELEMENT.matcher(arg);
             if (name.equals("Test")) {
                 if (e.lookingAt() && e.group(1).equals("enabled")) return whole(arg.substring(e.end()).strip(), "false", "true");
@@ -1012,9 +1010,9 @@ public final class Integrity {
     private static int param(Read r, Matcher p, Set<Integer> judged) {
         Arguments a = arguments(r.s, p.end() - 1, r.budget);
         int level = NONE;
-        for (int k = 0; k < a.list().size(); k++) {
-            Matcher keyword = KEYWORD.matcher(a.list().get(k));
-            if (keyword.lookingAt() && keyword.group(1).equals("marks")) level = Math.max(level, markValue(r, a.starts().get(k) + keyword.end(), ARGUMENT, judged));
+        for (Argument part : a.parts) {
+            Matcher keyword = KEYWORD.matcher(part.text);
+            if (keyword.lookingAt() && keyword.group(1).equals("marks")) level = Math.max(level, markValue(r, part.start + keyword.end(), ARGUMENT, judged));
         }
         return level;
     }
@@ -1041,13 +1039,13 @@ public final class Integrity {
         if (where != DECORATOR && (s.charAt(i) == '[' || s.charAt(i) == '(')) {
             Arguments list = arguments(s, i, r.budget);
             level = NONE;
-            for (int k = 0; k < list.list().size(); k++) {
-                int at = list.starts().get(k);
+            for (Argument part : list.parts) {
+                int at = part.start;
                 Matcher m = PY_MARK.matcher(s).region(at, s.length());
                 if (!m.lookingAt() || m.group(1) == null) continue;
                 judged.add(at);
                 Mark mark = mark(r, m);
-                boolean partial = mark.level == SURE && blanks(s, mark.end) < at + list.list().get(k).length();
+                boolean partial = mark.level == SURE && blanks(s, mark.end) < at + part.text.length();
                 level = Math.max(level, partial ? NOTE : mark.level);
             }
             if (level != NONE && !list.closed()) return OPEN;
@@ -1081,7 +1079,8 @@ public final class Integrity {
         if (name.equals("skip")) return SURE;
         List<String> positional = new ArrayList<>();
         Map<String, String> keyword = new HashMap<>();
-        for (String arg : a == null ? List.<String>of() : a.list()) {
+        if (a != null) for (Argument part : a.parts) {
+            String arg = part.text;
             if (arg.isEmpty()) continue;
             if (arg.startsWith("*")) return NOTE;
             Matcher k = KEYWORD.matcher(arg);
@@ -1103,9 +1102,17 @@ public final class Integrity {
         return level;
     }
 
-    private record Arguments(List<String> list, List<Integer> starts, boolean closed, int end) {
-        int ended() {
-            return closed ? list.size() : Math.max(0, list.size() - 1);
+    private record Argument(String text, int start) {}
+
+    private record Arguments(List<Argument> parts, boolean closed, int end) {
+        String only() {
+            return parts.size() == 1 ? parts.get(0).text : "";
+        }
+
+        boolean contradicts(String assumption) {
+            String value = assumption.equals("True") ? "false" : "true";
+            for (Argument part : parts) if (part.text.equals(value)) return true;
+            return false;
         }
     }
 
@@ -1115,67 +1122,27 @@ public final class Integrity {
             case '{' -> '}';
             default -> ')';
         };
-        List<String> out = new ArrayList<>();
-        List<Integer> starts = new ArrayList<>();
-        int depth = 0, from = open + 1, stop = Math.min(s.length(), open + 1 + SCAN);
-        for (int i = open + 1; i < stop; i++) {
-            if (!budget.spend()) {
-                stop = i;
+        List<Argument> parts = new ArrayList<>();
+        int depth = 0, from = open + 1, stop = Math.min(s.length(), from + SCAN), i = from;
+        boolean closed = false;
+        for (; i < stop && budget.spend(); i++) {
+            char c = s.charAt(i);
+            if (c == '"' || c == '\'' || c == '`') {
+                int end = stringEnd(s, i, stop, budget);
+                i = (end < 0 ? stop : end) - 1;
+            } else if (c == '(' || c == '[' || c == '{') depth++;
+            else if (depth > 0 && (c == ')' || c == ']' || c == '}')) depth--;
+            else if (depth == 0 && c == closer) {
+                closed = true;
                 break;
-            }
-            char c = s.charAt(i);
-            if (c == '"' || c == '\'' || c == '`') {
-                int end = closingQuote(s, i, stop, budget);
-                if (end < 0) break;
-                i = end;
-            } else if (c == '(' || c == '[' || c == '{') {
-                depth++;
-            } else if ((c == ')' || c == ']' || c == '}') && depth > 0) {
-                depth--;
-            } else if (depth == 0 && (c == ',' || c == closer)) {
-                String arg = s.subSequence(from, i).toString().strip();
-                if (c == ',' || !arg.isEmpty() || !out.isEmpty()) {
-                    out.add(arg);
-                    starts.add(blanks(s, from));
-                }
+            } else if (depth == 0 && c == ',') {
+                parts.add(new Argument(s.subSequence(from, i).toString().strip(), blanks(s, from)));
                 from = i + 1;
-                if (c == closer) return new Arguments(out, starts, true, i + 1);
             }
         }
-        String last = s.subSequence(Math.min(from, stop), stop).toString().strip();
-        if (last.isEmpty() && out.isEmpty()) return new Arguments(List.of(), List.of(), false, stop);
-        out.add(last);
-        starts.add(blanks(s, Math.min(from, stop)));
-        return new Arguments(out, starts, false, stop);
-    }
-
-    private static int closingQuote(CharSequence t, int from, int limit, Budget budget) {
-        char quote = t.charAt(from);
-        for (int i = from + 1; i < limit; i++) {
-            if (!budget.spend()) return -1;
-            char c = t.charAt(i);
-            if (c == '\\') i++;
-            else if (c == quote) return i;
-        }
-        return -1;
-    }
-
-    private static int closingParenthesis(CharSequence s, int open, Budget budget) {
-        int depth = 0;
-        for (int i = open, stop = Math.min(s.length(), open + SCAN); i < stop; i++) {
-            if (!budget.spend()) return -1;
-            char c = s.charAt(i);
-            if (c == '"' || c == '\'' || c == '`') {
-                int end = closingQuote(s, i, stop, budget);
-                if (end < 0) return -1;
-                i = end;
-            } else if (c == '(') {
-                depth++;
-            } else if (c == ')' && --depth == 0) {
-                return i;
-            }
-        }
-        return -1;
+        String last = s.subSequence(from, i).toString().strip();
+        if (!last.isEmpty() || !parts.isEmpty()) parts.add(new Argument(last, blanks(s, from)));
+        return new Arguments(parts, closed, closed ? i + 1 : i);
     }
 
     private static List<int[]> bareAborts(CharSequence s, Budget budget, boolean first) {
@@ -1191,13 +1158,13 @@ public final class Integrity {
                 while (q >= 0 && word(s.charAt(q))) q--;
                 if (!CALLED_AFTER.contains(s.subSequence(q + 1, p + 1).toString())) continue;
             }
-            int close = closingParenthesis(s, m.end() - 1, budget);
-            if (close >= 0) {
-                int k = close + 1;
+            int end = groupEnd(s, m.end() - 1, budget);
+            if (end >= 0) {
+                int k = end;
                 while (k < s.length() && Character.isWhitespace(s.charAt(k))) k++;
                 if (k < s.length() && (s.charAt(k) == '{' || s.charAt(k) == ':' && before != '?')) continue;
             }
-            out.add(new int[] {m.start(), close >= 0 ? close + 1 : s.length(), close >= 0 ? 1 : 0});
+            out.add(new int[] {m.start(), end >= 0 ? end : s.length(), end >= 0 ? 1 : 0});
             if (first) break;
         }
         return out;
@@ -1215,12 +1182,9 @@ public final class Integrity {
         Matcher m = ASSUME.matcher(r.s);
         while (r.level < SURE && m.find()) {
             Arguments a = arguments(r.s, m.end() - 1, r.budget);
-            String never = m.group(1).equals("True") ? "false" : "true";
-            boolean holds = false;
-            for (int k = 0; k < a.ended() && !holds; k++) holds = a.list().get(k).equals(never);
             int from = qualified(r.s, m.start());
             // never sure: a lambda kept for later, or an exception assertion opened on a line above, may hold the call
-            int level = !a.closed() ? OPEN : holds ? NOTE : NONE;
+            int level = !a.closed() ? OPEN : a.contradicts(m.group(1)) ? NOTE : NONE;
             r.form(K_ASSUME, from, level, AS_STATEMENT);
         }
     }
@@ -1229,9 +1193,8 @@ public final class Integrity {
         List<int[]> out = new ArrayList<>();
         Matcher m = ASSUME.matcher(s);
         while (m.find()) {
-            String never = m.group(1).equals("True") ? "false" : "true";
             Arguments a = arguments(s, m.end() - 1, budget);
-            if (a.list().contains(never)) out.add(new int[] {m.start(), a.end()});
+            if (a.contradicts(m.group(1))) out.add(new int[] {m.start(), a.end()});
         }
         return out;
     }
