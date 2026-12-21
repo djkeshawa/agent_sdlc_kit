@@ -210,6 +210,16 @@ final class IntegrityTests {
             Proc.watch(null);
             reset(repo);
         }
+        write(repo, "package.json", """
+                {"scripts":{"test":"vitest run"},"dependencies":{"x":"2","x ":null},"devDependencies":{"vitest":""}}
+                """);
+        write(repo, "z/pom.xml", "<project/>\n");
+        List<String> notes = scan(repo).stream().filter(f -> f.kind().equals("build configuration changed") || f.kind().startsWith("dependency "))
+                .map(f -> f.path() + " " + f.detail()).toList();
+        check("integrity: build notes precede dependencies, which keep display order and distinguish a null value from a removal",
+                notes.equals(List.of("package.json scripts changed: build", "z/pom.xml added", "package.json x (dependencies) null", "package.json x (dependencies) 2",
+                        "package.json lodash (dependencies) 4.17.20", "package.json vitest (devDependencies): 1.0.0 to no version")));
+        reset(repo);
     }
 
     private static void tests(Path repo) throws IOException {

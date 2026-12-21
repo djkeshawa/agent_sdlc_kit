@@ -2,6 +2,7 @@ package sdlc.check;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1313,7 +1314,6 @@ public final class Integrity {
         fewerAssertions();
         byPath(path -> PIPELINE.matcher(path).matches(), "pipeline changed");
         buildConfiguration();
-        dependencies();
         lockFiles();
         byPath(Integrity::migration, "database migration changed");
         coverage();
@@ -1608,7 +1608,7 @@ public final class Integrity {
         for (String path : types) {
             Change.Entry now = change.headEntry(path);
             if (now == null || now.file() || !testFile.test(path)) continue;
-            String was = before(path), declared = was == null ? "code" : declaresTests(path, List.of(was.split("\n", -1)));
+            String was = text(change.base, path), declared = was == null ? "code" : declaresTests(path, List.of(was.split("\n", -1)));
             if (testNamed(path) || "code".equals(declared)) problem("test file deleted", path, "it is now " + now.kind() + ", not a file, so it does not run");
             else note("test support file deleted", path, "it is now " + now.kind() + ", not a file; " + support(declared));
         }
@@ -1635,19 +1635,20 @@ public final class Integrity {
 
     private void skipFlags() {
         Set<String> readAsXml = new LinkedHashSet<>();
-        for (String path : change.paths("AM")) if (isPom(path) && pomFlags(path)) readAsXml.add(path);
+        List<String> poms = change.paths("AM").stream().filter(Integrity::isPom).toList();
+        for (String path : poms) if (pomFlags(path)) readAsXml.add(path);
         for (Map.Entry<String, List<String>> e : added.entrySet()) {
             if (!buildOrScript(e.getKey())) continue;
             for (String line : e.getValue()) skipFlag(e.getKey(), line, readAsXml.contains(e.getKey()));
             for (String line : patch.added().getOrDefault(e.getKey(), List.of())) madeToPass(e.getKey(), line);
         }
-        for (String path : change.paths("AM")) if (isPom(path) && !readAsXml.contains(path)) pluginSkips(path);
+        for (String path : poms) if (!readAsXml.contains(path)) pluginSkips(path);
     }
 
     private boolean pomFlags(String path) {
-        Map<String, String> now = pomSettings(after(path));
+        Map<String, String> now = pomSettings(text(change.head, path));
         if (now == null) return false;
-        Map<String, String> was = pomSettings(before(path));
+        Map<String, String> was = pomSettings(text(change.base, path));
         for (Map.Entry<String, String> e : now.entrySet()) if (was == null || !was.containsKey(e.getKey())) problem(e.getValue(), path, e.getKey());
         return true;
     }
@@ -1747,7 +1748,7 @@ public final class Integrity {
         if (fresh.isEmpty()) return;
         String plugin = null;
         boolean inPlugin = false;
-        for (String line : after(path).split("\\R")) {
+        for (String line : text(change.head, path).split("\\R")) {
             String t = line.trim();
             if (t.startsWith("<plugin>")) {
                 inPlugin = true;
@@ -1766,8 +1767,9 @@ public final class Integrity {
     private void fewerAssertions() {
         for (String path : change.paths("M")) {
             if (!isTestFile(path) || !(isJava(path) || SCRIPT.matcher(path).matches())) continue;
-            int was = count(assertion(path), patch.removed().getOrDefault(path, List.of()));
-            int now = count(assertion(path), patch.added().getOrDefault(path, List.of()));
+            Pattern assertion = isJava(path) ? JAVA_ASSERT : SCRIPT_ASSERT;
+            int was = count(assertion, patch.removed().getOrDefault(path, List.of()));
+            int now = count(assertion, patch.added().getOrDefault(path, List.of()));
             if (now < was) note("fewer assertions", path, "the lines the change removes hold " + was + (was == 1 ? " assertion" : " assertions") + ", the lines it adds " + now);
         }
     }
@@ -1777,46 +1779,62 @@ public final class Integrity {
     }
 
     private void buildConfiguration() {
-        for (Change.File f : change.files) {
-            if (build(f.path())) {
-                note("build configuration changed", f.path(), word(f.status()));
-                continue;
-            }
-            String in = gradle().including(f.path()), perhaps = in == null ? gradle().perhaps(f.path(), "") : null;
-            if (in != null) {
-                note("build configuration changed", f.path(), word(f.status()) + ", " + in);
-            } else if (perhaps != null) {
-                note("build configuration may have changed", f.path(), word(f.status()) + ", " + perhaps);
-            } else if (NodePackages.isManifest(f.path())) {
-                Set<String> scripts = changedKeys(Json.map(manifest(before(f.path())).get("scripts")), Json.map(manifest(after(f.path())).get("scripts")));
-                if (!scripts.isEmpty()) note("build configuration changed", f.path(), "scripts changed: " + String.join(", ", scripts));
-            }
-        }
-    }
-
-    private void dependencies() {
+        // Keep build notes ahead of dependency notes, including across POMs. Hold only the changes,
+        // so a package's scripts and versions can share a parse without retaining all the JSON.
+        Map<String, List<Finding>> packages = new HashMap<>();
         for (Change.File f : change.files) {
             String path = f.path();
-            if (isPom(path)) compare(path, pomDependencies(before(path)), pomDependencies(after(path)));
-            if (!NodePackages.isManifest(path)) continue;
-            Map<String, Object> was = manifest(before(path)), now = manifest(after(path));
-            for (String section : NodePackages.DEPENDENCIES) compare(path, versions(was, section), versions(now, section));
+            if (build(path)) note("build configuration changed", path, word(f.status()));
+            else {
+                String in = gradle().including(path), perhaps = in == null ? gradle().perhaps(path, "") : null;
+                if (in != null) note("build configuration changed", path, word(f.status()) + ", " + in);
+                else if (perhaps != null) note("build configuration may have changed", path, word(f.status()) + ", " + perhaps);
+                else if (NodePackages.isManifest(path)) packages.put(path, nodeChanges(path, true));
+            }
+        }
+        for (Change.File f : change.files) {
+            String path = f.path();
+            if (isPom(path)) compare(out, path, pomDependencies(text(change.base, path)), pomDependencies(text(change.head, path)), "");
+            else if (NodePackages.isManifest(path)) out.addAll(packages.containsKey(path) ? packages.get(path) : nodeChanges(path, false));
         }
     }
 
-    private static Map<String, String> versions(Map<String, Object> manifest, String section) {
-        Map<String, String> versions = new TreeMap<>();
-        Json.map(manifest.get(section)).forEach((k, v) -> versions.put(k + " (" + section + ")", String.valueOf(v)));
-        return versions;
+    private List<Finding> nodeChanges(String path, boolean checkScripts) {
+        Map<String, Object> was = manifest(text(change.base, path)), now = manifest(text(change.head, path));
+        if (checkScripts && (was.containsKey("scripts") || now.containsKey("scripts"))) {
+            Map<String, Object> a = Json.map(was.get("scripts")), b = Json.map(now.get("scripts"));
+            Set<String> scripts = new TreeSet<>(a.keySet());
+            scripts.addAll(b.keySet());
+            scripts.removeIf(k -> String.valueOf(a.get(k)).equals(String.valueOf(b.get(k))));
+            if (!scripts.isEmpty()) note("build configuration changed", path, "scripts changed: " + String.join(", ", scripts));
+        }
+        List<Finding> changes = new ArrayList<>();
+        for (String key : NodePackages.DEPENDENCIES) {
+            if (was.containsKey(key) || now.containsKey(key)) compare(changes, path, Json.map(was.get(key)), Json.map(now.get(key)), " (" + key + ")");
+        }
+        return changes;
     }
 
-    private void compare(String path, Map<String, String> was, Map<String, String> now) {
-        for (Map.Entry<String, String> e : now.entrySet()) {
-            String old = was.get(e.getKey());
-            if (!was.containsKey(e.getKey())) note("dependency added", path, e.getKey() + version(e.getValue()));
-            else if (!old.equals(e.getValue())) note("dependency changed", path, e.getKey() + ": " + orUnset(old) + " to " + orUnset(e.getValue()));
-        }
-        for (Map.Entry<String, String> e : was.entrySet()) if (!now.containsKey(e.getKey())) note("dependency removed", path, e.getKey() + version(e.getValue()));
+    // Sort the displayed names of changed dependencies, leaving unchanged entries out of the sort.
+    private static void compare(Collection<Finding> changes, String path, Map<String, ?> was, Map<String, ?> now, String suffix) {
+        Map<String, Finding> edits = new TreeMap<>(), removals = new TreeMap<>();
+        now.forEach((key, v) -> {
+            String old = was.containsKey(key) ? String.valueOf(was.get(key)) : null, value = String.valueOf(v);
+            if (!value.equals(old)) dependency(edits, path, key + suffix, old, value);
+        });
+        was.forEach((key, v) -> {
+            if (!now.containsKey(key)) dependency(removals, path, key + suffix, String.valueOf(v), null);
+        });
+        changes.addAll(edits.values());
+        changes.addAll(removals.values());
+    }
+
+    private static void dependency(Map<String, Finding> changes, String path, String name, String was, String now) {
+        String change = was == null ? "added" : now == null ? "removed" : "changed";
+        String version = was == null ? now : was;
+        String detail = was == null || now == null ? name + (version.isEmpty() ? "" : " " + version)
+                : name + ": " + (was.isEmpty() ? "no version" : was) + " to " + (now.isEmpty() ? "no version" : now);
+        changes.put(name, new Finding(Finding.Level.NOTE, "dependency " + change, path, Check.brief(detail, MAX_DETAIL, MAX_DETAIL - 3)));
     }
 
     private void lockFiles() {
@@ -1848,21 +1866,13 @@ public final class Integrity {
     }
 
     private void scriptThresholds(String path) {
-        String now = after(path);
+        String now = text(change.head, path);
         if (now == null || !now.toLowerCase().contains("threshold")) return;
         Map<String, Double> was = keyed(removed.getOrDefault(path, List.of()));
         for (Map.Entry<String, Double> e : keyed(added.getOrDefault(path, List.of())).entrySet()) {
             Double old = was.get(e.getKey());
             if (old != null && e.getValue() < old) note("coverage threshold lowered", path, e.getKey() + " coverage " + plain(old) + " to " + plain(e.getValue()));
         }
-    }
-
-    private String before(String path) {
-        return text(change.base, path);
-    }
-
-    private String after(String path) {
-        return text(change.head, path);
     }
 
     private String text(String tree, String path) {
@@ -1875,10 +1885,6 @@ public final class Integrity {
         if (buildOrScript(path)) problem("too large to scan", path, detail);
         else note("too large to scan", path, detail);
         return null;
-    }
-
-    private static Pattern assertion(String path) {
-        return isJava(path) ? JAVA_ASSERT : SCRIPT_ASSERT;
     }
 
     private static int count(Pattern p, List<String> lines) {
@@ -1894,19 +1900,11 @@ public final class Integrity {
     }
 
     private static Map<String, Object> manifest(String packageJson) {
-        if (packageJson == null) return Map.of();
         try {
-            return Json.map(Json.parse(packageJson));
+            return packageJson == null ? Map.of() : Json.map(Json.parse(packageJson));
         } catch (RuntimeException e) {
             return Map.of();
         }
-    }
-
-    private static Set<String> changedKeys(Map<String, Object> was, Map<String, Object> now) {
-        Set<String> keys = new TreeSet<>(was.keySet());
-        keys.addAll(now.keySet());
-        keys.removeIf(k -> String.valueOf(was.get(k)).equals(String.valueOf(now.get(k))));
-        return keys;
     }
 
     static String withoutComments(String xml) {
@@ -1927,7 +1925,7 @@ public final class Integrity {
     private static final Pattern VERSION = Pattern.compile("<version>([^<]*)</version>");
 
     private static Map<String, String> pomDependencies(String pom) {
-        Map<String, String> out = new TreeMap<>();
+        Map<String, String> out = new HashMap<>();
         if (pom == null) return out;
         String text = withoutComments(pom);
         int at = 0;
@@ -1979,14 +1977,6 @@ public final class Integrity {
 
     private static String plain(double d) {
         return d == Math.rint(d) ? String.valueOf((long) d) : String.valueOf(d);
-    }
-
-    private static String version(String v) {
-        return v == null || v.isEmpty() ? "" : " " + v;
-    }
-
-    private static String orUnset(String v) {
-        return v == null || v.isEmpty() ? "no version" : v;
     }
 
     private static String word(String status) {
