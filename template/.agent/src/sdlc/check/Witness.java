@@ -169,13 +169,9 @@ final class Witness {
     }
 
     static Map<Runner, List<String>> owned(Change change, List<Runner> runners, java.nio.file.Path head, List<String> unsupported) {
-        Map<Runner, List<String>> owned = new LinkedHashMap<>();
-        for (String path : change.paths("AM")) {
-            Runner owner = runners.stream().filter(r -> r.runs(head, path)).findFirst().orElse(null);
-            if (owner != null) owned.computeIfAbsent(owner, k -> new ArrayList<>()).add(path);
-            else if (Integrity.testNamed(path)) unsupported.add(path);
-        }
-        return owned;
+        return Runners.group(change.paths("AM"), f -> Runners.owner(runners, head, f), f -> {
+            if (Integrity.testNamed(f)) unsupported.add(f);
+        });
     }
 
     static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds) {
@@ -283,7 +279,7 @@ final class Witness {
         for (String path : deleted) {
             Integrity.Move m = moves.get(path);
             if (m != null && owners.containsKey(m.to())) continue;
-            Runner was = runners.stream().filter(r -> r.runs(sides.old().dir, path)).findFirst().orElse(null);
+            Runner was = Runners.owner(runners, sides.old().dir, path);
             if (was != null) gone.computeIfAbsent(was, k -> new ArrayList<>()).add(path);
         }
         for (Map.Entry<Runner, List<String>> e : gone.entrySet()) {

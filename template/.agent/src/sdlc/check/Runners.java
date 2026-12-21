@@ -392,7 +392,7 @@ public final class Runners {
 
         private Map<String, FileRun> run(Path checkout, List<String> files, List<String> beside, int timeout, String filter) {
             Map<String, FileRun> out = new LinkedHashMap<>();
-            Map<String, List<String>> groups = group(files, f -> module(checkout, f), missing, out);
+            Map<String, List<String>> groups = group(files, f -> module(checkout, f), f -> out.put(f, FileRun.failed(missing)));
             for (var entry : groups.entrySet()) {
                 String module = entry.getKey();
                 List<String> group = entry.getValue();
@@ -415,12 +415,17 @@ public final class Runners {
         }
     }
 
-    private static Map<String, List<String>> group(List<String> files, java.util.function.Function<String, String> owner, String missing,
-            Map<String, FileRun> out) {
-        Map<String, List<String>> groups = new LinkedHashMap<>();
+    // The first runner claiming a file owns it. Preserve the order of files and report unmatched files at the caller.
+    static Runner owner(List<Runner> runners, Path checkout, String path) {
+        for (Runner runner : runners) if (runner.runs(checkout, path)) return runner;
+        return null;
+    }
+
+    static <K> Map<K, List<String>> group(Iterable<String> files, java.util.function.Function<String, K> owner, java.util.function.Consumer<String> missing) {
+        Map<K, List<String>> groups = new LinkedHashMap<>();
         for (String file : files) {
-            String name = owner.apply(file);
-            if (name == null) out.put(file, FileRun.failed(missing));
+            K name = owner.apply(file);
+            if (name == null) missing.accept(file);
             else groups.computeIfAbsent(name, k -> new ArrayList<>()).add(file);
         }
         return groups;
@@ -1999,7 +2004,7 @@ public final class Runners {
         @Override
         public Map<String, FileRun> run(Path checkout, List<String> files, int timeoutSeconds) {
             Map<String, FileRun> out = new LinkedHashMap<>();
-            var byProject = group(files, f -> project(checkout, f), "no package.json with vitest above it", out);
+            var byProject = group(files, f -> project(checkout, f), f -> out.put(f, FileRun.failed("no package.json with vitest above it")));
             for (Map.Entry<String, List<String>> e : byProject.entrySet()) {
                 Path project = checkout.resolve(e.getKey());
                 Path entry = dependencies(checkout, e.getKey());

@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -111,13 +110,9 @@ final class Acceptance {
 
     private Map<Runner, List<String>> prepare(Scratch copy, List<Runner> runners) throws IOException {
         overlay(copy);
-        Map<Runner, List<String>> groups = new LinkedHashMap<>();
-        for (String file : tests.keySet()) {
-            Runner owner = runners.stream().filter(r -> r.runs(copy.dir, file)).findFirst()
-                    .orElseThrow(() -> new UsageException("No supported runner for acceptance test: " + file));
-            groups.computeIfAbsent(owner, key -> new ArrayList<>()).add(file);
-        }
-        return groups;
+        return Runners.group(tests.keySet(), f -> Runners.owner(runners, copy.dir, f), f -> {
+            throw new UsageException("No supported runner for acceptance test: " + f);
+        });
     }
 
     private ReviewPlan.Sample replay(Change change, List<Runner> runners, ReviewPlan.Requirement requirement,

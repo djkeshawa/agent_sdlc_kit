@@ -103,7 +103,7 @@ public final class Lines {
     static Place place(Path checkout, List<Runner> runners, String path) {
         String module = mainModule(checkout, path);
         if (module != null) return new Place(Sort.MEASURED, module, null, null);
-        Runner owner = runners.stream().filter(r -> r.runs(checkout, path)).findFirst().orElse(null);
+        Runner owner = Runners.owner(runners, checkout, path);
         if (owner != null) return new Place(Sort.TEST, owner.measuresLines() ? pomModule(checkout, path) : null, null, owner);
         if (runners.stream().anyMatch(r -> r.support(path)) || Integrity.testNamed(path)) return new Place(Sort.TEST, null, null, null);
         if (!CODE.matcher(path).matches()) return new Place(Sort.NOT_CODE, null, null, null);

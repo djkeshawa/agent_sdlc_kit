@@ -692,24 +692,20 @@ public final class VitestStart {
 
     // null where the check would run no test with Vitest, so nothing was started.
     static Found ask(Mandate m, Change change, List<Runner> runners, Sides sides, int timeout) {
-        Set<String> tests = new LinkedHashSet<>();
-        for (Mandate.Scenario s : m.scenarios()) tests.add(s.path());
-        for (Mandate.Truth t : m.mustStayTrue()) tests.add(t.test());
-        for (Change.File f : change.files) tests.add(f.path());
+        Set<String> tests = MandateVerdict.tests(m), changed = new LinkedHashSet<>();
+        for (Change.File f : change.files) changed.add(f.path());
+        tests.addAll(changed);
         tests.removeIf(p -> !Runners.Vitest.testFile(p));
         if (tests.isEmpty()) return null;
         Scratch pure = sides.old();
         Map<String, Map<String, List<String>>> projects = new java.util.TreeMap<>();
         for (String path : tests) {
-            Runner owner = runners.stream().filter(r -> r.runs(pure.dir, path)).findFirst().orElse(null);
-            if (!(owner instanceof Runners.Vitest)) continue;
+            if (!(Runners.owner(runners, pure.dir, path) instanceof Runners.Vitest)) continue;
             Map<String, List<String>> named = projects.computeIfAbsent(Runners.Vitest.project(pure.dir, path), k -> new java.util.TreeMap<>());
             List<String> names = environments(change.after(path), change.before(path));
             if (!names.isEmpty()) named.put(path, names);
         }
         if (projects.isEmpty()) return null;
-        Set<String> changed = new LinkedHashSet<>();
-        for (Change.File f : change.files) changed.add(f.path());
         Reading r = new Reading(pure.dir, changed);
         String unsafe = unsafe(pure.dir);
         if (unsafe != null) r.unknown.add(unsafe);

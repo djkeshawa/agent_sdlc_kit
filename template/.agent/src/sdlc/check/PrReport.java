@@ -17,7 +17,6 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -354,11 +353,7 @@ final class PrReport {
     }
 
     private static Evidence lines(Mandate m, Change change, Reports r) {
-        Set<String> tests = new LinkedHashSet<>();
-        if (r != null) {
-            for (Mandate.Scenario s : m.scenarios()) tests.add(s.path());
-            for (Mandate.Truth t : m.mustStayTrue()) tests.add(t.test());
-        }
+        Set<String> tests = r == null ? Set.of() : MandateVerdict.tests(m);
         MandateVerdict.Inspection inspection = MandateVerdict.inspect(m, change, tests);
         MandateVerdict.FromGit git = inspection.verdict();
         List<Line> lines = new ArrayList<>();

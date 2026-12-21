@@ -113,6 +113,13 @@ final class MandateVerdict {
     static final String SCENARIOS = "scenarios found, ran and passed", TRUTHS = "what must stay true passes before and after",
             WITNESS = "the change's own tests fail before it and pass after it";
 
+    static Set<String> tests(Mandate m) {
+        Set<String> tests = new LinkedHashSet<>();
+        for (Mandate.Scenario s : m.scenarios()) tests.add(s.path());
+        for (Mandate.Truth t : m.mustStayTrue()) tests.add(t.test());
+        return tests;
+    }
+
     // The changed files the mandate does not cover; its own file is not counted.
     static List<String> outside(Mandate m, Change change) {
         String own = Mandate.DIR + "/" + m.id() + ".json";
@@ -300,14 +307,7 @@ final class MandateVerdict {
 
         int own = lines.size();
         try (sides) {
-            Set<String> wanted = new LinkedHashSet<>();
-            for (Mandate.Scenario s : m.scenarios()) wanted.add(s.path());
-            for (Mandate.Truth t : m.mustStayTrue()) wanted.add(t.test());
-            Map<Runner, List<String>> owned = new LinkedHashMap<>();
-            for (String path : wanted) {
-                Runner owner = runners.stream().filter(r -> r.runs(sides.head().dir, path)).findFirst().orElse(null);
-                if (owner != null) owned.computeIfAbsent(owner, k -> new ArrayList<>()).add(path);
-            }
+            var owned = Runners.group(tests(m), f -> Runners.owner(runners, sides.head().dir, f), f -> {});
             Map<String, FileRun> after = new LinkedHashMap<>();
             for (Map.Entry<Runner, List<String>> e : owned.entrySet()) after.putAll(e.getKey().run(sides.head().dir, e.getValue(), timeout));
             Map<String, FileRun> before = new LinkedHashMap<>();
@@ -325,11 +325,10 @@ final class MandateVerdict {
             List<String> bad = new ArrayList<>(), unknown = new ArrayList<>();
             int passed = 0;
             for (Mandate.Scenario s : m.scenarios()) {
-                String shown = s.path() + (s.wholeFile() ? "" : "#" + s.name());
                 List<FileRun> ran = runs(after, w, s.path());
                 State st = outcome(ran, s.path(), s.name());
                 if (st == State.SATISFIED) passed++;
-                else (st == State.VIOLATED ? bad : unknown).add(shown + " " + why(ran, st, s.path(), s.name()));
+                else (st == State.VIOLATED ? bad : unknown).add(s + " " + why(ran, st, s.path(), s.name()));
             }
             List<String> detail = new ArrayList<>(bad);
             detail.addAll(unknown);
