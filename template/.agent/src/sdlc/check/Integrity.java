@@ -1400,7 +1400,7 @@ public final class Integrity {
         List<String> objects = new ArrayList<>();
         for (Change.File file : change.files) {
             String path = file.path();
-            if (!(isPom(path) || isPackageJson(path)) || path.startsWith(":") || path.indexOf('\uFFFD') >= 0 || change.submodules.contains(path)) continue;
+            if (!(isPom(path) || isPackageJson(path)) || !change.batchable(path)) continue;
             Change.wholeRead.accept(path);
             String before = change.base + ":" + path, after = change.head + ":" + path;
             // Only the raw diff can establish absence. A failed batch read still goes through Trusted.read.

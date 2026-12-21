@@ -252,6 +252,11 @@ public final class Change {
         return files.stream().filter(f -> statuses.contains(f.status())).map(File::path).toList();
     }
 
+    // A special pathspec, a name decoded with replacement or a submodule needs the original Git query.
+    boolean batchable(String path) {
+        return !path.startsWith(":") && path.indexOf('\uFFFD') < 0 && !submodules.contains(path);
+    }
+
     public static java.util.function.Consumer<String> wholeRead = path -> {};
 
     public String before(String path) {

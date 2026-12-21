@@ -134,7 +134,7 @@ FAULTS = {
                                    "        } catch (RuntimeException e) {\n            return false;\n        }\n    }\n\n    private static final class Folder")],
     "Q5-C07-open-no-dir-check": [(F, "                if (!now.isDirectory()) return false;\n", "")],
     "Q5-D01-oldtests-not-counted": [(SD, "        all.addAll(oldTests.values());\n", "")],
-    "Q5-D02-close-no-join": [(SD, "        for (Thread t : removing) {\n            while (t.isAlive()) {", "        for (Thread t : List.<Thread>of()) {\n            while (t.isAlive()) {")],
+    "Q5-D02-close-no-join": [(SD, "        removing.forEach(CompletableFuture::join);\n", "")],
     "Q5-D03-hold-largest-only": [(W, "        return (long) Math.ceil(REMOVAL * (Math.max(0, madeNanos) + Math.max(0, largestNanos)));",
                                   "        return (long) Math.ceil(REMOVAL * 2 * Math.max(0, largestNanos));")],
     "Q5-D04-hold-quarter": [(W, "    static final double REMOVAL = 0.5;", "    static final double REMOVAL = 0.25;")],

@@ -579,9 +579,10 @@ final class Witness {
 
     // The files as they were before the change: a file the change added is not there.
     private static void asWas(Change change, Scratch s, List<String> files) throws java.io.IOException {
-        List<String> had = new ArrayList<>(), added = change.paths("A");
+        List<String> had = new ArrayList<>();
+        Set<String> added = new java.util.HashSet<>(change.paths("A"));
         for (String f : files) {
-            if (added.contains(f)) java.nio.file.Files.deleteIfExists(s.dir.resolve(f));
+            if (added.contains(f)) s.remove(f);
             else had.add(f);
         }
         s.write(change.base, had);
@@ -762,20 +763,20 @@ final class Witness {
         Set<String> alone = new LinkedHashSet<>();
         for (String f : files) if (before.get(f) != null && before.get(f).broken()) alone.add(f);
         if (!lone || alone.size() < 2 || alone.size() > MAX_ALONE) alone.clear();
-        for (String f : alone) before.put(f, runAlone(change, runner, files, f, base, timeout));
+        for (String f : alone) before.put(f, runAlone(sides, runner, files, f, base, timeout));
         if (lone) for (String f : files) sides.baselineHint(before.get(f));
         Map<String, Set<String>> lonely = new LinkedHashMap<>();
         for (String f : alone) {
             FileRun a = after.get(f);
             if (!gave(a)) continue;
-            FileRun solo = runAlone(change, runner, files, f, head, timeout);
+            FileRun solo = runAlone(sides, runner, files, f, head, timeout);
             for (JUnitXml.Case c : a.cases()) {
                 if (out(c) == Out.PASSED && (status(solo, key(c)) != Out.PASSED || solo.retriesUnknown() != null)) lonely.computeIfAbsent(f, k -> new LinkedHashSet<>()).add(key(c));
             }
         }
         if (!alone.isEmpty()) {
-            restore(change, runner, head, files);
-            restore(change, runner, base, files);
+            restore(change.head, runner, head, files);
+            restore(change.head, runner, base, files);
         }
         seen.saw(Side.AFTER, files, after);
         seen.saw(Side.BEFORE, files, before);
@@ -836,12 +837,12 @@ final class Witness {
             if (!sensitive.isEmpty()) {
                 Map<String, FileRun> b = new LinkedHashMap<>(next.before());
                 if (!alone.isEmpty()) {
-                    restore(change, runner, base, files);
+                    restore(change.head, runner, base, files);
                     if (!together.isEmpty()) b.putAll(run(runner, base.dir, together, timeout));
                 }
                 // before the runs of a file alone, which put the other test files of the change back as the base has them
                 for (String f : sensitive) if (timedOut.containsKey(f)) b.put(f, narrowed(runner, f, now.get(f), after.get(f), timedOut.get(f), head, base, timeout, budget));
-                for (String f : sensitive) if (alone.contains(f)) b.put(f, runAlone(change, runner, files, f, base, timeout));
+                for (String f : sensitive) if (alone.contains(f)) b.put(f, runAlone(sides, runner, files, f, base, timeout));
                 seen.saw(Side.BEFORE, sensitive, b);
             }
             if (!rerunOld.isEmpty()) seen.saw(Side.OLD, rerunOld, runOld(runner, sides, rerunOld, moved, timeout));
@@ -855,7 +856,7 @@ final class Witness {
         }
         Fourth fourth = fourth(change, runner, wanted, short1, sides, runs, timeout, seen, lone);
         for (String f : files) afterRuns.put(f, seen.of(Side.AFTER, f));
-        if (!alone.isEmpty() && runs > 1 && !sensitive.isEmpty()) restore(change, runner, base, files);
+        if (!alone.isEmpty() && runs > 1 && !sensitive.isEmpty()) restore(change.head, runner, base, files);
         Set<String> blinded = new LinkedHashSet<>();
         for (String f : files) if (!ended.containsKey(f) && blind(seen, f) != null) blinded.add(f);
         named.keySet().removeAll(blinded);
@@ -1290,7 +1291,12 @@ final class Witness {
                 FileRun now = seen.of(Side.AFTER, f).get(0);
                 List<String> gone = failing.get(f).stream().filter(k -> !gave(now) || notRun(now, k)).toList();
                 if (gone.isEmpty()) continue;
-                FileRun solo = oldAlone(change, runner, files, f, mixed, timeout);
+                FileRun solo;
+                try {
+                    solo = runAlone(sides, runner, files, f, mixed, timeout);
+                } finally {
+                    restore(change.base, runner, mixed, files);
+                }
                 for (String k : gone) {
                     Out s = status(solo, k);
                     if (failed(s)) continue;
@@ -1320,25 +1326,6 @@ final class Witness {
         return new Fourth(first, broke, wavering, unclear, companions);
     }
 
-    private static FileRun oldAlone(Change change, Runner runner, List<String> files, String file, Scratch mixed, int timeout) {
-        List<String> others = files.stream().filter(x -> !x.equals(file)).toList();
-        try {
-            mixed.write(change.head, others);
-            runner.forgetBuilt(mixed.dir, files);
-            FileRun run = run(runner, mixed.dir, List.of(file), timeout).get(file);
-            return run == null ? FileRun.failed("gave no result") : run;
-        } catch (java.io.IOException e) {
-            return FileRun.failed("could not be set up alone (" + e.getMessage() + ")");
-        } finally {
-            try {
-                mixed.write(change.base, files);
-                runner.forgetBuilt(mixed.dir, files);
-            } catch (java.io.IOException e) {
-                throw new sdlc.core.UsageException("cannot prepare the checkout for a repeat run: " + e.getMessage());
-            }
-        }
-    }
-
     private static boolean failed(Out s) {
         return s == Out.FAILED || s == Out.ERRORED;
     }
@@ -1348,16 +1335,10 @@ final class Witness {
     static final String NO_TESTS = "the file ran after the change and reports no tests";
     private static final int MAX_ALONE = 8;
 
-    private static FileRun runAlone(Change change, Runner runner, List<String> files, String file, Scratch base, int timeout) {
+    private static FileRun runAlone(Sides sides, Runner runner, List<String> files, String file, Scratch scratch, int timeout) {
         try {
-            for (String other : files) {
-                if (other.equals(file)) continue;
-                if (change.before(other) == null) java.nio.file.Files.deleteIfExists(base.dir.resolve(other));
-                else base.write(change.base, List.of(other));
-            }
-            base.write(change.head, List.of(file));
-            runner.forgetBuilt(base.dir, files); // a test file that was just taken away must not stay behind as a compiled class
-            FileRun run = run(runner, base.dir, List.of(file), timeout).get(file);
+            sides.isolate(scratch, runner, files, file);
+            FileRun run = run(runner, scratch.dir, List.of(file), timeout).get(file);
             return run == null ? FileRun.failed("gave no result") : run;
         } catch (java.io.IOException e) {
             return FileRun.failed("could not be set up alone (" + e.getMessage() + ")");
@@ -1482,10 +1463,10 @@ final class Witness {
         return null;
     }
 
-    private static void restore(Change change, Runner runner, Scratch base, List<String> files) {
+    private static void restore(String tree, Runner runner, Scratch scratch, List<String> files) {
         try {
-            base.write(change.head, files);
-            runner.forgetBuilt(base.dir, files);
+            scratch.write(tree, files);
+            runner.forgetBuilt(scratch.dir, files);
         } catch (java.io.IOException e) {
             throw new sdlc.core.UsageException("cannot prepare the checkout for a repeat run: " + e.getMessage());
         }

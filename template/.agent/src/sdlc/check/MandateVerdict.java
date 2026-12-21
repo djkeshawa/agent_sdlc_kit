@@ -321,7 +321,7 @@ final class MandateVerdict {
                 List<String> all = m.mustStayTrue().stream().map(Mandate.Truth::test).distinct().toList();
                 for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
                     List<String> truths = e.getValue().stream().filter(all::contains).toList();
-                    if (!truths.isEmpty()) before.putAll(truthsBefore(change, e.getKey(), sides, all, truths, timeout, alone));
+                    if (!truths.isEmpty()) before.putAll(truthsBefore(e.getKey(), sides, all, truths, timeout, alone));
                 }
             }
 
@@ -470,7 +470,7 @@ final class MandateVerdict {
     private static final int MAX_ALONE = 8;
 
     // Run on the base with only the tests that must stay true over it; where more than one does not compile or load there, each alone.
-    private static Map<String, FileRun> truthsBefore(Change change, Runner runner, Sides sides, List<String> all, List<String> truths, int timeout, Set<String> alone) {
+    private static Map<String, FileRun> truthsBefore(Runner runner, Sides sides, List<String> all, List<String> truths, int timeout, Set<String> alone) {
         Scratch side = sides.truths(all);
         Map<String, FileRun> ran = new LinkedHashMap<>(runner.run(side.dir, truths, timeout));
         List<String> unbuilt = truths.stream().filter(t -> ran.get(t) != null && ran.get(t).broken()).toList();
@@ -482,19 +482,12 @@ final class MandateVerdict {
         }
         try {
             for (String t : unbuilt) {
-                for (String other : truths) {
-                    if (other.equals(t)) continue;
-                    if (change.before(other) == null) java.nio.file.Files.deleteIfExists(side.dir.resolve(other));
-                    else side.write(change.base, List.of(other));
-                }
-                sides.put(side, List.of(t));
-                runner.forgetBuilt(side.dir, truths);
+                sides.isolate(side, runner, truths, t);
                 FileRun one = runner.run(side.dir, List.of(t), timeout).get(t);
                 ran.put(t, one == null ? FileRun.failed("gave no result when run alone") : one);
                 alone.add(t);
             }
-            sides.put(side, truths);
-            runner.forgetBuilt(side.dir, truths);
+            sides.restoreTruths(runner, truths);
         } catch (java.io.IOException e) {
             for (String t : unbuilt) ran.put(t, FileRun.failed("could not be set up alone (" + e.getMessage() + ")"));
         }

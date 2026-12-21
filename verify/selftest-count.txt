@@ -86,4 +86,5 @@
 # 5645 not as root, so the floor is 5642.
 # Then 2 for modified UTF-8 in the constant pool, including an unused malformed text.
 # Then 1 for interleaved JVM suites and 2 for Vitest titles shared across files or states.
-5647
+# Then 1 for checking the presence of test files shared by separate runs.
+5648

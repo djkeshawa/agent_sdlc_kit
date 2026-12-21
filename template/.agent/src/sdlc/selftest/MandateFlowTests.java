@@ -318,7 +318,16 @@ final class MandateFlowTests {
         String eight = Files.readString(repo.resolve("docs/mandates/pair.json")).replace(", { \"is\": \"m9 holds\", \"test\": \"tests/many9.t\" }", "")
                 .replaceAll(", \"tests/many9.t\": \"[0-9a-f]+\"", "");
         write(repo, "docs/mandates/pair.json", eight);
-        String eightOut = verdictOf("pair");
+        commands.clear();
+        Proc.watch(commands::add);
+        String eightOut;
+        try {
+            eightOut = verdictOf("pair");
+        } finally {
+            Proc.watch(null);
+        }
+        check("mandate: the eight separate runs do not read every other test from git again to check its presence",
+                commands.stream().filter(c -> c.contains("ls-tree") && c.contains("--name-only") && c.get(c.size() - 1).startsWith("tests/many")).count() <= 8);
         check("mandate: eight of them that do not compile together are each run alone",
                 eightOut.contains("violated  what must stay true passes before and after: 0 of 8") && eightOut.contains("\"m8 holds\": tests/many8.t does not compile on the code before "
                         + "the change, as the change has it (run alone,") && !eightOut.contains("none was run alone"));
