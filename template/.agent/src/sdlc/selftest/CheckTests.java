@@ -5023,6 +5023,35 @@ final class CheckTests {
         }
     }
 
+    // If reporting fails, that failure must survive even when one of the copies cannot close.
+    private static void reportAndCloseFail() {
+        PrintStream out = System.out;
+        IllegalStateException report = new IllegalStateException("report");
+        IllegalStateException close = new IllegalStateException("close");
+        java.util.List<Path> dirs = new java.util.ArrayList<>();
+        boolean kept = false;
+        try (PrintStream failing = new PrintStream(java.io.OutputStream.nullOutputStream(), true, StandardCharsets.UTF_8) {
+            @Override public void print(String s) {
+                if ("Tests this change adds or edits".equals(s)) throw report;
+            }
+        }) {
+            System.setOut(failing);
+            Check.onClose(dir -> {
+                dirs.add(dir);
+                if (dirs.size() == 1) throw close;
+            });
+            Check.run(Map.of("selftest-runner", "true", "runs", "1", "no-lines", "true"));
+        } catch (IllegalStateException e) {
+            kept = e == report && e.getSuppressed().length == 1 && e.getSuppressed()[0] == close;
+        } finally {
+            System.setOut(out);
+            Check.onClose(null);
+            if (!dirs.isEmpty()) sdlc.util.Fs.removeTree(dirs.get(0));
+        }
+        check("check: a cleanup failure is suppressed under the original reporting failure, and every other copy is removed",
+                kept && dirs.size() > 1 && dirs.stream().noneMatch(p -> Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)));
+    }
+
     // A check that stops on an exception after the verdicts is a failure of a named test here, not the end of the self tests.
     private static String guarded(Map<String, String> options) {
         try {
@@ -5531,6 +5560,7 @@ final class CheckTests {
             }
 
             closes(r);
+            reportAndCloseFail();
 
             write(r, "svc/lines.log", "[INFO] argLine set to -javaagent:/m2/org.jacoco.agent-0.8.16-runtime.jar=destfile=@EXEC@,append=true,sessionid=@SESSION@\n"
                     + "[INFO] argLine set to -javaagent:/m2/org.jacoco.agent-0.8.16-runtime.jar=destfile=@EXEC@,append=true,sessionid=@SESSION@,excludes=demo/Calc*\n"

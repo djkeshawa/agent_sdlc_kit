@@ -126,32 +126,22 @@ public final class Check {
             return 0;
         }
         out.println("sdlc check: " + change.files.size() + " file" + (change.files.size() == 1 ? "" : "s") + " changed against " + change.baseName + " (" + sha + ")");
-        Lines.Said lines;
-        boolean failed;
-        Witness.Result w;
-        Isolation isolation;
+        Lines.Said lines = null;
+        boolean failed = false;
+        Witness.Result w = null;
+        Isolation isolation = null;
         List<Finding> findings = Integrity.scan(change);
         boolean problem = findings.stream().anyMatch(f -> f.level() == Finding.Level.PROBLEM);
         // the copies stay until the lines are measured, on the copy after the change
-        Sides sides = new Sides(change, runners, opt.containsKey("parallel"), isolate);
-        try {
+        try (Sides sides = new Sides(change, runners, opt.containsKey("parallel"), isolate)) {
             isolation = isolate ? Isolation.prepare(change, runners, sides, linked) : null;
             // pass A and pass B: every verdict exists when this returns
             w = opt.containsKey("no-run") ? null : Witness.run(change, runners, runs, timeout, sides, new Witness.Limits(problem, Long.MAX_VALUE, ""));
             failed = report(out, change, w, findings);
+            lines = w == null || opt.containsKey("no-lines") ? Lines.UNMEASURED : Lines.measure(change, runners, () -> sides.head().dir, timeout);
         } catch (RuntimeException | Error e) {
-            try {
-                sides.close();
-            } catch (RuntimeException | Error c) {
-                e.addSuppressed(c);
-            }
-            throw e;
-        }
-        // the verdicts exist: from here nothing stops the report or changes its exit code
-        lines = w == null || opt.containsKey("no-lines") ? Lines.UNMEASURED : Lines.measure(change, runners, () -> sides.head().dir, timeout);
-        try {
-            sides.close();
-        } catch (RuntimeException | Error e) {
+            // Once measurement has returned, only cleanup can have failed. Keep the verdict and its exit code.
+            if (lines == null) throw e;
             System.err.println("[sdlc] a copy of the change could not be removed (" + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage()) + ")");
         }
         if (!lines.section().isEmpty()) {
