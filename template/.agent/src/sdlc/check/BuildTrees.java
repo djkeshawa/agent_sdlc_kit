@@ -304,18 +304,6 @@ final class BuildTrees {
         return end < 0 ? text.length() : end;
     }
 
-    // The end of a one-line string that begins at i: after its closing quote, or at the end of its line where it does not close there.
-    static int stringEnd(String text, int i) {
-        char q = text.charAt(i);
-        for (int j = i + 1; j < text.length(); j++) {
-            char c = text.charAt(j);
-            if (c == '\\') j++;
-            else if (c == q) return j + 1;
-            else if (c == '\n') return j;
-        }
-        return text.length();
-    }
-
     static String folder(String path) {
         int at = path.lastIndexOf('/');
         return at < 0 ? "" : path.substring(0, at);

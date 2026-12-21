@@ -147,6 +147,8 @@ final class NamedFilesTests {
             {"a spread", "spread/vitest.config.js", "export default { test: { setupFiles: [...shared, './a.js'] } };\n", "setupFiles"},
             {"a call with no string in it", "called/vitest.config.js", "export default { test: { globalSetup: list() } };\n", "globalSetup"},
             {"a template with ${} in it", "tmpl/vitest.config.js", "export default { test: { setupFiles: [`./${name}.js`] } };\n", "setupFiles"},
+            {"a deeply nested template", "nested/vitest.config.js",
+                "export default { test: { setupFiles: [" + "`${".repeat(15000) + "name" + "}`".repeat(15000) + "] } };\n", "setupFiles"},
             {"a key in a comment", "comment/vitest.config.js", "// setupFiles: ['./src/old.js'],\nexport default {};\n", "setupFiles"},
             {"a key in a comment before an =", "comment2/vitest.config.js", "const x /* setupFiles */ = ['./a.js'];\nexport default {};\n", "setupFiles"},
             {"a key in a string of another key", "string/vitest.config.js", "export default { test: { include: ['globalSetup/**'] } };\n", "globalSetup"},

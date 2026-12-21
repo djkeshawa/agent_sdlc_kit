@@ -3,7 +3,6 @@ package sdlc.check;
 import static sdlc.check.BuildTrees.folder;
 import static sdlc.check.BuildTrees.lineEnd;
 import static sdlc.check.BuildTrees.normal;
-import static sdlc.check.BuildTrees.stringEnd;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -177,7 +176,7 @@ final class GradleBuilds {
             else if (text.startsWith("'''", i) || text.startsWith("\"\"\"", i)) {
                 int end = text.indexOf(text.substring(i, i + 3), i + 3);
                 i = end < 0 ? n : end + 3;
-            } else if (c == '\'' || c == '"') i = stringEnd(text, i);
+            } else if (c == '\'' || c == '"') i = Literals.BUILD.stringEnd(text, i);
             else if (Character.isJavaIdentifierStart(c)) {
                 int end = i;
                 while (end < n && Character.isJavaIdentifierPart(text.charAt(end))) end++;
@@ -248,7 +247,7 @@ final class GradleBuilds {
             if (i >= text.length() || text.charAt(i) != '(') return null;
             i = spaces(text, i + 1, true);
         }
-        int end = i < text.length() && (text.charAt(i) == '\'' || text.charAt(i) == '"') && !text.startsWith("'''", i) && !text.startsWith("\"\"\"", i) ? stringEnd(text, i) : -1;
+        int end = i < text.length() && (text.charAt(i) == '\'' || text.charAt(i) == '"') && !text.startsWith("'''", i) && !text.startsWith("\"\"\"", i) ? Literals.BUILD.stringEnd(text, i) : -1;
         if (end < 0 || text.charAt(end - 1) != text.charAt(i) || end - 1 == i) return null;
         String value = text.substring(i + 1, end - 1);
         if (text.charAt(i) == '"') value = ROOT.matcher(value).replaceFirst("");

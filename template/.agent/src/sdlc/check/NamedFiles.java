@@ -2,7 +2,6 @@ package sdlc.check;
 
 import static sdlc.check.BuildTrees.lineEnd;
 import static sdlc.check.BuildTrees.normal;
-import static sdlc.check.BuildTrees.stringEnd;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -578,12 +577,12 @@ final class NamedFiles {
                 if (t.startsWith("//", i)) js.mark(i, end = lineEnd(t, i), COMMENT);
                 else if (t.startsWith("/*", i)) js.mark(i, end = Pom.after(t, i + 2, "*/"), COMMENT);
                 else if (c == '\'' || c == '"' || c == '`') {
-                    end = c == '`' ? template(t, i) : stringEnd(t, i);
+                    end = Literals.BUILD.stringEnd(t, i);
                     js.mark(i, end, STRING);
                     String v = t.substring(i + 1, end > i + 1 && t.charAt(end - 1) == c ? end - 1 : end);
                     boolean dynamic = v.contains("\\") || c == '`' && v.contains("${");
                     js.strings.put(i, new Str(i, end, dynamic ? null : v));
-                } else if (c == '/' && js.regexAt(i) && (end = regexEnd(t, i)) > 0) js.mark(i, end, REGEX);
+                } else if (c == '/' && js.regexAt(i) && (end = Literals.BUILD.regexEnd(t, i)) > 0) js.mark(i, end, REGEX);
                 else end = i + 1;
                 i = end;
             }
@@ -793,45 +792,6 @@ final class NamedFiles {
             int k = j;
             while (k >= 0 && Character.isJavaIdentifierPart(text.charAt(k))) k--;
             return BEFORE_REGEX.contains(text.substring(k + 1, j + 1));
-        }
-
-        // The end of a regular expression that starts at i, past its flags; -1 where it does not end on its line.
-        private static int regexEnd(String t, int i) {
-            boolean set = false;
-            for (int j = i + 1; j < t.length(); j++) {
-                char c = t.charAt(j);
-                if (c == '\n') return -1;
-                if (c == '\\') j++;
-                else if (c == '[') set = true;
-                else if (c == ']') set = false;
-                else if (c == '/' && !set) {
-                    int k = j + 1;
-                    while (k < t.length() && Character.isLetter(t.charAt(k))) k++;
-                    return k;
-                }
-            }
-            return -1;
-        }
-
-        // The end of a template that starts at i.
-        private static int template(String t, int i) {
-            for (int j = i + 1; j < t.length(); j++) {
-                char c = t.charAt(j);
-                if (c == '\\') j++;
-                else if (c == '`') return j + 1;
-                else if (t.startsWith("${", j)) {
-                    int depth = 1;
-                    for (j += 2; j < t.length() && depth > 0; j++) {
-                        char d = t.charAt(j);
-                        if (d == '{') depth++;
-                        else if (d == '}') depth--;
-                        else if (d == '\'' || d == '"') j = stringEnd(t, j) - 1;
-                        else if (d == '`') j = template(t, j) - 1;
-                    }
-                    j--;
-                }
-            }
-            return t.length();
         }
     }
 }

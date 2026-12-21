@@ -592,7 +592,7 @@ public final class Integrity {
             char next = i + 1 < n ? s.charAt(i + 1) : '\0';
             if (c == '/' && next == '/' || c == '#' && !Character.isJavaIdentifierStart(next)) break;
             if (c == '/' && next == '*') {
-                int end = indexOf(s, "*/", i + 2);
+                int end = Literals.indexOf(s, "*/", i + 2);
                 if (end < 0) break;
                 i = end + 2;
                 state = AT_STATEMENT | AT_DECLARATION;
@@ -600,9 +600,9 @@ public final class Integrity {
             }
             out[i] = (byte) (depth == 0 && !lost ? state | OUTSIDE : OUTSIDE);
             int regex = c == '/' && !unclosed ? regexEnd(s, i) : -1;
-            if (c == '/' && regex == UNCLOSED) unclosed = true;
+            if (c == '/' && regex == Literals.UNCLOSED) unclosed = true;
             if (c == '"' || c == '\'' || c == '`' || regex > 0) {
-                i = regex > 0 ? regex : literalEnd(s, i);
+                i = regex > 0 ? regex : Literals.TEST.stringEnd(s, i);
                 state = 0;
             } else if (c == '(' || c == '[') {
                 depth++;
@@ -651,23 +651,13 @@ public final class Integrity {
         return out;
     }
 
-    private static final int UNCLOSED = -2;
-
     private static int regexEnd(CharSequence s, int at) {
         int n = s.length(), p = at - 1;
         while (p >= 0 && blank(s.charAt(p))) p--;
         boolean value = p < 0 || "(,=:[!&|?{};".indexOf(s.charAt(p)) >= 0;
         if (!value && p >= 5 && s.subSequence(p - 5, p + 1).toString().equals("return") && (p < 6 || !word(s.charAt(p - 6)))) value = true;
         if (!value || at + 1 >= n || s.charAt(at + 1) == '/' || s.charAt(at + 1) == '*') return -1;
-        boolean inClass = false;
-        for (int i = at + 1; i < n; i++) {
-            char c = s.charAt(i);
-            if (c == '\\') i++;
-            else if (c == '[') inClass = true;
-            else if (c == ']') inClass = false;
-            else if (c == '/' && !inClass) return i + 1;
-        }
-        return UNCLOSED;
+        return Literals.TEST.regexEnd(s, at);
     }
 
     private static boolean valueBrace(CharSequence s, int at) {
@@ -680,49 +670,6 @@ public final class Integrity {
         int w = p;
         while (w >= 0 && word(s.charAt(w))) w--;
         return p - w == 6 && s.subSequence(w + 1, p + 1).toString().equals("return");
-    }
-
-    private static int literalEnd(CharSequence s, int at) {
-        int n = s.length();
-        char q = s.charAt(at);
-        if (q != '`' && at + 2 < n && s.charAt(at + 1) == q && s.charAt(at + 2) == q) {
-            int end = indexOf(s, String.valueOf(q).repeat(3), at + 3);
-            return end < 0 ? n : end + 3;
-        }
-        int i = at + 1;
-        while (i < n) {
-            char c = s.charAt(i);
-            if (c == '\\') i += 2;
-            else if (c == q) return i + 1;
-            else if (q == '`' && c == '$' && i + 1 < n && s.charAt(i + 1) == '{') i = templateCodeEnd(s, i + 2);
-            else i++;
-        }
-        return n;
-    }
-
-    private static int templateCodeEnd(CharSequence s, int at) {
-        int n = s.length(), braces = 1, i = at;
-        while (i < n) {
-            char c = s.charAt(i);
-            if (c == '"' || c == '\'' || c == '`') {
-                i = literalEnd(s, i);
-                continue;
-            }
-            if (c == '{') braces++;
-            else if (c == '}' && --braces == 0) return i + 1;
-            i++;
-        }
-        return n;
-    }
-
-    private static int indexOf(CharSequence s, String text, int from) {
-        int n = s.length(), m = text.length();
-        outer:
-        for (int i = Math.max(0, from); i + m <= n; i++) {
-            for (int k = 0; k < m; k++) if (s.charAt(i + k) != text.charAt(k)) continue outer;
-            return i;
-        }
-        return -1;
     }
 
     private static int annotationEnd(CharSequence s, int at, Budget budget) {
