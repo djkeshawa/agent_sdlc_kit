@@ -9,7 +9,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -170,12 +169,10 @@ public final class Upgrade {
     static List<String> owned(Path root) throws IOException {
         List<String> out = new ArrayList<>();
         if (!Files.isDirectory(root)) return out;
-        try (Stream<Path> s = Files.walk(root)) {
-            for (Path p : s.filter(Files::isRegularFile).sorted().toList()) {
-                String rel = Fs.relative(root, p);
-                if (rel.startsWith(".agent/.build/") || rel.startsWith(".git/")) continue;
-                if (Glob.any(OWNED, rel)) out.add(rel);
-            }
+        var owned = Glob.matching(OWNED);
+        for (Path p : Fs.sortedFiles(root)) {
+            String rel = Fs.relative(root, p);
+            if (!rel.startsWith(".agent/.build/") && !rel.startsWith(".git/") && owned.test(rel)) out.add(rel);
         }
         return out;
     }

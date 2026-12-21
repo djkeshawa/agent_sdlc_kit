@@ -249,10 +249,7 @@ public final class AgentTools {
     static List<Path> list(Path dir, String suffix) throws IOException {
         Links.none(dir);
         if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return List.of();
-        List<Path> out;
-        try (Stream<Path> s = Files.list(dir)) {
-            out = s.toList();
-        }
+        List<Path> out = sdlc.util.Fs.children(dir);
         for (Path f : out) oddName(f);
         out = out.stream().filter(p -> sdlc.util.Fs.name(p).endsWith(suffix)).sorted().toList();
         for (Path f : out) {

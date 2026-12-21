@@ -38,12 +38,9 @@ public final class Setup {
         if (!Proc.run(Ctx.root, "git", "rev-parse", "--git-dir").ok()) throw new UsageException(Ctx.root + " is not a git repository");
         // setup writes these and makes the hooks runnable: not through a link
         for (String f : List.of(".gitignore", ".gitattributes", ".agent/local.env", ".agent/local.env.example", ".agent/bin/sdlc")) Links.target(Ctx.root.resolve(f));
-        Links.none(Ctx.root.resolve(".githooks"));
-        if (Files.isDirectory(Ctx.root.resolve(".githooks"))) {
-            try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
-                for (Path h : hooks.toList()) Links.none(h);
-            }
-        }
+        Path hooks = Ctx.root.resolve(".githooks");
+        Links.none(hooks);
+        if (Files.isDirectory(hooks)) for (Path h : sdlc.util.Fs.children(hooks)) Links.none(h);
         Proc.run(Ctx.root, "git", "config", "core.hooksPath", ".githooks");
         System.out.println("- git hooks: core.hooksPath = .githooks");
         addLines(Ctx.root.resolve(".gitignore"), List.of("# agent SDLC kit (local only)", ".sdlc/", ".agent/local.env", ".agent/.build/"));
@@ -56,9 +53,7 @@ public final class Setup {
         }
         ownerOnly(env);
         if (!Ctx.WINDOWS) {
-            try (Stream<Path> hooks = Files.list(Ctx.root.resolve(".githooks"))) {
-                for (Path h : hooks.toList()) h.toFile().setExecutable(true);
-            }
+            for (Path h : sdlc.util.Fs.children(hooks)) h.toFile().setExecutable(true);
             Ctx.root.resolve(".agent/bin/sdlc").toFile().setExecutable(true);
         }
         Files.createDirectories(Ctx.work());

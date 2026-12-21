@@ -119,17 +119,15 @@ public final class Eval {
         }
         if (runs.isEmpty()) throw new UsageException("no answers in " + Ctx.rel(answers()) + "/<run>/<KEY>.yml");
         List<CaseScore> cases = new ArrayList<>();
-        try (Stream<Path> s = Files.list(truthDir)) {
-            for (Path f : s.filter(p -> p.toString().endsWith(".yml")).sorted().toList()) {
-                String key = sdlc.util.Fs.name(f).replaceFirst("\\.yml$", "");
-                Set<String> truth = components(Files.readString(f));
-                List<Set<String>> answers = new ArrayList<>();
-                for (String run : runs) {
-                    Path a = answer(run, key);
-                    answers.add(a == null ? Set.of() : components(Files.readString(a)));
-                }
-                cases.add(score(key, truth, answers));
+        for (Path f : sdlc.util.Fs.sortedChildren(truthDir, p -> p.toString().endsWith(".yml"))) {
+            String key = sdlc.util.Fs.name(f).replaceFirst("\\.yml$", "");
+            Set<String> truth = components(Files.readString(f));
+            List<Set<String>> answers = new ArrayList<>();
+            for (String run : runs) {
+                Path a = answer(run, key);
+                answers.add(a == null ? Set.of() : components(Files.readString(a)));
             }
+            cases.add(score(key, truth, answers));
         }
         double p = cases.stream().mapToDouble(CaseScore::precision).average().orElse(0);
         double rc = cases.stream().mapToDouble(CaseScore::recall).average().orElse(0);

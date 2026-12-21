@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
@@ -173,12 +172,8 @@ public final class MandateCli {
     static int list(Path root, PrintStream to) throws IOException {
         PrintStream out = sdlc.util.SafeOut.stream(to);
         Path dir = root.resolve(Mandate.DIR);
-        List<Path> files = new ArrayList<>();
-        if (Files.isDirectory(dir)) {
-            try (Stream<Path> s = Files.list(dir)) {
-                files = s.filter(p -> sdlc.util.Fs.name(p).endsWith(".json") && Files.isRegularFile(p)).sorted().toList();
-            }
-        }
+        List<Path> files = Files.isDirectory(dir)
+                ? sdlc.util.Fs.sortedChildren(dir, p -> sdlc.util.Fs.name(p).endsWith(".json") && Files.isRegularFile(p)) : List.of();
         if (files.isEmpty()) {
             out.println("No mandates in " + Mandate.DIR + "/.");
             return 0;

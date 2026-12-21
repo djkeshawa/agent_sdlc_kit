@@ -19,7 +19,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.core.Store;
@@ -148,8 +147,8 @@ public final class CatalogScan {
         List<Edge> out = new ArrayList<>();
         Path dir = Catalog.dir().resolve("edges");
         if (!Files.isDirectory(dir)) return out;
-        try (Stream<Path> s = Files.list(dir)) {
-            for (Path f : s.filter(p -> p.toString().endsWith(".json")).sorted().toList()) {
+        try {
+            for (Path f : Fs.sortedChildren(dir, p -> p.toString().endsWith(".json"))) {
                 Map<String, Object> doc = Store.read(f);
                 String comp = Work.str(doc.get("component"));
                 for (Object o : Json.list(doc.get("edges"))) {

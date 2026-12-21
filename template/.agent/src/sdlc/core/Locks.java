@@ -91,8 +91,8 @@ public final class Locks {
         }
         List<Path> files;
         StringBuilder sig = new StringBuilder(root.toString());
-        try (Stream<Path> s = Files.list(dir)) {
-            files = s.filter(p -> p.toString().endsWith(".json")).sorted().toList();
+        try {
+            files = sdlc.util.Fs.sortedChildren(dir, p -> p.toString().endsWith(".json"));
             for (Path f : files) {
                 BasicFileAttributes a = Files.readAttributes(f, BasicFileAttributes.class);
                 sig.append('|').append(f.getFileName()).append(':').append(a.lastModifiedTime().to(TimeUnit.NANOSECONDS)).append(':').append(a.size());

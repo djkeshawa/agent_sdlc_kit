@@ -299,8 +299,8 @@ public final class Tasks {
         String cur = Work.currentStory();
         if (!cur.isEmpty() && Work.tasks(Work.state(cur)).containsKey(taskKey)) return cur;
         if (taskKey.contains("/")) return taskKey.substring(0, taskKey.indexOf('/'));
-        try (var dirs = java.nio.file.Files.list(Ctx.work())) {
-            for (java.nio.file.Path d : dirs.toList()) {
+        try {
+            for (var d : sdlc.util.Fs.children(Ctx.work())) {
                 if (java.nio.file.Files.exists(d.resolve("state.json")) && Work.tasks(Work.state(sdlc.util.Fs.name(d))).containsKey(taskKey)) return sdlc.util.Fs.name(d);
             }
         } catch (java.io.IOException | RuntimeException ignored) {

@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
 
 import sdlc.core.Ctx;
 import sdlc.core.Store;
@@ -46,8 +45,8 @@ public final class Catalog {
         if (Files.isRegularFile(file())) c.add(read(file()), "", true, Ctx.root);
         Path repos = dir().resolve("repos");
         if (Files.isDirectory(repos)) {
-            try (Stream<Path> s = Files.list(repos)) {
-                for (Path f : s.filter(p -> p.toString().endsWith(".yaml")).sorted().toList()) {
+            try {
+                for (Path f : Fs.sortedChildren(repos, p -> p.toString().endsWith(".yaml"))) {
                     String repo = Work.str(Store.read(f.resolveSibling(f.getFileName() + ".json")).get("repo"));
                     c.add(read(f), repo, false, dir().resolve("apis"));
                 }

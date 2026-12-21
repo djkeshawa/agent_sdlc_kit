@@ -866,21 +866,20 @@ public final class VitestStart {
             if (made.size() >= maxViews) return "it needs more than " + maxViews + " folders of node_modules";
             Files.createDirectory(at);
             made.add(at);
-            List<Path> entries;
-            try (java.util.stream.Stream<Path> s = Files.list(work)) {
-                entries = s.toList();
-            }
-            for (Path e : entries) {
+            for (Path e : sdlc.util.Fs.children(work)) {
                 String name = String.valueOf(e.getFileName());
                 if (name.startsWith(".") && !name.equals(".pnpm") && !name.equals(".bin")) continue;
-                String no = null;
+                Path to = at.resolve(name);
                 if (name.startsWith("@") && Files.isDirectory(e, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                    Files.createDirectory(at.resolve(name));
-                    try (java.util.stream.Stream<Path> s = Files.list(e)) {
-                        for (Path p : s.toList()) if (no == null) no = entry(p, at.resolve(name).resolve(String.valueOf(p.getFileName())));
+                    Files.createDirectory(to);
+                    for (Path p : sdlc.util.Fs.children(e)) {
+                        String no = entry(p, to.resolve(String.valueOf(p.getFileName())));
+                        if (no != null) return no;
                     }
-                } else no = entry(e, at.resolve(name));
-                if (no != null) return no;
+                } else {
+                    String no = entry(e, to);
+                    if (no != null) return no;
+                }
             }
             return null;
         }

@@ -326,8 +326,8 @@ public final class Runners {
     private static boolean clear(Path checkout, Path reports) {
         if (!inside(checkout, reports)) return false;
         if (!Files.exists(reports, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true;
-        try (Stream<Path> s = Files.list(reports)) {
-            for (Path r : s.toList()) {
+        try {
+            for (Path r : sdlc.util.Fs.children(reports)) {
                 if (Files.isDirectory(r, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
                 Files.delete(r); // a link is removed, never followed
             }
@@ -343,11 +343,10 @@ public final class Runners {
     private static int readReports(Path reports, List<Case> cases) throws IOException {
         if (!Files.isDirectory(reports)) return 0;
         JUnitXml reader = new JUnitXml();
-        try (Stream<Path> s = Files.list(reports)) {
-            List<Path> files = s.filter(x -> TEST_REPORT.matcher(sdlc.util.Fs.name(x)).matches() && Files.isRegularFile(x, java.nio.file.LinkOption.NOFOLLOW_LINKS)).sorted().toList();
-            for (Path file : files) cases.addAll(reader.report(file));
-            return files.size();
-        }
+        List<Path> files = sdlc.util.Fs.sortedChildren(reports, x -> TEST_REPORT.matcher(sdlc.util.Fs.name(x)).matches()
+                && Files.isRegularFile(x, java.nio.file.LinkOption.NOFOLLOW_LINKS));
+        for (Path file : files) cases.addAll(reader.report(file));
+        return files.size();
     }
 
     private static final Predicate<String> UNSAFE = Pattern.compile("[\\p{L}\\p{N}_$.][\\p{L}\\p{N}_$./-]*").asMatchPredicate().negate();

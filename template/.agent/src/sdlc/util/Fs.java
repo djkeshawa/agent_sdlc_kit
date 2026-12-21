@@ -7,7 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-/** A name and parent without a null, including for roots and single-component relative paths. */
+/** Shared file operations. Name and parent are non-null even for roots and single-component relative paths. */
 public final class Fs {
     private Fs() {}
 
@@ -109,9 +109,28 @@ public final class Fs {
     private static final List<java.nio.file.attribute.PosixFilePermission> OWNER = List.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
             java.nio.file.attribute.PosixFilePermission.OWNER_WRITE, java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE);
 
+    public static List<Path> children(Path dir) throws IOException {
+        try (var paths = Files.list(dir)) {
+            return paths.toList();
+        }
+    }
+
+    public static List<Path> sortedChildren(Path dir, java.util.function.Predicate<Path> keep) throws IOException {
+        try (var paths = Files.list(dir)) {
+            return paths.filter(keep).sorted().toList();
+        }
+    }
+
+    // As with Files.walk followed by isRegularFile, include file links without descending into directory links.
+    public static List<Path> sortedFiles(Path root) throws IOException {
+        try (var paths = Files.find(root, Integer.MAX_VALUE, (p, a) -> a.isRegularFile() || a.isSymbolicLink() && Files.isRegularFile(p))) {
+            return paths.sorted().toList();
+        }
+    }
+
     private static List<Path> list(Path dir) {
-        try (java.util.stream.Stream<Path> s = Files.list(dir)) {
-            return s.toList();
+        try {
+            return children(dir);
         } catch (IOException | RuntimeException e) {
             return null;
         }

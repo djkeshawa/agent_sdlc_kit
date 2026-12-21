@@ -56,11 +56,9 @@ final class Standalone implements Runner {
     }
 
     private static boolean standalone(Path checkout) {
-        try (var paths = Files.walk(checkout)) {
-            return paths.skip(1).noneMatch(p -> {
-                Path name = p.getFileName();
-                return name == null || Files.isSymbolicLink(p) || BUILD.matcher(name.toString()).matches();
-            });
+        try (var blocked = Files.find(checkout, Integer.MAX_VALUE, (p, attrs) -> !p.equals(checkout)
+                && (attrs.isSymbolicLink() || p.getFileName() == null || BUILD.matcher(p.getFileName().toString()).matches()))) {
+            return blocked.findFirst().isEmpty();
         } catch (IOException | java.io.UncheckedIOException e) {
             return false;
         }
