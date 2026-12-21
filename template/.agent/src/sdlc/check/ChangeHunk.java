@@ -1,6 +1,5 @@
 package sdlc.check;
 
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -13,6 +12,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.util.Digests;
+import sdlc.util.GitQuote;
 
 // One part of a change, picked by a rule that reads none of the verdict. Every added or removed line gets a ticket, SHA-256 of its path, its sign,
 // its text and how many lines of the same path, sign and text came before it in that file; the line with the smallest ticket is picked, and the
@@ -195,10 +195,7 @@ public final class ChangeHunk {
 
     // The path of "diff --git a/P b/P": with --no-renames both sides name one path, so a path with spaces splits at its middle.
     private static String header(String rest) {
-        if (rest.startsWith("\"")) {
-            int end = quoted(rest);
-            return strip(unquote(rest.substring(0, end)));
-        }
+        if (rest.startsWith("\"")) return strip(GitQuote.hunkPath(rest));
         int n = rest.length();
         if (n % 2 != 0) {
             String a = rest.substring(0, n / 2), b = rest.substring(n / 2 + 1);
@@ -208,52 +205,12 @@ public final class ChangeHunk {
     }
 
     private static String side(String name) {
-        String p = name.startsWith("\"") ? unquote(name.substring(0, quoted(name))) : name;
-        int tab = name.startsWith("\"") ? -1 : p.indexOf('\t');
-        return strip(tab < 0 ? p : p.substring(0, tab));
+        if (name.startsWith("\"")) return strip(GitQuote.hunkPath(name));
+        int tab = name.indexOf('\t');
+        return strip(tab < 0 ? name : name.substring(0, tab));
     }
 
     private static String strip(String p) {
         return p.length() > 2 && p.charAt(1) == '/' ? p.substring(2) : p;
-    }
-
-    // The end of a name git put in double quotes, after its closing quote.
-    private static int quoted(String s) {
-        for (int i = 1; i < s.length(); i++) {
-            if (s.charAt(i) == '\\') i++;
-            else if (s.charAt(i) == '"') return i + 1;
-        }
-        return s.length();
-    }
-
-    // A name as git quotes it: C escapes, and octal for the bytes of a character that is not ASCII.
-    private static String unquote(String q) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        int end = q.length() > 1 && q.endsWith("\"") ? q.length() - 1 : q.length();
-        for (int i = 1; i < end; i++) {
-            if (q.charAt(i) == '\\' && i + 3 < end && octal(q, i + 1)) {
-                out.write(Integer.parseInt(q.substring(i + 1, i + 4), 8) & 0xff);
-                i += 3;
-                continue;
-            }
-            if (q.charAt(i) == '\\' && i + 1 < end) {
-                int e = "abtnvfr".indexOf(q.charAt(++i));
-                if (e >= 0) {
-                    out.write(new byte[] {7, 8, 9, 10, 11, 12, 13}[e]);
-                    continue;
-                }
-            }
-            int c = q.codePointAt(i);
-            byte[] b = new String(Character.toChars(c)).getBytes(StandardCharsets.UTF_8);
-            out.write(b, 0, b.length);
-            i += Character.charCount(c) - 1;
-        }
-        return out.toString(StandardCharsets.UTF_8);
-    }
-
-    private static boolean octal(String s, int at) {
-        if (at + 3 > s.length()) return false;
-        for (int i = at; i < at + 3; i++) if (s.charAt(i) < '0' || s.charAt(i) > '7') return false;
-        return true;
     }
 }

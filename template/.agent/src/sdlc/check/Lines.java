@@ -586,32 +586,25 @@ public final class Lines {
         else ranges.add(new int[] {(int) nr, (int) nr});
     }
 
+    // Coverage patches read literal UTF-16 units individually and reject malformed three-digit octal escapes.
     private static String unquote(String name) {
         if (name.length() < 2 || !name.startsWith("\"") || !name.endsWith("\"")) return name;
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        String s = name.substring(1, name.length() - 1);
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c != '\\' || i + 1 == s.length()) {
-                out.writeBytes(String.valueOf(c).getBytes(StandardCharsets.UTF_8));
-                continue;
+        int end = name.length() - 1;
+        var out = new java.io.ByteArrayOutputStream(end);
+        for (int i = 1; i < end; i++) {
+            char c = name.charAt(i);
+            if (c >= 128) out.writeBytes(String.valueOf(c).getBytes(StandardCharsets.UTF_8));
+            else if (c != '\\' || i + 1 == end) out.write(c);
+            else {
+                char e = name.charAt(++i);
+                if (e >= '0' && e <= '3' && i + 2 < end) {
+                    out.write(Integer.parseInt(name.substring(i, i + 3), 8));
+                    i += 2;
+                } else {
+                    int simple = "abtnvfr".indexOf(e);
+                    out.write(simple < 0 ? e : 7 + simple);
+                }
             }
-            char e = s.charAt(++i);
-            if (e >= '0' && e <= '3' && i + 2 < s.length()) {
-                out.write(Integer.parseInt(s.substring(i, i + 3), 8));
-                i += 2;
-                continue;
-            }
-            out.write(switch (e) {
-                case 'a' -> 7;
-                case 'b' -> 8;
-                case 't' -> '\t';
-                case 'n' -> '\n';
-                case 'v' -> 11;
-                case 'f' -> 12;
-                case 'r' -> '\r';
-                default -> e;
-            });
         }
         return out.toString(StandardCharsets.UTF_8);
     }

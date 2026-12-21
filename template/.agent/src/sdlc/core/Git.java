@@ -244,23 +244,20 @@ public final class Git {
         return lines.computeIfAbsent(name, k -> new ArrayList<>());
     }
 
+    // core.quotePath=false: this line reader only unescapes tab, newline, return and literal characters.
     private static String unquote(String name) {
-        if (name.length() < 2 || !name.startsWith("\"") || !name.endsWith("\"")) return name;
-        StringBuilder out = new StringBuilder();
-        String s = name.substring(1, name.length() - 1);
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c != '\\' || i + 1 == s.length()) {
-                out.append(c);
-                continue;
-            }
-            char n = s.charAt(++i);
-            out.append(switch (n) {
+        int end = name.length() - 1;
+        if (end < 1 || !name.startsWith("\"") || !name.endsWith("\"")) return name;
+        StringBuilder out = new StringBuilder(end);
+        for (int i = 1; i < end; i++) {
+            char c = name.charAt(i);
+            if (c == '\\' && i + 1 < end) c = switch (name.charAt(++i)) {
                 case 't' -> '\t';
                 case 'n' -> '\n';
                 case 'r' -> '\r';
-                default -> n;
-            });
+                default -> name.charAt(i);
+            };
+            out.append(c);
         }
         return out.toString();
     }
