@@ -38,6 +38,7 @@ import sdlc.core.Trusted;
 import sdlc.core.UsageException;
 import sdlc.mandate.Mandate;
 import sdlc.util.Digests;
+import sdlc.util.Fs;
 import sdlc.util.Proc;
 import sdlc.util.SafeOut;
 
@@ -446,21 +447,22 @@ final class PrReport {
             Set<String> scripts = new java.util.HashSet<>();
             for (String path : tests) {
                 if (JVM.matcher(path).matches()) owners.computeIfAbsent(simple(path), k -> new ArrayList<>());
-                else if (head.modes.containsKey(path)) scripts.add(fileName(path));
+                else if (head.modes.containsKey(path)) scripts.add(Fs.fileName(path));
             }
             if (!scripts.isEmpty()) for (JUnitXml.Case c : reports.cases()) {
                 String suite = c.suite().replace('\\', '/');
-                if (scripts.contains(fileName(suite))) paths.computeIfAbsent(suite, k -> new ArrayList<>()).add(c);
+                if (scripts.contains(Fs.fileName(suite))) paths.computeIfAbsent(suite, k -> new ArrayList<>()).add(c);
             }
             // Only project-relative matches need a tree scan. A single test can count its matches directly.
             if (tests.size() > 1 && !paths.isEmpty()) for (String path : tests) {
-                if (scripts.contains(fileName(path)) && head.modes.containsKey(path) && !paths.containsKey(path) && !suffixes(path).isEmpty())
-                    files.computeIfAbsent(fileName(path), k -> new ArrayList<>());
+                String name = Fs.fileName(path);
+                if (scripts.contains(name) && head.modes.containsKey(path) && !paths.containsKey(path) && !suffixes(path).isEmpty())
+                    files.computeIfAbsent(name, k -> new ArrayList<>());
             }
             List<String> objects = new ArrayList<>();
             if (!owners.isEmpty() || !files.isEmpty()) head.modes.forEach((path, mode) -> {
                 if (mode.equals("040000")) return;
-                List<String> candidates = files.isEmpty() ? null : files.get(fileName(path));
+                List<String> candidates = files.isEmpty() ? null : files.get(Fs.fileName(path));
                 if (candidates != null) candidates.add(path);
                 if (owners.isEmpty() || !JVM.matcher(path).matches()) return;
                 List<String> group = owners.get(simple(path));
@@ -492,7 +494,7 @@ final class PrReport {
                     Set<String> suites = suffixes(path);
                     for (String suite : suites) {
                         String suffix = "/" + suite;
-                        var candidates = files.isEmpty() ? head.modes.keySet() : files.get(fileName(path));
+                        var candidates = files.isEmpty() ? head.modes.keySet() : files.get(Fs.fileName(path));
                         long count = candidates.stream().filter(f -> f.equals(suite) || f.endsWith(suffix)).filter(f -> !head.modes.get(f).equals("040000")).count();
                         if (count > 1) return FileRun.failed("is reported as " + code(suite) + " only, a name that " + count
                                 + " files of the pull request end with: whose result it is cannot be told");
@@ -549,12 +551,8 @@ final class PrReport {
         }
     }
 
-    private static String fileName(String path) {
-        return path.substring(path.lastIndexOf('/') + 1);
-    }
-
     private static String simple(String path) {
-        String file = fileName(path);
+        String file = Fs.fileName(path);
         return file.substring(0, file.lastIndexOf('.'));
     }
 
@@ -573,7 +571,7 @@ final class PrReport {
             at = at == null ? part : at.resolve(part);
             if (inside) {
                 if (part.toString().equals("..")) return "goes up with .. inside the checkout";
-                if (Files.isSymbolicLink(at)) return "passes through " + code(root.relativize(at.toAbsolutePath().normalize()).toString().replace('\\', '/'))
+                if (Files.isSymbolicLink(at)) return "passes through " + code(Fs.relative(root, at.toAbsolutePath().normalize()))
                         + ", a link inside the checkout";
             } else {
                 try {
@@ -614,8 +612,8 @@ final class PrReport {
                         problem.accept("more than " + MAX_ENTRIES + " entries in the folder: the rest were not looked at");
                         return FileVisitResult.TERMINATE;
                     }
-                    if (a.isSymbolicLink()) problem.accept(code(rel(root, f)) + ": a link, not followed");
-                    else if (a.isDirectory()) problem.accept(code(rel(root, f)) + ": deeper than " + MAX_DEPTH + " folders, not read");
+                    if (a.isSymbolicLink()) problem.accept(code(Fs.relative(root, f)) + ": a link, not followed");
+                    else if (a.isDirectory()) problem.accept(code(Fs.relative(root, f)) + ": deeper than " + MAX_DEPTH + " folders, not read");
                     else if (a.isRegularFile() && String.valueOf(f.getFileName()).toLowerCase(Locale.ROOT).endsWith(".xml")) {
                         found.add(new File(f, a.size()));
                     }
@@ -624,7 +622,7 @@ final class PrReport {
 
                 @Override
                 public FileVisitResult visitFileFailed(Path f, IOException e) {
-                    problem.accept(code(rel(root, f)) + ": could not be read (" + code(String.valueOf(e.getMessage())) + ")");
+                    problem.accept(code(Fs.relative(root, f)) + ": could not be read (" + code(String.valueOf(e.getMessage())) + ")");
                     return FileVisitResult.CONTINUE;
                 }
             });
@@ -638,7 +636,7 @@ final class PrReport {
         JUnitXml reader = new JUnitXml();
         ReportBytes bytes = new ReportBytes();
         for (File file : found.subList(0, Math.min(found.size(), maxFiles))) {
-            String rel = rel(root, file.path());
+            String rel = Fs.relative(root, file.path());
             long left = maxTotalBytes - bytes.total;
             long length = sizeHints ? file.size() : 0;
             if (left >= 0 && length <= maxFileBytes) try (InputStream in = Files.newInputStream(file.path(), LinkOption.NOFOLLOW_LINKS)) {
@@ -690,10 +688,6 @@ final class PrReport {
         return bytes >= 1L << 20 ? (bytes >> 20) + " MB" : bytes + " bytes";
     }
 
-    private static String rel(Path root, Path f) {
-        return root.relativize(f).toString().replace('\\', '/');
-    }
-
     // The changed files that give the label, under the reason said for them. First the files that decide how this report is made or what it checks
     // against: the workflows and local actions, a Jenkinsfile, the rules, the mandates. Then the tool in the checkout. Then any other submodule entry
     // the change adds, moves, removes or turns into or out of a file: what it holds is in another repository, which this report does not read.
@@ -701,7 +695,7 @@ final class PrReport {
         List<String> steering = new ArrayList<>(), tool = new ArrayList<>(), submodules = new ArrayList<>();
         for (Change.File f : change.files) {
             String p = f.path().toLowerCase(Locale.ROOT);
-            String file = p.substring(p.lastIndexOf('/') + 1);
+            String file = Fs.fileName(p);
             if (p.startsWith(".github/workflows/") || p.startsWith(".github/actions/") || file.startsWith("jenkinsfile") || p.equals(".agent/sdlc.yml")
                     || p.equals(".agent/org.yml") || p.startsWith(Mandate.DIR + "/")) steering.add(f.path());
             else if (tool(p)) tool.add(f.path());

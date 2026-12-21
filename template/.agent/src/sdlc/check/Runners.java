@@ -296,7 +296,7 @@ public final class Runners {
     private static final String JVM_ROOT = "src/test/java/";
 
     private static boolean jvmTest(String path) {
-        return path.contains(JVM_ROOT) && JVM_TEST_CLASS.matcher(path.substring(path.lastIndexOf('/') + 1)).matches();
+        return path.contains(JVM_ROOT) && JVM_TEST_CLASS.matcher(sdlc.util.Fs.fileName(path)).matches();
     }
 
     private static String jvmClass(String path) {
@@ -644,7 +644,7 @@ public final class Runners {
             for (Path dir = checkout.resolve(module); dir != null && dir.startsWith(checkout); dir = dir.getParent()) {
                 Path mvn = dir.resolve(".mvn");
                 if (!Files.exists(mvn, NOFOLLOW)) continue;
-                String at = oneLine(checkout.relativize(mvn).toString().replace('\\', '/'));
+                String at = oneLine(sdlc.util.Fs.relative(checkout, mvn));
                 if (Files.exists(mvn.resolve("extensions.xml"), NOFOLLOW)) return CHOOSES + "it may load core extensions (" + at + "/extensions.xml), which can choose the tests)";
                 for (String f : MAVEN4_PROPERTIES) {
                     if (Files.exists(mvn.resolve(f), NOFOLLOW)) return UNREAD + at + "/" + f + " may give Maven properties (Maven 4 reads it), which the check does not read)";
@@ -995,7 +995,7 @@ public final class Runners {
                     Path p = it.next();
                     if (p.equals(dir) || Files.isDirectory(p, NOFOLLOW)) continue;
                     if (out.size() >= maxFiles) return new Hashed(null, "its compiled tests are more than " + maxFiles + " files");
-                    String rel = dir.relativize(p).toString().replace('\\', '/');
+                    String rel = sdlc.util.Fs.relative(dir, p);
                     if (!Files.isRegularFile(p, NOFOLLOW)) {
                         out.put(rel, "not a plain file");
                         continue;
@@ -1291,7 +1291,7 @@ public final class Runners {
                     Path p = it.next();
                     if (!sdlc.util.Fs.name(p).endsWith(".java") || !Files.isRegularFile(p, NOFOLLOW)) continue;
                     if (out.size() >= MAX_SOURCES) throw new IOException("there are more than " + MAX_SOURCES + " test sources");
-                    out.add(dir.relativize(p).toString().replace('\\', '/'));
+                    out.add(sdlc.util.Fs.relative(dir, p));
                 }
             } catch (java.io.UncheckedIOException e) {
                 throw new IOException("a folder of its test sources cannot be opened");
@@ -1439,7 +1439,7 @@ public final class Runners {
                 String listedBy = null;
                 String above = dir;
                 while (!above.isEmpty() && listedBy == null) {
-                    above = above.contains("/") ? above.substring(0, above.lastIndexOf('/')) : "";
+                    above = BuildTrees.folder(above);
                     Path pom = checkout.resolve(above).resolve("pom.xml");
                     if (!Files.isRegularFile(pom)) continue;
                     String rel = above.isEmpty() ? dir : dir.substring(above.length() + 1);

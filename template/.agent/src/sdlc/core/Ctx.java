@@ -85,6 +85,6 @@ public final class Ctx {
     }
 
     public static String rel(Path p) {
-        return root.relativize(p.toAbsolutePath().normalize()).toString().replace('\\', '/');
+        return sdlc.util.Fs.relative(root, p.toAbsolutePath().normalize());
     }
 }

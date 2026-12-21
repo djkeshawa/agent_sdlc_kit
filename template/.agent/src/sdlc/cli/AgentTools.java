@@ -258,14 +258,14 @@ public final class AgentTools {
         for (Path f : out) {
             Links.none(f);
             if (!Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS))
-                throw new UsageException(shown(Links.rel(f)) + " is not a file (a folder?): an agent or a prompt is one file. Rename or move it; config apply wrote nothing.");
+                throw new UsageException(shown(Ctx.rel(f)) + " is not a file (a folder?): an agent or a prompt is one file. Rename or move it; config apply wrote nothing.");
         }
         return out;
     }
 
     // The guard and check-pr refuse a name with a line break or a control character; config apply does not turn one into a file of an agent.
     private static void oddName(Path f) {
-        String rel = Links.rel(f);
+        String rel = Ctx.rel(f);
         if (SafeOut.breaksLine(rel))
             throw new UsageException(shown(rel) + " has a line break or a control character in its name (shown as ?). Rename or remove it; config apply wrote nothing.");
     }
@@ -318,7 +318,7 @@ public final class AgentTools {
     }
 
     private static UsageException refused(Path file, String field, String value, String why) {
-        return new UsageException(shown(Links.rel(file)) + ": " + field + " '" + shown(value) + "' " + why
+        return new UsageException(shown(Ctx.rel(file)) + ": " + field + " '" + shown(value) + "' " + why
                 + ". config apply wrote nothing.");
     }
 

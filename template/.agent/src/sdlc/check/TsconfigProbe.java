@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 
 import sdlc.core.Ctx;
 import sdlc.mandate.Mandate;
+import sdlc.util.Fs;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 
@@ -469,7 +470,7 @@ public final class TsconfigProbe {
     // The tsconfig.json nearest to a folder of the tree, at or above it in the tree, as the count compares it; or null.
     private static String nearest(Path tree, String folder) {
         for (Path at = tree.resolve(folder).normalize(); at != null && at.startsWith(tree); at = at.getParent()) {
-            if (Files.isRegularFile(at.resolve("tsconfig.json"))) return "@" + tree.relativize(at.resolve("tsconfig.json")).toString().replace('\\', '/');
+            if (Files.isRegularFile(at.resolve("tsconfig.json"))) return "@" + Fs.relative(tree, at.resolve("tsconfig.json"));
         }
         return null;
     }
@@ -676,7 +677,7 @@ public final class TsconfigProbe {
     // The path of a file of the working folder as the repository names it, or null.
     private static String inWork(Path work, String file) {
         Path p = Path.of(file).normalize();
-        return p.isAbsolute() && p.startsWith(work) && !p.equals(work) ? work.relativize(p).toString().replace('\\', '/') : null;
+        return p.isAbsolute() && p.startsWith(work) && !p.equals(work) ? Fs.relative(work, p) : null;
     }
 
     // What a root read of a folder's chain, as it can be compared with what another root read: its result, and each resolution from a file of its
@@ -730,7 +731,7 @@ public final class TsconfigProbe {
     private static String under(String file, Path root, Path real) {
         Path p = Path.of(file).normalize();
         Path from = p.startsWith(root) ? root : p.startsWith(real) ? real : null;
-        return from == null ? null : from.relativize(p).toString().replace('\\', '/');
+        return from == null ? null : Fs.relative(from, p);
     }
 
     // A pass: for each root and folder ("root folder"), the result, and what it resolved and read; or why there is none.

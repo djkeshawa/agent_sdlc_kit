@@ -7,9 +7,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-/** A path's name and parent without a null: Path.getFileName and Path.getParent return null for a root, and getParent for a relative path of one name ("out.png"). */
+/** A name and parent without a null, including for roots and single-component relative paths. */
 public final class Fs {
     private Fs() {}
+
+    /** The last component of a slash-delimited string. Backslashes here are part of the name. */
+    public static String fileName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1);
+    }
+
+    public static String relative(Path root, Path path) {
+        return root.relativize(path).toString().replace('\\', '/');
+    }
 
     public static String name(Path p) {
         Path n = p.getFileName();

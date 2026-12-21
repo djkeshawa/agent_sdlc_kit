@@ -67,7 +67,7 @@ public final class Config {
     // The text of a rules file; name: its path, as .agent/sdlc.yml.
     private static Map<String, Object> layer(String text, String name) {
         try {
-            return asMap(Yaml.parse(text), name.substring(name.lastIndexOf('/') + 1));
+            return asMap(Yaml.parse(text), sdlc.util.Fs.fileName(name));
         } catch (IllegalArgumentException e) {
             java.util.regex.Matcher at = YAML_LINE.matcher(String.valueOf(e.getMessage()));
             throw new Invalid(name, at.find() ? Integer.parseInt(at.group(1)) : 0, name + " is not valid: " + e.getMessage(), e.getMessage());

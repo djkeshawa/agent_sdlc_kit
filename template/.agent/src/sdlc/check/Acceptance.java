@@ -54,7 +54,7 @@ final class Acceptance {
                 for (Path p : entries) {
                     String file = root.relativize(p).toString().replace(java.io.File.separatorChar, '/');
                     if (file.isEmpty()) continue;
-                    if (file.substring(file.lastIndexOf('/') + 1).matches("(?i)\\.git|node_modules") || file.contains("\\")) throw invalid(file);
+                    if (sdlc.util.Fs.fileName(file).matches("(?i)\\.git|node_modules") || file.contains("\\")) throw invalid(file);
                     if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) continue;
                     if (!Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS) || !Integrity.isTestFile(file)) throw invalid(file);
                     try (var in = Files.newInputStream(p, LinkOption.NOFOLLOW_LINKS)) {

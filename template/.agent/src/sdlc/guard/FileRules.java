@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 import sdlc.core.Locks;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
+import sdlc.util.Fs;
 import sdlc.util.GitQuote;
 import sdlc.util.Glob;
 import sdlc.util.SafeOut;
@@ -51,7 +52,7 @@ public final class FileRules {
             }
             for (Path abs : candidates) {
                 if (!abs.startsWith(g.root)) continue;
-                String rel = g.root.relativize(abs).toString().replace('\\', '/');
+                String rel = Fs.relative(g.root, abs);
                 if (!rel.isEmpty() && !rel.equals(primary) && !out.contains(rel)) out.add(rel);
             }
         } catch (RuntimeException e) {
@@ -92,7 +93,7 @@ public final class FileRules {
                 Path real = realish(abs, 0);
                 if (real.startsWith(g.root)) abs = real;
             }
-            return g.root.relativize(abs).toString().replace('\\', '/');
+            return Fs.relative(g.root, abs);
         } catch (RuntimeException e) {
             return path.replace('\\', '/');
         }
@@ -121,7 +122,7 @@ public final class FileRules {
             Path abs = g.folders.resolve(path).normalize();
             Path real = realish(abs, 0);
             Path realRoot = g.root.toRealPath();
-            String realRel = (real.startsWith(realRoot) ? realRoot.relativize(real) : g.root.relativize(real)).toString().replace('\\', '/');
+            String realRel = Fs.relative(real.startsWith(realRoot) ? realRoot : g.root, real);
             if (!realRel.equals(rel)) out.add(realRel);
         } catch (IOException | RuntimeException e) {
         }
@@ -239,7 +240,7 @@ public final class FileRules {
     // Each guard owns its matchers. Check other possible working directories only for the full secret policy.
     private boolean matches(Predicate<String> test, String path) {
         String clean = path.replace('\\', '/'), rel = relative(path);
-        return test.test(rel) || !clean.equals(rel) && test.test(clean) || test.test("x/" + clean.substring(clean.lastIndexOf('/') + 1));
+        return test.test(rel) || !clean.equals(rel) && test.test(clean) || test.test("x/" + Fs.fileName(clean));
     }
 
     boolean isSecretWord(String word) {
@@ -382,7 +383,7 @@ public final class FileRules {
             Path abs = g.root.resolve(rel).normalize();
             for (Path git : gitFolders()) {
                 if (abs.equals(git) || git.startsWith(abs)) return ".git";
-                if (abs.startsWith(git)) return ".git/" + git.relativize(abs).toString().replace('\\', '/');
+                if (abs.startsWith(git)) return ".git/" + Fs.relative(git, abs);
             }
         } catch (RuntimeException e) {
         }

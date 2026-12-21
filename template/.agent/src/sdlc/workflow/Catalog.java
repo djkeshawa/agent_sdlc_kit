@@ -17,6 +17,7 @@ import sdlc.core.Store;
 import sdlc.core.UsageException;
 import sdlc.core.Work;
 import sdlc.integrations.GitHub;
+import sdlc.util.Fs;
 import sdlc.util.Json;
 import sdlc.util.Yaml;
 
@@ -124,7 +125,7 @@ public final class Catalog {
     private static String entity(String ref) {
         String s = ref.strip();
         if (s.contains(":")) s = s.substring(s.indexOf(':') + 1);
-        if (s.contains("/")) s = s.substring(s.lastIndexOf('/') + 1);
+        s = Fs.fileName(s);
         return s.toLowerCase(Locale.ROOT);
     }
 
@@ -181,7 +182,7 @@ public final class Catalog {
         for (Map<String, Object> rel : Ctx.cfg.maps("github.relatedRepos")) {
             if (r.equalsIgnoreCase(Work.str(rel.get("repo"))) && !Work.str(rel.get("name")).isBlank()) return Work.str(rel.get("name")).strip().toLowerCase(Locale.ROOT);
         }
-        return r.substring(r.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        return Fs.fileName(r).toLowerCase(Locale.ROOT);
     }
 
     public static List<String> knownRepos() {
@@ -258,7 +259,7 @@ public final class Catalog {
             Catalog one = new Catalog();
             one.add(text, repo, false, dir().resolve("apis"));
             Component comp = one.components.values().stream().findFirst().orElse(null);
-            String file = comp != null ? comp.name() : repo.substring(repo.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            String file = comp != null ? comp.name() : Fs.fileName(repo).toLowerCase(Locale.ROOT);
             Store.writeText(dir().resolve("repos").resolve(file + ".yaml"), text);
             Store.write(dir().resolve("repos").resolve(file + ".yaml.json"), Store.map("repo", repo, "syncedFrom", clone != null && Files.isDirectory(clone) ? "local copy" : "gh"));
             int defs = 0;

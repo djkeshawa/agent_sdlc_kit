@@ -22,6 +22,7 @@ import org.w3c.dom.Node;
 
 import sdlc.core.Ctx;
 import sdlc.core.Git;
+import sdlc.util.Fs;
 import sdlc.util.Glob;
 import sdlc.util.Json;
 
@@ -38,7 +39,7 @@ public final class Integrity {
     }
 
     static boolean testNamed(String path) {
-        return TEST_NAME.matcher(path.substring(path.lastIndexOf('/') + 1)).matches();
+        return TEST_NAME.matcher(Fs.fileName(path)).matches();
     }
 
     public static boolean testFile(String path, List<String> testPaths) {
@@ -63,7 +64,7 @@ public final class Integrity {
 
     private static boolean migration(String path) {
         if (MIGRATION.matcher(path).matches()) return true;
-        String name = path.substring(path.lastIndexOf('/') + 1);
+        String name = Fs.fileName(path);
         Matcher ext = CHANGELOG_EXTENSION.matcher(name);
         return ext.find() && name.substring(0, ext.start()).contains("changelog");
     }
@@ -1570,7 +1571,7 @@ public final class Integrity {
     }
 
     private static String extension(String path) {
-        String name = path.substring(path.lastIndexOf('/') + 1);
+        String name = Fs.fileName(path);
         int dot = name.lastIndexOf('.');
         return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
     }
@@ -1815,7 +1816,7 @@ public final class Integrity {
     private void coverage() {
         for (Change.File f : change.files) {
             String path = f.path();
-            String name = path.substring(path.lastIndexOf('/') + 1);
+            String name = Fs.fileName(path);
             if (name.equals("pom.xml") || name.startsWith("build.gradle")) minimums(path);
             else if (COVERAGE_CONFIG.matcher(name).matches()) scriptThresholds(path);
         }

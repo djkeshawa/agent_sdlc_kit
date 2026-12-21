@@ -91,7 +91,7 @@ record CdRules(Guard g) {
         if (to == null && arg != null) return Decision.deny("`" + sdlc.util.SafeOut.oneLine(arg) + "` is no folder name this system takes, so the guard cannot tell"
                 + " whether it holds guardrail or state files. Run commands from the repository root and name the file's full path.");
         List<String> readings = new ArrayList<>();
-        if (to != null && to.startsWith(g.root)) readings.add(g.root.relativize(to).toString().replace('\\', '/'));
+        if (to != null && to.startsWith(g.root)) readings.add(sdlc.util.Fs.relative(g.root, to));
         for (String a : c.args()) if (!a.startsWith("-")) readings.addAll(g.files.otherReadings(a));
         if (readings.isEmpty()) return Decision.allow();
         Locks.Snapshot locks = Locks.current(g.root);

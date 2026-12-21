@@ -180,7 +180,7 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
                 boolean any = false, unread = false;
                 try (java.util.stream.Stream<Path> s = Files.walk(checkout)) {
                     for (Path p : s.filter(Files::isRegularFile).toList()) {
-                        String rel = checkout.relativize(p).toString().replace('\\', '/');
+                        String rel = sdlc.util.Fs.relative(checkout, p);
                         if (rel.startsWith(".built/") || rel.startsWith(".git/") || rel.equals(file) || !support(rel)) continue;
                         List<String> own = Files.readAllLines(p);
                         if (own.contains("abstract")) continue;

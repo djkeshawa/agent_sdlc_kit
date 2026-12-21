@@ -33,12 +33,12 @@ public final class TestLocks {
             try (Stream<Path> s = Files.walk(draft)) {
                 List<Path> drafted = s.filter(Files::isRegularFile).sorted().toList();
                 for (Path f : drafted) { // every draft is judged before the first one is copied: a refusal leaves the work tree as it was
-                    String rel = draft.relativize(f).toString().replace('\\', '/');
+                    String rel = sdlc.util.Fs.relative(draft, f);
                     oddName(rel);
                     if (!Glob.any(tests, rel)) throw new UsageException("drafted file " + rel + " is not test code (paths.test): acceptance tests only");
                 }
                 for (Path f : drafted) {
-                    String rel = draft.relativize(f).toString().replace('\\', '/');
+                    String rel = sdlc.util.Fs.relative(draft, f);
                     Path to = Ctx.root.resolve(rel);
                     sdlc.util.Fs.makeParent(to);
                     Files.copy(f, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -50,7 +50,7 @@ public final class TestLocks {
             List<String> globs = List.of(paths.split(","));
             try (Stream<Path> s = Files.walk(Ctx.root)) {
                 for (Path f : s.filter(Files::isRegularFile).sorted().toList()) {
-                    String rel = Ctx.root.relativize(f).toString().replace('\\', '/');
+                    String rel = sdlc.util.Fs.relative(Ctx.root, f);
                     if (rel.startsWith(".git/") || rel.startsWith(".sdlc/")) continue;
                     if (Glob.any(globs, rel)) {
                         oddName(rel);

@@ -133,7 +133,7 @@ public final class Analyse {
         sb.append("\n## Modules\n\n");
         StringBuilder build = new StringBuilder();
         for (String f : files) {
-            String name = f.substring(f.lastIndexOf('/') + 1);
+            String name = sdlc.util.Fs.fileName(f);
             if (name.equals("pom.xml") || name.equals("build.gradle") || name.equals("build.gradle.kts") || name.equals("package.json") && !f.contains("node_modules")) sb.append("- `").append(f).append("`\n");
             if (name.equals("pom.xml") || name.startsWith("build.gradle") || name.equals("package.json")) build.append(read(f));
         }
@@ -184,7 +184,7 @@ public final class Analyse {
         sb.append("\n## Quality tooling\n\n");
         Matcher tooling = Pattern.compile("(checkstyle.*\\.xml|spotbugs.*\\.xml|pmd.*\\.xml|\\.eslintrc.*|eslint\\.config\\..*|\\.prettierrc.*|tsconfig.*\\.json|jest\\.config\\..*|vitest\\.config\\..*|\\.editorconfig|sonar-project\\.properties|lombok\\.config)").matcher("");
         for (String f : files) {
-            String n = f.substring(f.lastIndexOf('/') + 1).toLowerCase();
+            String n = sdlc.util.Fs.fileName(f).toLowerCase();
             if (tooling.reset(n).matches()) sb.append("- `").append(f).append("`\n");
         }
         for (String t : List.of("spotless", "jacoco", "checkstyle", "spotbugs", "pmd", "enforcer", "failsafe")) if (build.indexOf(t) >= 0) sb.append("- build uses ").append(t).append('\n');

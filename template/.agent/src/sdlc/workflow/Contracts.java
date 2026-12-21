@@ -115,7 +115,7 @@ public final class Contracts {
         String ref = Work.str(mm.get("$ref"));
         Map<String, Object> resolved = Json.map(resolve(r, m));
         for (String k : List.of("name", "messageId", "title")) if (!Work.str(resolved.get(k)).isBlank()) return Work.str(resolved.get(k));
-        if (!ref.isBlank()) return ref.substring(ref.lastIndexOf('/') + 1);
+        if (!ref.isBlank()) return sdlc.util.Fs.fileName(ref);
         return fallback.isBlank() ? "message" : fallback;
     }
 
@@ -283,7 +283,7 @@ public final class Contracts {
     static Policy prPolicy(String story, String base, String from, List<String> changed, List<String> deleted) {
         List<String> passes = new ArrayList<>(), fails = new ArrayList<>(), warns = new ArrayList<>();
         Map<String, String> fileToApi = new LinkedHashMap<>();
-        String catalogFile = sdlc.core.Ctx.root.relativize(Catalog.file()).toString().replace('\\', '/');
+        String catalogFile = sdlc.util.Fs.relative(sdlc.core.Ctx.root, Catalog.file());
         try {
             Catalog.parse(show(from, catalogFile)).contracts(fileToApi::putIfAbsent);
             if (!base.equals(from)) Catalog.parse(show(base, catalogFile)).contracts(fileToApi::putIfAbsent);

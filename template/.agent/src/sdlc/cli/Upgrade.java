@@ -172,7 +172,7 @@ public final class Upgrade {
         if (!Files.isDirectory(root)) return out;
         try (Stream<Path> s = Files.walk(root)) {
             for (Path p : s.filter(Files::isRegularFile).sorted().toList()) {
-                String rel = root.relativize(p).toString().replace('\\', '/');
+                String rel = Fs.relative(root, p);
                 if (rel.startsWith(".agent/.build/") || rel.startsWith(".git/")) continue;
                 if (Glob.any(OWNED, rel)) out.add(rel);
             }

@@ -388,7 +388,7 @@ public final class Main {
         var md = sdlc.util.Digests.sha256();
         try (Stream<Path> files = Files.walk(src)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
-                md.update(src.relativize(p).toString().replace('\\', '/').getBytes(StandardCharsets.UTF_8));
+                md.update(sdlc.util.Fs.relative(src, p).getBytes(StandardCharsets.UTF_8));
                 md.update((byte) 0);
                 md.update(Files.readAllBytes(p));
                 md.update((byte) 0);

@@ -26,6 +26,7 @@ import javax.xml.stream.XMLStreamReader;
 
 import sdlc.core.Ctx;
 import sdlc.util.Digests;
+import sdlc.util.Fs;
 import sdlc.util.Proc;
 
 // Which changed lines of Java code under src/main/java the change's own tests ran: one more run of their module with JaCoCo, after the verdicts.
@@ -211,7 +212,7 @@ public final class Lines {
     // tracked or not (a second source root, generated sources). Links are not followed, .git is passed over, and the look has a limit of entries and of time.
     private static List<Source> alone(Path checkout, String module, List<String> files, Outcome o, int maxEntries, long seconds) {
         Map<String, List<String>> byName = new LinkedHashMap<>();
-        for (String f : files) byName.put(f.substring(f.lastIndexOf('/') + 1), new ArrayList<>());
+        for (String f : files) byName.put(Fs.fileName(f), new ArrayList<>());
         Set<String> full = new java.util.TreeSet<>(), unread = new java.util.TreeSet<>();
         long end = System.nanoTime() + seconds * 1_000_000_000L;
         int[] entries = {0};
@@ -235,7 +236,7 @@ public final class Lines {
                     String name = String.valueOf(file.getFileName());
                     List<String> same = byName.get(name);
                     if (same != null && !attrs.isDirectory()) {
-                        if (same.size() < MAX_NAMESAKES) same.add(checkout.relativize(file).toString().replace('\\', '/'));
+                        if (same.size() < MAX_NAMESAKES) same.add(Fs.relative(checkout, file));
                         else full.add(name);
                     }
                     return counted();
@@ -243,7 +244,7 @@ public final class Lines {
 
                 @Override
                 public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException e) {
-                    unread.add(checkout.relativize(file).toString().replace('\\', '/'));
+                    unread.add(Fs.relative(checkout, file));
                     return counted();
                 }
             });
@@ -263,7 +264,7 @@ public final class Lines {
         List<Source> out = new ArrayList<>();
         for (String f : files) {
             Source file = read.apply(f);
-            String name = f.substring(f.lastIndexOf('/') + 1), key = file.key;
+            String name = Fs.fileName(f), key = file.key;
             if (full.contains(name) || key == null) {
                 o.notMeasured.add(lines(module) + " (" + f + "): not measured: " + (key == null ? "the check could not read its package line (" + file.problem + ")"
                         : "the copy holds more than " + MAX_NAMESAKES + " files named " + name + ", more than the check reads for files of the same package and name"));
@@ -288,10 +289,10 @@ public final class Lines {
         for (Map.Entry<String, Set<String>> t : twins.entrySet()) {
             List<String> all = new ArrayList<>(t.getValue());
             boolean unreadable = all.stream().anyMatch(x -> read.apply(x).key == null);
-            String key = t.getKey(), pkg = key.contains("/") ? key.substring(0, key.lastIndexOf('/')).replace('/', '.') : "";
+            String key = t.getKey(), pkg = BuildTrees.folder(key).replace('/', '.');
             String shown = Check.shortList(all, SHOWN_TWINS);
             o.notMeasured.add(lines(module) + " " + named(all.stream().filter(changed::contains).toList()) + ": not measured: the copy holds " + all.size() + " files named "
-                    + key.substring(key.lastIndexOf('/') + 1) + (pkg.isEmpty() ? " without a package line" : " with the package line " + pkg) + (unreadable ? ", or one the check could not read" : "")
+                    + Fs.fileName(key) + (pkg.isEmpty() ? " without a package line" : " with the package line " + pkg) + (unreadable ? ", or one the check could not read" : "")
                     + " (" + shown + "), and JaCoCo's report names a source file by its package and name only");
         }
         return out;
@@ -307,7 +308,7 @@ public final class Lines {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return new Source(path, null, "it is not a plain file in the copy");
             if (Files.size(file) > MAX_SOURCE) return new Source(path, null, "it is larger than " + (MAX_SOURCE >> 20) + " MB");
             String pkg = packageOf(Files.readString(file, StandardCharsets.UTF_8)).replace('.', '/');
-            return new Source(path, pkg + "/" + path.substring(path.lastIndexOf('/') + 1), null);
+            return new Source(path, pkg + "/" + Fs.fileName(path), null);
         } catch (java.nio.charset.CharacterCodingException e) {
             return new Source(path, null, "it is not text in UTF-8");
         } catch (IOException | RuntimeException e) {

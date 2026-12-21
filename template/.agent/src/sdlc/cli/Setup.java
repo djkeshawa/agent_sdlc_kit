@@ -108,8 +108,8 @@ public final class Setup {
         Path at = Ctx.root;
         for (String part : List.of("docs", "agent")) {
             at = at.resolve(part);
-            if (Files.isSymbolicLink(at)) return skipped(Links.rel(at) + " is a link, and the kit writes no file through a link");
-            if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return skipped(Links.rel(at) + " is not a folder");
+            if (Files.isSymbolicLink(at)) return skipped(Ctx.rel(at) + " is a link, and the kit writes no file through a link");
+            if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) return skipped(Ctx.rel(at) + " is not a folder");
         }
         try {
             sdlc.util.Fs.makeParent(file);

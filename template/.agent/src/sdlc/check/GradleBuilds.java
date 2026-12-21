@@ -103,7 +103,7 @@ final class GradleBuilds {
             }
         }
         for (Link l : links) {
-            String name = lower(l.path().substring(l.path().lastIndexOf('/') + 1));
+            String name = lower(sdlc.util.Fs.fileName(l.path()));
             if (name.equals("buildsrc") || name.equals("gradle")) included.add(new Included(l.path(), l.path() + ", a link in the place of the folder " + name.replace("buildsrc", "buildSrc")));
             if (l.target() == null || l.target().isEmpty()) continue;
             if (IN_BUILDSRC.matcher(l.path()).matches()) included.add(new Included(l.target(), "where the link " + l.path() + " in buildSrc leads"));
@@ -112,7 +112,7 @@ final class GradleBuilds {
         boolean bounded = follow(included, links);
         if (follow(maybe, links)) bounded = true;
         for (Map.Entry<String, List<String>> e : trees.moved.entrySet()) {
-            String p = e.getKey(), name = lower(p.substring(p.lastIndexOf('/') + 1));
+            String p = e.getKey(), name = lower(sdlc.util.Fs.fileName(p));
             boolean logic = name.equals("buildsrc") || name.equals("gradle") || IN_BUILDSRC.matcher(p).matches() || NAMED.matcher(p).matches()
                     || SCRIPT.matcher(p).matches() || within(included, p) != null;
             if (logic) for (String via : e.getValue()) included.add(new Included(via, "on the way of the link " + p + ", build logic, which leads elsewhere after the change"));

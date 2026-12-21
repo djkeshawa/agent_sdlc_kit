@@ -1015,7 +1015,7 @@ public final class VitestStart {
         // A file of the working folder that Node was asked for and the hook refused: it did not run, and Vitest gave no account after it.
         private void refused(String file) {
             Path p = Path.of(file).normalize();
-            String rel = p.startsWith(root) ? root.relativize(p).toString().replace('\\', '/') : file;
+            String rel = p.startsWith(root) ? sdlc.util.Fs.relative(root, p) : file;
             if (changed.contains(rel)) violated.add(rel + " (Vitest, started on the code before the change, asked for this file, which the change touches: the check "
                     + "refused it, so it did not run)");
             else unknown.add(rel + " (Vitest, started on the code before the change, asked for this file of the working folder" + (p.startsWith(root) && tracked(rel) ? ""
@@ -1110,7 +1110,7 @@ public final class VitestStart {
                             + sdlc.util.SafeOut.clean(ours(importer)) + ", which Vite bundles as Vitest's configuration, lies under it, where esbuild reads the "
                             + "chain by itself and only warns: this check cannot measure what it reads there)");
                 } else {
-                    this.tsconfigs.add(new TsconfigProbe.Folder(project, pure.relativize(at).toString().replace('\\', '/'), vite));
+                    this.tsconfigs.add(new TsconfigProbe.Folder(project, sdlc.util.Fs.relative(pure, at), vite));
                 }
             }
             return null;
@@ -1187,7 +1187,7 @@ public final class VitestStart {
                     } catch (java.nio.file.InvalidPathException e) {
                         continue;
                     }
-                    if (p.startsWith(pure) && !installed(pure.relativize(p))) files.add(pure.relativize(p).toString().replace('\\', '/'));
+                    if (p.startsWith(pure) && !installed(pure.relativize(p))) files.add(sdlc.util.Fs.relative(pure, p));
                 }
             }
             return files.isEmpty() ? "" : "; Node could not find " + String.join(", ", files) + " in the copy of the code before the change";

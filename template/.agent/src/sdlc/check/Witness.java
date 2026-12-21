@@ -369,7 +369,7 @@ final class Witness {
                         Cover.NONE));
             }
             List<String> named = found.entrySet().stream().filter(e -> !e.getValue().files().isEmpty()).map(Map.Entry::getKey).toList();
-            Map<String, String> shown = unique(named, Witness::fileName, f -> f);
+            Map<String, String> shown = unique(named, sdlc.util.Fs::fileName, f -> f);
             for (String h : heirs) via.put(h, "runs the tests of " + String.join(" and ", chains.get(h).through().stream().map(shown::get).toList()));
         }
         step("merge");
@@ -482,7 +482,7 @@ final class Witness {
     // A class by its simple name (a file of the stand-in runner by its name without its ending).
     private static String simpleClass(String suite) {
         if (!suite.contains("/")) return simple(suite);
-        String s = fileName(suite);
+        String s = sdlc.util.Fs.fileName(suite);
         return s.contains(".") ? s.substring(0, s.lastIndexOf('.')) : s;
     }
 
@@ -549,10 +549,6 @@ final class Witness {
             else had.add(f);
         }
         s.write(change.base, had);
-    }
-
-    private static String fileName(String path) {
-        return path.substring(path.lastIndexOf('/') + 1);
     }
 
     // One test of an abstract class runs in each file that extends it. Where it passes before and after in one such file and fails before the change

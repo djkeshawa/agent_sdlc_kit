@@ -100,7 +100,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
                     if ((hits == null || hits.isEmpty()) && source.replace('\\', '/').matches("(.*/)?\\.?\\*+")) blind.add(folder);
                     for (String n : names) {
                         String last = n.replace('\\', '/').replaceAll("/+$", "");
-                        last = last.substring(last.lastIndexOf('/') + 1);
+                        last = sdlc.util.Fs.fileName(last);
                         if (!last.isEmpty() && !last.equals(".") && !last.equals("..")) inFolder.add(new String[] {folder, folder.replaceAll("[/\\\\]+$", "") + "/" + last});
                     }
                 }
@@ -108,7 +108,7 @@ record WriteRules(Guard g, Set<String> inputFiles) {
             // ln -s /tmp/x/AGENTS.md makes ./AGENTS.md
             if (name.equals("ln") && operands.size() == 1 && to.isEmpty()) {
                 String last = operands.get(0).replace('\\', '/').replaceAll("/+$", "");
-                inFolder.add(new String[] {".", "./" + last.substring(last.lastIndexOf('/') + 1)});
+                inFolder.add(new String[] {".", "./" + sdlc.util.Fs.fileName(last)});
             }
             // cp -l a b, cp -s a b make b a link to a, so a write to b changes a: a is checked like the file ln names
             if (ShellRules.COPIERS.contains(name) && args.stream().anyMatch(a -> a.matches("-[A-Za-z]*[ls][A-Za-z]*|--link|--symbolic-link"))) targets.addAll(operands);

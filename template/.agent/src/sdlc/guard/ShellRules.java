@@ -11,6 +11,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import sdlc.core.Markers;
+import sdlc.util.Fs;
 import sdlc.util.ShellWords;
 
 public final class ShellRules {
@@ -662,7 +663,7 @@ public final class ShellRules {
     private static boolean wrappersOnly(List<String> before) {
         for (int k = 0; k < before.size(); k++) {
             String w = before.get(k).replace('\\', '/');
-            String name = w.substring(w.lastIndexOf('/') + 1);
+            String name = Fs.fileName(w);
             if (BEFORE_A_COMMAND.contains(name) || w.startsWith("-") || w.contains("=")) continue;
             if (k > 0 && before.get(k - 1).startsWith("-")) continue;
             if (name.matches("\\d+[smhd]?")) continue;
@@ -867,7 +868,7 @@ public final class ShellRules {
     // What basename prints for a path, also for a pattern: then a pattern that every printed name fits.
     private static String printedName(String path, String end) {
         String name = path.replaceAll("/+$", "");
-        name = name.substring(name.lastIndexOf('/') + 1);
+        name = Fs.fileName(name);
         if (name.isEmpty() || name.equals(".") || name.equals("..")) return null;
         if (end == null || name.equals(end)) return name;
         if (name.endsWith(end)) return name.substring(0, name.length() - end.length());
@@ -954,7 +955,7 @@ public final class ShellRules {
 
     static String baseName(String cmd) {
         String n = cmd.replace('\\', '/');
-        n = n.substring(n.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        n = Fs.fileName(n).toLowerCase(Locale.ROOT);
         for (String ext : List.of(".exe", ".bat", ".ps1")) if (n.endsWith(ext) && !n.equals("gradlew.bat")) n = n.substring(0, n.length() - ext.length());
         if (n.endsWith(".cmd") && !n.equals("mvnw.cmd")) n = n.substring(0, n.length() - 4);
         return n;

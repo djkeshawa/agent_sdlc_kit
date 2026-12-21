@@ -194,7 +194,7 @@ public final class CatalogScan {
         Map<String, String> props = properties(root, files, problems);
         var tests = Glob.matching(Ctx.cfg.list("paths.test"));
         for (Path f : files) {
-            String rel = root.relativize(f).toString().replace('\\', '/');
+            String rel = Fs.relative(root, f);
             if (f.toFile().length() > 512 * 1024) continue;
             if (CODE.contains(Checks.ext(rel)) && !tests.test(rel)) scanCode(self, rel, new String(Files.readAllBytes(f), StandardCharsets.UTF_8), props, out);
             else if (CONFIG_PATH.matcher(rel).matches()) {
@@ -370,7 +370,7 @@ public final class CatalogScan {
         Map<String, String> out = new LinkedHashMap<>();
         for (Path f : files) {
             if (!CONFIG.matcher(Fs.name(f)).matches()) continue;
-            String rel = root.relativize(f).toString().replace('\\', '/');
+            String rel = Fs.relative(root, f);
             String text;
             try {
                 text = config(f);

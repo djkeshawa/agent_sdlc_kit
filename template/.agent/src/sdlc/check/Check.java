@@ -439,7 +439,7 @@ public final class Check {
         Map<String, String> out = new java.util.TreeMap<>();
         try (java.util.stream.Stream<java.nio.file.Path> s = java.nio.file.Files.walk(dir)) {
             for (java.nio.file.Path p : s.filter(java.nio.file.Files::isRegularFile).toList()) {
-                String rel = dir.relativize(p).toString().replace('\\', '/');
+                String rel = sdlc.util.Fs.relative(dir, p);
                 if (!rel.startsWith(".built/")) out.put(rel, java.util.HexFormat.of().formatHex(java.nio.file.Files.readAllBytes(p)));
             }
         }

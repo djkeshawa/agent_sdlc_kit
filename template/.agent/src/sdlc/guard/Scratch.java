@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import sdlc.util.Fs;
+
 // The agent's own scratch folder. Claude Code gives each session one below the system's temp folder
 // (<temp>/claude-<user>/.../scratchpad) and tells the agent to keep its throwaway files there. Below it the agent may write
 // and delete files and run scripts. A script can do what the guard cannot read from the command, so a script from there runs
@@ -83,7 +85,7 @@ final class Scratch {
                 why = "the file is larger than " + LARGEST / 1024 + " KB";
             } else if (!Files.getOwner(file).equals(Files.getOwner(g.root))) {
                 why = "the file belongs to another user";
-            } else if (!runsFirst(name(file))) {
+            } else if (!runsFirst(Fs.name(file))) {
                 why = "the line does something else before it or beside it, or names the file twice, so the file could change before it runs";
             } else if (writesTo(file)) {
                 why = "the line sends its output to the script itself (under another name), which empties the file before it runs";
@@ -101,7 +103,8 @@ final class Scratch {
     // An output file among the script's words that is the script under another name (a link to it): the shell would open
     // and empty it before the script runs. A file that is not there yet cannot be one.
     private boolean writesTo(Path script) throws IOException {
-        String after = line.substring(line.indexOf(name(script)) + name(script).length());
+        String name = Fs.name(script);
+        String after = line.substring(line.indexOf(name) + name.length());
         java.util.regex.Matcher m = OUTPUT.matcher(after);
         while (m.find()) {
             String word = m.group(1).replace("\"", "").replace("'", "");
@@ -114,11 +117,6 @@ final class Scratch {
             }
         }
         return false;
-    }
-
-    private static String name(Path file) {
-        Path n = file.getFileName();
-        return n == null ? "" : n.toString();
     }
 
     private boolean runsFirst(String name) {
@@ -140,10 +138,10 @@ final class Scratch {
             try {
                 String sha = HexFormat.of().formatHex(sdlc.util.Digests.sha256().digest(e.getValue()));
                 kept.put("sha256", sha);
-                Path copy = folder.resolve(sha.substring(0, 16) + "-" + name(e.getKey()).replaceAll("[^A-Za-z0-9._-]", "_"));
+                Path copy = folder.resolve(sha.substring(0, 16) + "-" + Fs.name(e.getKey()).replaceAll("[^A-Za-z0-9._-]", "_"));
                 Files.createDirectories(folder);
                 if (!Files.exists(copy)) Files.write(copy, e.getValue());
-                kept.put("copy", g.root.relativize(copy).toString().replace('\\', '/'));
+                kept.put("copy", Fs.relative(g.root, copy));
             } catch (IOException | RuntimeException x) {
                 kept.put("problem", String.valueOf(x));
             }
