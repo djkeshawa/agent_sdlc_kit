@@ -286,7 +286,7 @@ final class SelfTestRunner implements Runner.Inherited, Runner.Coverage {
 
     @Override
     public Alone alone(String file, JUnitXml.Case c) {
-        return Runners.javaAlone(suites.getOrDefault(file, file), c);
+        return Runners.javaAlone(suites.getOrDefault(file, file), c, "Maven", "#");
     }
 
     // A single run: only the lines of the file whose class and method the filter names. "alone takes N" in the file: each single run takes N s

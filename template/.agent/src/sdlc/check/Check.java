@@ -358,7 +358,7 @@ public final class Check {
         List<Runner> runners = proofRunners.equals("stand-in") ? List.of(new SelfTestRunner()) : Runners.all();
         beforeProof.run();
         Change change = Change.ofProjectBase();
-        Witness.Result w = Witness.run(change, runners, 1, timeoutSeconds);
+        Witness.Result w = Witness.run(change, runners, 1, timeoutSeconds, Witness.Limits.NONE);
         long skipped = w.verdicts().stream().filter(Witness::onlyMoreSkipped).mapToLong(Verdict::tests).sum();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("base", change.baseName);
@@ -411,7 +411,7 @@ public final class Check {
     public static String fourthCheckout(Change change) throws java.io.IOException {
         List<Runner> runners = List.of(new SelfTestRunner());
         try (Sides sides = new Sides(change, runners); Scratch fresh = Scratch.of(change.head, "compare")) {
-            Witness.run(change, runners, 1, 900, sides);
+            Witness.run(change, runners, 1, 900, sides, Witness.Limits.NONE);
             boolean intact = files(sides.head().dir).equals(files(fresh.dir));
             return (sides.madeOldTests() ? "made" : "not made") + ", " + (intact ? "head intact" : "head changed");
         }
@@ -420,7 +420,7 @@ public final class Check {
     public static String fourthCheckoutsApart(Change change, String apart) throws java.io.IOException {
         List<Runner> runners = List.of(new SelfTestRunner(apart), new SelfTestRunner());
         try (Sides sides = new Sides(change, runners); Scratch fresh = Scratch.of(change.head, "compare")) {
-            Witness.run(change, runners, 1, 900, sides);
+            Witness.run(change, runners, 1, 900, sides, Witness.Limits.NONE);
             Map<String, String> tree = files(fresh.dir);
             List<String> out = new ArrayList<>();
             for (Runner r : runners) {

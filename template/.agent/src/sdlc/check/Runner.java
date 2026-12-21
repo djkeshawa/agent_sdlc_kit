@@ -67,15 +67,11 @@ interface Runner extends TestBatch {
             this(files, why, notes, true, null);
         }
 
-        Heirs(Map<String, Heir> files, String why) {
-            this(files, why, List.of(), true, null);
-        }
-
         // A file whose class is not abstract, or is an interface: nothing to look for.
         static final Heirs CONCRETE = new Heirs(Map.of(), null, List.of());
 
         static Heirs none(String why) {
-            return new Heirs(Map.of(), why);
+            return new Heirs(Map.of(), why, List.of());
         }
 
         // The build may choose the test classes itself, so no class that extends the file is judged: why, as the start of a sentence this ends.

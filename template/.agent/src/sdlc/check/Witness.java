@@ -57,7 +57,7 @@ final class Witness {
         }
 
         Verdict aloneBecause(int seconds, String lead) {
-            String why = lead + aloneWords(seconds);
+            String why = lead + "ran alone on both sides, as before the change its file did not end within " + seconds + " s";
             return new Verdict(file, name, kind, detail.isEmpty() ? why : detail + "; " + why, runner, tests, newCode, cover, seconds, bare);
         }
 
@@ -123,10 +123,6 @@ final class Witness {
             }
         }
 
-        Result(List<Verdict> verdicts, List<String> unsupported, int runs) {
-            this(verdicts, unsupported, runs, Map.of(), Map.of(), List.of());
-        }
-
         long count(Kind... kinds) {
             long n = 0;
             for (Kind k : kinds) if (byKind.containsKey(k)) n += byKind.get(k).tests;
@@ -160,10 +156,6 @@ final class Witness {
     // The verdicts that fail the check.
     static final Set<Kind> FAILING = java.util.EnumSet.of(Kind.FAILS_AFTER, Kind.OLD_FAILS_AFTER, Kind.PASSES_ON_BOTH, Kind.NOT_RUN_NOW);
 
-    static String aloneWords(int seconds) {
-        return "ran alone on both sides, as before the change its file did not end within " + seconds + " s";
-    }
-
     // Of the tests these verdicts speak of, how many were judged from single runs, and why; null when none was.
     static String aloneSaid(Collection<Verdict> said) {
         List<Verdict> alone = said.stream().filter(v -> v.alone() > 0).toList();
@@ -181,10 +173,6 @@ final class Witness {
         });
     }
 
-    static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds) {
-        return run(change, runners, runs, timeoutSeconds, Limits.NONE);
-    }
-
     static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds, Limits limits) {
         try (Sides sides = new Sides(change, runners)) {
             if (limits.deadline() != Long.MAX_VALUE) sides.removeBy(limits.deadline() + REMOVAL_PAST_DEADLINE, clock);
@@ -196,10 +184,6 @@ final class Witness {
     // where holdBack was too small: what is left then is left and said, and the report and the exit still come in time.
     static final long REMOVAL_PAST_DEADLINE = 30_000_000_000L;
 
-    static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds, Sides sides) {
-        return run(change, runners, runs, timeoutSeconds, sides, Limits.NONE);
-    }
-
     static Result run(Change change, List<Runner> runners, int runs, int timeoutSeconds, Sides sides, Limits limits) {
         Budget budget = new Budget(timeoutSeconds);
         List<Verdict> verdicts = new ArrayList<>();
@@ -207,7 +191,7 @@ final class Witness {
         Scratch head = sides.head();
         Map<Runner, List<String>> owned = owned(change, runners, head.dir, unsupported);
         Map<String, Integrity.Move> moved = moves(change, runners, owned, sides, timeoutSeconds, verdicts);
-        if (owned.isEmpty()) return new Result(verdicts, unsupported, verdicts.isEmpty() ? 0 : 1);
+        if (owned.isEmpty()) return new Result(verdicts, unsupported, verdicts.isEmpty() ? 0 : 1, Map.of(), Map.of(), List.of());
         Set<String> edited = new LinkedHashSet<>(change.paths("M"));
         Map<String, List<FileRun>> after = new LinkedHashMap<>();
         for (Map.Entry<Runner, List<String>> e : owned.entrySet()) {
@@ -1260,10 +1244,6 @@ final class Witness {
             left -= Math.max(0, nanos);
             if (ended) last = Math.max(0, nanos);
         }
-
-        long last() {
-            return last;
-        }
     }
 
     // A single run before the change may take ten times what the same single run took after it, at least 60 s, never more than the bound or the time left.
@@ -1315,7 +1295,7 @@ final class Witness {
         long start = clock.getAsLong();
         FileRun after = runner.runAlone(head.dir, f, filter, bound);
         long took = clock.getAsLong() - start;
-        String all = unended(after, filter, "after", bound, budget.last());
+        String all = unended(after, filter, "after", bound, budget.last);
         budget.spend(took, gave(after));
         List<JUnitXml.Case> left = new ArrayList<>();
         for (JUnitXml.Case c : group) {

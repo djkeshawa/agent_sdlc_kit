@@ -272,10 +272,6 @@ public final class Runners {
 
     private static final Pattern JAVA_CLASS = Pattern.compile("[\\p{L}\\p{N}_$]+(\\.[\\p{L}\\p{N}_$]+)*"), JAVA_METHOD = Pattern.compile("[\\p{L}\\p{N}_$]+");
 
-    static Runner.Alone javaAlone(String cls, Case c) {
-        return javaAlone(cls, c, "Maven", "#");
-    }
-
     // Surefire and Gradle report a method by its name, then its parameters or its run in brackets; a nested class is a class of its own.
     static Runner.Alone javaAlone(String cls, Case c, String tool, String between) {
         String suite = c.suite(), name = c.name();

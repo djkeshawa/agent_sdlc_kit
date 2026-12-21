@@ -324,7 +324,7 @@ record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int 
             }
         }
 
-        Witness.Result w = Witness.run(change, runners, runs, timeout, sides);
+        Witness.Result w = Witness.run(change, runners, runs, timeout, sides, Witness.Limits.NONE);
         Map<String, List<TestRun>> results = new LinkedHashMap<>();
         for (String path : wanted) {
             var all = Stream.concat(Stream.of(after.get(path)), w.after().getOrDefault(path, List.of()).stream());
