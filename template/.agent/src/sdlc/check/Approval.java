@@ -38,7 +38,6 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     static final String CLASH = "the review list shows it as an approval that stands, and the events file says it was dismissed: the two were not read at one moment";
     private static final String PROBE = "-sdlc-any-";
     public static final int MAX_COMMITS = 1_000;
-    private static final Map<String, String> NO_REPLACE = Map.of("GIT_NO_REPLACE_OBJECTS", "1");
     private static final Set<String> COPILOT = Set.of("copilot", "copilot-pull-request-reviewer", "copilot-swe-agent", "github-copilot");
 
     public String word() {
@@ -213,7 +212,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
             String line = '"' + store.out().strip().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + '"';
             Files.createDirectories(tmp.resolve("info"));
             Files.writeString(tmp.resolve("info").resolve("alternates"), line + "\n");
-            Map<String, String> env = new HashMap<>(NO_REPLACE);
+            Map<String, String> env = new HashMap<>(Change.NO_REPLACE);
             env.put("GIT_OBJECT_DIRECTORY", tmp.toString());
             return Proc.runWithEnv(Ctx.root, env, null, 120, "git", "--attr-source=" + attributes, "merge-tree", "--write-tree", "--no-messages", first, named);
         } catch (IOException e) {
@@ -439,34 +438,20 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
     private static Work work(String pullHead, String tip, String rel) {
         Proc list = git("rev-list", "--parents", "--max-count=" + (MAX_COMMITS + 1), pullHead, "^" + tip, "--");
         if (!list.ok()) return new Work(null, "the commits of the work cannot be listed (git rev-list: " + PrReport.code(list.err().strip()) + ")");
-        List<String[]> commits = list.out().lines().filter(l -> !l.isBlank()).map(l -> l.strip().split(" ", 3)).toList();
+        List<Change.Revision> commits = Change.parents(list.out());
         if (commits.size() > MAX_COMMITS) return new Work(null, "the pull request has more than " + MAX_COMMITS + " commits, more than this report attributes");
-        String[] rows = commits.size() > 1 ? changes(commits) : null;
+        Map<String, String> rows = Change.firstParentDiffs(commits, false);
         List<String> out = new ArrayList<>();
-        for (int i = 0; i < commits.size(); i++) {
-            String[] ids = commits.get(i);
-            if (rows != null && (rows[i].equals(ids[0]) || rows[i].startsWith(ids[0] + "\0\n"))) {
-                if (!rows[i].equals(ids[0] + "\0\n" + rel)) out.add(ids[0]);
-                continue;
+        for (Change.Revision c : commits) {
+            String names = rows.get(c.id());
+            if (names == null) {
+                Proc diff = git("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", c.base(), c.id(), "--");
+                if (!diff.ok()) return new Work(null, "the change of commit " + Git.shortId(c.id()) + " cannot be read (git diff: " + PrReport.code(diff.err().strip()) + ")");
+                names = diff.out().endsWith("\0") ? diff.out().substring(0, diff.out().length() - 1) : diff.out();
             }
-            Proc diff = git("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none", ids.length > 1 ? ids[1] : Change.emptyTree(), ids[0], "--");
-            if (!diff.ok()) return new Work(null, "the change of commit " + Git.shortId(ids[0]) + " cannot be read (git diff: " + PrReport.code(diff.err().strip()) + ")");
-            if (!List.of(diff.out().split("\0")).equals(List.of(rel))) out.add(ids[0]);
+            if (!names.equals(rel)) out.add(c.id());
         }
         return new Work(out, null);
-    }
-
-    // Compare each commit with just its first parent, including merges. An empty path
-    // separates records and cannot appear in a name. Retry individually on limits or incomplete output.
-    private static String[] changes(List<String[]> commits) {
-        StringBuilder pairs = new StringBuilder();
-        for (String[] ids : commits) pairs.append(ids[0]).append(ids.length > 1 ? " " + ids[1] : "").append('\n');
-        Proc diff = Proc.runWithEnv(Ctx.root, NO_REPLACE, pairs.toString(), 120, "git", "diff-tree", "--stdin", "-r", "--root", "--always",
-                "--name-only", "-z", "--format=tformat:%x00%H", "--no-renames", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv");
-        String s = diff.out();
-        if (!diff.ok() || !diff.err().isEmpty() || s.length() < 2 || !s.startsWith("\0") || !s.endsWith("\0")) return null;
-        String[] rows = s.substring(1, s.length() - 1).split("\0\0", -1);
-        return rows.length == commits.size() ? rows : null;
     }
 
     // Row 7: why an account is not a person's, or null.
@@ -496,7 +481,7 @@ public record Approval(MandateVerdict.State state, Basis basis, String reason) {
         String[] cmd = new String[args.length + 1];
         cmd[0] = "git";
         System.arraycopy(args, 0, cmd, 1, args.length);
-        return Proc.runWithEnv(Ctx.root, NO_REPLACE, null, 120, cmd);
+        return Proc.runWithEnv(Ctx.root, Change.NO_REPLACE, null, 120, cmd);
     }
 
     private static String rev(String expr) {

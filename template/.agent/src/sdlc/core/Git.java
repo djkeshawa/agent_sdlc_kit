@@ -74,12 +74,16 @@ public final class Git {
     // complete response and keeps the original process limit.
     private static final int PREFETCH = (int) Math.min(8L << 20, Runtime.getRuntime().maxMemory() / 16);
 
+    public static int batchLimit() {
+        return Math.min(PREFETCH, Proc.maxOutput);
+    }
+
     public static Map<String, String> prefetch(Collection<String> objects) {
-        return blobs(Ctx.root, objects, PREFETCH).texts();
+        return objectTexts(Ctx.root, objects, batchLimit(), "blob").texts();
     }
 
     public static Blobs blobs(Collection<String> objects) {
-        return blobs(Ctx.root, objects, Proc.maxOutput);
+        return objectTexts(Ctx.root, objects, Proc.maxOutput, "blob");
     }
 
     // Consume each group before reading the next. An empty ref selects the index.
@@ -92,12 +96,12 @@ public final class Git {
 
     // Each item gets its turn in input order. A null name needs no I/O. Only the caller knows how to retry a missing blob.
     public static <T> void readObjects(Path root, List<T> items, Function<T, String> name, Function<String, String> retry, BiConsumer<T, String> accept) {
-        int limit = Math.min(PREFETCH, Proc.maxOutput);
+        int limit = batchLimit();
         // Leave room for each size reply even under a low cap (64 hex, two spaces, commit, nine digits, LF).
         int group = Math.min(1024, Math.max(2, limit / 82));
         for (int start = 0; start < items.size(); start += group) {
             List<String> objects = items.subList(start, Math.min(start + group, items.size())).stream().map(name).toList();
-            Blobs all = blobs(root, objects, limit);
+            Blobs all = objectTexts(root, objects, limit, "blob");
             boolean split = all.code() == Proc.TOO_MUCH_OUTPUT && objects.size() > 1;
             int[] sizes = split ? responseSizes(root, objects, limit) : null;
             for (int i = 0; i < objects.size();) {
@@ -107,7 +111,7 @@ public final class Git {
                     end = i + 1;
                     int room = limit - sizes[i];
                     while (end < sizes.length && sizes[end] <= room) room -= sizes[end++];
-                    if (sizes[i] <= limit) part = blobs(root, objects.subList(i, end), limit);
+                    if (sizes[i] <= limit) part = objectTexts(root, objects.subList(i, end), limit, "blob");
                 }
                 for (; i < end; i++) {
                     String object = objects.get(i);
@@ -162,7 +166,11 @@ public final class Git {
         return name != null && !name.endsWith("\r") && name.indexOf('\n') < 0 && name.indexOf('\0') < 0;
     }
 
-    private static Blobs blobs(Path root, Collection<String> objects, int limit) {
+    public static Map<String, String> commitTexts(Collection<String> commits) {
+        return objectTexts(Ctx.root, commits, batchLimit(), "commit").texts();
+    }
+
+    private static Blobs objectTexts(Path root, Collection<String> objects, int limit, String type) {
         Set<String> names = new LinkedHashSet<>();
         for (String name : objects) if (batchName(name)) names.add(name);
         if (names.isEmpty()) return new Blobs(0, Map.of());
@@ -184,7 +192,7 @@ public final class Git {
             // Git counts bytes. Decode each payload separately, including when it is not valid UTF-8.
             int size = Integer.parseInt(m.group(3));
             if (size >= bytes.length - at || bytes[at + size] != '\n') break;
-            if (m.group(2).equals("blob")) texts.put(name, new String(bytes, at, size, StandardCharsets.UTF_8));
+            if (m.group(2).equals(type)) texts.put(name, new String(bytes, at, size, StandardCharsets.UTF_8));
             at += size + 1;
         }
         return new Blobs(0, texts);

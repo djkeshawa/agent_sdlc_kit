@@ -389,7 +389,9 @@ final class LandedTests {
             Proc.watch(null);
         }
         Set<String> reads = Set.of("rev-parse", "rev-list", "merge-base", "ls-tree", "show", "cat-file", "diff", "grep", "hash-object");
-        List<List<String>> others = started.stream().filter(c -> c.size() < 2 || !c.get(0).equals("git") || !reads.contains(c.get(1))).toList();
+        List<String> batch = List.of("git", "diff-tree", "--stdin", "-r", "--root", "--always", "--raw", "--no-abbrev", "-z", "--format=tformat:%x00%H",
+                "--no-renames", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv");
+        List<List<String>> others = started.stream().filter(c -> !c.equals(batch) && (c.size() < 2 || !c.get(0).equals("git") || !reads.contains(c.get(1)))).toList();
         check("landed: it starts no program but git, and git only to read", code == 0 && r.contains("### Covered") && !started.isEmpty() && others.isEmpty());
         if (!others.isEmpty()) System.out.println("    started: " + others);
         check("landed: no script of the checkout ran", !Files.exists(away.resolve("mvnw-ran")));

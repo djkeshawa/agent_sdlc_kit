@@ -1154,7 +1154,7 @@ final class PrReportTests {
                 Proc.watch(null);
             }
             Set<String> reads = Set.of("rev-parse", "rev-list", "merge-base", "ls-tree", "show", "cat-file", "diff", "grep", "hash-object");
-            List<String> batch = List.of("git", "diff-tree", "--stdin", "-r", "--root", "--always", "--name-only", "-z", "--format=tformat:%x00%H",
+            List<String> batch = List.of("git", "diff-tree", "--stdin", "-r", "--root", "--always", "--name-only", "--no-abbrev", "-z", "--format=tformat:%x00%H",
                     "--no-renames", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv");
             List<List<String>> others = started.stream().filter(c -> !reads.contains(subcommand(c)) && !c.equals(batch)).toList();
             check("pr report: with the files of the host it starts no program but git, and git only to read", code == 0 && watched.contains(CAPPED) && !started.isEmpty() && others.isEmpty());

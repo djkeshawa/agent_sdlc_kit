@@ -65,6 +65,49 @@ public final class Change {
         return new Change(base.commit, base.name, snapshot(Ctx.root.resolve(where.out().strip())));
     }
 
+    static final Map<String, String> NO_REPLACE = Map.of("GIT_NO_REPLACE_OBJECTS", "1");
+
+    record Revision(String id, String parent) {
+        String base() {
+            return parent == null ? emptyTree() : parent;
+        }
+
+        Change change(String text, String diff) {
+            if (text == null || diff == null || !text.startsWith("tree ")) return ofCommit(id);
+            int end = text.indexOf('\n');
+            String tree = end < 0 ? "" : text.substring(5, end);
+            return HostFiles.sha(tree) ? new Change(base(), "its parent", tree, diff) : ofCommit(id);
+        }
+    }
+
+    static List<Revision> parents(String listing) {
+        return listing.lines().filter(l -> !l.isBlank()).map(l -> l.strip().split(" ", 3))
+                .map(ids -> new Revision(ids[0], ids.length > 1 ? ids[1] : null)).toList();
+    }
+
+    // Compare each commit with just its first parent, including merges. An empty path
+    // separates records and cannot appear in a name. Retry individually on limits or incomplete output.
+    static Map<String, String> firstParentDiffs(List<Revision> commits, boolean raw) {
+        if (commits.size() < 2) return Map.of();
+        StringBuilder pairs = new StringBuilder();
+        for (Revision c : commits) pairs.append(c.id).append(c.parent == null ? "" : " " + c.parent).append('\n');
+        Proc diff = Proc.exec(Ctx.root, NO_REPLACE, pairs.toString(), 120, Git.batchLimit(), 0, null, null,
+                "git", "diff-tree", "--stdin", "-r", "--root", "--always", raw ? "--raw" : "--name-only", "--no-abbrev", "-z",
+                "--format=tformat:%x00%H", "--no-renames", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv");
+        String s = diff.out();
+        if (!diff.ok() || !diff.err().isEmpty() || s.length() < 2 || !s.startsWith("\0") || !s.endsWith("\0")) return Map.of();
+        String[] rows = s.substring(1, s.length() - 1).split("\0\0", -1);
+        if (rows.length != commits.size()) return Map.of();
+        Map<String, String> changes = new HashMap<>();
+        for (int i = 0; i < rows.length; i++) {
+            String id = commits.get(i).id;
+            if (rows[i].equals(id)) changes.put(id, "");
+            else if (rows[i].startsWith(id + "\0\n")) changes.put(id, rows[i].substring(id.length() + 2));
+            else return Map.of();
+        }
+        return changes;
+    }
+
     public static Change ofCommit(String commit) {
         // For a history walk, read both ids at once. At a root or shallow boundary
         // --revs-only omits the absent first parent. Resolve refs and oversized replies separately.
@@ -88,15 +131,22 @@ public final class Change {
     // --ignore-submodules=none: a submodule entry counts whatever .gitmodules, which the change itself can write, or git's settings say of it.
     // --raw gives the status and path that --name-status gives, after the modes before and after: ":100644 160000 <id> <id> T".
     private Change(String base, String baseName, String head) {
+        this(base, baseName, head, null);
+    }
+
+    private Change(String base, String baseName, String head, String raw) {
         this.base = base;
         this.baseName = baseName;
         this.head = head;
         List<File> files = new ArrayList<>();
         Map<String, Blob> blobs = new HashMap<>();
         Set<String> submodules = new HashSet<>(), modeOnly = new HashSet<>();
-        Proc diff = Proc.run(Ctx.root, "git", "diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", base, head);
-        if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
-        String[] parts = diff.out().split("\0");
+        if (raw == null) {
+            Proc diff = Proc.run(Ctx.root, "git", "diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "-z", base, head);
+            if (!diff.ok()) throw new UsageException("git diff failed: " + diff.err().strip());
+            raw = diff.out();
+        }
+        String[] parts = raw.split("\0");
         for (int i = 0; i + 1 < parts.length; i += 2) {
             String[] meta = parts[i].split(" ");
             String status = meta[meta.length - 1].substring(0, 1), path = parts[i + 1];

@@ -82,10 +82,12 @@ final class Landed {
         }
         String range = from == null ? tip : from + ".." + tip;
         Proc count = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--count", range);
-        Proc list = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--max-count=" + max, range);
+        Proc list = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--parents", "--max-count=" + max, range);
+        boolean batch = list.ok();
+        if (!batch) list = Proc.run(Ctx.root, "git", "rev-list", "--first-parent", "--max-count=" + max, range);
         if (!count.ok() || !list.ok()) throw new UsageException("git rev-list failed: " + (count.ok() ? list : count).err().strip());
         long total = Long.parseLong(count.out().strip());
-        List<String> commits = list.out().isBlank() ? List.of() : List.of(list.out().strip().split("\\R"));
+        List<Change.Revision> commits = Change.parents(list.out());
 
         Path records = null;
         String recordsLine;
@@ -104,7 +106,15 @@ final class Landed {
         }
 
         List<Walked> walked = new ArrayList<>();
-        for (String c : commits) walked.add(walk(c, records));
+        for (int start = 0; start < commits.size(); start += MAX_COMMITS) {
+            var group = commits.subList(start, Math.min(start + MAX_COMMITS, commits.size()));
+            var diffs = batch ? Change.firstParentDiffs(group, true) : Map.<String, String>of();
+            Map<String, String> texts = group.size() < 2 ? Map.of() : Git.commitTexts(group.stream().map(Change.Revision::id).toList());
+            for (Change.Revision c : group) {
+                String text = texts.get(c.id());
+                walked.add(walk(c.id(), c.change(text, diffs.get(c.id())), subject(c.id(), text), records));
+            }
+        }
         long withRecord = walked.stream().filter(Walked::hasRecord).count(), covered = walked.stream().filter(w -> w.covered() != null).count();
         md.add("- walked: " + walked.size() + " commit" + (walked.size() == 1 ? "" : "s") + " of " + PrReport.code(name) + ", first parent only, newest first, "
                 + (from == null ? "from its tip down" : "after " + from) + (total > walked.size() ? "; " + (total - walked.size()) + " older " + (total - walked.size() == 1 ? "one was" : "ones were")
@@ -140,8 +150,7 @@ final class Landed {
         return String.join("\n", md) + "\n";
     }
 
-    private static Walked walk(String commit, Path records) {
-        Change change = Change.ofCommit(commit);
+    private static Walked walk(String commit, Change change, String subject, Path records) {
         String tree = change.head;
         List<String> why = new ArrayList<>();
         List<String> brought = new ArrayList<>(), edited = new ArrayList<>();
@@ -224,7 +233,7 @@ final class Landed {
         }
         String covered = record != null && why.isEmpty() ? "mandate " + PrReport.code(record.mandate()) + ", blob " + Git.shortId(record.mandateBlob()) + ", scope " + record.scope()
                 + ", approval satisfied" + approval(record.approval()) + (brought.isEmpty() ? "; the mandate came with an earlier commit of the base branch" : "") : null;
-        return new Walked(commit, tree, subject(commit), has, why, covered);
+        return new Walked(commit, tree, subject, has, why, covered);
     }
 
     private static String approval(TreeRecord.Approval a) {
@@ -247,14 +256,16 @@ final class Landed {
     }
 
     // The first line of the commit's message, as git keeps it.
-    private static String subject(String commit) {
-        Proc p = Proc.run(Ctx.root, "git", "cat-file", "commit", commit);
-        if (!p.ok()) return "";
-        int body = p.out().indexOf("\n\n");
-        if (body < 0) return "";
-        String message = p.out().substring(body + 2);
-        int end = message.indexOf('\n');
-        return end < 0 ? message : message.substring(0, end);
+    private static String subject(String commit, String text) {
+        if (text == null) {
+            Proc p = Proc.run(Ctx.root, "git", "cat-file", "commit", commit);
+            if (!p.ok()) return "";
+            text = p.out();
+        }
+        int at = text.indexOf("\n\n");
+        if (at < 0) return "";
+        int end = text.indexOf('\n', at + 2);
+        return text.substring(at + 2, end < 0 ? text.length() : end);
     }
 
     private static int max(Map<String, String> opt) {
