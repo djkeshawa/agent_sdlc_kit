@@ -1,6 +1,8 @@
 package sdlc.selftest;
 
 import static sdlc.selftest.Asserts.check;
+import static sdlc.selftest.Asserts.expect;
+import static sdlc.selftest.Asserts.tool;
 import static sdlc.selftest.TestRepo.commitStaged;
 import static sdlc.selftest.TestRepo.git;
 import static sdlc.selftest.TestRepo.write;
@@ -15,6 +17,7 @@ import sdlc.core.Config;
 import sdlc.core.Ctx;
 import sdlc.core.Store;
 import sdlc.core.Work;
+import sdlc.guard.Decision;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 import sdlc.workflow.Ci;
@@ -48,12 +51,14 @@ final class RoundTests {
             ci(repo);
             storyReviews(repo);
             citations(repo);
+            progress(repo);
         });
     }
 
     private static void reviews(Path repo) throws IOException {
         String c1 = head(repo);
-        String out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1.substring(0, 7), "- [BLOCKING] F1 src/A.java:1 - no test - cites TS-01 - repro: mvn test -> 1 failure");
+        String out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1.substring(0, 7), "- [BLOCKING] F1 src/A.java:1 - no test - cites TS-01 - repro: mvn test -> 1 failure\n"
+                + "- [BLOCKING] F2 src/A.java:1 - no other test - cites TS-04 - repro: mvn test -> 1 failure");
         check("rounds: review round 1 on a commit is recorded", code == 0 && reviewCount("PROJ-8") == 1);
 
         out = review(repo, "PROJ-8", "CHANGES_REQUESTED", c1.substring(0, 7), "- [BLOCKING] F1 src/A.java:1 - still no test, said again - cites TS-01 - repro: mvn test -> 1 failure");
@@ -200,10 +205,10 @@ final class RoundTests {
         state = Work.state(story);
         Map<String, Object> spent = Work.taskState(state, "PROJ-21");
         spent.put("status", "started");
-        for (int r = 3; r <= 5; r++) Work.list(spent, "reviews").add(Store.map("round", r, "commit", "1111111", "verdict", "CHANGES_REQUESTED", "at", "2026-01-02T00:00:0" + r + "Z"));
+        Work.list(spent, "reviews").add(Store.map("round", 3, "commit", "1111111", "verdict", "CHANGES_REQUESTED", "at", "2026-01-02T00:00:03Z"));
         Work.save(story, state);
         out = review(story, story, "APPROVE", head(repo), "Approved once more.");
-        check("story review: refused when a covered task is out of rounds and not approved", code == 1 && out.contains("PROJ-21 already used all 5 review rounds")
+        check("story review: refused when a covered task is out of rounds and not approved", code == 1 && out.contains("PROJ-21 already used all 3 review rounds")
                 && reviewCount(story, "PROJ-22") == 3);
 
         // A review per task: the commits to look at are counted from the active task's own last review, not from another task's.
@@ -272,10 +277,119 @@ final class RoundTests {
         check("citation: an ADVISORY finding may cite a rule alone", code == 0 && !out.contains("WARNING"));
     }
 
-    // Records this BLOCKING finding as the first round of a new story.
-    private static String first(Path repo, String finding) throws IOException {
+    // The review loop stops when it makes no progress, computed from the recorded rounds. Each loop that stops stands beside one that may go on.
+    private static void progress(Path repo) throws IOException {
+        check("progress: by default a loop has 1 to 3 review rounds", Ctx.cfg.num("loops.review.min", 0) == 1 && Ctx.cfg.num("loops.review.max", 0) == 3);
+        String a1 = "src/A.java:1 - no test for day 30 - cites TS-01", a2 = "src/A.java:9 - no test for day 31 - cites TS-02", b1 = "src/B.java:1 - wrong total - cites TS-01";
+
+        newLoop();
+        round(repo, a1, a2, b1);
+        String out = round(repo, "src/A.java:3 - day 32 - cites TS-03", "src/C.java:3 - wrong year - cites TS-02");
+        check("progress: fewer findings, none of them from before: the loop goes on", code == 0 && out.contains("Send the blocking findings to the implementer. Rounds left: 1.") && !out.contains("STOP"));
+        expect("progress: another implementer may start", implementer(), Decision.Kind.ALLOW);
+        check("progress: status names no stop", stopLines().isEmpty());
+        round(repo);
+        check("progress: the approval of the last round is recorded", code == 0 && reviewCount("PROJ-90", "PROJ-91") == 3 && stopLines().isEmpty());
+
+        newLoop();
+        round(repo, a1, a2);
+        out = round(repo, "`src/A.java:40` - the 30th day still has no test - cites correctness, ts-01");
+        check("progress: a finding with the same file and scenario is back, in other words and on another line: the loop stops and says why", code == 0
+                && out.contains("STOP: PROJ-91 cannot go on: the blocking finding of round 1 in src/A.java (TS-01) is back in round 2.") && out.contains("hand over to the human"));
+        out = round(repo);
+        check("progress: after a stop the next round is refused, an approval too, and uses up no round", code == 1 && out.contains("REFUSED: PROJ-91 cannot go on") && out.contains("Hand over to the human")
+                && reviewCount("PROJ-90", "PROJ-91") == 2);
+        Decision stopped = implementer();
+        check("progress: after a stop no implementer starts, and the refusal says why and to hand over", stopped.kind() == Decision.Kind.DENY && stopped.reason().contains("is back in round 2")
+                && stopped.reason().contains("Hand over to the human"));
+        check("progress: status shows the stop once, in place of the next review", stopLines().size() == 1 && stopLines().get(0).contains("is back in round 2")
+                && sdlc.workflow.Gates.summary("PROJ-90").stream().noneMatch(l -> l.startsWith("Next review")));
+        check("progress: a stop approves nothing, the pull request gate stays closed", gateWaitsForApproval());
+
+        write(repo, "docs/agent/review-decisions/PROJ-90.md", "- round 2, F1: Ann (lead) said \"test it with the clock of the order\", 2026-12-22\n");
+        check("progress: a decision that is not committed does not end the stop", implementer().kind() == Decision.Kind.DENY);
+        commit(repo, "docs(PROJ-90): the decision on F1");
+        expect("progress: once the person's decision is committed the work may go on", implementer(), Decision.Kind.ALLOW);
+        check("progress: the decision approves nothing either", gateWaitsForApproval());
+        out = round(repo, a1);
+        check("progress: the decision allows one more round, no more", code == 0 && reviewCount("PROJ-90", "PROJ-91") == 3 && implementer().kind() == Decision.Kind.DENY);
+        write(repo, "docs/agent/review-decisions/PROJ-90.md", "- round 3, F1: Ann (lead) said \"once more\", 2026-12-22\n");
+        commit(repo, "docs(PROJ-90): another decision on F1");
+        check("progress: a decision gives no round beyond loops.review.max", implementer().reason().contains("PROJ-91 already used all 3 review rounds"));
+
+        for (List<String> again : List.of(List.of("src/A.java:1 - no test for day 29 - cites TS-03"), List.of("src/C.java:1 - no test for day 30 - cites TS-01"), List.of("src/A.java:7 - wrong sum - cites correctness"))) {
+            newLoop();
+            round(repo, a1, "src/A.java:5 - null is not handled - cites correctness");
+            check("progress: not taken for a finding of round 1: " + again.get(0), !round(repo, again.toArray(String[]::new)).contains("STOP"));
+        }
+
+        newLoop();
+        round(repo, a1);
+        out = round(repo, "src/C.java:3 - wrong year - cites TS-05");
+        check("progress: as many findings as the round before, though another one: the loop stops with both numbers", out.contains("the number of blocking findings does not fall (round 1: 1, round 2: 1)")
+                && implementer().kind() == Decision.Kind.DENY);
+
+        newLoop();
+        round(repo, a1, a2);
+        out = round(repo, "SAME CLASS AS round 1 src/C.java:3 - day 28 has no test either - cites TS-05");
+        check("progress: the reviewer's SAME CLASS AS stops the loop where file and scenario differ", out.contains("STOP: PROJ-91 cannot go on: round 2 marks a finding SAME CLASS AS one of an earlier round"));
+
+        Config standard = Ctx.cfg;
+        Ctx.cfg = Config.parse("stack: java-maven\njira:\n  projectKeys: [PROJ]\nloops:\n  review: {max: 5}\n");
+        try {
+            newLoop();
+            round(repo, a1, a2, b1, "src/D.java:1 - d - cites TS-06");
+            round(repo, "src/E.java:1 - e - cites TS-07", "src/E.java:2 - e - cites TS-08", "src/E.java:3 - e - cites TS-09");
+            out = round(repo, "src/F.java:1 - f - cites TS-10", "src/F.java:1 - f - cites TS-11");
+            check("progress: a repository keeps its own loops.review.max", code == 0 && out.contains("Rounds left: 2.") && implementer().kind() == Decision.Kind.ALLOW);
+            out = round(repo, a2);
+            check("progress: a finding that was gone for some rounds and is back stops the loop", out.contains("the blocking finding of round 1 in src/A.java (TS-02) is back in round 4"));
+
+            newLoop();
+            round(repo, a1);
+            round(repo);
+            check("progress: an approval ends a loop, so the first findings after it start a new one", !round(repo, a1).contains("STOP") && code == 0);
+
+            newLoop();
+            round(repo, a1, a2);
+            Map<String, Object> state = Work.state("PROJ-90");
+            Json.obj(Work.list(Work.taskState(state, "PROJ-91"), "reviews").get(0)).remove("findings");
+            Work.save("PROJ-90", state);
+            check("progress: a round recorded by an older kit has only its number of findings, and that is compared", !round(repo, a1).contains("STOP") && round(repo, b1).contains("does not fall"));
+        } finally {
+            Ctx.cfg = standard;
+        }
+    }
+
+    private static void newLoop() {
         Work.save("PROJ-90", Store.map("tasks", Store.map("PROJ-91", Store.map("status", "started"))));
         Work.setCurrent("PROJ-90", "PROJ-91");
+    }
+
+    // Commits a change and records a review of it: these BLOCKING findings, or an approval when there are none.
+    private static String round(Path repo, String... findings) throws IOException {
+        write(repo, "src/Fix.java", "class Fix { int n" + reports + "; }\n");
+        commit(repo, "fix(PROJ-91): a fix");
+        StringBuilder body = new StringBuilder("Round.");
+        for (int i = 0; i < findings.length; i++) body.append("\n- [BLOCKING] F").append(i + 1).append(' ').append(findings[i]).append(" - repro: mvn test -> 1 failure");
+        return review("PROJ-90", "PROJ-91", findings.length == 0 ? "APPROVE" : "CHANGES_REQUESTED", head(repo), body.toString());
+    }
+
+    private static Decision implementer() {
+        return tool("runSubagent", "{\"agentName\":\"implementer\",\"prompt\":\"fix\"}");
+    }
+
+    private static List<String> stopLines() {
+        return sdlc.workflow.Gates.summary("PROJ-90").stream().filter(l -> l.startsWith("STOP")).toList();
+    }
+
+    private static boolean gateWaitsForApproval() {
+        return sdlc.workflow.Gates.prProblems("PROJ-90", null).contains("PROJ-91: the last review did not approve");
+    }
+
+    // Records this BLOCKING finding as the first round of a new story.
+    private static String first(Path repo, String finding) throws IOException {
+        newLoop();
         return review("PROJ-90", "PROJ-91", "CHANGES_REQUESTED", head(repo), "- [BLOCKING] " + finding);
     }
 

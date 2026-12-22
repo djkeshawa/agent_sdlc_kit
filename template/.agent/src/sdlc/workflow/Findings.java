@@ -1,9 +1,15 @@
 package sdlc.workflow;
 
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-/** What a BLOCKING finding of a review report cites: it blocks for a criterion, a scenario or a defect class, never for a rule alone (RV-02). */
+import sdlc.util.SafeOut;
+
+/** What a BLOCKING finding of a review report cites: it blocks for a criterion, a scenario or a defect class, never for a rule alone (RV-02).
+ *  Its file and what it cites also say whether it is the finding of an earlier round. */
 final class Findings {
     enum Citation { CLEAR, UNCLEAR, NONE }
 
@@ -18,7 +24,26 @@ final class Findings {
     private static final Pattern REPRO = Pattern.compile("(?i)\\brepro:.*");
     private static final Pattern FILE = Pattern.compile("[\\w./\\\\-]+\\.[A-Za-z]+(?::[0-9]+)?");
 
+    // A file name with a folder or with a line number: "BigDecimal.scale" is no file.
+    private static final Pattern PLACE = Pattern.compile("[\\w.@/\\\\][^\\s`*\"',;:]*(?:[/\\\\][^\\s`*\"',;:]*\\.[A-Za-z]\\w*|\\.[A-Za-z]\\w*(?=:[0-9]))");
+    private static final Pattern KNOWN = Pattern.compile("(?i)\\b(?:(TS|P|T|JV|JT|JS|SQ|RV)-|AC[- ]?|criterion #?)([0-9]+)\\b");
+
     private Findings() {}
+
+    /**
+     * How a finding is known again in a later round: its file with each scenario, criterion or rule it cites, like "src/A.java TS-02".
+     * The words are left out, as each round words a finding anew, and the line number, as a fix moves it. The defect class is left out
+     * too: two findings of "correctness" in one file are often two defects. A finding that comes back in another file or under another
+     * citation is not guessed: the reviewer marks it SAME CLASS AS (Loops.noProgress reads that mark too).
+     */
+    static List<String> keys(String finding) {
+        String text = REPRO.matcher(finding).replaceFirst(""), cited = cited(finding);
+        Matcher place = PLACE.matcher(text);
+        if (!place.find()) return List.of();
+        String file = SafeOut.oneLine(place.group().replace('\\', '/').replaceFirst("^\\./", "")); // a stop prints it
+        return KNOWN.matcher(cited.isBlank() ? text : cited).results()
+                .map(m -> file + " " + (m.group(1) == null ? "AC" : m.group(1).toUpperCase(Locale.ROOT)) + "-" + m.group(2)).distinct().toList();
+    }
 
     /**
      * CLEAR: a criterion, a scenario or a defect class stands after "cites". NONE: nothing does, or only rule ids and words of taste.

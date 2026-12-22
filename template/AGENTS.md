@@ -13,7 +13,7 @@ Refresh changed inputs, run every gate and keep exit codes and failures.
 1. QE: `/test-design KEY` -> test scenarios + mind map in Confluence -> a QE lead approves in Jira.
 2. Developer: `/design KEY` -> this team's LLD in Confluence -> a tech lead approves in Jira.
 3. Developer: `/feature STORY` -> Jira sub-tasks from the approved LLD -> per task: implement
-   (test-first) -> verify; then one blind review of the story (1..5 rounds) -> QA -> PR -> CI auto-fix loop.
+   (test-first) -> verify; then one blind review of the story (1..3 rounds) -> QA -> PR -> CI auto-fix loop.
 4. Humans merge. Agents never approve, merge, tag or push to protected branches.
 
 Every Jira ticket that changes code (story, bug, task) takes this flow. A bug takes it small: the

@@ -208,6 +208,29 @@ advice, so the tool refuses this finding, says how to correct it, and no round i
 When the tool cannot tell what is cited (`cites the approved LLD`), it records the report and
 prints a `WARNING`.
 
+**When the review loop stops.** After each round the tool compares the recorded rounds. It stops
+the loop and hands over to a person when:
+
+- **a blocking finding comes back.** Same file and same cited scenario, criterion or rule as in an
+  earlier round. Other words or another line number do not hide it. When the file or the citation
+  is another one, the reviewer marks the finding `SAME CLASS AS round 1`, and that stops it too.
+- **the number of blocking findings does not fall** from one round to the next: 2 then 2, or 1 then 1,
+  even when they are other findings.
+- **all rounds are used** (`loops.review.max`, 3 by default).
+
+An approval ends the loop. The rounds before it are not compared with those after it, but they still
+count for `loops.review.max`.
+
+```
+STOP: PAY-10 cannot go on: the blocking finding of round 1 in src/Refund.java (TS-02) is back in round 2. Show a person the findings and ask what to do. Commit their answer as one line in docs/agent/review-decisions/PAY-9.md: that allows one more round. Start no implementer run: hand over to the human.
+```
+
+`status` shows the same line. `review record`, `task start` of that task and the start of another
+implementer are refused. The person says what to do: accept the finding, or fix it in a certain
+way. Their answer is one line in `docs/agent/review-decisions/<STORY>.md`. Once it is committed,
+one more round may run, but never more than `loops.review.max`. A stop and a decision approve
+nothing: the pull request gate stays closed until a review approves.
+
 **The time budget.** With `loops.time.maxMinutes` set (say 120), the story's first `task start`
 starts its clock, and `status`, `task start`, `task finish` and `tasks list` show where it stands,
 so an agent does not have to guess the time:

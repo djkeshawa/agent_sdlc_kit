@@ -222,6 +222,8 @@ public final class Tasks {
                 return w.console.fail("The LLD changed since the tasks were created (now v" + now.version() + "). Get it re-approved and run: java .agent/Sdlc.java tasks create " + story);
         }
         Map<String, Object> t = Work.taskState(state, taskKey);
+        String stop = Loops.stopRefusal(story, taskKey, Work.list(t, "reviews"));
+        if (!stop.isEmpty()) return w.console.fail(stop);
         // With one review for the whole story, after its last task, a dependency that is started is enough; with a review per task it must be approved.
         List<String> ready = Ctx.cfg.reviewEachTask() ? List.of("approved") : List.of("started", "approved");
         // Read each task at most once, stopping at the first unmet dependency in the requested order.
