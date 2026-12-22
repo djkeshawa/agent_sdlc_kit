@@ -67,12 +67,14 @@ final class OnePageTests {
         check("one page: the NOT NEEDED answer names the template, the draft, the publish command and one task", out.contains(Approvals.ONE_PAGE)
                 && out.contains(".sdlc/PROJ-31/drafts/lld.md") && out.contains("java .agent/Sdlc.java docs publish PROJ-31 lld --file .sdlc/PROJ-31/drafts/lld.md")
                 && out.contains("with exactly one task") && out.contains("open questions to a person before the first publish"));
+        check("one page: the NOT NEEDED answer names the one command that takes the ticket on, before and after the approval",
+                out.contains(" /story PROJ-31 takes the ticket from here to its pull request, before and after that approval.") && !out.contains("/design") && !out.contains("/feature"));
         int reads = tracker.typeReads;
         code = cli("PROJ-31", "lld");
         check("one page: the LLD command uses the type it just read", tracker.typeReads == reads + 1);
-        check("one page: before the page, the next step is /design with the template, and no test design",
-                code == 1 && err().contains("Next for PROJ-31: /design PROJ-31 (PROJ-31 is a Bug, which takes the one-page route: one page from " + Approvals.ONE_PAGE
-                        + " with exactly one task, and no test design), then /feature PROJ-31.") && !err().contains("/test-design"));
+        check("one page: before the page, the next step is /story with the template, and no other command",
+                code == 1 && err().contains("Next for PROJ-31: /story PROJ-31 (PROJ-31 is a Bug, which takes the one-page route: one page from " + Approvals.ONE_PAGE
+                        + " with exactly one task, and no test design).") && !err().contains("/test-design") && !err().contains("/design") && !err().contains("/feature"));
         publish("PROJ-31", 1);
         String only = "This is the only approval for PROJ-31: a Bug takes the one-page route, so no test design and no QE approval follow.";
         check("one page: publishing says the page is the only approval, also in the approver's comment", out().contains(only) && lastComment("PROJ-31").contains(only));
@@ -141,14 +143,14 @@ final class OnePageTests {
         said.err.clear();
         int before = tracker.created.size();
         String own = "PROJ-33 is a Bug, which takes the one-page route: it needs its own LLD titled 'PROJ-33 - LLD - pay' in space DEV, and the LLD of a parent issue"
-                + " does not count. Write it with /design PROJ-33";
+                + " does not count. Write it with /story PROJ-33";
         check("parent only: tasks create refuses a bug with only its parent's pages, and says it needs its own page",
                 create("PROJ-33") == 1 && err().contains(own) && tracker.created.size() == before);
-        check("parent only: approval check lld gives the same answer, with /design as the next step", cli("PROJ-33", "lld") == 1 && err().contains(own)
-                && err().contains("Next for PROJ-33: /design PROJ-33 (PROJ-33 is a Bug"));
+        check("parent only: approval check lld gives the same answer, with /story as the next step", cli("PROJ-33", "lld") == 1 && err().contains(own)
+                && err().contains("Next for PROJ-33: /story PROJ-33 (PROJ-33 is a Bug"));
         tracker.types.put("PROJ-37", "Bug");
         check("one page: a bug with no page and no parent is told to write its own page", cli("PROJ-37", "lld") == 1
-                && err().contains("PROJ-37 is a Bug, which takes the one-page route: it needs its own LLD titled 'PROJ-37 - LLD - pay' in space DEV. Write it with /design PROJ-37"));
+                && err().contains("PROJ-37 is a Bug, which takes the one-page route: it needs its own LLD titled 'PROJ-37 - LLD - pay' in space DEV. Write it with /story PROJ-37"));
     }
 
     private static void otherTypes() {
@@ -210,9 +212,9 @@ final class OnePageTests {
                 out.contains("exactly one task") && out.contains("no API contract, security, build or database file") && out.contains("paths.fullRoute") && out.contains("paths.ask")
                 && out.contains("no solution design governs it") && out.contains(Approvals.SMALL_STORY) && !out.contains(Approvals.ONE_PAGE)
                 && out.contains("java .agent/Sdlc.java docs publish PROJ-61 lld --file .sdlc/PROJ-61/drafts/lld.md") && out.contains("/test-design PROJ-61"));
-        check("small story: before the page the next step is /design with its template, and no test design", cli("PROJ-61", "lld") == 1
-                && err().contains("Next for PROJ-61: /design PROJ-61 (PROJ-61 is a Story, which takes the one-page route: one page from " + Approvals.SMALL_STORY
-                        + " with exactly one task, and no test design), then /feature PROJ-61."));
+        check("small story: before the page the next step is /story with its template, and no test design", cli("PROJ-61", "lld") == 1
+                && err().contains("Next for PROJ-61: /story PROJ-61 (PROJ-61 is a Story, which takes the one-page route: one page from " + Approvals.SMALL_STORY
+                        + " with exactly one task, and no test design)."));
         publish("PROJ-61", List.of(BILL + "Units.java", "src/test/java/com/acme/bill/UnitsTest.java"));
         String only = "This is the only approval for PROJ-61: a small Story takes the one-page route, so no test design and no QE approval follow.";
         check("small story: publishing says the page is the only approval, also to the approver", out().contains(only) && lastComment("PROJ-61").contains(only));

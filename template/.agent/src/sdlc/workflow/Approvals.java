@@ -55,7 +55,7 @@ public final class Approvals {
             String space = Ctx.cfg.str("confluence.publish." + type + ".space");
             if (!route.listed()) reasons.add("no " + Docs.label(type) + " titled '" + Docs.title(type, key) + "' (or for a parent issue) in space " + space);
             else reasons.add(key + " is a " + route.type() + ", which takes the one-page route: it needs its own LLD titled '" + Docs.title(type, key) + "' in space " + space
-                    + (w.docs.own(key, type) == null ? "" : ", and the LLD of a parent issue does not count") + ". Write it with /design " + key);
+                    + (w.docs.own(key, type) == null ? "" : ", and the LLD of a parent issue does not count") + ". Write it with /story " + key);
             return new Result(false, "", null, reasons, "", null);
         }
         return checkDoc(doc, w.wiki.page(doc.id()));
@@ -158,7 +158,7 @@ public final class Approvals {
         return "NOT NEEDED: " + key + " is a " + route.type() + ", which takes the one-page route " + (route.small() ? "while it is small " : "") + "(" + route.setting() + " in .agent/sdlc.yml): no test design.\n"
                 + small + "Write one page from " + route.template() + " to " + draft + ", with exactly one task. Put your open questions to a person before the first publish.\n"
                 + "Publish it with: java .agent/Sdlc.java docs publish " + key + " lld --file " + draft + "\n"
-                + "A person approves that page; it is the ticket's only approval."
+                + "A person approves that page; it is the ticket's only approval. /story " + key + " takes the ticket from here to its pull request, before and after that approval."
                 + (route.small() ? "\nIf the story turns out bigger, stop and take the full route: /test-design " + key : "");
     }
 
@@ -291,15 +291,17 @@ public final class Approvals {
     }
 
     // The steps of the flow still open for a ticket, in order, as the gates are set: test design, LLD (tasks come from it), then /feature.
+    // On the one-page route one command takes all of them.
     private String next(String key, String type, Result known, Route route) {
+        if (route.onePage()) return "Next for " + key + ": /story " + key + " (" + key + " is a " + route.type() + ", which takes the one-page route: one page from " + route.template()
+                + " with exactly one task, and no test design).";
         List<String> steps = new ArrayList<>();
         try {
             for (String t : List.of("testDesign", "lld")) {
                 String mode = Ctx.cfg.str("gates." + t, "required");
-                if (t.equals("testDesign") && (mode.equals("off") || route.onePage())) continue;
+                if (t.equals("testDesign") && mode.equals("off")) continue;
                 Result r = t.equals(type) ? known : inspect(key, t, route);
-                if (r.doc() == null) steps.add(t.equals("testDesign") ? "/test-design " + key : "/design " + key + (route.onePage() ? " (" + key + " is a " + route.type()
-                        + ", which takes the one-page route: one page from " + route.template() + " with exactly one task, and no test design)" : ""));
+                if (r.doc() == null) steps.add(t.equals("testDesign") ? "/test-design " + key : "/design " + key);
                 else if (!r.approved() && mode.equals("required")) steps.add("a person approves the " + (t.equals("lld") ? "LLD" : "test design"));
             }
         } catch (RuntimeException e) {

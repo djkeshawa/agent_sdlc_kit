@@ -117,6 +117,10 @@ Jira story (product owner) + one pager / HLD in Confluence
    |  HUMAN GATE: a human reviews and merges the PR
 ```
 
+A bug, or a story small enough for one page, takes one approval and one command: `/story KEY`
+writes the page and stops; after the tech lead's approval the same command goes on to the pull
+request. [docs/04](docs/04-daily-workflow.md#the-one-page-route).
+
 A feature that spans several components adds an epic level on top: `/solution EPIC`
 (architect) -> one story per component -> the flow above in each repository, with each
 team's design held to its slice of the solution. [docs/08](docs/08-multi-component.md).
@@ -150,9 +154,9 @@ agent_sdlc_kit/
     ├── .githooks/                 <- pre-commit, commit-msg, pre-push
     ├── .github/
     │   ├── copilot-instructions.md, instructions/   <- rules every agent reads
-    │   ├── agents/                <- orchestrator, analyst, qe-designer, designer, implementer,
+    │   ├── agents/                <- orchestrator, analyst, qe-designer, designer, implementer, author,
     │   │                             reviewer, qa-verifier, ci-fixer, architect, impact-analyst, eval-runner
-    │   ├── prompts/               <- /analyse, /test-design, /design, /feature, /review, /fix-ci,
+    │   ├── prompts/               <- /analyse, /story, /test-design, /design, /feature, /review, /fix-ci,
     │   │                             /solution, /eval-scoping, /mandate
     │   ├── skills/                <- Java standards, testing, code review, Sonar fixes, Jira/Confluence
     │   ├── hooks/guardrails.json  <- Copilot agent hooks -> the tool

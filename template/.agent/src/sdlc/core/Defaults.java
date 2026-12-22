@@ -100,6 +100,7 @@ public final class Defaults {
               qe-designer: {model: ""}
               designer: {model: ""}
               implementer: {model: ""}
+              author: {model: ""}
               reviewer: {model: ""}
               qa-verifier: {model: ""}
               ci-fixer: {model: ""}

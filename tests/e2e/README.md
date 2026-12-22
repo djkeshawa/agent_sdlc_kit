@@ -28,6 +28,7 @@ Both processes must succeed.
 | `flow.py` | the test itself: installs the template into a scratch repository and walks the flow |
 | `bugroute.py` | a ticket of type Bug on the one-page route (one page, one approval, no test design), run by `flow.py` in its namespace, in a copy of its project |
 | `smallroute.py` | a small story on the one-page route: one page, one approval, a contract file touched late that the gates refuse, and the way out through a test design. Run by `flow.py` in its namespace, in a copy of its project |
+| `authorroute.py` | `/story`: a small story from ticket to green CI with the commands of `author.agent.md`, taken from that file and run in its order behind the guard's hook: a wrong value on the approved page corrected and approved again, a review finding fixed and reviewed again. Run by `flow.py` in its namespace, in a copy of its project |
 | `vitest.py` | `sdlc check` against real Vitest, run by `flow.py` in its namespace (below) |
 | `maven.py` | `sdlc check` against real Maven, Surefire and JUnit 4 and 5: `python3 tests/e2e/maven.py BUILD WORKDIR`. Not part of `run.py`; `sh verify/run.sh real` runs it |
 | `gradle.py` | `sdlc check` against real Gradle and JUnit 4 and 5: `python3 tests/e2e/gradle.py BUILD WORKDIR` ([below](#real-gradle)). Not part of `run.py`; `sh verify/run.sh real` runs it |

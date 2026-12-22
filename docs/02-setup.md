@@ -245,7 +245,7 @@ wrote one, on this branch (`docs(PAY-1): project profile`) and does not push. Yo
 and open the pull request to `develop`. Review it like any PR; agents follow it before the generic
 skills.
 
-Merge this pull request **before the first story**. `/feature` cuts each story branch from
+Merge this pull request **before the first story**. `/feature` and `/story` cut each story branch from
 `origin/develop`, so a story started before the merge has no profile. A story branch cut from
 this branch instead carries the profile commit into its own pull request: do that only knowingly.
 
@@ -291,8 +291,8 @@ authors** (in Restricted Mode no hooks, agents or MCP run). Accept the recommend
 
 | What | How | Expected |
 | --- | --- | --- |
-| Custom agents | agent picker under the chat box | orchestrator, analyst, qe-designer, designer, implementer, reviewer, qa-verifier, ci-fixer |
-| Prompt files | type `/` in chat | `/analyse`, `/test-design`, `/design`, `/feature`, `/review`, `/fix-ci`, `/mandate` |
+| Custom agents | agent picker under the chat box | orchestrator, analyst, qe-designer, designer, implementer, author, reviewer, qa-verifier, ci-fixer |
+| Prompt files | type `/` in chat | `/analyse`, `/story`, `/test-design`, `/design`, `/feature`, `/review`, `/fix-ci`, `/mandate` |
 | Hooks | Command Palette -> **Chat: Configure Hooks** | `.github/hooks/guardrails.json` |
 | MCP | Command Palette -> **MCP: List Servers** | `atlassian`, `github` (and `sonarqube`); start them, Cloud asks you to log in |
 
@@ -345,8 +345,8 @@ java .agent/Sdlc.java config apply
 
 | Tool | Generated | Notes |
 | --- | --- | --- |
-| Claude Code | `.claude/settings.json` (hooks; your other settings are kept), `.claude/agents/`, `.claude/commands/` (`/feature`, `/design`, ...), `.claude/skills/`, `CLAUDE.md` (imports `AGENTS.md`) | Start `claude` in the repository root. `/hooks` lists the four hooks. |
-| Codex | `.codex/hooks.json`, `.codex/agents/*.toml`, `.agents/skills/` (the skills, plus `feature`, `design`, ... as skills) | Codex reads `AGENTS.md` itself. On the first start it asks you to **trust the project and its hooks**; say yes. Any change to `hooks.json` (for example after a kit update) asks again. |
+| Claude Code | `.claude/settings.json` (hooks; your other settings are kept), `.claude/agents/`, `.claude/commands/` (`/story`, `/feature`, `/design`, ...), `.claude/skills/`, `CLAUDE.md` (imports `AGENTS.md`) | Start `claude` in the repository root. `/hooks` lists the four hooks. |
+| Codex | `.codex/hooks.json`, `.codex/agents/*.toml`, `.agents/skills/` (the skills, plus `story`, `feature`, `design`, ... as skills) | Codex reads `AGENTS.md` itself. On the first start it asks you to **trust the project and its hooks**; say yes. Any change to `hooks.json` (for example after a kit update) asks again. |
 
 The generated files are guardrail files (agents cannot edit them) and are rebuilt by every
 `config apply`: edit the sources in `.github`, never the copies. Commit them, so every developer

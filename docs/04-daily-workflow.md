@@ -7,10 +7,12 @@ The portable form is `java .agent/Sdlc.java`. A bug or a task that
 changes code takes the same flow, small: the test design is the scenario that fails today plus
 what must stay true, and the LLD is one task.
 
-**A bug on the one-page route.** With `gates.onePage: [Bug]` (the template's setting, see
+## The one-page route
+
+**A bug.** With `gates.onePage: [Bug]` (the template's setting, see
 [docs/03](03-configuration.md)) a ticket whose Jira type is Bug skips the test design:
 `sdlc approval check KEY test-design` answers `NOT NEEDED:` and names `.agent/templates/bugfix.md`.
-`/design KEY` writes that one page (the cause, the scenario that fails today with its expected
+`/story KEY` writes that one page (the cause, the scenario that fails today with its expected
 result, what must stay true, one task), asks its open questions before the first publish, and
 publishes it as the ticket's LLD. A tech lead approves it, and that is the ticket's only approval:
 no QE approval, and no QA round from test design scenarios. The person reads one short page in
@@ -25,12 +27,12 @@ refuses. Where a test could not be judged or no runner here runs a test file, `s
 `check-pr` print a WARN line, the agent copies it into the pull request's body, and a person checks
 the test. To switch the route off, set `onePage: []`.
 
-**A small story on the one-page route.** With `gates.onePageSmall: [Story]` (the template's setting)
+**A small story.** With `gates.onePageSmall: [Story]` (the template's setting)
 a story may take one page too, but only while it is small: exactly one task, and no API contract,
 security, build or database file. The tool decides this, not the agent. Start with
 `sdlc approval check KEY test-design`:
 
-- `NOT NEEDED:` means the story can be small. `/design KEY` writes one page from
+- `NOT NEEDED:` means the story can be small. `/story KEY` writes one page from
   `.agent/templates/small-story.md`: the goal in the story's own words, what it does with exact
   values, what must stay true, one task. A tech lead approves it, and that is the only approval.
 - Any other answer names the reason, for example `task T1 may change pom.xml (paths.ask)`. The story
@@ -47,6 +49,21 @@ If the story turned out bigger, that is no fault: run `/test-design PAY-9`, have
 is the same as for a bug: `verify` wants a test that fails before the change and passes after it. A new
 test often does not compile on the old code. That is no proof, so you get a WARN line and a person
 checks the test. To switch the route off, set `onePageSmall: []`.
+
+**One command, one author.** `/story KEY` is all a developer types for such a ticket, once before
+the approval and once after it:
+
+1. `/story PAY-9` reads the ticket and the code, asks its open questions, publishes the page and stops.
+2. The tech lead posts the approval line, as for any page.
+3. `/story PAY-9` again makes the branch and the task, writes a test that fails, then the code, and
+   runs `verify`. A separate reviewer, who gets only the story key, checks the result. The author
+   fixes what the reviewer proved. Then it opens the pull request and waits for CI. You merge.
+
+The author works in your session, so it does not read the ticket and the code again for each step.
+If it finds later that its approved page is wrong (say the page expects 4.90 where the ticket's rule
+gives 4.95), it corrects the page, publishes it again and stops for a new approval. It does not write
+a test against the wrong value. For a ticket that needs the full route, `/story` says so, names the next command and
+stops. `/design KEY` and then `/feature KEY` still work for a one-page ticket, with more agents.
 
 ## Before you start
 

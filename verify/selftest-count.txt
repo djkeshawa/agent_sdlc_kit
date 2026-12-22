@@ -136,4 +136,5 @@
 # First-hand inspection by author and reviewer.
 # A mutation command that changes the files does not certify the build.
 # A small story on the one-page route: the limits of its page and of its real change, and every way back to the full route.
-6258
+# The author of the one-page route: its rules, its length, its command in the session, and a model setting for every agent.
+6295

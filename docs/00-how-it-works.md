@@ -21,6 +21,7 @@ matter: *what* to test and build (approving the test design and the LLD) and *wh
 | Project profile: this codebase's conventions | `docs/agent/project-profile.md` in the repo | `analyst` agent, once | PR review |
 | Lessons: rules people told agents, bugs not to repeat | `docs/agent/lessons.md` in the repo | any agent, one line at a time ([docs/02, step 7](02-setup.md#the-lessons-file)) | PR review |
 | Test links: `TS-..` -> test method | `docs/test-links/<STORY>.md` in the repo | `implementer` agent | PR review |
+| The one page of a bug or a small story, in place of the test design and the LLD | Confluence, under the LLD's title | `author` agent for a developer | tech lead, in Jira |
 
 Pages are found by the **Jira key in their title**, following the issue's parents (sub-task ->
 story -> epic), so an HLD titled with the epic key is found for every story of that epic.
@@ -63,6 +64,22 @@ story -> epic), so an HLD titled with the epic key is found for every story of t
 HUMAN GATE 3: a human reviews the PR (CODEOWNERS for guardrail files) and merges
 ```
 
+A bug or a small story takes one page and one approval instead
+([docs/04](04-daily-workflow.md#the-one-page-route)). One agent writes the page, the test
+and the code, so no agent hands the work to the next one. Only the review is somebody else's:
+
+```
+/story PAY-120               author, in the session you type it in
+   sdlc approval check PAY-120 test-design   -> NOT NEEDED: the tool decides that one page is enough
+   writes .sdlc/PAY-120/drafts/lld.md, sdlc docs publish PAY-120 lld --file ...
+   HUMAN GATE: the tech lead posts   SDLC-APPROVED PAY-120 lld 229701v1 4c1d0e9a77b2
+
+/story PAY-120               again, after the approval
+   branch; sdlc tasks create; sdlc task start; failing test -> code; commit; sdlc verify
+   reviewer (blind: story key only) -> the author fixes what it proved -> reviewer again
+   sdlc check-pr; git push; gh pr create; sdlc ci wait
+```
+
 For a feature across several components, an epic level comes first: `/solution EPIC`
 (architect agent, approved by an architect on the epic), `stories create EPIC` (one story per
 component, each with its slice of the solution), then the flow above in each repository.
@@ -103,8 +120,9 @@ and the skills in their formats (`tools` in `sdlc.yml`, [docs/02 step 8](02-setu
 | `designer` | `/design KEY` | This team's LLD with contracts and the work breakdown | `.sdlc/*/drafts` |
 | `orchestrator` | `/feature STORY` | Runs the whole delivery, starts the others, checks their work | nothing (runs commands) |
 | `implementer` | orchestrator | One task, test first, inside the task's paths | the task's scope |
-| `reviewer` | orchestrator, `/review TASK` | Blind review against LLD, test design, profile | only its report |
-| `qa-verifier` | orchestrator | Runs integration / contract / e2e scenarios | tests in scope |
+| `author` | `/story KEY` | A bug or a small story from its one page to a green pull request: page, test, code, fixes | `.sdlc/*/drafts`, the task's scope |
+| `reviewer` | orchestrator, author, `/review TASK` | Blind review against LLD, test design, profile | only its report |
+| `qa-verifier` | orchestrator, author | Runs integration / contract / e2e scenarios | tests in scope |
 | `ci-fixer` | orchestrator, `/fix-ci STORY` | Fixes a red Jenkins build or Sonar gate | the task's scope |
 | `architect` | `/solution EPIC` | Solution design for a feature across components: requirements, impact analysis, contracts, order | `.sdlc/*/drafts` |
 | `impact-analyst` | architect (k times), `/eval-scoping` | Which components change, with evidence; started fresh each time | its answer file |
@@ -115,7 +133,7 @@ and the skills in their formats (`tools` in `sdlc.yml`, [docs/02 step 8](02-setu
 ([10. Mandates](10-mandate.md)). It is no step of the ticket flow and opens no code edit: an agent
 runs it only when a person asks for a mandate.
 
-Tip: give the **reviewer a different model family** than the implementer (`agents.reviewer.model`
+Tip: give the **reviewer a different model family** than the implementer and the author (`agents.reviewer.model`
 in `sdlc.yml`, then `java .agent/Sdlc.java config apply`). Different models miss different things.
 
 ## The four guardrail layers

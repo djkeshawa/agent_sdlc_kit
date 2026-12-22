@@ -655,6 +655,8 @@ exec((HERE / "bugroute.py").read_text())
 
 exec((HERE / "smallroute.py").read_text())
 
+exec((HERE / "authorroute.py").read_text())
+
 exec((HERE / "vitest.py").read_text())
 
 exec((HERE / "multi.py").read_text())
