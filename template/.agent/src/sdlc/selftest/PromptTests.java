@@ -22,6 +22,7 @@ import sdlc.mandate.MandateCli;
 import sdlc.mandate.SelfApproval;
 import sdlc.util.Json;
 import sdlc.util.Proc;
+import sdlc.workflow.Holdout;
 import sdlc.workflow.Tasks;
 
 // The kit's own prompt files, generated for Claude Code and Codex as config apply does in a repository.
@@ -208,6 +209,14 @@ final class PromptTests {
         var linked = tasks.stream().filter(t -> !Work.strings(t.get("scenarios")).isEmpty()).toList();
         check("prompts: the shipped LLD gives scenario owners the trace file",
                 !linked.isEmpty() && linked.stream().allMatch(t -> Work.strings(t.get("scope")).contains("docs/test-links/PAY-42.md")));
+        String scenarios = read(kit.resolve(".agent/templates/test-design.md"));
+        Set<String> ids = Holdout.titles(scenarios).keySet();
+        var owners = linked.stream().flatMap(t -> Work.strings(t.get("scenarios")).stream()).toList();
+        check("prompts: every scenario in the example has exactly one owner in the LLD",
+                owners.size() == ids.size() && Set.copyOf(owners).equals(ids));
+        check("prompts: every example starts visible to the team",
+                java.util.Arrays.stream(scenarios.split("(?m)^### TS-")).skip(1)
+                        .allMatch(block -> block.lines().anyMatch(line -> line.startsWith("- Hold-out: no"))));
         PrintStream out = System.out;
         System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
         try {

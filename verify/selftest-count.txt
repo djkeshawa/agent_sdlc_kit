@@ -116,4 +116,5 @@
 # Sparse fingerprints with separated omissions, restored files, a broken link and no local files.
 # Creative handoff, direct checks and credit for observed manual results.
 # Revisit partial results, observable data, session scratch and both designers' checks.
-5725
+# The paired examples assign all test scenarios exactly once and leave every one visible.
+5727

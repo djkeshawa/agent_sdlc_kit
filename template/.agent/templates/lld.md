@@ -12,24 +12,24 @@
 
 ## 1. Context and scope
 
-What the HLD asks of this team, in two or three sentences. In scope / out of scope.
+Quote the goal and define this team's scope and exclusions.
 
 ## 2. Requirements traceability
 
 | Requirement (one pager / HLD) | Design element (section) | Test scenarios |
 | --- | --- | --- |
-| R-01 refund a paid order within 30 days | 4.1 POST /refunds, 5 refund table | TS-01, TS-02 |
+| R-01 Refund a paid order within 30 days | 4.2 Refund endpoint, 4.4 refund table | TS-01, TS-02, TS-03 |
+| R-02 Second approval above 1000 EUR | 4.4 Status, 4.5 approval | TS-04 |
 
 ## 3. Current state
 
-The relevant parts of the code today, with file references (from the project profile and the
-code): modules, classes, data flows this change touches.
+Name affected modules, classes and data flows. Cite code and project rules.
 
 ## 4. Design
 
 ### 4.1 Components and responsibilities
 
-New and changed classes/modules and what each is responsible for. A Mermaid diagram if useful:
+Describe each changed component. Use a diagram if helpful.
 
 ```mermaid
 flowchart LR
@@ -78,6 +78,7 @@ and rollback), data retention, PII classification, data points/metrics this feat
 | --- | --- | --- | --- | --- |
 | refund | id | uuid | no | PK |
 | refund | order_id | uuid | no | FK orders.id, index |
+| refund | status | enum | no | AWAITING_APPROVAL above 1000 EUR, otherwise PENDING |
 
 ### 4.5 Sequence
 
@@ -87,6 +88,12 @@ sequenceDiagram
   RefundController->>RefundService: refund(cmd)
   RefundService->>OrdersClient: getOrder(id)
   RefundService->>RefundRepository: save(refund)
+  RefundService-->>RefundController: current status
+  RefundController-->>Client: 201
+  opt Above 1000 EUR
+    Approver->>RefundService: second approval
+    RefundService->>RefundRepository: set PENDING
+  end
   RefundService-->>Kafka: RefundRequested
 ```
 
@@ -106,25 +113,21 @@ changes on their side (and who does it).
 
 ## 6. Test strategy
 
-How the test scenarios map to test levels in this repository (unit / integration with
-Testcontainers / contract / e2e), test data, and which scenarios are covered elsewhere.
+Map scenarios to this project's test levels, data and owners. Flag external checks.
 
 ## 7. Alternatives considered
 
-Where a real choice exists, compare up to three viable approaches by their effects on users and the cost of change. Explain the choice. Omit alternatives the brief rules out.
+Compare up to three viable approaches by user impact and cost of change. Explain the choice.
 
 ## 8. Risks
 
 ## 9. Work breakdown
 
-Give each Jira sub-task a narrow scope. Put one path or glob per line without comments.
-`tasks create` requires `guard.minScopeDepth` literal folders before the first wildcard
-(Java 4, Node 2). Assign each team TS to one task. Include the test file and the story's
-links file in that task's scope. Replace {KEY} with the ticket key and use the configured
-`trace.dir` if it differs from the example.
+Assign each team TS once. Scope its tests and `trace.dir`/{KEY}.md. Substitute the actual
+directory and key. One path per line, no comments. Keep `guard.minScopeDepth` literal
+folders before the first wildcard (Java 4, Node 2).
 
-Node/TypeScript scopes look the same, with your folders, e.g.
-`src/refunds/**`, `test/refunds/**`, `src/db/migrations/2026*-refund*.ts`.
+Node examples include `src/refunds/**`, `test/refunds/**` and `src/db/migrations/2026*-refund*.ts`.
 
 ```yaml
 # sdlc-tasks
@@ -147,9 +150,10 @@ tasks:
       - src/main/java/com/acme/payments/refund/**
       - src/test/java/com/acme/payments/refund/**
       - docs/test-links/{KEY}.md
-    scenarios: [TS-01, TS-02, TS-03]
+    scenarios: [TS-01, TS-02, TS-03, TS-04]
     acceptance:
-      - Given a paid order within 30 days, when POST /refunds, then 201 and a PENDING refund is stored (TS-01)
-      - Given an order paid 31 days ago, when POST /refunds, then 409 REFUND_WINDOW_CLOSED (TS-02)
-      - Given another customer's order, when POST /refunds, then 404 and nothing stored (TS-03)
+      - Refund the customer's 50 EUR order on day 3 with 201, PENDING and an event (TS-01)
+      - Refuse day 31 with 409 REFUND_WINDOW_CLOSED and store nothing (TS-02)
+      - For another customer's order return 404 and store nothing (TS-03)
+      - Return 201 with PENDING at 1000 EUR. At 1000.01 EUR return 201 with AWAITING_APPROVAL and hold payment until a second approval (TS-04)
 ```

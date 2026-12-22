@@ -43,21 +43,25 @@ List load and latency budgets under "Out of scope" with the performance test loc
 
 - Requirements: R-01
 - Level: unit
+- Hold-out: no
 - Priority: P1
 - Type: boundary
 - Given an order paid 31 days ago
 - When a refund is requested
-- Then 409 with error code REFUND_WINDOW_CLOSED; nothing is stored
+- Then 409 with error code REFUND_WINDOW_CLOSED and nothing is stored
+- Test data: order in state PAID, amount 50.00 EUR
 
 ### TS-04 Refund over 1000 EUR waits for a second approval
 
 - Requirements: R-02
 - Level: integration
+- Hold-out: no
 - Priority: P1
 - Type: boundary
-- Given an order paid 3 days ago, amount 1000.01 EUR
+- Given an order paid 3 days ago
 - When the customer requests a full refund
-- Then the refund is stored with status AWAITING_APPROVAL and no money moves until a second person approves
+- Then 201 with AWAITING_APPROVAL above the threshold and PENDING at it. No money moves on a held refund before a second approval.
+- Test data: 1000.00 and 1000.01 EUR
 
 ## Security
 
@@ -65,11 +69,13 @@ List load and latency budgets under "Out of scope" with the performance test loc
 
 - Requirements: R-01
 - Level: integration
+- Hold-out: no
 - Priority: P1
 - Type: security
 - Given order O1 belongs to customer A
 - When customer B requests a refund of O1
-- Then 404 (not 403, to avoid leaking existence); nothing is stored
+- Then 404 to avoid revealing the order and nothing is stored
+- Test data: O1 paid 3 days ago, amount 50.00 EUR
 
 ## Traceability
 
