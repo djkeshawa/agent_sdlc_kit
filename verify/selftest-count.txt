@@ -119,4 +119,5 @@
 # The paired examples assign all test scenarios exactly once and leave every one visible.
 # The author owns the creative idea and checks that the chosen data exposes a mistake.
 # Check manual evidence, original work and scenario transitions.
-5732
+# Interleaved links preserve error order and reflect edits on the next check.
+5734

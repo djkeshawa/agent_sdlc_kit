@@ -43,40 +43,53 @@ public final class Trace {
         if (needed.isEmpty()) return out;
         Path links = linksFile(story);
         if (!Files.exists(links)) return List.of("no link file " + Ctx.rel(links) + " (one table row per test scenario)");
-        Map<String, String> rows = new LinkedHashMap<>();
+        record Link(String file, String test) {}
+        Map<String, Link> rows = new LinkedHashMap<>();
+        Map<String, Set<String>> pending = new LinkedHashMap<>();
+        Map<String, Set<String>> missing = new LinkedHashMap<>();
         try {
             for (String line : Files.readAllLines(links)) {
                 Matcher r = ROW.matcher(line.trim());
-                if (r.matches()) rows.put(r.group(1), r.group(2).replace("`", "").trim());
+                if (!r.matches() || !needed.contains(r.group(1))) continue;
+                String target = r.group(2).replace("`", "").trim();
+                int hash = target.indexOf('#');
+                String file = hash < 0 ? target : target.substring(0, hash).trim();
+                String test = hash < 0 ? "" : target.substring(hash + 1).trim();
+                rows.put(r.group(1), target.isBlank() ? null : new Link(file, test));
             }
-            // Several scenarios commonly point into the same suite. Keep just the last file for this call.
-            String previous = null, body = null;
+            for (Link link : rows.values()) {
+                if (link != null) pending.computeIfAbsent(link.file(), k -> new LinkedHashSet<>()).add(link.test());
+            }
             for (String ts : needed) {
-                String target = rows.get(ts);
-                if (target == null || target.isBlank()) {
+                Link link = rows.get(ts);
+                if (link == null) {
                     out.add(ts + ": no row");
                     continue;
                 }
-                String lower = target.toLowerCase(Locale.ROOT);
+                String file = link.file(), test = link.test();
+                String lower = file.toLowerCase(Locale.ROOT);
                 if (lower.startsWith("manual:") || lower.startsWith("other-repo:") || lower.startsWith("n/a:")) {
                     exceptions.add(ts);
                     continue;
                 }
-                int hash = target.indexOf('#');
-                String file = hash < 0 ? target : target.substring(0, hash).trim();
-                String test = hash < 0 ? "" : target.substring(hash + 1).trim();
-                if (!file.equals(previous)) {
-                    Path f = Ctx.root.resolve(file);
-                    body = Files.isRegularFile(f) ? Files.readString(f) : null;
-                    previous = file;
-                }
-                if (body == null) out.add(ts + ": test file " + file + " does not exist");
-                else if (!test.isEmpty() && !mentions(body, test)) out.add(ts + ": test '" + test + "' not found in " + file);
+                // On first use check every distinct test in the suite. Retain only the missing names.
+                Set<String> tests = pending.remove(file);
+                if (tests != null) missing.put(file, missingTests(Ctx.root.resolve(file), tests));
+                Set<String> absent = missing.get(file);
+                if (absent == null) out.add(ts + ": test file " + file + " does not exist");
+                else if (absent.contains(test)) out.add(ts + ": test '" + test + "' not found in " + file);
             }
         } catch (IOException e) {
             out.add("cannot read " + Ctx.rel(links) + ": " + e.getMessage());
         }
         return out;
+    }
+
+    private static Set<String> missingTests(Path file, Set<String> tests) throws IOException {
+        if (!Files.isRegularFile(file)) return null;
+        String body = Files.readString(file);
+        tests.removeIf(name -> name.isEmpty() || mentions(body, name));
+        return tests;
     }
 
     private static final Pattern BOUNDARY = Pattern.compile("\\b");

@@ -988,6 +988,17 @@ final class JavaGuardTests {
         Files.writeString(suite, "test('paid [today]', other); pre_refund();");
         check("trace: read the file again next time and respect word boundaries",
                 Trace.problems("PROJ-1").equals(List.of("TS-02: test 'refund' not found in orders.test.js")));
+        t.put("scenarios", List.of("TS-01", "TS-02", "TS-03", "TS-04"));
+        Work.save("PROJ-1", state);
+        Files.writeString(links, "| TS-04 | missing.js |\n| TS-03 | orders.test.js#refund |\n| TS-02 | missing.js |\n| TS-01 | orders.test.js#paid [today] |\n");
+        check("trace: interleaved suites report missing files and tests in scenario order", Trace.problems("PROJ-1").equals(List.of(
+                "TS-02: test file missing.js does not exist", "TS-03: test 'refund' not found in orders.test.js", "TS-04: test file missing.js does not exist")));
+        Files.writeString(tmp.resolve("missing.js"), "");
+        Files.writeString(suite, "test('paid [today]', other); refund();");
+        check("trace: creating and editing interleaved suites takes effect on the next check", Trace.problems("PROJ-1").isEmpty());
+        Files.delete(tmp.resolve("missing.js"));
+        t.put("scenarios", List.of("TS-01", "TS-02"));
+        Work.save("PROJ-1", state);
         Files.writeString(links, "| TS-01 | manual: inspect the result |\n| TS-02 | other-repo: QE hold-out |\n");
         TestOutput result = TestOutput.both(() -> Trace.run("PROJ-1"));
         check("trace: manual and remote scenarios are visible and do not claim execution",
