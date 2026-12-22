@@ -1,0 +1,64 @@
+name,task,workflow,revision,starter,model,input,cached,output,total,active_seconds,elapsed_seconds,estimated_USD,status,passed,checks,exact_pass,exact_total,faults,evaluated,errors,timeouts,idea,composition,craft,translation,votes
+bmad-dispatch,dispatch,BMAD,,error,gpt-6.1-terra/high,1614485,1549369,11480,1625965,229.84,229.84,0.199984,done,758,758,131,140,10,14,0,0,,,,,
+first-dispatch,dispatch,Kit A,7a569227,assertion,gpt-6.1-terra/high,2421155,2311856,18340,2439495,481.32,524.18,0.316592,done,758,758,140,140,11,14,2,0,,,,,
+second-dispatch,dispatch,Kit B,1974b106,assertion,gpt-6.1-terra/high,1944002,1863579,14828,1958830,404.0,594.53,0.247742,done,758,758,140,140,9,14,3,0,,,,,
+third-dispatch,dispatch,Kit C,667a03ad,assertion,gpt-6.1-terra/high,1944238,1859449,17011,1961249,456.29,1408.92,0.262816,done,758,758,140,140,10,14,2,0,,,,,
+base-dispatch,dispatch,Kit original,b4aca971,assertion,gpt-6.1-terra/high,2166300,2058040,17173,2183473,475.48,547.7,0.297027,done,758,758,140,140,10,14,3,0,,,,,
+openspec-dispatch,dispatch,OpenSpec,,assertion,gpt-6.1-terra/high,944779,899199,6655,951434,178.99,178.99,0.123815,done,758,758,140,140,12,14,0,0,,,,,
+plain-dispatch,dispatch,Plain Terra,,assertion,gpt-6.1-terra/high,98844,95358,1860,100704,39.38,39.38,0.017554,done,758,758,131,140,9,14,2,0,,,,,
+rosetta-dispatch,dispatch,Rosetta,,error,gpt-6.1-terra/high,2833165,2763041,14442,2847607,335.39,335.39,0.280486,done,758,758,140,140,9,14,4,0,,,,,
+speckit-dispatch,dispatch,Spec Kit,,error,gpt-6.1-terra/high,846603,812434,8131,854734,193.54,193.54,0.115446,done,758,758,140,140,12,14,0,0,,,,,
+bmad-echo,echo,BMAD,,browser_timeout,gpt-6.1-terra/high,2954541,2868210,14709,2969250,462.17,462.17,0.303287,done,50,50,,,7,8,0,0,4,4,4,4,0
+third-echo,echo,Kit C,667a03ad,assertion,gpt-6.1-terra/high,4875134,4703440,27620,4902754,908.18,3657.26,0.544966,done,50,50,,,4,8,0,3,4,4,4,4,0
+fourth-echo,echo,Kit D,7cf6b868,assertion,gpt-6.1-terra/high,4373041,4213288,24880,4397921,850.22,1637.24,0.494817,done,50,50,,,7,8,0,0,4,4,3,4,0
+base-echo,echo,Kit original,b4aca971,browser_timeout,gpt-6.1-terra/high,4079966,3936231,24698,4104664,803.29,4536.29,0.464037,done,50,50,,,7,8,0,0,4,4,3,4,0
+openspec-echo,echo,OpenSpec,,browser_timeout,gpt-6.1-terra/high,1088464,1040658,7199,1095663,213.47,213.47,0.135834,done,50,50,,,4,8,0,0,4,4,4,4,0
+plain-echo,echo,Plain Terra,,browser_timeout,gpt-6.1-terra/high,147118,141715,3389,150507,77.0,77.0,0.029434,done,50,50,,,5,8,0,0,4,4,4,4,1
+rosetta-echo,echo,Rosetta,,assertion,gpt-6.1-terra/high,2138259,2074922,11568,2149827,314.53,314.53,0.224923,done,50,50,,,6,8,0,1,5,5,5,5,2
+speckit-echo,echo,Spec Kit,,browser_timeout,gpt-6.1-terra/high,1012765,977579,8970,1021735,271.22,271.22,0.128915,done,50,50,,,7,8,0,0,4,4,3,4,0
+openspec-fable,fable,OpenSpec,,browser_timeout,gpt-6.1-terra/high,1205255,1152961,7738,1212993,267.57,267.57,0.148632,done,44,44,,,3,8,0,0,,,,,
+plain-fable,fable,Plain Terra,,browser_timeout,gpt-6.1-terra/high,158921,149937,4096,163017,88.44,88.44,0.036961,done,44,44,,,2,8,0,0,,,,,
+bmad-hangar,hangar,BMAD,,browser_timeout,gpt-6.1-terra/high,8797209,8559842,43242,8840451,1123.2,1123.2,0.881569,done,34,34,,,4,8,0,0,3,3,3,3,0
+first-hangar,hangar,Kit A,7a569227,browser_timeout,gpt-6.1-terra/high,4149293,4006026,24579,4173872,883.32,2864.33,0.466463,done,34,34,,,5,8,1,0,3,4,4,3,0
+second-hangar,hangar,Kit B,1974b106,browser_timeout,gpt-6.1-terra/high,4864073,4716215,24702,4888775,798.8,3423.39,0.507179,done,34,34,,,4,8,1,0,3,3,3,3,0
+third-hangar,hangar,Kit C,667a03ad,assertion,gpt-6.1-terra/high,3843368,3721438,22332,3865700,781.16,878.58,0.419662,done,34,34,,,6,8,0,1,3,3,2,3,0
+base-hangar,hangar,Kit original,b4aca971,browser_timeout,gpt-6.1-terra/high,6802464,6595450,33591,6836055,1151.6,1855.17,0.704742,done,34,34,,,4,8,0,0,3,4,3,3,0
+openspec-hangar,hangar,OpenSpec,,browser_timeout,gpt-6.1-terra/high,1239753,1192855,7910,1247663,218.45,218.45,0.146091,done,34,34,,,,0,0,0,3,4,3,3,0
+plain-hangar,hangar,Plain Terra,,assertion,gpt-6.1-terra/high,179325,171419,4409,183734,100.14,100.14,0.038522,done,34,34,,,3,8,0,0,4,4,4,4,3
+rosetta-hangar,hangar,Rosetta,,browser_timeout,gpt-6.1-terra/high,6257070,6120424,24133,6281203,652.51,652.51,0.563332,done,34,34,,,4,8,0,2,4,4,4,4,0
+speckit-hangar,hangar,Spec Kit,,browser_timeout,gpt-6.1-terra/high,1351397,1307713,11196,1362593,303.07,303.07,0.16505,done,34,34,,,3,8,0,0,3,4,4,3,0
+openspec-launch,launch,OpenSpec,,assertion,gpt-6.1-terra/high,857848,813750,5769,863617,173.46,173.46,0.11363,done,99339,99339,,,17,19,0,0,,,,,
+plain-launch,launch,Plain Terra,,assertion,gpt-6.1-terra/high,98783,95349,1871,100654,42.21,42.21,0.017556,done,99339,99339,,,15,19,0,0,,,,,
+bmadretry-nocturne,nocturne,BMAD,,assertion,gpt-6.1-terra/high,1811548,1740784,13572,1825120,290.63,290.63,0.225663,done,42,42,,,8,8,0,0,3,4,3,4,0
+first-nocturne,nocturne,Kit A,7a569227,assertion,gpt-6.1-terra/high,2836749,2731028,18119,2854868,534.72,605.15,0.332867,done,42,42,,,7,8,0,0,3,4,3,3,0
+second-nocturne,nocturne,Kit B,1974b106,browser_timeout,gpt-6.1-terra/high,2744130,2642032,17681,2761811,543.23,595.41,0.322605,done,42,42,,,5,8,0,0,4,4,3,4,0
+third-nocturne,nocturne,Kit C,667a03ad,browser_timeout,gpt-6.1-terra/high,2518099,2420827,17948,2536047,571.82,646.33,0.308053,done,42,42,,,5,8,0,0,3,4,3,4,0
+base-nocturne,nocturne,Kit original,b4aca971,assertion,gpt-6.1-terra/high,2868151,2761777,18572,2886723,562.95,677.47,0.337323,done,42,42,,,6,8,0,0,3,4,3,4,0
+openspec-nocturne,nocturne,OpenSpec,,assertion,gpt-6.1-terra/high,1051621,997048,7661,1059282,187.95,308.16,0.14273,done,42,42,,,5,8,0,0,4,4,4,4,0
+plain-nocturne,nocturne,Plain Terra,,assertion,gpt-6.1-terra/high,185914,176486,3970,189884,90.1,90.1,0.038102,done,42,42,,,4,8,0,0,5,4,4,4,3
+rosetta-nocturne,nocturne,Rosetta,,assertion,gpt-6.1-terra/high,1764391,1705273,10928,1775319,219.72,219.72,0.199022,done,42,42,,,8,8,0,0,3,4,4,4,0
+speckit-nocturne,nocturne,Spec Kit,,assertion,gpt-6.1-terra/high,1137971,1075918,9900,1147871,222.88,260.77,0.165349,done,42,42,,,6,8,0,0,3,4,4,4,0
+seventh-press,press,Kit G,8c4d2177,assertion,gpt-6.1-terra/high,5887326,5675839,35598,5922924,1197.98,6941.24,0.673269,done,49,50,,,,0,3,0,,,,,
+eighth-press,press,Kit H,4d9572ef,browser_timeout,gpt-6.1-terra/high,6623640,6395987,38253,6661893,1286.88,6445.96,0.738717,done,46,50,,,,0,0,0,,,,,
+base-press,press,Kit original,b4aca971,browser_timeout,gpt-6.1-terra/high,6665387,6507977,29853,6695240,963.88,7757.32,0.632074,done,49,50,,,,0,0,0,,,,,
+openspec-press,press,OpenSpec,,browser_timeout,gpt-6.1-terra/high,1174778,1119783,8800,1183578,274.73,274.73,0.154984,done,48,50,,,,0,2,0,,,,,
+plain-press,press,Plain Terra,,browser_timeout,gpt-6.1-terra/high,175789,169050,4103,179892,96.36,96.36,0.035706,done,47,50,,,,0,2,0,,,,,
+speckit-press,press,Spec Kit,,browser_timeout,gpt-6.1-terra/high,1812367,1763661,12529,1824896,412.18,412.18,0.199534,done,46,50,,,,0,0,0,,,,,
+openspec-radio,radio,OpenSpec,,assertion,gpt-6.1-terra/high,1063456,1011806,6790,1070246,213.04,213.04,0.13619,done,48,48,,,6,8,0,0,,,,,
+plain-radio,radio,Plain Terra,,browser_timeout,gpt-6.1-terra/high,102736,97491,2869,105605,63.42,63.42,0.024465,done,48,48,,,6,8,0,0,,,,,
+fifth-reversal,reversal,Kit E,1f229b02,assertion,gpt-6.1-terra/high,4603478,4444562,26580,4630058,860.02,6539.25,0.514044,done,46,46,,,6,8,0,0,,,,,
+sixth-reversal,reversal,Kit F,57c0d144,browser_timeout,gpt-6.1-terra/high,3070666,2958275,20086,3090752,676.61,2579.16,0.360735,done,46,46,,,4,8,0,0,,,,,
+base-reversal,reversal,Kit original,b4aca971,browser_timeout,gpt-6.1-terra/high,4175400,4030886,22716,4198116,727.13,6887.2,0.459638,done,46,46,,,4,8,0,0,,,,,
+openspec-reversal,reversal,OpenSpec,,assertion,gpt-6.1-terra/high,1160233,1106989,6920,1167153,222.42,222.42,0.143193,done,46,46,,,5,8,0,0,,,,,
+plain-reversal,reversal,Plain Terra,,browser_timeout,gpt-6.1-terra/high,152999,145876,3554,156553,78.86,78.86,0.032187,done,46,46,,,4,8,0,0,,,,,
+speckit-reversal,reversal,Spec Kit,,browser_timeout,gpt-6.1-terra/high,929098,892439,8541,937639,203.97,203.97,0.123986,done,46,46,,,5,8,0,0,,,,,
+bmad-ribbon,ribbon,BMAD,,error,gpt-6.1-terra/high,1784600,1718489,10878,1795478,246.86,246.86,0.206425,done,4428,4428,,,15,16,0,0,,,,,
+third-ribbon,ribbon,Kit C,667a03ad,assertion,gpt-6.1-terra/high,1916007,1838869,14072,1930079,422.76,3762.62,0.239441,done,4428,4428,,,16,16,0,0,,,,,
+fifth-ribbon,ribbon,Kit E,1f229b02,assertion,gpt-6.1-terra/high,1598578,1530129,12944,1611522,379.89,2396.53,0.209675,done,4428,4428,,,14,16,0,0,,,,,
+base-ribbon,ribbon,Kit original,b4aca971,assertion,gpt-6.1-terra/high,1853120,1776980,13549,1866669,423.19,3864.41,0.232734,done,4428,4428,,,15,16,0,0,,,,,
+openspec-ribbon,ribbon,OpenSpec,,assertion,gpt-6.1-terra/high,883493,838204,4175,887668,156.87,156.87,0.108074,done,4428,4428,,,16,16,0,0,,,,,
+plain-ribbon,ribbon,Plain Terra,,assertion,gpt-6.1-terra/high,118781,115511,1682,120463,39.51,39.51,0.017456,done,4428,4428,,,16,16,0,0,,,,,
+rosetta-ribbon,ribbon,Rosetta,,assertion,gpt-6.1-terra/high,1227913,1186428,6310,1234223,138.21,138.21,0.132356,done,4428,4428,,,15,16,0,0,,,,,
+speckit-ribbon,ribbon,Spec Kit,,assertion,gpt-6.1-terra/high,1104114,1073595,6359,1110473,188.58,188.58,0.115994,done,4428,4428,,,15,16,0,0,,,,,
+openspec-span,span,OpenSpec,,assertion,gpt-6.1-terra/high,916882,873501,4596,921478,144.47,144.47,0.110036,done,120756,120756,,,13,16,1,0,,,,,
+plain-span,span,Plain Terra,,assertion,gpt-6.1-terra/high,99750,95910,1488,101238,36.66,36.66,0.016075,done,120756,120756,,,13,16,1,0,,,,,

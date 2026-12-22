@@ -11,6 +11,12 @@ bug, a performance refactor and an offline browser tool. It separates program
 behavior, regression strength and delivery cost. [The timing study](outcomes/PERFORMANCE.md)
 measures the engine separately.
 
+## Does it carry over to new tasks?
+
+[The transfer study](transfer/README.md) runs the kit, four frameworks and a plain
+agent on new small tasks and creative briefs. The kit is about ten times slower than
+the plain agent there and wins no creative vote.
+
 ## Matched Java and JavaScript tasks
 
 [Hard changes and the Jira flow](hard-flows/README.md) compares 84 independent
