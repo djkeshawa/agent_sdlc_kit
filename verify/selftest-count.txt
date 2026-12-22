@@ -123,4 +123,5 @@
 # Check direct page lookup, issue text and the bound on parent reads.
 # Approval output uses one successful issue type read per command.
 # Required QA evidence, unavailable checks and a corrected report on the same commit.
-5745
+# Distinguish observed behavior from committed regression coverage in three roles.
+5748

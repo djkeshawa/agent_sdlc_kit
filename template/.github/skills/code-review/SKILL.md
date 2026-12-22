@@ -16,8 +16,8 @@ description: 'How to review a change in this repository against its approved LLD
   (`repro: <command> -> <output>`). A finding you could not reproduce is ADVISORY
   (`sdlc review record` refuses a BLOCKING one without `repro:`).
 - **RV-03 Advisory is advisory.** Naming, style and ideas never block. Keep the list short.
-- **RV-04 Tests prove behaviour.** For each criterion, ask: would this test fail if the code
-  were wrong? A test that only executes code is a finding.
+- **RV-04 Tests prove behaviour.** Check each criterion. Find the assertion for each promised
+  automated outcome. Would it fail if that part alone broke? A test that only executes code is a finding.
 - **RV-05 Scope.** Report unrelated work as *Unrequested*. Choices the user delegated to deliver a criterion are in scope.
 
 ## Checklist (Java)
