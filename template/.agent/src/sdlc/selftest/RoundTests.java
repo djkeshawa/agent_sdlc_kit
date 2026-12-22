@@ -21,6 +21,7 @@ import sdlc.guard.Decision;
 import sdlc.util.Json;
 import sdlc.util.Proc;
 import sdlc.workflow.Ci;
+import sdlc.workflow.Findings;
 import sdlc.workflow.Loops;
 
 // Gap G5: a round on the same commit as the round before it is a duplicate and must not use up a round
@@ -52,6 +53,10 @@ final class RoundTests {
             storyReviews(repo);
             citations(repo);
             progress(repo);
+            sameFindings(repo);
+            decisions(repo);
+            coveredTasks(repo);
+            longFinding();
         });
     }
 
@@ -208,7 +213,7 @@ final class RoundTests {
         Work.list(spent, "reviews").add(Store.map("round", 3, "commit", "1111111", "verdict", "CHANGES_REQUESTED", "at", "2026-01-02T00:00:03Z"));
         Work.save(story, state);
         out = review(story, story, "APPROVE", head(repo), "Approved once more.");
-        check("story review: refused when a covered task is out of rounds and not approved", code == 1 && out.contains("PROJ-21 already used all 3 review rounds")
+        check("story review: refused when a covered task is out of rounds and not approved", code == 1 && out.contains("PROJ-21 cannot go on: 3 review round(s) recorded, loops.review.max is 3")
                 && reviewCount(story, "PROJ-22") == 3);
 
         // A review per task: the commits to look at are counted from the active task's own last review, not from another task's.
@@ -250,11 +255,12 @@ final class RoundTests {
         String rule = "F1 src/A.java:1 - the name says nothing - cites P-03", repro = " - repro: mvn test -> 1 failure";
         String out = first(repo, rule + repro);
         check("citation: a BLOCKING finding that cites only a rule is not recorded, and the message names it and says how to correct it", code == 1 && out.contains("NOT RECORDED")
-                && out.contains(rule) && out.contains("cites TS-02") && out.contains("cites correctness, JV-07") && out.contains("mark it ADVISORY"));
+                && out.contains(rule) && out.contains("cites TS-02") && out.contains("cites correctness, JV-07") && out.contains("mark it ADVISORY")
+                && out.contains("on the finding's own line"));
         check("citation: a report refused for its citation uses up no round", reviewCount("PROJ-90", "PROJ-91") == 0);
         first(repo, "F1 src/A.java:1 - wrong total - cites TS-01" + repro + "\n- [BLOCKING] " + rule + repro);
         check("citation: one finding without a citation refuses the report, whatever the others cite", code == 1);
-        for (String cites : List.of("cites P-03 (short, clear names)", "cites JV-03 constructor injection", "cites `P-03`, JV-06 and T-01", "cites naming and style", "cites design", "cites the coding style",
+        for (String cites : List.of("cites P-03 (short, clear names)", "cites JV-03 constructor injection", "cites `P-03`, JV-06 and T-01", "cites JST-04", "cites naming and style", "cites design", "cites the coding style",
                 "breaks our taste")) {
             out = first(repo, "F1 src/A.java:1 - a - " + cites + repro);
             check("citation: refused, a rule or taste alone: " + cites, code == 1 && out.contains("a finding blocks only when it cites"));
@@ -315,7 +321,7 @@ final class RoundTests {
         check("progress: the decision allows one more round, no more", code == 0 && reviewCount("PROJ-90", "PROJ-91") == 3 && implementer().kind() == Decision.Kind.DENY);
         write(repo, "docs/agent/review-decisions/PROJ-90.md", "- round 3, F1: Ann (lead) said \"once more\", 2026-12-22\n");
         commit(repo, "docs(PROJ-90): another decision on F1");
-        check("progress: a decision gives no round beyond loops.review.max", implementer().reason().contains("PROJ-91 already used all 3 review rounds"));
+        check("progress: a decision gives no round beyond loops.review.max", implementer().reason().contains("PROJ-91 cannot go on: 3 review round(s) recorded, loops.review.max is 3"));
 
         for (List<String> again : List.of(List.of("src/A.java:1 - no test for day 29 - cites TS-03"), List.of("src/C.java:1 - no test for day 30 - cites TS-01"), List.of("src/A.java:7 - wrong sum - cites correctness"))) {
             newLoop();
@@ -361,6 +367,137 @@ final class RoundTests {
         }
     }
 
+    // What counts as a finding, as one finding and as the finding of an earlier round.
+    private static void sameFindings(Path repo) throws IOException {
+        String repro = " - repro: mvn test -> 1 failure", b1 = "src/B.java:1 - wrong total - cites TS-01" + repro, c1 = "src/C.java:1 - wrong year - cites TS-02" + repro, d1 = "src/D.java:1 - wrong tax - cites TS-03" + repro;
+        for (String label : List.of("- **[BLOCKING]** ", "* [BLOCKING] ", "- **[BLOCKING]:** ")) {
+            newLoop();
+            String out = report(repo, "APPROVE", label + "F1 " + b1);
+            check("finding: read, so an approval beside it is refused: " + label, code == 1 && out.contains("APPROVE with 1 BLOCKING finding(s) is contradictory"));
+        }
+        newLoop();
+        report(repo, "APPROVE", "* **[ADVISORY]** F1 " + b1);
+        check("finding: an approval beside an ADVISORY one in the same form is recorded", code == 0);
+
+        for (String number : List.of("F1 ", "")) {
+            String of = number.isEmpty() ? " (told apart by its text)" : " (told apart by its number)";
+            newLoop();
+            report(repo, "CHANGES_REQUESTED", "- [BLOCKING] F1 " + b1 + "\n- [BLOCKING] F2 " + c1);
+            String twice = "- [BLOCKING] " + number + d1 + "\nFINDINGS:\n- [BLOCKING] " + (number.isEmpty() ? "" : number + "again, in short: ") + d1;
+            String out = report(repo, "CHANGES_REQUESTED", twice);
+            check("finding: 2, then 1 new one written twice: the loop goes on" + of, code == 0 && out.contains("(1 blocking finding(s))") && !out.contains("STOP"));
+            newLoop();
+            report(repo, "CHANGES_REQUESTED", twice);
+            out = report(repo, "CHANGES_REQUESTED", "- [BLOCKING] F1 " + b1);
+            check("finding: 1 written twice, then 1 other: the loop stops" + of, out.contains("does not fall (round 1: 1, round 2: 1)"));
+        }
+
+        for (String mark : List.of("SAME CLASS AS round 1 ", "- same class as round 1: ", "**Same Class As** round 1 ")) {
+            newLoop();
+            round(repo, b1, c1);
+            check("finding: the reviewer's mark after the number stops the loop: " + mark, round(repo, mark + d1).contains("marks a finding SAME CLASS AS"));
+        }
+        newLoop();
+        round(repo, b1, c1);
+        check("finding: the words of the mark later in the text are no mark", !round(repo, "src/D.java:1 - wrong tax, not the SAME CLASS AS round 1 - cites TS-03").contains("STOP"));
+
+        for (String rule : List.of("JV-07", "JST-04", "P-03")) {
+            newLoop();
+            round(repo, "src/A.java:1 - a - cites correctness, " + rule, c1);
+            check("finding: the same file and rule are back: " + rule, round(repo, "src/A.java:5 - b - cites security, " + rule).contains("in src/A.java (" + rule + ") is back in round 2"));
+        }
+    }
+
+    // Only a line the decisions file did not hold at the reviewed commit is a person's decision.
+    private static void decisions(Path repo) throws IOException {
+        String file = "docs/agent/review-decisions/PROJ-90.md", one = "- round 1, F1: Ann said \"keep it\"", two = "- round 1, F2: Bob said \"fix it\"", old = "# Decisions\n" + one + "\n" + two + "\n";
+        Map<String, String> none = new java.util.LinkedHashMap<>();
+        none.put("two old lines swapped", "# Decisions\n" + two + "\n" + one + "\n");
+        none.put("spaces at the end of a line", "# Decisions\n" + one + "  \n" + two + "\n");
+        none.put("other spaces in a line", "# Decisions\n" + one.replace(" ", "  ") + "\n" + two + "\n");
+        none.put("CRLF line ends", old.replace("\n", "\r\n"));
+        none.put("only a heading", old + "## Round 2\n");
+        none.put("only a blank line", old + "\n");
+        for (var change : none.entrySet()) {
+            stopped(repo, file, old);
+            write(repo, file, change.getValue());
+            commit(repo, "docs(PROJ-90): " + change.getKey());
+            check("decision: does not end a stop: " + change.getKey(), implementer().kind() == Decision.Kind.DENY);
+        }
+        write(repo, "docs/agent/review-decisions/PROJ-9.md", "- round 2, F1: Ann said \"keep it\"\n");
+        write(repo, "docs/agent/review-decisions/PROJ-901.md", "- round 2, F1: Ann said \"keep it\"\n");
+        commit(repo, "docs(PROJ-9): decisions of other stories");
+        check("decision: a line of another story does not end a stop", implementer().kind() == Decision.Kind.DENY);
+        write(repo, file, old + "## Round 2\n- round 2, F1: Ann said \"keep it\"\n");
+        commit(repo, "docs(PROJ-90): the decision");
+        check("decision: a new line under a heading ends it", implementer().kind() == Decision.Kind.ALLOW);
+
+        stopped(repo, file, old);
+        Map<String, Object> state = Work.state("PROJ-90");
+        Json.obj(Work.list(Work.taskState(state, "PROJ-91"), "reviews").get(1)).remove("commitId");
+        Work.save("PROJ-90", state);
+        check("decision: a round of an older kit, with only the short commit, is stopped too", implementer().kind() == Decision.Kind.DENY);
+        write(repo, file, old + "- round 2, F1: Ann said \"keep it\"\n");
+        commit(repo, "docs(PROJ-90): the decision, again");
+        check("decision: it counts after a round of an older kit", implementer().kind() == Decision.Kind.ALLOW);
+    }
+
+    // A review of the story looks at every task it covers, not only the first.
+    private static void coveredTasks(Path repo) throws IOException {
+        String b1 = "- [BLOCKING] F1 src/B.java:1 - wrong total - cites TS-01 - repro: mvn test -> 1 failure";
+        newLoop();
+        report(repo, "CHANGES_REQUESTED", b1);
+        Map<String, Object> state = Work.state("PROJ-90");
+        Map<String, Object> second = Json.obj(Work.tasks(state).remove("PROJ-91"));
+        Work.tasks(state).put("PROJ-89", Store.map("status", "started"));
+        Work.tasks(state).put("PROJ-91", second);
+        Work.save("PROJ-90", state);
+        write(repo, "src/Fix.java", "class Fix { int story; }\n");
+        commit(repo, "fix(PROJ-91): a fix");
+        String out = review("PROJ-90", "PROJ-90", "CHANGES_REQUESTED", head(repo), b1);
+        check("story review: the STOP line looks at every covered task, not only the first", code == 0 && out.contains("PROJ-89 (round 1)") && out.contains("STOP: PROJ-91 cannot go on"));
+        write(repo, "src/Fix.java", "class Fix { int again; }\n");
+        commit(repo, "fix(PROJ-91): another fix");
+        out = review("PROJ-90", "PROJ-90", "APPROVE", head(repo), "Fine.");
+        check("story review: refused when any covered task is stopped, not only the first", code == 1 && out.contains("REFUSED: PROJ-91 cannot go on") && reviewCount("PROJ-90", "PROJ-89") == 1);
+
+        Work.list(Work.taskState(state, "PROJ-91"), "reviews").addAll(java.util.Collections.nCopies(3, Store.map("verdict", "CHANGES_REQUESTED")));
+        Work.save("PROJ-90", state);
+        String said = implementer().reason();
+        check("progress: past the most rounds the refusal gives the real number and the way on", said.contains("4 review round(s) recorded, loops.review.max is 3") && said.contains("raise loops.review.max"));
+    }
+
+    // Base64 text in a finding: each pattern reads it in one pass. In its own thread, so that a slow pattern fails and does not hang the tests.
+    private static void longFinding() {
+        String finding = "F1 " + "QUJD/kE9".repeat(10_000) + " src/A.java:1 - a - cites TS-02 - repro: " + "QUJD/kE9".repeat(10_000) + " -> x";
+        java.util.concurrent.atomic.AtomicBoolean read = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread reader = new Thread(() -> read.set(Findings.keys(finding).equals(List.of("src/A.java TS-02")) && Findings.citation(finding) == Findings.Citation.CLEAR
+                && Findings.citation(finding.replace("cites TS-02", "x")) == Findings.Citation.NONE && Loops.location(finding).equals("src/A.java:1")));
+        reader.setDaemon(true);
+        reader.start();
+        try {
+            reader.join(5_000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        check("finding: one with 160,000 characters of base64 is read within 5 seconds", read.get());
+    }
+
+    // A loop that stopped after round 2, with these decisions in the reviewed commit.
+    private static void stopped(Path repo, String file, String decisions) throws IOException {
+        newLoop();
+        round(repo, "src/A.java:1 - a - cites TS-01");
+        write(repo, file, decisions);
+        round(repo, "src/A.java:1 - a - cites TS-01");
+    }
+
+    // Commits a change and records this report of it.
+    private static String report(Path repo, String verdict, String body) throws IOException {
+        write(repo, "src/Fix.java", "class Fix { int n" + reports + "; }\n");
+        commit(repo, "fix(PROJ-91): a fix");
+        return review("PROJ-90", "PROJ-91", verdict, head(repo), body);
+    }
+
     private static void newLoop() {
         Work.save("PROJ-90", Store.map("tasks", Store.map("PROJ-91", Store.map("status", "started"))));
         Work.setCurrent("PROJ-90", "PROJ-91");
@@ -368,11 +505,9 @@ final class RoundTests {
 
     // Commits a change and records a review of it: these BLOCKING findings, or an approval when there are none.
     private static String round(Path repo, String... findings) throws IOException {
-        write(repo, "src/Fix.java", "class Fix { int n" + reports + "; }\n");
-        commit(repo, "fix(PROJ-91): a fix");
         StringBuilder body = new StringBuilder("Round.");
         for (int i = 0; i < findings.length; i++) body.append("\n- [BLOCKING] F").append(i + 1).append(' ').append(findings[i]).append(" - repro: mvn test -> 1 failure");
-        return review("PROJ-90", "PROJ-91", findings.length == 0 ? "APPROVE" : "CHANGES_REQUESTED", head(repo), body.toString());
+        return report(repo, findings.length == 0 ? "APPROVE" : "CHANGES_REQUESTED", body.toString());
     }
 
     private static Decision implementer() {
