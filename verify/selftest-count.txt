@@ -140,4 +140,5 @@
 # A blocking finding cites a criterion, a scenario or a defect class: 10 refused, 18 recorded, 1 on the rounds used.
 # The review loop stops when a finding comes back or their number does not fall: 24 on recorded rounds, 2 on task start.
 # One finding written twice, new decision lines only, every covered task, rule ids of all skills, long base64 text: 30 on rounds, 1 on the skills.
-6252
+# One number for findings in several places, the forms of the SAME CLASS AS mark, comments and dashes that decide nothing: 25 on rounds.
+6277

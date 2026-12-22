@@ -1,5 +1,7 @@
 package sdlc.workflow;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -25,11 +27,12 @@ public final class Findings {
     private static final Pattern REPRO = Pattern.compile("(?i)\\brepro:.*");
     // These two start only where a word starts. Tried from each letter, a long word such as base64 text in a repro would take seconds.
     private static final Pattern FILE = Pattern.compile("(?<![\\w./\\\\-])[\\w./\\\\-]+\\.[A-Za-z]+(?::[0-9]+)?");
-    private static final Pattern PLACE = Pattern.compile("(?<![^\\s`*\"',;:])[^\\w.@/\\\\\\s`*\"',;:]*+([\\w.@/\\\\][^\\s`*\"',;:]*\\.[A-Za-z]\\w*)(:[0-9])?");
+    private static final Pattern PLACE = Pattern.compile("(?<![^\\s`*\"',;:])[^\\w.@/\\\\\\s`*\"',;:]*+([\\w.@/\\\\][^\\s`*\"',;:]*\\.[A-Za-z]\\w*)(:[0-9]+)?");
     private static final Pattern KNOWN = Pattern.compile("(?i)\\b(?:(TS|" + RULES + ")-|AC[- ]?|criterion #?)([0-9]+)\\b");
-    private static final Pattern NUMBER = Pattern.compile("(?i)^\\W{0,9}(F-?[0-9]+)\\b");
-    // The reviewer's mark stands first or right after the number of the finding. In the text the same words can say the opposite.
-    private static final Pattern SAME_CLASS = Pattern.compile("(?i)^\\W{0,9}(?:F-?[0-9]+\\b\\W{0,9})?same class as\\b");
+    private static final String SHORT_ID = "(?:[A-Z]{1,2}[0-9]{1,3}|F-[0-9]+)\\b"; // F1, B1; never TS-19 or P-03
+    private static final Pattern NUMBER = Pattern.compile("(?i)^\\W{0,9}(" + SHORT_ID + ")");
+    // The reviewer's mark stands first, after the number of the finding, or after its place and a dash. In the text the same words can say the opposite.
+    private static final Pattern SAME_CLASS = Pattern.compile("(?i)^\\W{0,9}(?:" + SHORT_ID + "\\W{0,9})?(?:(?=\\S*[./\\\\])\\S++\\s+[-\u2013\u2014]\\s+\\W{0,9})?same class as\\b");
 
     private Findings() {}
 
@@ -40,25 +43,44 @@ public final class Findings {
      * citation is not guessed: the reviewer marks it SAME CLASS AS (Loops.noProgress reads that mark too).
      */
     public static List<String> keys(String finding) {
-        String text = REPRO.matcher(finding).replaceFirst(""), cited = cited(finding);
-        // With a folder or a line number: "BigDecimal.scale" is no file.
-        String place = PLACE.matcher(text).results().filter(m -> m.group(2) != null || m.group(1).matches(".*[/\\\\].*")).map(m -> m.group(1)).findFirst().orElse("");
-        if (place.isEmpty()) return List.of();
-        String file = SafeOut.oneLine(place.replace('\\', '/').replaceFirst("^\\./", "")); // a stop prints it
+        String file = firstPlace(finding, false), text = REPRO.matcher(finding).replaceFirst(""), cited = cited(finding);
+        if (file.isEmpty()) return List.of();
         return KNOWN.matcher(cited.isBlank() ? text : cited).results()
                 .map(m -> file + " " + (m.group(1) == null ? "AC" : m.group(1).toUpperCase(Locale.ROOT)) + "-" + m.group(2)).distinct().toList();
     }
 
-    static boolean sameClass(String finding) {
+    public static boolean sameClass(String finding) {
         return SAME_CLASS.matcher(finding).find();
     }
 
-    /** How many findings these lines are: reports often write one in the body and again under FINDINGS. The number (F1) tells them apart, else the text. */
-    static int count(List<String> lines) {
-        return (int) lines.stream().map(line -> {
-            Matcher number = NUMBER.matcher(line);
-            return number.find() ? number.group(1).toUpperCase(Locale.ROOT) : line.replaceAll("\\s+", " ");
-        }).distinct().count();
+    /** How many findings these lines are: reports often write one in the body and again under FINDINGS. */
+    public static int count(List<String> lines) {
+        List<Line> found = new ArrayList<>();
+        // The complete lines first: a line without a number or a place then joins one of them, and cannot join two into one.
+        lines.stream().map(Line::of).sorted(Comparator.comparing(line -> line.number.isEmpty() || line.place.isEmpty())).forEach(line -> {
+            if (found.stream().noneMatch(line::same)) found.add(line);
+        });
+        return found.size();
+    }
+
+    private record Line(String number, String place, String cites, String text) {
+        static Line of(String finding) {
+            Matcher number = NUMBER.matcher(finding);
+            return new Line(number.find() ? number.group(1).toUpperCase(Locale.ROOT) : "", firstPlace(finding, true), cited(finding).strip().toLowerCase(Locale.ROOT), finding.replaceAll("\\s+", " "));
+        }
+
+        // The number alone is not enough: a report may call five findings in five places F2. No number on one side: the same place and citation.
+        boolean same(Line other) {
+            if (text.equals(other.text)) return true;
+            if (!number.isEmpty() && !other.number.isEmpty()) return number.equals(other.number) && (place.equals(other.place) || place.isEmpty() || other.place.isEmpty());
+            return number.isEmpty() != other.number.isEmpty() && !place.isEmpty() && place.equals(other.place) && !cites.isEmpty() && cites.equals(other.cites);
+        }
+    }
+
+    // The first file a finding names, with a folder or a line number ("BigDecimal.scale" is no file); empty when it names none. A stop prints it.
+    private static String firstPlace(String finding, boolean withLine) {
+        return PLACE.matcher(REPRO.matcher(finding).replaceFirst("")).results().filter(m -> m.group(2) != null || m.group(1).matches(".*[/\\\\].*"))
+                .map(m -> SafeOut.oneLine(m.group(1).replace('\\', '/').replaceFirst("^\\./", "")) + (withLine && m.group(2) != null ? m.group(2) : "")).findFirst().orElse("");
     }
 
     /**

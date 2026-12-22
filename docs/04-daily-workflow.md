@@ -213,26 +213,26 @@ the loop and hands over to a person when:
 
 - **a blocking finding comes back.** Same file and same cited scenario, criterion or rule as in an
   earlier round. Other words or another line number do not hide it. When the file or the citation
-  is another one, the reviewer writes `SAME CLASS AS round 1` right after the finding's number, and
-  that stops it too.
+  is another one, the reviewer writes `SAME CLASS AS round 1` right after the finding's number
+  (or after its place and a dash), and that stops it too.
 - **the number of blocking findings does not fall** from one round to the next: 2 then 2, or 1 then 1,
   even when they are other findings. A finding written twice in one report (`F1` in the text and
-  again under `FINDINGS:`) counts once.
+  again under `FINDINGS:`, for the same file and line) counts once.
 - **all rounds are used** (`loops.review.max`, 3 by default).
 
 An approval ends the loop. The rounds before it are not compared with those after it, but they still
 count for `loops.review.max`.
 
 ```
-STOP: PAY-10 cannot go on: the blocking finding of round 1 in src/Refund.java (TS-02) is back in round 2. Show a person the findings and ask what to do. Commit their answer as one line in docs/agent/review-decisions/PAY-9.md: that allows one more round. Start no implementer run: hand over to the human.
+STOP: PAY-10 cannot go on: the blocking finding of round 1 in src/Refund.java (TS-02) is back in round 2. Show a person the findings and ask what to do. Commit their answer as one new line in docs/agent/review-decisions/PAY-9.md, not starting with # (that is a heading): it allows one more round. Start no implementer run: hand over to the human.
 ```
 
 `status` shows the same line. `review record`, `task start` of that task and the start of another
-implementer are refused. The person says what to do: accept the finding, or fix it in a certain
-way. Their answer is one line in `docs/agent/review-decisions/<STORY>.md`. Once it is committed,
-one more round may run, but never more than `loops.review.max`. Only a new line counts: a heading,
-a moved line or other white space does not. When all rounds are used, a person raises
-`loops.review.max` or finishes the work. A stop and a decision approve
+implementer are refused. The person says what to do: accept the finding, or fix it in a certain way.
+Their answer is one line in `docs/agent/review-decisions/<STORY>.md`. Once it is committed, one more
+round may run, but never more than `loops.review.max`. Only a new line counts: a heading (a line
+that starts with `#`), a comment, a moved line or other white space does not. When all rounds are
+used, a person raises `loops.review.max` or finishes the work. A stop and a decision approve
 nothing: the pull request gate stays closed until a review approves.
 
 **The time budget.** With `loops.time.maxMinutes` set (say 120), the story's first `task start`

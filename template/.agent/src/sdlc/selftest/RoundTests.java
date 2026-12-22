@@ -372,8 +372,8 @@ final class RoundTests {
         String repro = " - repro: mvn test -> 1 failure", b1 = "src/B.java:1 - wrong total - cites TS-01" + repro, c1 = "src/C.java:1 - wrong year - cites TS-02" + repro, d1 = "src/D.java:1 - wrong tax - cites TS-03" + repro;
         for (String label : List.of("- **[BLOCKING]** ", "* [BLOCKING] ", "- **[BLOCKING]:** ")) {
             newLoop();
-            String out = report(repo, "APPROVE", label + "F1 " + b1);
-            check("finding: read, so an approval beside it is refused: " + label, code == 1 && out.contains("APPROVE with 1 BLOCKING finding(s) is contradictory"));
+            String refused = report(repo, "APPROVE", label + "F1 " + b1);
+            check("finding: read, so an approval beside it is refused: " + label, code == 1 && refused.contains("APPROVE with 1 BLOCKING finding(s) is contradictory"));
         }
         newLoop();
         report(repo, "APPROVE", "* **[ADVISORY]** F1 " + b1);
@@ -384,13 +384,39 @@ final class RoundTests {
             newLoop();
             report(repo, "CHANGES_REQUESTED", "- [BLOCKING] F1 " + b1 + "\n- [BLOCKING] F2 " + c1);
             String twice = "- [BLOCKING] " + number + d1 + "\nFINDINGS:\n- [BLOCKING] " + (number.isEmpty() ? "" : number + "again, in short: ") + d1;
-            String out = report(repo, "CHANGES_REQUESTED", twice);
-            check("finding: 2, then 1 new one written twice: the loop goes on" + of, code == 0 && out.contains("(1 blocking finding(s))") && !out.contains("STOP"));
+            String recorded = report(repo, "CHANGES_REQUESTED", twice);
+            check("finding: 2, then 1 new one written twice: the loop goes on" + of, code == 0 && recorded.contains("(1 blocking finding(s))") && !recorded.contains("STOP"));
             newLoop();
             report(repo, "CHANGES_REQUESTED", twice);
-            out = report(repo, "CHANGES_REQUESTED", "- [BLOCKING] F1 " + b1);
-            check("finding: 1 written twice, then 1 other: the loop stops" + of, out.contains("does not fall (round 1: 1, round 2: 1)"));
+            recorded = report(repo, "CHANGES_REQUESTED", "- [BLOCKING] F1 " + b1);
+            check("finding: 1 written twice, then 1 other: the loop stops" + of, recorded.contains("does not fall (round 1: 1, round 2: 1)"));
         }
+
+        // As in a recorded report: one number for five findings in three files.
+        newLoop();
+        String out = report(repo, "CHANGES_REQUESTED", "- [BLOCKING] F2 src/gate.test.ts:10 - no test - cites TS-19" + repro + "\n- [BLOCKING] F2 src/gate.test.ts:44 - no test - cites TS-32" + repro
+                + "\n- [BLOCKING] F2 src/pay.test.ts:7 - no test - cites TS-35" + repro + "\n- [BLOCKING] F2 src/pay.test.ts:71 - no test - cites TS-36" + repro
+                + "\n- [BLOCKING] F2 src/cli.test.ts:3 - no test - cites TS-45" + repro);
+        check("finding: five in five places under one number count five", out.contains("(5 blocking finding(s))"));
+        out = report(repo, "CHANGES_REQUESTED", "- [BLOCKING] F1 " + b1 + "\n- [BLOCKING] F2 " + c1);
+        check("finding: five under one number, then 2 others: the loop goes on", out.contains("(2 blocking finding(s))") && !out.contains("STOP"));
+
+        String place = "src/B.java:1 - wrong total - cites TS-01", words = "src/B.java:1 - the sum is wrong - cites TS-01";
+        for (var lines : Map.of(
+                List.of("F1 " + place, "F1 " + words), 1, List.of("F1 " + place, words), 1, List.of(words, "F1 " + place), 1,
+                List.of("F1 " + place, "F1 - the sum is wrong - cites TS-01"), 1, List.of("B1 " + place, "B1 " + words), 1,
+                List.of("F1 " + place, "src/B.java:1 - the sum is wrong - cites TS-09"), 2, List.of("F1 " + place, "src/B.java:9 - the sum is wrong - cites TS-01"), 2,
+                List.of(words, "F1 " + place, "F2 " + place), 2, List.of("F1 " + place, "F2 " + place), 2, List.of(place, words), 2).entrySet())
+            check("finding: " + lines.getValue() + " in " + lines.getKey(), Findings.count(lines.getKey()) == lines.getValue());
+
+        for (String marked : List.of("B1 SAME CLASS AS round 1 src/gate-34.test.ts:125-132 - no test - cites TS-34", "F1 src/pay/cli.test.ts:92 - SAME CLASS AS round 2: no test - cites TS-34",
+                "**B1** `src/pay/cli.test.ts:92` \u2014 **SAME CLASS AS** round 1: no test - cites TS-34", "src/pay/cli.test.ts:92 - SAME CLASS AS round 1 - cites TS-34")) {
+            newLoop();
+            round(repo, b1, c1);
+            check("finding: marked by the reviewer: " + marked, report(repo, "CHANGES_REQUESTED", "- [BLOCKING] " + marked + repro).contains("marks a finding SAME CLASS AS"));
+        }
+        for (String unmarked : List.of("B1 not the SAME CLASS AS round 1 src/D.java:1", "F1 src/D.java:1 - not the SAME CLASS AS round 1", "F1 src/D.java:1 - wrong tax - SAME CLASS AS round 1 was fixed", "F1 this is - SAME CLASS AS round 1"))
+            check("finding: no mark: " + unmarked, !Findings.sameClass(unmarked));
 
         for (String mark : List.of("SAME CLASS AS round 1 ", "- same class as round 1: ", "**Same Class As** round 1 ")) {
             newLoop();
@@ -418,6 +444,10 @@ final class RoundTests {
         none.put("CRLF line ends", old.replace("\n", "\r\n"));
         none.put("only a heading", old + "## Round 2\n");
         none.put("only a blank line", old + "\n");
+        none.put("only a line of dashes", old + "---\n");
+        none.put("only a comment", old + "<!-- decisions -->\n");
+        none.put("only a comment of more lines", old + "<!--\n- round 2, F1: write it like this\n-->\n");
+        none.put("a line that starts with #", old + "#1 F1: Ann said keep it\n");
         for (var change : none.entrySet()) {
             stopped(repo, file, old);
             write(repo, file, change.getValue());
@@ -428,9 +458,10 @@ final class RoundTests {
         write(repo, "docs/agent/review-decisions/PROJ-901.md", "- round 2, F1: Ann said \"keep it\"\n");
         commit(repo, "docs(PROJ-9): decisions of other stories");
         check("decision: a line of another story does not end a stop", implementer().kind() == Decision.Kind.DENY);
-        write(repo, file, old + "## Round 2\n- round 2, F1: Ann said \"keep it\"\n");
+        check("decision: the stop says that a line starting with # is a heading", stopLines().get(0).contains("one new line in " + file + ", not starting with # (that is a heading)"));
+        write(repo, file, old + "## Round 2\n<!-- decisions -->\n- round 2, F1: Ann said \"keep it\" <!-- by phone -->\n");
         commit(repo, "docs(PROJ-90): the decision");
-        check("decision: a new line under a heading ends it", implementer().kind() == Decision.Kind.ALLOW);
+        check("decision: a new line under a heading and a comment ends it", implementer().kind() == Decision.Kind.ALLOW);
 
         stopped(repo, file, old);
         Map<String, Object> state = Work.state("PROJ-90");
@@ -472,7 +503,8 @@ final class RoundTests {
         String finding = "F1 " + "QUJD/kE9".repeat(10_000) + " src/A.java:1 - a - cites TS-02 - repro: " + "QUJD/kE9".repeat(10_000) + " -> x";
         java.util.concurrent.atomic.AtomicBoolean read = new java.util.concurrent.atomic.AtomicBoolean();
         Thread reader = new Thread(() -> read.set(Findings.keys(finding).equals(List.of("src/A.java TS-02")) && Findings.citation(finding) == Findings.Citation.CLEAR
-                && Findings.citation(finding.replace("cites TS-02", "x")) == Findings.Citation.NONE && Loops.location(finding).equals("src/A.java:1")));
+                && Findings.citation(finding.replace("cites TS-02", "x")) == Findings.Citation.NONE && Loops.location(finding).equals("src/A.java:1")
+                && !Findings.sameClass(finding) && !Findings.sameClass(finding.substring(3)) && Findings.count(List.of(finding, finding.substring(3))) == 1));
         reader.setDaemon(true);
         reader.start();
         try {

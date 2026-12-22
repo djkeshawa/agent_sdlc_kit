@@ -129,7 +129,8 @@ public final class Loops {
                 + ". Only a person can go on: raise loops.review.max in .agent/sdlc.yml, or finish the work and open the pull request.";
         String why = noProgress(rounds);
         if (why.isEmpty() || decided(story, Gates.last(rounds))) return "";
-        return "cannot go on: " + why + ". Show a person the findings and ask what to do. Commit their answer as one line in " + decisions(story) + ": that allows one more round.";
+        return "cannot go on: " + why + ". Show a person the findings and ask what to do. Commit their answer as one new line in " + decisions(story)
+                + ", not starting with # (that is a heading): it allows one more round.";
     }
 
     static String stopRefusal(String story, String task, List<Object> rounds) {
@@ -159,8 +160,8 @@ public final class Loops {
         return "docs/agent/review-decisions/" + story + ".md";
     }
 
-    // A person decided: the story's decisions hold a line that they did not hold at the reviewed commit. Moved lines, other white space and
-    // headings decide nothing. No tool can check whose words they are: a tech lead reads them in the pull request.
+    // A person decided: the story's decisions hold a line that they did not hold at the reviewed commit. Moved lines, other white space,
+    // headings, comments and lines without a letter or digit decide nothing. No tool can check whose words they are: a tech lead reads them in the pull request.
     private static boolean decided(String story, Map<String, Object> round) {
         String id = Json.str(round, "commitId"), seen = commitId(id.isEmpty() ? Json.str(round, "commit") : id);
         if (seen.isEmpty()) return false;
@@ -169,7 +170,8 @@ public final class Loops {
 
     private static List<String> decisionLines(String story, String commit) {
         Proc file = Proc.run(Ctx.root, "git", "cat-file", "blob", commit + ":./" + decisions(story));
-        return !file.ok() ? List.of() : file.out().lines().map(line -> line.replaceAll("[\\s\\h]+", " ").strip()).filter(line -> !line.isEmpty() && !line.startsWith("#")).toList();
+        return !file.ok() ? List.of() : file.out().replaceAll("(?s)<!--.*?(?:-->|\\z)", " ").lines().map(line -> line.replaceAll("[\\s\\h]+", " ").strip())
+                .filter(line -> !line.startsWith("#") && line.codePoints().anyMatch(Character::isLetterOrDigit)).toList();
     }
 
     private static List<String> citing(List<String> findings, Findings.Citation how) {
