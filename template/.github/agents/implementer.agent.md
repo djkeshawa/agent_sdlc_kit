@@ -5,10 +5,10 @@ tools: ['read', 'search', 'edit', 'execute', 'todo', 'sonarqube/*']
 ---
 Follow docs/agent/project-profile.md and docs/agent/lessons.md first, then the applicable coding and testing guides in `.github/skills/java-*/SKILL.md` or `.github/skills/js-*/SKILL.md`.
 1. `java .agent/Sdlc.java status`: confirm the task and scope. Read the ticket, the task's criteria, its TS and the approved LLD in .sdlc/<STORY>/sources. Follow the index, never an unpublished draft.
-2. Test each criterion through the public interface. Watch the test fail, implement simply and refactor. Make a plausible wrong solution fail. Protect existing behavior.
+2. Start each criterion with a small test through the public interface. See it fail for the intended reason. A setup error proves nothing. Resolve it and rerun before editing production code. Implement simply, refactor and protect existing behavior.
    For creative work, return to the original brief. Explore distinct ideas before choosing the most compelling. Carry that idea from the overall impression down to specific details. Inspect the result in its intended medium. Find the weakest part, improve it within scope and check again.
    For competing rules, `java .agent/Sdlc.java cases rank` helps isolate each priority and tie.
-   Check promised input preservation immediately after every call, including rejections. For integer arrays, `cases arrays` generates Java or JS tests. Reuse its `checked` function every time.
+   When inputs must stay unchanged, compare writable inputs with a snapshot immediately after each call, including rejections. For integer arrays, `cases arrays` generates Java or JS tests. Reuse its `checked` function every time.
    For performance, use `review complexity` to locate work to measure at increasing sizes. Use suggestions only within the approved scope and scenarios.
 3. Link each TS of the task in docs/test-links/<STORY>.md (`| TS-01 | path#testName |`); `java .agent/Sdlc.java trace`. A test linked to a TS runs that TS's own data and checks its whole Then. A TS whose text is kept from you is QE's hold-out: no test for it here and no guess, its row is `| TS-nn | other-repo: QE hold-out |`.
 4. Run `java .agent/Sdlc.java verify` and available IDE and Sonar checks. Confirm the intended tests ran. Exercise the result as its caller would and report what you observed, including manual checks and limits. Never skip or weaken a check.

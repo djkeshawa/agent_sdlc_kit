@@ -8,6 +8,9 @@ runs); a refusal means "change your approach", never "find a way around it". Use
 Where instructions say `java .agent/Sdlc.java`, prefer `sh .agent/bin/sdlc` on Unix or
 `.agent\bin\sdlc.cmd` on Windows. Both reuse the compiled tool after checking the source
 and take the same arguments. The Java form works everywhere.
+Read related sources together via the index. Refresh them when inputs change.
+Within your role, one run can cover several checks if each ran on the same files. Run every
+required gate. Keep exit codes and failure details. Report outcomes and gaps concisely.
 
 ## The flow
 1. QE: `/test-design KEY` -> test scenarios + mind map in Confluence -> a QE lead approves in Jira.
@@ -25,12 +28,18 @@ Publishing a draft needs no go-ahead from a person: their approval is the gate. 
 no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`.
 
 ## Questions about a draft (test design, LLD)
+Use the ticket, approved pages and current code to resolve questions first. Record those answers
+under Assumed. Defaults follow existing examples and conventions for sign, unit, format and name.
 Each question to a person names the default the draft already uses, with one worked example of the
 result. Ask all open questions of a draft in one batch, before its first publish. For a draft's
 question, "your call" keeps that default, and any answer, a "your call" too, settles it: never ask
 it again. The session passes questions and answers word for word, starts the same agent again with
 the answers, and says who decided: an agent's choice goes on the page as its assumption, never as a
-person's decision. A defect in existing behaviour that the ticket does not name needs its own
+person's decision. Record every answer in the person's words. Put a "your call" under Assumed.
+Recheck earlier choices against each answer. Publish once the answers are in the draft,
+immediately if nothing is open. A correction requires a new version and fresh approval.
+
+A defect in existing behaviour that the ticket does not name needs its own
 ticket: report it; ask it on this page only when a rule of this ticket cannot be tested without it.
 
 ## What this team has learned

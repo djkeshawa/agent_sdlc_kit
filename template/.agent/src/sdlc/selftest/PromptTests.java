@@ -38,11 +38,7 @@ final class PromptTests {
             "the agent stops when no person asked for a mandate, and names the ticket's commands", "If no person asked for a mandate, stop: a ticket takes /test-design KEY, /design KEY, /feature KEY.",
             "this approval opens no code edit of a ticket", "Code edits of a ticket open with `task start`, not with this approval.");
 
-    private static final String QUESTIONS = "A question that the ticket, an approved page or today's code already answers is no question: follow that answer and write it under Assumed."
-            + " Before the first publish: with no open question, publish now. Else report every open question in one batch and stop; publish when the answers are in the draft."
-            + " Each question names the default the draft uses, with one worked example of the result. \"Your call\" keeps that default."
-            + " A default follows the ticket's examples and what the code does today: no new convention (sign, unit, format, name)."
-            + " A question a person answered, also with \"your call\", is settled: write it on the page (a \"your call\" under Assumed, with their words) and never ask it again.";
+    private static final String QUESTIONS = "Follow the Questions about a draft section of AGENTS.md. Stop for open questions before publishing.";
     // Fail closed: only a printed approval, or a gate a person set to optional or off, lets the designer start. A refusal is passed on
     // as the check gives it: it names the next step (draft the test design, or the line the approver posts).
     private static final String TEST_DESIGN_GATE = "Go on only if its answer starts with `APPROVED:` or `NOT NEEDED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`."
@@ -62,6 +58,12 @@ final class PromptTests {
             List.of("AGENTS.md", "/mandate is no step of the flow", "`/mandate ID` is no step of this flow and opens no code edit: run it only when a person asks for one. Never write `failsIf`."),
             List.of("AGENTS.md", "a draft is published for approval without asking", "Publishing a draft needs no go-ahead from a person: their approval is the gate."),
             List.of("AGENTS.md", "agents write only the real draft and inbox folders", "`.sdlc/` except `.sdlc/<KEY>/drafts/` and `.sdlc/<KEY>/inbox/`"),
+            List.of("AGENTS.md", "drafts use the current contract, with no invented convention",
+                    "Use the ticket, approved pages and current code to resolve questions first. Record those answers under Assumed. Defaults follow existing examples and conventions for sign, unit, format and name."),
+            List.of("AGENTS.md", "a late answer is checked against the draft",
+                    "Record every answer in the person's words. Put a \"your call\" under Assumed. Recheck earlier choices against each answer."),
+            List.of("AGENTS.md", "approvals apply to individual versions",
+                    "Publish once the answers are in the draft, immediately if nothing is open. A correction requires a new version and fresh approval."),
             List.of("AGENTS.md", "a question names the draft's default with an example", "Each question to a person names the default the draft already uses, with one worked example of the result."),
             List.of("AGENTS.md", "all questions of a draft go in one batch", "Ask all open questions of a draft in one batch, before its first publish."),
             List.of("AGENTS.md", "\"your call\" on a draft's question keeps the default", "For a draft's question, \"your call\" keeps that default,"),
@@ -75,12 +77,12 @@ final class PromptTests {
                     "(and `test-design`, if published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval."),
             List.of(".github/agents/qe-designer.agent.md", "every expected value from a calculation is computed with a script, and without a scratch folder a person allows the run",
                     "compute every expected value that comes from a calculation (an amount, a total, a count, a rounding, a date) with a small script in your scratch folder (the guard keeps a copy of what runs; where you have none, a person allows the run)"),
-            List.of(".github/agents/qe-designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/qe-designer.agent.md", "follow the shared draft rules and stop before publishing with open questions", QUESTIONS),
             List.of(".github/agents/qe-designer.agent.md", "a second run goes on from the draft", "from .agent/templates/test-design.md. If the draft file exists, go on from it."),
             List.of(".github/agents/qe-designer.agent.md", "an ambiguity is an open question, asked before the publish",
                     "flag ambiguities as open questions. Before you publish"),
             List.of(".github/agents/qe-designer.agent.md", "the report says what is still open, if anything", "Report the page link, what is still open, if anything,"),
-            List.of(".github/agents/designer.agent.md", "questions in one batch, each with its default", QUESTIONS),
+            List.of(".github/agents/designer.agent.md", "follow the shared draft rules and stop before publishing with open questions", QUESTIONS),
             List.of(".github/agents/designer.agent.md", "a second run goes on from the draft", "from .agent/templates/lld.md. If the draft file exists, go on from it."),
             List.of(".github/agents/designer.agent.md", "no LLD before the test design is approved",
                     "`java .agent/Sdlc.java approval check <KEY> test-design`. " + TEST_DESIGN_GATE),
@@ -109,6 +111,8 @@ final class PromptTests {
                     "0. Run `java .agent/Sdlc.java docs pull <STORY>`."),
             List.of(".github/agents/qe-designer.agent.md", "creative choices stay open in the test design",
                     "Describe what the audience should experience. Leave the means open."),
+            List.of(".github/agents/implementer.agent.md", "test failures must exercise the requirement",
+                    "A setup error proves nothing. Resolve it and rerun before editing production code."),
             List.of(".github/agents/implementer.agent.md", "refine the actual result before handing it off",
                     "Inspect the result in its intended medium. Find the weakest part, improve it within scope and check again."),
             List.of(".github/agents/reviewer.agent.md", "the blind check starts from the request",

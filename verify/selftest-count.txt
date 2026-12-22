@@ -108,4 +108,5 @@
 # Preserve creative freedom and refine the result before review.
 # The build and one-page evidence agree on current and stale files.
 # The status command scans current files only once.
-5695
+# Shared publication rules and the reason for a test failure.
+5699

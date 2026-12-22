@@ -10,9 +10,8 @@ unit and integration tests, Playwright or Cypress for end-to-end tests.
 
 ## Rules
 
-- **JST-01 Test first.** For a bug: write the test that reproduces it and watch it fail before
-  the fix. For a feature: write the test for each acceptance criterion first and watch it fail
-  for the right reason (an assertion, not a type error or a missing module).
+- **JST-01 Test first.** Reproduce the bug or exercise each new criterion before the change.
+  Confirm the intended assertion fails. Correct any setup or build failure and rerun.
 - **JST-02 Every branch.** Each `if`/`else`, `switch` case, early return, `catch` and loop edge
   (zero, one, many) of code you change has a test that takes it. Rejected promises count.
 - **JST-03 Right level.**
@@ -39,9 +38,9 @@ unit and integration tests, Playwright or Cypress for end-to-end tests.
   `java .agent/Sdlc.java check` shows a test that no longer runs. Fix the flake: usually time, order, unawaited promises or shared state.
 - **JST-09 Test data** through small builders in the test file, not giant shared fixtures. Fake
   secrets in tests carry `// guard:allow-secret` on that line.
-- **JST-10 Coverage is a floor, not a goal.** The runner writes `coverage/lcov.info` for
-  SonarQube, which checks coverage on new code; a test that runs code without asserting its result
-  does not count in review.
+- **JST-10 Coverage is a minimum.** Write `coverage/lcov.info` for SonarQube to check new code.
+  Assert the result of every behavior covered. For large results, check size and every expected
+  value. Report the first mismatch and its location so a failure stays cheap to diagnose.
 
 ## Running tests (fast loop)
 

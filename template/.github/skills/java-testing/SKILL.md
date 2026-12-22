@@ -7,9 +7,8 @@ description: 'How to write and run tests in this Java repository: test-first, JU
 
 ## Rules
 
-- **JT-01 Test first.** For a bug: write the test that reproduces it and watch it fail before
-  the fix. For a feature: write the test for each acceptance criterion first and watch it fail
-  for the right reason (an assertion, not a compile error or missing bean).
+- **JT-01 Test first.** Reproduce the bug or exercise each new criterion before the change.
+  Confirm the intended assertion fails. Correct any setup or build failure and rerun.
 - **JT-02 Every branch.** Each `if`/`else`, `switch` case, early return, `catch` and loop edge
   (zero, one, many) of code you change has a test that takes it. Error paths count.
 - **JT-03 Right level.**
@@ -34,8 +33,9 @@ description: 'How to write and run tests in this Java repository: test-first, JU
   flake: usually time, order or shared state.
 - **JT-09 Test data** through small builders or factory methods in the test, not giant shared
   fixtures. Fake secrets in tests carry `// guard:allow-secret` on that line.
-- **JT-10 Coverage is a floor, not a goal.** JaCoCo and SonarQube check coverage on new code;
-  a test that executes code without asserting its result does not count in review.
+- **JT-10 Coverage is a minimum.** JaCoCo and SonarQube measure new code. Assert the result of every
+  behavior covered. For large results, check size and every expected value. Report the first
+  mismatch and its location so a failure stays cheap to diagnose.
 
 ## Running tests (fast loop)
 
