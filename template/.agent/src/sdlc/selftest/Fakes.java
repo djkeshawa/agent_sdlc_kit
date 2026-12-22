@@ -33,7 +33,9 @@ final class Fakes {
         }
 
         public String text(String key, int maxComments) { return "# " + key; }
+        int parentReads;
         public List<String> parents(String key) {
+            parentReads++;
             List<String> out = new ArrayList<>();
             for (String p = parent.get(key); p != null && out.size() < 5; p = parent.get(p)) out.add(p);
             return out;

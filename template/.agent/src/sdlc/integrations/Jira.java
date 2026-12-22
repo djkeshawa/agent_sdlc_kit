@@ -26,6 +26,8 @@ public final class Jira implements IssueTracker {
 
     private final Config cfg;
     private final Transport transport;
+    private final String epic;
+    private final String parentFields;
 
     public Jira(Config cfg) {
         this(cfg, null);
@@ -34,6 +36,8 @@ public final class Jira implements IssueTracker {
     public Jira(Config cfg, Transport transport) {
         this.cfg = cfg;
         this.transport = transport;
+        epic = cfg.str("jira.epicLinkField");
+        parentFields = epic.isBlank() ? "parent" : "parent," + epic;
     }
 
     private String auth() {
@@ -61,12 +65,13 @@ public final class Jira implements IssueTracker {
 
     @Override
     public String text(String key, int maxComments) {
-        Object f = issue(key, "summary,status,issuetype,priority,assignee,reporter,labels,components,fixVersions,description,parent,subtasks,issuelinks,comment").get("fields");
+        var row = issue(key, "summary,status,issuetype,priority,assignee,reporter,labels,components,fixVersions,description,subtasks,issuelinks,comment," + parentFields);
+        Object f = row.get("fields");
         StringBuilder sb = new StringBuilder("# ").append(key).append(": ").append(Json.str(f, "summary")).append("\n\n");
         sb.append("- Type: ").append(Json.str(f, "issuetype.name")).append("\n- Status: ").append(Json.str(f, "status.name"))
                 .append("\n- Priority: ").append(Json.str(f, "priority.name")).append("\n- Assignee: ").append(display(Json.at(f, "assignee")))
                 .append("\n- Reporter: ").append(display(Json.at(f, "reporter"))).append("\n- Labels: ").append(Json.at(f, "labels")).append('\n');
-        List<String> parents = parents(key);
+        List<String> parents = parents(row);
         if (!parents.isEmpty()) sb.append("- Parents: ").append(String.join(" -> ", parents)).append('\n');
         List<Object> subs = Json.list(Json.at(f, "subtasks"));
         if (!subs.isEmpty()) {
@@ -96,13 +101,17 @@ public final class Jira implements IssueTracker {
 
     @Override
     public List<String> parents(String key) {
+        return parents(issue(key, parentFields));
+    }
+
+    private List<String> parents(Map<String, Object> row) {
         List<String> out = new ArrayList<>();
-        String epic = cfg.str("jira.epicLinkField");
-        String fields = epic.isBlank() ? "parent" : "parent," + epic;
-        while (out.size() < 4) {
-            key = parent(issue(key, fields), epic);
+        while (true) {
+            String key = parent(row, epic);
             if (key.isBlank() || out.contains(key)) break;
             out.add(key);
+            if (out.size() == 4) break;
+            row = issue(key, parentFields);
         }
         return out;
     }
@@ -190,9 +199,8 @@ public final class Jira implements IssueTracker {
 
     private String create(String parent, String type, String summary, String description, boolean subtask) {
         Map<String, Object> fields = Store.map("project", Store.map("key", parent.substring(0, parent.indexOf('-'))));
-        String epicField = subtask ? "" : cfg.str("jira.epicLinkField");
-        if (epicField.isBlank()) fields.put("parent", Store.map("key", parent));
-        else fields.put(epicField, parent);
+        if (subtask || epic.isBlank()) fields.put("parent", Store.map("key", parent));
+        else fields.put(epic, parent);
         fields.put("summary", summary);
         fields.put("issuetype", Store.map("name", type));
         fields.put("description", description);
@@ -245,7 +253,7 @@ public final class Jira implements IssueTracker {
 
     @Override
     public List<Issue> children(String parent) {
-        java.util.regex.Matcher cf = java.util.regex.Pattern.compile("customfield_(\\d+)").matcher(cfg.str("jira.epicLinkField"));
+        java.util.regex.Matcher cf = java.util.regex.Pattern.compile("customfield_(\\d+)").matcher(epic);
         return search("parent = " + parent + (cf.matches() ? " OR cf[" + cf.group(1) + "] = " + parent : ""), MOST_CHILDREN, true);
     }
 
@@ -256,9 +264,8 @@ public final class Jira implements IssueTracker {
 
     @Override
     public Issue find(String key) {
-        String epic = cfg.str("jira.epicLinkField");
         try {
-            var row = issue(key, "summary,status,issuetype,parent" + (epic.isBlank() ? "" : "," + epic));
+            var row = issue(key, "summary,status,issuetype," + parentFields);
             String found = Json.str(row, "key");
             return readIssue(row, found.isBlank() ? key : found, epic);
         } catch (Http.ApiException e) {

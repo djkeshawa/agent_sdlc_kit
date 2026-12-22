@@ -147,12 +147,17 @@ final class OnePageTests {
     }
 
     private static void otherTypes() {
+        int parentReads = tracker.parentReads;
+        check("direct pages: checking a story's own approved pages does not need its Jira ancestors",
+                cli("PROJ-30", "lld") == 0 && cli("PROJ-30", "test-design") == 0 && tracker.parentReads == parentReads);
         tracker.types.put("PROJ-34", "Story");
         tracker.parent.put("PROJ-34", "PROJ-30");
         said.out.clear();
         check("not in the list: a story still takes its parent's approved pages", w.tasks.create("PROJ-34") == 0 && out().contains("Test design of PROJ-30 APPROVED")
                 && out().contains("LLD of PROJ-30 APPROVED") && "full".equals(Work.state("PROJ-34").get("route")));
-        check("not in the list: approval check test-design is the normal check", cli("PROJ-34", "test-design") == 0 && out().startsWith("APPROVED: Test design"));
+        parentReads = tracker.parentReads;
+        check("a missing test design still uses the parent's approved page", cli("PROJ-34", "test-design") == 0
+                && out().startsWith("APPROVED: Test design") && tracker.parentReads == parentReads + 1);
         tracker.types.put("PROJ-35", "Bug");
         tracker.parent.put("PROJ-35", "PROJ-30");
         for (String rules : List.of(RULES, RULES + "  onePage: []\n")) {

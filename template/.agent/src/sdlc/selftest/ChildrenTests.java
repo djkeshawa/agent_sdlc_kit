@@ -40,6 +40,7 @@ final class ChildrenTests {
         try {
             Ctx.cfg = Config.parse(RULES);
             creation();
+            ancestry();
             paging();
             pageTwo();
             failedRead();
@@ -113,6 +114,34 @@ final class ChildrenTests {
                 && fields.equals(List.of(
                     Store.map("project", Map.of("key", "PROJ"), "parent", Map.of("key", "PROJ-9"), "summary", "one", "issuetype", Map.of("name", "Step"), "description", "first"),
                     Store.map("project", Map.of("key", "PROJ"), "custom_12", "PROJ-9", "summary", "two", "issuetype", Map.of("name", "Story"), "description", "second"))));
+    }
+
+    private static void ancestry() {
+        List<String> reads = new ArrayList<>();
+        Jira jira = new Jira(Config.parse("jira:\n  epicLinkField: customfield_12\n"), (method, path, body) -> {
+            String key = path.substring("/rest/api/2/issue/".length(), path.indexOf('?'));
+            reads.add(key);
+            return Store.map("fields", switch (key) {
+                case "PROJ-1" -> Store.map("parent", Store.map("key", "PROJ-2"), "customfield_12", "PROJ-9");
+                case "PROJ-2" -> path.contains("customfield_12") ? Store.map("customfield_12", "PROJ-3") : Map.of();
+                default -> Map.of();
+            });
+        });
+        check("Jira text follows parent before epic, reading each issue once", jira.text("PROJ-1", 0).contains("- Parents: PROJ-2 -> PROJ-3\n")
+                && reads.equals(List.of("PROJ-1", "PROJ-2", "PROJ-3")));
+        reads.clear();
+        check("Jira text reads the epic link with the issue and refreshes it for a new call", jira.text("PROJ-2", 0).contains("- Parents: PROJ-3\n")
+                && reads.equals(List.of("PROJ-2", "PROJ-3")));
+        reads.clear();
+        Jira chain = new Jira(Config.parse(RULES), (method, path, body) -> {
+            reads.add(path);
+            return Store.map("fields", Store.map("parent", Store.map("key", "PROJ-" + (reads.size() + 1))));
+        });
+        check("Jira text stops at four parents without reading the last one", chain.text("PROJ-1", 0).contains("- Parents: PROJ-2 -> PROJ-3 -> PROJ-4 -> PROJ-5\n")
+                && reads.size() == 4);
+        Jira cycle = new Jira(Config.parse(RULES), (method, path, body) -> Store.map("fields", Store.map("parent", Store.map("key", "PROJ-2"))));
+        check("a repeated parent ends both forms of lookup", cycle.parents("PROJ-1").equals(List.of("PROJ-2"))
+                && cycle.text("PROJ-1", 0).contains("- Parents: PROJ-2\n"));
     }
 
     // Jira.search reads every page; children() refuses a read it cannot finish.

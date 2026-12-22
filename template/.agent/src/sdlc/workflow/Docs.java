@@ -28,13 +28,18 @@ public final class Docs {
         this.w = w;
     }
 
-    List<String> keysFor(String key) {
-        List<String> keys = new ArrayList<>(List.of(key));
+    private List<String> parentsOf(String key) {
         try {
-            keys.addAll(w.issues.parents(key));
+            return w.issues.parents(key);
         } catch (RuntimeException e) {
             w.console.err("[sdlc] could not read Jira parents of " + key + ": " + e.getMessage());
+            return List.of();
         }
+    }
+
+    private List<String> keysFor(String key) {
+        List<String> keys = new ArrayList<>(List.of(key));
+        keys.addAll(parentsOf(key));
         return keys;
     }
 
@@ -87,7 +92,8 @@ public final class Docs {
     Doc own(String key, String type, boolean parents) {
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
         if (space.isBlank()) return null;
-        return own(parents ? keysFor(key) : List.of(key), type, space);
+        Doc direct = own(List.of(key), type, space);
+        return direct == null && parents ? own(parentsOf(key), type, space) : direct;
     }
 
     private Doc own(List<String> keys, String type, String space) {
