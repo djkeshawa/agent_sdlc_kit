@@ -643,6 +643,38 @@ sdlc check --mandate fix-search --require-approval --require-evidence
 The flags work independently. Local approval is recorded on this machine and does not establish
 an independent reviewer identity. The advisory PR report remains separate and runs no project tests.
 
+## The saved verdict
+
+`sdlc check --mandate` also adds its verdict to `sdlc/mandate-verdicts.jsonl` in the repository's git
+folder, beside the approvals: one JSON line per check, the newest last. It is in no commit and no
+clone, and each linked worktree has its own (`git rev-parse --git-path sdlc/mandate-verdicts.jsonl`
+names it). A tool such as Visp Book reads it to show whether a mandate was checked. The kit itself
+never reads it: a saved verdict approves nothing and unblocks nothing.
+
+| Key | Holds |
+| --- | --- |
+| `verdict` | The format: `v0` |
+| `id`, `blob` | The mandate, and the blob id of the text that was checked |
+| `base`, `tree` | The commit the change is measured from, and the tree of the working tree that was judged |
+| `scope` | `INSIDE`, `AMENDED` or `OUTSIDE` |
+| `exit` | The exit code of the command |
+| `at` | When the check ended, in UTC |
+| `obligations` | One entry per line of the evidence: `name`, `state` (the words of the table above) and `what`, the line as printed |
+
+The names are `locked_tests`, `build_unchanged`, `scenarios`, `must_stay_true` (only where the
+mandate has it) and `witness`, the change's own tests. `approval_concern` is there, as `unknown`, when
+the approver named no test for their own sentence. `acceptance` is there with `--acceptance`.
+What a test printed is not saved.
+
+- **It is a note of this machine, not a proof for someone else.** Any program you run can write that
+  file, the change's own tests too. The guard refuses an agent's plain writes to it, which is not a
+  lock ([limits](06-guardrails-reference.md#limits---be-honest-with-your-team)).
+- **It speaks of one text and one tree.** After an edit of the mandate its `blob` is another; after an
+  edit of the code the tree is another. A reader has to compare both before it calls the mandate
+  checked.
+- A verdict that cannot be saved is printed all the same, with the same exit code and a line on
+  standard error.
+
 ## What a verdict does not say
 
 - That the change is correct. The tests and the code come from the same author.

@@ -137,4 +137,6 @@
 # A mutation command that changes the files does not certify the build.
 # A mutation command that changes nothing certifies the build. The floor had stayed about 80 below the
 # count since the two branches were joined: 6169 not as root, so the floor is 6166.
-6166
+# Then 11 of the saved verdict of check --mandate (its keys, names and states, a blocked check, reviewer's tests, an
+# approver's sentence with no test, a file that cannot be written, the guard on it): the floor is 6177.
+6177

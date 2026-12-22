@@ -96,9 +96,11 @@ record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int 
         Result r = check.judge(read.blob(), opt, requireApproval, preflight ? suite : null);
         PrintStream out = sdlc.util.SafeOut.stream(System.out);
         print(out, read.mandate(), change, r);
+        var saved = new SavedVerdict(read.mandate(), read.blob(), change, r);
+        if (suite != null) saved.acceptance(State.NOT_RUN);
         if (requireApproval && !r.scope().equals("INSIDE")) {
             out.println("BLOCKED | A current local approval and an in-scope change are required. Project tests were not started.");
-            return 1;
+            return saved.save(1);
         }
         boolean failed = r.failed();
         if (opt.containsKey("require-evidence") && (r.unresolved() != null || r.lines().stream().anyMatch(l -> l.state() != State.SATISFIED))) {
@@ -108,11 +110,13 @@ record MandateVerdict(Mandate mandate, Change change, List<Runner> runners, int 
         if (suite != null) {
             if (!r.testsAllowed()) {
                 out.println("ACCEPTANCE | NOT RUN | The mandate did not clear the build for testing.");
-                return 1;
+                return saved.save(1);
             }
-            if (!suite.check(change, runners, timeout, out)) failed = true;
+            boolean passed = suite.check(change, runners, timeout, out);
+            saved.acceptance(passed ? State.SATISFIED : State.VIOLATED);
+            if (!passed) failed = true;
         }
-        return failed ? 1 : 0;
+        return saved.save(failed ? 1 : 0);
     }
 
     static final String SCENARIOS = "scenarios found, ran and passed", TRUTHS = "what must stay true passes before and after",
