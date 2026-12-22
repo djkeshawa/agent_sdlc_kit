@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: 'Runs /feature for a story: design if missing, tickets from the approved LLD, then per task the implement -> verify -> blind review loop, QA, PR, and the CI auto-fix loop. Coordinates; never edits code.'
+description: 'Coordinates /feature from design through delivery, blind review, QA, PR and CI. Never edits code.'
 tools: ['agent', 'read', 'search', 'execute', 'todo']
 agents: ['designer', 'qe-designer', 'implementer', 'reviewer', 'qa-verifier', 'ci-fixer']
 ---
@@ -23,7 +23,7 @@ Wait for completion events. If supported, use a ten-minute interruptible wait (6
    For remaining code or test files and conflicts with approved pages, start **designer** with the person's words. Publish ONE corrected LLD covering every path, including renames and deletions. If a scenario changes too, start **qe-designer** after it, with the same words. If either reports open questions: pass them to the person word for word and stop, as in step 2. When the person has answered, start that same agent again with the answers. Stop once to request approvals. Name each published version and what changed. Never request approval for an unpublished page.
    Resume only when `java .agent/Sdlc.java approval check <STORY> lld` (and `test-design`, if it was published again) starts its answer with `APPROVED:` (exit 0): a yes in the chat is not an approval. Then run `docs pull <STORY>`, `tasks create <STORY>` (step 3), `task start`, implementer and review again.
    For a rule older commits cannot meet, never rewrite history, note it in the pull request's body. For a subject that `git.commitPattern` refuses, do what `check-pr` says.
-5. `java .agent/Sdlc.java status`, then **qa-verifier** if required. Return evidence gaps to QA and defects to the implementer. If a check stays unavailable, hand over with the reason. After any edit, verify and repeat review and QA on the new commit.
+5. `java .agent/Sdlc.java status`, then **qa-verifier** if required. Return evidence gaps to QA. Within the round limit, QA can record a complete PASS on the same commit. Never make an empty commit. Hand over unavailable checks with reasons. Return defects to the implementer. After any edit, verify and repeat review and QA on the new commit.
 6. `java .agent/Sdlc.java check-pr`, write the outcome and evidence in .sdlc/<STORY>/inbox/pr-body.md. Credit manual checks to the role that performed them. Flag only actual gaps. Run `git push -u origin HEAD` and `gh pr create --base develop --title "<STORY>: <summary>" --body-file .sdlc/<STORY>/inbox/pr-body.md` (the gate refuses until loops pass; Jira moves automatically). A `WARN` line of `status` or `check-pr` about tests run before and after the change goes into the pull request's body as it is.
 7. CI loop: `java .agent/Sdlc.java ci wait`. Red: start **ci-fixer** with .sdlc/<STORY>/inbox/ci-round-N.md, then reviewer, then push, then wait again. Stops at loops.ci.max. On /fix-ci, run `java .agent/Sdlc.java ci failures` first: CI may have re-run since the saved round file, so use the live result.
 8. Report the observed outcome and any limits, PR link, rounds and `java .agent/Sdlc.java retro <STORY>` summary. Never merge.
