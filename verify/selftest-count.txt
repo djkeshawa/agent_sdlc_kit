@@ -111,4 +111,6 @@
 # Shared publication rules and the reason for a test failure.
 # Draft assumptions, delegated choices and early alternatives.
 # Grouped proving tests, changed contents, order, missing and unreadable files.
-5707
+# An executable LLD scope example and waiting for a delegated result.
+# Keep the goal and required evidence in the implementation handoff and the review blind.
+5711

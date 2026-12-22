@@ -16,11 +16,13 @@ import java.util.stream.Stream;
 
 import sdlc.cli.AgentTools;
 import sdlc.core.Ctx;
+import sdlc.core.Work;
 import sdlc.mandate.Mandate;
 import sdlc.mandate.MandateCli;
 import sdlc.mandate.SelfApproval;
 import sdlc.util.Json;
 import sdlc.util.Proc;
+import sdlc.workflow.Tasks;
 
 // The kit's own prompt files, generated for Claude Code and Codex as config apply does in a repository.
 final class PromptTests {
@@ -109,14 +111,20 @@ final class PromptTests {
                     "`java .agent/Sdlc.java tasks create <STORY>` (refuses an unapproved LLD, and an unapproved test design while gates.testDesign is required,"),
             List.of(".github/agents/orchestrator.agent.md", "the approved pages are pulled before implementation",
                     "0. Run `java .agent/Sdlc.java docs pull <STORY>`."),
+            List.of(".github/agents/orchestrator.agent.md", "the coordinator waits for results without polling",
+                    "Wait for a completion event or use a long interruptible wait."),
+            List.of(".github/agents/orchestrator.agent.md", "pass the goal and ask for evidence in the implementation handoff",
+                    "Quote the user's goal. Ask for the failing assertion and the observed result, including the creative comparison when applicable."),
+            List.of(".github/agents/orchestrator.agent.md", "the reviewer gets no implementation context",
+                    "Give **reviewer** only that story or task key."),
             List.of(".github/agents/qe-designer.agent.md", "creative choices stay open in the test design",
                     "Describe what the audience should experience. Leave the means open."),
             List.of("AGENTS.md", "a delegated choice is left to the author",
                     "When the user delegates creative direction, leave it to the implementer. Omit suggested treatments, even as examples."),
             List.of(".github/agents/implementer.agent.md", "test failures must exercise the requirement",
                     "A setup error proves nothing. Resolve it and rerun before editing production code."),
-            List.of(".github/agents/implementer.agent.md", "try different ideas when the brief leaves direction open",
-                    "If creative direction is yours, sketch two genuinely different ideas cheaply in the target medium."),
+            List.of(".github/agents/implementer.agent.md", "compare different ideas in the delivered medium",
+                    "If creative direction is yours, try two contrasting rough drafts in the target medium."),
             List.of(".github/agents/implementer.agent.md", "refine the actual result before handing it off",
                     "Inspect the work in use, revise its weakest part within scope and compare before and after."),
             List.of(".github/agents/reviewer.agent.md", "the blind check starts from the request",
@@ -178,6 +186,10 @@ final class PromptTests {
         write(repo, ".agent/sdlc.yml", "stack: java-maven\ntools: [claude, codex]\n");
         Proc.run(repo, "git", "init", "-q", "-b", "develop");
         Ctx.init(repo);
+        var tasks = Tasks.parse(read(kit.resolve(".agent/templates/lld.md")).replace("{KEY}", "PAY-42"));
+        var linked = tasks.stream().filter(t -> !Work.strings(t.get("scenarios")).isEmpty()).toList();
+        check("prompts: the shipped LLD gives scenario owners the trace file",
+                !linked.isEmpty() && linked.stream().allMatch(t -> Work.strings(t.get("scope")).contains("docs/test-links/PAY-42.md")));
         PrintStream out = System.out;
         System.setOut(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
         try {

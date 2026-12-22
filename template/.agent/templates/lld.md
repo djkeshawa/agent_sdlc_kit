@@ -117,11 +117,11 @@ Where a real choice exists, compare up to three viable approaches by their effec
 
 ## 9. Work breakdown
 
-Each task becomes a Jira sub-task and one inner loop (implement -> review). Keep scopes narrow;
-agents can edit only these paths. `tasks create` refuses a scope that starts with a wildcard or
-names fewer folders than `guard.minScopeDepth` before it (Java 4: `src/main/java/com/acme/refund/**`,
-not `src/main/java/**`; Node 2: `src/refunds/**`, not `src/**`). A scope line is a path or a glob and nothing more
-(no note such as "(new file)" after it). Every TS of this team must appear in exactly one task.
+Give each Jira sub-task a narrow scope. Put one path or glob per line without comments.
+`tasks create` requires `guard.minScopeDepth` literal folders before the first wildcard
+(Java 4, Node 2). Assign each team TS to one task. Include the test file and the story's
+links file in that task's scope. Replace {KEY} with the ticket key and use the configured
+`trace.dir` if it differs from the example.
 
 Node/TypeScript scopes look the same, with your folders, e.g.
 `src/refunds/**`, `test/refunds/**`, `src/db/migrations/2026*-refund*.ts`.
@@ -146,6 +146,7 @@ tasks:
     scope:
       - src/main/java/com/acme/payments/refund/**
       - src/test/java/com/acme/payments/refund/**
+      - docs/test-links/{KEY}.md
     scenarios: [TS-01, TS-02, TS-03]
     acceptance:
       - Given a paid order within 30 days, when POST /refunds, then 201 and a PENDING refund is stored (TS-01)
