@@ -113,6 +113,11 @@ gates:
   # approved by a tech lead, and no test design, so no QE approval. Names as `jira get KEY` prints under Type.
   # Needs lld: required. [] = every ticket takes the full route.
   onePage: [Bug]
+  # Types that take one page (.agent/templates/small-story.md) only while the job is small: one task, no API
+  # contract, security, build or database file (paths.fullRoute, paths.ask, the contracts of catalog-info.yaml)
+  # and no solution design. The tool decides, from the page and again from the real change; anything bigger
+  # needs the test design. A type stands in one of the two lists. [] = no story takes the short route.
+  onePageSmall: [Story]
   approvers:                      # Cloud: account ids, Data Center: usernames. Empty = any human.
     testDesign: []
     lld: []
@@ -166,6 +171,7 @@ agents:
 # paths:
 #   protected+: [docs/legal/**]
 #   ask+: ["**/openapi/*.yaml"]
+#   fullRoute+: ["**/payments/ledger/**"]   # a story that touches these is never small (gates.onePageSmall)
 # git:
 #   branchPattern: "^(feature|bugfix)/[A-Z]+-[0-9]+-.+$"
 # mcp:

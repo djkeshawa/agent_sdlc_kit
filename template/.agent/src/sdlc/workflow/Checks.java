@@ -247,6 +247,11 @@ public final class Checks {
         if (!guardrails.isEmpty()) warns.add(guardrails.size() + " guardrail file(s) changed (CODEOWNERS review required)");
         String unproved = proofWarning && Verify.onePage(story) ? Verify.proof(story).warning() : null;
         if (unproved != null) warns.add(unproved);
+        // The gates ask for this themselves, whatever a CI variable says.
+        if (proofWarning && SmallStory.isSmall(story)) {
+            String outgrown = SmallStory.refusal(story);
+            result.check(outgrown == null, "The change of " + story + " is still a small story's: it touches no " + SmallStory.LIMITS, outgrown);
+        }
         if (withTrace && !story.isEmpty()) {
             List<String> trace = Trace.problems(story);
             result.check(trace.isEmpty(), "Scenario links checked for " + story + " (references only, no test execution)", "Test scenarios of " + story + "'s tasks do not link to an existing test: "

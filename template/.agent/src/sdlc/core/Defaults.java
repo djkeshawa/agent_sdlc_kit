@@ -71,6 +71,7 @@ public final class Defaults {
               lld: required
               solution: required
               onePage: []
+              onePageSmall: []
               approvers:
                 testDesign: []
                 lld: []
@@ -202,6 +203,16 @@ public final class Defaults {
               hidden:
                 - ".sdlc/hidden/**"
               doc: [docs/**, README.md, CHANGELOG.md]
+              fullRoute:
+                - "**/{security,Security,auth,Auth,authentication,authorization}/**"
+                - "**/*{Security,security}*"
+                - "**/*{Authenticat,authenticat,Authoriz,authoriz,Authoris,authoris}*"
+                - "**/*{OAuth,oauth,Jwt,jwt}*"
+                - "**/{Auth,auth}{.,-,_,Config,Controller,Filter,Guard,Handler,Interceptor,Manager,Middleware,Provider,Service,Token}*"
+                - "**/*{openapi,OpenApi,OpenAPI,asyncapi,AsyncApi,AsyncAPI,swagger,Swagger}*"
+                - "**/*.{proto,graphql,graphqls,gql,avsc}"
+                - "**/migrations/**"
+                - "**/db/changelog/**"
             build:
               preCommit: ""
               preCommitWindows: ""

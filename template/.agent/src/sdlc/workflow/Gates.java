@@ -64,6 +64,8 @@ public final class Gates implements Gate {
         Verify.Proof build = Verify.proof(story);
         if (!build.current()) out.add("the build was not verified for the current files (java .agent/Sdlc.java verify)");
         if (build.refusal() != null) out.add(build.refusal());
+        String outgrown = SmallStory.refusal(story);
+        if (outgrown != null) out.add(outgrown);
         out.addAll(Checks.prFailures(title, true));
         return new Readiness(build, out);
     }

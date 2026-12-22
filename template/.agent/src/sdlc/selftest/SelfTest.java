@@ -59,6 +59,7 @@ public final class SelfTest {
             ChildrenTests.run(tmp);
             if (kitTexts) OnePageTests.texts(savedRoot);
             if (!quick) OnePageTests.proof();
+            if (!quick) OnePageTests.change();
             RoundTests.run();
             MultiRepoTests.run(tmp);
             if (!quick) TrustTests.run();

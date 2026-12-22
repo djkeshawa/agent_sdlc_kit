@@ -123,7 +123,7 @@ public final class Tasks {
     public int create(String story, boolean anyway) {
         Approvals.Route route = w.approvals.route(story);
         if (!route.note().isEmpty()) w.console.err(route.note());
-        if (route.onePage()) w.console.out(story + " is a " + route.type() + ": it takes the one-page route (gates.onePage), so no test design is needed.");
+        if (route.onePage()) w.console.out(story + " is a " + (route.small() ? "small " : "") + route.type() + ": it takes the one-page route (" + route.setting() + "), so no test design is needed.");
         boolean required = !route.onePage() && Ctx.cfg.str("gates.testDesign", "required").equals("required");
         var tests = required ? w.approvals.gate(story, "testDesign") : null;
         var design = w.approvals.gate(story, "lld", route);
@@ -133,7 +133,8 @@ public final class Tasks {
         Wiki.Page page = design.page();
         Map<String, Object> block = blockStorage(page.storage());
         var tasks = tasksById(block);
-        if (route.onePage() && (tasks.size() != 1 || !page.equals(w.wiki.page(lld.id())))) return w.console.fail("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
+        boolean outgrown = route.onePage() && route.small() && SmallStory.outgrown(story, List.copyOf(tasks.values())) != null;
+        if (route.onePage() && (outgrown || tasks.size() != 1 || !page.equals(w.wiki.page(lld.id())))) return w.console.fail("Tasks NOT created: the LLD of " + story + " changed while they were made. Run tasks create " + story + " again.");
         String lane = "";
         if (Lanes.enabled()) {
             List<List<String>> scopes = tasks.values().stream().map(t -> Work.strings(t.get("scope"))).toList();
@@ -149,6 +150,8 @@ public final class Tasks {
         if (!lane.isEmpty()) state.put("lane", lane);
         state.put("lld", Store.map("key", lld.key(), "id", page.id(), "version", page.version(), "hash", Approvals.hash(page.storage()), "url", page.url()));
         state.put("route", route.onePage() ? "one-page" : "full");
+        state.remove(SmallStory.STATE);
+        if (route.onePage() && route.small()) state.put(SmallStory.STATE, true);
         String scenarios = tests != null ? Markdown.toMarkdown(tests.page().storage())
                 : route.onePage() ? "" : w.docs.testDesign(story, "QA scenarios");
         state.put("qaScenarios", qaScenarios(scenarios));

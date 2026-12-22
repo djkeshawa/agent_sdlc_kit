@@ -88,6 +88,12 @@ public final class Docs {
         return own(key, type, true);
     }
 
+    // The first of these keys with a page of ours. The caller has read the parents: a failed read must not look like a ticket without any.
+    Doc first(List<String> keys, String type) {
+        String space = Ctx.cfg.str("confluence.publish." + type + ".space");
+        return space.isBlank() ? null : own(keys, type, space);
+    }
+
     // parents false: the ticket's own page only, as a type of gates.onePage needs.
     Doc own(String key, String type, boolean parents) {
         String space = Ctx.cfg.str("confluence.publish." + type + ".space");
@@ -193,7 +199,7 @@ public final class Docs {
         return solution(keysFor(key), null);
     }
 
-    private Doc solution(List<String> keys, List<Doc> found) {
+    Doc solution(List<String> keys, List<Doc> found) {
         String space = Ctx.cfg.str("confluence.publish.solution.space");
         Doc direct = space.isBlank() ? null : own(keys, "solution", space);
         if (direct != null) return direct;
@@ -275,7 +281,7 @@ public final class Docs {
         String drafted = Files.readString(file);
         // A comment of the draft (a hint of the template) is a note to the writer, never page text.
         String md = Markdown.withoutComments(drafted);
-        int tasks = type.equals("lld") ? Tasks.parse(md).size() : 0;
+        List<Map<String, Object>> tasks = type.equals("lld") ? Tasks.parse(md) : List.of();
         List<String> badIds = type.equals("testDesign") ? Holdout.badIds(md) : List.of();
         if (!badIds.isEmpty()) throw new UsageException("scenario id(s) the trace and the gates cannot read: " + String.join(", ", badIds)
                 + ". A scenario id is TS- and digits only (TS-08, never TS-08b or TS-8.1): give the scenario the next free number.");
@@ -314,9 +320,10 @@ public final class Docs {
         w.console.out("Published " + label(type) + " v" + page.version() + ": " + page.url());
         if (!gate.equals("off")) {
             Approvals.Route route = type.equals("lld") ? w.approvals.route(key, tasks) : Approvals.Route.FULL;
-            String only = route.onePage() ? "This is the only approval for " + key + ": a " + route.type() + " takes the one-page route, so no test design and no QE approval follow."
-                    : route.listed() ? route.note() : "";
-            if (!route.listed() && !route.note().isEmpty()) w.console.err(route.note());
+            boolean byPage = route.listed() || route.small();
+            String only = route.onePage() ? "This is the only approval for " + key + ": a " + (route.small() ? "small " : "") + route.type()
+                    + " takes the one-page route, so no test design and no QE approval follow." : byPage ? route.note() : "";
+            if (!byPage && !route.note().isEmpty()) w.console.err(route.note());
             Approvals.Earlier was = w.approvals.earlier(key, type, live);
             String link = was == null ? "" : w.wiki.compare(live, was.version());
             String since = was == null ? "" : "A comment by " + was.by() + " approved v" + was.version() + "; the page history shows what changed since then"

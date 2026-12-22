@@ -25,6 +25,29 @@ refuses. Where a test could not be judged or no runner here runs a test file, `s
 `check-pr` print a WARN line, the agent copies it into the pull request's body, and a person checks
 the test. To switch the route off, set `onePage: []`.
 
+**A small story on the one-page route.** With `gates.onePageSmall: [Story]` (the template's setting)
+a story may take one page too, but only while it is small: exactly one task, and no API contract,
+security, build or database file. The tool decides this, not the agent. Start with
+`sdlc approval check KEY test-design`:
+
+- `NOT NEEDED:` means the story can be small. `/design KEY` writes one page from
+  `.agent/templates/small-story.md`: the goal in the story's own words, what it does with exact
+  values, what must stay true, one task. A tech lead approves it, and that is the only approval.
+- Any other answer names the reason, for example `task T1 may change pom.xml (paths.ask)`. The story
+  then takes the full route below, as it does when it has a test design already, uses its parent's
+  LLD, or belongs to a solution design.
+
+The tool looks again when the page is published, when `tasks create` runs, and before the pull
+request. That last look reads the real change, so a security file that was moved late is found as well:
+
+    PAY-9 took the one-page route as a small story, but its change touches openapi/orders.yaml (paths.fullRoute). ...
+
+If the story turned out bigger, that is no fault: run `/test-design PAY-9`, have it approved, and run
+`sdlc tasks create PAY-9` again. The story is then on the full route and the refusal is gone. The proof
+is the same as for a bug: `verify` wants a test that fails before the change and passes after it. A new
+test often does not compile on the old code. That is no proof, so you get a WARN line and a person
+checks the test. To switch the route off, set `onePageSmall: []`.
+
 ## Before you start
 
 - The story exists in Jira with a clear description, under its epic.

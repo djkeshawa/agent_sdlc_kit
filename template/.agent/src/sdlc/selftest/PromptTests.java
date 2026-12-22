@@ -204,6 +204,7 @@ final class PromptTests {
                     "- Still open: none <!-- only a question a person said to leave open, with its default -->"),
             List.of(".agent/templates/test-design.md", "every requirement of the example has a scenario", "| R-02 | TS-04 |"),
             List.of(".agent/templates/bugfix.md", "the one-page overview also allows no assumptions", OVERVIEW),
+            List.of(".agent/templates/small-story.md", "the overview of a small story also allows no assumptions", OVERVIEW),
             List.of(".agent/templates/lld.md", "the page opens with the approver's overview", OVERVIEW));
 
     // Only the kit's own runs check these texts (selftest --kit-texts): in a repository they are the team's. The tool on its own

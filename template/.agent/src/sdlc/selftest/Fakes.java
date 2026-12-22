@@ -34,8 +34,10 @@ final class Fakes {
 
         public String text(String key, int maxComments) { return "# " + key; }
         int parentReads;
+        boolean parentsDown;
         public List<String> parents(String key) {
             parentReads++;
+            if (parentsDown) throw new IllegalStateException("the parents cannot be read");
             List<String> out = new ArrayList<>();
             for (String p = parent.get(key); p != null && out.size() < 5; p = parent.get(p)) out.add(p);
             return out;
@@ -110,7 +112,7 @@ final class Fakes {
         java.util.function.UnaryOperator<sdlc.workflow.Wiki.Page> read = p -> p;
 
         public sdlc.workflow.Wiki.Page page(String id) { return read.apply(pages.get(id)); }
-        boolean attachFails, indexing;
+        boolean attachFails, indexing, searchDown, titlesDown;
         int attachments;
 
         public void attach(String pageId, String fileName, byte[] data, String mime) {
@@ -121,11 +123,13 @@ final class Fakes {
         public String compare(sdlc.workflow.Wiki.Page p, int from) { return p.url() + "?compare=" + from + ".." + p.version(); }
 
         public List<sdlc.workflow.Wiki.Ref> titled(String words, List<String> spaces) {
+            if (searchDown) throw new IllegalStateException("the search is down");
             if (indexing) return List.of();
             return pages.values().stream().filter(p -> p.title().contains(words) && (spaces.isEmpty() || spaces.contains(p.space()))).map(Wiki::ref).toList();
         }
 
         public sdlc.workflow.Wiki.Ref byTitle(String space, String title) {
+            if (titlesDown) throw new IllegalStateException("the wiki is down");
             return pages.values().stream().filter(p -> p.space().equals(space) && p.title().equals(title)).map(Wiki::ref).findFirst().orElse(null);
         }
 
