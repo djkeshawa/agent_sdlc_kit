@@ -11,7 +11,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
+import java.util.TreeMap;
 
 import sdlc.core.Console;
 import sdlc.core.Ctx;
@@ -212,27 +212,29 @@ public final class Verify {
     public static String fingerprint() {
         List<String> ignore = new ArrayList<>(IGNORE);
         ignore.addAll(Ctx.cfg.list("verify.ignore"));
-        TreeSet<byte[]> names = new TreeSet<>(Arrays::compareUnsigned);
+        // Keep Git's skip-worktree flag so one missing path never makes us stat the entire checkout.
+        Map<byte[], Boolean> names = new TreeMap<>(Arrays::compareUnsigned);
         Proc.Raw files = Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-t", "-s", "-d", "-o", "--exclude-standard");
         if (files.code() == 0) {
             GitQuote.each(files.out(), entry -> listed(names, entry, entry[0], 2));
         } else {
             // The combined reply may exceed the output limit even when each individual list fits.
-            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-s").out(), entry -> listed(names, entry, 'H', 0));
+            // Without tags every tracked path is a possible sparse gap.
+            GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-s").out(), entry -> listed(names, entry, 'S', 0));
             GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-o", "--exclude-standard").out(), name -> listed(names, name, '?', 0));
             GitQuote.each(Proc.raw(Ctx.root, null, 120, "git", "ls-files", "-z", "-d").out(), names::remove);
         }
         var ignored = Glob.matching(ignore);
-        names.removeIf(name -> ignored.test(GitQuote.name(name)));
-        return names.isEmpty() ? Digests.sha256("\n") : hashes(new ArrayList<>(names));
+        names.keySet().removeIf(name -> ignored.test(GitQuote.name(name)));
+        return names.isEmpty() ? Digests.sha256("\n") : hashes(names);
     }
 
     private static final byte[] SUBMODULE = "160000 ".getBytes(StandardCharsets.US_ASCII);
 
     // -t adds a two-byte tag. Untracked names have no stage header. A deletion follows its index entry.
-    private static void listed(TreeSet<byte[]> names, byte[] entry, int tag, int start) {
+    private static void listed(Map<byte[], Boolean> names, byte[] entry, int tag, int start) {
         if (tag == '?') {
-            if (entry[entry.length - 1] != '/') names.add(Arrays.copyOfRange(entry, start, entry.length));
+            if (entry[entry.length - 1] != '/') names.put(Arrays.copyOfRange(entry, start, entry.length), false);
             return;
         }
         int tab = start;
@@ -240,39 +242,55 @@ public final class Verify {
         if (tab < start + SUBMODULE.length || tab == entry.length) return;
         byte[] name = Arrays.copyOfRange(entry, tab + 1, entry.length);
         if (tag == 'R') names.remove(name);
-        else if (!Arrays.equals(entry, start, start + SUBMODULE.length, SUBMODULE, 0, SUBMODULE.length)) names.add(name);
+        else if (!Arrays.equals(entry, start, start + SUBMODULE.length, SUBMODULE, 0, SUBMODULE.length)) names.put(name, tag == 'S');
     }
 
-    // The fingerprint is all quoted names followed by all hashes, one per line. The first request already contains
-    // the exact name bytes. If git stops at an unreadable file, mark it and retry only the names after it.
-    private static String hashes(List<byte[]> files) {
+    // Hash all quoted names, then one Git id or marker per name in that same order.
+    // A null line is an absent sparse file. Keep its place but never ask Git to open it.
+    private static String hashes(Map<byte[], Boolean> files) {
         MessageDigest digest = Digests.sha256();
+        List<byte[]> lines = new ArrayList<>(files.size());
+        files.forEach((name, sparse) -> {
+            byte[] line = GitQuote.line(name);
+            digest.update(line);
+            digest.update((byte) '\n');
+            lines.add(sparse && absent(name) ? null : line);
+        });
+        byte[] unreadable = "unreadable\n".getBytes(StandardCharsets.US_ASCII);
         int done = 0;
-        while (done < files.size()) {
+        while (done < lines.size()) {
+            if (lines.get(done) == null) {
+                digest.update(unreadable);
+                done++;
+                continue;
+            }
             ByteArrayOutputStream in = new ByteArrayOutputStream();
-            for (byte[] name : files.subList(done, files.size())) {
-                in.writeBytes(GitQuote.line(name));
+            for (byte[] line : lines.subList(done, lines.size())) {
+                if (line == null) continue;
+                in.writeBytes(line);
                 in.write('\n');
             }
-            byte[] paths = in.toByteArray();
-            if (done == 0) digest.update(paths);
-            Proc.Raw r = Proc.raw(Ctx.root, paths, 120, "git", "hash-object", "--stdin-paths");
-            for (String line : new String(r.out(), StandardCharsets.US_ASCII).split("\n")) {
-                if (line.isEmpty() || done == files.size()) continue;
-                digest.update((line + "\n").getBytes(StandardCharsets.US_ASCII));
+            Proc.Raw r = Proc.raw(Ctx.root, in.toByteArray(), 120, "git", "hash-object", "--stdin-paths");
+            byte[] ids = r.out();
+            int pos = 0;
+            while (done < lines.size()) {
+                if (lines.get(done) == null) digest.update(unreadable);
+                else if (pos < ids.length) {
+                    int start = pos;
+                    while (pos < ids.length && ids[pos++] != '\n') { }
+                    digest.update(ids, start, pos - start);
+                } else break;
                 done++;
             }
-            if (done == files.size()) break;
-            int end = r.code() == 128 ? done + 1 : files.size();
-            while (end < files.size() && absent(files.get(end))) end++;
-            byte[] marker = (r.code() == 128 ? "unreadable\n" : "no hash (exit " + r.code() + ")\n").getBytes(StandardCharsets.US_ASCII);
+            if (done == lines.size()) break;
+            int end = r.code() == 128 ? done + 1 : lines.size();
+            byte[] marker = r.code() == 128 ? unreadable : ("no hash (exit " + r.code() + ")\n").getBytes(StandardCharsets.US_ASCII);
             for (; done < end; done++) digest.update(marker);
         }
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    // After a failed hash, a sparse checkout can have thousands more absent files in a row.
-    // Skip a retry only for a definite absence. Leave links, non-ASCII names and any uncertainty to Git.
+    // Leave links, non-ASCII names and any uncertainty to Git.
     private static boolean absent(byte[] name) {
         for (byte b : name) if (b < 0) return false;
         try {

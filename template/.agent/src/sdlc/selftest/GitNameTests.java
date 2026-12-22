@@ -114,13 +114,46 @@ final class GitNameTests {
             Proc.watch(commands::add);
             check("verify: missing sparse files keep their marks and a present file still gets its hash",
                     expected.equals(Verify.fingerprint()));
-            check("verify: consecutive sparse omissions share a failed hash request",
-                    commands.stream().filter(c -> c.contains("hash-object")).count() == 2);
+            check("verify: consecutive sparse omissions need no extra hash request",
+                    commands.stream().filter(c -> c.contains("hash-object")).count() == 1);
             Proc.maxOutput = Proc.raw(repo, null, 120, "git", "ls-files", "-z", "-s").out().length;
             check("verify: a combined listing over the output limit still gives the same fingerprint",
                     expected.equals(Verify.fingerprint()));
         } finally {
             Proc.maxOutput = limit;
+            Proc.watch(null);
+        }
+        // The sparse paths can also be separated by files still present in the checkout.
+        for (String file : List.of("e", "f", "z")) write(repo, file, file);
+        git(repo, "add", "-f", "--", "e", "f", "z");
+        git(repo, "update-index", "--skip-worktree", "e", "z");
+        for (String file : List.of("e", "z")) Files.delete(repo.resolve(file));
+        String d = Proc.run(repo, "git", "hash-object", "d").out();
+        String rest = Proc.run(repo, "git", "hash-object", "f", "new").out();
+        String sparse = Digests.sha256("a\nb\nc\nd\ne\nf\nnew\nz\n" + "unreadable\n".repeat(3) + d + "unreadable\n" + rest + "unreadable\n");
+        commands.clear();
+        Proc.watch(commands::add);
+        try {
+            check("verify: scattered sparse omissions preserve the exact positions of all file hashes and markers",
+                    sparse.equals(Verify.fingerprint()));
+            check("verify: scattered sparse omissions need no extra hash request",
+                    commands.stream().filter(c -> c.contains("hash-object")).count() == 1);
+            if (TestRepo.linksMade(repo, "a broken link among sparse files")) {
+                TestRepo.link(repo, "ee", "missing");
+                check("verify: a real Git failure among sparse gaps leaves every later hash in order",
+                        Verify.fingerprint().equals(Digests.sha256("a\nb\nc\nd\ne\nee\nf\nnew\nz\n"
+                                + "unreadable\n".repeat(3) + d + "unreadable\n".repeat(2) + rest + "unreadable\n")));
+                Files.delete(repo.resolve("ee"));
+            }
+            write(repo, "e", "restored");
+            check("verify: a sparse file restored on disk invalidates the earlier result", !sparse.equals(Verify.fingerprint()));
+            git(repo, "update-index", "--skip-worktree", "f");
+            for (String file : List.of("d", "e", "f", "new")) Files.delete(repo.resolve(file));
+            commands.clear();
+            check("verify: a fully sparse checkout marks every file without starting hash-object",
+                    Verify.fingerprint().equals(Digests.sha256("a\nb\nc\nd\ne\nf\nz\n" + "unreadable\n".repeat(7)))
+                            && commands.stream().noneMatch(c -> c.contains("hash-object")));
+        } finally {
             Proc.watch(null);
         }
     }
