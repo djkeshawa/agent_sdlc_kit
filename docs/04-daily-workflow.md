@@ -171,6 +171,7 @@ The report ends in `VERDICT:` and `REVIEWED_COMMIT:`.
 `sdlc review record PAY-9` records it as a round of every started or approved task.
 `sdlc review record` refuses a report for another commit than HEAD, an APPROVE with BLOCKING
 findings, a BLOCKING finding without `repro:` (a finding blocks only when it was reproduced),
+a BLOCKING finding that cites no criterion, scenario or defect class (see below),
 uncommitted changes, a copy of the previous round's report, a second round on the commit the
 round before it reviewed (commit the fix first; with `loops.review.min: 2` the one confirmation
 round after an approval may review the same commit), and rounds past `loops.review.max`. When a
@@ -190,6 +191,22 @@ REVIEWED_COMMIT: 56fdcaa
 
 The implementer fixes it (after `task start` of the task whose paths hold the file), and the
 reviewer approves round 2.
+
+**What may block.** A BLOCKING finding says what is broken. After `cites` it names one of these:
+
+- an acceptance criterion: `cites criterion 2`
+- a scenario of the test design: `cites TS-02`
+- a defect class (correctness, security, data loss, regression, performance): `cites correctness`
+
+A rule id may stand beside it (`cites correctness, JV-07`). A rule about design or style alone is
+advice, so the tool refuses this finding, says how to correct it, and no round is used up:
+
+```
+- [BLOCKING] F1 src/Refund.java:12 - the name says nothing - cites P-03 - repro: ...
+```
+
+When the tool cannot tell what is cited (`cites the approved LLD`), it records the report and
+prints a `WARNING`.
 
 **The time budget.** With `loops.time.maxMinutes` set (say 120), the story's first `task start`
 starts its clock, and `status`, `task start`, `task finish` and `tasks list` show where it stands,

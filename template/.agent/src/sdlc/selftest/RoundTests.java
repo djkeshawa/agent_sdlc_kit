@@ -47,6 +47,7 @@ final class RoundTests {
             qa(repo);
             ci(repo);
             storyReviews(repo);
+            citations(repo);
         });
     }
 
@@ -237,6 +238,45 @@ final class RoundTests {
         }
         check("later round, a review per story: counted from the oldest of the tasks' last reviews",
                 sdlc.workflow.Gates.summary(each).stream().anyMatch(l -> l.contains("later round") && l.contains("r31.md")));
+    }
+
+    // A BLOCKING finding cites a criterion, a scenario or a defect class. Each refused one stands beside a good one that differs only there.
+    private static void citations(Path repo) throws IOException {
+        String rule = "F1 src/A.java:1 - the name says nothing - cites P-03", repro = " - repro: mvn test -> 1 failure";
+        String out = first(repo, rule + repro);
+        check("citation: a BLOCKING finding that cites only a rule is not recorded, and the message names it and says how to correct it", code == 1 && out.contains("NOT RECORDED")
+                && out.contains(rule) && out.contains("cites TS-02") && out.contains("cites correctness, JV-07") && out.contains("mark it ADVISORY"));
+        check("citation: a report refused for its citation uses up no round", reviewCount("PROJ-90", "PROJ-91") == 0);
+        first(repo, "F1 src/A.java:1 - wrong total - cites TS-01" + repro + "\n- [BLOCKING] " + rule + repro);
+        check("citation: one finding without a citation refuses the report, whatever the others cite", code == 1);
+        for (String cites : List.of("cites P-03 (short, clear names)", "cites JV-03 constructor injection", "cites `P-03`, JV-06 and T-01", "cites naming and style", "cites design", "cites the coding style",
+                "breaks our taste")) {
+            out = first(repo, "F1 src/A.java:1 - a - " + cites + repro);
+            check("citation: refused, a rule or taste alone: " + cites, code == 1 && out.contains("a finding blocks only when it cites"));
+        }
+        out = first(repo, "F1 src/security/TS.java:1 - the name says nothing - cites P-03 - repro: grep security src -> performance");
+        check("citation: a word in a path or in the output of the repro is no citation", code == 1 && out.contains("a finding blocks only when it cites"));
+        for (String cites : List.of("cites TS-02", "cites **TS-02**", "cites: ts-02, P-03", "cites P-03 (TS-02)", "cites AC-2", "cites acceptance criterion 2", "cites correctness", "cites Security",
+                "cites data loss, JV-07", "cites JV-07 and regression", "cites performance")) {
+            out = first(repo, "F1 src/A.java:1 - a - " + cites + repro);
+            check("citation: recorded without a warning: " + cites, code == 0 && !out.contains("WARNING"));
+        }
+        out = first(repo, "F1 src/A.java:1 - a" + repro + " - cites TS-02");
+        check("citation: recorded without a warning when it stands after the repro", code == 0 && !out.contains("WARNING"));
+        for (String finding : List.of("the refund is paid twice - cites the approved LLD", "two threads lose an update - cites JV-20, race condition", "the token is logged, a security hole - cites JV-12",
+                "TS-02 has no boundary test", "wrong year - cites CWE-682")) {
+            out = first(repo, "F1 src/A.java:1 - " + finding + repro);
+            check("citation: recorded with a warning that names the finding: " + finding, code == 0 && out.contains("WARNING: recorded, but it is unclear what") && out.contains(finding));
+        }
+        out = first(repo, "F1 src/A.java:1 - a - cites TS-02" + repro + "\n- [ADVISORY] F2 src/A.java:1 - the name says nothing - cites P-03");
+        check("citation: an ADVISORY finding may cite a rule alone", code == 0 && !out.contains("WARNING"));
+    }
+
+    // Records this BLOCKING finding as the first round of a new story.
+    private static String first(Path repo, String finding) throws IOException {
+        Work.save("PROJ-90", Store.map("tasks", Store.map("PROJ-91", Store.map("status", "started"))));
+        Work.setCurrent("PROJ-90", "PROJ-91");
+        return review("PROJ-90", "PROJ-91", "CHANGES_REQUESTED", head(repo), "- [BLOCKING] " + finding);
     }
 
     private static void qa(Path repo) throws IOException {

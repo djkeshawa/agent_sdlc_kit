@@ -137,4 +137,5 @@
 # A mutation command that changes the files does not certify the build.
 # A mutation command that changes nothing certifies the build. The floor had stayed about 80 below the
 # count since the two branches were joined: 6169 not as root, so the floor is 6166.
-6166
+# A blocking finding cites a criterion, a scenario or a defect class: 10 refused, 18 recorded, 1 on the rounds used.
+6195

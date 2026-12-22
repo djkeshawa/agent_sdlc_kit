@@ -73,6 +73,12 @@ public final class Loops {
             return refuse("a finding blocks only when it was reproduced, and these BLOCKING findings name no reproduction: " + String.join("; ", unproven)
                     + ". Add `repro: <command> -> <what it printed>` to each, or mark it ADVISORY.");
         }
+        List<String> uncited = citing(blocking, Findings.Citation.NONE);
+        if (!uncited.isEmpty()) {
+            return refuse("a finding blocks only when it cites an acceptance criterion, a test scenario (TS-..) or a defect class (correctness, security, data loss, regression, performance)."
+                    + " A rule about design or style alone is advice. These BLOCKING findings cite none of them: " + String.join("; ", uncited)
+                    + ". Add what is broken to each, for example `cites TS-02` or `cites correctness, JV-07`, or mark it ADVISORY. This report did not use up a round.");
+        }
         String sha = Digests.sha256(text);
         int last = 0, fewest = Integer.MAX_VALUE;
         for (Review review : covered) {
@@ -98,11 +104,18 @@ public final class Loops {
         Work.save(story, state);
         String what = ofStory ? "the review of " + story + " as a round of " + String.join(", ", rounds) : "review round " + last + " of " + key;
         System.out.println("Recorded " + what + ": " + verdict + " (" + blocking.size() + " blocking finding(s)" + (fixed > 0 ? ", " + fixed + " earlier mistake(s) marked fixed" : "") + ").");
+        List<String> unclear = citing(blocking, Findings.Citation.UNCLEAR);
+        if (!unclear.isEmpty()) System.out.println("WARNING: recorded, but it is unclear what these BLOCKING findings cite: " + String.join("; ", unclear)
+                + ". Next time write `cites <criterion, TS-.. or defect class>`.");
         if (approved && fewest < min) System.out.println("Minimum is " + min + " rounds: run a confirmation round (implementer re-checks, then review again).");
         else if (!approved) System.out.println(last >= max ? "That was the last allowed round: hand over to the human." : blocking.stream().anyMatch(b -> b.contains("SAME CLASS AS round"))
                 ? "A finding is of the same class as an earlier round's: start no implementer run, stop and ask a person. Rounds left: " + (max - last) + "."
                 : "Send the blocking findings to the implementer. Rounds left: " + (max - last) + ".");
         return 0;
+    }
+
+    private static List<String> citing(List<String> findings, Findings.Citation how) {
+        return findings.stream().filter(f -> Findings.citation(f) == how).map(sdlc.util.SafeOut::oneLine).toList();
     }
 
     private record Review(String key, Map<String, Object> task, List<Object> history) {}

@@ -113,6 +113,7 @@ GitHub Enterprise and SonarQube servers in read-only mode.
 | Verified build before finishing | Stop hook (up to `guard.maxStopBlocks` times), pre-push hook |
 | Review rounds: report for HEAD, no uncommitted changes, no contradictory or copied report, min..max. A review of the story is a round of every started or approved task | `review record`, PR gate |
 | A BLOCKING finding blocks only when it was reproduced: without `repro: <command> -> <output>` the report is not recorded | `review record` |
+| A BLOCKING finding cites an acceptance criterion, a scenario (`TS-..`) or a defect class. With only a rule id or a word such as "style" the report is not recorded; an unclear citation is recorded with a warning. No tool checks that the scenario or criterion exists | `review record` |
 | A round on the same commit as the round before it is refused and uses up no round: a review round (except the one confirmation round after an approval while below `loops.review.min`), a failed QA round, a failed CI round | `review record`, `qa record`, `ci wait` |
 | QA recorded a PASS at HEAD for required integration, API, contract or e2e scenarios. Missing, blank, skipped or duplicate results trigger an advisory warning. | PR gate checks the verdict and commit. `qa record` and `status` report evidence gaps. |
 | Every task scenario has a link. The named file must exist and contain the supplied name, if any. `manual:`, `other-repo:` and `n/a:` are explicit exceptions. | `trace`, PR gate. A reference alone cannot prove execution or assertion quality. |

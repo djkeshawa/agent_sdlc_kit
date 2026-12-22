@@ -11,10 +11,11 @@ description: 'How to review a change in this repository against its approved LLD
   and project profile. Stay blind to the implementer's explanation. Check whether a
   plausible implementation could pass the examples while missing the requested outcome.
 - **RV-02 Blocking needs a citation and evidence.** Cite an acceptance criterion, a scenario
-  `TS-..`, a rule id (`P-..`, `JV-..`, `JT-..`) or a defect class (correctness, security, data loss, regression,
-  performance), *and* reproduce it: the command you ran and what it printed
-  (`repro: <command> -> <output>`). A finding you could not reproduce is ADVISORY
-  (`sdlc review record` refuses a BLOCKING one without `repro:`).
+  `TS-..` or a defect class (correctness, security, data loss, regression, performance),
+  *and* reproduce it: the command you ran and what it printed
+  (`repro: <command> -> <output>`). A rule id (`P-..`, `JV-..`, `JT-..`) may stand beside them
+  (`cites correctness, JV-07`). A finding that cites only a rule, or that you could not reproduce, is ADVISORY
+  (`sdlc review record` refuses a BLOCKING one).
 - **RV-03 Advisory is advisory.** Naming, style and ideas never block. Keep the list short.
 - **RV-04 Tests prove behaviour.** Check each criterion. Find the assertion for each promised
   automated outcome. Would it fail if that part alone broke? A test that only executes code is a finding.
