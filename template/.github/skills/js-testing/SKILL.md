@@ -40,8 +40,8 @@ unit and integration tests, Playwright or Cypress for end-to-end tests.
   pass writable data that would change and compare it with a snapshot straight after the call.
   Mark fake secrets with `// guard:allow-secret` on the same line.
 - **JST-10 Coverage is a minimum.** Write `coverage/lcov.info` for SonarQube. Assert each outcome.
-  For large results, check the size and each value separately so a failure reports one item.
-  With `node:assert/strict` and a dense array of primitives, report the first mismatch.
+  For a Node Buffer use `assert.ok(Buffer.isBuffer(actual) && actual.equals(expected))` to avoid a
+  huge diff. For dense arrays of primitives, report the first mismatch with `node:assert/strict`.
 
 ```js
 assert.ok(Array.isArray(actual));
