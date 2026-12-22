@@ -113,7 +113,7 @@ final class PromptTests {
             List.of(".github/agents/orchestrator.agent.md", "the approved pages are pulled before implementation",
                     "0. Run `java .agent/Sdlc.java docs pull <STORY>`."),
             List.of(".github/agents/orchestrator.agent.md", "the coordinator waits for results without polling",
-                    "Wait for a completion event or use a long interruptible wait."),
+                    "Wait for completion events. If supported, use a ten-minute interruptible wait (600000 ms)."),
             List.of(".github/agents/orchestrator.agent.md", "pass the goal and ask for evidence in the implementation handoff",
                     "Quote the user's goal. Ask for the failing example and the final observation."),
             List.of(".github/agents/orchestrator.agent.md", "carry creative decisions through the task handoff",

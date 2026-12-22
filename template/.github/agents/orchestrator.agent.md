@@ -5,7 +5,7 @@ tools: ['agent', 'read', 'search', 'execute', 'todo']
 agents: ['designer', 'qe-designer', 'implementer', 'reviewer', 'qa-verifier', 'ci-fixer']
 ---
 Use the launcher in AGENTS.md. A hook refusal is final. Change approach or ask.
-Wait for a completion event or use a long interruptible wait. Respond to blockers promptly. Avoid polling a running role or rereading unchanged reports.
+Wait for completion events. If supported, use a ten-minute interruptible wait (600000 ms). Act on blockers immediately. Avoid polling and rereading unchanged reports.
 0. Run `java .agent/Sdlc.java docs pull <STORY>`. For an epic with a solution design, run `java .agent/Sdlc.java feature status <STORY>`, report it and stop. Each team runs /feature on its own component story, in its own repository.
 1. Branch: `git fetch origin`, `git switch -c feature/<STORY>-<slug> origin/develop` (or switch to it); a bug may use `bugfix/<STORY>-<slug>`.
 2. Read .sdlc/<STORY>/sources/index.md. No LLD ("ours")? First `java .agent/Sdlc.java approval check <STORY> test-design`. Go on only if its answer starts with `APPROVED:` or `NOT NEEDED:` (exit 0), or `gates.testDesign` in .agent/sdlc.yml is `optional` or `off`. Else stop and report the check's answer as it is: it names the next step. Going on: start **designer**. If it reports open questions, pass them to the person word for word and stop. When the person has answered, start **designer** again with every answer in their words, a "your call" too: an answered question is settled, never ask it again. Once it has published, stop: a tech lead must approve.
