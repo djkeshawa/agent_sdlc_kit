@@ -10,3 +10,6 @@ dist/
 # Python cache of the end-to-end tests
 __pycache__/
 *.pyc
+
+# logs of local coding tools: they can name an account
+/error.log
